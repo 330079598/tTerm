@@ -26,7 +26,7 @@ use tterm_terminal::terminal::{ClipboardPolicy, Config, Terminal};
 
 use super::clipboard::store::ClipboardWrites;
 use super::pipeline::mouse_guard::{ForegroundProbe, MouseGuard};
-use super::pipeline::{self, QueueSender, RefreshSignal, SessionState};
+use super::pipeline::{self, BellNotifier, QueueSender, RefreshSignal, SessionState};
 use super::prompt::PromptControl;
 
 pub(crate) mod reports;
@@ -141,6 +141,17 @@ impl Session {
         let flow = Arc::new(OutputFlow::default());
         let refresh = Arc::new(RefreshSignal::new());
         let reports = Arc::new(Reports::new());
+        let bell_services = Arc::clone(&services);
+        let bell_key = key.clone();
+        let bell = BellNotifier::new(move || {
+            let _ = bell_services
+                .shared
+                .events
+                .emit(AppEvent::Terminal(TerminalEvent::Bell {
+                    tab_id: bell_key.tab_id.clone(),
+                    session_nonce: bell_key.session_nonce,
+                }));
+        });
         let state = SessionState {
             terminal: Arc::clone(&terminal),
             size: Arc::new(Mutex::new(WindowSize { grid, cell })),
@@ -152,6 +163,7 @@ impl Session {
             refresh: Arc::clone(&refresh),
             clipboard: Arc::clone(&clipboard),
             reports: Arc::clone(&reports),
+            bell,
         };
         let write_services = Arc::clone(&services);
         let write_key = key.clone();
@@ -654,6 +666,7 @@ mod tests {
             visible: Arc::new(AtomicBool::new(false)),
             refresh: Arc::new(RefreshSignal::new()),
             reports: Arc::new(super::reports::Reports::new()),
+            bell: super::pipeline::BellNotifier::disabled(),
         };
         let acknowledged = Arc::new(AtomicUsize::new(0));
         let acknowledge = Arc::clone(&acknowledged);

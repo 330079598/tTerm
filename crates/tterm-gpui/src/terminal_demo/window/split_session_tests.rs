@@ -114,6 +114,109 @@ fn send_marker(visual: &mut VisualTestContext, model: &Terminal, marker: &str) {
     }
 }
 
+fn render_until_dot(visual: &mut VisualTestContext, selector: &'static str, present: bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        if visual.debug_bounds(selector).is_some() == present {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{selector} presence did not become {present}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[gpui_kit::test]
+fn a_background_tab_shows_a_bell_dot_until_it_is_entered(cx: &mut TestAppContext) {
+    let mut runtime = test_runtime();
+    let events = std::mem::replace(
+        &mut runtime.events,
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_terminal_view::view::bind_keys(cx);
+    });
+    let services = Arc::clone(&runtime.services);
+    let (root, visual) = cx.add_window_view(|_, cx| make_workspace(&runtime, events, cx));
+    let (background_id, background_nonce, active_id, active_nonce) = visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.tabs.push(|id| {
+                workspace
+                    .factory
+                    .open(id, shell(), &workspace.ui.locale, cx)
+            });
+            let background = workspace.tabs.active_id();
+            let background_nonce = workspace
+                .tabs
+                .active()
+                .binding
+                .as_ref()
+                .unwrap()
+                .session()
+                .unwrap()
+                .session_nonce();
+            workspace.select_tab(1, window, cx);
+            let active = workspace.tabs.active_id();
+            let active_nonce = workspace
+                .tabs
+                .active()
+                .binding
+                .as_ref()
+                .unwrap()
+                .session()
+                .unwrap()
+                .session_nonce();
+            (background, background_nonce, active, active_nonce)
+        })
+    });
+    let background_dot: &'static str =
+        Box::leak(format!("tab-attention-dot-gpui-{background_id}").into_boxed_str());
+    let active_dot: &'static str =
+        Box::leak(format!("tab-attention-dot-gpui-{active_id}").into_boxed_str());
+    visual.update(|window, cx| window.render_frame(cx));
+    assert!(visual.debug_bounds(background_dot).is_none());
+    assert!(visual.debug_bounds(active_dot).is_none());
+
+    for (tab_id, session_nonce) in [
+        (format!("gpui-{active_id}"), active_nonce),
+        (format!("gpui-{background_id}"), background_nonce),
+    ] {
+        services
+            .shared
+            .events
+            .emit(AppEvent::Terminal(
+                tterm_core::events::terminal::TerminalEvent::Bell {
+                    tab_id,
+                    session_nonce,
+                },
+            ))
+            .expect("emit a bell");
+    }
+    render_until_dot(visual, background_dot, true);
+    assert!(
+        visual.debug_bounds(active_dot).is_none(),
+        "the visible tab's bell must not leave a dot"
+    );
+
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.select_tab(background_id, window, cx);
+        });
+        window.render_frame(cx);
+    });
+    assert!(
+        visual.debug_bounds(background_dot).is_none(),
+        "entering the tab answers its bell"
+    );
+    visual.update(|window, _| window.remove_window());
+}
+
 #[gpui_kit::test]
 fn split_panes_keep_live_sessions_and_route_input_only_to_the_focused_view(
     cx: &mut TestAppContext,
@@ -239,5 +342,111 @@ fn active_tab_title_readback_does_not_wait_for_a_render(cx: &mut TestAppContext)
             assert_eq!(workspace.automation_state(cx), format!("title={first}"));
         });
     });
+    visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn a_split_pane_in_sight_ignores_a_bell_while_a_background_tab_marks_it(cx: &mut TestAppContext) {
+    let mut runtime = test_runtime();
+    let events = std::mem::replace(
+        &mut runtime.events,
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_terminal_view::view::bind_keys(cx);
+    });
+    let services = Arc::clone(&runtime.services);
+    let (root, visual) = cx.add_window_view(|_, cx| make_workspace(&runtime, events, cx));
+    let nonces = visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.new_tab(window, cx);
+            workspace.new_tab(window, cx);
+            workspace.select_tab(1, window, cx);
+            workspace.split_tab(2, 1, Edge::Right, window, cx);
+            assert_eq!(workspace.visible_ids(), vec![1, 2]);
+            assert_eq!(workspace.tabs.active_id(), 2);
+
+            let session_nonce = |id| {
+                workspace
+                    .tabs
+                    .get(id)
+                    .expect("the tab exists")
+                    .binding
+                    .as_ref()
+                    .expect("the tab has a binding")
+                    .session()
+                    .expect("the tab has a session")
+                    .session_nonce()
+            };
+            [1usize, 2, 3].map(session_nonce)
+        })
+    });
+    let attention = |visual: &mut VisualTestContext, id: usize| {
+        visual.update(|_, cx| {
+            root.read(cx)
+                .tabs
+                .get(id)
+                .and_then(|tab| tab.binding.as_ref())
+                .and_then(|binding| binding.attention())
+        })
+    };
+    let dot = |id: usize| -> &'static str {
+        Box::leak(format!("tab-attention-dot-gpui-{id}").into_boxed_str())
+    };
+    let bell = |id: usize| {
+        services
+            .shared
+            .events
+            .emit(AppEvent::Terminal(
+                tterm_core::events::terminal::TerminalEvent::Bell {
+                    tab_id: format!("gpui-{id}"),
+                    session_nonce: nonces[id - 1],
+                },
+            ))
+            .expect("emit a bell");
+    };
+
+    visual.update(|window, cx| window.render_frame(cx));
+    for id in 1..=3 {
+        assert_eq!(attention(visual, id), None);
+        assert!(visual.debug_bounds(dot(id)).is_none());
+    }
+
+    for id in 1..=3 {
+        bell(id);
+    }
+    render_until_dot(visual, dot(3), true);
+
+    assert_eq!(
+        attention(visual, 1),
+        None,
+        "a visible pane that is not focused must not mark its tab"
+    );
+    assert_eq!(
+        attention(visual, 2),
+        None,
+        "the focused pane must not mark its tab"
+    );
+    assert_eq!(
+        attention(visual, 3),
+        Some(tterm_core::workspace::tab_attention::TabAttentionLevel::Bell)
+    );
+    assert!(visual.debug_bounds(dot(1)).is_none());
+    assert!(visual.debug_bounds(dot(2)).is_none());
+
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.select_tab(3, window, cx));
+        window.render_frame(cx);
+    });
+    render_until_dot(visual, dot(3), false);
+    assert_eq!(
+        attention(visual, 3),
+        None,
+        "entering the tab must answer its bell"
+    );
+    assert_eq!(attention(visual, 1), None);
+    assert_eq!(attention(visual, 2), None);
     visual.update(|window, _| window.remove_window());
 }

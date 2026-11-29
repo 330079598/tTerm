@@ -293,6 +293,33 @@ impl RefreshSignal {
     }
 }
 
+/// Tells the window that a bell rang in a session it was not showing.
+///
+/// The callback only sends an existing event; it never reaches back into the
+/// attention store from the parser thread.
+#[derive(Clone)]
+pub(super) struct BellNotifier {
+    callback: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl BellNotifier {
+    pub(super) fn new(callback: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            callback: Arc::new(callback),
+        }
+    }
+
+    /// A notifier for tests.
+    #[cfg(test)]
+    pub(super) fn disabled() -> Self {
+        Self::new(|| {})
+    }
+
+    pub(super) fn ring(&self) {
+        (self.callback)();
+    }
+}
+
 /// What the parser thread shares with the window.
 #[derive(Clone)]
 pub(super) struct SessionState {
@@ -320,6 +347,8 @@ pub(super) struct SessionState {
     pub refresh: Arc<RefreshSignal>,
     /// Prompt, directory and agent reports parsed from applied output.
     pub reports: Arc<Reports>,
+    /// Called for a bell in a session no view shows.
+    pub bell: BellNotifier,
 }
 
 impl SessionState {

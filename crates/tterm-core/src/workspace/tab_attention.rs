@@ -311,3 +311,33 @@ impl TabAttentionStore {
         &self.running_commands
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{TabAttentionLevel, TabAttentionStore};
+
+    #[test]
+    fn a_bell_mark_survives_a_weaker_activity_mark() {
+        let mut store = TabAttentionStore::new();
+        assert!(store.mark_tab_attention("ringing", TabAttentionLevel::Bell));
+        assert!(!store.mark_tab_attention("ringing", TabAttentionLevel::Activity));
+        assert_eq!(
+            store.get_tab_attention("ringing"),
+            Some(TabAttentionLevel::Bell)
+        );
+    }
+
+    #[test]
+    fn clearing_one_tabs_bell_leaves_another_tabs_mark() {
+        let mut store = TabAttentionStore::new();
+        store.mark_tab_attention("rung", TabAttentionLevel::Bell);
+        store.mark_tab_attention("quiet", TabAttentionLevel::Bell);
+
+        assert!(store.clear_tab_attention("rung"));
+        assert!(store.get_tab_attention("rung").is_none());
+        assert_eq!(
+            store.get_tab_attention("quiet"),
+            Some(TabAttentionLevel::Bell)
+        );
+    }
+}

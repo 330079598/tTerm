@@ -49,7 +49,6 @@ mod title;
 mod tunnel_page;
 #[cfg(test)]
 mod tunnel_page_tests;
-use events::handle_event;
 use failed_tab::{FailedTab, failed, saved_agent_resume};
 use history::{history_capacity, subscribe_history};
 use live_theme::{Subscriptions, is_dark_appearance};
@@ -436,21 +435,7 @@ impl Prototype {
                         let Some(binding) = prototype.factory.sessions.tab(&tab_id) else {
                             return;
                         };
-                        if handle_event(&binding, event, &services) && binding.is_active() {
-                            if let Some(tab) = prototype
-                                .visible_ids()
-                                .into_iter()
-                                .filter_map(|id| prototype.tabs.get(id))
-                                .find(|tab| {
-                                    tab.binding
-                                        .as_ref()
-                                        .is_some_and(|other| Rc::ptr_eq(other, &binding))
-                                })
-                            {
-                                tab.view.update(cx, |view, cx| view.notify_output(cx));
-                            }
-                            cx.notify();
-                        }
+                        prototype.dispatch_tab_event(&binding, event, &services, cx);
                     })
                     .is_err()
                 {

@@ -468,6 +468,28 @@ fn entering_a_tab_clears_its_attention_state() {
 }
 
 #[test]
+fn a_hidden_tab_marks_only_its_own_bell_until_entered() {
+    let runtime = test_runtime();
+    let manager = manager(&runtime);
+    let rung = manager.open("bell-rung", local_connection(), GRID, CELL);
+    let quiet = manager.open("bell-quiet", local_connection(), GRID, CELL);
+    assert!(!rung.is_active() && !quiet.is_active());
+
+    assert!(rung.mark_attention(TabAttentionLevel::Bell));
+    assert_eq!(rung.attention(), Some(TabAttentionLevel::Bell));
+    assert_eq!(quiet.attention(), None);
+
+    assert!(rung.enter());
+    assert_eq!(rung.attention(), None, "entering answers the tab's mark");
+    assert_eq!(quiet.attention(), None);
+
+    manager.close_tab("bell-rung").expect("close the rung tab");
+    manager
+        .close_tab("bell-quiet")
+        .expect("close the quiet tab");
+}
+
+#[test]
 fn a_program_that_ends_by_itself_still_writes_its_exit_notice() {
     let runtime = test_runtime();
     let manager = manager(&runtime);

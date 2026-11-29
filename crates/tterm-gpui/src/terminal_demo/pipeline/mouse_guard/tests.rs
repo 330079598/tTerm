@@ -49,6 +49,7 @@ fn fixture(local: bool) -> Fixture {
         visible: Arc::new(AtomicBool::new(true)),
         refresh: Arc::new(RefreshSignal::new()),
         reports: Arc::new(crate::terminal_demo::session::reports::Reports::new()),
+        bell: crate::terminal_demo::pipeline::BellNotifier::disabled(),
     };
     let foreground = local.then(|| ForegroundProbe::Local {
         ptys: Arc::new(RwLock::new(HashMap::new())),

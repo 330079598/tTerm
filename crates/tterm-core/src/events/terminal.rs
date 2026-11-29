@@ -27,6 +27,12 @@ pub enum TerminalEvent {
         tab_id: String,
         reason: Option<String>,
     },
+    /// A bell rang in a session the user was not looking at.
+    Bell {
+        tab_id: String,
+        /// The generation whose parser produced the bell.
+        session_nonce: u32,
+    },
 }
 impl TerminalEvent {
     /// Returns the legacy transport name.
@@ -42,6 +48,10 @@ impl TerminalEvent {
             }, // P1-06.
             Self::Cwd { tab_id, .. } => EventName::TabScoped {
                 prefix: "pty-cwd",
+                tab_id: tab_id.clone(),
+            },
+            Self::Bell { tab_id, .. } => EventName::TabScoped {
+                prefix: "pty-bell",
                 tab_id: tab_id.clone(),
             },
         }

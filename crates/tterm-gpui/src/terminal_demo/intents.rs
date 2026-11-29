@@ -3,6 +3,8 @@
 //! Replies are built on the parser thread in intent order and are sent through
 //! `AppServices`, so they use the same ordered path as user input.
 
+use std::sync::atomic::Ordering;
+
 use tterm_terminal::color::Rgb;
 use tterm_terminal::event::Intent;
 use tterm_terminal::palette::TerminalPalette;
@@ -17,8 +19,8 @@ pub(super) const DEFAULT_TITLE: &str = "tTerm GPUI Dev";
 /// Color queries are answered from the palette the session opened with, which
 /// is the same one the attached view draws; a live palette change updates both
 /// together. Clipboard writes cross to the UI through the session slot.
-/// Clipboard reads get no answer; the bell is reserved for the later attention
-/// work.
+/// Clipboard reads get no answer. A bell only reports a hidden session, so the
+/// callback skips the UI thread and never holds the attention store here.
 pub(super) fn handle_intent(
     intent: Intent,
     state: &SessionState,
@@ -47,8 +49,13 @@ pub(super) fn handle_intent(
         // The parser pipeline resolves this marker before ordinary intent
         // handling; it carries no user-visible action of its own.
         Intent::OrderedReply(_) => {}
+        Intent::Bell => {
+            if !state.visible.load(Ordering::Acquire) {
+                state.bell.ring();
+            }
+        }
         // The view reads the cursor's blinking from each snapshot.
-        Intent::CursorBlinkingChanged | Intent::ClipboardRead { .. } | Intent::Bell => {}
+        Intent::CursorBlinkingChanged | Intent::ClipboardRead { .. } => {}
     }
 }
 
@@ -87,6 +94,7 @@ fn palette_color(palette: &TerminalPalette, index: usize) -> Option<Rgb> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use tterm_core::theme::definitions::get_preset_theme;
@@ -96,10 +104,17 @@ mod tests {
     use tterm_terminal_view::view::TerminalViewConfig;
 
     use super::{DEFAULT_TITLE, handle_intent};
-    use crate::terminal_demo::pipeline::SessionState;
+    use crate::terminal_demo::pipeline::{BellNotifier, SessionState};
 
     fn state() -> (Arc<Terminal>, SessionState) {
         state_with_palette(TerminalPalette::default())
+    }
+
+    fn state_with_bell(visible: bool, bell: BellNotifier) -> (Arc<Terminal>, SessionState) {
+        let (model, mut state) = state();
+        state.visible.store(visible, Ordering::Release);
+        state.bell = bell;
+        (model, state)
     }
 
     fn state_with_palette(palette: TerminalPalette) -> (Arc<Terminal>, SessionState) {
@@ -136,6 +151,7 @@ mod tests {
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             refresh: Arc::new(crate::terminal_demo::pipeline::RefreshSignal::new()),
             reports: Arc::new(crate::terminal_demo::session::reports::Reports::new()),
+            bell: crate::terminal_demo::pipeline::BellNotifier::disabled(),
         };
         (model, state)
     }
@@ -263,5 +279,42 @@ mod tests {
             state.title.lock().expect("title").as_deref(),
             Some(DEFAULT_TITLE)
         );
+    }
+
+    #[test]
+    fn a_hidden_sessions_bell_notifies_once_without_a_reply() {
+        let rings = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&rings);
+        let (model, state) = state_with_bell(
+            false,
+            BellNotifier::new(move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+            }),
+        );
+
+        model.write(b"\x07");
+
+        assert!(
+            answer_intents(&model, &state).is_empty(),
+            "a bell has no reply to write back to the program"
+        );
+        assert_eq!(rings.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn a_visible_sessions_bell_does_not_notify() {
+        let rings = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&rings);
+        let (model, state) = state_with_bell(
+            true,
+            BellNotifier::new(move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+            }),
+        );
+
+        model.write(b"\x07");
+
+        assert!(answer_intents(&model, &state).is_empty());
+        assert_eq!(rings.load(Ordering::Acquire), 0);
     }
 }

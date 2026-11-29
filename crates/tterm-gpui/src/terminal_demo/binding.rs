@@ -20,7 +20,7 @@ use tokio::sync::watch;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::prompts::SessionKey;
 use tterm_core::services::AppServices;
-use tterm_core::workspace::tab_attention::TabAttentionStore;
+use tterm_core::workspace::tab_attention::{TabAttentionLevel, TabAttentionStore};
 use tterm_terminal::grid::{CellSize, GridSize, WindowSize};
 use tterm_terminal::palette::TerminalPalette;
 use tterm_terminal::snapshot::CursorShape;
@@ -302,6 +302,20 @@ impl TabBinding {
     /// Whether the tab is in sight.
     pub fn is_active(&self) -> bool {
         self.active.load(Ordering::Acquire)
+    }
+
+    /// Raises this tab's mark to at least `level`.
+    ///
+    /// Returns whether the stored level changed.
+    pub fn mark_attention(&self, level: TabAttentionLevel) -> bool {
+        self.attention
+            .borrow_mut()
+            .mark_tab_attention(&self.tab_id, level)
+    }
+
+    /// The mark on this tab, if any.
+    pub fn attention(&self) -> Option<TabAttentionLevel> {
+        self.attention.borrow().get_tab_attention(&self.tab_id)
     }
 
     /// Enters the tab's view: clears what the tab wanted attention for.

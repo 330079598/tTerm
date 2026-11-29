@@ -6,9 +6,44 @@ use tterm_core::events::ssh::{SshConnectionProgressPayload, SshEvent};
 use tterm_core::events::terminal::TerminalEvent;
 use tterm_core::services::AppServices;
 use tterm_core::ssh::store::now_unix_ms;
+use tterm_core::workspace::tab_attention::TabAttentionLevel;
 
 use crate::terminal_demo::binding::TabBinding;
 use crate::terminal_demo::binding::scoped::ConnectionState;
+use gpui_kit::Context;
+use std::rc::Rc;
+
+impl super::Prototype {
+    pub(super) fn dispatch_tab_event(
+        &self,
+        binding: &Rc<TabBinding>,
+        event: AppEvent,
+        services: &AppServices,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = binding.attention();
+        if !handle_event(binding, event, services) {
+            return;
+        }
+        if binding.is_active() {
+            if let Some(tab) = self
+                .visible_ids()
+                .into_iter()
+                .filter_map(|id| self.tabs.get(id))
+                .find(|tab| {
+                    tab.binding
+                        .as_ref()
+                        .is_some_and(|other| Rc::ptr_eq(other, binding))
+                })
+            {
+                tab.view.update(cx, |view, cx| view.notify_output(cx));
+            }
+            cx.notify();
+        } else if binding.attention() != previous {
+            cx.notify();
+        }
+    }
+}
 
 pub(super) fn handle_event(binding: &TabBinding, event: AppEvent, services: &AppServices) -> bool {
     let Some(session) = binding.session() else {
@@ -54,6 +89,18 @@ pub(super) fn handle_event(binding: &TabBinding, event: AppEvent, services: &App
             {
                 record_profile_use(services, profile_id);
             }
+            true
+        }
+        AppEvent::Terminal(TerminalEvent::Bell {
+            tab_id,
+            session_nonce: bell_nonce,
+        }) if tab_id == target && bell_nonce == session_nonce => {
+            // A bell parsed before the user entered this tab must not leave a
+            // mark on the tab now in sight.
+            if binding.is_active() {
+                return false;
+            }
+            binding.mark_attention(TabAttentionLevel::Bell);
             true
         }
         AppEvent::Terminal(TerminalEvent::Output {

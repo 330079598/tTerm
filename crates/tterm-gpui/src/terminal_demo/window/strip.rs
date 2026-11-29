@@ -6,6 +6,7 @@ use tterm_core::i18n::keys;
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::workspace::local_shells::default_shell::default_shell_choice;
 use tterm_core::workspace::local_shells::types::ShellConfig;
+use tterm_core::workspace::tab_attention::TabAttentionLevel;
 use tterm_ui::components::icons::{SQUARE_TERMINAL, icon};
 use tterm_ui::tokens::gpui::hsla;
 
@@ -451,6 +452,7 @@ impl Prototype {
                         .when(active, |label| label.font_weight(FontWeight(500.)))
                         .child(label.clone()),
                 )
+                .when_some(self.attention_dot(tab), |item, dot| item.child(dot))
                 .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)));
             if closable {
                 item =
@@ -497,6 +499,23 @@ impl Prototype {
                     .pl(px(4.))
                     .child(self.shell_launcher(new, cx)),
             )
+    }
+
+    fn attention_dot(&self, tab: &WindowTab) -> Option<Div> {
+        let binding = tab.binding.as_ref()?;
+        if binding.attention() != Some(TabAttentionLevel::Bell) {
+            return None;
+        }
+        let tab_id = binding.tab_id().to_string();
+        Some(
+            div()
+                .debug_selector(move || format!("tab-attention-dot-{tab_id}"))
+                .flex_none()
+                .w(px(6.))
+                .h(px(6.))
+                .rounded_full()
+                .bg(hsla(self.ui.theme.colors.warning, 1.)),
+        )
     }
 
     fn close_button(

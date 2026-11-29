@@ -56,6 +56,7 @@ pub(super) fn state(visible: bool, scrollback: usize) -> (Arc<Terminal>, Session
         visible: Arc::new(AtomicBool::new(visible)),
         refresh: Arc::new(RefreshSignal::new()),
         reports: Arc::new(crate::terminal_demo::session::reports::Reports::new()),
+        bell: super::BellNotifier::disabled(),
     };
     (terminal, state)
 }
