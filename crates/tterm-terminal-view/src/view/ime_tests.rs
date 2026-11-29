@@ -98,6 +98,58 @@ fn blur_and_hidden_views_clear_preedit(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn blur_then_refocus_drops_the_marked_range_before_a_fresh_composition(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.update(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    h.update(cx, |_, window, _| assert!(window.is_window_active()));
+
+    h.update(cx, |view, window, cx| {
+        view.replace_and_mark_text_in_range(None, "ni", Some(2..2), window, cx)
+    });
+    h.draw(cx);
+    h.update(cx, |view, window, cx| {
+        assert_eq!(view.marked_text_range(window, cx), Some(0..2));
+        assert!(view.preedit.is_some());
+    });
+
+    // Drive the window's real focus path instead of calling focus_changed
+    // directly, so the view's focus subscriptions handle the blur and refocus
+    // the way they do when the user leaves the window.
+    h.update(cx, |_, window, cx| window.blur(cx));
+    h.draw(cx);
+    h.update(cx, |view, window, cx| {
+        assert_eq!(view.marked_text_range(window, cx), None);
+        assert!(!view.composition.active());
+        assert!(view.preedit.is_none());
+    });
+    assert!(h.bytes.borrow().is_empty());
+
+    h.update(cx, |view, window, cx| {
+        let handle = view.focus_handle();
+        window.focus(&handle, cx);
+    });
+    h.draw(cx);
+    h.update(cx, |view, window, cx| {
+        assert!(view.focus_handle().is_focused(window));
+        assert_eq!(view.marked_text_range(window, cx), None);
+        assert!(view.preedit.is_none());
+    });
+
+    h.update(cx, |view, window, cx| {
+        view.replace_and_mark_text_in_range(None, "hao", None, window, cx);
+        assert_eq!(view.marked_text_range(window, cx), Some(0..3));
+        view.replace_text_in_range(None, "好", window, cx);
+    });
+    h.draw(cx);
+    assert_eq!(&*h.bytes.borrow(), "好".as_bytes());
+    h.update(cx, |view, window, cx| {
+        assert_eq!(view.marked_text_range(window, cx), None);
+        assert!(view.preedit.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn hidden_cursor_uses_last_visible_cell_only_during_transient_hide(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     h.output(cx, b"\x1b[3;5H");
