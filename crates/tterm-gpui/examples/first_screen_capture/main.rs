@@ -2,9 +2,9 @@
 //!
 //! This is a debug-only, automation-feature command. Each surface launches a
 //! real native window in its own numbered instance, seeded with synthetic
-//! configuration, groups and SSH profile metadata. The child runs a local
-//! script that prints fixed bytes; it never opens an SSH connection and no
-//! user configuration, database, credential or desktop is read.
+//! configuration, groups and SSH profile metadata. The terminal runs a native
+//! fixture process that prints fixed bytes; it never opens an SSH connection
+//! and no user configuration, database, credential or desktop is read.
 //!
 //! ```sh
 //! cargo run -p tterm-gpui --example first_screen_capture \
@@ -30,7 +30,6 @@ const CHILD_MARKER: &str = "TTERM_GPUI_FIRST_SCREEN_CHILD";
 const INSTANCE_ENV: &str = "TTERM_GPUI_CHECK_INSTANCE";
 const TOKEN_ENV: &str = "TTERM_GPUI_AUTOMATION_TOKEN_FILE";
 const VIEWPORT: (u32, u32) = (800, 600);
-const SCALE: u32 = 2;
 const TITLEBAR_HEIGHT: u32 = 36;
 
 struct Options {
@@ -39,6 +38,13 @@ struct Options {
 }
 
 fn main() {
+    if let Some(output) = seed::fixture_output_path() {
+        if let Err(error) = seed::run_fixture(&output) {
+            eprintln!("first_screen_capture fixture: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::var_os(CHILD_MARKER).is_some() {
         tterm_gpui::terminal_demo::run();
         return;
@@ -71,21 +77,36 @@ fn run() -> Result<(), String> {
 
     let first = next_number();
     let second = first.wrapping_add(1);
-    capture_workspace_and_profiles(&options, &root, &instance_base, first)?;
-    capture_settings(&options, &root, &instance_base, second)?;
+    let workspace_scale = capture_workspace_and_profiles(&options, &root, &instance_base, first)?;
+    let settings_scale = capture_settings(&options, &root, &instance_base, second)?;
+    if !scales_match(workspace_scale, settings_scale) {
+        return Err(format!(
+            "the workspace and settings windows reported different physical scales ({workspace_scale} and {settings_scale}); gpui.json cannot describe both screenshots"
+        ));
+    }
     let _ = fs::remove_dir(&instance_base);
 
+    let (physical_width, physical_height) = physical_size(VIEWPORT, workspace_scale);
+    let titlebar_height = physical_size((0, TITLEBAR_HEIGHT), workspace_scale).1;
+    let settings_page_bottom = titlebar_height + physical_height;
     let manifest = json!({
         "version": 1,
         "method": "real native GPUI window via the debug automation endpoint; production workspace, saved-connections and settings views",
-        "isolation": "numbered instance under the capture output, synthetic config/SSH metadata, fixed local script, no SSH connection or credential read",
+        "isolation": "numbered instance under the capture output, synthetic config/SSH metadata, fixed native fixture process, no SSH connection or credential read",
         "theme": options.theme,
         "language": "en",
         "uiStyle": "classic",
         "uiScalePercent": 100,
-        "viewport": { "width": VIEWPORT.0, "height": VIEWPORT.1, "deviceScaleFactor": SCALE },
+        "viewport": {
+            "width": VIEWPORT.0,
+            "height": VIEWPORT.1,
+            "deviceScaleFactor": workspace_scale
+        },
+        "physicalViewport": { "width": physical_width, "height": physical_height },
         "windowHeightForSettings": VIEWPORT.1 + TITLEBAR_HEIGHT,
-        "crop": "workspace/profiles: full window; settings: rows 72..1272 of the client area, which is the page below the 36 logical px title bar",
+        "crop": format!(
+            "workspace/profiles: full physical client area; settings: physical rows {titlebar_height}..{settings_page_bottom}, below the 36 logical px title bar at {workspace_scale}x"
+        ),
         "files": [
             "workspace.first-screen.png",
             "profiles.list.first-screen.png",
@@ -137,27 +158,33 @@ fn capture_workspace_and_profiles(
     root: &Path,
     base: &Path,
     number: u32,
-) -> Result<(), String> {
+) -> Result<f64, String> {
     let instance = seed::create(base, number, &options.theme, VIEWPORT.0, VIEWPORT.1, root)?;
     let mut session = AppSession::start(options, base, &instance)?;
     session.client.wait_for("settings_open=false")?;
     std::thread::sleep(Duration::from_millis(500));
-    save_png(
+    let workspace_scale = save_png(
         &session.client.screenshot()?,
         &options.output.join("workspace.first-screen.png"),
-        (VIEWPORT.0 * SCALE, VIEWPORT.1 * SCALE),
+        VIEWPORT,
     )?;
 
     session.client.command("action=profiles")?;
     session.client.wait_for("profiles_count=4")?;
     session.client.wait_for("profiles_loading=false")?;
     std::thread::sleep(Duration::from_millis(150));
-    save_png(
+    let profiles_scale = save_png(
         &session.client.screenshot()?,
         &options.output.join("profiles.list.first-screen.png"),
-        (VIEWPORT.0 * SCALE, VIEWPORT.1 * SCALE),
+        VIEWPORT,
     )?;
-    session.finish()
+    if !scales_match(workspace_scale, profiles_scale) {
+        return Err(format!(
+            "the workspace and profiles screenshots reported different physical scales ({workspace_scale} and {profiles_scale}); the window size changed during capture"
+        ));
+    }
+    session.finish()?;
+    Ok(workspace_scale)
 }
 
 fn capture_settings(
@@ -165,7 +192,7 @@ fn capture_settings(
     root: &Path,
     base: &Path,
     number: u32,
-) -> Result<(), String> {
+) -> Result<f64, String> {
     let height = VIEWPORT.1 + TITLEBAR_HEIGHT;
     let instance = seed::create(base, number, &options.theme, VIEWPORT.0, height, root)?;
     let mut session = AppSession::start(options, base, &instance)?;
@@ -174,26 +201,57 @@ fn capture_settings(
     session.client.wait_for("settings_open=true")?;
     session.client.wait_for("settings_fonts_loaded=true")?;
     std::thread::sleep(Duration::from_millis(100));
-    let image = automation::png_at_least(
-        &session.client.screenshot()?,
-        (VIEWPORT.0 * SCALE, height * SCALE),
-    )?;
-    let page = automation::crop_at(
-        &image,
-        TITLEBAR_HEIGHT * SCALE,
-        VIEWPORT.0 * SCALE,
-        VIEWPORT.1 * SCALE,
-    );
+    let (image, scale) = automation::png_with_scale(&session.client.screenshot()?, VIEWPORT.0)?;
+    let titlebar_height = physical_size((0, TITLEBAR_HEIGHT), scale).1;
+    let (page_width, page_height) = physical_size(VIEWPORT, scale);
+    let page_bottom = titlebar_height + page_height;
+    if image.height() < page_bottom {
+        return Err(format!(
+            "the settings screenshot is {}x{}, expected at least {}x{} at {scale}x ({} physical px title bar plus a {}x{} physical px page); the seeded window height was not applied",
+            image.width(),
+            image.height(),
+            page_width,
+            page_bottom,
+            titlebar_height,
+            page_width,
+            page_height
+        ));
+    }
+    let page = automation::crop_at(&image, titlebar_height, page_width, page_height);
     page.save(&options.output.join("settings.terminal.font.png"))
         .map_err(|error| format!("could not save the settings page: {error}"))?;
-    session.finish()
+    session.finish()?;
+    Ok(scale)
 }
 
-fn save_png(bytes: &[u8], path: &Path, expected: (u32, u32)) -> Result<(), String> {
-    let image = automation::png_at_least(bytes, expected)?;
-    automation::crop_at(&image, 0, expected.0, expected.1)
+fn save_png(bytes: &[u8], path: &Path, logical_size: (u32, u32)) -> Result<f64, String> {
+    let (image, scale) = automation::png_with_scale(bytes, logical_size.0)?;
+    let (width, height) = physical_size(logical_size, scale);
+    if image.width() < width || image.height() < height {
+        return Err(format!(
+            "the screenshot for {} is {}x{}, expected at least {}x{} at {scale}x; the seeded window geometry was not applied",
+            path.display(),
+            image.width(),
+            image.height(),
+            width,
+            height
+        ));
+    }
+    automation::crop_at(&image, 0, width, height)
         .save(path)
-        .map_err(|error| format!("could not save {}: {error}", path.display()))
+        .map_err(|error| format!("could not save {}: {error}", path.display()))?;
+    Ok(scale)
+}
+
+fn physical_size(logical: (u32, u32), scale: f64) -> (u32, u32) {
+    (
+        (logical.0 as f64 * scale).round() as u32,
+        (logical.1 as f64 * scale).round() as u32,
+    )
+}
+
+fn scales_match(left: f64, right: f64) -> bool {
+    (left - right).abs() < 1e-9
 }
 
 struct AppSession {
@@ -215,7 +273,8 @@ impl AppSession {
             .map_err(|error| format!("could not find the capture binary: {error}"))?;
         let mut child = Command::new(executable)
             .arg("--exec")
-            .arg(&instance.script)
+            .arg(&instance.program)
+            .args(&instance.arguments)
             .env(CHILD_MARKER, "1")
             .env(INSTANCE_ENV, instance.number.to_string())
             .env(TOKEN_ENV, &token_path)
@@ -342,7 +401,20 @@ fn wait_for_address(
             return Err(format!("the native window exited with {status}:\n{tail}"));
         }
     }
-    Err("the native window did not open its automation endpoint".to_string())
+    let tail = logs
+        .lock()
+        .map(|logs| {
+            let start = logs.len().saturating_sub(20);
+            logs.iter()
+                .skip(start)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    Err(format!(
+        "the native window did not open its automation endpoint\n{tail}"
+    ))
 }
 
 fn wait_for_token(path: &Path) -> Result<(), String> {
@@ -357,4 +429,32 @@ fn wait_for_token(path: &Path) -> Result<(), String> {
         "the automation token never appeared at {}",
         path.display()
     ))
+}
+
+#[cfg(test)]
+mod physical_sizing_tests {
+    use super::*;
+
+    #[test]
+    fn physical_size_uses_the_detected_scale() {
+        assert_eq!(physical_size((800, 600), 1.0), (800, 600));
+        assert_eq!(physical_size((800, 600), 1.25), (1000, 750));
+        assert_eq!(physical_size((800, 600), 2.0), (1600, 1200));
+        assert_eq!(physical_size((0, TITLEBAR_HEIGHT), 1.25), (0, 45));
+        assert_eq!(physical_size((0, TITLEBAR_HEIGHT), 2.0), (0, 72));
+    }
+
+    #[test]
+    fn scale_is_detected_from_width_without_rounding() {
+        assert_eq!(automation::scale_from_width(800, VIEWPORT.0), 1.0);
+        assert_eq!(automation::scale_from_width(1000, VIEWPORT.0), 1.25);
+        assert_eq!(automation::scale_from_width(1600, VIEWPORT.0), 2.0);
+    }
+
+    #[test]
+    fn different_scales_do_not_match() {
+        assert!(scales_match(1.25, 1.25));
+        assert!(!scales_match(1.25, 1.5));
+        assert!(!scales_match(1.0, 2.0));
+    }
 }

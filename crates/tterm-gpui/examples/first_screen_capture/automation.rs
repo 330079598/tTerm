@@ -84,25 +84,37 @@ impl Client {
     }
 }
 
-/// Reads a PNG body into RGBA and checks it covers the requested crop.
+/// The physical scale a window reported, from its pixel width.
+pub fn scale_from_width(pixel_width: u32, logical_width: u32) -> f64 {
+    pixel_width as f64 / logical_width as f64
+}
+
+/// Reads a PNG body into RGBA and reports the physical scale it uses.
 ///
 /// macOS can report one extra physical row for a window created at an exact
-/// logical height. The crop removes it, so the visible 800x600 area still
-/// matches the WebKit viewport.
-pub fn png_at_least(bytes: &[u8], expected: (u32, u32)) -> Result<image::RgbaImage, String> {
+/// logical height. The caller crops to the logical size at this scale.
+pub fn png_with_scale(bytes: &[u8], logical_width: u32) -> Result<(image::RgbaImage, f64), String> {
     let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .map_err(|error| format!("the screenshot is not a PNG: {error}"))?
         .to_rgba8();
-    if image.width() != expected.0 || image.height() < expected.1 {
+    let actual_width = image.width();
+    if logical_width == 0 {
         return Err(format!(
-            "the screenshot is {}x{}, expected at least {}x{}; the seeded window geometry was not applied",
-            image.width(),
-            image.height(),
-            expected.0,
-            expected.1
+            "logical width {logical_width} must be greater than zero for a screenshot {actual_width} pixels wide"
         ));
     }
-    Ok(image)
+    if actual_width < logical_width {
+        return Err(format!(
+            "screenshot width {actual_width} is less than logical width {logical_width}"
+        ));
+    }
+    let scale = scale_from_width(image.width(), logical_width);
+    if !scale.is_finite() || scale < 1.0 {
+        return Err(format!(
+            "scale {scale} for logical width {logical_width} and screenshot width {actual_width} is not finite or is below 1.0"
+        ));
+    }
+    Ok((image, scale))
 }
 
 /// Keeps `height` rows starting at `y`, for the settings content crop.

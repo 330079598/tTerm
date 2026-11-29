@@ -2,11 +2,15 @@
 //!
 //! The instance lives under the capture's own base directory. It holds a
 //! synthetic configuration, four synthetic saved SSH profiles and their
-//! groups, a fixed window size and a shell script that prints fixed bytes.
+//! groups, a fixed window size and a native fixture process that prints fixed
+//! bytes.
 //! Nothing here reads a user's configuration, database, keychain or network.
 
+use std::ffi::OsString;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::json;
 use tterm_core::config::AppConfig;
@@ -17,11 +21,15 @@ use tterm_core::profiles::storage::replace_profiles;
 use tterm_core::profiles::types::{ProfileGroup, SavedProfile};
 
 const IDENTIFIER: &str = "com.stone.tTerm.gpui-dev";
+/// The command-line mode that makes the capture binary act as a terminal
+/// fixture instead of opening the application.
+pub const FIXTURE_MODE_ARG: &str = "--first-screen-fixture";
 
 pub struct Instance {
     pub number: u32,
     pub root: PathBuf,
-    pub script: PathBuf,
+    pub program: PathBuf,
+    pub arguments: Vec<OsString>,
 }
 
 pub fn create(
@@ -71,11 +79,15 @@ pub fn create(
     })?;
 
     write_config(&config_dir, theme)?;
-    let script = write_terminal_fixture(&root, &lines)?;
+    let output = write_terminal_fixture(&root, &lines)?;
+    let program = std::env::current_exe()
+        .map_err(|error| format!("could not locate the capture executable: {error}"))?;
+    let arguments = fixture_arguments(&output);
     Ok(Instance {
         number,
         root,
-        script,
+        program,
+        arguments,
     })
 }
 
@@ -117,20 +129,59 @@ fn write_config(config_dir: &Path, theme: &str) -> Result<(), String> {
     fs::write(&path, bytes).map_err(|error| format!("could not write {}: {error}", path.display()))
 }
 
+/// The fixture output path when this process was started as a fixture.
+pub fn fixture_output_path() -> Option<PathBuf> {
+    parse_fixture_output_path(std::env::args_os())
+}
+
+fn parse_fixture_output_path<I>(arguments: I) -> Option<PathBuf>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut arguments = arguments.into_iter();
+    let _program = arguments.next()?;
+    if arguments.next()?.to_str() != Some(FIXTURE_MODE_ARG) {
+        return None;
+    }
+    arguments.next().map(PathBuf::from)
+}
+
+/// Streams the fixed fixture bytes into the terminal and stays alive so the
+/// tab keeps the same prompt state until the capture closes it.
+pub fn run_fixture(output: &Path) -> Result<(), String> {
+    let bytes = fs::read(output)
+        .map_err(|error| format!("could not read {}: {error}", output.display()))?;
+    {
+        let stdout = io::stdout();
+        let mut stdout = stdout.lock();
+        stdout
+            .write_all(&bytes)
+            .map_err(|error| format!("could not write the fixture bytes: {error}"))?;
+        stdout
+            .flush()
+            .map_err(|error| format!("could not flush the fixture bytes: {error}"))?;
+    }
+    loop {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+fn fixture_arguments(output: &Path) -> Vec<OsString> {
+    vec![
+        OsString::from(FIXTURE_MODE_ARG),
+        output.as_os_str().to_os_string(),
+    ]
+}
+
+fn terminal_bytes(lines: &[String]) -> Vec<u8> {
+    lines.join("\r\n").into_bytes()
+}
+
 fn write_terminal_fixture(root: &Path, lines: &[String]) -> Result<PathBuf, String> {
     let output = root.join("terminal-output.bin");
-    // The last line is the waiting prompt, so it gets no final newline: the
-    // same bytes the reference writes keep the cursor on that line.
-    let bytes = lines.join("\r\n").into_bytes();
-    fs::write(&output, bytes)
+    fs::write(&output, terminal_bytes(lines))
         .map_err(|error| format!("could not write {}: {error}", output.display()))?;
-    let script = root.join("terminal-fixture.sh");
-    let body =
-        "#!/bin/sh\ncat \"$(dirname \"$0\")/terminal-output.bin\"\nwhile :; do sleep 60; done\n";
-    fs::write(&script, body)
-        .map_err(|error| format!("could not write {}: {error}", script.display()))?;
-    make_executable(&script)?;
-    Ok(script)
+    Ok(output)
 }
 
 fn create_private_dir(path: &Path) -> Result<(), String> {
@@ -150,14 +201,46 @@ fn create_private_dir(path: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(unix)]
-fn make_executable(path: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-        .map_err(|error| format!("could not make {} executable: {error}", path.display()))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[cfg(not(unix))]
-fn make_executable(_path: &Path) -> Result<(), String> {
-    Err("the first-screen capture harness currently runs on unix only".to_string())
+    #[test]
+    fn fixture_bytes_join_lines_with_crlf_and_no_trailing_newline() {
+        let lines = vec![
+            "first".to_string(),
+            "second".to_string(),
+            "prompt$ ".to_string(),
+        ];
+
+        assert_eq!(
+            terminal_bytes(&lines),
+            b"first\r\nsecond\r\nprompt$ ".to_vec()
+        );
+        assert_eq!(terminal_bytes(&[]), Vec::<u8>::new());
+        assert_eq!(terminal_bytes(&["only".to_string()]), b"only".to_vec());
+    }
+
+    #[test]
+    fn fixture_arguments_round_trip_the_output_path() {
+        let output = Path::new("terminal-output.bin");
+        let arguments = fixture_arguments(output);
+        assert_eq!(
+            arguments,
+            vec![
+                OsString::from(FIXTURE_MODE_ARG),
+                output.as_os_str().to_os_string(),
+            ]
+        );
+
+        let command_line = std::iter::once(OsString::from("capture")).chain(arguments);
+        assert_eq!(
+            parse_fixture_output_path(command_line).as_deref(),
+            Some(output)
+        );
+        assert_eq!(
+            parse_fixture_output_path(vec![OsString::from("capture"), OsString::from("--theme"),]),
+            None
+        );
+    }
 }

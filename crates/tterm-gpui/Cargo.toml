@@ -41,7 +41,8 @@ name = "first_screen_capture"
 path = "examples/first_screen_capture/main.rs"
 # The native-window capture drives the debug automation endpoint.
 required-features = ["automation"]
-test = false
+# The example's fixture tests run without opening a native window.
+test = true
 
 [[example]]
 name = "seed_ssh_check"
