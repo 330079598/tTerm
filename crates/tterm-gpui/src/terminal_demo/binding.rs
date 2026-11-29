@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::watch;
+use tterm_core::connections::quick_connect::QuickConnection;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::prompts::SessionKey;
 use tterm_core::services::AppServices;
@@ -236,6 +237,7 @@ pub struct TabBinding {
     attention: Rc<RefCell<TabAttentionStore>>,
     active: AtomicBool,
     saved_profile_id: Mutex<Option<String>>,
+    quick_connect_target: Mutex<Option<QuickConnection>>,
 }
 
 impl TabBinding {
@@ -249,6 +251,7 @@ impl TabBinding {
             attention,
             active: AtomicBool::new(false),
             saved_profile_id: Mutex::new(None),
+            quick_connect_target: Mutex::new(None),
         }
     }
 
@@ -262,11 +265,44 @@ impl TabBinding {
     }
 
     /// Sets the saved SSH profile a successful session should credit.
+    ///
+    /// A tab that becomes a saved profile no longer records the temporary
+    /// target it was opened for, matching the WebView clearing `quickConnect`.
     pub(crate) fn set_saved_profile_id(&self, profile_id: Option<String>) {
+        let credited = profile_id.is_some();
         *self
             .saved_profile_id
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = profile_id;
+        if credited {
+            self.clear_quick_connect_target();
+        }
+    }
+
+    /// Sets the temporary target this tab records on its first ready
+    /// transition. Only an explicit quick launch sets one; a restored tab
+    /// never does.
+    pub(crate) fn set_quick_connect_target(&self, target: Option<QuickConnection>) {
+        *self
+            .quick_connect_target
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = target;
+    }
+
+    /// Claims the target this tab may record. Taking it makes the claim
+    /// one-shot, so a repeated ready or an automatic reconnect records
+    /// nothing.
+    pub(crate) fn take_quick_connect_target(&self) -> Option<QuickConnection> {
+        self.quick_connect_target
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    /// Drops the pending target because the attempt that set it can no longer
+    /// deliver its first ready, so a late ready must not record it.
+    pub(crate) fn clear_quick_connect_target(&self) {
+        self.set_quick_connect_target(None);
     }
 
     /// The tab these values belong to.

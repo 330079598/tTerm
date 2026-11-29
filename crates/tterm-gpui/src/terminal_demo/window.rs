@@ -471,6 +471,7 @@ impl TabFactory {
                     launch.take_restored_history(),
                 );
                 binding.set_saved_profile_id(saved_profile_id);
+                binding.set_quick_connect_target(launch.quick_connection_target().cloned());
                 let error = binding.scoped_state().start_error().map(str::to_string);
                 (Some(binding), error)
             }

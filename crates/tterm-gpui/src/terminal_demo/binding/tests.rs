@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use tterm_core::connections::quick_connect::QuickConnection;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::ssh::{SshConnectionProgressPayload, SshHostKeyPromptPayload};
 use tterm_core::theme::definitions::get_preset_theme;
@@ -11,7 +12,7 @@ use tterm_terminal::grid::{CellSize, GridSize};
 use tterm_terminal::terminal::{Config, Scroll, Terminal};
 use tterm_terminal_view::view::TerminalViewConfig;
 
-use super::{SessionManager, scoped::ConnectionState};
+use super::{SessionManager, TabBinding, scoped::ConnectionState};
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 
@@ -705,4 +706,39 @@ fn a_capacity_change_wakes_an_attached_visible_view() {
     );
 
     manager.close_tab(tab_id).expect("close the tab");
+}
+
+fn quick_connection() -> QuickConnection {
+    QuickConnection {
+        title: "deploy@web.example".to_string(),
+        username: "deploy".to_string(),
+        host: "web.example".to_string(),
+        port: 2222,
+        private_key_path: Some("/keys/work".to_string()),
+        agent_forward: None,
+        keepalive_interval_secs: None,
+        keepalive_count_max: None,
+        jump_hosts: None,
+    }
+}
+
+#[test]
+fn a_quick_target_is_claimed_once_and_cleared_when_the_tab_becomes_a_profile() {
+    let binding = TabBinding::new(
+        "p2-quick-history".to_string(),
+        Rc::new(RefCell::new(TabAttentionStore::new())),
+    );
+    binding.set_quick_connect_target(Some(quick_connection()));
+    assert!(binding.take_quick_connect_target().is_some());
+    assert!(
+        binding.take_quick_connect_target().is_none(),
+        "a repeated ready or an automatic reconnect finds no target"
+    );
+
+    binding.set_quick_connect_target(Some(quick_connection()));
+    binding.set_saved_profile_id(Some("profile-1".to_string()));
+    assert!(
+        binding.take_quick_connect_target().is_none(),
+        "a tab saved as a profile records no temporary target"
+    );
 }

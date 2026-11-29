@@ -268,9 +268,12 @@ mod tests {
     use tterm_terminal::grid::{CellSize, GridSize};
     use tterm_terminal::terminal::Terminal;
 
-    use super::{SshProfileSelector, folder_launch, local_options_for_choice, ssh_selector};
+    use super::{
+        SshProfileSelector, folder_launch, launch_for_tab, local_options_for_choice, ssh_selector,
+    };
     use crate::terminal_demo::binding::SessionManager;
     use crate::terminal_demo::runtime::test_runtime;
+    use tterm_core::connections::quick_connect::{QuickConnection, build_quick_connect_tab};
     use tterm_core::workspace::local_shells::types::LocalShellChoice;
     use tterm_core::workspace::tab::{ConnectionType, Tab, TabConnection, TabType};
 
@@ -490,5 +493,29 @@ mod tests {
             ..LocalShellChoice::default()
         };
         assert!(local_options_for_choice(&missing_path).is_err());
+    }
+
+    #[test]
+    fn a_restored_quick_tab_offers_no_target_to_record() {
+        let saved = build_quick_connect_tab(&QuickConnection {
+            title: "deploy@web.example".to_string(),
+            username: "deploy".to_string(),
+            host: "web.example".to_string(),
+            port: 2222,
+            private_key_path: None,
+            agent_forward: None,
+            keepalive_interval_secs: None,
+            keepalive_count_max: None,
+            jump_hosts: None,
+        });
+        assert_eq!(saved.quick_connect, Some(true));
+
+        let launch = launch_for_tab(&saved, &AppConfig::default());
+
+        assert!(launch.is_restored());
+        assert!(
+            launch.quick_connection_target().is_none(),
+            "restoring a temporary tab never records another use"
+        );
     }
 }
