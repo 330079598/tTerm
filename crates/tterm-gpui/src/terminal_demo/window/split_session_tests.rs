@@ -146,11 +146,7 @@ fn a_background_tab_shows_a_bell_dot_until_it_is_entered(cx: &mut TestAppContext
     let (root, visual) = cx.add_window_view(|_, cx| make_workspace(&runtime, events, cx));
     let (background_id, background_nonce, active_id, active_nonce) = visual.update(|window, cx| {
         root.update(cx, |workspace, cx| {
-            workspace.tabs.push(|id| {
-                workspace
-                    .factory
-                    .open(id, shell(), &workspace.ui.locale, cx)
-            });
+            workspace.new_tab(window, cx);
             let background = workspace.tabs.active_id();
             let background_nonce = workspace
                 .tabs

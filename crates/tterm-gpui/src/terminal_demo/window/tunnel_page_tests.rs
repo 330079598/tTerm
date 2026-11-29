@@ -302,7 +302,7 @@ fn titlebar_and_page_tab_open_one_route_and_close_returns_focus(cx: &mut TestApp
     click(harness.visual, OPEN_BUTTON_ID);
     assert_eq!(page_count(harness.visual), 1);
     assert!(harness.visual.debug_bounds(TAB_ID).is_some());
-    assert!(harness.visual.debug_bounds("session-tab-1").is_some());
+    assert!(harness.visual.debug_bounds("session-tab-1").is_none());
     assert!(harness.visual.debug_bounds("session-tab-2").is_some());
     harness.visual.update(|_window, cx| {
         let workspace = root.read(cx);
@@ -426,16 +426,16 @@ fn selecting_a_session_tab_leaves_the_page_without_replacing_panes(cx: &mut Test
 
     click(harness.visual, OPEN_BUTTON_ID);
     assert_eq!(page_count(harness.visual), 1);
-    click(harness.visual, "session-tab-1");
+    click(harness.visual, "session-tab-2");
     assert_eq!(page_count(harness.visual), 0);
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
         assert!(!workspace.tunnel_page_is_open());
-        assert_eq!(workspace.tabs.active_id(), 1);
-        assert!(pane_focus(workspace, 1, cx).is_focused(window));
+        assert_eq!(workspace.tabs.active_id(), 2);
+        assert!(pane_focus(workspace, 2, cx).is_focused(window));
         assert_eq!(workspace.visible_ids(), vec![1, 2]);
         assert_eq!(workspace.splits.split_sizes(1, &[]), Some(vec![0.35, 0.65]));
-        assert_sessions_unchanged(workspace, &harness.first, &harness.second, 1);
+        assert_sessions_unchanged(workspace, &harness.first, &harness.second, 2);
         let after = workspace.workspace_snapshot(cx).expect("snapshot");
         let before = before.expect("snapshot");
         assert_eq!(
@@ -463,8 +463,8 @@ fn selecting_a_session_tab_leaves_the_page_without_replacing_panes(cx: &mut Test
     assert_eq!(page_count(harness.visual), 0);
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
-        assert_eq!(workspace.tabs.active_id(), 1);
-        assert!(pane_focus(workspace, 1, cx).is_focused(window));
+        assert_eq!(workspace.tabs.active_id(), 2);
+        assert!(pane_focus(workspace, 2, cx).is_focused(window));
     });
     harness.visual.update(|window, _| window.remove_window());
 }

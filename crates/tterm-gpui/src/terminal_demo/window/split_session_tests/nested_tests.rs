@@ -50,11 +50,7 @@ fn open_nested(visual: &mut VisualTestContext, root: &Entity<Prototype>) {
 fn open_standalone_third(visual: &mut VisualTestContext, root: &Entity<Prototype>) {
     visual.update(|window, cx| {
         root.update(cx, |workspace, cx| {
-            workspace.tabs.push(|id| {
-                workspace
-                    .factory
-                    .open(id, shell(), &workspace.ui.locale, cx)
-            });
+            workspace.new_tab(window, cx);
             workspace.select_tab(1, window, cx);
             workspace.split_tab(2, 1, Edge::Right, window, cx);
             workspace.new_tab(window, cx);
@@ -172,15 +168,11 @@ fn dragging_the_third_tab_onto_the_right_pane_nests_it_below(cx: &mut TestAppCon
         assert!(!workspace.splits.is_split(3));
     });
 
-    let source = visual.update(|window, cx| {
-        window.render_frame(cx);
-        root.read(cx)
-            .overflow
-            .handle
-            .bounds_for_item(2)
-            .expect("third tab is laid out")
-            .center()
-    });
+    visual.update(|window, cx| window.render_frame(cx));
+    let source = visual
+        .debug_bounds("session-tab-3")
+        .expect("standalone tab 3 is laid out")
+        .center();
     visual.simulate_mouse_down(source, MouseButton::Left, Default::default());
     visual.simulate_mouse_move(
         point(source.x + px(24.), source.y),
@@ -243,25 +235,20 @@ fn releasing_a_tab_drag_before_the_next_frame_still_splits_the_pane(cx: &mut Tes
     open_standalone_third(visual, &root);
     visual
         .update(|window, cx| root.update(cx, |workspace, cx| workspace.select_tab(2, window, cx)));
-    let (source, release) = visual.update(|window, cx| {
+    let release = visual.update(|window, cx| {
         window.render_frame(cx);
         let workspace = root.read(cx);
-        let source = workspace
-            .overflow
-            .handle
-            .bounds_for_item(2)
-            .expect("third tab is laid out")
-            .center();
         let pane = workspace
             .tabs
             .get(2)
             .and_then(|tab| tab.view.read(cx).content_bounds())
             .expect("the right-hand pane is laid out");
-        (
-            source,
-            point(pane.center().x, pane.top() + pane.size.height * 0.8),
-        )
+        point(pane.center().x, pane.top() + pane.size.height * 0.8)
     });
+    let source = visual
+        .debug_bounds("session-tab-3")
+        .expect("standalone tab 3 is laid out")
+        .center();
 
     visual.simulate_mouse_down(source, MouseButton::Left, Default::default());
     // Dispatch both events in one update. The test harness draws dirty windows when an

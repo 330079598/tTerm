@@ -39,12 +39,13 @@ fn edge_step(position: Pixels, width: Pixels) -> Pixels {
 impl Prototype {
     pub(super) fn placement(&self, window: &Window) -> Option<Placement> {
         let (id, grab) = self.drag_layout.gesture.get()?;
-        let source = self.tabs.ordered().position(|(tab, _)| tab == id)?;
+        let cards = self.splits.card_active_ids();
+        let source = cards.iter().position(|card| *card == id)?;
         let scroll = &self.overflow.handle;
         if !scroll.bounds().contains(&window.mouse_position()) {
             return None;
         }
-        let slots = (0..self.tabs.ordered().len())
+        let slots = (0..cards.len())
             .map(|index| scroll.bounds_for_item(index))
             .collect::<Option<Vec<_>>>()?;
         let width = slots[source].size.width;
@@ -127,11 +128,9 @@ pub(super) fn drop_target(strip: Div, cx: &Context<Prototype>) -> Div {
         if drag.owner == cx.entity_id()
             && let Some(placement) = this.placement(window)
         {
-            let target = this.tabs.ordered().nth(placement.target).map(|(id, _)| id);
-            if let Some(target) = target
-                && this.tabs.move_to(drag.id, target)
-            {
-                this.mark_workspace_dirty(cx);
+            let target = this.splits.card_active_ids().get(placement.target).copied();
+            if let Some(target) = target {
+                this.move_card(drag.id, target, cx);
             }
         }
         this.drag_layout.gesture.set(None);

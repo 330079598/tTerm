@@ -54,12 +54,15 @@ pub(in crate::terminal_demo::window) fn restore_workspace(
         .as_deref()
         .and_then(|id| internal_ids.get(id).copied())
         .unwrap_or(1);
-    let tabs = Tabs::restore(entries, active)?;
+    let mut tabs = Tabs::restore(entries, active)?;
     let mut splits =
         split_state::SplitState::restore(&snapshot.groups, |id| internal_ids.get(id).copied());
     for (id, _) in tabs.ordered() {
         splits.open(id);
     }
+    // Saved cards and saved tabs must describe the same strip; the card
+    // order is authoritative when they disagree.
+    tabs.reorder(&splits.tab_order());
     Some(RestoredWorkspace {
         tabs,
         splits,

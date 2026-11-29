@@ -73,28 +73,71 @@ impl WindowTab {
 
 struct Row {
     id: usize,
-    number: usize,
+    number: Option<usize>,
     title: String,
     host: String,
+    pane: bool,
+    matches_card: bool,
+}
+
+fn first_target(rows: &[Row]) -> Option<usize> {
+    let first = rows.first()?;
+    if !first.pane && first.matches_card {
+        return Some(first.id);
+    }
+    rows.iter().find(|row| row.pane).map(|row| row.id)
 }
 
 impl Prototype {
     fn matching_rows(&self, query: &str, cx: &App) -> Vec<Row> {
         let query = query.trim().to_lowercase();
-        self.tabs
-            .ordered()
-            .enumerate()
-            .filter_map(|(index, (id, tab))| {
-                let number = index + 1;
-                let title = tab.display_title(self.ui.locale.read(cx));
-                tab.search.matches(number, &title, &query).then(|| Row {
+        let mut rows = Vec::new();
+        for (index, active) in self.splits.card_active_ids().into_iter().enumerate() {
+            let number = index + 1;
+            let Some(tab) = self.tabs.get(active) else {
+                continue;
+            };
+            let title = tab.display_title(self.ui.locale.read(cx));
+            let host = tab.search.host.clone();
+            let matches_card = query.is_empty() || tab.search.matches(number, &title, &query);
+            let mut panes = Vec::new();
+            let pane_ids = self.splits.card_panes(active);
+            if pane_ids.len() > 1 {
+                for pane in pane_ids {
+                    let Some(pane_tab) = self.tabs.get(pane) else {
+                        continue;
+                    };
+                    let pane_title = pane_tab.display_title(self.ui.locale.read(cx));
+                    let pane_matches =
+                        query.is_empty() || pane_tab.search.matches(number, &pane_title, &query);
+                    if pane_matches {
+                        panes.push((pane, pane_title, pane_tab.search.host.clone()));
+                    }
+                }
+            }
+            if !query.is_empty() && !matches_card && panes.is_empty() {
+                continue;
+            }
+            rows.push(Row {
+                id: active,
+                number: Some(number),
+                title,
+                host,
+                pane: false,
+                matches_card,
+            });
+            for (id, title, host) in panes {
+                rows.push(Row {
                     id,
-                    number,
+                    number: None,
                     title,
-                    host: tab.search.host.clone(),
-                })
-            })
-            .collect()
+                    host,
+                    pane: true,
+                    matches_card: false,
+                });
+            }
+        }
+        rows
     }
 
     pub(super) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -110,9 +153,10 @@ impl Prototype {
             |this, field, event, window, cx| match event {
                 InputEvent::Change => cx.notify(),
                 InputEvent::PressEnter { .. } => {
-                    if let Some(row) = this.matching_rows(&field.read(cx).value(), cx).first() {
+                    let rows = this.matching_rows(&field.read(cx).value(), cx);
+                    if let Some(id) = first_target(&rows) {
                         this.picker = None;
-                        this.select_tab(row.id, window, cx);
+                        this.select_tab(id, window, cx);
                     }
                 }
                 _ => {}
@@ -155,11 +199,18 @@ impl Prototype {
         if rows.is_empty() {
             results = results.child(div().p_2().child(text(locale, keys::TAB_NO_MATCH)));
         }
-        for row in rows {
+        for (row_index, row) in rows.into_iter().enumerate() {
             let id = row.id;
+            let number = row.number;
+            let row_selector = if row.pane {
+                format!("tab-picker-pane-{id}")
+            } else {
+                format!("tab-picker-card-{}-{id}", number.unwrap_or(0))
+            };
             results = results.child(
                 div()
-                    .id(("tab-picker-row", id))
+                    .id(("tab-picker-row", row_index))
+                    .debug_selector(move || row_selector.clone())
                     .flex()
                     .items_center()
                     .gap_2()
@@ -167,6 +218,7 @@ impl Prototype {
                     .h(px(32.))
                     .rounded_sm()
                     .cursor_pointer()
+                    .when(row.pane, |row| row.pl_6())
                     .when(id == self.tabs.active_id(), |row| {
                         row.bg(hsla(colors.tab_active, 1.))
                     })
@@ -174,7 +226,7 @@ impl Prototype {
                     .child(
                         div()
                             .text_color(hsla(colors.muted_foreground, 1.))
-                            .child(row.number.to_string()),
+                            .child(number.map(|number| number.to_string()).unwrap_or_default()),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(row.title))
                     .child(div().truncate().child(row.host))

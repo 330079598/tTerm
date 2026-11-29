@@ -16,6 +16,8 @@ use tterm_core::workspace::tab_groups::{
     remove_tabs_from_groups, resize_split, toggle_zoom, ungroup_panes,
 };
 use tterm_core::workspace::tab_groups_persistence::RestoredTabGroup;
+use tterm_core::workspace::tab_navigation::get_sibling_tab_id;
+use tterm_core::workspace::tab_navigation::get_tab_id_at_position;
 
 pub(super) const FOCUS_ACTIONS: [KeymapActionId; 6] = [
     KeymapActionId::WorkspaceFocusNextPane,
@@ -135,6 +137,91 @@ impl SplitState {
 
     pub(super) fn group_for(&self, tab: usize) -> Option<&TabGroup> {
         find_group_of_tab(&self.groups, &tab.to_string())
+    }
+
+    /// The pane each displayed card shows, in the order the strip displays
+    /// the cards.
+    pub(super) fn card_active_ids(&self) -> Vec<usize> {
+        self.groups
+            .iter()
+            .filter_map(|group| parse_tab_id(&group.active_tab_id))
+            .collect()
+    }
+
+    /// Every pane of the card holding `tab`, in the order its split lists them.
+    pub(super) fn card_panes(&self, tab: usize) -> Vec<usize> {
+        self.group_for(tab)
+            .map(|group| {
+                get_pane_ids(&group.root)
+                    .iter()
+                    .filter_map(|id| parse_tab_id(id))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The strip position of the card holding `tab`.
+    pub(super) fn card_index(&self, tab: usize) -> Option<usize> {
+        let key = tab.to_string();
+        self.groups
+            .iter()
+            .position(|group| get_pane_ids(&group.root).contains(&key))
+    }
+
+    /// Every pane in card order, group by group.
+    ///
+    /// The tab collection follows this order so saved tabs and saved cards
+    /// describe the same strip.
+    pub(super) fn tab_order(&self) -> Vec<usize> {
+        self.groups
+            .iter()
+            .flat_map(|group| get_pane_ids(&group.root))
+            .filter_map(|id| parse_tab_id(&id))
+            .collect()
+    }
+
+    /// Moves the whole card holding `source` to the position of the card
+    /// holding `target`.
+    pub(super) fn move_card(&mut self, source: usize, target: usize) -> bool {
+        let (Some(from), Some(to)) = (self.card_index(source), self.card_index(target)) else {
+            return false;
+        };
+        if from == to {
+            return false;
+        }
+        let group = self.groups.remove(from);
+        self.groups.insert(to, group);
+        true
+    }
+
+    /// The pane a switch-to-nth position names: the card sitting at that
+    /// position in the tab bar, showing the pane it focused last.
+    ///
+    /// Position nine names the last card, however many there are.
+    pub(super) fn active_id_at_position(&self, position: usize) -> Option<usize> {
+        let cards = self
+            .card_active_ids()
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>();
+        get_tab_id_at_position(&cards, i64::try_from(position).ok()?)
+            .as_deref()
+            .and_then(parse_tab_id)
+    }
+
+    /// The pane a next or previous tab shortcut moves to: the neighbouring
+    /// card in the strip, wrapping in either direction, showing the pane that
+    /// card focused last.
+    pub(super) fn sibling_card(&self, active: usize, offset: i64) -> Option<usize> {
+        let active = active.to_string();
+        let cards = self
+            .card_active_ids()
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>();
+        get_sibling_tab_id(&cards, Some(active.as_str()), offset)
+            .as_deref()
+            .and_then(parse_tab_id)
     }
 
     /// The full tree of the card holding `tab`, including panes hidden by a zoom.
@@ -464,6 +551,50 @@ mod tests {
                 &[0.3, 0.7]
             ))
         );
+    }
+
+    #[test]
+    fn switch_positions_name_cards_and_target_the_last_focused_pane() {
+        let mut state = SplitState::new(1);
+        state.open(2);
+        state.open(3);
+        assert!(state.split(2, 1, Edge::Right));
+
+        assert_eq!(state.active_id_at_position(1), Some(2));
+        assert_eq!(state.active_id_at_position(2), Some(3));
+        assert_eq!(state.active_id_at_position(3), None);
+        assert_eq!(state.active_id_at_position(9), Some(3));
+
+        // Focusing the split's other pane renames the target, not the slot.
+        assert!(state.focus(1));
+        assert_eq!(state.active_id_at_position(1), Some(1));
+        assert_eq!(state.active_id_at_position(2), Some(3));
+    }
+
+    #[test]
+    fn moving_a_card_reorders_tabs_and_survives_saved_restore() {
+        let mut state = SplitState::new(1);
+        state.open(2);
+        state.open(3);
+        assert!(state.split(2, 1, Edge::Right));
+        assert_eq!(state.tab_order(), vec![1, 2, 3]);
+
+        // Moving the standalone card before the split keeps both panes of the
+        // split together and makes the tab order follow the card order.
+        assert!(state.move_card(3, 2));
+        assert_eq!(state.tab_order(), vec![3, 1, 2]);
+        assert_eq!(state.card_active_ids(), vec![3, 2]);
+        assert!(!state.move_card(1, 2));
+
+        let saved = state.saved_groups(|id| Some(format!("tab-{id}")));
+        let mut restored = SplitState::restore(&saved, |id| {
+            id.strip_prefix("tab-").and_then(|id| id.parse().ok())
+        });
+        for id in state.tab_order() {
+            restored.open(id);
+        }
+        assert_eq!(restored.tab_order(), vec![3, 1, 2]);
+        assert_eq!(restored.card_active_ids(), vec![3, 2]);
     }
 
     #[test]

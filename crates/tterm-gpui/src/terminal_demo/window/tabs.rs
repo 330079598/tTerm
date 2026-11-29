@@ -52,9 +52,6 @@ impl<T> Tabs<T> {
     pub(super) fn active_id(&self) -> usize {
         self.entries[self.active_index].0
     }
-    pub(super) fn active_index(&self) -> usize {
-        self.active_index
-    }
     pub(super) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -78,16 +75,40 @@ impl<T> Tabs<T> {
         self.entries.iter().position(|entry| entry.0 == id)
     }
 
-    pub(super) fn move_to(&mut self, source: usize, target: usize) -> bool {
-        let (Some(from), Some(to)) = (self.position(source), self.position(target)) else {
-            return false;
-        };
-        if from == to {
+    /// Puts every entry into card order, which is the order the strip shows.
+    ///
+    /// The active tab keeps its identity rather than its old index, so
+    /// reordering never changes which session receives input.
+    pub(super) fn reorder(&mut self, order: &[usize]) -> bool {
+        if order.len() != self.entries.len() {
             return false;
         }
+        let mut seen = vec![false; self.entries.len()];
+        let mut positions = Vec::with_capacity(order.len());
+        for id in order {
+            let Some(index) = self.position(*id) else {
+                return false;
+            };
+            if seen[index] {
+                return false;
+            }
+            seen[index] = true;
+            positions.push(index);
+        }
         let selected = self.active_id();
-        let entry = self.entries.remove(from);
-        self.entries.insert(to, entry);
+        let mut entries = std::mem::take(&mut self.entries)
+            .into_iter()
+            .map(Some)
+            .collect::<Vec<_>>();
+        let mut reordered = Vec::with_capacity(entries.len());
+        for index in positions {
+            let Some(entry) = entries[index].take() else {
+                self.entries = entries.into_iter().flatten().collect();
+                return false;
+            };
+            reordered.push(entry);
+        }
+        self.entries = reordered;
         self.select(selected);
         true
     }
@@ -166,14 +187,14 @@ mod tests {
         }
         tabs.select(2);
         let session = std::ptr::from_ref(&**tabs.active());
-        assert!(tabs.move_to(4, 1));
-        assert_eq!(tabs.active_index(), 2);
-        assert!(tabs.move_to(2, 3));
-        assert_eq!(tabs.active_index(), 3);
+        assert!(tabs.reorder(&[4, 1, 2, 3]));
+        assert_eq!(tabs.active_index, 2);
+        assert!(tabs.reorder(&[4, 1, 3, 2]));
+        assert_eq!(tabs.active_index, 3);
         assert_eq!(std::ptr::from_ref(&**tabs.active()), session);
-        assert!(!tabs.move_to(1, 1));
-        assert!(!tabs.move_to(5, 2));
-        assert!(!tabs.move_to(2, 5));
+        assert!(!tabs.reorder(&[4, 1, 2]));
+        assert!(!tabs.reorder(&[4, 1, 1, 2]));
+        assert!(!tabs.reorder(&[4, 1, 2, 5]));
         assert_eq!(
             tabs.ordered().map(|(id, _)| id).collect::<Vec<_>>(),
             [4, 1, 3, 2]
@@ -185,5 +206,25 @@ mod tests {
         tabs.select(4);
         tabs.close(4);
         assert_eq!(tabs.active_id(), 1);
+    }
+
+    #[test]
+    fn reordering_to_card_order_keeps_the_selected_tab() {
+        let mut tabs = Tabs::new("first");
+        tabs.push(|_| "second");
+        tabs.push(|_| "third");
+        tabs.select(2);
+
+        assert!(tabs.reorder(&[3, 2, 1]));
+        assert_eq!(
+            tabs.ordered().map(|(id, _)| id).collect::<Vec<_>>(),
+            [3, 2, 1]
+        );
+        assert_eq!(tabs.active_id(), 2);
+        assert!(!tabs.reorder(&[1, 1, 2]));
+        assert_eq!(
+            tabs.ordered().map(|(id, _)| id).collect::<Vec<_>>(),
+            [3, 2, 1]
+        );
     }
 }

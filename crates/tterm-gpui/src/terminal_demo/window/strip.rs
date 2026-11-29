@@ -17,8 +17,8 @@ use super::{
 
 pub(super) fn register_actions(router: &KeymapRouter) {
     use KeymapActionId::{
-        SettingsOpen, TabsCloseActive, TabsNext, TabsPrev, TerminalFind, WorkspaceNewTab,
-        WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
+        SettingsOpen, TabsCloseActive, TabsNext, TabsPrev, TabsSwitchToNth, TerminalFind,
+        WorkspaceNewTab, WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
         WorkspaceTogglePaneZoom,
     };
     for action in [
@@ -38,6 +38,18 @@ pub(super) fn register_actions(router: &KeymapRouter) {
     {
         router.register(action, Box::new(|_, _| true));
     }
+    // A switch chord whose key names no number selects no tab, so the key
+    // keeps going to the terminal instead of being swallowed.
+    router.register(
+        TabsSwitchToNth,
+        Box::new(|_, chord| tab_position(&chord.key).is_some()),
+    );
+}
+
+/// The 1-based tab position a switch-to-nth chord names, taken from the key
+/// that matched its binding.
+fn tab_position(key: &str) -> Option<usize> {
+    key.parse().ok()
 }
 
 impl WindowTab {
@@ -69,6 +81,11 @@ impl WindowTab {
 impl Prototype {
     pub(super) fn visible_ids(&self) -> Vec<usize> {
         self.splits.visible_ids(self.tabs.active_id())
+    }
+
+    /// Keeps the tab collection in the same order as the strip's cards.
+    fn sync_tab_order(&mut self) {
+        self.tabs.reorder(&self.splits.tab_order());
     }
 
     pub(super) fn refresh_panes(
@@ -122,6 +139,7 @@ impl Prototype {
         {
             return;
         }
+        self.sync_tab_order();
         self.tabs.select(source);
         self.refresh_panes(previous, window, cx);
         self.mark_workspace_dirty(cx);
@@ -152,6 +170,21 @@ impl Prototype {
         self.open_shell_choice(choice, None, window, cx);
     }
 
+    /// Moves a whole card and keeps the saved tab order in step with it.
+    pub(super) fn move_card(
+        &mut self,
+        source: usize,
+        target: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.splits.move_card(source, target) {
+            return false;
+        }
+        self.sync_tab_order();
+        self.mark_workspace_dirty(cx);
+        true
+    }
+
     fn split_shell(&mut self, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
         let original = self.tabs.active_id();
         if !self.tabs.active().live_default_shell() || self.splits.is_split(original) {
@@ -174,6 +207,7 @@ impl Prototype {
         }
         self.splits.open(new);
         if self.tabs.active().live_default_shell() && self.splits.split(new, original, edge) {
+            self.sync_tab_order();
             self.refresh_panes(previous, window, cx);
             self.mark_workspace_dirty(cx);
         } else {
@@ -187,6 +221,7 @@ impl Prototype {
     fn restore_single_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.visible_ids();
         if self.splits.ungroup(self.tabs.active_id()) {
+            self.sync_tab_order();
             self.refresh_panes(previous, window, cx);
             self.mark_workspace_dirty(cx);
         } else {
@@ -215,6 +250,7 @@ impl Prototype {
         let was_active = id == self.tabs.active_id();
         let peer = self.splits.close(id);
         self.release_tab(id);
+        self.sync_tab_order();
         if was_active {
             if let Some(peer) = peer {
                 self.tabs.select(peer);
@@ -316,8 +352,27 @@ impl Prototype {
                 self.close_tab(self.tabs.active_id(), window, cx)
             }
             Some(action @ (KeymapActionId::TabsNext | KeymapActionId::TabsPrev)) => {
-                if let Some(id) = self.tabs.neighbour(action == KeymapActionId::TabsNext) {
-                    self.select_tab(id, window, cx);
+                let offset = if action == KeymapActionId::TabsNext {
+                    1
+                } else {
+                    -1
+                };
+                let target = self.splits.sibling_card(self.tabs.active_id(), offset);
+                // A single card, or no card at all, leaves focus where it is;
+                // the flash still shows the chord was received.
+                match target {
+                    Some(id) if id != self.tabs.active_id() => self.select_tab(id, window, cx),
+                    _ => self.nudge_active_tab(cx),
+                }
+            }
+            Some(KeymapActionId::TabsSwitchToNth) => {
+                let target = tab_position(&event.keystroke.key)
+                    .and_then(|position| self.splits.active_id_at_position(position));
+                // Naming the active tab, or no card at all, leaves focus where
+                // it is; the flash still shows the chord was received.
+                match target {
+                    Some(id) if id != self.tabs.active_id() => self.select_tab(id, window, cx),
+                    _ => self.nudge_active_tab(cx),
                 }
             }
             Some(action) if FOCUS_ACTIONS.contains(&action) => {
@@ -367,11 +422,13 @@ impl Prototype {
         let locale = self.ui.locale.read(cx);
         let new = locale.text(keys::TAB_NEW).unwrap_or_else(|_| "+".into());
         let close = locale.text(keys::TAB_CLOSE).unwrap_or_else(|_| "×".into());
-        let tabs = self.tabs.ordered();
-        let index = self.tabs.active_index();
-        let closable = tabs.len() > 1;
+        let cards = self.splits.card_active_ids();
+        let closable = self.tabs.len() > 1;
         let page_open = self.tunnel_page_is_open();
-        for (index, (id, tab)) in tabs.enumerate() {
+        for (position, id) in cards.iter().copied().enumerate() {
+            let Some(tab) = self.tabs.get(id) else {
+                continue;
+            };
             let pending = tab.title.lock().ok().and_then(|mut title| title.take());
             if let Some(update) = classify_title_update(pending) {
                 *tab.program_title.borrow_mut() = match update {
@@ -380,8 +437,13 @@ impl Prototype {
                 };
             }
             let label = tab.display_title(self.ui.locale.read(cx));
+            let number = position + 1;
             let active = !page_open && self.tabs.active_id() == id;
             let group = format!("session-tab-{id}");
+            let number_selector = format!("tab-card-number-{number}-{id}");
+            let title_selector = format!("tab-card-title-{id}-{label}");
+            let pane_count = self.splits.card_panes(id).len();
+            let pane_count_selector = format!("tab-card-pane-count-{id}");
             let mut item = div()
                 .id(("session-tab", id))
                 .debug_selector(move || format!("session-tab-{id}"))
@@ -431,10 +493,11 @@ impl Prototype {
                 })
                 .child(
                     div()
+                        .debug_selector(move || number_selector.clone())
                         .min_w(px(12.))
                         .text_size(px(11.))
                         .opacity(if active { 0.72 } else { 0.55 })
-                        .child((index + 1).to_string()),
+                        .child(number.to_string()),
                 )
                 .when(icons, |item| {
                     item.child(icon(
@@ -445,6 +508,7 @@ impl Prototype {
                 })
                 .child(
                     div()
+                        .debug_selector(move || title_selector.clone())
                         .min_w_0()
                         .flex_1()
                         .truncate()
@@ -452,6 +516,15 @@ impl Prototype {
                         .when(active, |label| label.font_weight(FontWeight(500.)))
                         .child(label.clone()),
                 )
+                .when(pane_count > 1, |item| {
+                    item.child(
+                        div()
+                            .debug_selector(move || pane_count_selector.clone())
+                            .text_size(px(10.))
+                            .opacity(0.7)
+                            .child(pane_count.to_string()),
+                    )
+                })
                 .when_some(self.attention_dot(tab), |item, dot| item.child(dot))
                 .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)));
             if closable {
@@ -461,7 +534,7 @@ impl Prototype {
             }
             let shift = placement
                 .as_ref()
-                .map_or(0., |layout| layout.displacement(index));
+                .map_or(0., |layout| layout.displacement(position));
             let offset = self.drag_layout.motion.offset(id, shift, now);
             let hidden = self
                 .drag_layout
@@ -475,10 +548,29 @@ impl Prototype {
                     .child(item.left(px(offset)).when(hidden, |item| item.opacity(0.))),
             );
         }
+        self.finish_strip(strip, &cards, page_open, new, cx)
+    }
+
+    fn finish_strip(
+        &mut self,
+        mut strip: Div,
+        cards: &[usize],
+        page_open: bool,
+        new: String,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let colors = self.ui.theme.colors;
         if page_open {
             strip = strip.child(self.tunnel_page_tab(cx));
         }
-        let focus_index = if page_open { self.tabs.len() } else { index };
+        let focus_index = if page_open {
+            cards.len()
+        } else {
+            cards
+                .iter()
+                .position(|card| *card == self.tabs.active_id())
+                .unwrap_or(0)
+        };
         let viewport = self.overflow.wrap(
             super::drag::drop_target(strip, cx),
             self.tabs.active_id(),

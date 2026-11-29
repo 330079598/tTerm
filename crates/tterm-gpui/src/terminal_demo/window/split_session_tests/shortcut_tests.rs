@@ -1,5 +1,94 @@
 use super::*;
+use crate::terminal_demo::session::Session;
+use gpui_kit::{Keystroke, Modifiers};
+use tterm_core::keymap::actions::KeymapActionId;
+use tterm_core::keymap::config::{default_keymap_config, resolve_effective_keymap};
 use tterm_core::workspace::tab_groups::{PaneNode, SplitOrientation};
+
+fn press_chord(visual: &mut VisualTestContext, chord: &str) {
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.simulate_keystrokes(chord);
+}
+
+/// The chord the shared keymap currently binds at `index` for an action,
+/// named the way GPUI parses keystrokes.
+fn default_chord(action: KeymapActionId, index: usize) -> String {
+    let bindings = resolve_effective_keymap(&default_keymap_config(), cfg!(target_os = "macos"));
+    let chord = bindings[&action]
+        .as_ref()
+        .expect("the shared keymap binds the tab shortcut by default")[index]
+        .clone();
+    let chord = chord.replace(
+        "mod+",
+        if cfg!(target_os = "macos") {
+            "cmd-"
+        } else {
+            "ctrl-"
+        },
+    );
+    chord.replace('+', "-")
+}
+
+/// Presses the chord the shared keymap currently binds to a 1-based position.
+fn press_default_nth(visual: &mut VisualTestContext, position: usize) {
+    let chord = default_chord(KeymapActionId::TabsSwitchToNth, position - 1);
+    press_chord(visual, &chord);
+}
+
+/// Presses the chord the shared keymap currently binds to a tab action.
+fn press_default_tab(visual: &mut VisualTestContext, action: KeymapActionId) {
+    let chord = default_chord(action, 0);
+    press_chord(visual, &chord);
+}
+
+fn add_tabs(root: &Entity<Prototype>, visual: &mut VisualTestContext, count: usize) {
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            for _ in 0..count {
+                workspace.new_tab(window, cx);
+            }
+        })
+    });
+}
+
+fn tab_sessions(root: &Entity<Prototype>, visual: &mut VisualTestContext) -> [Arc<Session>; 3] {
+    visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        [1, 2, 3].map(|id| {
+            workspace
+                .tabs
+                .get(id)
+                .expect("the tab was opened")
+                .binding
+                .as_ref()
+                .expect("the tab has a binding")
+                .session()
+                .expect("the session is live")
+        })
+    })
+}
+
+fn active_session(root: &Entity<Prototype>, cx: &gpui_kit::App) -> Arc<Session> {
+    root.read(cx)
+        .tabs
+        .active()
+        .binding
+        .as_ref()
+        .expect("the tab has a binding")
+        .session()
+        .expect("the session is live")
+}
+
+fn wait_for_output(model: &Terminal, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !output(model).contains(expected) {
+        assert!(
+            Instant::now() < deadline,
+            "the terminal did not receive {expected}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
 
 fn with_workspace(
     cx: &mut TestAppContext,
@@ -31,8 +120,7 @@ fn press(visual: &mut VisualTestContext, suffix: &str) {
     } else {
         "ctrl"
     };
-    visual.update(|window, cx| window.render_frame(cx));
-    visual.simulate_keystrokes(&format!("{modifier}-{suffix}"));
+    press_chord(visual, &format!("{modifier}-{suffix}"));
 }
 
 fn verify_split(cx: &mut TestAppContext, config: AppConfig, key: &str, axis: SplitOrientation) {
@@ -173,6 +261,445 @@ fn split_does_not_duplicate_exec_programs(cx: &mut TestAppContext) {
             assert!(workspace.factory.sessions.tab("gpui-2").is_none());
         });
     });
+}
+
+#[gpui_kit::test]
+fn switch_to_nth_selects_one_based_display_positions(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        CommandSpec::Shell,
+        AppConfig::default(),
+        |root, visual| {
+            add_tabs(&root, visual, 2);
+            let sessions = tab_sessions(&root, visual);
+            for (position, tab) in [(1, 1), (3, 3), (2, 2), (9, 3)] {
+                press_default_nth(visual, position);
+                visual.update(|window, cx| {
+                    let workspace = root.read(cx);
+                    check_visible(workspace, &[tab], tab, window, cx);
+                    assert!(
+                        Arc::ptr_eq(&active_session(&root, cx), &sessions[tab - 1]),
+                        "position {position} selected tab {tab}"
+                    );
+                });
+            }
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn switch_to_nth_follows_reordered_tabs_and_keeps_their_sessions(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        CommandSpec::Shell,
+        AppConfig::default(),
+        |root, visual| {
+            add_tabs(&root, visual, 2);
+            let sessions = tab_sessions(&root, visual);
+            visual.update(|window, cx| {
+                root.update(cx, |workspace, cx| {
+                    assert!(workspace.move_card(3, 1, cx));
+                    workspace.select_tab(1, window, cx);
+                    assert_eq!(
+                        workspace
+                            .tabs
+                            .ordered()
+                            .map(|(id, _)| id)
+                            .collect::<Vec<_>>(),
+                        [3, 1, 2]
+                    );
+                })
+            });
+
+            press_default_nth(visual, 1);
+            visual.update(|window, cx| {
+                let workspace = root.read(cx);
+                check_visible(workspace, &[3], 3, window, cx);
+                assert!(Arc::ptr_eq(&active_session(&root, cx), &sessions[2]));
+            });
+
+            press_default_nth(visual, 3);
+            visual.update(|window, cx| {
+                let workspace = root.read(cx);
+                check_visible(workspace, &[2], 2, window, cx);
+                assert!(Arc::ptr_eq(&active_session(&root, cx), &sessions[1]));
+            });
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn switch_to_nth_without_a_target_keeps_focus_and_input(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        CommandSpec::Shell,
+        AppConfig::default(),
+        |root, visual| {
+            add_tabs(&root, visual, 1);
+            visual.update(|window, cx| {
+                root.update(cx, |workspace, cx| workspace.select_tab(1, window, cx))
+            });
+            let models = visual.update(|_, cx| {
+                let workspace = root.read(cx);
+                [1, 2].map(|id| {
+                    workspace
+                        .tabs
+                        .get(id)
+                        .expect("the tab was opened")
+                        .binding
+                        .as_ref()
+                        .expect("the tab has a binding")
+                        .session()
+                        .expect("the session is live")
+                        .model()
+                })
+            });
+
+            press_default_nth(visual, 5);
+            visual.update(|window, cx| {
+                let workspace = root.read(cx);
+                check_visible(workspace, &[1], 1, window, cx);
+                assert_eq!(
+                    workspace.nudge.map(|(id, _)| id),
+                    Some(1),
+                    "a missing position flashes the active tab"
+                );
+            });
+
+            send_marker(visual, &models[0], "stillfocused");
+            assert!(output(&models[0]).contains("stillfocused"));
+            assert!(!output(&models[1]).contains("stillfocused"));
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn switch_to_nth_focuses_the_card_that_holds_the_named_pane(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        CommandSpec::Shell,
+        AppConfig::default(),
+        |root, visual| {
+            press(visual, "\\");
+            visual.update(|window, cx| {
+                root.update(cx, |workspace, cx| {
+                    check_visible(workspace, &[1, 2], 2, window, cx);
+                    workspace.new_tab(window, cx);
+                    check_visible(workspace, &[3], 3, window, cx);
+                })
+            });
+
+            // The first card is the split; its focused pane is still 2, so
+            // the shortcut restores the card instead of selecting pane 1.
+            press_default_nth(visual, 1);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[1, 2], 2, window, cx);
+            });
+
+            // The standalone tab is the second card, so position two names it
+            // even though it is the third tab in the strip.
+            press_default_nth(visual, 2);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[3], 3, window, cx);
+            });
+
+            // Only two cards exist, so position three names none and the
+            // chord only flashes the card in front.
+            press_default_nth(visual, 3);
+            visual.update(|window, cx| {
+                let workspace = root.read(cx);
+                check_visible(workspace, &[3], 3, window, cx);
+                assert_eq!(workspace.nudge.map(|(id, _)| id), Some(3));
+            });
+
+            // Position nine is the last card, the standalone tab.
+            press_default_nth(visual, 1);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[1, 2], 2, window, cx);
+            });
+            press_default_nth(visual, 9);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[3], 3, window, cx);
+            });
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn switch_to_nth_keeps_card_positions_after_a_tab_drag(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        CommandSpec::Shell,
+        AppConfig::default(),
+        |root, visual| {
+            press(visual, "\\");
+            visual.update(|window, cx| {
+                root.update(cx, |workspace, cx| {
+                    workspace.new_tab(window, cx);
+                    assert!(workspace.move_card(3, 2, cx));
+                    assert_eq!(
+                        workspace
+                            .tabs
+                            .ordered()
+                            .map(|(id, _)| id)
+                            .collect::<Vec<_>>(),
+                        [3, 1, 2]
+                    );
+                })
+            });
+
+            visual.update(|window, cx| window.render_frame(cx));
+            assert!(visual.debug_bounds("session-tab-1").is_none());
+            let tab2 = visual.debug_bounds("session-tab-2").unwrap();
+            let tab3 = visual.debug_bounds("session-tab-3").unwrap();
+            assert!(tab3.origin.x < tab2.origin.x);
+            let group_x = tab2.origin.x;
+
+            press_default_nth(visual, 1);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[3], 3, window, cx);
+            });
+            press_default_nth(visual, 2);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[1, 2], 2, window, cx);
+            });
+
+            visual.update(|window, cx| {
+                root.update(cx, |workspace, cx| workspace.focus_pane(1, window, cx))
+            });
+            // Focusing the card's other pane renames the target, not the slot.
+            visual.update(|window, cx| window.render_frame(cx));
+            assert!(visual.debug_bounds("session-tab-2").is_none());
+            let tab1 = visual.debug_bounds("session-tab-1").unwrap();
+            assert_eq!(tab1.origin.x, group_x);
+            press_default_nth(visual, 2);
+            visual.update(|window, cx| {
+                let workspace = root.read(cx);
+                check_visible(workspace, &[1, 2], 1, window, cx);
+                assert_eq!(workspace.nudge.map(|(id, _)| id), Some(1));
+            });
+
+            press_default_nth(visual, 1);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[3], 3, window, cx);
+            });
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn switch_to_nth_honors_a_custom_binding(cx: &mut TestAppContext) {
+    let mut config = AppConfig::default();
+    config
+        .keymap
+        .bindings
+        .insert("tabs.switchToNth".into(), Some(vec!["ctrl+alt+2".into()]));
+    with_workspace(cx, CommandSpec::Shell, config, |root, visual| {
+        add_tabs(&root, visual, 2);
+        press_chord(visual, "ctrl-alt-2");
+        visual.update(|window, cx| {
+            check_visible(root.read(cx), &[2], 2, window, cx);
+        });
+
+        visual.update(|window, cx| {
+            root.update(cx, |workspace, cx| workspace.select_tab(1, window, cx))
+        });
+        // The overridden default is no longer bound, so it does not even
+        // flash the active tab.
+        press_default_nth(visual, 2);
+        visual.update(|window, cx| {
+            let workspace = root.read(cx);
+            check_visible(workspace, &[1], 1, window, cx);
+            assert!(workspace.nudge.is_none());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn unbound_switch_to_nth_leaves_the_chord_to_the_terminal(cx: &mut TestAppContext) {
+    let mut config = AppConfig::default();
+    config
+        .keymap
+        .bindings
+        .insert("tabs.switchToNth".into(), None);
+    with_workspace(cx, CommandSpec::Shell, config, |root, visual| {
+        add_tabs(&root, visual, 1);
+        visual.update(|window, cx| {
+            root.update(cx, |workspace, cx| workspace.select_tab(1, window, cx))
+        });
+
+        press_default_nth(visual, 2);
+        visual.update(|window, cx| {
+            let workspace = root.read(cx);
+            check_visible(workspace, &[1], 1, window, cx);
+            assert!(workspace.nudge.is_none(), "the unbound action never ran");
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn switch_to_nth_declines_a_chord_whose_key_is_not_a_number(cx: &mut TestAppContext) {
+    let mut config = AppConfig::default();
+    config
+        .keymap
+        .bindings
+        .insert("tabs.switchToNth".into(), Some(vec!["shift+p".into()]));
+    with_workspace(cx, CommandSpec::Shell, config, |root, visual| {
+        add_tabs(&root, visual, 1);
+        visual.update(|window, cx| {
+            root.update(cx, |workspace, cx| workspace.select_tab(1, window, cx))
+        });
+        let model = visual.update(|_, cx| {
+            root.read(cx)
+                .tabs
+                .active()
+                .binding
+                .as_ref()
+                .expect("the tab has a binding")
+                .session()
+                .expect("the session is live")
+                .model()
+        });
+
+        visual.update(|window, cx| {
+            window.dispatch_keystroke(
+                Keystroke {
+                    modifiers: Modifiers {
+                        shift: true,
+                        ..Modifiers::default()
+                    },
+                    key: "p".into(),
+                    key_char: Some("P".into()),
+                },
+                cx,
+            );
+        });
+        visual.simulate_keystrokes("z z q");
+
+        wait_for_output(&model, "Pzzq");
+        visual.update(|window, cx| {
+            let workspace = root.read(cx);
+            check_visible(workspace, &[1], 1, window, cx);
+            assert!(
+                workspace.nudge.is_none(),
+                "the declined chord did not run the tab shortcut"
+            );
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn next_and_prev_tab_cycle_cards_by_their_last_focused_pane(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        CommandSpec::Shell,
+        AppConfig::default(),
+        |root, visual| {
+            // A two-pane card focused on its second pane, then a standalone
+            // tab: the strip holds three tabs but only two cards.
+            press(visual, "\\");
+            visual.update(|window, cx| {
+                root.update(cx, |workspace, cx| {
+                    check_visible(workspace, &[1, 2], 2, window, cx);
+                    workspace.new_tab(window, cx);
+                    check_visible(workspace, &[3], 3, window, cx);
+                    workspace.select_tab(2, window, cx);
+                    check_visible(workspace, &[1, 2], 2, window, cx);
+                })
+            });
+            let sessions = tab_sessions(&root, visual);
+
+            press_default_tab(visual, KeymapActionId::TabsNext);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[3], 3, window, cx);
+                assert!(Arc::ptr_eq(&active_session(&root, cx), &sessions[2]));
+            });
+            press_default_tab(visual, KeymapActionId::TabsNext);
+            visual.update(|window, cx| {
+                // The card comes back showing its second pane, not its first.
+                check_visible(root.read(cx), &[1, 2], 2, window, cx);
+                assert!(Arc::ptr_eq(&active_session(&root, cx), &sessions[1]));
+            });
+
+            press_default_tab(visual, KeymapActionId::TabsPrev);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[3], 3, window, cx);
+                assert!(Arc::ptr_eq(&active_session(&root, cx), &sessions[2]));
+            });
+            press_default_tab(visual, KeymapActionId::TabsPrev);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[1, 2], 2, window, cx);
+                assert!(Arc::ptr_eq(&active_session(&root, cx), &sessions[1]));
+            });
+
+            // Focusing the card's first pane changes what the card shows, so
+            // both directions come back to pane 1 instead of pane 2.
+            visual.update(|window, cx| {
+                root.update(cx, |workspace, cx| workspace.focus_pane(1, window, cx))
+            });
+            press_default_tab(visual, KeymapActionId::TabsNext);
+            visual.update(|window, cx| {
+                check_visible(root.read(cx), &[3], 3, window, cx);
+                assert!(Arc::ptr_eq(&active_session(&root, cx), &sessions[2]));
+            });
+            press_default_tab(visual, KeymapActionId::TabsPrev);
+            visual.update(|window, cx| {
+                let workspace = root.read(cx);
+                check_visible(workspace, &[1, 2], 1, window, cx);
+                assert!(Arc::ptr_eq(&active_session(&root, cx), &sessions[0]));
+                assert_eq!(
+                    workspace
+                        .tabs
+                        .ordered()
+                        .map(|(id, _)| id)
+                        .collect::<Vec<_>>(),
+                    [1, 2, 3]
+                );
+            });
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn next_and_prev_tab_keep_the_only_card_and_flash_its_focused_pane(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        CommandSpec::Shell,
+        AppConfig::default(),
+        |root, visual| {
+            // One card with two panes, focused on the second: there is no
+            // other card to move to, so the shortcut only flashes.
+            press(visual, "\\");
+            let focused = visual.update(|_, cx| active_session(&root, cx));
+            for action in [KeymapActionId::TabsNext, KeymapActionId::TabsPrev] {
+                press_default_tab(visual, action);
+                visual.update(|window, cx| {
+                    let workspace = root.read(cx);
+                    check_visible(workspace, &[1, 2], 2, window, cx);
+                    assert!(
+                        Arc::ptr_eq(&focused, &active_session(&root, cx)),
+                        "{action:?} changed the pane's session"
+                    );
+                    assert_eq!(workspace.nudge.map(|(id, _)| id), Some(2));
+                });
+            }
+
+            // A lone tab is a single card too, so it also only flashes.
+            visual.update(|window, cx| {
+                root.update(cx, |workspace, cx| workspace.close_tab(2, window, cx))
+            });
+            let lone = visual.update(|_, cx| active_session(&root, cx));
+            for action in [KeymapActionId::TabsNext, KeymapActionId::TabsPrev] {
+                press_default_tab(visual, action);
+                visual.update(|window, cx| {
+                    let workspace = root.read(cx);
+                    check_visible(workspace, &[1], 1, window, cx);
+                    assert!(Arc::ptr_eq(&lone, &active_session(&root, cx)));
+                    assert_eq!(workspace.nudge.map(|(id, _)| id), Some(1));
+                });
+            }
+        },
+    );
 }
 
 #[gpui_kit::test]
