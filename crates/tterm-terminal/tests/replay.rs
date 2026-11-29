@@ -83,6 +83,27 @@ fn replay_matches_xterm_or_the_exact_documented_differences() {
 }
 
 #[test]
+fn dec_column_mode_set_and_reset_clear_the_visible_screen() {
+    let terminal = Terminal::new(Config::default(), GridSize::new(8, 3), CellSize::new(8, 16));
+    let visible_text = || -> String {
+        let snapshot = terminal.snapshot();
+        snapshot
+            .rows()
+            .iter()
+            .flat_map(|row| row.cells().iter().map(|cell| cell.ch))
+            .collect()
+    };
+    for (marker, control) in [("AAA", b"\x1b[?3h"), ("BBB", b"\x1b[?3l")] {
+        terminal.write(marker.as_bytes());
+        assert!(visible_text().contains(marker));
+        terminal.write(control);
+        assert_eq!(visible_text(), " ".repeat(24));
+    }
+    terminal.write(b"CCC");
+    assert!(visible_text().contains("CCC"));
+}
+
+#[test]
 fn recording_preserves_microseconds_and_rejects_invalid_frames() {
     let bytes = std::fs::read(directory().join("session.bin")).unwrap();
     let frames = recording::decode(&bytes).unwrap();
