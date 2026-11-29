@@ -327,6 +327,26 @@ impl Session {
         self.services.write_pty(&self.key, bytes)
     }
 
+    /// Submits an explicitly composed command using the current bracketed paste mode.
+    /// Unlike clipboard paste, it encodes the command once and appends Enter.
+    pub fn submit_command(&self, text: &str) -> Result<(), String> {
+        let bracketed_paste = self
+            .model()
+            .modes()
+            .contains(tterm_terminal::mode::Modes::BRACKETED_PASTE);
+        let input = tterm_core::composer::input::composer_input(text, bracketed_paste);
+        self.write_input(input.as_bytes())?;
+        let observer = self
+            .input_observer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(observer) = observer {
+            observer(input.as_bytes());
+        }
+        Ok(())
+    }
+
     /// Shows or hides the session.
     ///
     /// Hiding only stops frame wake-ups; the parser keeps consuming and

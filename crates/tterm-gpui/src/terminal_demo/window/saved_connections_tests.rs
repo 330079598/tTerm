@@ -1,5 +1,6 @@
 //! Acceptance tests for the saved-SSH picker over live split sessions.
 
+mod composer;
 mod early_query;
 mod first_trust;
 mod server;
