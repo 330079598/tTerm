@@ -1,7 +1,7 @@
 use tterm_core::config::AppConfig;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 
-use super::events::connection_state;
+use super::events::{attempt_ended, connection_state};
 use super::{DEFAULT_TITLE, TitleUpdate, classify_title_update, startup_config};
 use crate::terminal_demo::binding::scoped::ConnectionState;
 
@@ -28,6 +28,36 @@ fn connection_progress_maps_to_the_scoped_connection_state() {
             "checking"
         )),
         ConnectionState::Connecting
+    );
+}
+
+/// A claim survives ordinary progress and is dropped only by the two phases
+/// the core emits when an attempt fails or hands over to an automatic retry.
+/// `failed` exists only in the state mapping above, so no producer can use it
+/// to end a claim.
+#[test]
+fn only_a_failure_or_an_automatic_retry_ends_a_quick_connect_claim() {
+    for phase in ["retrying", "retry_exhausted"] {
+        assert!(attempt_ended(phase), "{phase} ends the explicit attempt");
+    }
+    for phase in [
+        "connecting",
+        "proxy_connecting",
+        "jump_connecting",
+        "jump_authenticating",
+        "jump_connected",
+        "tunnel_opening",
+        "target_host_key_checking",
+        "target_connecting",
+        "target_authenticating",
+        "target_authenticated",
+        "ready",
+    ] {
+        assert!(!attempt_ended(phase), "{phase} must keep the claim");
+    }
+    assert!(
+        !attempt_ended("failed"),
+        "`failed` is not emitted by the core, so it cannot guard the claim"
     );
 }
 

@@ -6,7 +6,9 @@
 
 use serde_json::{Map, Value};
 use tterm_core::connections::quick_connect::{JumpHostConnection, QuickConnection};
-use tterm_core::workspace::tab::{ConnectionType, TabType};
+use tterm_core::core::session::types::PtyConnectionOptions;
+use tterm_core::profiles::launch::{SavedSshLaunch, SavedSshProfileSummary};
+use tterm_core::workspace::tab::{ConnectionType, Tab, TabType};
 
 use super::TabLaunch;
 
@@ -260,5 +262,38 @@ fn jump_hosts_and_keepalives_reach_the_tab_and_the_launch_options() {
     assert_eq!(
         persisted,
         connection().jump_hosts.expect("the fixture's jump hosts")
+    );
+}
+
+#[test]
+fn only_an_explicit_quick_launch_carries_a_target_to_remember() {
+    let launch = TabLaunch::quick_connection("tab-11", connection());
+    let expected = connection();
+
+    assert_eq!(launch.quick_connection_target(), Some(&expected));
+
+    let saved = TabLaunch::saved_profile(
+        "tab-12",
+        SavedSshLaunch {
+            summary: SavedSshProfileSummary {
+                id: "prod".to_string(),
+                name: "Production".to_string(),
+                username: Some("deploy".to_string()),
+                host: Some("web.example".to_string()),
+                port: Some(22),
+                group_path: None,
+            },
+            connection: PtyConnectionOptions {
+                connection_type: Some("ssh".to_string()),
+                profile_id: Some("prod".to_string()),
+                ..PtyConnectionOptions::default()
+            },
+            saved_tab: Tab::new("tab-12", "Production", TabType::Ssh),
+        },
+    );
+
+    assert!(
+        saved.quick_connection_target().is_none(),
+        "a saved profile records its own recents, never a temporary target"
     );
 }

@@ -263,6 +263,16 @@ impl TabLaunch {
         &self.saved
     }
 
+    /// The temporary connection this launch opens, when the user explicitly
+    /// asked for one in this process. A restored tab keeps its saved fields
+    /// but returns nothing, so restoring never records a new use.
+    pub(super) fn quick_connection_target(&self) -> Option<&QuickConnection> {
+        match &self.source {
+            LaunchSource::QuickConnection(connection) => Some(connection),
+            _ => None,
+        }
+    }
+
     pub(super) fn is_ssh(&self) -> bool {
         matches!(
             self.source,
