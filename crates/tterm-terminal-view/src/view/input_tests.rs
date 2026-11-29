@@ -239,6 +239,38 @@ fn focus_reports_are_emitted_only_when_requested(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn insert_text_delivers_only_to_its_target_without_enter(cx: &mut TestAppContext) {
+    let target = Harness::new(cx);
+    let other = Harness::new(cx);
+    target.update(cx, |view, window, cx| view.insert_text("你好", window, cx));
+    assert_eq!(target.bytes.borrow().as_slice(), "你好".as_bytes());
+    assert!(other.bytes.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn insert_text_waits_for_delivery_and_reads_the_live_mode(cx: &mut TestAppContext) {
+    let target = Harness::new(cx);
+    let pending = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&pending);
+    target.update(cx, |view, window, cx| {
+        view.paste_gate = Some(Rc::new(move |request, _, _| {
+            *slot.borrow_mut() = Some(request);
+            true
+        }));
+        view.insert_text("one\ntwo", window, cx);
+    });
+    let request = pending.borrow_mut().take().unwrap();
+    assert!(!request.bracketed);
+    assert!(target.bytes.borrow().is_empty());
+    target.terminal.write(b"\x1b[?2004h");
+    cx.update(|cx| (request.delivery)(cx, &request.text));
+    assert_eq!(
+        target.bytes.borrow().as_slice(),
+        b"\x1b[200~one\rtwo\x1b[201~"
+    );
+}
+
+#[gpui_kit::test]
 fn paste_gate_holds_text_until_the_dialog_delivers_it(cx: &mut TestAppContext) {
     use std::cell::RefCell;
     use std::rc::Rc;

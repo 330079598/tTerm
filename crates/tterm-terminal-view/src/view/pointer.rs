@@ -312,7 +312,7 @@ impl TerminalView {
         let Some(text) = primary(cx) else {
             return;
         };
-        self.request_paste(&text, window, cx);
+        self.insert_text(&text, window, cx);
     }
 }
 

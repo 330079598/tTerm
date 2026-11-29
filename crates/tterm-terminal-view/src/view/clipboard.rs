@@ -76,22 +76,17 @@ impl TerminalView {
     /// place and no gesture can bypass it with raw bytes.
     pub fn paste_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.request_paste(&text, window, cx);
+            self.insert_text(&text, window, cx);
         }
     }
 
-    /// Routes every paste gesture through the configured gate before any bytes
-    /// reach the session.
+    /// Inserts plain text into this session without reading the clipboard or appending Enter.
+    /// Delivery uses normal paste filtering, newline normalization, and live bracketed mode.
     ///
     /// A gate returns `true` when it owns the request, even if it opens a
     /// confirmation dialog and sends nothing yet. Without a gate, the view
     /// keeps the old immediate paste behaviour for tests and failed windows.
-    pub(super) fn request_paste(
-        &mut self,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if text.is_empty() {
             return;
         }
@@ -158,7 +153,7 @@ impl TerminalView {
             .collect();
         let text = drop_text(&paths);
         if !text.is_empty() {
-            self.request_paste(&text, window, cx);
+            self.insert_text(&text, window, cx);
         }
     }
 }
