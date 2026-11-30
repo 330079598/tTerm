@@ -22,6 +22,15 @@ pub enum CloseBehavior {
 }
 
 impl CloseBehavior {
+    /// The spelling this behavior uses in the config file.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Tray => "tray",
+            Self::Quit => "quit",
+        }
+    }
+
     pub fn parse(value: &str) -> Self {
         match value {
             "tray" => Self::Tray,
@@ -56,7 +65,8 @@ impl Default for CloseBehaviorState {
 }
 
 impl CloseBehaviorState {
-    fn get(&self) -> CloseBehavior {
+    /// The close behavior closing the window uses right now.
+    pub fn current(&self) -> CloseBehavior {
         CloseBehavior::from_u8(self.behavior.load(Ordering::SeqCst))
     }
 
@@ -86,11 +96,19 @@ pub struct BackgroundContext {
     pub tray: tray::TrayContext,
 }
 
-/// Applies the saved close behavior and updates the tray.
-pub fn apply_config(state: &CloseBehaviorState, tray: &tray::TrayContext, cfg: &AppConfig) {
-    let behavior = CloseBehavior::parse(&cfg.close_behavior);
-    state.set(behavior);
-    let result = if behavior == CloseBehavior::Quit {
+/// Applies the saved close behavior to the in-memory policy only.
+///
+/// The tray is a separate, slower side effect that belongs to the caller's
+/// own ordering, so a UI thread can publish the policy at once and rebuild the
+/// tray elsewhere. [`apply_config`] does both for callers that need it.
+pub fn apply_close_policy(state: &CloseBehaviorState, cfg: &AppConfig) {
+    state.set(CloseBehavior::parse(&cfg.close_behavior));
+}
+
+/// Shows, rebuilds or removes the tray icon for the saved behavior and
+/// language.
+pub fn apply_tray_config(tray: &tray::TrayContext, cfg: &AppConfig) {
+    let result = if CloseBehavior::parse(&cfg.close_behavior) == CloseBehavior::Quit {
         tray.native.remove()
     } else {
         tray::show(tray, &cfg.language)
@@ -98,6 +116,12 @@ pub fn apply_config(state: &CloseBehaviorState, tray: &tray::TrayContext, cfg: &
     if let Err(error) = result {
         eprintln!("Failed to update the tray icon: {error}");
     }
+}
+
+/// Applies the saved close behavior and updates the tray.
+pub fn apply_config(state: &CloseBehaviorState, tray: &tray::TrayContext, cfg: &AppConfig) {
+    apply_close_policy(state, cfg);
+    apply_tray_config(tray, cfg);
 }
 
 /// Brings the main window back and restores its taskbar overlay.
@@ -124,7 +148,7 @@ fn send_to_background(context: &BackgroundContext) {
 
 /// Returns whether the native close must be prevented.
 pub fn on_close_requested(context: &BackgroundContext) -> bool {
-    match context.close.get() {
+    match context.close.current() {
         CloseBehavior::Tray => send_to_background(context),
         CloseBehavior::Ask if context.close.should_ask() => {
             if !emit_close_request(&context.close, context.events.as_ref()) {
@@ -203,11 +227,28 @@ mod tests {
     #[test]
     fn behavior_round_trips_through_the_state() {
         let state = CloseBehaviorState::default();
-        assert_eq!(state.get(), CloseBehavior::Ask);
+        assert_eq!(state.current(), CloseBehavior::Ask);
         for behavior in [CloseBehavior::Tray, CloseBehavior::Quit, CloseBehavior::Ask] {
             state.set(behavior);
-            assert_eq!(state.get(), behavior);
+            assert_eq!(state.current(), behavior);
         }
+    }
+
+    #[test]
+    fn the_close_policy_follows_the_saved_behavior_without_a_tray() {
+        let state = CloseBehaviorState::default();
+        let tray = AppConfig {
+            close_behavior: "tray".to_string(),
+            ..AppConfig::default()
+        };
+        apply_close_policy(&state, &tray);
+        assert_eq!(state.current(), CloseBehavior::Tray);
+        let quit = AppConfig {
+            close_behavior: "quit".to_string(),
+            ..AppConfig::default()
+        };
+        apply_close_policy(&state, &quit);
+        assert_eq!(state.current(), CloseBehavior::Quit);
     }
 }
 

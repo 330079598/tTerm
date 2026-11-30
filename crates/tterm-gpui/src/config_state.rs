@@ -12,6 +12,7 @@ use std::sync::Arc;
 #[cfg(any(test, all(debug_assertions, feature = "automation")))]
 use self::theme::isolated_theme_writer;
 use gpui_kit::{Context, EventEmitter, Task};
+use tterm_core::background::CloseBehavior;
 use tterm_core::config::AppConfig;
 use tterm_core::config::local_shells::LocalShell;
 use tterm_core::config::local_shells_file::{SavedLocalShells, SavedShellLists, ShellListEdit};
@@ -30,6 +31,10 @@ use tterm_core::workspace::local_shells::types::{DefaultShellSettings, LocalShel
 
 /// Writes one normalized scrollback setting through the shared core path.
 pub(crate) type ScrollbackWriter = Arc<dyn Fn(u32) -> Result<(), String> + Send + Sync>;
+
+/// Writes the close behavior through the shared core path.
+pub(crate) type CloseBehaviorWriter =
+    Arc<dyn Fn(CloseBehavior) -> Result<(), String> + Send + Sync>;
 
 /// Writes one local-shell edit through the shared core path.
 pub(crate) type LocalShellsWriter =
@@ -51,6 +56,7 @@ pub(crate) type ShellListWriter =
 /// path does not grow every constructor with another parameter.
 struct ConfigWriters {
     scrollback: ScrollbackWriter,
+    close_behavior: CloseBehaviorWriter,
     pane_templates: PaneTemplatesWriter,
     local_shells: LocalShellsWriter,
     shell_list: ShellListWriter,
@@ -85,6 +91,13 @@ pub(crate) type PaneTemplatesWriter =
 pub struct ScrollbackChanged {
     /// The normalized capacity; `0` keeps unlimited history.
     pub lines: u32,
+}
+
+/// Emitted after the strict config file accepted a close-behavior change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloseBehaviorChanged {
+    /// The behavior the window applies when the user closes it.
+    pub behavior: CloseBehavior,
 }
 
 /// Emitted after the strict config file accepted a pane-template change.
@@ -138,6 +151,7 @@ pub struct ConfigState {
     config: AppConfig,
     runtime: tokio::runtime::Handle,
     scrollback_writer: ScrollbackWriter,
+    close_behavior_writer: CloseBehaviorWriter,
     pane_templates_writer: PaneTemplatesWriter,
     local_shells_writer: LocalShellsWriter,
     shell_list_writer: ShellListWriter,
@@ -150,6 +164,7 @@ pub struct ConfigState {
 }
 
 impl EventEmitter<ScrollbackChanged> for ConfigState {}
+impl EventEmitter<CloseBehaviorChanged> for ConfigState {}
 impl EventEmitter<PaneTemplatesChanged> for ConfigState {}
 impl EventEmitter<LocalShellsChanged> for ConfigState {}
 impl EventEmitter<TerminalFontChanged> for ConfigState {}
@@ -164,6 +179,9 @@ impl ConfigState {
             runtime,
             ConfigWriters {
                 scrollback: Arc::new(tterm_core::config::scrollback_file::save_scrollback_lines),
+                close_behavior: Arc::new(
+                    tterm_core::config::close_behavior_file::save_close_behavior,
+                ),
                 pane_templates: Arc::new(tterm_core::config::panes_file::save_pane_templates),
                 local_shells: Arc::new(tterm_core::config::local_shells_file::save_local_shell),
                 shell_list: Arc::new(tterm_core::config::local_shells_file::edit_shell_list),
@@ -241,6 +259,7 @@ impl ConfigState {
             runtime,
             ConfigWriters {
                 scrollback: scrollback_writer,
+                close_behavior: isolated_close_behavior_writer(),
                 pane_templates: pane_templates_writer,
                 local_shells: local_shells_writer,
                 shell_list: shell_list_writer,
@@ -267,6 +286,7 @@ impl ConfigState {
             runtime,
             ConfigWriters {
                 scrollback: Arc::new(|_| Ok(())),
+                close_behavior: isolated_close_behavior_writer(),
                 pane_templates: Arc::new(|_| Ok(())),
                 local_shells: echo_local_shells_writer(),
                 shell_list: shell_list_writer,
@@ -296,6 +316,7 @@ impl ConfigState {
             runtime,
             ConfigWriters {
                 scrollback: Arc::new(|_| Ok(())),
+                close_behavior: isolated_close_behavior_writer(),
                 pane_templates: Arc::new(|_| Ok(())),
                 local_shells: echo_local_shells_writer(),
                 shell_list: shell_list_writer,
@@ -321,6 +342,7 @@ impl ConfigState {
             runtime,
             ConfigWriters {
                 scrollback: Arc::new(|_| Ok(())),
+                close_behavior: isolated_close_behavior_writer(),
                 pane_templates: Arc::new(|_| Ok(())),
                 local_shells: echo_local_shells_writer(),
                 shell_list: shell_list_writer,
@@ -329,6 +351,24 @@ impl ConfigState {
                 final_page: page_saver,
             },
         )
+    }
+
+    /// Creates the state with a close-behavior writer controlled by a test.
+    #[cfg(test)]
+    pub(crate) fn with_close_behavior_writer(
+        config: AppConfig,
+        runtime: &tokio::runtime::Handle,
+        writer: CloseBehaviorWriter,
+    ) -> Self {
+        let mut state = Self::with_writers(
+            config,
+            runtime,
+            Arc::new(|_| Ok(())),
+            Arc::new(|_| Ok(())),
+            echo_local_shells_writer(),
+        );
+        state.close_behavior_writer = writer;
+        state
     }
 
     fn from_writers(
@@ -340,6 +380,7 @@ impl ConfigState {
             config,
             runtime: runtime.clone(),
             scrollback_writer: writers.scrollback,
+            close_behavior_writer: writers.close_behavior,
             pane_templates_writer: writers.pane_templates,
             local_shells_writer: writers.local_shells,
             shell_list_writer: writers.shell_list,
@@ -692,6 +733,13 @@ fn isolated_shell_list_writer(config: &AppConfig) -> ShellListWriter {
     })
 }
 
+/// A writer for tests and captures that do not persist settings: it accepts
+/// the requested close behavior without touching a config file.
+#[cfg(any(test, all(debug_assertions, feature = "automation")))]
+fn isolated_close_behavior_writer() -> CloseBehaviorWriter {
+    Arc::new(|_| Ok(()))
+}
+
 /// A writer for tests and captures that do not persist settings: it reports
 /// the requested font back without touching a config file.
 #[cfg(any(test, all(debug_assertions, feature = "automation")))]
@@ -699,6 +747,7 @@ fn echo_terminal_font_writer() -> TerminalFontWriter {
     Arc::new(|family, size| Ok(SavedTerminalFont { family, size }))
 }
 
+mod close_behavior;
 mod local_shells;
 mod theme;
 

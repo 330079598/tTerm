@@ -1,0 +1,615 @@
+//! The close, quit and final-save dialogs, their keyboard operation and focus.
+
+use gpui_kit::base::FocusTrapElement;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, KeyDownEvent, MouseButton, Role, Toggled, Window, div, px,
+};
+use tterm_core::events::background::QuitBlockers;
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::tokens::gpui::hsla;
+
+use crate::locale::Locale;
+
+use super::{Action, Prototype, Request};
+
+const DIALOG_WIDTH: f32 = 480.0;
+const DIALOG_PADDING: f32 = 24.0;
+const DIALOG_RADIUS: f32 = 8.0;
+const NAMED_FILES: usize = 5;
+
+const CLOSE_REQUEST_DIALOG_ID: &str = "close-request-dialog";
+const CLOSE_REQUEST_CANCEL_ID: &str = "close-request-cancel";
+const CLOSE_REQUEST_QUIT_ID: &str = "close-request-quit";
+const CLOSE_REQUEST_BACKGROUND_ID: &str = "close-request-background";
+const QUIT_GUARD_DIALOG_ID: &str = "quit-guard-dialog";
+const QUIT_GUARD_CANCEL_ID: &str = "quit-guard-cancel";
+const QUIT_GUARD_QUIT_ID: &str = "quit-guard-quit";
+const REMEMBER_ID: &str = "close-request-remember";
+const SAVE_ERROR_ID: &str = "close-request-save-error";
+const SAVE_RETRY_ID: &str = "close-request-save-retry";
+const CLOSE_ERROR_DIALOG_ID: &str = "close-error-dialog";
+const CLOSE_ERROR_RETRY_ID: &str = "close-error-retry";
+const CLOSE_ERROR_CANCEL_ID: &str = "close-error-cancel";
+
+fn translated(locale: &Locale, request: TranslationRequest<'_>) -> String {
+    locale.translate(request).unwrap_or_else(|error| {
+        eprintln!("tterm-gpui: failed to translate a close or quit prompt: {error}");
+        request.key.as_str().to_string()
+    })
+}
+
+impl Prototype {
+    /// The dialog the window renders above its content. The first frame that
+    /// shows it captures the previous focus and puts the keyboard on a safe
+    /// control.
+    pub(crate) fn background_prompt(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.background.pending.is_pending() {
+            self.prepare_background_focus(window, cx);
+            Some(self.background_dialog(window, cx))
+        } else if self.close_error.is_some() {
+            self.prepare_background_focus(window, cx);
+            Some(self.close_error_dialog(window, cx))
+        } else {
+            None
+        }
+    }
+
+    /// Consumes every key while the confirmation is open. Escape cancels;
+    /// Enter and Space operate the focused control. Tab and Shift+Tab cycle
+    /// only through the controls this prompt offers, and no key reaches a PTY
+    /// or a workspace shortcut.
+    pub(crate) fn background_modal_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.background_modal_active() {
+            return false;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                if self.close_error.is_some() {
+                    self.continue_after_failed_close(window, cx);
+                } else {
+                    self.answer_background_request(Action::Cancel, window, cx);
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            "enter" | "space" => {
+                self.activate_background_control(window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            "tab" => {
+                self.cycle_background_focus(event.keystroke.modifiers.shift, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            _ => {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        }
+        true
+    }
+
+    fn prepare_background_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.background.focus_initialized {
+            return;
+        }
+        self.background.focus_initialized = true;
+        self.background.restore_focus = window.focused(cx);
+        let focus = if self.close_error.is_some() || self.background.save_error.is_some() {
+            &self.background.focus.retry
+        } else {
+            match self.background.pending.request() {
+                Some(Request::Close) => &self.background.focus.background,
+                Some(Request::Quit) | None => &self.background.focus.cancel,
+            }
+        };
+        focus.focus(window, cx);
+    }
+
+    /// Moves focus within the controls the open prompt actually offers, so
+    /// Tab never lands on hidden controls or the workspace below.
+    fn cycle_background_focus(
+        &mut self,
+        backwards: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = &self.background.focus;
+        let mut controls = Vec::new();
+        if self.close_error.is_some() {
+            controls.push(&focus.retry);
+            controls.push(&focus.cancel);
+        } else {
+            match self.background.pending.request() {
+                Some(Request::Close) => {
+                    controls.push(&focus.cancel);
+                    controls.push(&focus.quit);
+                    controls.push(&focus.background);
+                    controls.push(&focus.remember);
+                }
+                Some(Request::Quit) | None => {
+                    controls.push(&focus.cancel);
+                    controls.push(&focus.quit);
+                }
+            }
+            if self.background.save_error.is_some() {
+                controls.push(&focus.retry);
+            }
+        }
+        let current = controls.iter().position(|handle| handle.is_focused(window));
+        let next = match (current, backwards) {
+            (Some(0), true) | (None, true) => controls.len() - 1,
+            (Some(index), true) => index - 1,
+            (Some(index), false) => (index + 1) % controls.len(),
+            (None, false) => 0,
+        };
+        controls[next].focus(window, cx);
+    }
+
+    /// Restores the focus that belonged to the workspace before the prompt.
+    pub(super) fn close_background_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.background.focus_initialized = false;
+        self.background.save_error = None;
+        self.background.retry_action = None;
+        self.background.remember = false;
+        if let Some(focus) = self.background.restore_focus.take() {
+            focus.focus(window, cx);
+        } else {
+            self.tabs
+                .active()
+                .view
+                .read(cx)
+                .focus_handle()
+                .focus(window, cx);
+        }
+    }
+
+    fn activate_background_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_error.is_some() {
+            if self.background.focus.retry.is_focused(window) {
+                self.retry_close(window, cx);
+            } else {
+                self.continue_after_failed_close(window, cx);
+            }
+            return;
+        }
+        let focus = &self.background.focus;
+        if focus.remember.is_focused(window) {
+            self.toggle_background_remember(window, cx);
+            return;
+        }
+        if self.background.save_error.is_some() && focus.retry.is_focused(window) {
+            self.retry_background_save(window, cx);
+            return;
+        }
+        let request = self.background.pending.request();
+        if focus.cancel.is_focused(window) {
+            self.answer_background_request(Action::Cancel, window, cx);
+        } else if focus.quit.is_focused(window) {
+            self.answer_background_request(Action::Quit, window, cx);
+        } else if focus.background.is_focused(window) && request == Some(Request::Close) {
+            self.answer_background_request(Action::Background, window, cx);
+        } else {
+            match request {
+                Some(Request::Close) => {
+                    self.answer_background_request(Action::Background, window, cx)
+                }
+                Some(Request::Quit) | None => {
+                    self.answer_background_request(Action::Cancel, window, cx)
+                }
+            }
+        }
+    }
+
+    fn retry_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_error = None;
+        self.close_background_modal(window, cx);
+        self.begin_close(window, cx);
+    }
+
+    fn background_dialog(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let request = self.background.pending.request().unwrap_or(Request::Close);
+        let theme = self.ui.theme;
+        let colors = theme.colors;
+        let (dialog_id, cancel_id, quit_id, title_key, quit_key, quit_variant) = match request {
+            Request::Close => (
+                CLOSE_REQUEST_DIALOG_ID,
+                CLOSE_REQUEST_CANCEL_ID,
+                CLOSE_REQUEST_QUIT_ID,
+                keys::CLOSE_REQUEST_TITLE,
+                keys::CLOSE_REQUEST_QUIT,
+                Variant::Default,
+            ),
+            Request::Quit => (
+                QUIT_GUARD_DIALOG_ID,
+                QUIT_GUARD_CANCEL_ID,
+                QUIT_GUARD_QUIT_ID,
+                keys::QUIT_GUARD_TITLE,
+                keys::QUIT_GUARD_QUIT,
+                Variant::Destructive,
+            ),
+        };
+        let title = self.background_text(title_key, cx);
+        let cancel_label = self.background_text(keys::COMMON_CANCEL, cx);
+        let quit_label = self.background_text(quit_key, cx);
+        let lines = self.background_lines(request, cx);
+
+        let cancel = button(
+            cancel_id,
+            cancel_label.clone(),
+            Variant::Outline,
+            ButtonSize::Default,
+            self.button_state(&self.background.focus.cancel, window),
+            theme,
+        )
+        .debug_selector(move || cancel_id.to_string())
+        .role(Role::Button)
+        .aria_label(cancel_label)
+        .track_focus(&self.background.focus.cancel)
+        .tab_index(0)
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.answer_background_request(Action::Cancel, window, cx);
+        }));
+        let quit = button(
+            quit_id,
+            quit_label.clone(),
+            quit_variant,
+            ButtonSize::Default,
+            self.button_state(&self.background.focus.quit, window),
+            theme,
+        )
+        .debug_selector(move || quit_id.to_string())
+        .role(Role::Button)
+        .aria_label(quit_label)
+        .track_focus(&self.background.focus.quit)
+        .tab_index(1)
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.answer_background_request(Action::Quit, window, cx);
+        }));
+
+        let mut dialog = div()
+            .id(dialog_id)
+            .debug_selector(move || dialog_id.to_string())
+            .role(Role::Dialog)
+            .aria_label(title.clone())
+            .w(px(DIALOG_WIDTH))
+            .max_h(px(720.0))
+            .p(px(DIALOG_PADDING))
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .overflow_y_scroll()
+            .rounded(px(DIALOG_RADIUS))
+            .border(px(1.0))
+            .border_color(hsla(colors.border, 1.0))
+            .bg(hsla(colors.background, 1.0))
+            .text_color(hsla(colors.foreground, 1.0))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .text_size(px(18.0))
+                    .font_weight(gpui_kit::FontWeight(600.0))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .text_size(px(14.0))
+                    .line_height(px(19.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .children(lines),
+            );
+        if request == Request::Close {
+            dialog = dialog.child(self.remember_control(window, cx));
+        }
+        if let Some(error) = self.save_error_section(window, cx) {
+            dialog = dialog.child(error);
+        }
+        let mut footer = div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap(px(8.0))
+            .child(cancel)
+            .child(quit);
+        if request == Request::Close {
+            let background_label = self.background_text(keys::CLOSE_REQUEST_BACKGROUND, cx);
+            footer = footer.child(
+                button(
+                    CLOSE_REQUEST_BACKGROUND_ID,
+                    background_label.clone(),
+                    Variant::Outline,
+                    ButtonSize::Default,
+                    self.button_state(&self.background.focus.background, window),
+                    theme,
+                )
+                .debug_selector(|| CLOSE_REQUEST_BACKGROUND_ID.to_string())
+                .role(Role::Button)
+                .aria_label(background_label)
+                .track_focus(&self.background.focus.background)
+                .tab_index(2)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.answer_background_request(Action::Background, window, cx);
+                })),
+            );
+        }
+        dialog = dialog.child(footer);
+        let trapped = dialog.focus_trap(
+            "background-request-focus-trap",
+            &self.background.focus.dialog,
+        );
+        self.background_overlay("background-request-overlay", trapped)
+    }
+
+    fn save_error_section(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let error = self.background.save_error.clone()?;
+        let theme = self.ui.theme;
+        let colors = theme.colors;
+        let message = self.background_text(keys::CLOSE_REQUEST_SAVE_FAILED, cx);
+        let retry_label = self.background_text(keys::COMMON_RETRY, cx);
+        let alert = div()
+            .id(SAVE_ERROR_ID)
+            .debug_selector(|| SAVE_ERROR_ID.to_string())
+            .role(Role::Alert)
+            .aria_label(message.clone())
+            .text_size(px(13.0))
+            .text_color(hsla(colors.destructive, 1.0))
+            .child(message)
+            .child(div().text_size(px(12.0)).child(error));
+        let retry = button(
+            SAVE_RETRY_ID,
+            retry_label.clone(),
+            Variant::Outline,
+            ButtonSize::Sm,
+            self.button_state(&self.background.focus.retry, window),
+            theme,
+        )
+        .debug_selector(|| SAVE_RETRY_ID.to_string())
+        .role(Role::Button)
+        .aria_label(retry_label)
+        .track_focus(&self.background.focus.retry)
+        .tab_index(5)
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.retry_background_save(window, cx);
+        }));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(alert)
+                .child(retry)
+                .into_any_element(),
+        )
+    }
+
+    fn remember_control(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.ui.theme;
+        let colors = theme.colors;
+        let label = self.background_text(keys::CLOSE_REQUEST_REMEMBER, cx);
+        let checked = self.background.remember;
+        div()
+            .id(REMEMBER_ID)
+            .debug_selector(|| REMEMBER_ID.to_string())
+            .role(Role::CheckBox)
+            .aria_label(label.clone())
+            .aria_toggled(if checked {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .track_focus(&self.background.focus.remember)
+            .tab_index(3)
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .cursor_pointer()
+            .text_size(px(13.0))
+            .text_color(hsla(
+                colors.foreground,
+                if self.background.saving { 0.5 } else { 1.0 },
+            ))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_background_remember(window, cx);
+            }))
+            .child(
+                div()
+                    .size(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(3.0))
+                    .border(px(1.0))
+                    .border_color(hsla(colors.border, 1.0))
+                    .when(checked, |box_view| {
+                        box_view
+                            .bg(hsla(colors.primary, 1.0))
+                            .text_color(hsla(colors.primary_foreground, 1.0))
+                            .child("✓")
+                    }),
+            )
+            .child(label)
+            .into_any_element()
+    }
+
+    fn close_error_dialog(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.ui.theme;
+        let colors = theme.colors;
+        let title = self.background_text(keys::CLOSE_REQUEST_SAVE_FAILED_TITLE, cx);
+        let message = self.background_text(keys::CLOSE_REQUEST_SAVE_FAILED, cx);
+        let retry_label = self.background_text(keys::COMMON_RETRY, cx);
+        let cancel_label = self.background_text(keys::COMMON_CANCEL, cx);
+        let retry = button(
+            CLOSE_ERROR_RETRY_ID,
+            retry_label.clone(),
+            Variant::Default,
+            ButtonSize::Default,
+            self.button_state(&self.background.focus.retry, window),
+            theme,
+        )
+        .debug_selector(|| CLOSE_ERROR_RETRY_ID.to_string())
+        .role(Role::Button)
+        .aria_label(retry_label)
+        .track_focus(&self.background.focus.retry)
+        .tab_index(0)
+        .on_click(cx.listener(|this, _, window, cx| this.retry_close(window, cx)));
+        let cancel = button(
+            CLOSE_ERROR_CANCEL_ID,
+            cancel_label.clone(),
+            Variant::Outline,
+            ButtonSize::Default,
+            self.button_state(&self.background.focus.cancel, window),
+            theme,
+        )
+        .debug_selector(|| CLOSE_ERROR_CANCEL_ID.to_string())
+        .role(Role::Button)
+        .aria_label(cancel_label)
+        .track_focus(&self.background.focus.cancel)
+        .tab_index(1)
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.continue_after_failed_close(window, cx);
+        }));
+        let dialog = div()
+            .id(CLOSE_ERROR_DIALOG_ID)
+            .debug_selector(|| CLOSE_ERROR_DIALOG_ID.to_string())
+            .role(Role::AlertDialog)
+            .aria_label(title.clone())
+            .w(px(DIALOG_WIDTH))
+            .p(px(DIALOG_PADDING))
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .rounded(px(DIALOG_RADIUS))
+            .border(px(1.0))
+            .border_color(hsla(colors.destructive, 0.45))
+            .bg(hsla(colors.background, 1.0))
+            .text_color(hsla(colors.foreground, 1.0))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .text_size(px(18.0))
+                    .font_weight(gpui_kit::FontWeight(600.0))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .line_height(px(19.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(message),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(hsla(colors.destructive, 1.0))
+                    .child(self.close_error.clone().unwrap_or_default()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(cancel)
+                    .child(retry),
+            );
+        let trapped = dialog.focus_trap("close-error-focus-trap", &self.background.focus.dialog);
+        self.background_overlay("close-error-overlay", trapped)
+    }
+
+    fn background_overlay(&self, id: &'static str, dialog: impl IntoElement) -> AnyElement {
+        let colors = self.ui.theme.colors;
+        div()
+            .id(id)
+            .debug_selector(move || id.to_string())
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(dialog)
+            .into_any_element()
+    }
+
+    fn button_state(&self, focus: &gpui_kit::FocusHandle, window: &Window) -> ButtonState {
+        ButtonState {
+            focused: focus.is_focused(window),
+            disabled: self.background.saving,
+            ..ButtonState::default()
+        }
+    }
+
+    fn background_lines(&self, request: Request, cx: &App) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(blockers) = &self.background.pending.quit {
+            lines.extend(self.quit_blocker_lines(blockers, cx));
+        }
+        if self.background.pending.close || request == Request::Close {
+            lines.push(self.background_text(keys::CLOSE_REQUEST_DESCRIPTION, cx));
+        }
+        lines
+    }
+
+    fn quit_blocker_lines(&self, blockers: &QuitBlockers, cx: &App) -> Vec<String> {
+        let locale = self.ui.locale.read(cx);
+        let mut lines = Vec::new();
+        if blockers.tunnels > 0 {
+            lines.push(translated(
+                locale,
+                TranslationRequest::new(keys::QUIT_GUARD_TUNNELS).count(blockers.tunnels as f64),
+            ));
+        }
+        if !blockers.unuploaded_files.is_empty() {
+            let named = blockers
+                .unuploaded_files
+                .iter()
+                .take(NAMED_FILES)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let remaining = blockers.unuploaded_files.len().saturating_sub(NAMED_FILES);
+            let names = if remaining == 0 {
+                named
+            } else {
+                let arguments = [("names", ArgumentValue::Text(&named))];
+                translated(
+                    locale,
+                    TranslationRequest::new(keys::QUIT_GUARD_NAMES_AND_MORE)
+                        .count(remaining as f64)
+                        .arguments(&arguments),
+                )
+            };
+            let arguments = [("names", ArgumentValue::Text(&names))];
+            lines.push(translated(
+                locale,
+                TranslationRequest::new(keys::QUIT_GUARD_FILES)
+                    .count(blockers.unuploaded_files.len() as f64)
+                    .arguments(&arguments),
+            ));
+        }
+        lines
+    }
+
+    fn background_text(&self, key: TranslationKey, cx: &App) -> String {
+        translated(self.ui.locale.read(cx), TranslationRequest::new(key))
+    }
+}

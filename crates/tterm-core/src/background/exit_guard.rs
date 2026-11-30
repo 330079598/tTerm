@@ -24,6 +24,15 @@ impl ExitGuardState {
     pub fn cancel(&self) {
         self.prompt_open.store(false, Ordering::SeqCst);
     }
+
+    /// Forgets an earlier confirmation so the next exit asks about the
+    /// blockers that exist then. The window calls this after a failed final
+    /// save when the user chooses to keep working.
+    pub fn rearm(&self) {
+        self.confirmed.store(false, Ordering::SeqCst);
+        self.prompt_open.store(false, Ordering::SeqCst);
+    }
+
     fn should_hold(&self, blockers: &QuitBlockers) -> bool {
         if blockers.is_empty() || self.confirmed.load(Ordering::SeqCst) {
             return false;
@@ -94,6 +103,32 @@ mod tests {
 
         state.confirmed.store(true, Ordering::SeqCst);
         assert!(!state.should_hold(&tunnels), "confirmed");
+    }
+
+    #[test]
+    fn rearming_a_confirmed_exit_asks_about_the_latest_blockers() {
+        let state = ExitGuardState::default();
+        let first = QuitBlockers {
+            tunnels: 1,
+            ..QuitBlockers::default()
+        };
+        assert!(state.should_hold(&first));
+        state.confirmed.store(true, Ordering::SeqCst);
+        assert!(!state.should_hold(&first), "the user already confirmed");
+
+        state.rearm();
+        let latest = QuitBlockers {
+            unuploaded_files: vec!["latest.conf".to_string()],
+            ..QuitBlockers::default()
+        };
+        assert!(
+            state.should_hold(&latest),
+            "the next exit must ask about what is at stake now"
+        );
+        assert!(
+            !state.should_hold(&latest),
+            "a repeat in the same exit still goes ahead"
+        );
     }
 
     #[test]

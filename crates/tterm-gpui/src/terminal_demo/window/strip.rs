@@ -52,6 +52,16 @@ fn tab_position(key: &str) -> Option<usize> {
     key.parse().ok()
 }
 
+/// macOS delivers Cmd+Q to the window when no native menu owns it. Route the
+/// chord through the shared quit policy instead of the close button's
+/// `close_behavior`, so an explicit quit never minimizes to the tray or asks
+/// the close preference again, but still runs the final save and exit guard.
+fn is_system_quit(event: &KeyDownEvent) -> bool {
+    cfg!(target_os = "macos")
+        && event.keystroke.modifiers.platform
+        && event.keystroke.key.eq_ignore_ascii_case("q")
+}
+
 impl WindowTab {
     pub(super) fn live_default_shell(&self) -> bool {
         self.default_shell
@@ -278,6 +288,15 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.background_modal_key(event, window, cx) {
+            return;
+        }
+        if is_system_quit(event) {
+            self.handle_quit_requested(cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if matches!(self.picker, Some(super::picker::TabPicker::Launcher(_))) {
             return;
         }

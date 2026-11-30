@@ -1009,7 +1009,9 @@
     "tunnelsRunning": "有 {{count}} 个端口转发隧道正在运行。最小化到托盘后会继续运行，退出 tTerm 则会停止。",
     "remember": "记住我的选择（可在 设置 > 通用 中修改）",
     "quit": "退出",
-    "background": "最小化到托盘"
+    "background": "最小化到托盘",
+    "saveFailedTitle": "无法关闭窗口",
+    "saveFailed": "tTerm 无法保存关闭选择或工作区，窗口已保持打开。请检查设置目录是否可写，然后重试。"
   },
   "common": {
     "capsLockOn": "大写锁定已开启",

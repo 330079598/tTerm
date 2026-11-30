@@ -60,7 +60,7 @@ test = false
 [features]
 # The automation endpoint is intentionally opt-in. Its source is also gated
 # by `debug_assertions`, so a release build cannot contain the endpoint.
-automation = ["gpui-kit/test-support", "dep:image"]
+automation = ["gpui-kit/test-support"]
 
 [lints]
 workspace = true
@@ -81,7 +81,8 @@ zeroize = "=1.9.0"
 tterm-terminal-view = { path = "../tterm-terminal-view" }
 tterm-terminal = { path = "../tterm-terminal" }
 tokio = { version = "=1.53.1", features = ["rt-multi-thread", "sync"] }
-image = { version = "=0.25.10", default-features = false, features = ["png"], optional = true }
+# Decodes the embedded tray icon at runtime; the automation examples reuse it.
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
 
 [dev-dependencies]
 rand = "=0.10.3"
@@ -99,7 +100,23 @@ tterm-core = { path = "../tterm-core", features = ["test-support"] }
 [target.'cfg(unix)'.dev-dependencies]
 portable-pty = "=0.9.0"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The native tray icon. Only the main thread may create one, and only while the
+# application's event loop runs, so it is a target dependency of the GPUI app.
+tray-icon = { version = "=0.25.1", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The ksni backend talks StatusNotifierItem over D-Bus and needs neither GTK
+# nor libappindicator installed on the build machine.
+tray-icon = { version = "=0.25.1", default-features = false, features = ["ksni"] }
+
 [target.'cfg(windows)'.dependencies]
+# The native tray icon; see the macOS entry for why it is a target dependency.
+tray-icon = { version = "=0.25.1", default-features = false }
+# GPUI's Window implements HasWindowHandle, so hide and restore use the live
+# Win32 HWND instead of searching for the window by its title. The lockfile
+# already resolves this version for gpui-pre (see pins.md).
+raw-window-handle = "=0.6.2"
 # Loads the bundled conpty.dll by full path; the version is the one pins.md
 # fixes for tTerm and gpui-pre.
 windows = { version = "=0.62.2", features = ["Win32_System_LibraryLoader", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }

@@ -19,13 +19,17 @@ use crate::check_instance::debug_identifier;
 #[cfg(test)]
 use crate::check_instance::isolated_paths;
 use crate::check_instance::runtime_paths;
+use crate::terminal_demo::window::native_bridge::{self, PlatformAdapters, ProductionBridge};
 
+mod exit;
 mod platform;
 
 /// Services and the runtime that keeps their background work alive.
 pub(super) struct GpuiRuntime {
     pub services: Arc<AppServices>,
     pub events: UnboundedReceiver<AppEvent>,
+    /// The native tray and window queues, owned by the application thread.
+    pub(super) bridge: Option<ProductionBridge>,
     pub(super) _runtime: tokio::runtime::Runtime,
 }
 
@@ -66,17 +70,20 @@ pub(super) fn start() -> Result<GpuiRuntime, String> {
 
     let (sender, event_rx) = mpsc::unbounded_channel();
     let events: Arc<dyn EventSink> = Arc::new(GpuiEventSink { sender });
+    let (adapters, bridge) = native_bridge::production_platform();
     let (services, secrets) = build_services(
         Arc::clone(&paths),
         Arc::clone(&identity),
         events,
         runtime.handle().clone(),
+        Some(adapters),
     );
     secrets.initialize(identity.as_ref(), &paths.data_dir);
 
     Ok(GpuiRuntime {
         services,
         events: event_rx,
+        bridge: Some(bridge),
         _runtime: runtime,
     })
 }
@@ -86,6 +93,7 @@ fn build_services(
     identity: Arc<AppIdentity>,
     events: Arc<dyn EventSink>,
     runtime: tokio::runtime::Handle,
+    adapters: Option<PlatformAdapters>,
 ) -> (
     Arc<AppServices>,
     tterm_core::ssh::secret_store::types::SecretStoreState,
@@ -93,6 +101,12 @@ fn build_services(
     let prompts = Arc::new(tterm_core::prompts::PromptBroker::new(Arc::clone(&events)));
     let secrets = tterm_core::ssh::secret_store::types::SecretStoreState::new();
     tterm_core::ssh::key_vault::install(secrets.clone());
+    let process = Arc::new(exit::GpuiProcess::new(Arc::clone(&events)));
+    let mut platform = platform::services(identity.as_ref(), process);
+    if let Some(adapters) = adapters {
+        platform.tray = adapters.tray;
+        platform.main_window = adapters.main_window;
+    }
 
     let services = Arc::new(AppServices {
         shared: SharedServices {
@@ -102,7 +116,7 @@ fn build_services(
             prompts,
             secrets: secrets.clone(),
             runtime,
-            platform: platform::services(identity.as_ref()),
+            platform,
         },
         session: SessionServices {
             ptys: Default::default(),
@@ -132,6 +146,9 @@ fn build_services(
             pending_updates: Arc::new(tterm_core::updater::PendingUpdateDownloads::default()),
         },
     });
+    // The window's close gate waits for the final save, so the core's own
+    // wait would only delay the exit request and emit a second WillQuit.
+    services.app.quit.set_save_before_quit(false);
     services.validate_wiring();
     (services, secrets)
 }
@@ -160,10 +177,11 @@ pub(super) fn test_runtime() -> GpuiRuntime {
         .expect("build GPUI test runtime");
     let (sender, events) = mpsc::unbounded_channel();
     let sink: Arc<dyn EventSink> = Arc::new(GpuiEventSink { sender });
-    let (services, _) = build_services(paths, identity, sink, runtime.handle().clone());
+    let (services, _) = build_services(paths, identity, sink, runtime.handle().clone(), None);
     GpuiRuntime {
         services,
         events,
+        bridge: None,
         _runtime: runtime,
     }
 }

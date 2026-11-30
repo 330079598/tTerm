@@ -81,7 +81,7 @@ pub(super) fn run(password: Zeroizing<String>, output: Option<PathBuf>) -> Resul
     isolate_home(&identifier)?;
     let output = prepare_output(output)?;
 
-    let runtime = runtime::start()?;
+    let mut runtime = runtime::start()?;
     let profile = check_instance::field_profile()?;
     check_instance::require_pinned_host(&profile)?;
     host_key_policy::require_pinned()?;
@@ -94,7 +94,12 @@ pub(super) fn run(password: Zeroizing<String>, output: Option<PathBuf>) -> Resul
     let command = CommandSpec::SshProfile {
         selector: profile.id,
     };
-    window::run_window(command, runtime.services, runtime.events);
+    window::production::run_window(
+        command,
+        runtime.services,
+        runtime.events,
+        runtime.bridge.take(),
+    );
     ARMED.store(false, Ordering::SeqCst);
     clear_password();
     verify_report(report_directory.as_deref())?;

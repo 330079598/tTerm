@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::{Entity, Task, TestAppContext};
 use serde_json::json;
+use tterm_core::background::CloseBehavior;
 use tterm_core::config::AppConfig;
 use tterm_core::config::local_shells::LocalShell;
 use tterm_core::config::local_shells_file::{SavedLocalShells, SavedShellLists, ShellListEdit};
@@ -17,9 +18,10 @@ use tterm_core::workspace::local_shells::default_shell::default_shell_updates;
 use tterm_core::workspace::local_shells::types::{DefaultShellSettings, LocalShellChoice};
 
 use super::{
-    ConfigState, DefaultShellWriter, LocalShellsChanged, LocalShellsWriter, PaneTemplatesChanged,
-    PaneTemplatesWriter, ScrollbackChanged, ScrollbackWriter, ShellListWriter, TerminalFontChanged,
-    TerminalFontWriter, echo_local_shells_writer,
+    CloseBehaviorChanged, CloseBehaviorWriter, ConfigState, DefaultShellWriter, LocalShellsChanged,
+    LocalShellsWriter, PaneTemplatesChanged, PaneTemplatesWriter, ScrollbackChanged,
+    ScrollbackWriter, ShellListWriter, TerminalFontChanged, TerminalFontWriter,
+    echo_local_shells_writer,
 };
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -317,6 +319,135 @@ async fn an_unchanged_setting_skips_the_write_and_the_event(cx: &mut TestAppCont
     assert_eq!(result, Ok(10_000));
     assert_eq!(writes.load(Ordering::SeqCst), 0);
     assert!(events.lock().expect("events").is_empty());
+}
+
+fn close_behavior(cx: &TestAppContext, state: &Entity<ConfigState>) -> String {
+    cx.read(|app| state.read(app).config().close_behavior.clone())
+}
+
+fn subscribe_close_behavior(
+    cx: &mut TestAppContext,
+    state: &Entity<ConfigState>,
+) -> Arc<Mutex<Vec<CloseBehavior>>> {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&events);
+    cx.update(|cx| {
+        cx.subscribe(state, move |_, event: &CloseBehaviorChanged, _| {
+            recorded
+                .lock()
+                .expect("close behavior events")
+                .push(event.behavior);
+        })
+        .detach();
+    });
+    events
+}
+
+fn save_close_behavior(
+    cx: &mut TestAppContext,
+    state: &Entity<ConfigState>,
+    behavior: CloseBehavior,
+) -> Task<Result<(), String>> {
+    cx.update(|cx| state.update(cx, |state, cx| state.save_close_behavior(behavior, cx)))
+}
+
+#[gpui_kit::test]
+async fn saves_the_close_behavior_then_emits_the_change(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&writes);
+    let writer: CloseBehaviorWriter = Arc::new(move |behavior| {
+        recorded
+            .lock()
+            .expect("close behavior writes")
+            .push(behavior);
+        Ok(())
+    });
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_close_behavior_writer(AppConfig::default(), runtime.handle(), writer)
+        })
+    });
+    let events = subscribe_close_behavior(cx, &state);
+    cx.executor().allow_parking();
+
+    let result = save_close_behavior(cx, &state, CloseBehavior::Tray).await;
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        *writes.lock().expect("close behavior writes"),
+        [CloseBehavior::Tray]
+    );
+    assert_eq!(close_behavior(cx, &state), "tray");
+    assert_eq!(
+        *events.lock().expect("close behavior events"),
+        [CloseBehavior::Tray]
+    );
+    assert!(!save_pending(cx, &state));
+}
+
+#[gpui_kit::test]
+async fn keeps_the_old_close_behavior_when_the_write_fails_and_remains_usable(
+    cx: &mut TestAppContext,
+) {
+    let runtime = runtime();
+    let fail = Arc::new(AtomicUsize::new(1));
+    let writer_fail = Arc::clone(&fail);
+    let writer: CloseBehaviorWriter = Arc::new(move |_| {
+        if writer_fail.fetch_sub(1, Ordering::SeqCst) > 0 {
+            Err("disk is full".to_string())
+        } else {
+            Ok(())
+        }
+    });
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_close_behavior_writer(AppConfig::default(), runtime.handle(), writer)
+        })
+    });
+    let events = subscribe_close_behavior(cx, &state);
+    cx.executor().allow_parking();
+
+    let result = save_close_behavior(cx, &state, CloseBehavior::Quit).await;
+
+    assert_eq!(result, Err("disk is full".to_string()));
+    assert_eq!(close_behavior(cx, &state), "ask");
+    assert!(events.lock().expect("close behavior events").is_empty());
+    assert!(!save_pending(cx, &state));
+
+    let result = save_close_behavior(cx, &state, CloseBehavior::Quit).await;
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(close_behavior(cx, &state), "quit");
+    assert_eq!(
+        *events.lock().expect("close behavior events"),
+        [CloseBehavior::Quit]
+    );
+}
+
+#[gpui_kit::test]
+async fn an_unchanged_close_behavior_skips_the_write_and_the_event(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let writes = Arc::new(AtomicUsize::new(0));
+    let writer_writes = Arc::clone(&writes);
+    let writer: CloseBehaviorWriter = Arc::new(move |_| {
+        writer_writes.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_close_behavior_writer(AppConfig::default(), runtime.handle(), writer)
+        })
+    });
+    let events = subscribe_close_behavior(cx, &state);
+    cx.executor().allow_parking();
+
+    let result = save_close_behavior(cx, &state, CloseBehavior::Ask).await;
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(writes.load(Ordering::SeqCst), 0);
+    assert_eq!(close_behavior(cx, &state), "ask");
+    assert!(events.lock().expect("close behavior events").is_empty());
 }
 
 #[gpui_kit::test]

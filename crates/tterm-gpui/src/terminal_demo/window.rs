@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 mod agent_resume;
 mod agent_resume_notice;
 use agent_resume::controller::{AttachOptions, Controller};
+mod background;
 mod context_menu;
 mod drag;
 mod events;
@@ -16,9 +17,11 @@ mod launch;
 mod launch_dirs;
 mod live_theme;
 mod motion;
+pub(super) mod native_bridge;
 mod nudge;
 mod overflow;
 mod picker;
+pub(super) mod production;
 mod profile_launch;
 mod saved_connections;
 #[cfg(test)]
@@ -80,13 +83,12 @@ use self::context_menu::{PaneContextMenu, view_handler};
 use super::binding::{SessionManager, TabBinding};
 use super::clipboard::{PasteController, local_drop_text};
 use super::command::{CommandSpec, TabLaunch};
-use super::conpty::{log_conpty_source, prepare_conpty};
+use super::conpty::log_conpty_source;
 use super::intents::DEFAULT_TITLE;
 use super::keymap::{KeymapRouter, encoder_config, route_keymap};
 use crate::app_window::chrome::shell;
 use crate::app_window::chrome::titlebar::TitleBar;
 use crate::app_window::chrome::{ActionHandler, TitleBarAction};
-use crate::app_window::startup;
 use crate::app_window::state;
 use crate::app_window::state::WindowGeometry;
 use crate::app_window::theme::{self, ResolvedTheme};
@@ -108,115 +110,9 @@ const INITIAL_CELL: CellSize = CellSize {
     height: 16,
 };
 
+use launch::PrototypeStartup;
 #[cfg(test)]
 use launch::startup_config;
-use launch::{PrototypeStartup, load_startup_config};
-
-/// Runs the application with one prototype window until it closes.
-pub(super) fn run_window(
-    command: CommandSpec,
-    services: Arc<AppServices>,
-    events: UnboundedReceiver<AppEvent>,
-) {
-    prepare_conpty();
-    let app_config = load_startup_config();
-    if let Err(error) = Catalogue::embedded() {
-        eprintln!("tterm-gpui: failed to load translations from src/i18n/locales: {error}");
-        return;
-    }
-    let language = Language::from_locale(&app_config.language);
-    let mac = cfg!(target_os = "macos");
-    let keymap = Rc::new(KeymapRouter::new(&app_config.keymap, mac));
-    let keyboard = encoder_config(mac, app_config.mac_option_is_meta);
-    let attention = Rc::new(RefCell::new(TabAttentionStore::new()));
-    let clipboard_policy = super::session::clipboard_write_policy(app_config.osc52_clipboard_write);
-    let sessions = Rc::new(
-        SessionManager::new(Arc::clone(&services), attention).with_terminal_config(Config {
-            clipboard: clipboard_policy,
-            scrollback: history_capacity(app_config.scrollback_lines),
-            cursor_shape: CursorShape::from_config(&app_config.cursor_style),
-            command_marks: app_config.command_marks,
-            ..Config::default()
-        }),
-    );
-    let lifecycle = state::WindowLifecycle::start(&services.shared.runtime);
-    let workspace = session_workspace::startup(
-        &services.shared.runtime,
-        command.uses_saved_workspace(),
-        app_config.restore_terminal_content,
-    );
-    let theme_config = app_config.clone();
-    let app_id = services.shared.identity.identifier.clone();
-    gpui_kit::application().run(move |cx: &mut App| {
-        gpui_kit::init(cx);
-        tterm_ui::init(cx);
-        let locale = cx.new(|_| Locale::new(language));
-        let config = cx.new(|_| ConfigState::new(app_config, &services.shared.runtime));
-        config.update(cx, |state, cx| state.discover_shells(cx));
-        LocaleGlobal::set(cx, locale.clone());
-        tterm_terminal_view::view::bind_keys(cx);
-        lifecycle.install_quit_flush(cx);
-        session_workspace::install_quit_flush(workspace.persistence.clone(), cx);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let opened = match startup::open(
-            cx,
-            lifecycle.initial,
-            Arc::clone(&lifecycle.geometry),
-            lifecycle.queue(),
-            &app_id,
-            move |cx, geometry, window| {
-                let startup = PrototypeStartup {
-                    command,
-                    workspace,
-                    sessions,
-                    events,
-                    keyboard,
-                    keymap,
-                    locale,
-                    config,
-                    theme: theme::resolve(&theme_config, is_dark_appearance(window.appearance())),
-                };
-                cx.new(|cx| Prototype::new(cx, startup, geometry))
-            },
-        ) {
-            Ok(opened) => opened,
-            Err(error) => {
-                eprintln!("tterm-gpui: {error}");
-                cx.quit();
-                return;
-            }
-        };
-        let handle = opened.handle;
-        let prototype = opened.root;
-        let initial_title = prototype.read(cx).default_window_title(cx);
-        let close_root = prototype.clone();
-        if let Err(error) = handle.update(cx, |_, window, cx| {
-            window.set_window_title(&initial_title);
-            prototype.update(cx, |prototype, cx| {
-                prototype.initialize_workspace(window, cx);
-            });
-            window.on_window_should_close(cx, move |window, cx| {
-                close_root.update(cx, |prototype, cx| prototype.begin_close(window, cx))
-            });
-            window.activate_window();
-        }) {
-            eprintln!("tterm-gpui: {error}");
-            cx.quit();
-        } else {
-            #[cfg(all(feature = "automation", debug_assertions))]
-            if super::field::is_armed() {
-                super::field::after_window(handle, prototype, cx);
-            } else {
-                super::automation::start(handle, prototype, cx);
-            }
-        }
-    });
-}
 
 /// The root owns the session manager even when the initial tab fails to open.
 pub(super) struct Prototype {
@@ -231,7 +127,11 @@ pub(super) struct Prototype {
     next_saved_tab: u64,
     missing_folders: Vec<String>,
     closing: bool,
+    /// Why the last close attempt kept the window open, if it did.
+    close_error: Option<String>,
     settings_open: bool,
+    /// Close and quit requests, the remembered choice and the modal's focus.
+    background: background::BackgroundState,
     pending_profile_opens: std::collections::HashSet<String>,
     factory: TabFactory,
     current_title: String,
@@ -330,8 +230,10 @@ impl Prototype {
         )
     }
 
-    /// The automation endpoint's close path, using the same gate as the
-    /// platform close button.
+    /// The automation endpoint's explicit fixture shutdown. Production close
+    /// entries use [`Self::handle_close_requested`]; captured fixtures keep
+    /// this direct final-save gate so they can end without a confirmation.
+    #[cfg(all(feature = "automation", debug_assertions))]
     pub(super) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.begin_close(window, cx);
     }
@@ -384,6 +286,7 @@ impl Prototype {
             tunnel_page,
         );
         let services = sessions.services();
+        native_bridge::install_config_observer(cx, config.clone(), Arc::clone(&services));
         let factory = TabFactory {
             sessions,
             config,
@@ -407,7 +310,9 @@ impl Prototype {
             next_saved_tab,
             missing_folders,
             closing: false,
+            close_error: None,
             settings_open: false,
+            background: background::BackgroundState::new(cx),
             pending_profile_opens: Default::default(),
             picker: None,
             overflow: Default::default(),
@@ -423,23 +328,35 @@ impl Prototype {
         prototype.subscribe_shared_font(cx).detach();
         cx.spawn(async move |prototype, cx| {
             while let Some(event) = events.recv().await {
-                if prototype
-                    .update(cx, |prototype, cx| {
-                        if prototype.ui.tunnel_page.handle_event(&event, cx) {
-                            return;
-                        }
-                        let tterm_core::events::EventName::TabScoped { tab_id, .. } = event.name()
-                        else {
-                            return;
-                        };
-                        let Some(binding) = prototype.factory.sessions.tab(&tab_id) else {
-                            return;
-                        };
-                        prototype.dispatch_tab_event(&binding, event, &services, cx);
-                    })
-                    .is_err()
-                {
+                let mut will_quit = None;
+                let updated = prototype.update(cx, |prototype, cx| {
+                    if prototype.ui.tunnel_page.handle_event(&event, cx) {
+                        return;
+                    }
+                    if prototype.background.record(&event) {
+                        will_quit = prototype.background.take_will_quit_for_target();
+                        cx.notify();
+                        return;
+                    }
+                    let tterm_core::events::EventName::TabScoped { tab_id, .. } = event.name()
+                    else {
+                        return;
+                    };
+                    let Some(binding) = prototype.factory.sessions.tab(&tab_id) else {
+                        return;
+                    };
+                    prototype.dispatch_tab_event(&binding, event, &services, cx);
+                });
+                if updated.is_err() {
                     break;
+                }
+                if let Some(handle) = will_quit {
+                    let root = prototype.clone();
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ = root.update(cx, |prototype, cx| {
+                            prototype.begin_close(window, cx);
+                        });
+                    });
                 }
             }
         })
@@ -714,7 +631,7 @@ impl Render for Prototype {
             TitleBarAction::ToggleMaximize => window.zoom_window(),
             TitleBarAction::Close => {
                 let _ = close_root.update(cx, |prototype, cx| {
-                    prototype.request_close(window, cx);
+                    prototype.handle_close_requested(cx);
                 });
             }
         });
@@ -776,6 +693,7 @@ impl Render for Prototype {
             )
             .children((!page_open).then(|| self.ui.template_ui.clone()))
             .children((!page_open).then(|| self.ui.saved_connections.clone()))
+            .children(self.background_prompt(window, cx))
     }
 }
 

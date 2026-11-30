@@ -19,7 +19,10 @@ use tterm_platform::verification::UserVerification;
 use tterm_platform::window::MainWindow;
 
 /// Builds adapters around capabilities that exist independently of a UI toolkit.
-pub(super) fn services(identity: &AppIdentity) -> PlatformServices {
+pub(super) fn services(
+    identity: &AppIdentity,
+    process: Arc<dyn ProcessControl>,
+) -> PlatformServices {
     let notifications: Arc<dyn Notifications> = Arc::new(NativeNotifications {
         identifier: identity.identifier.clone(),
         activated: Arc::new(|_| {}),
@@ -32,7 +35,7 @@ pub(super) fn services(identity: &AppIdentity) -> PlatformServices {
         tray: unavailable.clone(),
         file_drag: unavailable.clone(),
         main_window: unavailable.clone(),
-        process: unavailable.clone(),
+        process,
         verification: unavailable.clone(),
         updates: unavailable.clone(),
         open: unavailable.clone(),
@@ -94,16 +97,6 @@ impl MainWindow for Unavailable {
 
     fn set_attention(&self, _: bool) -> Result<(), String> {
         Ok(())
-    }
-}
-
-impl ProcessControl for Unavailable {
-    fn exit(&self, code: i32) -> Result<(), String> {
-        std::process::exit(code);
-    }
-
-    fn restart(&self) -> Result<(), String> {
-        Err("Restart is not wired to GPUI yet".to_string())
     }
 }
 

@@ -1025,7 +1025,9 @@
     "tunnelsRunning": "{{count}} port-forwarding tunnel(s) are running. They keep running in the background and stop if tTerm quits.",
     "remember": "Remember my choice (change it in Settings > General)",
     "quit": "Quit",
-    "background": "Run in background"
+    "background": "Run in background",
+    "saveFailedTitle": "Could not close the window",
+    "saveFailed": "tTerm could not save your close choice or your workspace, so the window stayed open. Check that the settings folder is writable, then try again."
   },
   "common": {
     "capsLockOn": "Caps Lock is on",

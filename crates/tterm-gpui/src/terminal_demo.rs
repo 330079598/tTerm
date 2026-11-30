@@ -13,6 +13,8 @@ mod command;
 mod conpty;
 mod intents;
 pub mod keymap;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub mod native_tray;
 mod pipeline;
 mod prompt;
 mod runtime;
@@ -84,6 +86,7 @@ pub fn run() {
     let GpuiRuntime {
         services,
         events,
+        bridge,
         _runtime,
     } = match runtime::start() {
         Ok(runtime) => runtime,
@@ -92,6 +95,6 @@ pub fn run() {
             std::process::exit(1);
         }
     };
-    window::run_window(command, services, events);
+    window::production::run_window(command, services, events, bridge);
     drop(_runtime);
 }

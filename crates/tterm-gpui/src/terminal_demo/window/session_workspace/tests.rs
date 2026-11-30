@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext, Context, MouseButton, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    AppContext, Context, MouseButton, TestAppContext, VisualTestContext, WindowOptions,
+};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::config::AppConfig;
 use tterm_core::events::AppEvent;
@@ -208,6 +210,141 @@ fn make_startup_window(
         },
         geometry,
     )
+}
+
+/// Opens the window with final savers the test controls, so the workspace or
+/// the geometry write can fail without touching the debounced path.
+fn test_window_with_savers(
+    cx: &mut TestAppContext,
+    mut runtime: GpuiRuntime,
+    persistence: WorkspacePersistence,
+    geometry_queue: SaveQueue,
+) -> (
+    GpuiRuntime,
+    gpui_kit::Entity<Prototype>,
+    &mut VisualTestContext,
+) {
+    let events = std::mem::replace(
+        &mut runtime.events,
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_terminal_view::view::bind_keys(cx);
+    });
+    let (root, visual) = cx.add_window_view(|_, cx| {
+        make_startup_window(
+            &runtime,
+            events,
+            StartupWorkspace {
+                load: WorkspaceLoad::Empty,
+                persistence,
+                restore: false,
+                legacy: Default::default(),
+            },
+            geometry_queue,
+            CommandSpec::Shell,
+            cx,
+        )
+    });
+    (runtime, root, visual)
+}
+
+/// Opens the same startup window through the production wrapper, whose root is
+/// a `gpui_base::Root` around the `Prototype` rather than the prototype itself.
+fn test_window_with_savers_production_root(
+    cx: &mut TestAppContext,
+    mut runtime: GpuiRuntime,
+    persistence: WorkspacePersistence,
+    geometry_queue: SaveQueue,
+) -> (GpuiRuntime, gpui_kit::Entity<Prototype>, VisualTestContext) {
+    let events = std::mem::replace(
+        &mut runtime.events,
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_terminal_view::view::bind_keys(cx);
+    });
+    let (window, root) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|cx| {
+                make_startup_window(
+                    &runtime,
+                    events,
+                    StartupWorkspace {
+                        load: WorkspaceLoad::Empty,
+                        persistence,
+                        restore: false,
+                        legacy: Default::default(),
+                    },
+                    geometry_queue,
+                    CommandSpec::Shell,
+                    cx,
+                )
+            })
+        })
+        .expect("open the production-root test window")
+    });
+    let visual = VisualTestContext::from_window(window, cx);
+    (runtime, root, visual)
+}
+
+/// A final save that records each write and fails the first
+/// `workspace_failures` workspace attempts, like a full disk.
+fn final_savers(
+    runtime: &GpuiRuntime,
+    writes: Arc<Mutex<Vec<&'static str>>>,
+    workspace_failures: u32,
+) -> (WorkspacePersistence, SaveQueue) {
+    let attempts = Arc::new(AtomicU32::new(0));
+    let workspace_writes = Arc::clone(&writes);
+    let persistence = test_persistence(runtime._runtime.handle(), true, move |_| {
+        workspace_writes.lock().expect("writes").push("workspace");
+        let failed = attempts.fetch_add(1, Ordering::SeqCst) < workspace_failures;
+        Box::pin(async move {
+            if failed {
+                Err("the workspace disk is full".to_string())
+            } else {
+                Ok(())
+            }
+        })
+    });
+    let geometry_writes = Arc::clone(&writes);
+    let geometry_queue = SaveQueue::start(
+        runtime._runtime.handle(),
+        Arc::new(move |_| {
+            geometry_writes.lock().expect("writes").push("geometry");
+            Ok(())
+        }),
+    );
+    (persistence, geometry_queue)
+}
+
+fn wait_for_close_gate(visual: &mut VisualTestContext, root: &gpui_kit::Entity<Prototype>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while visual.update(|_, cx| root.read(cx).closing) && Instant::now() < deadline {
+        visual.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        !visual.update(|_, cx| root.read(cx).closing),
+        "the final save did not finish"
+    );
+}
+
+fn wait_for_window_close(visual: &mut VisualTestContext) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !visual.cx.windows().is_empty() && Instant::now() < deadline {
+        visual.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        visual.cx.windows().is_empty(),
+        "the close gate did not remove the window"
+    );
 }
 
 fn local_tab(connection: serde_json::Value) -> Tab {
@@ -738,4 +875,172 @@ fn close_flushes_the_workspace_before_geometry_and_removes_the_window(cx: &mut T
         "the final workspace write must finish before geometry"
     );
     assert!(visual.cx.windows().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_failed_workspace_flush_keeps_the_window_open_and_unlocks_the_close(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime();
+    let (persistence, geometry_queue) = final_savers(&runtime, Arc::clone(&writes), 1);
+    let (_runtime, root, visual) =
+        test_window_with_savers(cx, runtime, persistence, geometry_queue);
+
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            assert!(!workspace.begin_close(window, cx));
+            assert!(workspace.closing);
+            assert_eq!(workspace.close_error, None);
+        });
+    });
+    wait_for_close_gate(visual, &root);
+
+    visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        let error = workspace
+            .close_error
+            .as_deref()
+            .expect("a failed save explains why the window stayed open");
+        assert!(
+            error.contains("workspace") && error.contains("close it again to retry"),
+            "the error must name the failed save and the next step: {error}"
+        );
+        assert!(!workspace.closing, "a failed close must unlock the gate");
+        assert!(!cx.windows().is_empty(), "the window must stay open");
+    });
+    assert_eq!(
+        *writes.lock().expect("writes"),
+        ["workspace"],
+        "a failed workspace save must not write geometry"
+    );
+}
+
+#[gpui_kit::test]
+fn a_retried_close_after_a_failed_save_removes_the_window_in_order(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime();
+    let (persistence, geometry_queue) = final_savers(&runtime, Arc::clone(&writes), 1);
+    let (_runtime, root, visual) =
+        test_window_with_savers(cx, runtime, persistence, geometry_queue);
+
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            assert!(!workspace.begin_close(window, cx));
+        });
+    });
+    wait_for_close_gate(visual, &root);
+    assert!(
+        visual.update(|_, cx| root.read(cx).close_error.is_some()),
+        "the first attempt must report its failure"
+    );
+    assert!(!visual.cx.windows().is_empty());
+
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            assert!(!workspace.begin_close(window, cx));
+            assert_eq!(
+                workspace.close_error, None,
+                "a retry starts without the previous error"
+            );
+        });
+    });
+    wait_for_window_close(visual);
+
+    assert_eq!(
+        *writes.lock().expect("writes"),
+        ["workspace", "workspace", "geometry"],
+        "the retry must save the workspace before geometry and keep earlier writes in order"
+    );
+}
+
+#[gpui_kit::test]
+fn a_production_root_close_saves_in_order_and_removes_the_window(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime();
+    let (persistence, geometry_queue) = final_savers(&runtime, Arc::clone(&writes), 0);
+    let (_runtime, root, mut visual) =
+        test_window_with_savers_production_root(cx, runtime, persistence, geometry_queue);
+
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            assert!(!workspace.begin_close(window, cx));
+        });
+    });
+    wait_for_window_close(&mut visual);
+
+    assert_eq!(
+        *writes.lock().expect("writes"),
+        ["workspace", "geometry"],
+        "the production window root must not block the close gate"
+    );
+}
+
+#[gpui_kit::test]
+fn a_production_root_retried_close_after_a_failed_save_removes_the_window(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime();
+    let (persistence, geometry_queue) = final_savers(&runtime, Arc::clone(&writes), 1);
+    let (_runtime, root, mut visual) =
+        test_window_with_savers_production_root(cx, runtime, persistence, geometry_queue);
+
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            assert!(!workspace.begin_close(window, cx));
+        });
+    });
+    wait_for_close_gate(&mut visual, &root);
+
+    visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        let error = workspace
+            .close_error
+            .as_deref()
+            .expect("a failed save explains why the window stayed open");
+        assert!(
+            error.contains("workspace") && error.contains("close it again to retry"),
+            "the error must name the failed save and the next step: {error}"
+        );
+        assert!(!workspace.closing, "a failed close must unlock the gate");
+        assert!(!cx.windows().is_empty(), "the window must stay open");
+    });
+
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            assert!(!workspace.begin_close(window, cx));
+        });
+    });
+    wait_for_window_close(&mut visual);
+
+    assert_eq!(
+        *writes.lock().expect("writes"),
+        ["workspace", "workspace", "geometry"],
+        "the retry must save the workspace before geometry and keep earlier writes in order"
+    );
+}
+
+#[gpui_kit::test]
+fn a_second_close_while_the_gate_is_busy_saves_and_removes_once(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime();
+    let (persistence, geometry_queue) = final_savers(&runtime, Arc::clone(&writes), 0);
+    let (_runtime, root, visual) =
+        test_window_with_savers(cx, runtime, persistence, geometry_queue);
+
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            assert!(!workspace.begin_close(window, cx));
+            assert!(workspace.closing);
+            assert!(
+                !workspace.begin_close(window, cx),
+                "a repeated close must not start a second gate"
+            );
+            assert!(workspace.closing);
+        });
+    });
+    wait_for_window_close(visual);
+
+    assert_eq!(
+        *writes.lock().expect("writes"),
+        ["workspace", "geometry"],
+        "one accepted close writes one snapshot and one geometry, so it removes the window once"
+    );
 }

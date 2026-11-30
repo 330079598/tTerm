@@ -272,11 +272,16 @@ impl Prototype {
     /// Flushes the workspace before geometry, then removes the window. The
     /// platform close callback and the automation endpoint share this gate so
     /// a close cannot overtake a debounced or final save.
+    ///
+    /// A failed flush keeps the window open, records why in `close_error`, and
+    /// unlocks the gate so a later close can retry. While the gate is busy, a
+    /// repeated close neither saves again nor removes the window.
     pub(super) fn begin_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.closing {
             return false;
         }
         self.closing = true;
+        self.close_error = None;
         self.workspace_timer.take();
         let snapshot = self.workspace_snapshot(cx);
         self.workspace.publish(snapshot.clone());
@@ -284,24 +289,55 @@ impl Prototype {
             let geometry = self.ui.geometry.read(cx);
             (geometry.latest(), geometry.queue())
         };
+        let prototype = cx.entity().downgrade();
         let workspace = self.workspace.clone();
         let window_handle = window.window_handle();
         cx.spawn(async move |_, cx| {
-            if let Some(snapshot) = snapshot
-                && let Err(error) = workspace.flush(snapshot).await
-            {
-                eprintln!("tterm-gpui: failed to save the workspace: {error}");
+            let result = async {
+                if let Some(snapshot) = snapshot
+                    && let Err(error) = workspace.flush(snapshot).await
+                {
+                    return Err(save_error("workspace", &error));
+                }
+                if let Some(geometry) = geometry
+                    && let Err(error) = geometry_queue.flush(geometry).await
+                {
+                    return Err(save_error("window layout", &error));
+                }
+                Ok(())
             }
-            if let Some(geometry) = geometry
-                && let Err(error) = geometry_queue.flush(geometry).await
-            {
-                eprintln!("tterm-gpui: failed to save the window state: {error}");
-            }
+            .await;
+            let succeeded = result.is_ok();
             cx.update(|cx| {
-                let _ = window_handle.update(cx, |_, window, _| window.remove_window());
+                let updated = prototype.update(cx, |prototype, cx| match result {
+                    Ok(()) => {
+                        prototype.close_error = None;
+                    }
+                    Err(error) => {
+                        prototype.closing = false;
+                        prototype.close_error = Some(error);
+                        cx.notify();
+                    }
+                });
+                if let Err(error) = updated {
+                    eprintln!("tterm-gpui: the close gate could not update the prototype: {error}");
+                    return;
+                }
+                if succeeded
+                    && let Err(error) =
+                        window_handle.update(cx, |_, window, _| window.remove_window())
+                {
+                    eprintln!("tterm-gpui: the close gate could not remove the window: {error}");
+                }
             });
         })
         .detach();
         false
     }
+}
+
+/// A failed final write, phrased so the user knows the window stayed open and
+/// how to try again.
+fn save_error(what: &str, error: &str) -> String {
+    format!("Could not save the {what}: {error}. The window stays open; close it again to retry.")
 }
