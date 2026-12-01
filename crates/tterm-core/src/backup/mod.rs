@@ -164,6 +164,23 @@ pub struct BackupManifest {
     crypto: Option<BackupCrypto>,
 }
 
+impl BackupManifest {
+    /// The categories the backup file contains.
+    pub fn selection(&self) -> &BackupSelection {
+        &self.selection
+    }
+
+    /// The app version that wrote the backup.
+    pub fn app_version(&self) -> &str {
+        &self.app_version
+    }
+
+    /// When the backup was written, as an ISO-8601 timestamp.
+    pub fn created_at(&self) -> &str {
+        &self.created_at
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MigrationSecretRecord {

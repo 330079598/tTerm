@@ -6,6 +6,7 @@
 //! settings the native client actually implements; unimplemented sections
 //! stay out rather than appearing as dead entries.
 
+mod data_migration;
 mod route;
 mod search;
 mod shell;
@@ -21,10 +22,17 @@ use tterm_core::i18n::keys;
 use tterm_core::settings::search::SettingsSearchResult;
 use tterm_ui::tokens::theme::Theme;
 
-use self::search::{APPEARANCE_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, TERMINAL_PAGE_VALUE};
+use std::sync::Arc;
+
+use tterm_core::services::AppServices;
+
+use self::search::{
+    APPEARANCE_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, TERMINAL_PAGE_VALUE,
+};
 use crate::appearance_setting::{AppearancePageSubmit, AppearanceSetting};
 use crate::clipboard_setting::ClipboardSetting;
 use crate::command_marks_setting::CommandMarksSetting;
+use crate::data_migration_setting::DataMigrationSetting;
 use crate::font_setting::{FontPageSubmit, FontSetting};
 use crate::local_shells_setting::LocalShellsSetting;
 use crate::locale::Locale;
@@ -39,6 +47,7 @@ pub(super) const SETTINGS_SIDEBAR_ID: &str = "settings-sidebar";
 pub(super) const SETTINGS_TAB_APPEARANCE_ID: &str = "settings-tab-appearance";
 pub(super) const SETTINGS_TAB_TERMINAL_ID: &str = "settings-tab-terminal";
 pub(super) const SETTINGS_TAB_LOCAL_SHELLS_ID: &str = "settings-tab-local-shells";
+pub(super) const SETTINGS_TAB_DATA_MIGRATION_ID: &str = "settings-tab-data-migration";
 pub(super) const SETTINGS_PANEL_ID: &str = "settings-panel";
 pub(super) const SETTINGS_SEARCH_FIELD_ID: &str = "settings-search-field";
 pub(super) const SETTINGS_SEARCH_CLEAR_ID: &str = "settings-search-clear";
@@ -63,6 +72,7 @@ pub(crate) enum SettingsTab {
     Appearance,
     Terminal,
     LocalShells,
+    DataMigration,
 }
 
 /// The sections of the Terminal page, in the order the reference page shows them.
@@ -112,6 +122,7 @@ impl SettingsTab {
             Self::Appearance => APPEARANCE_PAGE_VALUE,
             Self::Terminal => TERMINAL_PAGE_VALUE,
             Self::LocalShells => LOCAL_SHELLS_PAGE_VALUE,
+            Self::DataMigration => DATA_MIGRATION_PAGE_VALUE,
         }
     }
 
@@ -122,12 +133,18 @@ impl SettingsTab {
             Self::Appearance => 0,
             Self::Terminal => 1,
             Self::LocalShells => 2,
+            Self::DataMigration => 3,
         }
     }
 
     /// The tab one step away, wrapping at either end.
     pub(super) fn next(self, forward: bool) -> Self {
-        let tabs = [Self::Appearance, Self::Terminal, Self::LocalShells];
+        let tabs = [
+            Self::Appearance,
+            Self::Terminal,
+            Self::LocalShells,
+            Self::DataMigration,
+        ];
         let index = self.index();
         let next = if forward {
             (index + 1) % tabs.len()
@@ -138,9 +155,14 @@ impl SettingsTab {
     }
 
     fn from_value(value: &str) -> Option<Self> {
-        [Self::Appearance, Self::Terminal, Self::LocalShells]
-            .into_iter()
-            .find(|tab| tab.value() == value)
+        [
+            Self::Appearance,
+            Self::Terminal,
+            Self::LocalShells,
+            Self::DataMigration,
+        ]
+        .into_iter()
+        .find(|tab| tab.value() == value)
     }
 }
 
@@ -156,9 +178,10 @@ pub(super) struct SettingsPage {
     clipboard: Entity<ClipboardSetting>,
     command_marks: Entity<CommandMarksSetting>,
     local_shells: Entity<LocalShellsSetting>,
+    data_migration: Option<Entity<DataMigrationSetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 3],
+    tab_focus: [FocusHandle; 4],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -187,6 +210,7 @@ impl SettingsPage {
         theme: Theme,
         scrollback: Entity<ScrollbackSetting>,
         local_shells: Entity<LocalShellsSetting>,
+        services: Option<Arc<AppServices>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let config = scrollback.read(cx).config_entity();
@@ -199,12 +223,18 @@ impl SettingsPage {
             cx.new(|cx| ClipboardSetting::new(config.clone(), locale.clone(), theme, cx));
         let command_marks =
             cx.new(|cx| CommandMarksSetting::new(config.clone(), locale.clone(), theme, cx));
+        let data_migration = services.map(|services| {
+            cx.new(|cx| DataMigrationSetting::new(services, locale.clone(), theme, cx))
+        });
         cx.observe(&scrollback, |_, _, cx| cx.notify()).detach();
         cx.observe(&font, |_, _, cx| cx.notify()).detach();
         cx.observe(&theme_setting, |_, _, cx| cx.notify()).detach();
         cx.observe(&appearance, |_, _, cx| cx.notify()).detach();
         cx.observe(&clipboard, |_, _, cx| cx.notify()).detach();
         cx.observe(&command_marks, |_, _, cx| cx.notify()).detach();
+        if let Some(data_migration) = &data_migration {
+            cx.observe(data_migration, |_, _, cx| cx.notify()).detach();
+        }
         let content_scroll = gpui_kit::ScrollHandle::new();
         cx.observe(&local_shells, |_, _, cx| cx.notify()).detach();
         Self {
@@ -217,8 +247,14 @@ impl SettingsPage {
             clipboard,
             command_marks,
             local_shells,
+            data_migration,
             search_input: None,
-            tab_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
+            tab_focus: [
+                cx.focus_handle(),
+                cx.focus_handle(),
+                cx.focus_handle(),
+                cx.focus_handle(),
+            ],
             _search_events: None,
             _search_observer: None,
             query: String::new(),
@@ -266,6 +302,9 @@ impl SettingsPage {
             .update(cx, |setting, cx| setting.open_page(cx));
         self.local_shells
             .update(cx, |setting, cx| setting.open_page(cx));
+        if self.active_tab == SettingsTab::DataMigration {
+            self.open_data_migration(window, cx);
+        }
         self.page_saving = false;
         self.page_saved = false;
         self.page_error = None;
@@ -279,7 +318,7 @@ impl SettingsPage {
 
     /// Closes the route. Returns `false` while a settings write is in flight
     /// so the page is not discarded mid-save.
-    pub(super) fn close(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.open {
             return true;
         }
@@ -291,6 +330,7 @@ impl SettingsPage {
             || !self.clipboard.read(cx).can_close()
             || !self.command_marks.read(cx).can_close()
             || !self.local_shells.read(cx).can_close()
+            || !self.data_migration_can_close(cx)
         {
             return false;
         }
@@ -313,6 +353,7 @@ impl SettingsPage {
         let local_shells_closed = self
             .local_shells
             .update(cx, |setting, cx| setting.close_page(cx));
+        let data_migration_closed = self.close_data_migration(window, cx);
         if !scrollback_closed
             || !font_closed
             || !theme_closed
@@ -320,6 +361,7 @@ impl SettingsPage {
             || !clipboard_closed
             || !command_marks_closed
             || !local_shells_closed
+            || !data_migration_closed
         {
             return false;
         }
@@ -589,7 +631,7 @@ impl SettingsPage {
         let Some(tab) = SettingsTab::from_value(&result.tab) else {
             return;
         };
-        self.active_tab = tab;
+        self.activate_tab(tab, window, cx);
         self.content_scroll.set_offset(Default::default());
         self.query.clear();
         self.active_index = 0;
@@ -681,6 +723,9 @@ impl SettingsPage {
                         setting.focus_page_input(window, cx);
                     });
                 }
+                SettingsTab::DataMigration => {
+                    self.focus_data_migration(window, cx);
+                }
             }
         }
         cx.notify();
@@ -692,8 +737,16 @@ impl SettingsPage {
         self.content_scroll.scroll_to_top_of_item(section.index());
     }
 
-    fn select_tab(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
+    fn activate_tab(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         self.active_tab = tab;
+        if tab == SettingsTab::DataMigration {
+            self.open_data_migration(window, cx);
+        }
+    }
+
+    fn select_tab(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.activate_tab(tab, window, cx);
+        self.content_scroll.set_offset(Default::default());
         self.clear_search(window, cx);
         self.tab_focus[tab.index()].focus(window, cx);
         cx.notify();

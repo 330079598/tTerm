@@ -9,6 +9,7 @@ mod check_instance;
 mod clipboard_setting;
 mod command_marks_setting;
 mod config_state;
+mod data_migration_setting;
 mod font_setting;
 mod local_shells_setting;
 pub mod locale;

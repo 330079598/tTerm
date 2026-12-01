@@ -265,8 +265,16 @@ impl Prototype {
             cx.new(|cx| ScrollbackSetting::new(config.clone(), locale.clone(), theme, cx));
         let local_shells =
             cx.new(|cx| LocalShellsSetting::new(config.clone(), locale.clone(), theme, cx));
-        let page = cx
-            .new(|cx| SettingsPage::new(locale.clone(), theme, setting.clone(), local_shells, cx));
+        let page = cx.new(|cx| {
+            SettingsPage::new(
+                locale.clone(),
+                theme,
+                setting.clone(),
+                local_shells,
+                Some(sessions.services()),
+                cx,
+            )
+        });
         let theme_subscriptions = Subscriptions::install(cx, &page, &config);
         cx.observe(&page, |_, _, cx| cx.notify()).detach();
         let template_ui = TemplateUi::for_workspace(config.clone(), locale.clone(), theme, cx);

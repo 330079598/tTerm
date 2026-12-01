@@ -18,12 +18,15 @@ pub(super) const APPEARANCE_PAGE_VALUE: &str = "appearance";
 pub(super) const TERMINAL_PAGE_VALUE: &str = "terminal";
 /// The local-shells page.
 pub(super) const LOCAL_SHELLS_PAGE_VALUE: &str = "shells";
+/// The data migration page.
+pub(super) const DATA_MIGRATION_PAGE_VALUE: &str = "data-migration";
 
 /// Pages this client implements, in sidebar order.
 const PAGES: &[(&str, TranslationKey)] = &[
     (APPEARANCE_PAGE_VALUE, keys::SETTINGS_APPEARANCE),
     (TERMINAL_PAGE_VALUE, keys::SETTINGS_TERMINAL),
     (LOCAL_SHELLS_PAGE_VALUE, keys::LOCAL_SHELLS_SIDEBAR),
+    (DATA_MIGRATION_PAGE_VALUE, keys::DATA_MIGRATION_SIDEBAR),
 ];
 
 /// Settings that exist in this client, with the page that owns them.
@@ -110,6 +113,36 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         LOCAL_SHELLS_PAGE_VALUE,
         keys::LOCAL_SHELLS_LIST_TITLE,
         Some(keys::LOCAL_SHELLS_LIST_DESCRIPTION),
+    ),
+    (
+        DATA_MIGRATION_PAGE_VALUE,
+        keys::DATA_MIGRATION_AUTOMATIC_TITLE,
+        None,
+    ),
+    (
+        DATA_MIGRATION_PAGE_VALUE,
+        keys::DATA_MIGRATION_EXPORT_TITLE,
+        None,
+    ),
+    (
+        DATA_MIGRATION_PAGE_VALUE,
+        keys::DATA_MIGRATION_WEBDAV_TITLE,
+        None,
+    ),
+    (
+        DATA_MIGRATION_PAGE_VALUE,
+        keys::DATA_MIGRATION_SYNC_TITLE,
+        None,
+    ),
+    (
+        DATA_MIGRATION_PAGE_VALUE,
+        keys::DATA_MIGRATION_IMPORT_TITLE,
+        None,
+    ),
+    (
+        DATA_MIGRATION_PAGE_VALUE,
+        keys::DATA_MIGRATION_HISTORY_TITLE,
+        Some(keys::DATA_MIGRATION_HISTORY_DESCRIPTION),
     ),
 ];
 

@@ -56,7 +56,10 @@ impl Prototype {
         if !self.settings_open {
             return true;
         }
-        let closed = self.ui.settings_page.update(cx, |page, cx| page.close(cx));
+        let closed = self
+            .ui
+            .settings_page
+            .update(cx, |page, cx| page.close(window, cx));
         if !closed {
             return false;
         }

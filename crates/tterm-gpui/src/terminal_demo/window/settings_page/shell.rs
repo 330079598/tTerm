@@ -26,8 +26,8 @@ use super::{
     SETTINGS_SAVE_ERROR_ID, SETTINGS_SAVE_ID, SETTINGS_SEARCH_CLEAR_ID, SETTINGS_SEARCH_COUNT_ID,
     SETTINGS_SEARCH_EMPTY_ID, SETTINGS_SEARCH_FIELD_ID, SETTINGS_SEARCH_RESULT_0_ID,
     SETTINGS_SEARCH_RESULTS_ID, SETTINGS_SIDEBAR_ID, SETTINGS_TAB_APPEARANCE_ID,
-    SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_TERMINAL_ID, SETTINGS_TITLE_ID, SettingsPage,
-    SettingsTab,
+    SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_TERMINAL_ID,
+    SETTINGS_TITLE_ID, SettingsPage, SettingsTab,
 };
 
 const HEADER_HEIGHT: f32 = 73.0;
@@ -219,51 +219,84 @@ fn sidebar(
         .child(
             // The production sidebar spaces groups 16px apart and the items
             // inside a group 2px apart.
-            div().flex().flex_col().gap(px(16.0)).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .px(px(TAB_PAD_X))
-                            .mb(px(4.0))
-                            .text_size(px(10.0))
-                            .line_height(px(14.0))
-                            .font_weight(FontWeight(600.0))
-                            .text_color(hsla(colors.muted_foreground, 1.0))
-                            .child(group.to_uppercase()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(sidebar_tab(
-                                page,
-                                window,
-                                SETTINGS_TAB_APPEARANCE_ID,
-                                SettingsTab::Appearance,
-                                keys::SETTINGS_APPEARANCE,
-                                cx,
-                            ))
-                            .child(sidebar_tab(
-                                page,
-                                window,
-                                SETTINGS_TAB_TERMINAL_ID,
-                                SettingsTab::Terminal,
-                                keys::SETTINGS_TERMINAL,
-                                cx,
-                            ))
-                            .child(sidebar_tab(
-                                page,
-                                window,
-                                SETTINGS_TAB_LOCAL_SHELLS_ID,
-                                SettingsTab::LocalShells,
-                                keys::LOCAL_SHELLS_SIDEBAR,
-                                cx,
-                            )),
-                    ),
-            ),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .px(px(TAB_PAD_X))
+                                .mb(px(4.0))
+                                .text_size(px(10.0))
+                                .line_height(px(14.0))
+                                .font_weight(FontWeight(600.0))
+                                .text_color(hsla(colors.muted_foreground, 1.0))
+                                .child(group.to_uppercase()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(sidebar_tab(
+                                    page,
+                                    window,
+                                    SETTINGS_TAB_APPEARANCE_ID,
+                                    SettingsTab::Appearance,
+                                    keys::SETTINGS_APPEARANCE,
+                                    cx,
+                                ))
+                                .child(sidebar_tab(
+                                    page,
+                                    window,
+                                    SETTINGS_TAB_TERMINAL_ID,
+                                    SettingsTab::Terminal,
+                                    keys::SETTINGS_TERMINAL,
+                                    cx,
+                                ))
+                                .child(sidebar_tab(
+                                    page,
+                                    window,
+                                    SETTINGS_TAB_LOCAL_SHELLS_ID,
+                                    SettingsTab::LocalShells,
+                                    keys::LOCAL_SHELLS_SIDEBAR,
+                                    cx,
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .px(px(TAB_PAD_X))
+                                .mb(px(4.0))
+                                .text_size(px(10.0))
+                                .line_height(px(14.0))
+                                .font_weight(FontWeight(600.0))
+                                .text_color(hsla(colors.muted_foreground, 1.0))
+                                .child(
+                                    search::text(
+                                        page.locale.read(cx),
+                                        keys::SETTINGS_CATEGORIES_DATA,
+                                    )
+                                    .to_uppercase(),
+                                ),
+                        )
+                        .child(sidebar_tab(
+                            page,
+                            window,
+                            SETTINGS_TAB_DATA_MIGRATION_ID,
+                            SettingsTab::DataMigration,
+                            keys::DATA_MIGRATION_SIDEBAR,
+                            cx,
+                        )),
+                ),
         )
 }
 
@@ -327,7 +360,7 @@ fn sidebar_tab(
                     "down" => tab.next(true),
                     "up" => tab.next(false),
                     "home" => SettingsTab::Appearance,
-                    "end" => SettingsTab::LocalShells,
+                    "end" => SettingsTab::DataMigration,
                     _ => return,
                 };
                 this.select_tab(next, window, cx);
@@ -390,6 +423,19 @@ fn content(page: &mut SettingsPage, cx: &mut Context<SettingsPage>) -> Stateful<
                 .local_shells
                 .update(cx, |setting, cx| setting.section(cx));
             panel.child(section)
+        }
+        SettingsTab::DataMigration => {
+            if let Some(setting) = &page.data_migration {
+                let section = setting.update(cx, |setting, cx| setting.render(cx));
+                panel.child(section)
+            } else {
+                panel.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(hsla(page.theme.colors.muted_foreground, 1.0))
+                        .child("Data migration is unavailable in this preview."),
+                )
+            }
         }
     }
 }

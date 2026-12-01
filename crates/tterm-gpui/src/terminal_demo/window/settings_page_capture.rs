@@ -97,7 +97,14 @@ pub(crate) fn capture_headlessly(output: &Path, reference: &Path) -> Result<(), 
                 let local_shells =
                     cx.new(|cx| LocalShellsSetting::new(config, locale.clone(), theme, cx));
                 let page = cx.new(|cx| {
-                    SettingsPage::new(locale.clone(), theme, scrollback, local_shells, cx)
+                    SettingsPage::new(
+                        locale.clone(),
+                        theme,
+                        scrollback,
+                        local_shells,
+                        None,
+                        cx,
+                    )
                 });
                 page.update(cx, |page, cx| {
                     page.set_font_system_fonts(

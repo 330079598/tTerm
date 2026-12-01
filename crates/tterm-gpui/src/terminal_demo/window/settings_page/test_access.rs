@@ -12,6 +12,11 @@ impl SettingsPage {
     }
 
     #[cfg(test)]
+    pub(crate) fn data_migration(&self) -> Option<&Entity<DataMigrationSetting>> {
+        self.data_migration.as_ref()
+    }
+
+    #[cfg(test)]
     pub(crate) fn local_shells_editor(&self, cx: &App) -> Option<(String, String, String)> {
         self.local_shells.read(cx).editor_values(cx)
     }

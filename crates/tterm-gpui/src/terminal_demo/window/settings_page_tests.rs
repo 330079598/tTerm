@@ -6,6 +6,7 @@ mod shell_launcher_tests;
 mod appearance;
 mod clipboard;
 mod command_marks;
+mod data_migration;
 mod font;
 mod layout;
 mod local_shells;
@@ -16,6 +17,8 @@ mod search;
 mod theme_library;
 mod theme_library_smoke;
 mod theme_page;
+mod webdav_form;
+mod webdav_sync;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,6 +31,7 @@ use tterm_core::config::local_shells_file::SavedLocalShells;
 use tterm_core::config::scrollback::resolve_scrollback_lines;
 use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::i18n::keys;
+use tterm_core::ssh::secret_store::types::SecretBackendStatus;
 use tterm_core::workspace::local_shells::types::DefaultShellSettings;
 use tterm_core::workspace::tab_groups::{PaneNode, SplitOrientation};
 
@@ -399,6 +403,55 @@ fn harness_with_options<'a>(
         first_model,
         second_model,
     }
+}
+
+/// The vault status the settings interaction tests install. It is unlocked so
+/// the WebDAV banner stays out of the way, and it never comes from the
+/// machine's credential store.
+fn vault_status_fixture() -> SecretBackendStatus {
+    SecretBackendStatus {
+        storage_mode: "system".to_string(),
+        keyring_available: true,
+        unlocked: true,
+        has_master_password: false,
+        persistence_available: true,
+        migration_pending: false,
+        verification_method: "none".to_string(),
+        message: None,
+    }
+}
+
+/// Installs the fixture on the migration page before anything opens it, so
+/// `open_page` and the first WebDAV visit apply it instead of reading the real
+/// vault.
+fn install_vault_status_fixture(harness: &mut Harness<'_>) {
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        root.read(cx)
+            .ui
+            .settings_page
+            .read(cx)
+            .data_migration()
+            .cloned()
+            .expect("the data migration page is available")
+            .update(cx, |setting, _| {
+                setting.set_vault_status_for_test(vault_status_fixture());
+            });
+    });
+}
+
+/// Whether `status` is the installed fixture rather than a status read from
+/// the machine.
+fn is_vault_status_fixture(status: &SecretBackendStatus) -> bool {
+    let fixture = vault_status_fixture();
+    status.storage_mode == fixture.storage_mode
+        && status.keyring_available == fixture.keyring_available
+        && status.unlocked == fixture.unlocked
+        && status.has_master_password == fixture.has_master_password
+        && status.persistence_available == fixture.persistence_available
+        && status.migration_pending == fixture.migration_pending
+        && status.verification_method == fixture.verification_method
+        && status.message == fixture.message
 }
 
 fn tab_binding(workspace: &Prototype, id: usize) -> Rc<TabBinding> {

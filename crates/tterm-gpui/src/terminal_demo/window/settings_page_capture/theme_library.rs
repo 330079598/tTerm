@@ -102,6 +102,7 @@ pub(crate) fn capture_headlessly(output: &Path) -> Result<(), String> {
                         theme::default_theme().ui,
                         scrollback,
                         local_shells,
+                        None,
                         cx,
                     )
                 });

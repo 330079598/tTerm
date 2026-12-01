@@ -72,7 +72,7 @@ fn harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
     }
 }
 
-fn ensure_storage() {
+pub(super) fn ensure_storage() {
     static STORAGE: OnceLock<Result<(), String>> = OnceLock::new();
     let initialized = STORAGE.get_or_init(|| {
         let target = std::env::var_os("CARGO_TARGET_DIR")
