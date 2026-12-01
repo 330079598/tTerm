@@ -86,7 +86,7 @@ fn local_shells_add_and_edit_persist_with_explicit_save(cx: &mut TestAppContext)
             .is_some()
     );
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     assert!(!settings_page_visible(harness.visual));
     harness.visual.update(|window, _| window.remove_window());
 }
@@ -212,7 +212,7 @@ fn local_shells_save_failure_keeps_the_draft_and_retry_succeeds(cx: &mut TestApp
         "a successful retry should clear the error"
     );
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     assert!(!settings_page_visible(harness.visual));
     harness.visual.update(|window, _| window.remove_window());
 }

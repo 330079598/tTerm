@@ -288,7 +288,7 @@ fn closing_the_settings_route_restores_a_library_preview(cx: &mut TestAppContext
         root.read(cx).ui.theme.id == theme.id
     });
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     wait_for(&mut harness, "the route close to restore the theme", |cx| {
         !root.read(cx).settings_is_open() && root.read(cx).factory.theme.id == "default"
     });

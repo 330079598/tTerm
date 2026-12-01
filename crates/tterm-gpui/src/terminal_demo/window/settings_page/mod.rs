@@ -1,10 +1,10 @@
-//! The singleton settings route.
+//! The singleton settings tab.
 //!
-//! Settings is a route above the workspace rather than a tab. Opening it
-//! hides the visible panes but keeps every tab, split and session alive, so
-//! closing it returns to the exact pane that had focus. The page only lists
-//! settings the native client actually implements; unimplemented sections
-//! stay out rather than appearing as dead entries.
+//! Settings is a page tab beside the workspace tabs. Opening it hides the
+//! visible panes but keeps every tab, split and session alive, so closing it
+//! returns to the exact pane that had focus. The page only lists settings the
+//! native client actually implements; unimplemented sections stay out rather
+//! than appearing as dead entries.
 
 mod data_migration;
 mod route;
@@ -41,6 +41,8 @@ use crate::theme_setting::ThemeSetting;
 
 pub(super) const SETTINGS_PAGE_ID: &str = "settings-page";
 pub(super) const SETTINGS_OPEN_BUTTON_ID: &str = "settings-page-open";
+pub(super) const SETTINGS_TAB_ID: &str = "settings-page-tab";
+pub(super) const SETTINGS_CLOSE_BUTTON_ID: &str = "settings-page-close";
 pub(super) const SETTINGS_HEADER_ID: &str = "settings-header";
 pub(super) const SETTINGS_TITLE_ID: &str = "settings-title";
 pub(super) const SETTINGS_SIDEBAR_ID: &str = "settings-sidebar";
@@ -276,110 +278,6 @@ impl SettingsPage {
     #[cfg(all(feature = "automation", debug_assertions))]
     pub(super) fn capture_fonts_loaded(&self, cx: &App) -> bool {
         self.font.read(cx).capture_fonts_loaded()
-    }
-
-    /// Opens the route, rebuilds the search field for this window and focuses
-    /// it the way the reference page does.
-    pub(super) fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open {
-            // Opening the same route again is a no-op: it must not discard a
-            // draft or steal focus from the field the user is editing.
-            return;
-        }
-        self.query.clear();
-        self.active_index = 0;
-        self.scrollback
-            .update(cx, |setting, cx| setting.open_page(window, cx));
-        self.font
-            .update(cx, |setting, cx| setting.open_page(window, cx));
-        self.theme_setting
-            .update(cx, |setting, cx| setting.open_page(window, cx));
-        self.appearance
-            .update(cx, |setting, cx| setting.open_page(window, cx));
-        self.clipboard
-            .update(cx, |setting, cx| setting.open_page(cx));
-        self.command_marks
-            .update(cx, |setting, cx| setting.open_page(cx));
-        self.local_shells
-            .update(cx, |setting, cx| setting.open_page(cx));
-        if self.active_tab == SettingsTab::DataMigration {
-            self.open_data_migration(window, cx);
-        }
-        self.page_saving = false;
-        self.page_saved = false;
-        self.page_error = None;
-        let field = self.ensure_search_input(window, cx);
-        self.ensure_locale_observer(window, cx);
-        self.ensure_page_submit_events(window, cx);
-        field.update(cx, |state, cx| state.focus(window, cx));
-        self.open = true;
-        cx.notify();
-    }
-
-    /// Closes the route. Returns `false` while a settings write is in flight
-    /// so the page is not discarded mid-save.
-    pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.open {
-            return true;
-        }
-        if self.page_saving
-            || !self.scrollback.read(cx).can_close()
-            || !self.font.read(cx).can_close()
-            || !self.theme_setting.read(cx).can_close()
-            || !self.appearance.read(cx).can_close()
-            || !self.clipboard.read(cx).can_close()
-            || !self.command_marks.read(cx).can_close()
-            || !self.local_shells.read(cx).can_close()
-            || !self.data_migration_can_close(cx)
-        {
-            return false;
-        }
-        let scrollback_closed = self
-            .scrollback
-            .update(cx, |setting, cx| setting.close_page(cx));
-        let font_closed = self.font.update(cx, |setting, cx| setting.close_page(cx));
-        let theme_closed = self
-            .theme_setting
-            .update(cx, |setting, cx| setting.close_page(cx));
-        let appearance_closed = self
-            .appearance
-            .update(cx, |setting, cx| setting.close_page(cx));
-        let clipboard_closed = self
-            .clipboard
-            .update(cx, |setting, cx| setting.close_page(cx));
-        let command_marks_closed = self
-            .command_marks
-            .update(cx, |setting, cx| setting.close_page(cx));
-        let local_shells_closed = self
-            .local_shells
-            .update(cx, |setting, cx| setting.close_page(cx));
-        let data_migration_closed = self.close_data_migration(window, cx);
-        if !scrollback_closed
-            || !font_closed
-            || !theme_closed
-            || !appearance_closed
-            || !clipboard_closed
-            || !command_marks_closed
-            || !local_shells_closed
-            || !data_migration_closed
-        {
-            return false;
-        }
-        self.open = false;
-        self.query.clear();
-        self.active_index = 0;
-        self._search_events = None;
-        self._search_observer = None;
-        self._locale_observer = None;
-        self._font_submit = None;
-        self._scrollback_submit = None;
-        self._appearance_submit = None;
-        self.search_input = None;
-        self.page_saving = false;
-        self.page_saved = false;
-        self.page_error = None;
-        cx.notify();
-        true
     }
 
     /// Clears the settings search first, then closes the theme library. Both

@@ -84,7 +84,7 @@ impl Prototype {
             });
             return;
         }
-        if self.settings_is_open() && !self.close_settings(window, cx) {
+        if !self.deactivate_settings(window, cx) {
             return;
         }
         self.picker = None;

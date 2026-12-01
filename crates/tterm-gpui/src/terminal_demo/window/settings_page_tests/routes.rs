@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui_kit::test]
-fn titlebar_click_opens_one_route_and_back_restores_the_exact_pane(cx: &mut TestAppContext) {
+fn titlebar_click_opens_one_tab_and_close_restores_the_exact_pane(cx: &mut TestAppContext) {
     let harness = harness(cx, AppConfig::default());
     let root = harness.root.clone();
     let first_model = Arc::clone(&harness.first_model);
@@ -25,6 +25,7 @@ fn titlebar_click_opens_one_route_and_back_restores_the_exact_pane(cx: &mut Test
     let first = Rc::clone(&harness.first);
     let second = Rc::clone(&harness.second);
     assert_eq!(settings_page_count(harness.visual), 1);
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
         assert_route_open(workspace, &[1, 2], 1, window, cx);
@@ -34,7 +35,33 @@ fn titlebar_click_opens_one_route_and_back_restores_the_exact_pane(cx: &mut Test
         assert!(Rc::ptr_eq(&second, &tab_binding(workspace, 2)));
     });
 
+    click(harness.visual, "session-tab-1");
+    assert!(!settings_page_visible(harness.visual));
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        assert!(workspace.settings_tab_is_open());
+        assert_panes(workspace, &[1, 2], 1, window, cx);
+    });
+
+    click(harness.visual, SETTINGS_TAB_ID);
+    assert_eq!(settings_page_count(harness.visual), 1);
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert_route_open(workspace, &[1, 2], 1, window, cx);
+        assert_sessions_unchanged(workspace, &first, &second, 1);
+    });
+
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    assert_eq!(settings_page_count(harness.visual), 1);
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert_route_open(workspace, &[1, 2], 1, window, cx);
+        assert_sessions_unchanged(workspace, &first, &second, 1);
+    });
+
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     assert!(!settings_page_visible(harness.visual));
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
@@ -49,12 +76,7 @@ fn titlebar_click_opens_one_route_and_back_restores_the_exact_pane(cx: &mut Test
 
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     assert_eq!(settings_page_count(harness.visual), 1);
-    harness.visual.update(|window, cx| {
-        let workspace = root.read(cx);
-        assert_route_open(workspace, &[1, 2], 1, window, cx);
-        assert_sessions_unchanged(workspace, &first, &second, 1);
-    });
-
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
     press(harness.visual, "escape");
     assert!(!settings_page_visible(harness.visual));
     harness.visual.update(|window, cx| {
@@ -71,6 +93,73 @@ fn titlebar_click_opens_one_route_and_back_restores_the_exact_pane(cx: &mut Test
 
     send_marker(harness.visual, &first_model, "backtopane");
     assert!(!output(&second_model).contains("backtopane"));
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn keyboard_navigation_visits_the_settings_tab_and_close_removes_it(cx: &mut TestAppContext) {
+    let mut config = AppConfig::default();
+    config
+        .keymap
+        .bindings
+        .insert("tabs.next".into(), Some(vec!["mod+alt+n".into()]));
+    config
+        .keymap
+        .bindings
+        .insert("tabs.prev".into(), Some(vec!["mod+alt+b".into()]));
+    config
+        .keymap
+        .bindings
+        .insert("tabs.closeActive".into(), Some(vec!["mod+alt+w".into()]));
+    let harness = harness(cx, config);
+    let root = harness.root.clone();
+    let first = Rc::clone(&harness.first);
+    let second = Rc::clone(&harness.second);
+
+    press(harness.visual, &format!("{}-,", modifier()));
+    let state = harness.visual.update(|_, cx| {
+        (
+            root.read(cx).settings_is_open(),
+            root.read(cx).settings_tab_is_open(),
+        )
+    });
+    assert_eq!(state, (true, true));
+    assert_eq!(settings_page_count(harness.visual), 1);
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert_route_open(workspace, &[1, 2], 1, window, cx);
+        assert_sessions_unchanged(workspace, &first, &second, 1);
+    });
+
+    press(harness.visual, &format!("{}-alt-n", modifier()));
+    assert!(!settings_page_visible(harness.visual));
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        assert!(workspace.settings_tab_is_open());
+        assert_panes(workspace, &[1, 2], 1, window, cx);
+    });
+
+    press(harness.visual, &format!("{}-alt-b", modifier()));
+    assert_eq!(settings_page_count(harness.visual), 1);
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert_route_open(workspace, &[1, 2], 1, window, cx);
+    });
+
+    press(harness.visual, &format!("{}-alt-w", modifier()));
+    assert!(!settings_page_visible(harness.visual));
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_none());
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        assert!(!workspace.settings_tab_is_open());
+        assert_panes(workspace, &[1, 2], 1, window, cx);
+        assert_sessions_unchanged(workspace, &first, &second, 1);
+    });
+
     harness.visual.update(|window, _| window.remove_window());
 }
 
@@ -96,9 +185,10 @@ fn keymap_opens_the_singleton_route_and_escape_returns_input(cx: &mut TestAppCon
         assert_sessions_unchanged(workspace, &first, &second, 2);
     });
     assert_eq!(settings_page_count(harness.visual), 1);
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
 
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
-    assert!(!settings_page_visible(harness.visual));
+    assert_eq!(settings_page_count(harness.visual), 1);
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     assert_eq!(settings_page_count(harness.visual), 1);
     harness.visual.update(|window, cx| {

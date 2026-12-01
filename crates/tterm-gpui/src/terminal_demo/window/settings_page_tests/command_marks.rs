@@ -217,7 +217,7 @@ fn switches_draft_until_the_page_save_and_reload_on_reopen(cx: &mut TestAppConte
         );
     });
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     harness.visual.update(|_, cx| {
         assert_eq!(page_marks_values(&root, cx), expected_draft);
@@ -436,7 +436,7 @@ fn a_failed_save_keeps_the_marks_draft_and_retry_writes_it(cx: &mut TestAppConte
     });
     assert_eq!(attempts.lock().expect("page attempts").len(), 2);
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     harness.visual.update(|_, cx| {
         assert_eq!(page_marks_values(&root, cx), expected_draft);

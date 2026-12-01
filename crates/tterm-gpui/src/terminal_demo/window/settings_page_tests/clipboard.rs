@@ -152,7 +152,7 @@ fn switches_draft_until_the_page_save_and_reload_on_reopen(cx: &mut TestAppConte
         assert!(config.osc52_clipboard_write);
     });
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     harness.visual.update(|_, cx| {
         assert_eq!(page_clipboard_values(&root, cx), expected_draft);
@@ -385,7 +385,7 @@ fn a_failed_save_keeps_the_clipboard_draft_and_retry_writes_it(cx: &mut TestAppC
     });
     assert_eq!(attempts.lock().expect("page attempts").len(), 2);
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     harness.visual.update(|_, cx| {
         assert_eq!(page_clipboard_values(&root, cx), expected_draft);

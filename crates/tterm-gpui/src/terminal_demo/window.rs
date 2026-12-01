@@ -129,6 +129,9 @@ pub(super) struct Prototype {
     closing: bool,
     /// Why the last close attempt kept the window open, if it did.
     close_error: Option<String>,
+    /// Whether the singleton settings page exists in the tab strip.
+    settings_tab_open: bool,
+    /// Whether the settings page is the active tab.
     settings_open: bool,
     /// Close and quit requests, the remembered choice and the modal's focus.
     background: background::BackgroundState,
@@ -210,6 +213,7 @@ impl Prototype {
         self.ui
             .settings_page
             .update(cx, |page, cx| page.open(window, cx));
+        self.settings_tab_open = true;
         self.settings_open = true;
         cx.notify();
     }
@@ -224,7 +228,8 @@ impl Prototype {
         let (profiles_open, profiles_loading, profiles_count) =
             self.ui.saved_connections.read(cx).capture_state(cx);
         format!(
-            "settings_open={}\nsettings_fonts_loaded={}\nprofiles_open={profiles_open}\nprofiles_loading={profiles_loading}\nprofiles_count={profiles_count}\n",
+            "settings_tab_open={}\nsettings_open={}\nsettings_fonts_loaded={}\nprofiles_open={profiles_open}\nprofiles_loading={profiles_loading}\nprofiles_count={profiles_count}\n",
+            self.settings_tab_open,
             self.settings_open,
             self.ui.settings_page.read(cx).capture_fonts_loaded(cx)
         )
@@ -319,6 +324,7 @@ impl Prototype {
             missing_folders,
             closing: false,
             close_error: None,
+            settings_tab_open: false,
             settings_open: false,
             background: background::BackgroundState::new(cx),
             pending_profile_opens: Default::default(),
@@ -626,11 +632,7 @@ impl Render for Prototype {
         let settings_open = self.settings_is_open();
         let tunnel_page_open = self.tunnel_page_is_open();
         let page_open = settings_open || tunnel_page_open;
-        let strip = if settings_open {
-            div()
-        } else {
-            self.tab_strip(window, cx)
-        };
+        let strip = self.tab_strip(window, cx);
         let title = self.logical_window_title(cx);
         self.apply_window_title(window, title);
         let close_root = cx.entity().downgrade();

@@ -65,7 +65,7 @@ fn edited_scrollback_survives_reopening_and_stays_applied(cx: &mut TestAppContex
         resolve_scrollback_lines(Some(800.0)) as usize
     );
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     assert!(!settings_page_visible(harness.visual));
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
@@ -97,7 +97,7 @@ fn edited_scrollback_survives_reopening_and_stays_applied(cx: &mut TestAppContex
         resolve_scrollback_lines(Some(1200.0)) as usize
     );
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
         assert!(!workspace.settings_is_open());
@@ -171,7 +171,7 @@ fn keyboard_and_mouse_selection_focus_the_editable_value(cx: &mut TestAppContext
         assert_eq!(config.read(cx).scrollback_lines(), 10_000);
     });
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
         assert!(!workspace.settings_is_open());
@@ -422,7 +422,7 @@ fn invalid_input_and_a_failed_save_recover_through_the_field(cx: &mut TestAppCon
         resolve_scrollback_lines(Some(400.0)) as usize
     );
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
         assert!(!workspace.settings_is_open());

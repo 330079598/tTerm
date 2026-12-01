@@ -159,7 +159,7 @@ impl Prototype {
         if self.tunnel_page_is_open() {
             self.close_tunnel_page(window, cx);
         }
-        if !self.close_settings(window, cx) {
+        if !self.deactivate_settings(window, cx) {
             return;
         }
         let previous = self.visible_ids();
@@ -172,6 +172,72 @@ impl Prototype {
         if changed {
             self.mark_workspace_dirty(cx);
         }
+    }
+
+    /// Moves through the session cards and the singleton page tabs, wrapping
+    /// at either end. Returns whether it found another tab to activate.
+    fn navigate_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let cards = self.splits.card_active_ids();
+        let tunnel_open = self.tunnel_page_is_open();
+        let settings_open = self.settings_tab_is_open();
+        let tunnel_index = cards.len();
+        let settings_index = tunnel_index + usize::from(tunnel_open);
+        let tab_count = cards.len() + usize::from(tunnel_open) + usize::from(settings_open);
+        if tab_count <= 1 {
+            return false;
+        }
+        let current = if self.settings_is_open() {
+            settings_index
+        } else if tunnel_open {
+            tunnel_index
+        } else {
+            cards
+                .iter()
+                .position(|id| *id == self.tabs.active_id())
+                .unwrap_or(0)
+        };
+        let next = if forward {
+            (current + 1) % tab_count
+        } else {
+            (current + tab_count - 1) % tab_count
+        };
+        if next < cards.len() {
+            self.select_tab(cards[next], window, cx);
+        } else if tunnel_open && next == tunnel_index {
+            self.open_tunnel_page(window, cx);
+        } else if settings_open {
+            self.open_settings(window, cx);
+        }
+        true
+    }
+
+    fn select_tab_at_position(
+        &mut self,
+        position: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if position == 0 {
+            return false;
+        }
+        let cards = self.splits.card_active_ids();
+        if let Some(id) = cards.get(position - 1) {
+            self.select_tab(*id, window, cx);
+            return true;
+        }
+        let page_position = position - cards.len();
+        if self.tunnel_page_is_open() {
+            if page_position == 1 {
+                self.open_tunnel_page(window, cx);
+                return true;
+            }
+        }
+        let settings_position = page_position - usize::from(self.tunnel_page_is_open());
+        if self.settings_tab_is_open() && settings_position == 1 {
+            self.open_settings(window, cx);
+            return true;
+        }
+        false
     }
 
     pub(super) fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -250,12 +316,10 @@ impl Prototype {
     }
 
     pub(super) fn close_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.close_settings(window, cx) {
-            return;
-        }
         if self.tabs.neighbour(true).is_none() {
             return;
         }
+        let page_open = self.settings_is_open() || self.tunnel_page_is_open();
         let previous = self.visible_ids();
         let was_active = id == self.tabs.active_id();
         let peer = self.splits.close(id);
@@ -266,7 +330,12 @@ impl Prototype {
                 self.tabs.select(peer);
                 self.splits.focus(self.tabs.active_id());
             }
-            self.refresh_panes(previous, window, cx);
+            if page_open {
+                self.tabs.active().leave(cx);
+                cx.notify();
+            } else {
+                self.refresh_panes(previous, window, cx);
+            }
         } else {
             cx.notify();
         }
@@ -301,13 +370,26 @@ impl Prototype {
             return;
         }
         if self.tunnel_page_is_open() {
-            if event.keystroke.key == "escape" {
+            if event.keystroke.key == "escape"
+                || self.factory.keymap.dispatch(event) == Some(KeymapActionId::TabsCloseActive)
+            {
                 self.close_tunnel_page(window, cx);
                 window.prevent_default();
                 cx.stop_propagation();
-            } else if self.factory.keymap.dispatch(event) == Some(KeymapActionId::SettingsOpen) {
-                self.close_tunnel_page(window, cx);
-                self.open_settings(window, cx);
+            } else if let Some(action) = self.factory.keymap.dispatch(event) {
+                match action {
+                    KeymapActionId::SettingsOpen => self.open_settings(window, cx),
+                    KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
+                        self.navigate_tab(action == KeymapActionId::TabsNext, window, cx);
+                    }
+                    KeymapActionId::WorkspaceNewTab => self.new_tab(window, cx),
+                    KeymapActionId::TabsSwitchToNth => {
+                        if let Some(position) = tab_position(&event.keystroke.key) {
+                            self.select_tab_at_position(position, window, cx);
+                        }
+                    }
+                    _ => return,
+                }
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -319,17 +401,32 @@ impl Prototype {
                     .ui
                     .settings_page
                     .update(cx, |page, cx| page.clear_search(window, cx));
-                if cleared || self.close_settings(window, cx) {
+                if cleared || self.deactivate_settings(window, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
             } else if let Some(action) = self.factory.keymap.dispatch(event) {
-                // Finding belongs to a terminal pane; the settings page has its
-                // own search field, so leave the chord alone there.
-                if action != KeymapActionId::TerminalFind {
-                    window.prevent_default();
-                    cx.stop_propagation();
+                match action {
+                    KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
+                        self.navigate_tab(action == KeymapActionId::TabsNext, window, cx);
+                    }
+                    KeymapActionId::TabsCloseActive => {
+                        self.close_settings(window, cx);
+                    }
+                    KeymapActionId::TabsSwitchToNth => {
+                        if let Some(position) = tab_position(&event.keystroke.key) {
+                            self.select_tab_at_position(position, window, cx);
+                        }
+                    }
+                    KeymapActionId::WorkspaceNewTab => self.new_tab(window, cx),
+                    KeymapActionId::SettingsOpen => self.open_settings(window, cx),
+                    // Finding belongs to a terminal pane; the settings page has
+                    // its own search field, so leave that chord alone there.
+                    KeymapActionId::TerminalFind => return,
+                    _ => {}
                 }
+                window.prevent_default();
+                cx.stop_propagation();
             }
             return;
         }
@@ -371,27 +468,20 @@ impl Prototype {
                 self.close_tab(self.tabs.active_id(), window, cx)
             }
             Some(action @ (KeymapActionId::TabsNext | KeymapActionId::TabsPrev)) => {
-                let offset = if action == KeymapActionId::TabsNext {
-                    1
-                } else {
-                    -1
-                };
-                let target = self.splits.sibling_card(self.tabs.active_id(), offset);
                 // A single card, or no card at all, leaves focus where it is;
                 // the flash still shows the chord was received.
-                match target {
-                    Some(id) if id != self.tabs.active_id() => self.select_tab(id, window, cx),
-                    _ => self.nudge_active_tab(cx),
+                if !self.navigate_tab(action == KeymapActionId::TabsNext, window, cx) {
+                    self.nudge_active_tab(cx);
                 }
             }
             Some(KeymapActionId::TabsSwitchToNth) => {
-                let target = tab_position(&event.keystroke.key)
-                    .and_then(|position| self.splits.active_id_at_position(position));
+                let position = tab_position(&event.keystroke.key);
                 // Naming the active tab, or no card at all, leaves focus where
                 // it is; the flash still shows the chord was received.
-                match target {
-                    Some(id) if id != self.tabs.active_id() => self.select_tab(id, window, cx),
-                    _ => self.nudge_active_tab(cx),
+                if !position
+                    .is_some_and(|position| self.select_tab_at_position(position, window, cx))
+                {
+                    self.nudge_active_tab(cx);
                 }
             }
             Some(action) if FOCUS_ACTIONS.contains(&action) => {
@@ -443,7 +533,7 @@ impl Prototype {
         let close = locale.text(keys::TAB_CLOSE).unwrap_or_else(|_| "×".into());
         let cards = self.splits.card_active_ids();
         let closable = self.tabs.len() > 1;
-        let page_open = self.tunnel_page_is_open();
+        let page_open = self.tunnel_page_is_open() || self.settings_is_open();
         for (position, id) in cards.iter().copied().enumerate() {
             let Some(tab) = self.tabs.get(id) else {
                 continue;
@@ -567,22 +657,27 @@ impl Prototype {
                     .child(item.left(px(offset)).when(hidden, |item| item.opacity(0.))),
             );
         }
-        self.finish_strip(strip, &cards, page_open, new, cx)
+        self.finish_strip(strip, &cards, new, cx)
     }
 
     fn finish_strip(
         &mut self,
         mut strip: Div,
         cards: &[usize],
-        page_open: bool,
         new: String,
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = self.ui.theme.colors;
-        if page_open {
+        let tunnel_open = self.tunnel_page_is_open();
+        if tunnel_open {
             strip = strip.child(self.tunnel_page_tab(cx));
         }
-        let focus_index = if page_open {
+        if self.settings_tab_is_open() {
+            strip = strip.child(self.settings_page_tab(cx));
+        }
+        let focus_index = if self.settings_is_open() {
+            cards.len() + usize::from(tunnel_open)
+        } else if tunnel_open {
             cards.len()
         } else {
             cards

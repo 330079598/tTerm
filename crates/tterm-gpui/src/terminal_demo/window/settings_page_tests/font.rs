@@ -126,7 +126,7 @@ fn font_save_writes_and_reopening_reads_the_saved_values(cx: &mut TestAppContext
         vec![("\"Fira Code\", monospace".to_string(), 20)]
     );
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     assert!(!settings_page_visible(harness.visual));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     harness.visual.update(|window, cx| {

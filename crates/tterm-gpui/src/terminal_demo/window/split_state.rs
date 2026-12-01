@@ -16,7 +16,7 @@ use tterm_core::workspace::tab_groups::{
     remove_tabs_from_groups, resize_split, toggle_zoom, ungroup_panes,
 };
 use tterm_core::workspace::tab_groups_persistence::RestoredTabGroup;
-use tterm_core::workspace::tab_navigation::get_sibling_tab_id;
+#[cfg(test)]
 use tterm_core::workspace::tab_navigation::get_tab_id_at_position;
 
 pub(super) const FOCUS_ACTIONS: [KeymapActionId; 6] = [
@@ -198,6 +198,7 @@ impl SplitState {
     /// position in the tab bar, showing the pane it focused last.
     ///
     /// Position nine names the last card, however many there are.
+    #[cfg(test)]
     pub(super) fn active_id_at_position(&self, position: usize) -> Option<usize> {
         let cards = self
             .card_active_ids()
@@ -205,21 +206,6 @@ impl SplitState {
             .map(usize::to_string)
             .collect::<Vec<_>>();
         get_tab_id_at_position(&cards, i64::try_from(position).ok()?)
-            .as_deref()
-            .and_then(parse_tab_id)
-    }
-
-    /// The pane a next or previous tab shortcut moves to: the neighbouring
-    /// card in the strip, wrapping in either direction, showing the pane that
-    /// card focused last.
-    pub(super) fn sibling_card(&self, active: usize, offset: i64) -> Option<usize> {
-        let active = active.to_string();
-        let cards = self
-            .card_active_ids()
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>();
-        get_sibling_tab_id(&cards, Some(active.as_str()), offset)
             .as_deref()
             .and_then(parse_tab_id)
     }

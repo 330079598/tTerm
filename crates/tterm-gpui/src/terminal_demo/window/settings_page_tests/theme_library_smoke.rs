@@ -375,7 +375,7 @@ fn assert_workspace_theme(
 }
 
 fn close_settings(harness: &mut Harness<'_>, root: &Entity<Prototype>) {
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     wait_until("the settings route to close", || {
         harness
             .visual

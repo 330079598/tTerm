@@ -37,8 +37,8 @@ use tterm_core::workspace::tab_groups::{PaneNode, SplitOrientation};
 
 use super::settings_page;
 use super::settings_page::{
-    SETTINGS_OPEN_BUTTON_ID, SETTINGS_PAGE_ID, SETTINGS_TAB_LOCAL_SHELLS_ID,
-    SETTINGS_TAB_TERMINAL_ID, SettingsTab,
+    SETTINGS_CLOSE_BUTTON_ID, SETTINGS_OPEN_BUTTON_ID, SETTINGS_PAGE_ID, SETTINGS_TAB_ID,
+    SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_TERMINAL_ID, SettingsTab,
 };
 use super::split_state::Edge;
 use super::*;

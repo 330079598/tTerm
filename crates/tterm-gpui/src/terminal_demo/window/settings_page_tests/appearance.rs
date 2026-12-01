@@ -98,7 +98,7 @@ fn cursor_and_padding_save_with_the_page_and_reload_on_reopen(cx: &mut TestAppCo
         assert_eq!(config.terminal_padding_bottom_px, 8);
     });
 
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     harness.visual.update(|window, cx| {
         window.render_frame(cx);

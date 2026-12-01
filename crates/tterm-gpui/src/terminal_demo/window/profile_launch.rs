@@ -77,7 +77,7 @@ impl Prototype {
         if self.tunnel_page_is_open() {
             self.close_tunnel_page(window, cx);
         }
-        if !self.close_settings(window, cx) {
+        if !self.deactivate_settings(window, cx) {
             return None;
         }
         let previous = self.visible_ids();
@@ -108,7 +108,7 @@ impl Prototype {
         if self.tunnel_page_is_open() {
             self.close_tunnel_page(window, cx);
         }
-        if !self.close_settings(window, cx) {
+        if !self.deactivate_settings(window, cx) {
             return None;
         }
         let previous = self.visible_ids();

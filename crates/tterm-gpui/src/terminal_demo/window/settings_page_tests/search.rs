@@ -186,7 +186,7 @@ fn search_accepts_chinese_and_mouse_selection(cx: &mut TestAppContext) {
 
     click(
         harness.visual,
-        super::settings_page::SETTINGS_OPEN_BUTTON_ID,
+        super::settings_page::SETTINGS_CLOSE_BUTTON_ID,
     );
     assert!(!settings_page_visible(harness.visual));
     harness.visual.update(|window, _| window.remove_window());

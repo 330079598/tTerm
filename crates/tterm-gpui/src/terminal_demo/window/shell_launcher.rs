@@ -165,7 +165,7 @@ impl Prototype {
         if self.tunnel_page_is_open() {
             self.close_tunnel_page(window, cx);
         }
-        if !self.close_settings(window, cx) {
+        if !self.deactivate_settings(window, cx) {
             return;
         }
         let saved_id = self.next_saved_id();
