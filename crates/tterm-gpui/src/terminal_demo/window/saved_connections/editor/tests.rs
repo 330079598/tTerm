@@ -254,6 +254,7 @@ fn editing_keeps_the_id_and_unrelated_fields(cx: &mut TestAppContext) {
                 key_path: "~/.ssh/id_ed25519".to_string(),
                 group_path: "Prod / Web".to_string(),
                 group_changed: false,
+                ..ProfileDraft::default()
             }));
             picker.set_editor_save_for_test(Ok("edit-me".to_string()));
         });

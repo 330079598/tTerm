@@ -1,51 +1,287 @@
-//! The saved SSH connection form's model and persistence.
+//! The saved SSH connection form's model, validation and persistence.
 //!
-//! The form edits the address, group path and sign-in method. It never
-//! collects or writes a password: the connection asks for one when a session
-//! starts. An edit starts from the stored profile, so settings the form does
-//! not show, such as jump hosts and stored-credential choices, are kept.
+//! The form edits the address, group path, sign-in method and the connection
+//! options a saved SSH profile can carry. Passwords, passphrases and sudo
+//! passwords are write-only: loading a profile never reads one back, and the
+//! form only stores the values the user typed in this edit. The field rules
+//! live in `validation` and the profile mapping in `persist`.
 
-use rusqlite::Connection;
-use tterm_core::core::blocking::run_blocking;
-use tterm_core::db;
-use tterm_core::profiles::groups::{group_paths, list_groups};
-use tterm_core::profiles::service;
-use tterm_core::profiles::storage::{find_profile, get_profile, normalize_profile};
-use tterm_core::profiles::types::{ProfileGroup, SavedProfile};
+mod persist;
+mod validation;
+
+#[cfg(test)]
+mod tests;
+
+use tterm_core::config::tab_icons::TabIconStyle;
+use tterm_core::profiles::types::{SavedProfile, TestConnectionResult};
 use tterm_core::proxy::ProxyChoice;
+use tterm_core::proxy::ProxyServer;
 use tterm_core::services::AppServices;
 
-const CONNECTION_TYPE: &str = "ssh";
-const DEFAULT_PORT: u16 = 22;
+pub(crate) const CONNECTION_TYPE: &str = "ssh";
+pub(crate) const DEFAULT_PORT: u16 = 22;
 // Matches the core profile defaults and `normalize_connection`'s fallback.
-const DEFAULT_KEEPALIVE_INTERVAL_SECS: u32 = 15;
-const DEFAULT_KEEPALIVE_COUNT_MAX: u32 = 3;
-const ERR_NOT_FOUND: &str =
+pub(crate) const DEFAULT_KEEPALIVE_INTERVAL_SECS: u32 = 15;
+pub(crate) const DEFAULT_KEEPALIVE_COUNT_MAX: u32 = 3;
+pub(crate) const DEFAULT_ENCODING: &str = "utf-8";
+pub(crate) const DEFAULT_HIGHLIGHT_SET: &str = "default";
+pub(crate) const ERR_NOT_FOUND: &str =
     "The saved connection no longer exists. Choose another saved connection.";
-const ERR_NOT_SSH: &str = "Only SSH connections can be edited here.";
-const ERR_UNSUPPORTED_AUTH: &str =
+pub(crate) const ERR_NOT_SSH: &str = "Only SSH connections can be edited here.";
+pub(crate) const ERR_UNSUPPORTED_AUTH: &str =
     "This SSH connection uses an authentication method this form cannot edit.";
+
+/// The charsets the form offers, as WHATWG labels the backend resolves.
+pub const TERMINAL_ENCODINGS: [&str; 10] = [
+    "utf-8",
+    "gbk",
+    "gb18030",
+    "big5",
+    "shift_jis",
+    "euc-jp",
+    "euc-kr",
+    "windows-1252",
+    "windows-1251",
+    "koi8-r",
+];
 
 /// The sign-in method the form offers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AuthKind {
+    /// A password typed in the form or read from the vault.
     #[default]
     Password,
+    /// A private key file, optionally with a passphrase and certificate.
     Key,
+    /// The local SSH agent.
+    Agent,
+    /// The server's own prompts, answered during the connection.
+    Interactive,
+}
+
+impl AuthKind {
+    /// The value a saved profile stores for this method.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Key => "key",
+            Self::Agent => "agent",
+            Self::Interactive => "interactive",
+        }
+    }
+
+    /// The method a saved profile names. An unknown method is rejected
+    /// instead of being rewritten as a different sign-in.
+    pub(crate) fn from_stored(method: Option<&str>) -> Result<Self, String> {
+        match method {
+            None | Some("password") => Ok(Self::Password),
+            Some("key") => Ok(Self::Key),
+            Some("agent") => Ok(Self::Agent),
+            Some("interactive") => Ok(Self::Interactive),
+            Some(_) => Err(ERR_UNSUPPORTED_AUTH.to_string()),
+        }
+    }
+
+    /// The method a saved jump host names. Unlike the edited profile, an
+    /// unknown jump-host method falls back to a password, as the dialog does.
+    pub(crate) fn from_jump_host(method: Option<&str>) -> Self {
+        match method {
+            Some("key") => Self::Key,
+            Some("agent") => Self::Agent,
+            Some("interactive") => Self::Interactive,
+            None | Some(_) => Self::Password,
+        }
+    }
+}
+
+/// One jump host as the form holds it before validation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JumpHostDraft {
+    /// The form's own id for the row; it is not the saved hop's identity.
+    pub id: String,
+    /// The hop's host name or IP address.
+    pub host: String,
+    /// The hop's port as typed.
+    pub port: String,
+    /// The user to log in as on the hop.
+    pub username: String,
+    /// The hop's own sign-in method.
+    pub auth: AuthKind,
+    /// Write-only, like the profile's password.
+    pub password: String,
+    /// The hop's private key file when `auth` is [`AuthKind::Key`].
+    pub key_path: String,
+    /// Write-only, like the profile's key passphrase.
+    pub key_passphrase: String,
+    /// The hop's OpenSSH certificate when `auth` is [`AuthKind::Key`].
+    pub certificate_path: String,
+    /// A saved connection this hop logs in as; empty when it is typed in.
+    pub profile_id: String,
+}
+
+impl Default for JumpHostDraft {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            host: String::new(),
+            port: DEFAULT_PORT.to_string(),
+            username: String::new(),
+            auth: AuthKind::Password,
+            password: String::new(),
+            key_path: String::new(),
+            key_passphrase: String::new(),
+            certificate_path: String::new(),
+            profile_id: String::new(),
+        }
+    }
+}
+
+impl JumpHostDraft {
+    /// A blank hop with a fresh row id the form can focus and key errors by.
+    pub fn new_with_id() -> Self {
+        Self {
+            id: new_profile_id(),
+            ..Self::default()
+        }
+    }
+}
+
+/// The jump-host field a validation error belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JumpHostErrorField {
+    /// The saved connection the hop refers to.
+    ProfileId,
+    Host,
+    Port,
+    Username,
+    KeyPath,
+    CertificatePath,
+}
+
+/// The form field a validation error belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftField {
+    /// The saved connection's name, including a duplicate in its group.
+    Name,
+    /// The target host name or address.
+    Host,
+    /// The target port.
+    Port,
+    /// The target user name.
+    Username,
+    /// The private key path.
+    KeyPath,
+    /// The OpenSSH certificate path.
+    CertificatePath,
+    /// The chain as a whole, such as when it is enabled but empty.
+    JumpHosts,
+    /// One hop, by its position in the chain and the field that failed.
+    JumpHost {
+        index: usize,
+        field: JumpHostErrorField,
+    },
+}
+
+/// A validation failure the form can point at one of its fields.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidationError {
+    /// The form field the user should look at.
+    pub field: DraftField,
+    /// The actionable text the form shows beside it.
+    pub message: String,
+}
+
+impl ValidationError {
+    pub(crate) fn new(field: DraftField, message: impl Into<String>) -> Self {
+        Self {
+            field,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ValidationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl From<ValidationError> for String {
+    fn from(error: ValidationError) -> Self {
+        error.to_string()
+    }
 }
 
 /// What the saved SSH connection form holds before validation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ProfileDraft {
     /// The exact profile being edited; `None` creates one.
     pub id: Option<String>,
+    /// The name shown in the picker; blank falls back to the endpoint.
     pub name: String,
+    /// The target host name or IP address.
     pub host: String,
+    /// The target port as typed.
     pub port: String,
+    /// The user to log in as.
     pub username: String,
+    /// The target's sign-in method.
     pub auth: AuthKind,
-    /// The key file when `auth` is [`AuthKind::Key`]; ignored otherwise.
+    /// Write-only: written to the stored profile only when remembering it.
+    pub password: String,
+    /// Keep the password in the vault for the next connection.
+    pub remember_password: bool,
+    /// Whether the vault holds a saved password for this connection. Loading
+    /// reads only the key list, never the password itself.
+    pub saved_password_available: bool,
+    /// Ask the connection to skip the saved password and prompt instead.
+    pub ignore_saved_password: bool,
+    /// Forward the local SSH agent to the target host.
+    pub agent_forward: bool,
+    /// The key file when `auth` is [`AuthKind::Key`]; cleared otherwise.
     pub key_path: String,
+    /// Write-only: sent to a connection test and never stored with a profile.
+    pub key_passphrase: String,
+    /// OpenSSH certificate for the key; empty uses `<key>-cert.pub` beside it.
+    pub certificate_path: String,
+    /// Offer to fill the saved sudo password when a sudo prompt appears.
+    pub sudo_autofill: bool,
+    /// Write-only: stored only when autofill is on and the field has text.
+    pub sudo_password: String,
+    /// Remove the stored sudo password on save.
+    pub clear_sudo_password: bool,
+    /// Whether the vault holds a sudo password for this connection.
+    pub saved_sudo_password_available: bool,
+    /// Whether the saved jump-host chain is used for connections.
+    pub use_jump_host: bool,
+    /// The chain's hops, in the order the connection walks them.
+    pub jump_hosts: Vec<JumpHostDraft>,
+    /// Which proxy the first host is reached through.
+    pub proxy: ProxyChoice,
+    /// The keepalive interval field, normalized on save.
+    pub keepalive_interval_secs: String,
+    /// The keepalive miss count field, normalized on save.
+    pub keepalive_count_max: String,
+    /// One of [`TERMINAL_ENCODINGS`]; anything else reads as UTF-8.
+    pub encoding: String,
+    /// Theme id for this connection's terminal colors; empty follows the app theme.
+    pub terminal_theme: String,
+    /// The keyword highlight set's id, or `off`, `default` or empty for the
+    /// default set.
+    pub highlight_set: String,
+    /// Commands typed into the remote shell once it is ready.
+    pub login_script: String,
+    /// Whether this connection starts shell integration; `None` follows the
+    /// app setting.
+    pub ssh_shell_integration: Option<bool>,
+    /// Whether sessions are logged: `always` or `never`; `None` follows the
+    /// app setting.
+    pub session_log: Option<String>,
+    /// Where the SFTP drawer opens: `home`, `last` or `terminal`; `None` follows
+    /// the app setting.
+    pub sftp_start_directory: Option<String>,
+    /// The icon and color this connection's tabs show.
+    pub tab_icon: Option<TabIconStyle>,
     /// Where to file the profile: group names from the top, separated by `/`.
     /// Blank leaves it ungrouped, and missing groups are created on save.
     pub group_path: String,
@@ -63,245 +299,87 @@ impl Default for ProfileDraft {
             port: DEFAULT_PORT.to_string(),
             username: String::new(),
             auth: AuthKind::Password,
+            password: String::new(),
+            remember_password: false,
+            saved_password_available: false,
+            ignore_saved_password: false,
+            agent_forward: false,
             key_path: String::new(),
+            key_passphrase: String::new(),
+            certificate_path: String::new(),
+            sudo_autofill: true,
+            sudo_password: String::new(),
+            clear_sudo_password: false,
+            saved_sudo_password_available: false,
+            use_jump_host: false,
+            jump_hosts: Vec::new(),
+            proxy: ProxyChoice::Default,
+            keepalive_interval_secs: DEFAULT_KEEPALIVE_INTERVAL_SECS.to_string(),
+            keepalive_count_max: DEFAULT_KEEPALIVE_COUNT_MAX.to_string(),
+            encoding: DEFAULT_ENCODING.to_string(),
+            terminal_theme: String::new(),
+            highlight_set: DEFAULT_HIGHLIGHT_SET.to_string(),
+            login_script: String::new(),
+            ssh_shell_integration: None,
+            session_log: None,
+            sftp_start_directory: None,
+            tab_icon: None,
             group_path: String::new(),
             group_changed: false,
         }
     }
 }
 
-/// One saved SSH profile as the form's fields, without reading any secret.
-pub async fn load(services: &AppServices, id: String) -> Result<ProfileDraft, String> {
-    let id = normalized_id(Some(id)).ok_or_else(|| ERR_NOT_FOUND.to_string())?;
-    let profile = services
-        .shared
-        .runtime
-        .spawn_blocking(move || db::read(|connection| load_profile(connection, &id)))
-        .await
-        .map_err(|error| format!("Failed to read the saved SSH connection: {error}"))??;
-    draft_from_profile(&profile)
+/// Validates the form's fields and its jump-host chain.
+pub fn validate_draft(draft: &ProfileDraft) -> Result<(), ValidationError> {
+    validation::validate_draft(draft).map(|_| ())
 }
 
-/// Validates the form and saves it through the existing profile service.
+/// Loads one saved SSH profile into the form without reading any secret.
+pub async fn load(services: &AppServices, id: String) -> Result<ProfileDraft, String> {
+    persist::load(services, id).await
+}
+
+/// Validates the form and saves it through the profile service.
 ///
 /// The exact id that was saved is returned. A draft without an id always
 /// creates a new profile; a draft with an id updates only that profile and
 /// fails when it no longer exists or is not an SSH connection.
 pub async fn save(services: &AppServices, draft: ProfileDraft) -> Result<String, String> {
-    let draft = NormalizedDraft::parse(draft)?;
-    let runtime = services.shared.runtime.clone();
+    persist::save(services, draft).await
+}
+
+/// Reads the saved proxy servers the form's picker offers.
+pub async fn load_proxies(services: &AppServices) -> Result<Vec<ProxyServer>, String> {
+    persist::load_proxies(services).await
+}
+
+/// Builds the unsaved profile a connection test dials.
+///
+/// The test profile carries the passwords and passphrases typed into the form
+/// even when the user chose not to remember the password, but it never
+/// changes the stored profile.
+pub fn build_test_profile(draft: ProfileDraft) -> Result<SavedProfile, String> {
+    persist::build_test_profile(draft)
+}
+
+/// Dials the form's values once and reports whether the connection works.
+pub async fn test_connection(
+    services: &AppServices,
+    draft: ProfileDraft,
+) -> Result<TestConnectionResult, String> {
+    let profile = build_test_profile(draft)?;
+    let connection = tterm_core::connection_context::connection(services);
     let secrets = services.shared.secrets.clone();
-    // The profile service uses the blocking worker itself. Run on the app's
-    // runtime so that worker exists even when the form's task runs on GPUI's
-    // executor.
-    runtime
+    services
+        .shared
+        .runtime
         .spawn(async move {
-            let existing = match draft.id.clone() {
-                Some(id) => {
-                    let profile =
-                        run_blocking(move || find_profile(&id))
-                            .await
-                            .map_err(|error| {
-                                format!("Failed to read the saved SSH connection: {error}")
-                            })?;
-                    Some(profile.ok_or_else(|| ERR_NOT_FOUND.to_string())?)
-                }
-                None => None,
-            };
-            let profile = build_profile(existing.as_ref(), draft)?;
-            let id = profile.id.clone();
-            service::save_profile(&secrets, profile, None)
+            tterm_core::profiles::service::test_connection(connection, profile, None, &secrets)
                 .await
-                .map_err(|error| format!("Failed to save the SSH connection: {error}"))?;
-            Ok(id)
         })
         .await
-        .map_err(|error| format!("Failed to save the SSH connection: {error}"))?
-}
-
-/// The trimmed and checked form, with the port parsed once.
-#[derive(Debug)]
-struct NormalizedDraft {
-    id: Option<String>,
-    name: String,
-    host: String,
-    port: u16,
-    username: String,
-    auth: AuthKind,
-    key_path: Option<String>,
-    group_path: String,
-    group_changed: bool,
-}
-
-impl NormalizedDraft {
-    fn parse(draft: ProfileDraft) -> Result<Self, String> {
-        let host = normalize_host(&draft.host)?;
-        let username = normalize_username(&draft.username)?;
-        let port = normalize_port(&draft.port)?;
-        let name = normalize_name(&draft.name, &username, &host);
-        let key_path = match draft.auth {
-            AuthKind::Password => None,
-            AuthKind::Key => Some(normalize_key_path(&draft.key_path)?),
-        };
-        Ok(Self {
-            id: normalized_id(draft.id),
-            name,
-            host,
-            port,
-            username,
-            auth: draft.auth,
-            key_path,
-            group_path: draft.group_path.trim().to_string(),
-            group_changed: draft.group_changed,
-        })
-    }
-}
-
-/// Builds the profile that will be saved, keeping every field the form hides.
-fn build_profile(
-    existing: Option<&SavedProfile>,
-    draft: NormalizedDraft,
-) -> Result<SavedProfile, String> {
-    let existing = match (draft.id.as_deref(), existing) {
-        (Some(id), Some(profile)) => {
-            if profile.id != id {
-                return Err(ERR_NOT_FOUND.to_string());
-            }
-            Some((profile, editable_auth(profile)?))
-        }
-        (Some(_), None) => return Err(ERR_NOT_FOUND.to_string()),
-        // A draft without an id is a new profile, even if an existing one is
-        // passed by mistake; it must never overwrite that profile.
-        (None, _) => None,
-    };
-
-    let identity_changed = existing.is_some_and(|(profile, _)| endpoint_changed(profile, &draft));
-    let distro =
-        existing.and_then(|(profile, _)| profile.distro_at(Some(&draft.host), Some(draft.port)));
-    let same_key = existing.is_some_and(|(profile, auth)| {
-        auth == AuthKind::Key
-            && profile.private_key_path.as_deref().map(str::trim) == draft.key_path.as_deref()
-    });
-
-    let mut profile = match existing {
-        Some((profile, _)) => profile.clone(),
-        None => new_profile(),
-    };
-    if let Some((stored, _)) = existing {
-        // Stored credentials belong to the endpoint they were entered for.
-        // Changing the host, port or user turns them off and asks the service
-        // to remove them rather than trying them on the new endpoint.
-        profile.remember_password =
-            !identity_changed && draft.auth == AuthKind::Password && stored.remember_password;
-        profile.ignore_saved_password = identity_changed || stored.ignore_saved_password;
-        profile.clear_sudo_password = identity_changed;
-    } else {
-        profile.remember_password = false;
-        profile.ignore_saved_password = false;
-        profile.clear_sudo_password = false;
-    }
-
-    profile.name = draft.name;
-    profile.host = Some(draft.host);
-    profile.port = Some(draft.port);
-    profile.username = Some(draft.username);
-    profile.connection_type = CONNECTION_TYPE.to_string();
-    profile.auth_method = Some(auth_method(draft.auth).to_string());
-    profile.private_key_path = draft.key_path;
-    profile.certificate_path = if draft.auth == AuthKind::Key && same_key {
-        profile.certificate_path.take()
-    } else {
-        None
-    };
-    profile.distro = distro;
-    // An unchanged group keeps the stored id, so a group that moved or was
-    // renamed while the form was open still receives this profile.
-    profile.group_path = draft.group_changed.then_some(draft.group_path);
-    profile.password = None;
-    profile.private_key_passphrase = None;
-    profile.sudo_password = None;
-    Ok(profile)
-}
-
-fn new_profile() -> SavedProfile {
-    SavedProfile {
-        id: new_profile_id(),
-        name: String::new(),
-        group_id: None,
-        group_path: None,
-        legacy_group: String::new(),
-        connection_type: CONNECTION_TYPE.to_string(),
-        host: None,
-        port: None,
-        username: None,
-        password: None,
-        ignore_saved_password: false,
-        remember_password: false,
-        auth_method: None,
-        agent_forward: false,
-        private_key_path: None,
-        private_key_passphrase: None,
-        certificate_path: None,
-        keepalive_interval_secs: DEFAULT_KEEPALIVE_INTERVAL_SECS,
-        keepalive_count_max: DEFAULT_KEEPALIVE_COUNT_MAX,
-        server_monitor_visible: false,
-        use_jump_host: Some(false),
-        legacy_jump_host: None,
-        jump_hosts: Vec::new(),
-        sudo_autofill: true,
-        sudo_password: None,
-        clear_sudo_password: false,
-        encoding: None,
-        terminal_theme: None,
-        login_script: None,
-        ssh_shell_integration: None,
-        legacy_shell_integration: false,
-        session_log: None,
-        sftp_start_directory: None,
-        highlight_set: None,
-        proxy: ProxyChoice::Default,
-        tab_icon: None,
-        distro: None,
-        serial: None,
-        local_terminal: None,
-    }
-}
-
-/// Reads one exact profile and its full group path under the shared database lock.
-fn load_profile(connection: &Connection, id: &str) -> Result<SavedProfile, String> {
-    let mut profile = get_profile(connection, id)?.ok_or_else(|| ERR_NOT_FOUND.to_string())?;
-    normalize_profile(&mut profile);
-    let groups = list_groups(connection)?;
-    profile.group_path = group_path_for(&profile, &groups);
-    Ok(profile)
-}
-
-/// The path of the group a profile is filed in, including its parents.
-fn group_path_for(profile: &SavedProfile, groups: &[ProfileGroup]) -> Option<String> {
-    let group_id = profile
-        .group_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())?;
-    group_paths(groups).get(group_id).cloned()
-}
-
-fn draft_from_profile(profile: &SavedProfile) -> Result<ProfileDraft, String> {
-    let auth = editable_auth(profile)?;
-    Ok(ProfileDraft {
-        id: Some(profile.id.clone()),
-        name: profile.name.clone(),
-        host: profile.host.clone().unwrap_or_default(),
-        port: profile.port.unwrap_or(DEFAULT_PORT).to_string(),
-        username: profile.username.clone().unwrap_or_default(),
-        auth,
-        key_path: match auth {
-            AuthKind::Key => profile.private_key_path.clone().unwrap_or_default(),
-            AuthKind::Password => String::new(),
-        },
-        group_path: profile.group_path.clone().unwrap_or_default(),
-        group_changed: false,
-    })
+        .map_err(|error| format!("Failed to test the SSH connection: {error}"))?
 }
 
 /// The new-connection form's draft for the profile core parsed from the
@@ -319,134 +397,26 @@ pub(super) fn draft_from_quick_profile(profile: SavedProfile) -> ProfileDraft {
             .unwrap_or_else(|| DEFAULT_PORT.to_string()),
         username: profile.username.unwrap_or_default(),
         auth: AuthKind::Password,
-        key_path: String::new(),
-        group_path: String::new(),
-        group_changed: false,
+        ..ProfileDraft::default()
     }
 }
 
-/// The two sign-in methods this form can represent; any other stored method
-/// is rejected instead of being rewritten as a password.
-fn editable_auth(profile: &SavedProfile) -> Result<AuthKind, String> {
-    if profile.connection_type.trim() != CONNECTION_TYPE {
-        return Err(ERR_NOT_SSH.to_string());
-    }
-    match profile.auth_method.as_deref() {
-        None | Some("password") => Ok(AuthKind::Password),
-        Some("key") => Ok(AuthKind::Key),
-        Some(_) => Err(ERR_UNSUPPORTED_AUTH.to_string()),
-    }
-}
-
-fn endpoint_changed(stored: &SavedProfile, draft: &NormalizedDraft) -> bool {
-    let host = stored
-        .host
-        .as_deref()
-        .map(|host| unbracketed(host.trim()))
-        .unwrap_or_default();
-    let username = stored
-        .username
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or_default();
-    host != draft.host.as_str()
-        || stored.port.unwrap_or(DEFAULT_PORT) != draft.port
-        || username != draft.username.as_str()
-}
-
-fn normalize_host(raw: &str) -> Result<String, String> {
-    let host = unbracketed(raw.trim());
-    if host.is_empty() {
-        return Err("Enter the server's host name or IP address.".to_string());
-    }
-    if host
-        .chars()
-        .any(|character| character.is_whitespace() || character.is_control())
-    {
-        return Err("The host name cannot contain spaces.".to_string());
-    }
-    if host.contains('@') {
-        return Err("Enter only the host name or IP address, without a user name.".to_string());
-    }
-    if host.contains(['[', ']']) {
-        return Err("Enter the server's host name or IP address.".to_string());
-    }
-    Ok(host.to_string())
-}
-
-fn normalize_username(raw: &str) -> Result<String, String> {
-    let username = raw.trim();
-    if username.is_empty() {
-        return Err("Enter the user name.".to_string());
-    }
-    if username
-        .chars()
-        .any(|character| character.is_whitespace() || character.is_control())
-    {
-        return Err("The user name cannot contain spaces.".to_string());
-    }
-    Ok(username.to_string())
-}
-
-fn normalize_port(raw: &str) -> Result<u16, String> {
-    let raw = raw.trim();
-    if raw.is_empty() || raw.len() > 5 || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err("Enter a port from 1 to 65535.".to_string());
-    }
-    let port = raw
-        .parse::<u16>()
-        .map_err(|_| "Enter a port from 1 to 65535.".to_string())?;
-    if port == 0 {
-        return Err("Enter a port from 1 to 65535.".to_string());
-    }
-    Ok(port)
-}
-
-fn normalize_key_path(raw: &str) -> Result<String, String> {
-    let path = raw.trim();
-    if path.is_empty() {
-        return Err("Choose the private key file to use for key authentication.".to_string());
-    }
-    if path.contains(['\0', '\n', '\r']) {
-        return Err("The private key path must be on one line.".to_string());
-    }
-    Ok(path.to_string())
-}
-
-fn normalize_name(raw: &str, username: &str, host: &str) -> String {
-    let name = raw.trim();
-    if name.is_empty() {
-        format!("{username}@{host}")
-    } else {
-        name.to_string()
-    }
-}
-
-fn normalized_id(id: Option<String>) -> Option<String> {
-    id.map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
-}
-
-fn unbracketed(host: &str) -> &str {
-    host.strip_prefix('[')
-        .and_then(|host| host.strip_suffix(']'))
-        .unwrap_or(host)
-}
-
-fn auth_method(auth: AuthKind) -> &'static str {
-    match auth {
-        AuthKind::Password => "password",
-        AuthKind::Key => "key",
-    }
-}
-
-/// A fresh profile id from the UUID v4 generator the other saved models use.
+/// A fresh id from the UUID v4 generator the other saved models use.
 ///
-/// Core has no profile-specific id helper yet; reusing the saved local shell
-/// helper keeps one id format across the database instead of adding a second.
+/// New profiles and new jump-host rows share it. Core has no profile-specific
+/// id helper yet; reusing the saved local shell helper keeps one id format
+/// across the database instead of adding a second.
 fn new_profile_id() -> String {
     tterm_core::workspace::local_shells::saved::new_local_shell_id()
 }
 
-#[cfg(test)]
-mod tests;
+// The proxy picker, the test action and the jump-host rows land with the
+// editor's UI commit. Linking the executor API here keeps it compiled and
+// type-checked until that commit calls it.
+const _: () = {
+    let _ = validate_draft;
+    let _ = build_test_profile;
+    let _ = test_connection;
+    let _ = load_proxies;
+    let _ = JumpHostDraft::new_with_id;
+};
