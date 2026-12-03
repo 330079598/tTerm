@@ -1,0 +1,252 @@
+//! The window's key handler: an open prompt takes the key first, then the
+//! singleton pages, then the workspace and the active terminal.
+
+use gpui_kit::{Context, KeyDownEvent, Window};
+use tterm_core::keymap::actions::KeymapActionId;
+
+use super::Prototype;
+use super::picker::TabPicker;
+use super::split_state::{Edge, FOCUS_ACTIONS};
+
+/// The 1-based tab position a switch-to-nth chord names, taken from the key
+/// that matched its binding.
+pub(super) fn tab_position(key: &str) -> Option<usize> {
+    key.parse().ok()
+}
+
+/// macOS delivers Cmd+Q to the window when no native menu owns it. Route the
+/// chord through the shared quit policy instead of the close button's
+/// `close_behavior`, so an explicit quit never minimizes to the tray or asks
+/// the close preference again, but still runs the final save and exit guard.
+fn is_system_quit(event: &KeyDownEvent) -> bool {
+    cfg!(target_os = "macos")
+        && event.keystroke.modifiers.platform
+        && event.keystroke.key.eq_ignore_ascii_case("q")
+}
+
+impl Prototype {
+    /// Routes a keydown through every layer that may own it, in the order the
+    /// window shows them: prompts, pages, then the workspace.
+    pub(super) fn workspace_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.handle_modal_key(event, window, cx) {
+            return;
+        }
+        if is_system_quit(event) {
+            self.handle_quit_requested(cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        // The launcher owns every key while its search field is open.
+        if matches!(self.picker, Some(TabPicker::Launcher(_))) {
+            return;
+        }
+        if self.tunnel_page_is_open() {
+            self.handle_tunnel_page_key(event, window, cx);
+            return;
+        }
+        if self.settings_open {
+            self.handle_settings_page_key(event, window, cx);
+            return;
+        }
+        self.handle_terminal_key(event, window, cx);
+    }
+
+    /// Offers the key to the open prompts. A prompt consumes the keys it
+    /// answers, so nothing behind it reacts to the same press.
+    fn handle_modal_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.background_modal_key(event, window, cx)
+            || self.proxy_command_modal_key(event, window, cx)
+            || self.tunnel_host_key_modal_key(event, window, cx)
+            || self.host_key_modal_key(event, window, cx)
+            || self.auth_modal_key(event, window, cx)
+            || self.jump_info_modal_key(event, window, cx)
+    }
+
+    /// Escape and the close chord leave the Port Forwarding page.
+    fn handle_tunnel_page_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The router only looks its bindings up, so one dispatch serves both
+        // the close chord and the actions the page leaves to the workspace.
+        let action = self.factory.keymap.dispatch(event);
+        if event.keystroke.key == "escape" || action == Some(KeymapActionId::TabsCloseActive) {
+            // A dialog owns Escape first: it closes the dialog, not the page.
+            if !self.ui.tunnel_page.dismiss_dialog(window, cx) {
+                self.close_tunnel_page(window, cx);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        let Some(action) = action else {
+            return;
+        };
+        match action {
+            KeymapActionId::SettingsOpen => self.open_settings(window, cx),
+            KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
+                self.navigate_tab(action == KeymapActionId::TabsNext, window, cx);
+            }
+            KeymapActionId::WorkspaceNewTab => self.new_tab(window, cx),
+            KeymapActionId::TabsSwitchToNth => {
+                if let Some(position) = tab_position(&event.keystroke.key) {
+                    self.select_tab_at_position(position, window, cx);
+                }
+            }
+            _ => return,
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
+    /// Escape clears the page's search field before it leaves the page.
+    fn handle_settings_page_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "escape" {
+            let cleared = self
+                .ui
+                .settings_page
+                .update(cx, |page, cx| page.clear_search(window, cx));
+            if cleared || self.deactivate_settings(window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        let Some(action) = self.factory.keymap.dispatch(event) else {
+            return;
+        };
+        match action {
+            KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
+                self.navigate_tab(action == KeymapActionId::TabsNext, window, cx);
+            }
+            KeymapActionId::TabsCloseActive => {
+                self.close_settings(window, cx);
+            }
+            KeymapActionId::TabsSwitchToNth => {
+                if let Some(position) = tab_position(&event.keystroke.key) {
+                    self.select_tab_at_position(position, window, cx);
+                }
+            }
+            KeymapActionId::WorkspaceNewTab => self.new_tab(window, cx),
+            KeymapActionId::SettingsOpen => self.open_settings(window, cx),
+            // Finding belongs to a terminal pane; the settings page has
+            // its own search field, so leave that chord alone there.
+            KeymapActionId::TerminalFind => return,
+            _ => {}
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
+    /// The workspace's own keys, once no prompt or page owns the window.
+    fn handle_terminal_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.handle_sftp_key(event, window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if !event.prefer_character_input
+            && event.keystroke.key == "escape"
+            && self.close_active_search(window, cx)
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        // A chord belongs to the workspace only while a terminal holds focus,
+        // so typing in any other field is never re-routed.
+        if !self
+            .tabs
+            .active()
+            .view
+            .read(cx)
+            .focus_handle()
+            .is_focused(window)
+        {
+            return;
+        }
+        let Some(action) = self.factory.keymap.dispatch(event) else {
+            return;
+        };
+        if self.run_workspace_action(action, event, window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
+    /// Runs one workspace chord and reports whether it consumed the key.
+    fn run_workspace_action(
+        &mut self,
+        action: KeymapActionId,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match action {
+            KeymapActionId::WorkspaceTogglePaneZoom => self.toggle_pane_zoom(window, cx),
+            KeymapActionId::WorkspaceNewTab => self.new_tab(window, cx),
+            KeymapActionId::WorkspaceSplitRight => self.split_shell(Edge::Right, window, cx),
+            KeymapActionId::WorkspaceSplitBelow => self.split_shell(Edge::Bottom, window, cx),
+            KeymapActionId::WorkspaceRestoreSingleGroup => self.restore_single_group(window, cx),
+            KeymapActionId::WorkspaceChooseLayout => self.open_layout_templates(window, cx),
+            KeymapActionId::SettingsOpen => self.open_settings(window, cx),
+            KeymapActionId::TerminalFind => self.open_search(window, cx),
+            KeymapActionId::TabsCloseActive => self.close_tab(self.tabs.active_id(), window, cx),
+            KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
+                // A single card, or no card at all, leaves focus where it is;
+                // the flash still shows the chord was received.
+                if !self.navigate_tab(action == KeymapActionId::TabsNext, window, cx) {
+                    self.nudge_active_tab(cx);
+                }
+            }
+            KeymapActionId::TabsSwitchToNth => {
+                let position = tab_position(&event.keystroke.key);
+                // Naming the active tab, or no card at all, leaves focus where
+                // it is; the flash still shows the chord was received.
+                if !position
+                    .is_some_and(|position| self.select_tab_at_position(position, window, cx))
+                {
+                    self.nudge_active_tab(cx);
+                }
+            }
+            focus if FOCUS_ACTIONS.contains(&focus) => {
+                let active = self.tabs.active_id();
+                if let Some(id) = self.splits.focus_target(active, focus) {
+                    self.focus_pane(id, window, cx);
+                } else {
+                    self.nudge_active_tab(cx);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}

@@ -13,6 +13,7 @@ mod drag;
 mod events;
 mod failed_tab;
 mod history;
+mod keyboard;
 mod launch;
 mod launch_dirs;
 mod live_theme;
