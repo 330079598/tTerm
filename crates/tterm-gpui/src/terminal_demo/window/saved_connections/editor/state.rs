@@ -9,13 +9,15 @@
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, Window};
+use tterm_core::config::tab_icons::TabIconStyle;
 use tterm_core::connections::profile_groups::normalize_group_path;
 
 use super::super::SavedConnectionsUi;
 use super::super::profile::{
-    AuthKind, DEFAULT_ENCODING, DEFAULT_KEEPALIVE_COUNT_MAX, DEFAULT_KEEPALIVE_INTERVAL_SECS,
-    DEFAULT_PORT, ProfileDraft, TERMINAL_ENCODINGS,
+    AuthKind, DEFAULT_ENCODING, DEFAULT_HIGHLIGHT_SET, DEFAULT_KEEPALIVE_COUNT_MAX,
+    DEFAULT_KEEPALIVE_INTERVAL_SECS, DEFAULT_PORT, ProfileDraft, TERMINAL_ENCODINGS,
 };
+use super::test_connection::ConnectionTestState;
 
 /// The texts the picker translates before creating the fields.
 pub(crate) struct EditorPlaceholders {
@@ -31,6 +33,8 @@ pub(crate) struct EditorPlaceholders {
     pub(crate) sudo_password: String,
     /// What the sudo password field says while the vault holds one.
     pub(crate) saved_sudo_password: String,
+    /// What the login-script field says while it is empty.
+    pub(crate) login_script: String,
 }
 
 /// A field the editor holds an input for, so validation can focus it.
@@ -48,6 +52,7 @@ pub(crate) enum EditorField {
     SudoPassword,
     KeepaliveInterval,
     KeepaliveCount,
+    LoginScript,
 }
 
 /// The editable text and chosen options at the moment Save is pressed.
@@ -73,6 +78,13 @@ pub(crate) struct EditorValues {
     pub(crate) keepalive_interval_secs: String,
     pub(crate) keepalive_count_max: String,
     pub(crate) encoding: String,
+    pub(crate) terminal_theme: String,
+    pub(crate) highlight_set: String,
+    pub(crate) login_script: String,
+    pub(crate) ssh_shell_integration: Option<bool>,
+    pub(crate) session_log: Option<String>,
+    pub(crate) sftp_start_directory: Option<String>,
+    pub(crate) tab_icon: Option<TabIconStyle>,
     pub(crate) group_path: String,
     pub(crate) group_changed: bool,
 }
@@ -117,6 +129,10 @@ pub(crate) struct Editor {
     pub(super) load_failed: bool,
     pub(super) saving: bool,
     pub(super) error: Option<String>,
+    /// The session customization block and its login-script field.
+    pub(super) session: SessionEditorState,
+    /// The running or last finished connection test.
+    pub(super) connection_test: ConnectionTestState,
 }
 
 impl Editor {
@@ -173,6 +189,7 @@ impl Editor {
         keepalive_count.update(cx, |state, cx| {
             state.set_value(DEFAULT_KEEPALIVE_COUNT_MAX.to_string(), window, cx);
         });
+        let session = SessionEditorState::new(placeholders.login_script.clone(), window, cx);
         Self {
             id,
             base: ProfileDraft::default(),
@@ -205,6 +222,8 @@ impl Editor {
             load_failed: false,
             saving: false,
             error: None,
+            session,
+            connection_test: ConnectionTestState::default(),
         }
     }
 
@@ -219,6 +238,7 @@ impl Editor {
         let clear_sudo_password = self.clear_sudo_password && sudo_password.is_empty();
         let ignore_saved_password = self.saved_password_available
             && (self.auth != AuthKind::Password || !password.is_empty() || !self.remember_password);
+        let session = self.session.values(cx);
         EditorValues {
             name: text(&self.name),
             host: text(&self.host),
@@ -242,6 +262,13 @@ impl Editor {
             keepalive_interval_secs: text(&self.keepalive_interval),
             keepalive_count_max: text(&self.keepalive_count),
             encoding: self.encoding.clone(),
+            terminal_theme: session.terminal_theme,
+            highlight_set: session.highlight_set,
+            login_script: session.login_script,
+            ssh_shell_integration: session.ssh_shell_integration,
+            session_log: session.session_log,
+            sftp_start_directory: session.sftp_start_directory,
+            tab_icon: session.tab_icon,
             group_changed: group_path_changed(&group_path, &self.loaded_group_path),
             group_path,
         }
@@ -299,6 +326,9 @@ impl Editor {
         // A picker still open for the previous draft must not write into the
         // fields that just replaced it.
         self.picking = None;
+        self.session.apply_draft(&draft, window, cx);
+        // A result for the profile this draft replaced must not paint here.
+        self.connection_test.reset();
         self.base = draft;
         self.loading = false;
         self.load_failed = false;
@@ -322,6 +352,7 @@ impl Editor {
             EditorField::SudoPassword => &self.sudo_password,
             EditorField::KeepaliveInterval => &self.keepalive_interval,
             EditorField::KeepaliveCount => &self.keepalive_count,
+            EditorField::LoginScript => &self.session.login_script,
         }
     }
 
@@ -436,6 +467,13 @@ pub(crate) fn build_draft(
         keepalive_interval_secs: values.keepalive_interval_secs,
         keepalive_count_max: values.keepalive_count_max,
         encoding: values.encoding,
+        terminal_theme: values.terminal_theme,
+        highlight_set: values.highlight_set,
+        login_script: values.login_script,
+        ssh_shell_integration: values.ssh_shell_integration,
+        session_log: values.session_log,
+        sftp_start_directory: values.sftp_start_directory,
+        tab_icon: values.tab_icon,
         group_path: values.group_path,
         group_changed: values.group_changed,
         ..base.clone()
@@ -467,10 +505,139 @@ fn normalized_port(values: &EditorValues) -> String {
     }
 }
 
+/// A stored login script on one line, for the form's single-line field.
+fn single_line_script(script: &str) -> String {
+    script.replace(['\r', '\n'], " ")
+}
+
 /// Whether a host or user name holds text the model rejects.
 fn has_whitespace_or_at(value: &str) -> bool {
     value.contains('@')
         || value
             .chars()
             .any(|character| character.is_whitespace() || character.is_control())
+}
+
+/// The seven session choices the form edits, at the moment it reads them.
+pub(crate) struct SessionEditorValues {
+    pub(crate) terminal_theme: String,
+    pub(crate) highlight_set: String,
+    pub(crate) login_script: String,
+    pub(crate) ssh_shell_integration: Option<bool>,
+    pub(crate) session_log: Option<String>,
+    pub(crate) sftp_start_directory: Option<String>,
+    pub(crate) tab_icon: Option<TabIconStyle>,
+}
+
+/// One editor's session choices. Dropping it drops the login-script field.
+pub(super) struct SessionEditorState {
+    /// Empty follows the app theme; otherwise a theme id.
+    pub(super) terminal_theme: String,
+    /// A highlight set id, `off`, or [`DEFAULT_HIGHLIGHT_SET`].
+    pub(super) highlight_set: String,
+    pub(super) login_script: Entity<InputState>,
+    /// The script exactly as stored, line breaks included. The field is
+    /// single-line, so the stored text is kept until the field is edited.
+    login_script_text: String,
+    /// What the field showed when the draft was loaded, so an untouched field
+    /// keeps the stored line breaks.
+    shown_login_script: String,
+    /// `None` follows the app setting.
+    pub(super) ssh_shell_integration: Option<bool>,
+    /// `always`, `never` or `None` to follow the app setting.
+    pub(super) session_log: Option<String>,
+    /// `home`, `last`, `terminal` or `None` to follow the app setting.
+    pub(super) sftp_start_directory: Option<String>,
+    /// The icon and tint this connection's tabs show; `None` keeps the host's.
+    pub(super) tab_icon: Option<TabIconStyle>,
+}
+
+impl SessionEditorState {
+    /// Builds the blank block and its login-script field.
+    pub(super) fn new(
+        login_script_placeholder: String,
+        window: &mut Window,
+        cx: &mut Context<SavedConnectionsUi>,
+    ) -> Self {
+        let login_script = cx.new(|cx| InputState::new(window, cx));
+        // A placeholder cannot hold a line break, so it shows the first line.
+        let placeholder = login_script_placeholder
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        login_script.update(cx, |state, cx| {
+            state.set_placeholder(placeholder, window, cx);
+        });
+        Self {
+            terminal_theme: String::new(),
+            highlight_set: DEFAULT_HIGHLIGHT_SET.to_string(),
+            login_script,
+            login_script_text: String::new(),
+            shown_login_script: String::new(),
+            ssh_shell_integration: None,
+            session_log: None,
+            sftp_start_directory: None,
+            tab_icon: None,
+        }
+    }
+
+    /// Reads the choices Save would write.
+    pub(super) fn values(&self, cx: &App) -> SessionEditorValues {
+        SessionEditorValues {
+            terminal_theme: self.terminal_theme.clone(),
+            highlight_set: self.highlight_set.clone(),
+            login_script: self.login_script_value(cx),
+            ssh_shell_integration: self.ssh_shell_integration,
+            session_log: self.session_log.clone(),
+            sftp_start_directory: self.sftp_start_directory.clone(),
+            tab_icon: self.tab_icon.clone(),
+        }
+    }
+
+    /// Fills the block from a loaded profile, keeping unknown ids as they are.
+    pub(super) fn apply_draft(
+        &mut self,
+        draft: &ProfileDraft,
+        window: &mut Window,
+        cx: &mut Context<SavedConnectionsUi>,
+    ) {
+        self.terminal_theme = draft.terminal_theme.trim().to_string();
+        let highlight_set = draft.highlight_set.trim();
+        self.highlight_set = if highlight_set.is_empty() {
+            DEFAULT_HIGHLIGHT_SET.to_string()
+        } else {
+            highlight_set.to_string()
+        };
+        self.login_script_text = draft.login_script.clone();
+        self.shown_login_script = single_line_script(&draft.login_script);
+        self.login_script.update(cx, |state, cx| {
+            state.set_value(self.shown_login_script.clone(), window, cx);
+        });
+        self.ssh_shell_integration = draft.ssh_shell_integration;
+        self.session_log = draft.session_log.clone();
+        self.sftp_start_directory = draft.sftp_start_directory.clone();
+        self.tab_icon = draft.tab_icon.clone();
+    }
+
+    /// The script the form holds: the field's text once it was edited, and the
+    /// stored script verbatim while the field still shows what loading wrote.
+    fn login_script_value(&self, cx: &App) -> String {
+        let typed = self.login_script.read(cx).value().to_string();
+        if typed == self.shown_login_script {
+            self.login_script_text.clone()
+        } else {
+            typed
+        }
+    }
+
+    /// Chooses a tab icon, keeping the tint the connection already carries.
+    ///
+    /// `None` clears both, so the host's own icon shows again.
+    pub(super) fn set_tab_icon(&mut self, icon: Option<&str>) {
+        self.tab_icon = icon.map(|icon| TabIconStyle {
+            icon: Some(icon.to_string()),
+            color: self.tab_icon.as_ref().and_then(|style| style.color.clone()),
+        });
+    }
 }

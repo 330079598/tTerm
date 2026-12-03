@@ -218,6 +218,13 @@ fn blank_values() -> EditorValues {
         keepalive_interval_secs: "15".to_string(),
         keepalive_count_max: "3".to_string(),
         encoding: "utf-8".to_string(),
+        terminal_theme: String::new(),
+        highlight_set: "default".to_string(),
+        login_script: String::new(),
+        ssh_shell_integration: None,
+        session_log: None,
+        sftp_start_directory: None,
+        tab_icon: None,
         group_path: String::new(),
         group_changed: false,
     }
@@ -986,7 +993,7 @@ fn draft_building_defaults_the_port_and_keeps_hidden_fields() {
 }
 
 #[test]
-fn build_draft_keeps_the_loaded_profile_fields() {
+fn build_draft_keeps_the_loaded_fields_the_form_does_not_show() {
     let base = ProfileDraft {
         id: Some("kept".to_string()),
         use_jump_host: true,
@@ -996,10 +1003,6 @@ fn build_draft_keeps_the_loaded_profile_fields() {
             ..JumpHostDraft::default()
         }],
         proxy: ProxyChoice::Direct,
-        terminal_theme: "midnight".to_string(),
-        highlight_set: "ops".to_string(),
-        login_script: "cd /srv".to_string(),
-        session_log: Some("never".to_string()),
         ..ProfileDraft::default()
     };
     let draft = build_draft(
@@ -1011,6 +1014,10 @@ fn build_draft_keeps_the_loaded_profile_fields() {
             remember_password: true,
             keepalive_interval_secs: "30".to_string(),
             encoding: "gbk".to_string(),
+            terminal_theme: "ocean".to_string(),
+            highlight_set: "off".to_string(),
+            login_script: "cd /srv".to_string(),
+            session_log: Some("never".to_string()),
             ..blank_values()
         },
     );
@@ -1022,8 +1029,9 @@ fn build_draft_keeps_the_loaded_profile_fields() {
     assert!(draft.use_jump_host);
     assert_eq!(draft.jump_hosts, base.jump_hosts);
     assert_eq!(draft.proxy, ProxyChoice::Direct);
-    assert_eq!(draft.terminal_theme, "midnight");
-    assert_eq!(draft.highlight_set, "ops");
+    // The session block is part of the form now, so it writes its own values.
+    assert_eq!(draft.terminal_theme, "ocean");
+    assert_eq!(draft.highlight_set, "off");
     assert_eq!(draft.login_script, "cd /srv");
     assert_eq!(draft.session_log.as_deref(), Some("never"));
 }

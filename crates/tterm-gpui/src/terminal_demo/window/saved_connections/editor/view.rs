@@ -33,6 +33,9 @@ use super::{
     encoding_option_id,
 };
 
+/// The scrolling body, which the tests scroll to reach the session choices.
+pub(super) const EDITOR_BODY_ID: &str = "saved-connections-editor-body";
+
 const DIALOG_WIDTH: f32 = 720.0;
 const DIALOG_HEIGHT: f32 = 640.0;
 const DIALOG_PADDING: f32 = 24.0;
@@ -119,13 +122,15 @@ impl SavedConnectionsUi {
         if editor.load_failed {
             return content;
         }
+        content = content.children(self.editor_test_banner(cx, editor));
         content.child(self.editor_body(cx, editor))
     }
 
     /// The scrolling body, split into the connection and the sign-in column.
     fn editor_body(&self, cx: &mut Context<Self>, editor: &Editor) -> Stateful<Div> {
         div()
-            .id("saved-connections-editor-body")
+            .id(EDITOR_BODY_ID)
+            .debug_selector(|| EDITOR_BODY_ID.to_string())
             .flex_1()
             .min_h_0()
             .flex()
@@ -189,6 +194,7 @@ impl SavedConnectionsUi {
             ))
             .child(self.keepalive_fields(cx, editor))
             .child(self.encoding_field(cx, editor))
+            .child(self.editor_session_section(cx, editor))
     }
 
     /// The keepalive interval and miss count, with the timeout they add up to.
@@ -341,10 +347,17 @@ impl SavedConnectionsUi {
         div()
             .flex()
             .items_center()
-            .justify_end()
+            .justify_between()
             .gap(px(8.0))
-            .child(cancel_button)
-            .child(save_button)
+            .child(self.editor_test_button(cx, editor))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(cancel_button)
+                    .child(save_button),
+            )
     }
 }
 

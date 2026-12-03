@@ -1,8 +1,9 @@
 //! The saved SSH connection editor's actions and lifecycle.
 //!
 //! Opening, loading, saving, cancelling and every change the dialog's controls
-//! make are here. The fields and draft rules live in [`state`], and the two
-//! halves of the dialog live in [`view`] and [`auth_view`].
+//! make are here. The fields and draft rules live in [`state`], the two halves
+//! of the dialog in [`view`] and [`auth_view`], the session choices in
+//! [`session_view`] and the connection test in [`test_connection`].
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,9 +18,13 @@ use super::SavedConnectionsUi;
 use super::profile::{AuthKind, DraftField, ProfileDraft};
 
 mod auth_view;
+#[cfg(test)]
+mod session_test_tests;
+pub(super) mod session_view;
 // The picker holds the open editor, so the module that defines it must be
 // nameable one level up; the fields and methods stay inside `editor`.
 pub(super) mod state;
+pub(super) mod test_connection;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -136,6 +141,7 @@ impl SavedConnectionsUi {
             passphrase: self.text(cx, keys::CONNECTION_PASSPHRASE_PLACEHOLDER),
             sudo_password: self.text(cx, keys::CONNECTION_SUDO_PASSWORD_PLACEHOLDER),
             saved_sudo_password: self.text(cx, keys::CONNECTION_SUDO_PASSWORD_SAVED_PLACEHOLDER),
+            login_script: self.text(cx, keys::CONNECTION_LOGIN_SCRIPT_PLACEHOLDER),
         };
         let editing = id.is_some();
         let mut editor = Editor::new(id.clone(), placeholders, window, cx);
@@ -428,6 +434,9 @@ impl SavedConnectionsUi {
         if let Some(editor) = self.editor.as_mut() {
             editor.saving = true;
             editor.error = None;
+            // A test still dialling the draft this save replaces must not
+            // paint its answer into the list that follows.
+            editor.connection_test.reset();
         }
         #[cfg(test)]
         {
@@ -501,7 +510,8 @@ impl SavedConnectionsUi {
             | EditorField::KeyPassphrase
             | EditorField::SudoPassword
             | EditorField::KeepaliveInterval
-            | EditorField::KeepaliveCount => keys::SAVED_CONNECTIONS_HOST_REQUIRED,
+            | EditorField::KeepaliveCount
+            | EditorField::LoginScript => keys::SAVED_CONNECTIONS_HOST_REQUIRED,
         };
         self.text(cx, key)
     }
