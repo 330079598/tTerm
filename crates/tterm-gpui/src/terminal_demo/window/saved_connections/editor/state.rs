@@ -11,12 +11,15 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, Window};
 use tterm_core::config::tab_icons::TabIconStyle;
 use tterm_core::connections::profile_groups::normalize_group_path;
+use tterm_core::proxy::ProxyChoice;
 
 use super::super::SavedConnectionsUi;
 use super::super::profile::{
     AuthKind, DEFAULT_ENCODING, DEFAULT_HIGHLIGHT_SET, DEFAULT_KEEPALIVE_COUNT_MAX,
-    DEFAULT_KEEPALIVE_INTERVAL_SECS, DEFAULT_PORT, ProfileDraft, TERMINAL_ENCODINGS,
+    DEFAULT_KEEPALIVE_INTERVAL_SECS, DEFAULT_PORT, JumpHostDraft, ProfileDraft, TERMINAL_ENCODINGS,
 };
+use super::jump_hosts::state::JumpHostsEditorState;
+use super::proxy::ProxyEditorState;
 use super::test_connection::ConnectionTestState;
 
 /// The texts the picker translates before creating the fields.
@@ -75,6 +78,12 @@ pub(crate) struct EditorValues {
     pub(crate) sudo_password: String,
     pub(crate) clear_sudo_password: bool,
     pub(crate) saved_sudo_password_available: bool,
+    /// Whether the saved jump-host chain is used for connections.
+    pub(crate) use_jump_host: bool,
+    /// The chain's hops in connection order, kept even while it is off.
+    pub(crate) jump_hosts: Vec<JumpHostDraft>,
+    /// Which proxy the first host is reached through.
+    pub(crate) proxy: ProxyChoice,
     pub(crate) keepalive_interval_secs: String,
     pub(crate) keepalive_count_max: String,
     pub(crate) encoding: String,
@@ -108,9 +117,12 @@ pub(crate) struct Editor {
     pub(super) sudo_password: Entity<InputState>,
     pub(super) keepalive_interval: Entity<InputState>,
     pub(super) keepalive_count: Entity<InputState>,
+    /// The jump-host chain and the proxy choice the form shows.
+    pub(super) jump_hosts: JumpHostsEditorState,
+    pub(super) proxy: ProxyEditorState,
     /// The body's scroll position; a save never reads it.
     pub(super) body_scroll: ScrollHandle,
-    placeholders: EditorPlaceholders,
+    pub(super) placeholders: EditorPlaceholders,
     /// The path the field held when editing loaded, for telling an untouched
     /// group from one the user typed or cleared.
     pub(super) loaded_group_path: String,
@@ -205,6 +217,8 @@ impl Editor {
             sudo_password,
             keepalive_interval,
             keepalive_count,
+            jump_hosts: JumpHostsEditorState::default(),
+            proxy: ProxyEditorState::default(),
             body_scroll: ScrollHandle::default(),
             placeholders,
             loaded_group_path: String::new(),
@@ -259,6 +273,9 @@ impl Editor {
             // does when its clear button was used.
             clear_sudo_password,
             saved_sudo_password_available: self.saved_sudo_password_available,
+            use_jump_host: self.jump_hosts.enabled,
+            jump_hosts: self.jump_hosts.values(cx),
+            proxy: self.proxy.choice().clone(),
             keepalive_interval_secs: text(&self.keepalive_interval),
             keepalive_count_max: text(&self.keepalive_count),
             encoding: self.encoding.clone(),
@@ -323,6 +340,14 @@ impl Editor {
         self.sudo_autofill = draft.sudo_autofill;
         self.saved_sudo_password_available = draft.saved_sudo_password_available;
         self.clear_sudo_password = false;
+        self.jump_hosts.apply(
+            draft.use_jump_host,
+            &draft.jump_hosts,
+            &self.placeholders,
+            window,
+            cx,
+        );
+        self.proxy.set_choice(draft.proxy.clone());
         // A picker still open for the previous draft must not write into the
         // fields that just replaced it.
         self.picking = None;
@@ -410,6 +435,38 @@ impl Editor {
     }
 }
 
+impl SavedConnectionsUi {
+    /// Shows a draft error and moves the keyboard to the control it names:
+    /// a top-level field, or the exact hop and field inside the chain.
+    pub(super) fn fail_editor_error(
+        &mut self,
+        error: super::super::profile::ValidationError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let super::super::profile::ValidationError { field, message } = error;
+        if let Some(field) = super::editor_field_for_draft_field(&field) {
+            let message = self.editor_field_message(cx, field);
+            self.fail_editor_field(field, message, window, cx);
+            return;
+        }
+        if let Some(editor) = self.editor.as_mut() {
+            editor.error = Some(message);
+        }
+        match field {
+            super::super::profile::DraftField::JumpHost { index, field } => {
+                if let Some(editor) = self.editor.as_ref() {
+                    editor.jump_hosts.focus(index, field, window, cx);
+                }
+            }
+            // Other errors, such as a duplicate name or an empty chain, have
+            // no single control; the dialog's own focus handle takes over.
+            _ => self.focus_handle.focus(window, cx),
+        }
+        cx.notify();
+    }
+}
+
 /// The first field that stops a save, in the order the model validates them.
 pub(crate) fn invalid_field(values: &EditorValues) -> Option<EditorField> {
     if values.host.is_empty() || has_whitespace_or_at(&values.host) {
@@ -464,6 +521,9 @@ pub(crate) fn build_draft(
         sudo_password: values.sudo_password,
         clear_sudo_password: values.clear_sudo_password,
         saved_sudo_password_available: values.saved_sudo_password_available,
+        use_jump_host: values.use_jump_host,
+        jump_hosts: values.jump_hosts,
+        proxy: values.proxy,
         keepalive_interval_secs: values.keepalive_interval_secs,
         keepalive_count_max: values.keepalive_count_max,
         encoding: values.encoding,

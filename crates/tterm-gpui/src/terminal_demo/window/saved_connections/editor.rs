@@ -18,6 +18,10 @@ use super::SavedConnectionsUi;
 use super::profile::{AuthKind, DraftField, ProfileDraft};
 
 mod auth_view;
+mod jump_hosts;
+#[cfg(test)]
+mod jump_proxy_tests;
+mod proxy;
 #[cfg(test)]
 mod session_test_tests;
 pub(super) mod session_view;
@@ -155,6 +159,7 @@ impl SavedConnectionsUi {
             self.focus_handle.focus(window, cx);
         }
         cx.notify();
+        self.start_editor_proxies(generation, window, cx);
         let Some(id) = id else {
             return true;
         };
@@ -413,21 +418,7 @@ impl SavedConnectionsUi {
             build_draft(editor.id.clone(), &editor.base, values)
         };
         if let Err(error) = super::profile::validate_draft(&draft) {
-            let field = editor_field_for_draft_field(&error.field);
-            let message = match field {
-                Some(field) => self.editor_field_message(cx, field),
-                None => error.message,
-            };
-            match field {
-                Some(field) => self.fail_editor_field(field, message, window, cx),
-                None => {
-                    if let Some(editor) = self.editor.as_mut() {
-                        editor.error = Some(message);
-                    }
-                    self.focus_handle.focus(window, cx);
-                    cx.notify();
-                }
-            }
+            self.fail_editor_error(error, window, cx);
             return;
         }
         let generation = self.editor_generation;

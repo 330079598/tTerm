@@ -194,6 +194,8 @@ impl SavedConnectionsUi {
             ))
             .child(self.keepalive_fields(cx, editor))
             .child(self.encoding_field(cx, editor))
+            .child(self.editor_jump_hosts_section(cx, editor))
+            .child(self.editor_proxy_section(cx, editor))
             .child(self.editor_session_section(cx, editor))
     }
 
