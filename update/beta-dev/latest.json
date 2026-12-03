@@ -1,47 +1,47 @@
 {
-  "version": "0.8.3-beta.2",
-  "notes": "## Changes since `v0.8.3-beta.1`\n\n### Fixes\n\n- fix clippy errors in tunnel and terminal helpers ([422a3e79](https://github.com/330079598/tTerm/commit/422a3e7912c244d5962eb5a855aaa3516bac8c43))\n\n### Other changes\n\n- add terminal renderer recovery and window resume detection: implement recoverTerminalRenderer and subscribeWindowResume functions, along with related tests and integration into useTerminalActivation ([0487d5bc](https://github.com/330079598/tTerm/commit/0487d5bc2ec5a15416383140bfe61a1fccefc0e7))\n\n**Full comparison:** [v0.8.3-beta.1...v0.8.3-beta.2](https://github.com/330079598/tTerm/compare/v0.8.3-beta.1...v0.8.3-beta.2)",
-  "pub_date": "2026-11-13T10:15:18.725Z",
+  "version": "0.8.3-beta.3",
+  "notes": "## Changes since `v0.8.3-beta.2`\n\n### Fixes\n\n- allocate the PTY output channel only when starting a session ([2cbe8dee](https://github.com/330079598/tTerm/commit/2cbe8deee53298751ce08491bbd918cf1acde268))\n- stop cursor blink timers when WebGL renderers are disposed ([69882773](https://github.com/330079598/tTerm/commit/69882773d5f92e7c2ddd6c29c8d55962876df9ea))\n- release scrollback when a terminal is disposed ([ba0a0844](https://github.com/330079598/tTerm/commit/ba0a0844c624b011c0d44ce1e32a0c8d4ad51d6d))\n\n### Performance\n\n- skip unchanged scrollback snapshots during alternate-screen redraws ([0ba3ce41](https://github.com/330079598/tTerm/commit/0ba3ce41b9af294fc215743c0ffd808da535fd67))\n\n**Full comparison:** [v0.8.3-beta.2...v0.8.3-beta.3](https://github.com/330079598/tTerm/compare/v0.8.3-beta.2...v0.8.3-beta.3)",
+  "pub_date": "2026-12-03T13:22:01.368Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3AvaGg5amtmekdMa2p5NkhCMGZ2ZnFEM2UyM0toVkM4RER4VmVYMkdtTEtnRmdwbXVHM1hQVFlYa2YzbUVTNVZ3bUxhMFp2UDdYcHlZQmJRZGdwVndBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NTY0ODY5CWZpbGU6dFRlcm0uYXBwLnRhci5negl2ZXJzaW9uOjAuOC4zLWJldGEuMgpXcks5azMzSXNIWDVtOS9SSk03WEhqTEVKZWlma0YzdW1VdFFIZUEvMnJZZzZ0L0J0R2cwWHNTZkR5QVF5MFdaREhRUDFZWENPcHZuSmFub0UzN25DUT09Cg==",
-      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.2/tTerm_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3E5WUpVWjlJUitQYTZMYmV3d05aa1hsNFJ2RWEzTmJPMUNhSnk2d3E3SUowTnFlM3FHUisvaW5ka1FuaUVNdWprNHlFMEdFa1hxS2NzZTF6Y3pUNUFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzAzODQxCWZpbGU6dFRlcm0uYXBwLnRhci5negl2ZXJzaW9uOjAuOC4zLWJldGEuMwpMWlBqdGp1ZlFYclk4UkRCdGVFMmVJQURCUWQ3eUxTSXFZVEtIK2NXYUlBUDhQOHFHVG05MnUxT2JxOWxKbFFlZFBHTElzVzQyblV5clZJWDlic0RBdz09Cg==",
+      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.3/tTerm_aarch64.app.tar.gz"
     },
     "darwin-aarch64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3AvaGg5amtmekdMa2p5NkhCMGZ2ZnFEM2UyM0toVkM4RER4VmVYMkdtTEtnRmdwbXVHM1hQVFlYa2YzbUVTNVZ3bUxhMFp2UDdYcHlZQmJRZGdwVndBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NTY0ODY5CWZpbGU6dFRlcm0uYXBwLnRhci5negl2ZXJzaW9uOjAuOC4zLWJldGEuMgpXcks5azMzSXNIWDVtOS9SSk03WEhqTEVKZWlma0YzdW1VdFFIZUEvMnJZZzZ0L0J0R2cwWHNTZkR5QVF5MFdaREhRUDFZWENPcHZuSmFub0UzN25DUT09Cg==",
-      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.2/tTerm_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3E5WUpVWjlJUitQYTZMYmV3d05aa1hsNFJ2RWEzTmJPMUNhSnk2d3E3SUowTnFlM3FHUisvaW5ka1FuaUVNdWprNHlFMEdFa1hxS2NzZTF6Y3pUNUFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzAzODQxCWZpbGU6dFRlcm0uYXBwLnRhci5negl2ZXJzaW9uOjAuOC4zLWJldGEuMwpMWlBqdGp1ZlFYclk4UkRCdGVFMmVJQURCUWQ3eUxTSXFZVEtIK2NXYUlBUDhQOHFHVG05MnUxT2JxOWxKbFFlZFBHTElzVzQyblV5clZJWDlic0RBdz09Cg==",
+      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.3/tTerm_aarch64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3QvRFhKV2tZejV5eEJTTXdZdzhGSjhtWXlFVU5PRXBoZ2Z5SFN2enNPZC96bGFYME5GVzIyL0NhanRhTGFha1VOVHZadHppc1VqcFUvQ2VCOGFuVXdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NTY0NjYyCWZpbGU6dFRlcm0uYXBwLnRhci5negl2ZXJzaW9uOjAuOC4zLWJldGEuMgpJWnl4U1Z5TjVua21GUG9XbmpZd3NSMUl6NUUrL0ZEb1FCNnNmYWJsQ2xES2IyOFBwZ3lKelNtaHowT1ZCTFdqRGllQUZjWXNCVHRnSm9JWktBdE9CQT09Cg==",
-      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.2/tTerm_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM2xvdi8zZ0tzQWg1VXQ3dEl2RFhNM2E3b0w4cThJL3RpcHdDS2dYQlBQTVpER29tMG0vc3h1dHJTK05FNUhWU2EzSVFRNk5rQUlZQ2xtT3hiSS9lUVEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzAzNjM4CWZpbGU6dFRlcm0uYXBwLnRhci5negl2ZXJzaW9uOjAuOC4zLWJldGEuMwp0cVRpQWNKbnl0NmsvcTJTaUYrU1VLTzBwNjZsanFuVHhLZC9vZy9aclJGL2l0TUlWZFVSUmVyWmF1eFB6YzRzTzNIenhIM0xrRU41MERJSWJ2VEtEQT09Cg==",
+      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.3/tTerm_x64.app.tar.gz"
     },
     "darwin-x86_64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3QvRFhKV2tZejV5eEJTTXdZdzhGSjhtWXlFVU5PRXBoZ2Z5SFN2enNPZC96bGFYME5GVzIyL0NhanRhTGFha1VOVHZadHppc1VqcFUvQ2VCOGFuVXdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NTY0NjYyCWZpbGU6dFRlcm0uYXBwLnRhci5negl2ZXJzaW9uOjAuOC4zLWJldGEuMgpJWnl4U1Z5TjVua21GUG9XbmpZd3NSMUl6NUUrL0ZEb1FCNnNmYWJsQ2xES2IyOFBwZ3lKelNtaHowT1ZCTFdqRGllQUZjWXNCVHRnSm9JWktBdE9CQT09Cg==",
-      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.2/tTerm_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM2xvdi8zZ0tzQWg1VXQ3dEl2RFhNM2E3b0w4cThJL3RpcHdDS2dYQlBQTVpER29tMG0vc3h1dHJTK05FNUhWU2EzSVFRNk5rQUlZQ2xtT3hiSS9lUVEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzAzNjM4CWZpbGU6dFRlcm0uYXBwLnRhci5negl2ZXJzaW9uOjAuOC4zLWJldGEuMwp0cVRpQWNKbnl0NmsvcTJTaUYrU1VLTzBwNjZsanFuVHhLZC9vZy9aclJGL2l0TUlWZFVSUmVyWmF1eFB6YzRzTzNIenhIM0xrRU41MERJSWJ2VEtEQT09Cg==",
+      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.3/tTerm_x64.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3YyK1k4SGpISTNnU1NVT3MwKzlxaFByQWVUV1Z2SlMrY0dNZFRrTk9NN3I4Vkt0SzRySWI3SGMrbjZuVzRaMTlPVWp6aFg5ZXFGd2FUTUc0WnRuWkFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NTY0NzUwCWZpbGU6dFRlcm1fMC44LjMtYmV0YS4yX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjguMy1iZXRhLjIKTlU1K0lXK2RIVG5GbVhibGdvaHI5N3JQRklsTUd3MUtnaWxMVWZiQzk3djFpSkR4Si9GRnd2c0hJZXRtaVhVa0JpN0gxN2lvVXQwbUpGbkFsc2syREE9PQo=",
-      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.2/tTerm_0.8.3-beta.2_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM2lQMkZjcUxrS01tV1N2NjJmTnFHdFhKRklpSUU3VmFMcHpDaEUzRVlSWHRZeWhXdDdlNHNlNG05WkgySXN2cUpvQmM1eFFqNW8zclBtbzRqVHNwUXd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzA0MDYwCWZpbGU6dFRlcm1fMC44LjMtYmV0YS4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjguMy1iZXRhLjMKcmZxcUl4SUhnaGc5UmhJeUwvK1M2MGlKanZGTmdBRFZaUXhtUXl4Q01rNnd1TnJpYytHelBHVWxHLzIyU1VxNHd1bnZLYjZJSmdSdzZFaDVuU0Q1Q0E9PQo=",
+      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.3/tTerm_0.8.3-beta.3_x64-setup.exe"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3YyK1k4SGpISTNnU1NVT3MwKzlxaFByQWVUV1Z2SlMrY0dNZFRrTk9NN3I4Vkt0SzRySWI3SGMrbjZuVzRaMTlPVWp6aFg5ZXFGd2FUTUc0WnRuWkFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NTY0NzUwCWZpbGU6dFRlcm1fMC44LjMtYmV0YS4yX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjguMy1iZXRhLjIKTlU1K0lXK2RIVG5GbVhibGdvaHI5N3JQRklsTUd3MUtnaWxMVWZiQzk3djFpSkR4Si9GRnd2c0hJZXRtaVhVa0JpN0gxN2lvVXQwbUpGbkFsc2syREE9PQo=",
-      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.2/tTerm_0.8.3-beta.2_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM2lQMkZjcUxrS01tV1N2NjJmTnFHdFhKRklpSUU3VmFMcHpDaEUzRVlSWHRZeWhXdDdlNHNlNG05WkgySXN2cUpvQmM1eFFqNW8zclBtbzRqVHNwUXd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzA0MDYwCWZpbGU6dFRlcm1fMC44LjMtYmV0YS4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjguMy1iZXRhLjMKcmZxcUl4SUhnaGc5UmhJeUwvK1M2MGlKanZGTmdBRFZaUXhtUXl4Q01rNnd1TnJpYytHelBHVWxHLzIyU1VxNHd1bnZLYjZJSmdSdzZFaDVuU0Q1Q0E9PQo=",
+      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.3/tTerm_0.8.3-beta.3_x64-setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3JZZ2ROUnUwYXliSTI4NUhldnZjcGw0ako0UzIxSm5laG9JVG44OUxVd2FocEZBbkY4SWw2a3UrdDdKak5qRkZwUnZ6TzNaUHM3YTRpdDV4aEE2WGdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NTY0NjM3CWZpbGU6dFRlcm1fMC44LjMtYmV0YS4yX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC44LjMtYmV0YS4yCjQ1YThPMUNqR0VKZktXdVgyd3ZOWUJxNWRZUTc1TWc4YWNHcitvMnNNWTNDUHN0QURHTFFZNkhmRjFDVmRHVHg0YnBLeXRQY2tLVGVFUXNNNFdSNkF3PT0K",
-      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.2/tTerm_0.8.3-beta.2_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM29Xb2hBZXkwc3lLZWwyeFJSRktmakY4RmVnZHZHY0dXbzFIQmFIc1htTkliYkxBUG1ZNnFObWl4V2srR2NqRFdRcHRqZGlOY2VuZEZsMjBkVStqM3dvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzAzNjc5CWZpbGU6dFRlcm1fMC44LjMtYmV0YS4zX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC44LjMtYmV0YS4zCnNXMEc2ZzF1S2pReXpvVnlyNUxUcFZpamppTzBSc1VDS0x6eEwrV3Q2dTQ3RjNVVGpMV0UyejI3bEE4V3FiSjkyWis1dUxFRlJ6dHlQbVJMUUdqMENBPT0K",
+      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.3/tTerm_0.8.3-beta.3_amd64.AppImage"
     },
     "linux-x86_64-appimage": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3JZZ2ROUnUwYXliSTI4NUhldnZjcGw0ako0UzIxSm5laG9JVG44OUxVd2FocEZBbkY4SWw2a3UrdDdKak5qRkZwUnZ6TzNaUHM3YTRpdDV4aEE2WGdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NTY0NjM3CWZpbGU6dFRlcm1fMC44LjMtYmV0YS4yX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC44LjMtYmV0YS4yCjQ1YThPMUNqR0VKZktXdVgyd3ZOWUJxNWRZUTc1TWc4YWNHcitvMnNNWTNDUHN0QURHTFFZNkhmRjFDVmRHVHg0YnBLeXRQY2tLVGVFUXNNNFdSNkF3PT0K",
-      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.2/tTerm_0.8.3-beta.2_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM29Xb2hBZXkwc3lLZWwyeFJSRktmakY4RmVnZHZHY0dXbzFIQmFIc1htTkliYkxBUG1ZNnFObWl4V2srR2NqRFdRcHRqZGlOY2VuZEZsMjBkVStqM3dvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzAzNjc5CWZpbGU6dFRlcm1fMC44LjMtYmV0YS4zX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC44LjMtYmV0YS4zCnNXMEc2ZzF1S2pReXpvVnlyNUxUcFZpamppTzBSc1VDS0x6eEwrV3Q2dTQ3RjNVVGpMV0UyejI3bEE4V3FiSjkyWis1dUxFRlJ6dHlQbVJMUUdqMENBPT0K",
+      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.3/tTerm_0.8.3-beta.3_amd64.AppImage"
     },
     "linux-x86_64-deb": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM2dpdnRiaEtPR1A4WVNtdG5RN09SOHZONmNnQVdUSFRPWUROazlPKzJveWpDcC9CQTFobWJhTkFBS0NpQndmR0pOMC90dE92STNYTE42SUtyY0RBdFFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NTY0NjM3CWZpbGU6dFRlcm1fMC44LjMtYmV0YS4yX2FtZDY0LmRlYgl2ZXJzaW9uOjAuOC4zLWJldGEuMgplcW93NHE4OGZ0b1VIOG9tNDdpODRWVFhXN2d6NVh4OXJnWUlkUGRlTzdLUzRsZFREUWIwQk9TNEM2MkRWekU1RHA1em55eHh6TjF2R1pJRFFydG1BQT09Cg==",
-      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.2/tTerm_0.8.3-beta.2_amd64.deb"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3E0MmZJLzVmM21hbFdCcFJ2MC9DcUVUcVg1OEZTVzRSUC9ta3FQOTUyelFxWDdGTUNNRFhSSkRrUTlaVlo2QW5qU3d0Z2RuYklybHNGcEhrQ0V1VlFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzAzNjc5CWZpbGU6dFRlcm1fMC44LjMtYmV0YS4zX2FtZDY0LmRlYgl2ZXJzaW9uOjAuOC4zLWJldGEuMwpMcXNkVmxkZ0dnZ0dWTy9jRGdFZkJra0NmRUhqQmhERGRUc2NUYU0vOXBBTm5ybFMyNHJCSHNhT0szWllxUUZzNXlIZTlYNXF3akpxL1J5cmgvdFNEZz09Cg==",
+      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.3/tTerm_0.8.3-beta.3_amd64.deb"
     },
     "linux-x86_64-rpm": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM2pzWEltM01wZ1VENEMrbGpaZkt6aHc5NGUrQ3NiUG9qWEY3aUQ3c0haRGMxdlpiWFdLdlozZ1VtdUJySEd1MGVEVERYUG85OWNRcDVrTTNTc3NUcmdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NTY0NjQ3CWZpbGU6dFRlcm0tMC44LjMtYmV0YS4yLng4Nl82NC5ycG0JdmVyc2lvbjowLjguMwpQT2lMWGxhTXBUN0xKTWRNU1VsKzVUdzhWTDYxenVzMEZXNWhnWHUxbWhFbjJRTGpNOHhTR0RjejlSRHdBbTY5akFWQi9rL1ZLV3grLzFzcEpiUHRCZz09Cg==",
-      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.2/tTerm-0.8.3-beta.2.x86_64.rpm"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUYldMTFVaZzBJM3ZMTm9lcG9NeFJZdzNHL1lxY1NrdjRwRTFaVGlEVE5lVDhWQVVjbFYvZnpCZk4vbFBuRW5GSDVRUjdQdWlOcHFMNnVUMGdCRzR6YStFUFc4dm9kcFF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzAzNjg4CWZpbGU6dFRlcm0tMC44LjMtYmV0YS4zLng4Nl82NC5ycG0JdmVyc2lvbjowLjguMwovVHMrdVJHYWh6ZXQydWJROWhqSFgzSVlnZld4VG9lRDh6azM5UEsyVWtJb0piUlhoWEQvaTM1YUhWZWdMMi9TbDlvZGRqN1BPYWpaMWRRTStQR1RDQT09Cg==",
+      "url": "https://github.com/330079598/tTerm/releases/download/v0.8.3-beta.3/tTerm-0.8.3-beta.3.x86_64.rpm"
     }
   }
 }
