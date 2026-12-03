@@ -81,6 +81,7 @@ zeroize = "=1.9.0"
 tterm-terminal-view = { path = "../tterm-terminal-view" }
 tterm-terminal = { path = "../tterm-terminal" }
 tokio = { version = "=1.53.1", features = ["rt-multi-thread", "sync"] }
+uuid = { version = "=1.26.1", features = ["v4"] }
 # Decodes the embedded tray icon at runtime; the automation examples reuse it.
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 

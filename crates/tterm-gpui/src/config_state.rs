@@ -36,6 +36,9 @@ pub(crate) type ScrollbackWriter = Arc<dyn Fn(u32) -> Result<(), String> + Send 
 pub(crate) type CloseBehaviorWriter =
     Arc<dyn Fn(CloseBehavior) -> Result<(), String> + Send + Sync>;
 
+/// Writes this device's default proxy through the shared core path.
+pub(crate) type DefaultProxyWriter = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
+
 /// Writes one local-shell edit through the shared core path.
 pub(crate) type LocalShellsWriter =
     Arc<dyn Fn(LocalShell) -> Result<SavedLocalShells, String> + Send + Sync>;
@@ -57,6 +60,7 @@ pub(crate) type ShellListWriter =
 struct ConfigWriters {
     scrollback: ScrollbackWriter,
     close_behavior: CloseBehaviorWriter,
+    default_proxy: DefaultProxyWriter,
     pane_templates: PaneTemplatesWriter,
     local_shells: LocalShellsWriter,
     shell_list: ShellListWriter,
@@ -152,6 +156,7 @@ pub struct ConfigState {
     runtime: tokio::runtime::Handle,
     scrollback_writer: ScrollbackWriter,
     close_behavior_writer: CloseBehaviorWriter,
+    default_proxy_writer: DefaultProxyWriter,
     pane_templates_writer: PaneTemplatesWriter,
     local_shells_writer: LocalShellsWriter,
     shell_list_writer: ShellListWriter,
@@ -182,6 +187,9 @@ impl ConfigState {
                 close_behavior: Arc::new(
                     tterm_core::config::close_behavior_file::save_close_behavior,
                 ),
+                default_proxy: Arc::new(|id: String| {
+                    tterm_core::config::default_proxy_file::save_default_proxy_id(&id)
+                }),
                 pane_templates: Arc::new(tterm_core::config::panes_file::save_pane_templates),
                 local_shells: Arc::new(tterm_core::config::local_shells_file::save_local_shell),
                 shell_list: Arc::new(tterm_core::config::local_shells_file::edit_shell_list),
@@ -260,6 +268,7 @@ impl ConfigState {
             ConfigWriters {
                 scrollback: scrollback_writer,
                 close_behavior: isolated_close_behavior_writer(),
+                default_proxy: isolated_default_proxy_writer(),
                 pane_templates: pane_templates_writer,
                 local_shells: local_shells_writer,
                 shell_list: shell_list_writer,
@@ -287,6 +296,7 @@ impl ConfigState {
             ConfigWriters {
                 scrollback: Arc::new(|_| Ok(())),
                 close_behavior: isolated_close_behavior_writer(),
+                default_proxy: isolated_default_proxy_writer(),
                 pane_templates: Arc::new(|_| Ok(())),
                 local_shells: echo_local_shells_writer(),
                 shell_list: shell_list_writer,
@@ -317,6 +327,7 @@ impl ConfigState {
             ConfigWriters {
                 scrollback: Arc::new(|_| Ok(())),
                 close_behavior: isolated_close_behavior_writer(),
+                default_proxy: isolated_default_proxy_writer(),
                 pane_templates: Arc::new(|_| Ok(())),
                 local_shells: echo_local_shells_writer(),
                 shell_list: shell_list_writer,
@@ -343,6 +354,7 @@ impl ConfigState {
             ConfigWriters {
                 scrollback: Arc::new(|_| Ok(())),
                 close_behavior: isolated_close_behavior_writer(),
+                default_proxy: isolated_default_proxy_writer(),
                 pane_templates: Arc::new(|_| Ok(())),
                 local_shells: echo_local_shells_writer(),
                 shell_list: shell_list_writer,
@@ -351,6 +363,24 @@ impl ConfigState {
                 final_page: page_saver,
             },
         )
+    }
+
+    /// Creates the state with a default-proxy writer controlled by a test.
+    #[cfg(test)]
+    pub(crate) fn with_default_proxy_writer(
+        config: AppConfig,
+        runtime: &tokio::runtime::Handle,
+        writer: DefaultProxyWriter,
+    ) -> Self {
+        let mut state = Self::with_writers(
+            config,
+            runtime,
+            Arc::new(|_| Ok(())),
+            Arc::new(|_| Ok(())),
+            echo_local_shells_writer(),
+        );
+        state.default_proxy_writer = writer;
+        state
     }
 
     /// Creates the state with a close-behavior writer controlled by a test.
@@ -381,6 +411,7 @@ impl ConfigState {
             runtime: runtime.clone(),
             scrollback_writer: writers.scrollback,
             close_behavior_writer: writers.close_behavior,
+            default_proxy_writer: writers.default_proxy,
             pane_templates_writer: writers.pane_templates,
             local_shells_writer: writers.local_shells,
             shell_list_writer: writers.shell_list,
@@ -740,6 +771,13 @@ fn isolated_close_behavior_writer() -> CloseBehaviorWriter {
     Arc::new(|_| Ok(()))
 }
 
+/// A writer for tests and captures that do not persist settings: it accepts
+/// the requested default proxy without touching a config file.
+#[cfg(any(test, all(debug_assertions, feature = "automation")))]
+fn isolated_default_proxy_writer() -> DefaultProxyWriter {
+    Arc::new(|_| Ok(()))
+}
+
 /// A writer for tests and captures that do not persist settings: it reports
 /// the requested font back without touching a config file.
 #[cfg(any(test, all(debug_assertions, feature = "automation")))]
@@ -748,6 +786,7 @@ fn echo_terminal_font_writer() -> TerminalFontWriter {
 }
 
 mod close_behavior;
+mod default_proxy;
 mod local_shells;
 mod theme;
 
