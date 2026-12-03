@@ -8,6 +8,7 @@ use tterm_core::theme::types::CatalogTheme;
 use tterm_terminal::theme::{PaletteText, color_to_hex};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{ROTATE_CCW, SEARCH, X, icon};
+use tterm_ui::components::input::caret::caret_overlay;
 use tterm_ui::components::input::field_fill;
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
@@ -113,14 +114,19 @@ impl ThemeSetting {
             .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 14.0))
             .when_some(field.as_ref(), |row, field| {
                 row.child(
-                    div().min_w(px(0.0)).flex_1().child(
-                        Input::new(field)
-                            .with_size(Size::Small)
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false)
-                            .text_color(hsla(colors.foreground, 1.0)),
-                    ),
+                    div()
+                        .relative()
+                        .min_w(px(0.0))
+                        .flex_1()
+                        .child(
+                            Input::new(field)
+                                .with_size(Size::Small)
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false)
+                                .text_color(hsla(colors.foreground, 1.0)),
+                        )
+                        .child(caret_overlay(field, self.theme, false)),
                 )
             });
         if filled {

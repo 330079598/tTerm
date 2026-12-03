@@ -536,3 +536,37 @@ fn a_connection_theme_still_overrides_a_live_application_theme_change(cx: &mut T
 
     harness.visual.update(|window, _| window.remove_window());
 }
+
+#[gpui_kit::test]
+fn toolkit_theme_caret_follows_startup_and_live_theme_switches(cx: &mut TestAppContext) {
+    use gpui_kit::component::theme::{Theme as ToolkitTheme, ThemeMode};
+    use tterm_ui::tokens::palette::{DARK, LIGHT};
+
+    let mut harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+
+    harness.visual.update(|_, cx| {
+        let toolkit = ToolkitTheme::global(cx);
+        assert_eq!(toolkit.mode, ThemeMode::Dark);
+        assert_eq!(toolkit.colors.caret, tterm_ui::caret_color(DARK));
+    });
+
+    open_appearance(&mut harness);
+    let light_card =
+        bounds(harness.visual, option_id(ThemeSlot::Single, "light")).expect("light preset card");
+    harness
+        .visual
+        .simulate_mouse_move(light_card.center(), None, gpui_kit::Modifiers::default());
+    harness
+        .visual
+        .simulate_click(light_card.center(), gpui_kit::Modifiers::default());
+    wait_for_theme_idle(&mut harness, &root);
+
+    harness.visual.update(|_, cx| {
+        let toolkit = ToolkitTheme::global(cx);
+        assert_eq!(toolkit.mode, ThemeMode::Light);
+        assert_eq!(toolkit.colors.caret, tterm_ui::caret_color(LIGHT));
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}

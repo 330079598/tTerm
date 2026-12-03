@@ -133,6 +133,7 @@ impl Prototype {
         self.ui.theme = resolved.ui;
         self.ui.background = resolved.background();
         let ui_theme = resolved.ui;
+        tterm_ui::sync_toolkit_theme(ui_theme, cx);
         self.ui
             .settings_page
             .update(cx, |page, cx| page.set_theme(ui_theme, cx));

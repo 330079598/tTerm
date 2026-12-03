@@ -260,6 +260,7 @@ impl Prototype {
             theme: app_theme,
         } = startup;
         let theme = app_theme.ui;
+        tterm_ui::sync_toolkit_theme(theme, cx);
         let session_workspace::StartupWorkspace {
             load,
             persistence,

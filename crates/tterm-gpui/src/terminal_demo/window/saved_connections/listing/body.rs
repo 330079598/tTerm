@@ -8,6 +8,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::profiles::launch::SavedSshProfileSummary;
 use tterm_ui::components::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, SEARCH, SERVER, icon};
+use tterm_ui::components::input::caret::caret_overlay;
 use tterm_ui::components::input::field_fill;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -52,13 +53,20 @@ impl SavedConnectionsUi {
             .bg(field_fill(self.theme))
             .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 16.0))
             .child(
-                Input::new(state)
-                    .w_full()
-                    .aria_label(label)
-                    .appearance(false)
-                    .bordered(false)
-                    .focus_bordered(false)
-                    .text_color(hsla(colors.foreground, 1.0)),
+                div()
+                    .relative()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        Input::new(state)
+                            .w_full()
+                            .aria_label(label)
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false)
+                            .text_color(hsla(colors.foreground, 1.0)),
+                    )
+                    .child(caret_overlay(state, self.theme, false)),
             )
     }
 
