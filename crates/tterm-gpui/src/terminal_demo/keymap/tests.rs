@@ -598,3 +598,27 @@ fn mac_option_setting_only_changes_the_macos_policy() {
     assert!(encoder_config(false, false).alt_sends_escape);
     assert!(encoder_config(false, true).alt_sends_escape);
 }
+
+#[test]
+fn an_unmounted_chord_still_names_its_action() {
+    let config = KeymapConfig {
+        bindings: [(
+            A::SftpBack.as_str().to_string(),
+            Some(vec!["alt+arrowleft".to_string()]),
+        )]
+        .into_iter()
+        .collect(),
+    };
+    let router = KeymapRouter::new(&config, false);
+    let event = KeyDownEvent {
+        keystroke: key("left", None, alt()),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    assert_eq!(router.action_for(&event), Some(A::SftpBack));
+    assert_eq!(
+        router.dispatch(&event),
+        None,
+        "a chord no handler mounted keeps going to the terminal"
+    );
+}

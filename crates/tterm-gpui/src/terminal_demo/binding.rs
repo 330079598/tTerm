@@ -306,6 +306,13 @@ impl TabBinding {
             .clone()
     }
 
+    /// Records an SSH connection on a tab that was opened locally, so SFTP
+    /// window tests never reach a server.
+    #[cfg(test)]
+    pub(crate) fn set_test_sftp_connection(&self, connection: &PtyConnectionOptions) {
+        self.set_sftp_connection(connection);
+    }
+
     /// Whether this tab runs an SSH session and can show a file drawer.
     pub fn is_ssh(&self) -> bool {
         self.sftp_connection

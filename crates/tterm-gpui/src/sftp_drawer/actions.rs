@@ -1,0 +1,272 @@
+//! The actions the drawer performs on the active tab's directory.
+//!
+//! Every action reads the active tab, asks the controller to start a request
+//! or change the arrangement, and repaints. None of them waits for a response;
+//! the wake task in [`super::panel`] repaints when one arrives.
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, KeyDownEvent, ScrollStrategy, Window};
+use tterm_core::i18n::keys;
+use tterm_core::keymap::actions::KeymapActionId;
+use tterm_core::sftp::view::sort::SftpSortColumn;
+
+use super::panel::SftpDrawerView;
+
+impl SftpDrawerView {
+    /// Runs one SFTP keymap action. The window decides which ones the drawer
+    /// may take, because several are chords a terminal also uses.
+    pub fn handle_action(
+        &mut self,
+        action: KeymapActionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match action {
+            KeymapActionId::SftpToggle => {
+                self.toggle_active(window, cx);
+                true
+            }
+            KeymapActionId::SftpFocusPath => self.begin_path_edit(window, cx),
+            KeymapActionId::SftpBack => self.go_back(cx),
+            KeymapActionId::SftpForward => self.go_forward(cx),
+            KeymapActionId::SftpUp => self.go_up(cx),
+            _ => false,
+        }
+    }
+
+    /// Opens or closes the active tab's drawer with the connection it keeps.
+    pub fn toggle_active(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((tab_id, connection)) = self.active_target() else {
+            return false;
+        };
+        self.toggle(tab_id, connection, window, cx)
+    }
+
+    /// Shows the path field, filled with the directory on screen.
+    pub fn begin_path_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return false;
+        };
+        let current = self
+            .controller
+            .with_state(&tab_id, |state| {
+                (state.open && !state.loading).then(|| state.current_path.clone())
+            })
+            .flatten();
+        let Some(current) = current else {
+            return false;
+        };
+        self.controller.set_path_editing(&tab_id, true);
+        let placeholder = self.text(cx, keys::sftp::PATH_PLACEHOLDER);
+        let input = cx.new(|cx| InputState::new(window, cx));
+        input.update(cx, |input, cx| {
+            input.set_value(current, window, cx);
+            input.set_placeholder(placeholder, window, cx);
+            // The bar opens on the current directory, so typing replaces it
+            // instead of appending to it, as the WebView's editor does.
+            input.select_all(window, cx);
+        });
+        let subscription = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.submit_path(window, cx);
+            }
+        });
+        self.path_input = Some(input.clone());
+        self.path_subscription = Some(subscription);
+        input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+        true
+    }
+
+    /// Leaves the path field without navigating and returns the keyboard to
+    /// the table, which the field was covering.
+    pub fn cancel_path_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab_id) = self.active_tab_id.clone() {
+            self.controller.set_path_editing(&tab_id, false);
+        }
+        self.discard_path_input();
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Opens the directory the path field holds.
+    pub(super) fn submit_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.path_input.clone() else {
+            return;
+        };
+        let path = input.read(cx).value().trim().to_string();
+        if let Some(tab_id) = self.active_tab_id.clone() {
+            self.controller.set_path_editing(&tab_id, false);
+        }
+        self.discard_path_input();
+        if !path.is_empty() {
+            self.navigate_to(path, cx);
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Opens one directory in the active drawer. The highlighted row belonged
+    /// to the folder being left, so it is cleared before the request starts.
+    pub(super) fn navigate_to(&mut self, path: String, cx: &mut Context<Self>) -> bool {
+        let Some((tab_id, connection)) = self.active_target() else {
+            return false;
+        };
+        self.controller.select(&tab_id, None);
+        self.controller.navigate(&tab_id, connection, Some(path));
+        cx.notify();
+        true
+    }
+
+    pub(super) fn go_back(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((tab_id, connection)) = self.active_target() else {
+            return false;
+        };
+        self.controller.select(&tab_id, None);
+        if !self.controller.go_back(&tab_id, connection) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn go_forward(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((tab_id, connection)) = self.active_target() else {
+            return false;
+        };
+        self.controller.select(&tab_id, None);
+        if !self.controller.go_forward(&tab_id, connection) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn go_up(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((tab_id, connection)) = self.active_target() else {
+            return false;
+        };
+        self.controller.select(&tab_id, None);
+        if !self.controller.go_up(&tab_id, connection) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    /// Fetches the current directory again. A drawer that failed its first
+    /// request has no history yet, so its retry asks for the start directory
+    /// the same way the first open did.
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some((tab_id, connection)) = self.active_target() else {
+            return;
+        };
+        let retry_start = self
+            .controller
+            .with_state(&tab_id, |state| state.history.index < 0)
+            .unwrap_or(false);
+        let started = if retry_start {
+            self.controller.navigate(&tab_id, connection, None);
+            true
+        } else {
+            self.controller.refresh(&tab_id, connection)
+        };
+        if started {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn toggle_sort(&mut self, column: SftpSortColumn, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.toggle_sort(&tab_id, column);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_show_hidden(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.toggle_show_hidden(&tab_id);
+        cx.notify();
+    }
+
+    pub(super) fn select(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.select(&tab_id, Some(path));
+        cx.notify();
+    }
+
+    /// Opens the highlighted row when it is a directory.
+    pub(super) fn open_selected(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return false;
+        };
+        let path = self
+            .controller
+            .with_state(&tab_id, |state| {
+                state
+                    .selected_entry()
+                    .filter(|entry| entry.is_dir)
+                    .map(|entry| entry.path.clone())
+            })
+            .flatten();
+        match path {
+            Some(path) => self.navigate_to(path, cx),
+            None => false,
+        }
+    }
+
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        let selected = self.controller.move_selection_to(&tab_id, delta);
+        if let Some(index) = selected {
+            self.list_scroll
+                .scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
+    /// Handles the keys the table owns: rows, folders and leaving the drawer.
+    pub(super) fn list_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = &event.keystroke;
+        if keys.modifiers.platform || keys.modifiers.control || keys.modifiers.alt {
+            return;
+        }
+        let Some(snapshot) = self.snapshot() else {
+            return;
+        };
+        let handled = match keys.key.as_str() {
+            "escape" if snapshot.path_editing => {
+                self.cancel_path_edit(window, cx);
+                true
+            }
+            "up" if !snapshot.path_editing => {
+                self.move_selection(-1, cx);
+                true
+            }
+            "down" if !snapshot.path_editing => {
+                self.move_selection(1, cx);
+                true
+            }
+            "enter" if !snapshot.path_editing => self.open_selected(cx),
+            "backspace" if !snapshot.path_editing => self.go_up(cx),
+            _ => false,
+        };
+        if handled {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+}

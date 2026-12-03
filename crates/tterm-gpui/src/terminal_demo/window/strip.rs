@@ -294,7 +294,7 @@ impl Prototype {
             self.mark_workspace_dirty(cx);
         } else {
             self.splits.close(new);
-            self.release_tab(new);
+            self.release_tab(new, cx);
             self.tabs.select(original);
             self.nudge_active_tab(cx);
         }
@@ -329,7 +329,7 @@ impl Prototype {
         let previous = self.visible_ids();
         let was_active = id == self.tabs.active_id();
         let peer = self.splits.close(id);
-        self.release_tab(id);
+        self.release_tab(id, cx);
         self.sync_tab_order();
         if was_active {
             if let Some(peer) = peer {
@@ -348,12 +348,16 @@ impl Prototype {
         self.mark_workspace_dirty(cx);
     }
 
-    fn release_tab(&mut self, id: usize) {
+    fn release_tab(&mut self, id: usize, cx: &mut Context<Self>) {
         if let Some(closed) = self.tabs.close(id)
             && let Some(binding) = closed.binding
         {
-            self.ssh_prompts.clear_tab(binding.tab_id());
-            if let Err(error) = self.factory.sessions.close_tab(binding.tab_id()) {
+            let tab_id = binding.tab_id().to_owned();
+            if let Some(drawer) = self.ui.sftp_drawer.clone() {
+                drawer.update(cx, |drawer, cx| drawer.remove_tab(&tab_id, cx));
+            }
+            self.ssh_prompts.clear_tab(&tab_id);
+            if let Err(error) = self.factory.sessions.close_tab(&tab_id) {
                 eprintln!("Failed to close terminal tab: {error}");
             }
         }
@@ -448,6 +452,11 @@ impl Prototype {
                 window.prevent_default();
                 cx.stop_propagation();
             }
+            return;
+        }
+        if self.handle_sftp_key(event, window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         if !event.prefer_character_input

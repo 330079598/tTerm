@@ -17,6 +17,7 @@ use tterm_core::keymap::chord::{EditableTarget, KeyEventData};
 use tterm_core::keymap::config::{KeymapConfig, build_chord_index, resolve_effective_keymap};
 use tterm_core::keymap::dispatcher::{
     DispatchEnvironment, DispatchEvent, KeymapHandler, dispatch_keydown_event,
+    resolve_keydown_action,
 };
 use tterm_terminal_view::input::keyboard::EncoderConfig;
 
@@ -75,6 +76,27 @@ impl KeymapRouter {
             handlers: &mut handlers,
         };
         dispatch_keydown_event(&mut event, &mut environment)
+    }
+
+    /// Returns the action a keydown names, without running a handler.
+    ///
+    /// The SFTP drawer owns its chords only while it has focus, so it asks
+    /// this instead of mounting window-wide handlers that would take the
+    /// chords from a terminal.
+    pub fn action_for(&self, event: &KeyDownEvent) -> Option<KeymapActionId> {
+        if event.prefer_character_input {
+            return None;
+        }
+        resolve_keydown_action(
+            key_event_data(&event.keystroke),
+            EditableTarget {
+                form_control: false,
+                content_editable: false,
+                editable_ancestor: false,
+            },
+            &self.index,
+            self.mac,
+        )
     }
 
     /// Whether the application keymap consumes this keydown.

@@ -32,7 +32,9 @@ struct Shared {
 
 /// The SFTP drawers of one window.
 pub struct SftpDrawerController {
-    loader: SftpDirectoryLoader,
+    /// The directory request every tab runs; window tests replace it with an
+    /// in-memory answer so no server is involved.
+    loader: Mutex<SftpDirectoryLoader>,
     runtime: Handle,
     /// The services whose pool a closed drawer releases; `None` when the
     /// loader is injected from memory.
@@ -62,7 +64,7 @@ impl SftpDrawerController {
         wake: SftpWake,
     ) -> Self {
         Self {
-            loader,
+            loader: Mutex::new(loader),
             runtime,
             services,
             wake,
@@ -232,6 +234,19 @@ impl SftpDrawerController {
         }
     }
 
+    /// Moves the highlighted row and returns its index in `visible_entries`,
+    /// so the view can scroll it into sight.
+    pub fn move_selection_to(&self, tab_id: &str, delta: isize) -> Option<usize> {
+        let mut shared = self.shared();
+        let state = shared.tabs.get_mut(tab_id)?;
+        state.move_selection(delta);
+        let path = state.selected_path.as_deref()?;
+        state
+            .visible_entries
+            .iter()
+            .position(|entry| entry.path == path)
+    }
+
     /// Highlights one row, or clears the highlight.
     pub fn select(&self, tab_id: &str, path: Option<String>) {
         if let Some(state) = self.shared().tabs.get_mut(tab_id) {
@@ -269,6 +284,12 @@ impl SftpDrawerController {
         true
     }
 
+    /// Replaces the loader that answers directory requests, for window tests.
+    #[cfg(test)]
+    pub fn set_loader(&self, loader: SftpDirectoryLoader) {
+        *self.loader.lock().unwrap_or_else(PoisonError::into_inner) = loader;
+    }
+
     fn spawn_load(
         &self,
         tab_id: String,
@@ -276,7 +297,11 @@ impl SftpDrawerController {
         path: Option<String>,
         generation: u64,
     ) {
-        let loader = Arc::clone(&self.loader);
+        let loader = self
+            .loader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let wake = Arc::clone(&self.wake);
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
