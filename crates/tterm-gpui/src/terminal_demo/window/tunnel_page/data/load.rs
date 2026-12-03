@@ -55,9 +55,9 @@ pub(super) fn build_model(snapshot: TunnelPageSnapshot) -> TunnelPageModel {
         .into_iter()
         .map(|status| (status.id.clone(), status))
         .collect::<HashMap<_, _>>();
-    let profiles = snapshot
-        .profiles
-        .into_iter()
+    let saved_profiles = snapshot.profiles;
+    let profiles = saved_profiles
+        .iter()
         .map(|profile| (profile.id.clone(), profile))
         .collect::<HashMap<_, _>>();
     let rules = snapshot
@@ -67,7 +67,7 @@ pub(super) fn build_model(snapshot: TunnelPageSnapshot) -> TunnelPageModel {
             let status = statuses
                 .remove(&rule.id)
                 .unwrap_or_else(|| TunnelStatus::stopped(&rule.id, TunnelTraffic::default()));
-            let profile = profiles.get(&rule.profile_id);
+            let profile = profiles.get(&rule.profile_id).copied();
             TunnelRow {
                 host_label: host_label(profile),
                 host_missing: profile.is_none(),
@@ -84,5 +84,6 @@ pub(super) fn build_model(snapshot: TunnelPageSnapshot) -> TunnelPageModel {
         state: TunnelPageState::Ready,
         rules,
         running_count,
+        profiles: saved_profiles,
     }
 }

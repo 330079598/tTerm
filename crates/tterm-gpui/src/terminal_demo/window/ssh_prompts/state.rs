@@ -2,9 +2,11 @@
 //!
 //! Proxy command questions are global: any connection may ask, and a tunnel
 //! can ask before the window exists, so the queue starts from the broker's
-//! pending requests. Host-key and authentication questions belong to the
-//! session that asked, so each tab keeps its own queue and a question from a
-//! background tab waits until that tab is in sight.
+//! pending requests. A tunnel's host-key questions are global too, because a
+//! tunnel is not a tab and may start on launch or from the tray menu. Host-key
+//! and authentication questions of sessions belong to the session that asked,
+//! so each tab keeps its own queue and a question from a background tab waits
+//! until that tab is in sight.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -38,16 +40,27 @@ impl PromptRequestId for AuthPromptPayload {
     }
 }
 
-/// The proxy command questions waiting for an answer, oldest first.
-#[derive(Debug, Default)]
-pub(super) struct ProxyCommandQueue {
-    prompts: VecDeque<ProxyCommandPrompt>,
+/// The questions of one kind that the whole window answers, oldest first.
+///
+/// Proxy commands and tunnels are not tabs, so their questions are answered
+/// wherever the user is instead of waiting for a tab to come into sight.
+#[derive(Debug)]
+pub(super) struct GlobalPromptQueue<T> {
+    prompts: VecDeque<T>,
 }
 
-impl ProxyCommandQueue {
+impl<T> Default for GlobalPromptQueue<T> {
+    fn default() -> Self {
+        Self {
+            prompts: VecDeque::new(),
+        }
+    }
+}
+
+impl<T: PromptRequestId> GlobalPromptQueue<T> {
     /// Queues a question unless the same request is already waiting, which is
     /// what a hydrating event and its broker entry would otherwise both add.
-    pub(super) fn enqueue(&mut self, prompt: ProxyCommandPrompt) -> bool {
+    pub(super) fn enqueue(&mut self, prompt: T) -> bool {
         if self
             .prompts
             .iter()
@@ -60,7 +73,7 @@ impl ProxyCommandQueue {
     }
 
     /// Adds the questions the broker was already waiting on, in its order.
-    pub(super) fn hydrate(&mut self, prompts: impl IntoIterator<Item = ProxyCommandPrompt>) {
+    pub(super) fn hydrate(&mut self, prompts: impl IntoIterator<Item = T>) {
         for prompt in prompts {
             self.enqueue(prompt);
         }
@@ -76,10 +89,16 @@ impl ProxyCommandQueue {
     }
 
     /// The question the dialog shows.
-    pub(super) fn front(&self) -> Option<&ProxyCommandPrompt> {
+    pub(super) fn front(&self) -> Option<&T> {
         self.prompts.front()
     }
 }
+
+/// The proxy command questions waiting for an answer, oldest first.
+pub(super) type ProxyCommandQueue = GlobalPromptQueue<ProxyCommandPrompt>;
+
+/// The host-key questions every tunnel shares, oldest first.
+pub(super) type TunnelHostKeyQueue = GlobalPromptQueue<SshHostKeyPromptPayload>;
 
 /// The questions one tab's session is waiting on.
 #[derive(Debug)]

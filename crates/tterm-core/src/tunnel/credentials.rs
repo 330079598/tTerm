@@ -9,7 +9,10 @@ use russh::keys::{self, ssh_key};
 use serde::{Deserialize, Serialize};
 
 /// Secrets entered by the user in answer to a [`CredentialRequest`].
-#[derive(Debug, Default, Deserialize)]
+///
+/// A tunnel may ask in several rounds — a wrong passphrase is re-asked alone —
+/// so the UI carries the answers collected so far and clones them forward.
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TunnelCredentials {
     #[serde(default)]
@@ -23,7 +26,8 @@ pub struct TunnelCredentials {
     pub jump_hosts: Vec<JumpCredentials>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+/// Secrets entered for one jump host, named by its position in the chain.
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JumpCredentials {
     pub index: usize,

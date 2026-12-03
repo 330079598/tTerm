@@ -425,3 +425,215 @@ fn an_expiry_dismisses_the_dialog_and_gives_the_workspace_its_focus_back(cx: &mu
         "the workspace gets its focus back"
     );
 }
+
+/// The tab id every tunnel reports its questions under.
+const TUNNELS: &str = "tunnels";
+
+fn open_port_forwarding(visual: &mut VisualTestContext, root: &Entity<Prototype>) {
+    visual.update(|window, cx| {
+        root.update(cx, |root, cx| root.open_tunnel_page(window, cx));
+    });
+    render(visual);
+    visual.update(|_, cx| {
+        assert!(
+            root.read(cx).tunnel_page_is_open(),
+            "the page covers the workspace"
+        )
+    });
+}
+
+fn wait_for_tunnel_dialog(visual: &mut VisualTestContext, root: &Entity<Prototype>) {
+    pump_until(visual, "the tunnel host-key question", |visual| {
+        visual.update(|_, cx| root.read(cx).ssh_prompts.active_tunnel_host_key().is_some())
+    });
+    render(visual);
+    assert!(
+        visual.debug_bounds(HOST_KEY_DIALOG_ID).is_some(),
+        "the tunnel's question shows its dialog"
+    );
+}
+
+#[gpui_kit::test]
+fn a_tunnel_question_shows_over_the_port_forwarding_page(cx: &mut TestAppContext) {
+    let harness = harness(cx);
+    open_port_forwarding(harness.visual, &harness.root);
+    let answer = answer_probe(
+        &harness.runtime,
+        request_host_key(
+            &harness.runtime,
+            TUNNELS,
+            host_key_payload("tunnel-page", "unknown", None),
+        ),
+    );
+    wait_for_tunnel_dialog(harness.visual, &harness.root);
+    assert!(
+        focused_reject(harness.visual, &harness.root),
+        "the safe answer starts focused"
+    );
+
+    harness.visual.simulate_keystrokes("escape");
+    assert_eq!(
+        wait_for_answer(harness.visual, &answer),
+        Ok(PromptOutcome::Answered(PromptReply::HostKey(false))),
+        "Escape refuses the key the tunnel was offered"
+    );
+    render(harness.visual);
+    assert!(!dialog_open(harness.visual), "the answered dialog is gone");
+    harness.visual.update(|_, cx| {
+        assert!(
+            harness.root.read(cx).tunnel_page_is_open(),
+            "Escape answered the question instead of closing the page"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_tunnel_question_shows_over_the_terminal_in_sight(cx: &mut TestAppContext) {
+    let harness = harness(cx);
+    let bytes = Rc::new(RefCell::new(Vec::new()));
+    let probe = probe_view(harness.visual, &harness.root, Rc::clone(&bytes));
+    workbench_focus(harness.visual, &probe);
+    let answer = answer_probe(
+        &harness.runtime,
+        request_host_key(
+            &harness.runtime,
+            TUNNELS,
+            host_key_payload("tunnel-tab", "unknown", None),
+        ),
+    );
+    wait_for_tunnel_dialog(harness.visual, &harness.root);
+    assert!(
+        focused_reject(harness.visual, &harness.root),
+        "the question takes the keyboard from the terminal"
+    );
+
+    for key in ["a", "b"] {
+        harness.visual.simulate_keystrokes(key);
+    }
+    assert!(
+        bytes.borrow().is_empty(),
+        "the tunnel question must not write to the PTY: {:?}",
+        bytes.borrow()
+    );
+
+    super::dialog::click(harness.visual, HOST_KEY_TRUST_ID);
+    assert_eq!(
+        wait_for_answer(harness.visual, &answer),
+        Ok(PromptOutcome::Answered(PromptReply::HostKey(true))),
+        "Trust accepts the key for the waiting tunnel"
+    );
+    render(harness.visual);
+    assert!(!dialog_open(harness.visual));
+}
+
+#[gpui_kit::test]
+fn clicking_reject_answers_the_tunnels_question(cx: &mut TestAppContext) {
+    let harness = harness(cx);
+    let answer = answer_probe(
+        &harness.runtime,
+        request_host_key(
+            &harness.runtime,
+            TUNNELS,
+            host_key_payload("tunnel-reject", "mismatch", Some("SHA256:saved-pin")),
+        ),
+    );
+    wait_for_tunnel_dialog(harness.visual, &harness.root);
+    assert!(
+        harness
+            .visual
+            .debug_bounds(HOST_KEY_KNOWN_FINGERPRINT_ID)
+            .is_some(),
+        "a changed key shows the fingerprint that was saved"
+    );
+
+    super::dialog::click(harness.visual, HOST_KEY_REJECT_ID);
+    assert_eq!(
+        wait_for_answer(harness.visual, &answer),
+        Ok(PromptOutcome::Answered(PromptReply::HostKey(false)))
+    );
+    render(harness.visual);
+    assert!(!dialog_open(harness.visual));
+}
+
+#[gpui_kit::test]
+fn another_tunnel_asks_next_after_the_first_is_answered(cx: &mut TestAppContext) {
+    let harness = harness(cx);
+    let first = answer_probe(
+        &harness.runtime,
+        request_host_key(
+            &harness.runtime,
+            TUNNELS,
+            host_key_payload("tunnel-first", "unknown", None),
+        ),
+    );
+    let second = answer_probe(
+        &harness.runtime,
+        request_host_key(
+            &harness.runtime,
+            TUNNELS,
+            host_key_payload("tunnel-second", "unknown", None),
+        ),
+    );
+    wait_for_tunnel_dialog(harness.visual, &harness.root);
+
+    super::dialog::click(harness.visual, HOST_KEY_TRUST_ID);
+    assert_eq!(
+        wait_for_answer(harness.visual, &first),
+        Ok(PromptOutcome::Answered(PromptReply::HostKey(true)))
+    );
+    render(harness.visual);
+    assert!(
+        dialog_open(harness.visual),
+        "the second tunnel's question keeps the dialog open"
+    );
+    assert!(
+        focused_reject(harness.visual, &harness.root),
+        "the next question starts on the safe answer again"
+    );
+
+    harness.visual.simulate_keystrokes("escape");
+    assert_eq!(
+        wait_for_answer(harness.visual, &second),
+        Ok(PromptOutcome::Answered(PromptReply::HostKey(false)))
+    );
+    render(harness.visual);
+    assert!(!dialog_open(harness.visual));
+}
+
+#[gpui_kit::test]
+fn an_expired_tunnel_question_is_dismissed(cx: &mut TestAppContext) {
+    let harness = harness(cx);
+    open_port_forwarding(harness.visual, &harness.root);
+    let _wait = request_host_key(
+        &harness.runtime,
+        TUNNELS,
+        host_key_payload("tunnel-expired", "unknown", None),
+    );
+    wait_for_tunnel_dialog(harness.visual, &harness.root);
+
+    let events = Arc::clone(&harness.runtime.services.shared.events);
+    events
+        .emit(AppEvent::Ssh(SshEvent::HostKeyPromptExpired {
+            tab_id: TUNNELS.to_string(),
+            request_id: "tunnel-expired".to_string(),
+        }))
+        .expect("the expiry is delivered");
+    pump_until(harness.visual, "the expired tunnel question", |visual| {
+        visual.update(|_, cx| {
+            harness
+                .root
+                .read(cx)
+                .ssh_prompts
+                .active_tunnel_host_key()
+                .is_none()
+        })
+    });
+    render(harness.visual);
+    assert!(!dialog_open(harness.visual), "the expired question is gone");
+    harness.visual.update(|_, cx| {
+        assert!(
+            harness.root.read(cx).tunnel_page_is_open(),
+            "the page the user was reading stays open"
+        );
+    });
+}

@@ -28,7 +28,7 @@ type Loader = Arc<dyn Fn() -> LoadFuture + Send + Sync>;
 
 /// What the page shows while it has no complete snapshot yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum TunnelPageState {
+pub enum TunnelPageState {
     Loading,
     Ready,
     Error(String),
@@ -36,7 +36,7 @@ pub(super) enum TunnelPageState {
 
 /// One saved tunnel with the live status and host display data it needs.
 #[derive(Debug, Clone)]
-pub(super) struct TunnelRow {
+pub struct TunnelRow {
     pub rule: TunnelRule,
     pub status: TunnelStatus,
     /// The saved host's name, or `user@host` when its name is blank.
@@ -47,10 +47,13 @@ pub(super) struct TunnelRow {
 
 /// Everything the tunnel page renders, in saved rule order.
 #[derive(Debug, Clone)]
-pub(super) struct TunnelPageModel {
+pub struct TunnelPageModel {
     pub state: TunnelPageState,
     pub rules: Vec<TunnelRow>,
     pub running_count: usize,
+    /// Every saved SSH host, so the create and edit dialogs can offer them
+    /// without reading the database again.
+    pub profiles: Vec<SavedSshProfileSummary>,
 }
 
 impl Default for TunnelPageModel {
@@ -59,6 +62,7 @@ impl Default for TunnelPageModel {
             state: TunnelPageState::Loading,
             rules: Vec::new(),
             running_count: 0,
+            profiles: Vec::new(),
         }
     }
 }
@@ -252,6 +256,7 @@ impl TunnelPageData {
                 state: TunnelPageState::Error(error),
                 rules: Vec::new(),
                 running_count: 0,
+                profiles: Vec::new(),
             },
         };
         cx.notify();

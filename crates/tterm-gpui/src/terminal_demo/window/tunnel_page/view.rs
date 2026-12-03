@@ -101,8 +101,8 @@ impl TunnelPageView {
 
     fn header(&self, model: &TunnelPageModel, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = self.theme.colors;
-        let title = self.text(cx, keys::TUNNELS_TITLE);
-        let description = self.text(cx, keys::TUNNELS_DESCRIPTION);
+        let title = self.text(cx, keys::tunnels::TITLE);
+        let description = self.text(cx, keys::tunnels::DESCRIPTION);
         let mut summary = div()
             .flex()
             .flex_wrap()
@@ -122,7 +122,7 @@ impl TunnelPageView {
                     .text_color(hsla(colors.success, 1.0))
                     .child(self.text_count(
                         cx,
-                        keys::TUNNELS_RUNNING_COUNT,
+                        keys::tunnels::RUNNING_COUNT,
                         model.running_count as u64,
                     )),
             );
@@ -188,7 +188,7 @@ impl TunnelPageView {
 
     fn error(&self, message: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = self.theme.colors;
-        let title = self.text(cx, keys::TUNNELS_LOAD_FAILED);
+        let title = self.text(cx, keys::tunnels::LOAD_FAILED);
         let mut details = div()
             .text_size(px(14.0))
             .line_height(px(20.0))
@@ -202,8 +202,8 @@ impl TunnelPageView {
 
     fn empty(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = self.theme.colors;
-        let title = self.text(cx, keys::TUNNELS_EMPTY_TITLE);
-        let description = self.text(cx, keys::TUNNELS_EMPTY_DESCRIPTION_READ_ONLY);
+        let title = self.text(cx, keys::tunnels::EMPTY_TITLE);
+        let description = self.text(cx, keys::tunnels::EMPTY_DESCRIPTION_READ_ONLY);
         div()
             .id(TUNNEL_PAGE_EMPTY_ID)
             .debug_selector(|| TUNNEL_PAGE_EMPTY_ID.to_string())

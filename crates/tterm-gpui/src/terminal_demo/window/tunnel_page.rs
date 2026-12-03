@@ -14,7 +14,10 @@ use tterm_ui::tokens::theme::Theme;
 
 use super::{Locale, Prototype};
 
-pub(super) mod data;
+pub mod actions;
+pub mod credentials;
+pub mod data;
+pub mod draft;
 mod route;
 mod view;
 mod wiring;
@@ -141,10 +144,10 @@ impl Prototype {
         self.ui
             .locale
             .read(cx)
-            .text(tterm_core::i18n::keys::TUNNELS_TITLE)
+            .text(tterm_core::i18n::keys::tunnels::TITLE)
             .unwrap_or_else(|error| {
                 eprintln!("tterm-gpui: failed to translate the tunnels title: {error}");
-                tterm_core::i18n::keys::TUNNELS_TITLE.as_str().to_string()
+                tterm_core::i18n::keys::tunnels::TITLE.as_str().to_string()
             })
     }
 }

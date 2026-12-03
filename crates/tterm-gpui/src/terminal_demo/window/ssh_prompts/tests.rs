@@ -8,7 +8,7 @@ mod jump_info;
 use tterm_core::events::proxy::ProxyCommandPrompt;
 use tterm_core::events::ssh::{AuthPromptField, AuthPromptPayload, SshHostKeyPromptPayload};
 
-use super::state::{ProxyCommandQueue, TabPromptQueue};
+use super::state::{ProxyCommandQueue, TabPromptQueue, TunnelHostKeyQueue};
 
 fn proxy_prompt(request_id: &str) -> ProxyCommandPrompt {
     ProxyCommandPrompt {
@@ -97,6 +97,37 @@ fn an_expiry_removes_only_its_own_question() {
     assert!(queue.expire("hash-1"));
     assert_eq!(front(&queue), None);
     assert!(!queue.expire("hash-1"), "a repeated expiry does nothing");
+}
+
+fn tunnel_front(queue: &TunnelHostKeyQueue) -> Option<&str> {
+    queue.front().map(|prompt| prompt.request_id.as_str())
+}
+
+#[test]
+fn tunnel_questions_wait_in_the_order_they_arrived_and_are_queued_once() {
+    let mut queue = TunnelHostKeyQueue::default();
+
+    assert!(queue.enqueue(host_key_prompt("tunnel-1")));
+    assert!(
+        !queue.enqueue(host_key_prompt("tunnel-1")),
+        "a repeated request shares the question already queued"
+    );
+    assert!(queue.enqueue(host_key_prompt("tunnel-2")));
+    assert_eq!(tunnel_front(&queue), Some("tunnel-1"));
+
+    assert!(queue.expire("tunnel-1"));
+    assert_eq!(
+        tunnel_front(&queue),
+        Some("tunnel-2"),
+        "the second tunnel asks next"
+    );
+    assert!(
+        !queue.expire("tunnel-1"),
+        "a repeated expiry removes nothing"
+    );
+    assert!(queue.expire("tunnel-2"));
+    assert_eq!(tunnel_front(&queue), None);
+    assert!(!queue.expire("tunnel-9"), "an unknown ID does nothing");
 }
 
 #[test]

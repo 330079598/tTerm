@@ -20,7 +20,11 @@ mod pipeline;
 mod prompt;
 mod runtime;
 pub mod session;
-mod window;
+/// The workspace window.
+///
+/// Public because the Port Forwarding page keeps its draft, credential and
+/// action helpers here, and the page's dialogs and cards call them directly.
+pub mod window;
 
 #[cfg(all(feature = "automation", debug_assertions))]
 mod automation;

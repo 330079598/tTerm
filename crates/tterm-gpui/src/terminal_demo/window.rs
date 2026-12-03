@@ -50,7 +50,11 @@ mod terminal_font;
 #[cfg(test)]
 mod terminal_font_tests;
 mod title;
-mod tunnel_page;
+/// The Port Forwarding page.
+///
+/// Its draft, credential and action helpers are public: the page's dialogs and
+/// cards call them, and they are prepared before those dialogs exist.
+pub mod tunnel_page;
 #[cfg(test)]
 mod tunnel_page_tests;
 use failed_tab::{FailedTab, failed, saved_agent_resume};
@@ -361,6 +365,12 @@ impl Prototype {
                     // Proxy approval is global, so it is recorded before the
                     // window decides whether the event names a tab.
                     if prototype.ssh_prompts.record_proxy(&event) {
+                        cx.notify();
+                        return;
+                    }
+                    // A tunnel is not a tab either, so its host-key questions
+                    // are recorded before the tab lookup drops them.
+                    if prototype.ssh_prompts.record_tunnel_host_key(&event) {
                         cx.notify();
                         return;
                     }
@@ -722,6 +732,7 @@ impl Render for Prototype {
             .children((!page_open).then(|| self.ui.saved_connections.clone()))
             .children(self.background_prompt(window, cx))
             .children(self.proxy_command_prompt(window, cx))
+            .children(self.tunnel_host_key_prompt(window, cx))
             .children(self.ssh_prompt(window, cx))
     }
 }

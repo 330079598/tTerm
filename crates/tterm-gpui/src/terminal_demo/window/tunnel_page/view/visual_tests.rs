@@ -17,6 +17,8 @@ use tterm_core::i18n::language::Language;
 use tterm_core::tunnel::types::TunnelRule;
 use tterm_ui::tokens::palette::DARK;
 
+use tterm_core::profiles::launch::SavedSshProfileSummary;
+
 use super::super::data::{TunnelPageModel, TunnelPageState, TunnelRow};
 use super::TunnelPageView;
 use crate::locale::Locale;
@@ -157,6 +159,19 @@ impl Status {
 /// Joins one fixture the same way the data controller joins a live snapshot.
 fn model_from_fixture(json: &str) -> TunnelPageModel {
     let fixture: Fixture = serde_json::from_str(json).expect("the fixture parses");
+    let saved_profiles = fixture
+        .commands
+        .list_profiles
+        .iter()
+        .map(|profile| SavedSshProfileSummary {
+            id: profile.id.clone(),
+            name: profile.name.clone(),
+            username: profile.username.clone(),
+            host: profile.host.clone(),
+            port: None,
+            group_path: None,
+        })
+        .collect::<Vec<_>>();
     let profiles = fixture
         .commands
         .list_profiles
@@ -204,6 +219,7 @@ fn model_from_fixture(json: &str) -> TunnelPageModel {
         state: TunnelPageState::Ready,
         rules: rows,
         running_count,
+        profiles: saved_profiles,
     }
 }
 
