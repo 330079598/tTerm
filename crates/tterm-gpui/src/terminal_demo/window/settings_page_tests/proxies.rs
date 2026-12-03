@@ -106,7 +106,14 @@ fn wait_for_saved(
         let found = harness.visual.update(|window, cx| {
             window.render_frame(cx);
             let page = proxies.read(cx);
-            assert!(!page.state.saving, "the editor should have finished saving");
+            if page.state.saving {
+                return None;
+            }
+            assert!(
+                page.state.editor_error.is_none(),
+                "saving {name} failed: {:?}",
+                page.state.editor_error
+            );
             page.state
                 .servers
                 .iter()
