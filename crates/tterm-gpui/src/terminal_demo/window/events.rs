@@ -26,12 +26,31 @@ impl super::Prototype {
         cx: &mut Context<Self>,
     ) {
         let previous = binding.attention();
-        if let Some(session_nonce) = binding.session().map(|session| session.session_nonce())
-            && self
+        if let Some(session_nonce) = binding.session().map(|session| session.session_nonce()) {
+            // Only a ready phase can earn the jump-host notice, so the hot
+            // output path does not read the configuration for every chunk.
+            let jump_changed = if matches!(
+                &event,
+                AppEvent::Ssh(SshEvent::ConnectionProgress { payload, .. })
+                    if payload.phase == "ready"
+            ) {
+                let enabled = self
+                    .factory
+                    .config
+                    .read(cx)
+                    .show_jump_host_connection_info();
+                self.ssh_prompts
+                    .record_jump_info(binding, session_nonce, &event, enabled)
+            } else {
+                false
+            };
+            if self
                 .ssh_prompts
                 .record_scoped(binding.tab_id(), session_nonce, &event)
-        {
-            cx.notify();
+                || jump_changed
+            {
+                cx.notify();
+            }
         }
         if !handle_event(binding, event, services) {
             return;
@@ -64,8 +83,7 @@ pub(super) fn handle_event(binding: &TabBinding, event: AppEvent, services: &App
     let target = binding.tab_id();
     match event {
         AppEvent::Ssh(SshEvent::HostKeyPrompt { tab_id, payload }) if tab_id == target => {
-            binding.set_host_key_prompt(session_nonce, Some(payload.clone()));
-            session.show_host_key(payload);
+            binding.set_host_key_prompt(session_nonce, Some(payload));
             true
         }
         AppEvent::Ssh(SshEvent::HostKeyPromptExpired { tab_id, request_id })
@@ -79,17 +97,10 @@ pub(super) fn handle_event(binding: &TabBinding, event: AppEvent, services: &App
                 return false;
             }
             binding.set_host_key_prompt(session_nonce, None);
-            session.expire_host_key(&request_id);
             true
         }
-        AppEvent::Ssh(SshEvent::AuthPrompt { tab_id, payload }) if tab_id == target => {
-            session.show_auth(payload);
-            true
-        }
-        AppEvent::Ssh(SshEvent::AuthPromptExpired { tab_id, request_id }) if tab_id == target => {
-            session.expire_auth(&request_id);
-            true
-        }
+        AppEvent::Ssh(SshEvent::AuthPrompt { tab_id, .. }) if tab_id == target => true,
+        AppEvent::Ssh(SshEvent::AuthPromptExpired { tab_id, .. }) if tab_id == target => true,
         AppEvent::Ssh(SshEvent::ConnectionProgress { tab_id, payload }) if tab_id == target => {
             let state = connection_state(&payload);
             let ready = payload.phase == "ready";

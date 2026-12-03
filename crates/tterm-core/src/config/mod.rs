@@ -9,6 +9,7 @@ mod compatible_file;
 mod defaults;
 mod deserialize;
 mod edit;
+pub mod jump_host_info_file;
 pub mod keymap;
 pub mod keyword_highlight;
 pub mod limits;

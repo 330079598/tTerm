@@ -371,6 +371,15 @@ impl Prototype {
         if self.proxy_command_modal_key(event, window, cx) {
             return;
         }
+        if self.host_key_modal_key(event, window, cx) {
+            return;
+        }
+        if self.auth_modal_key(event, window, cx) {
+            return;
+        }
+        if self.jump_info_modal_key(event, window, cx) {
+            return;
+        }
         if is_system_quit(event) {
             self.handle_quit_requested(cx);
             window.prevent_default();

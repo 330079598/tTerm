@@ -36,6 +36,9 @@ pub(crate) type ScrollbackWriter = Arc<dyn Fn(u32) -> Result<(), String> + Send 
 pub(crate) type CloseBehaviorWriter =
     Arc<dyn Fn(CloseBehavior) -> Result<(), String> + Send + Sync>;
 
+/// Writes the jump-host notice switch through the shared core path.
+pub(crate) type JumpHostInfoWriter = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
+
 /// Writes one local-shell edit through the shared core path.
 pub(crate) type LocalShellsWriter =
     Arc<dyn Fn(LocalShell) -> Result<SavedLocalShells, String> + Send + Sync>;
@@ -158,6 +161,7 @@ pub struct ConfigState {
     default_shell_writer: DefaultShellWriter,
     theme_saver: ThemeSettingsWriter,
     terminal_page_saver: TerminalPageSaver,
+    jump_host_info_writer: JumpHostInfoWriter,
     detected_shells: Vec<TerminalShellProfile>,
     shell_discovery_started: bool,
     pending: bool,
@@ -174,7 +178,7 @@ impl ConfigState {
     /// Creates the state from the strict config the root loaded and normalized
     /// before the application started.
     pub fn new(config: AppConfig, runtime: &tokio::runtime::Handle) -> Self {
-        Self::from_writers(
+        let mut state = Self::from_writers(
             config,
             runtime,
             ConfigWriters {
@@ -193,7 +197,10 @@ impl ConfigState {
                     tterm_core::config::terminal_font_file::save_terminal_page(&previous, settings)
                 }),
             },
-        )
+        );
+        state.jump_host_info_writer =
+            Arc::new(tterm_core::config::jump_host_info_file::save_show_jump_host_connection_info);
+        state
     }
 
     /// Creates the state with a writer other than the production config file.
@@ -387,6 +394,7 @@ impl ConfigState {
             default_shell_writer: writers.default_shell,
             theme_saver: writers.theme,
             terminal_page_saver: writers.final_page,
+            jump_host_info_writer: Arc::new(|_| Ok(())),
             detected_shells: Vec::new(),
             shell_discovery_started: false,
             pending: false,
@@ -748,6 +756,7 @@ fn echo_terminal_font_writer() -> TerminalFontWriter {
 }
 
 mod close_behavior;
+mod jump_host_info;
 mod local_shells;
 mod theme;
 

@@ -1,6 +1,9 @@
 //! The prompt queues and the proxy-command dialog that answers them.
 
+mod auth;
 mod dialog;
+mod host_key;
+mod jump_info;
 
 use tterm_core::events::proxy::ProxyCommandPrompt;
 use tterm_core::events::ssh::{AuthPromptField, AuthPromptPayload, SshHostKeyPromptPayload};

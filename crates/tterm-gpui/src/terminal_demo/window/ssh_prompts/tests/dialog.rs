@@ -5,12 +5,15 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::config_state::ConfigState;
 use crate::terminal_demo::binding::TabBinding;
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 use crate::terminal_demo::window::Prototype;
 use crate::terminal_demo::window::saved_connections_tests::ensure_storage;
-use crate::terminal_demo::window::split_session_tests::make_workspace_with;
+use crate::terminal_demo::window::split_session_tests::{
+    make_workspace_with, make_workspace_with_config_state,
+};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 use rusqlite::OptionalExtension;
@@ -40,19 +43,19 @@ fn command_for(request_id: &str) -> String {
 
 /// Where the spawned waiter leaves its outcome, so a window test can read it
 /// without owning a second async executor.
-type Answer = Arc<Mutex<Option<Result<PromptOutcome, String>>>>;
+pub(super) type Answer = Arc<Mutex<Option<Result<PromptOutcome, String>>>>;
 
-struct Harness<'a> {
-    runtime: GpuiRuntime,
-    root: Entity<Prototype>,
-    visual: &'a mut VisualTestContext,
+pub(super) struct Harness<'a> {
+    pub(super) runtime: GpuiRuntime,
+    pub(super) root: Entity<Prototype>,
+    pub(super) visual: &'a mut VisualTestContext,
 }
 
-fn harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
+pub(super) fn harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
     open(cx, test_runtime())
 }
 
-fn open<'a>(cx: &'a mut TestAppContext, mut runtime: GpuiRuntime) -> Harness<'a> {
+pub(super) fn open<'a>(cx: &'a mut TestAppContext, mut runtime: GpuiRuntime) -> Harness<'a> {
     let events = std::mem::replace(
         &mut runtime.events,
         tokio::sync::mpsc::unbounded_channel().1,
@@ -78,13 +81,38 @@ fn open<'a>(cx: &'a mut TestAppContext, mut runtime: GpuiRuntime) -> Harness<'a>
     }
 }
 
-fn render(visual: &mut VisualTestContext) {
+/// Opens the workspace with a configuration entity the test controls.
+pub(super) fn open_with_config<'a>(
+    cx: &'a mut TestAppContext,
+    mut runtime: GpuiRuntime,
+    config: Entity<ConfigState>,
+) -> Harness<'a> {
+    let events = std::mem::replace(
+        &mut runtime.events,
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_terminal_view::view::bind_keys(cx);
+    });
+    let (root, visual) = cx.add_window_view(|_, cx| {
+        make_workspace_with_config_state(&runtime, events, CommandSpec::Shell, config, cx)
+    });
+    Harness {
+        runtime,
+        root,
+        visual,
+    }
+}
+
+pub(super) fn render(visual: &mut VisualTestContext) {
     visual.update(|window, cx| {
         window.render_frame(cx);
     });
 }
 
-fn click(visual: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn click(visual: &mut VisualTestContext, selector: &'static str) {
     render(visual);
     let bounds = visual
         .debug_bounds(selector)
@@ -95,7 +123,7 @@ fn click(visual: &mut VisualTestContext, selector: &'static str) {
     visual.run_until_parked();
 }
 
-fn pump_until(
+pub(super) fn pump_until(
     visual: &mut VisualTestContext,
     what: &str,
     mut condition: impl FnMut(&mut VisualTestContext) -> bool,
@@ -140,7 +168,7 @@ fn request_proxy_prompt(runtime: &GpuiRuntime, request_id: &str) -> PromptWait {
         .expect("the test broker registers the question")
 }
 
-fn answer_probe(runtime: &GpuiRuntime, wait: PromptWait) -> Answer {
+pub(super) fn answer_probe(runtime: &GpuiRuntime, wait: PromptWait) -> Answer {
     let answer = Answer::default();
     let target = Arc::clone(&answer);
     runtime.services.shared.runtime.spawn(async move {
@@ -152,7 +180,7 @@ fn answer_probe(runtime: &GpuiRuntime, wait: PromptWait) -> Answer {
     answer
 }
 
-fn wait_for_answer(
+pub(super) fn wait_for_answer(
     visual: &mut VisualTestContext,
     answer: &Answer,
 ) -> Result<PromptOutcome, String> {
@@ -233,7 +261,7 @@ fn modal_focus(visual: &mut VisualTestContext, root: &Entity<Prototype>) -> (boo
     })
 }
 
-fn probe_view(
+pub(super) fn probe_view(
     visual: &mut VisualTestContext,
     root: &Entity<Prototype>,
     bytes: Rc<RefCell<Vec<u8>>>,
@@ -269,13 +297,16 @@ fn probe_view(
     view
 }
 
-fn workbench_focus(visual: &mut VisualTestContext, view: &Entity<TerminalView>) {
+pub(super) fn workbench_focus(visual: &mut VisualTestContext, view: &Entity<TerminalView>) {
     visual.update(|window, cx| {
         view.read(cx).focus_handle().focus(window, cx);
     });
 }
 
-fn active_binding(visual: &mut VisualTestContext, root: &Entity<Prototype>) -> Rc<TabBinding> {
+pub(super) fn active_binding(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+) -> Rc<TabBinding> {
     visual.update(|_, cx| {
         root.read(cx)
             .tabs

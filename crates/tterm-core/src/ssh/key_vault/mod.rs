@@ -119,6 +119,11 @@ pub(crate) fn reference_id(path: &str) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+/// Whether `path` names a key kept in the key vault rather than a key file.
+pub fn is_vault_key_path(path: &str) -> bool {
+    reference_id(path).is_some()
+}
+
 fn secret_key(id: &str) -> String {
     format!("{SECRET_PREFIX}{id}")
 }

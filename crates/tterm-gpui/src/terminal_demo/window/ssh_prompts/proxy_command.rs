@@ -150,16 +150,7 @@ impl Prototype {
         }
         self.ssh_prompts.modal.initialized = false;
         let restore = self.ssh_prompts.modal.restore.take();
-        if let Some(focus) = restore {
-            focus.focus(window, cx);
-        } else {
-            self.tabs
-                .active()
-                .view
-                .read(cx)
-                .focus_handle()
-                .focus(window, cx);
-        }
+        self.restore_prompt_focus(restore, window, cx);
     }
 
     fn cycle_proxy_command_focus(

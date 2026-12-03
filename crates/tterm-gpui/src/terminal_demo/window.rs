@@ -81,6 +81,7 @@ use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 use tterm_ui::tokens::theme::Theme;
 
 use self::context_menu::{PaneContextMenu, view_handler};
+use super::binding::jump_route::JumpHostRouteInfo;
 use super::binding::{SessionManager, TabBinding};
 use super::clipboard::{PasteController, local_drop_text};
 use super::command::{CommandSpec, TabLaunch};
@@ -402,6 +403,10 @@ impl TabFactory {
             .as_ref()
             .ok()
             .and_then(|connection| launch.saved_profile_id(connection));
+        let jump_host_route = connection
+            .as_ref()
+            .ok()
+            .and_then(JumpHostRouteInfo::from_options);
         match connection {
             Ok(connection) => {
                 let binding = self.sessions.open_with_history(
@@ -414,6 +419,7 @@ impl TabFactory {
                 );
                 binding.set_saved_profile_id(saved_profile_id);
                 binding.set_quick_connect_target(launch.quick_connection_target().cloned());
+                binding.set_jump_host_route(jump_host_route);
                 let error = binding.scoped_state().start_error().map(str::to_string);
                 (Some(binding), error)
             }
@@ -716,6 +722,7 @@ impl Render for Prototype {
             .children((!page_open).then(|| self.ui.saved_connections.clone()))
             .children(self.background_prompt(window, cx))
             .children(self.proxy_command_prompt(window, cx))
+            .children(self.ssh_prompt(window, cx))
     }
 }
 
