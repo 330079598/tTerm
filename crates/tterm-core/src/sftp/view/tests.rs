@@ -13,7 +13,9 @@ use crate::sftp::view::history::{
     EMPTY_SFTP_HISTORY, SFTP_HISTORY_LIMIT, SftpHistory, drop_sftp_history_entry,
     land_sftp_history, record_sftp_visit, sftp_history_target,
 };
-use crate::sftp::view::paths::{is_permission_denied, join_remote_path, parent_remote_path};
+use crate::sftp::view::paths::{
+    SftpBreadcrumb, is_permission_denied, join_remote_path, parent_remote_path, sftp_breadcrumbs,
+};
 use crate::sftp::view::sort::{
     DEFAULT_SFTP_VIEW_PREFERENCES, SftpSort, SftpSortColumn, SftpSortDirection, apply_sftp_view,
     format_octal_mode, next_sftp_sort, normalize_sftp_view_preferences, parse_octal_mode,
@@ -376,6 +378,62 @@ fn joins_and_goes_up_from_remote_paths_without_normalizing_the_text() {
     assert_eq!(parent_remote_path("/a"), "/");
     assert_eq!(parent_remote_path("/"), "/");
     assert_eq!(parent_remote_path(""), "/");
+}
+
+#[test]
+fn builds_breadcrumbs_from_the_root_down() {
+    assert_eq!(
+        sftp_breadcrumbs("/home/user/docs"),
+        vec![
+            SftpBreadcrumb {
+                label: "/".to_owned(),
+                path: "/".to_owned(),
+            },
+            SftpBreadcrumb {
+                label: "home".to_owned(),
+                path: "/home".to_owned(),
+            },
+            SftpBreadcrumb {
+                label: "user".to_owned(),
+                path: "/home/user".to_owned(),
+            },
+            SftpBreadcrumb {
+                label: "docs".to_owned(),
+                path: "/home/user/docs".to_owned(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn breadcrumbs_show_the_root_alone_for_the_root_and_an_empty_path() {
+    let root = vec![SftpBreadcrumb {
+        label: "/".to_owned(),
+        path: "/".to_owned(),
+    }];
+    assert_eq!(sftp_breadcrumbs("/"), root);
+    assert_eq!(sftp_breadcrumbs(""), root);
+}
+
+#[test]
+fn breadcrumbs_ignore_trailing_and_repeated_slashes() {
+    assert_eq!(
+        sftp_breadcrumbs("/srv//data/"),
+        vec![
+            SftpBreadcrumb {
+                label: "/".to_owned(),
+                path: "/".to_owned(),
+            },
+            SftpBreadcrumb {
+                label: "srv".to_owned(),
+                path: "/srv".to_owned(),
+            },
+            SftpBreadcrumb {
+                label: "data".to_owned(),
+                path: "/srv/data".to_owned(),
+            },
+        ]
+    );
 }
 
 #[test]

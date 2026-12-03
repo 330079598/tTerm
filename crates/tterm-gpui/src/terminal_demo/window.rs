@@ -35,6 +35,10 @@ mod settings_page;
 pub(super) mod settings_page_capture;
 #[cfg(test)]
 mod settings_page_tests;
+#[cfg(test)]
+#[path = "../sftp_drawer/window_tests.rs"]
+mod sftp_drawer_tests;
+mod sftp_panel;
 mod shell_launcher;
 #[cfg(test)]
 mod split_session_tests;
@@ -294,7 +298,8 @@ impl Prototype {
         cx.observe(&locale, |_, _, cx| cx.notify()).detach();
         cx.observe(&geometry, |_, _, cx| cx.notify()).detach();
         subscribe_history(cx, &config, &sessions).detach();
-        let ui = WindowUi::new(
+        let services = sessions.services();
+        let mut ui = WindowUi::new(
             locale.clone(),
             geometry,
             &app_theme,
@@ -303,7 +308,9 @@ impl Prototype {
             saved_connections,
             tunnel_page,
         );
-        let services = sessions.services();
+        let sftp_drawer = sftp_panel::new_drawer(locale.clone(), theme, Arc::clone(&services), cx);
+        cx.observe(&sftp_drawer, |_, _, cx| cx.notify()).detach();
+        ui.sftp_drawer = Some(sftp_drawer);
         native_bridge::install_config_observer(cx, config.clone(), Arc::clone(&services));
         let factory = TabFactory {
             sessions,
@@ -624,6 +631,8 @@ struct WindowUi {
     template_ui: Entity<TemplateUi>,
     saved_connections: Entity<SavedConnectionsUi>,
     tunnel_page: TunnelPage,
+    /// The docked SFTP drawer, installed once the services exist.
+    sftp_drawer: Option<Entity<crate::sftp_drawer::panel::SftpDrawerView>>,
 }
 
 /// A pending title update: either the parser's default marker, which resolves
@@ -664,6 +673,7 @@ impl Render for Prototype {
         });
         let settings_button = self.settings_button(cx);
         let tunnels_button = self.tunnel_page_button(cx);
+        let sftp_button = self.sftp_toggle_button(cx);
         let tools = if settings_open {
             div()
                 .flex()
@@ -679,6 +689,7 @@ impl Render for Prototype {
                 .items_center()
                 .gap(px(4.0))
                 .child(tunnels_button)
+                .child(sftp_button)
                 .child(layout_button)
                 .child(saved_connections_button)
                 .child(settings_button)
@@ -700,7 +711,7 @@ impl Render for Prototype {
                 .min_h(px(0.0))
                 .children(self.agent_resume_notice(cx))
                 .children(self.launch_dir_notice(cx))
-                .child(self.workspace_panes(window, cx))
+                .child(self.workspace_with_sftp(window, cx))
                 .into_any_element()
         };
         div()

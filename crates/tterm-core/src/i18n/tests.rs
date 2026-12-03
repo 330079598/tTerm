@@ -85,7 +85,11 @@ fn embedded_sources_keep_their_intentional_plural_difference() {
 #[test]
 fn every_gpui_key_exists_in_both_languages() {
     let catalogue = Catalogue::embedded().expect("embedded catalogue");
-    for key in keys::ALL.iter().chain(keys::proxies::ALL) {
+    for key in keys::ALL
+        .iter()
+        .chain(keys::proxies::ALL)
+        .chain(keys::sftp::ALL)
+    {
         assert!(
             catalogue.contains(Language::En, *key),
             "{} is missing from English",

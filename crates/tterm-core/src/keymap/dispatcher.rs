@@ -37,30 +37,11 @@ pub fn dispatch_keydown_event(
     event: &mut DispatchEvent<'_>,
     env: &mut DispatchEnvironment<'_>,
 ) -> Option<KeymapActionId> {
-    if env.suppressed || env.layer_open || event.data.key == "Escape" {
+    if env.suppressed || env.layer_open {
         return None;
     }
+    let action_id = resolve_keydown_action(event.data, event.target, env.index, env.mac)?;
     let chord = event_to_chord(event.data, env.mac)?;
-    let serialized = serialize_chord(&chord)?;
-    let mut action_id = env.index.get(&serialized).copied();
-    if action_id.is_none() && env.mac && chord.ctrl && !chord.mod_key && !terminal_ctrl(&chord.key)
-    {
-        let mut fallback = chord.clone();
-        fallback.ctrl = false;
-        fallback.mod_key = true;
-        action_id = serialize_chord(&fallback).and_then(|value| env.index.get(&value).copied());
-    }
-    if action_id.is_none() && !env.mac && chord.mod_key {
-        let mut fallback = chord.clone();
-        fallback.mod_key = false;
-        fallback.ctrl = true;
-        action_id = serialize_chord(&fallback).and_then(|value| env.index.get(&value).copied());
-    }
-    let action_id = action_id?;
-    let (_, allow_in_editable) = action_id.definition();
-    if !allow_in_editable && super::chord::is_editable_target(event.target) {
-        return None;
-    }
     let handlers = env.handlers.get_mut(&action_id)?;
     let mut accepted = false;
     for handler in handlers.iter_mut() {
@@ -73,6 +54,43 @@ pub fn dispatch_keydown_event(
     }
     event.prevented = true;
     event.stopped = true;
+    Some(action_id)
+}
+
+/// Resolves the action one keydown names, without running any handler.
+///
+/// A view that owns a chord only while one of its panes has focus asks here
+/// first: the answer says which action the chord means without mounting a
+/// handler that would claim the chord for the whole window.
+pub fn resolve_keydown_action(
+    data: KeyEventData<'_>,
+    target: EditableTarget,
+    index: &BTreeMap<String, KeymapActionId>,
+    mac: bool,
+) -> Option<KeymapActionId> {
+    if data.key == "Escape" {
+        return None;
+    }
+    let chord = event_to_chord(data, mac)?;
+    let serialized = serialize_chord(&chord)?;
+    let mut action_id = index.get(&serialized).copied();
+    if action_id.is_none() && mac && chord.ctrl && !chord.mod_key && !terminal_ctrl(&chord.key) {
+        let mut fallback = chord.clone();
+        fallback.ctrl = false;
+        fallback.mod_key = true;
+        action_id = serialize_chord(&fallback).and_then(|value| index.get(&value).copied());
+    }
+    if action_id.is_none() && !mac && chord.mod_key {
+        let mut fallback = chord.clone();
+        fallback.mod_key = false;
+        fallback.ctrl = true;
+        action_id = serialize_chord(&fallback).and_then(|value| index.get(&value).copied());
+    }
+    let action_id = action_id?;
+    let (_, allow_in_editable) = action_id.definition();
+    if !allow_in_editable && super::chord::is_editable_target(target) {
+        return None;
+    }
     Some(action_id)
 }
 /// Builds an index from the platform-specific defaults.

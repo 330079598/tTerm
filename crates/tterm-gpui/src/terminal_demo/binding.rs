@@ -153,6 +153,10 @@ impl SessionManager {
     ) -> Rc<TabBinding> {
         let tab_id = tab_id.into();
         let binding = self.tab_or_create(tab_id.clone());
+        // SFTP reuses this connection while the tab is open, so the drawer
+        // never asks for the password again. It stays in memory with the
+        // binding and is never written to the workspace.
+        binding.set_sftp_connection(&connection);
         let session_nonce = self.next_nonce.fetch_add(1, Ordering::Relaxed);
         binding.begin_session(session_nonce);
         if let Some(previous) = binding.take_session() {
@@ -192,10 +196,12 @@ impl SessionManager {
     /// Closes a tab and releases every backend state item scoped to it.
     pub fn close_tab(&self, tab_id: &str) -> Result<(), String> {
         let binding = self.tabs().remove(tab_id);
+        let ssh = binding.as_ref().is_some_and(|binding| binding.is_ssh());
         if let Some(binding) = binding {
             binding.close_session();
         }
         self.attention.borrow_mut().clear_tab_attention(tab_id);
+        self.release_sftp_pool(tab_id, ssh);
         self.services.close_tab(tab_id)
     }
 
@@ -203,10 +209,25 @@ impl SessionManager {
     pub fn close_all(&self) {
         let tabs: Vec<(String, Rc<TabBinding>)> = self.tabs().drain().collect();
         for (tab_id, binding) in tabs {
+            let ssh = binding.is_ssh();
             binding.close_session();
             self.attention.borrow_mut().clear_tab_attention(&tab_id);
+            self.release_sftp_pool(&tab_id, ssh);
             let _ = self.services.close_tab(&tab_id);
         }
+    }
+
+    /// Closes the pooled SFTP connections of a closed SSH tab, so its channels
+    /// and the side connection under them never outlive the tab.
+    fn release_sftp_pool(&self, tab_id: &str, ssh: bool) {
+        if !ssh {
+            return;
+        }
+        let services = Arc::clone(&self.services);
+        let tab_id = tab_id.to_owned();
+        self.services.shared.runtime.spawn(async move {
+            crate::sftp_drawer::loader::release_tab_sftp(services, tab_id).await;
+        });
     }
 
     fn tab_or_create(&self, tab_id: String) -> Rc<TabBinding> {
@@ -241,6 +262,8 @@ pub struct TabBinding {
     saved_profile_id: Mutex<Option<String>>,
     quick_connect_target: Mutex<Option<QuickConnection>>,
     jump_host_route: Mutex<Option<JumpHostRouteInfo>>,
+    /// The live SSH connection SFTP operations reuse; `None` for local tabs.
+    sftp_connection: Mutex<Option<PtyConnectionOptions>>,
 }
 
 impl TabBinding {
@@ -256,7 +279,46 @@ impl TabBinding {
             saved_profile_id: Mutex::new(None),
             quick_connect_target: Mutex::new(None),
             jump_host_route: Mutex::new(None),
+            sftp_connection: Mutex::new(None),
         }
+    }
+
+    /// Records whether this tab can open an SFTP drawer, keeping the options
+    /// that connect it.
+    ///
+    /// Only SSH sessions get one: a local session opened into a reused tab
+    /// clears the previous connection, so its passwords cannot be used again
+    /// by a drawer.
+    fn set_sftp_connection(&self, connection: &PtyConnectionOptions) {
+        let ssh = connection.connection_type.as_deref() == Some("ssh");
+        *self
+            .sftp_connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = ssh.then(|| connection.clone());
+    }
+
+    /// The connection an SFTP drawer of this tab reuses, when the tab is an
+    /// SSH session.
+    pub fn sftp_connection(&self) -> Option<PtyConnectionOptions> {
+        self.sftp_connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Records an SSH connection on a tab that was opened locally, so SFTP
+    /// window tests never reach a server.
+    #[cfg(test)]
+    pub(crate) fn set_test_sftp_connection(&self, connection: &PtyConnectionOptions) {
+        self.set_sftp_connection(connection);
+    }
+
+    /// Whether this tab runs an SSH session and can show a file drawer.
+    pub fn is_ssh(&self) -> bool {
+        self.sftp_connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
     }
 
     /// The saved SSH profile this session was opened from, when there is one.

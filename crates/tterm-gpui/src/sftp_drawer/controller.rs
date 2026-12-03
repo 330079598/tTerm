@@ -1,0 +1,339 @@
+//! Owns every tab's drawer state and drives the asynchronous directory loads.
+//!
+//! A view calls the synchronous methods from the UI thread. Each request
+//! carries a generation: only the newest one may change the state, so a
+//! response that arrives late never replaces a directory the user has since
+//! opened.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::runtime::Handle;
+use tterm_core::core::session::types::PtyConnectionOptions;
+use tterm_core::services::AppServices;
+use tterm_core::sftp::internal::types::SftpDirectoryListing;
+use tterm_core::sftp::view::sort::{SftpSortColumn, SftpViewPreferences};
+
+use super::loader::{SftpDirectoryLoader, SftpListRequest, live_sftp_loader, release_tab_sftp};
+use super::state::SftpDrawerState;
+
+/// Notifies the view that a request finished, so it repaints.
+pub type SftpWake = Arc<dyn Fn() + Send + Sync>;
+
+/// What every tab of the window shares.
+struct Shared {
+    /// The preferences a new drawer starts with.
+    preferences: SftpViewPreferences,
+    /// One drawer per tab, kept while the tab is open.
+    tabs: HashMap<String, SftpDrawerState>,
+    /// The newest generation handed to any tab.
+    next_generation: u64,
+}
+
+/// The SFTP drawers of one window.
+pub struct SftpDrawerController {
+    /// The directory request every tab runs; window tests replace it with an
+    /// in-memory answer so no server is involved.
+    loader: Mutex<SftpDirectoryLoader>,
+    runtime: Handle,
+    /// The services whose pool a closed drawer releases; `None` when the
+    /// loader is injected from memory.
+    services: Option<Arc<AppServices>>,
+    wake: SftpWake,
+    shared: Arc<Mutex<Shared>>,
+}
+
+impl SftpDrawerController {
+    /// Builds the controller for a running window.
+    pub fn live(services: Arc<AppServices>, wake: SftpWake) -> Self {
+        let loader = live_sftp_loader(Arc::clone(&services));
+        let runtime = services.shared.runtime.clone();
+        Self::create(loader, runtime, Some(services), wake)
+    }
+
+    /// Builds a controller whose directory requests use `loader`, as tests
+    /// and previews do.
+    pub fn with_loader(loader: SftpDirectoryLoader, runtime: Handle, wake: SftpWake) -> Self {
+        Self::create(loader, runtime, None, wake)
+    }
+
+    fn create(
+        loader: SftpDirectoryLoader,
+        runtime: Handle,
+        services: Option<Arc<AppServices>>,
+        wake: SftpWake,
+    ) -> Self {
+        Self {
+            loader: Mutex::new(loader),
+            runtime,
+            services,
+            wake,
+            shared: Arc::new(Mutex::new(Shared {
+                preferences: tterm_core::sftp::view::sort::DEFAULT_SFTP_VIEW_PREFERENCES,
+                tabs: HashMap::new(),
+                next_generation: 0,
+            })),
+        }
+    }
+
+    /// Opens or closes a tab's drawer.
+    ///
+    /// Opening a drawer that has never loaded a directory starts the initial
+    /// request. Closing keeps the directory and its history, so reopening the
+    /// drawer shows them again without a round trip.
+    /// Returns whether the drawer is open afterwards.
+    pub fn toggle(&self, tab_id: &str, connection: PtyConnectionOptions) -> bool {
+        let (open, load) = {
+            let mut shared = self.shared();
+            let preferences = shared.preferences;
+            let seed = shared.next_generation;
+            let (open, load) = {
+                let state = shared
+                    .tabs
+                    .entry(tab_id.to_owned())
+                    .or_insert_with(|| SftpDrawerState::with_generation(preferences, seed));
+                state.open = !state.open;
+                let open = state.open;
+                let load = (open && state.history.index < 0).then(|| state.begin_load(None));
+                (open, load)
+            };
+            if let Some(generation) = load {
+                shared.next_generation = generation;
+            }
+            (open, load)
+        };
+        if let Some(generation) = load {
+            self.spawn_load(tab_id.to_owned(), connection, None, generation);
+        }
+        open
+    }
+
+    /// Opens `path`, or the configured start directory when it is `None`.
+    ///
+    /// A drawer that is closed does not navigate.
+    pub fn navigate(&self, tab_id: &str, connection: PtyConnectionOptions, path: Option<String>) {
+        self.start_load(tab_id, connection, path, None);
+    }
+
+    /// Opens the directory before the current one.
+    ///
+    /// Returns whether a request was started.
+    pub fn go_back(&self, tab_id: &str, connection: PtyConnectionOptions) -> bool {
+        let Some((index, path)) = self
+            .with_state(tab_id, SftpDrawerState::back_target)
+            .flatten()
+        else {
+            return false;
+        };
+        self.start_load(tab_id, connection, Some(path), Some(index))
+    }
+
+    /// Opens the directory after the current one.
+    ///
+    /// Returns whether a request was started.
+    pub fn go_forward(&self, tab_id: &str, connection: PtyConnectionOptions) -> bool {
+        let Some((index, path)) = self
+            .with_state(tab_id, SftpDrawerState::forward_target)
+            .flatten()
+        else {
+            return false;
+        };
+        self.start_load(tab_id, connection, Some(path), Some(index))
+    }
+
+    /// Opens the folder that holds the current one.
+    ///
+    /// Returns whether a request was started.
+    pub fn go_up(&self, tab_id: &str, connection: PtyConnectionOptions) -> bool {
+        let Some(parent) = self
+            .with_state(tab_id, |state| state.parent_path.clone())
+            .flatten()
+        else {
+            return false;
+        };
+        self.start_load(tab_id, connection, Some(parent), None)
+    }
+
+    /// Fetches the current directory again.
+    ///
+    /// Returns whether a request was started.
+    pub fn refresh(&self, tab_id: &str, connection: PtyConnectionOptions) -> bool {
+        let Some(path) = self.with_state(tab_id, |state| {
+            (state.history.index >= 0).then(|| state.current_path.clone())
+        }) else {
+            return false;
+        };
+        self.start_load(tab_id, connection, path, None)
+    }
+
+    /// Forgets a closed tab's drawer and releases its pooled SFTP channels.
+    pub fn remove_tab(&self, tab_id: &str) {
+        let removed = self.shared().tabs.remove(tab_id).is_some();
+        let Some(services) = self.services.clone() else {
+            return;
+        };
+        if removed {
+            let tab_id = tab_id.to_owned();
+            self.runtime.spawn(async move {
+                release_tab_sftp(services, tab_id).await;
+            });
+        }
+    }
+
+    /// Whether the tab's drawer is in sight.
+    pub fn is_open(&self, tab_id: &str) -> bool {
+        self.with_state(tab_id, |state| state.open).unwrap_or(false)
+    }
+
+    /// Reads one tab's drawer without copying its listing.
+    pub fn with_state<R>(
+        &self,
+        tab_id: &str,
+        read: impl FnOnce(&SftpDrawerState) -> R,
+    ) -> Option<R> {
+        self.shared().tabs.get(tab_id).map(read)
+    }
+
+    /// The preferences new drawers start with.
+    pub fn preferences(&self) -> SftpViewPreferences {
+        self.shared().preferences
+    }
+
+    /// Sets the drawer's width, clamped to the range the view allows.
+    pub fn set_width(&self, tab_id: &str, width: f32) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.set_width(width);
+        }
+    }
+
+    /// Sorts the table and remembers the choice for drawers opened later.
+    pub fn toggle_sort(&self, tab_id: &str, column: SftpSortColumn) {
+        let mut shared = self.shared();
+        let Some(state) = shared.tabs.get_mut(tab_id) else {
+            return;
+        };
+        state.toggle_sort(column);
+        shared.preferences = state.preferences;
+    }
+
+    /// Shows or hides dotfiles and remembers the choice for drawers opened
+    /// later.
+    pub fn toggle_show_hidden(&self, tab_id: &str) {
+        let mut shared = self.shared();
+        let Some(state) = shared.tabs.get_mut(tab_id) else {
+            return;
+        };
+        state.toggle_show_hidden();
+        shared.preferences = state.preferences;
+    }
+
+    /// Moves the highlighted row by `delta` rows.
+    pub fn move_selection(&self, tab_id: &str, delta: isize) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.move_selection(delta);
+        }
+    }
+
+    /// Moves the highlighted row and returns its index in `visible_entries`,
+    /// so the view can scroll it into sight.
+    pub fn move_selection_to(&self, tab_id: &str, delta: isize) -> Option<usize> {
+        let mut shared = self.shared();
+        let state = shared.tabs.get_mut(tab_id)?;
+        state.move_selection(delta);
+        let path = state.selected_path.as_deref()?;
+        state
+            .visible_entries
+            .iter()
+            .position(|entry| entry.path == path)
+    }
+
+    /// Highlights one row, or clears the highlight.
+    pub fn select(&self, tab_id: &str, path: Option<String>) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.select(path);
+        }
+    }
+
+    /// Shows or hides the path bar's input.
+    pub fn set_path_editing(&self, tab_id: &str, editing: bool) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.path_editing = editing;
+        }
+    }
+
+    fn start_load(
+        &self,
+        tab_id: &str,
+        connection: PtyConnectionOptions,
+        path: Option<String>,
+        history_target: Option<i32>,
+    ) -> bool {
+        let generation = {
+            let mut shared = self.shared();
+            let Some(state) = shared.tabs.get_mut(tab_id) else {
+                return false;
+            };
+            if !state.open {
+                return false;
+            }
+            let generation = state.begin_load(history_target);
+            shared.next_generation = generation;
+            generation
+        };
+        self.spawn_load(tab_id.to_owned(), connection, path, generation);
+        true
+    }
+
+    /// Replaces the loader that answers directory requests, for window tests.
+    #[cfg(test)]
+    pub fn set_loader(&self, loader: SftpDirectoryLoader) {
+        *self.loader.lock().unwrap_or_else(PoisonError::into_inner) = loader;
+    }
+
+    fn spawn_load(
+        &self,
+        tab_id: String,
+        connection: PtyConnectionOptions,
+        path: Option<String>,
+        generation: u64,
+    ) {
+        let loader = self
+            .loader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let wake = Arc::clone(&self.wake);
+        let shared = Arc::clone(&self.shared);
+        self.runtime.spawn(async move {
+            let request = SftpListRequest {
+                tab_id: tab_id.clone(),
+                connection,
+                path,
+            };
+            let outcome = (loader)(request).await;
+            if apply_outcome(&shared, &tab_id, generation, outcome) {
+                (wake)();
+            }
+        });
+    }
+
+    fn shared(&self) -> MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn apply_outcome(
+    shared: &Mutex<Shared>,
+    tab_id: &str,
+    generation: u64,
+    outcome: Result<SftpDirectoryListing, String>,
+) -> bool {
+    let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(state) = shared.tabs.get_mut(tab_id) else {
+        return false;
+    };
+    match outcome {
+        Ok(listing) => state.apply_listing(generation, listing),
+        Err(error) => state.apply_error(generation, error),
+    }
+}
