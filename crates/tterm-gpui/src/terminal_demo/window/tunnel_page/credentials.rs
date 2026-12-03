@@ -8,10 +8,15 @@
 
 use std::collections::HashMap;
 
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, Subscription, Window};
 use tterm_core::tunnel::credentials::{
     CredentialKind, CredentialRequest, JumpCredentials, TunnelCredentials,
 };
 use tterm_core::tunnel::types::TunnelRule;
+
+use super::view::TunnelPageView;
 
 /// The form field key of one secret: its host and the kind of secret.
 ///
@@ -123,6 +128,105 @@ impl CredentialFlowState {
     /// The answers to submit for this round, carrying earlier rounds along.
     pub fn submitted(&self, values: &HashMap<String, String>, remember: bool) -> TunnelCredentials {
         merge_credentials(&self.entered, &self.requests, values, remember)
+    }
+}
+
+/// The open credentials dialog: the flow, one masked input per request and
+/// the save-in-storage choice.
+pub(super) struct TunnelCredentialsModalState {
+    pub(super) flow: CredentialFlowState,
+    pub(super) inputs: HashMap<String, Entity<InputState>>,
+    pub(super) remember: bool,
+    _changes: Vec<Subscription>,
+}
+
+impl TunnelCredentialsModalState {
+    /// Builds the dialog for `flow` and focuses its first field.
+    pub(super) fn new(
+        flow: CredentialFlowState,
+        window: &mut Window,
+        cx: &mut Context<TunnelPageView>,
+    ) -> Self {
+        let mut state = Self {
+            flow,
+            inputs: HashMap::new(),
+            remember: false,
+            _changes: Vec::new(),
+        };
+        state.rebuild_inputs(window, cx);
+        state
+    }
+
+    /// Replaces the round's requests, dropping every typed secret.
+    pub(super) fn replace_requests(
+        &mut self,
+        requests: Vec<CredentialRequest>,
+        entered: TunnelCredentials,
+        window: &mut Window,
+        cx: &mut Context<TunnelPageView>,
+    ) {
+        self.flow.entered = entered;
+        self.flow.requests = requests;
+        self.flow.busy = false;
+        self.rebuild_inputs(window, cx);
+    }
+
+    pub(super) fn set_remember(&mut self, remember: bool) {
+        self.remember = remember;
+    }
+
+    /// Wipes every typed secret and hides it again, keeping the fields.
+    pub(super) fn clear_inputs(&mut self, window: &mut Window, cx: &mut Context<TunnelPageView>) {
+        let inputs = self.inputs.values().cloned().collect::<Vec<_>>();
+        for input in inputs {
+            input.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+                input.set_masked(true, window, cx);
+            });
+        }
+    }
+
+    /// The current answer for every requested secret.
+    pub(super) fn values(&self, cx: &App) -> HashMap<String, String> {
+        self.flow
+            .requests
+            .iter()
+            .filter_map(|request| {
+                let key = credential_field_key(request);
+                let input = self.inputs.get(&key)?;
+                Some((key, input.read(cx).value().to_string()))
+            })
+            .collect()
+    }
+
+    pub(super) fn is_complete(&self, cx: &App) -> bool {
+        self.flow.is_complete(&self.values(cx))
+    }
+
+    fn rebuild_inputs(&mut self, window: &mut Window, cx: &mut Context<TunnelPageView>) {
+        self._changes.clear();
+        self.inputs.clear();
+        for request in &self.flow.requests {
+            let key = credential_field_key(request);
+            let input = cx.new(|cx| InputState::new(window, cx).masked(true));
+            self._changes.push(
+                cx.subscribe_in(&input, window, |_this, _, event, _window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                }),
+            );
+            self.inputs.insert(key, input);
+        }
+        let first = self
+            .flow
+            .requests
+            .first()
+            .and_then(|request| self.inputs.get(&credential_field_key(request)))
+            .cloned();
+        if let Some(first) = first {
+            first.update(cx, |input, cx| input.focus(window, cx));
+        }
     }
 }
 

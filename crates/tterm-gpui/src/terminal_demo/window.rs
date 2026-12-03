@@ -50,11 +50,10 @@ mod terminal_font;
 #[cfg(test)]
 mod terminal_font_tests;
 mod title;
-/// The Port Forwarding page.
-///
-/// Its draft, credential and action helpers are public: the page's dialogs and
-/// cards call them, and they are prepared before those dialogs exist.
-pub mod tunnel_page;
+/// The Port Forwarding page, its dialogs and its card actions.
+pub(super) mod tunnel_page;
+#[cfg(test)]
+mod tunnel_page_flow_tests;
 #[cfg(test)]
 mod tunnel_page_tests;
 use failed_tab::{FailedTab, failed, saved_agent_resume};
@@ -701,7 +700,7 @@ impl Render for Prototype {
         let content = if self.settings_is_open() {
             self.settings_page(window, cx)
         } else if tunnel_page_open {
-            self.tunnel_page(cx)
+            self.tunnel_page(window, cx)
         } else {
             div()
                 .size_full()

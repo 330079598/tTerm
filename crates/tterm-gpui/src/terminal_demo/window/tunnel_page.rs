@@ -14,12 +14,21 @@ use tterm_ui::tokens::theme::Theme;
 
 use super::{Locale, Prototype};
 
-pub mod actions;
-pub mod credentials;
-pub mod data;
-pub mod draft;
+pub(super) mod actions;
+mod confirm;
+pub(super) mod confirm_dialog;
+pub(super) mod credentials;
+pub(super) mod credentials_dialog;
+pub(super) mod data;
+pub(super) mod draft;
+mod editor;
+pub(super) mod editor_dialog;
+mod editor_fields;
+mod modal;
+mod operations;
 mod route;
-mod view;
+mod start;
+pub(super) mod view;
 mod wiring;
 
 pub(super) const OPEN_BUTTON_ID: &str = "tunnel-page-open";
@@ -42,8 +51,12 @@ impl TunnelPage {
         theme: Theme,
         cx: &mut Context<Prototype>,
     ) -> Self {
-        let data = cx.new(|cx| data::TunnelPageData::new(services, cx));
-        let view = cx.new(|_| view::TunnelPageView::new(locale, theme));
+        let data = cx.new(|cx| data::TunnelPageData::new(Arc::clone(&services), cx));
+        let actions = operations::PageActions {
+            services,
+            data: data.clone(),
+        };
+        let view = cx.new(|cx| view::TunnelPageView::new(locale, theme, cx).with_actions(actions));
         cx.observe(&data, |_, _, cx| cx.notify()).detach();
         Self {
             data,
@@ -56,6 +69,24 @@ impl TunnelPage {
     pub(super) fn apply_status(&mut self, status: TunnelStatus, cx: &mut Context<Prototype>) {
         self.data
             .update(cx, |data, cx| data.apply_status(status, cx));
+    }
+
+    /// Closes the open tunnel dialog, if any, and reports whether it did.
+    ///
+    /// The window's Escape handler asks this first, so losing the dialog does
+    /// not also lose the page behind it.
+    pub(super) fn dismiss_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Prototype>,
+    ) -> bool {
+        self.view
+            .update(cx, |view, cx| view.dismiss_dialog(window, cx))
+    }
+
+    #[cfg(test)]
+    pub(super) fn view_entity(&self) -> &Entity<view::TunnelPageView> {
+        &self.view
     }
 
     /// Replaces the page palette without rebuilding its data or route.
@@ -81,6 +112,9 @@ impl Prototype {
     pub(super) fn open_tunnel_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_active_search(window, cx);
         if self.tunnel_page_is_open() {
+            self.ui.tunnel_page.view.update(cx, |view, cx| {
+                view.set_visible(true, cx);
+            });
             self.ui.tunnel_page.data.update(cx, |data, cx| {
                 data.open(cx);
                 data.refresh(cx);
@@ -100,6 +134,9 @@ impl Prototype {
         let focus = self.tabs.active().view.read(cx).focus_handle();
         self.ui.tunnel_page.restore_focus = Some(focus);
         self.ui.tunnel_page.open = true;
+        self.ui.tunnel_page.view.update(cx, |view, cx| {
+            view.set_visible(true, cx);
+        });
         self.ui
             .tunnel_page
             .data
@@ -113,6 +150,9 @@ impl Prototype {
             return;
         }
         self.ui.tunnel_page.open = false;
+        self.ui.tunnel_page.view.update(cx, |view, cx| {
+            view.set_visible(false, cx);
+        });
         self.ui
             .tunnel_page
             .data
@@ -132,12 +172,16 @@ impl Prototype {
     }
 
     /// Renders the page body while the title bar and tab strip stay mounted.
-    pub(super) fn tunnel_page(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    pub(super) fn tunnel_page(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let model = self.ui.tunnel_page.data.read(cx).model().clone();
         self.ui
             .tunnel_page
             .view
-            .update(cx, |view, cx| view.render_page(&model, cx))
+            .update(cx, |view, cx| view.render_page(&model, window, cx))
     }
 
     pub(super) fn tunnel_page_title(&self, cx: &App) -> String {

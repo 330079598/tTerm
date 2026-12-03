@@ -97,7 +97,8 @@ impl TunnelPageView {
                             )),
                     ),
             )
-            .child(self.route(row, cx));
+            .child(self.route(row, cx))
+            .child(self.card_actions(row, cx));
         let footer = div()
             .id(format!("tunnel-card-footer-{id}"))
             .debug_selector(move || footer_selector)
@@ -113,6 +114,8 @@ impl TunnelPageView {
         card.child(footer)
     }
 
+    /// The interactive row under the route: start or stop, copy, open, edit,
+    /// reset and delete. A read-only snapshot draws them disabled.
     fn card_metadata(
         &self,
         row: &TunnelRow,

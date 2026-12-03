@@ -33,7 +33,7 @@ struct Page {
 }
 
 impl Render for Page {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .w(px(VIEWPORT_WIDTH))
             .h(px(VIEWPORT_HEIGHT))
@@ -41,7 +41,7 @@ impl Render for Page {
             .flex_col()
             .child(
                 self.view
-                    .update(cx, |view, cx| view.render_page(&self.model, cx)),
+                    .update(cx, |view, cx| view.render_page(&self.model, window, cx)),
             )
     }
 }
@@ -262,7 +262,7 @@ fn capture(cx: &mut App, model: TunnelPageModel, image_path: &Path) {
     };
     let (handle, _) = gpui_kit::open_window(options, cx, |_, cx| {
         let locale = cx.new(|_| Locale::new(Language::En));
-        let view = cx.new(|_| TunnelPageView::new(locale, DARK));
+        let view = cx.new(|cx| TunnelPageView::new(locale, DARK, cx));
         cx.new(|_| Page { view, model })
     })
     .expect("the tunnel page window opens");

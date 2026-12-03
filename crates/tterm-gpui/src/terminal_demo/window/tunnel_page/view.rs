@@ -1,21 +1,26 @@
-//! The read-only Port Forwarding page.
+//! The Port Forwarding page.
 //!
-//! The route controller owns loading, reloading and every tunnel action. This
-//! view renders one immutable snapshot and deliberately offers no buttons for
-//! operations it does not perform. The card, route and formatting details live
-//! in child modules so the page shell stays easy to scan.
+//! The data entity owns loading, polling and the last live status; this view
+//! renders one snapshot and the dialogs and card actions that change it. The
+//! interactive state lives in sibling modules so this shell stays a layout.
 
 mod card;
+mod card_actions;
 mod format;
 mod route;
+#[cfg(test)]
+mod test_access;
 #[cfg(test)]
 mod visual_tests;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, FontWeight, Role, Stateful, div, px};
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Role, Stateful, Window, div, px,
+};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_ui::components::icons::{WAYPOINTS, icon};
+use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::icons::{PLUS, WAYPOINTS, icon};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -23,7 +28,12 @@ use tterm_ui::tokens::theme::Theme;
 use self::format::now_unix_ms;
 use crate::locale::Locale;
 
+use super::confirm::TunnelConfirmState;
+use super::credentials::TunnelCredentialsModalState;
 use super::data::{TunnelPageModel, TunnelPageState};
+use super::editor::TunnelEditorState;
+use super::operations::PageActions;
+use super::{confirm_dialog, credentials_dialog, editor_dialog};
 
 /// The page root, usable by the route tests.
 pub const TUNNEL_PAGE_ID: &str = "tunnel-page";
@@ -45,6 +55,12 @@ pub const TUNNEL_PAGE_LOADING_ID: &str = "tunnel-page-loading";
 pub const TUNNEL_PAGE_ERROR_ID: &str = "tunnel-page-error";
 /// The empty-state panel.
 pub const TUNNEL_PAGE_EMPTY_ID: &str = "tunnel-page-empty";
+/// The header's new-tunnel button.
+pub const TUNNEL_PAGE_ADD_ID: &str = "tunnel-page-add";
+/// The dismissible banner above the list after a failed action.
+pub const TUNNEL_PAGE_ACTION_ERROR_ID: &str = "tunnel-page-action-error";
+/// The banner's dismiss button.
+pub const TUNNEL_PAGE_ACTION_ERROR_DISMISS_ID: &str = "tunnel-page-action-error-dismiss";
 
 const HEADER_PADDING_X: f32 = 24.0;
 const HEADER_PADDING_Y: f32 = 15.0;
@@ -55,13 +71,64 @@ const EMPTY_PADDING_Y: f32 = 64.0;
 /// The entity the route log lists and the window renders.
 pub struct TunnelPageView {
     locale: Entity<Locale>,
-    theme: Theme,
+    pub(super) theme: Theme,
+    pub(super) focus: FocusHandle,
+    pub(super) actions: Option<PageActions>,
+    pub(super) editor: Option<TunnelEditorState>,
+    pub(super) credentials: Option<TunnelCredentialsModalState>,
+    pub(super) confirm: Option<TunnelConfirmState>,
+    pub(super) action_error: Option<String>,
+    pub(super) busy_rule_id: Option<String>,
+    /// Whether the page is rendered; a result that lands after it closes is
+    /// dropped instead of reopening a dialog nobody asked for.
+    pub(super) visible: bool,
 }
 
 impl TunnelPageView {
     /// Creates a view that reads translated labels from `locale`.
-    pub fn new(locale: Entity<Locale>, theme: Theme) -> Self {
-        Self { locale, theme }
+    ///
+    /// The snapshot-only form leaves the card actions disabled; the window
+    /// calls [`Self::with_actions`] so production can start and edit tunnels.
+    pub fn new(locale: Entity<Locale>, theme: Theme, cx: &mut Context<Self>) -> Self {
+        Self {
+            locale,
+            theme,
+            focus: cx.focus_handle(),
+            actions: None,
+            editor: None,
+            credentials: None,
+            confirm: None,
+            action_error: None,
+            busy_rule_id: None,
+            visible: false,
+        }
+    }
+
+    /// Wires the page to the services and data its actions use.
+    pub(super) fn with_actions(mut self, actions: PageActions) -> Self {
+        self.actions = Some(actions);
+        self
+    }
+
+    /// Whether the page can write; false only for a read-only snapshot.
+    pub(super) fn is_interactive(&self) -> bool {
+        self.actions.is_some()
+    }
+
+    /// Marks the page shown or hidden; hiding drops every dialog so a typed
+    /// secret never outlives the visit.
+    pub(super) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        if visible {
+            return;
+        }
+        let had_state = self.editor.take().is_some();
+        let had_state = self.credentials.take().is_some() || had_state;
+        let had_state = self.confirm.take().is_some() || had_state;
+        let had_state = self.action_error.take().is_some() || had_state;
+        if had_state {
+            cx.notify();
+        }
     }
 
     /// Applies a theme without rebuilding the page entity.
@@ -73,19 +140,27 @@ impl TunnelPageView {
         cx.notify();
     }
 
-    /// Renders one loading, failure, empty or tunnel-list snapshot.
-    pub fn render_page(&self, model: &TunnelPageModel, cx: &mut Context<Self>) -> AnyElement {
+    /// Renders one loading, failure, empty or tunnel-list snapshot, with the
+    /// open dialog above it.
+    pub fn render_page(
+        &self,
+        model: &TunnelPageModel,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = self.theme.colors;
         let now = now_unix_ms();
         div()
             .id(TUNNEL_PAGE_ID)
             .debug_selector(|| TUNNEL_PAGE_ID.to_string())
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .bg(hsla(colors.background, 1.0))
             .text_color(hsla(colors.foreground, 1.0))
             .child(self.header(model, cx))
+            .children(self.action_error_banner(cx))
             .child(
                 div()
                     .id(TUNNEL_PAGE_CONTENT_ID)
@@ -96,7 +171,27 @@ impl TunnelPageView {
                     .p(px(CONTENT_PADDING))
                     .child(self.body(model, now, cx)),
             )
+            .children(self.dialog_layer(model, window, cx))
             .into_any_element()
+    }
+
+    /// The topmost open dialog, drawn over the page.
+    fn dialog_layer(
+        &self,
+        model: &TunnelPageModel,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.credentials.is_some() {
+            return Some(credentials_dialog::render(self, window, cx));
+        }
+        if self.confirm.is_some() {
+            return Some(confirm_dialog::render(self, cx));
+        }
+        if self.editor.is_some() {
+            return Some(editor_dialog::render(self, model, cx));
+        }
+        None
     }
 
     fn header(&self, model: &TunnelPageModel, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -157,6 +252,71 @@ impl TunnelPageView {
                             .child(summary),
                     ),
             )
+            .child(self.add_button(cx))
+    }
+
+    fn add_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let label = self.text(cx, keys::tunnels::NEW);
+        let enabled = self.is_interactive();
+        let mut add = button(
+            TUNNEL_PAGE_ADD_ID,
+            label.clone(),
+            Variant::Outline,
+            ButtonSize::Sm,
+            ButtonState {
+                disabled: !enabled,
+                ..ButtonState::default()
+            },
+            self.theme,
+        )
+        .debug_selector(|| TUNNEL_PAGE_ADD_ID.to_string())
+        .role(Role::Button)
+        .aria_label(label)
+        .child(icon(PLUS, hsla(self.theme.colors.foreground, 1.0), 14.0));
+        if enabled {
+            add = add.on_click(cx.listener(|this, _, window, cx| {
+                this.open_editor(None, window, cx);
+            }));
+        }
+        add
+    }
+
+    /// The dismissible failure banner below the header.
+    fn action_error_banner(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let message = self.action_error.as_deref()?;
+        let colors = self.theme.colors;
+        let dismiss = self.text(cx, keys::COMMON_CLOSE);
+        let dismiss_button = button(
+            TUNNEL_PAGE_ACTION_ERROR_DISMISS_ID,
+            "×",
+            Variant::Ghost,
+            ButtonSize::IconXs,
+            ButtonState::default(),
+            self.theme,
+        )
+        .debug_selector(|| TUNNEL_PAGE_ACTION_ERROR_DISMISS_ID.to_string())
+        .role(Role::Button)
+        .aria_label(dismiss)
+        .on_click(cx.listener(|this, _, _, cx| this.dismiss_action_error(cx)));
+        Some(
+            div()
+                .id(TUNNEL_PAGE_ACTION_ERROR_ID)
+                .debug_selector(|| TUNNEL_PAGE_ACTION_ERROR_ID.to_string())
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .border_b(px(1.0))
+                .border_color(hsla(colors.destructive, 0.5))
+                .bg(hsla(colors.destructive, 0.1))
+                .px(px(HEADER_PADDING_X))
+                .py(px(8.0))
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(hsla(colors.destructive, 1.0))
+                .child(div().min_w(px(0.0)).child(message.to_string()))
+                .child(dismiss_button),
+        )
     }
 
     fn body(&self, model: &TunnelPageModel, now: u64, cx: &mut Context<Self>) -> AnyElement {
@@ -203,7 +363,14 @@ impl TunnelPageView {
     fn empty(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = self.theme.colors;
         let title = self.text(cx, keys::tunnels::EMPTY_TITLE);
-        let description = self.text(cx, keys::tunnels::EMPTY_DESCRIPTION_READ_ONLY);
+        let description = self.text(
+            cx,
+            if self.is_interactive() {
+                keys::tunnels::EMPTY_DESCRIPTION
+            } else {
+                keys::tunnels::EMPTY_DESCRIPTION_READ_ONLY
+            },
+        );
         div()
             .id(TUNNEL_PAGE_EMPTY_ID)
             .debug_selector(|| TUNNEL_PAGE_EMPTY_ID.to_string())
@@ -245,21 +412,27 @@ impl TunnelPageView {
             )
     }
 
-    fn text(&self, cx: &App, key: TranslationKey) -> String {
+    pub(super) fn text(&self, cx: &App, key: TranslationKey) -> String {
         self.locale
             .read(cx)
             .text(key)
             .unwrap_or_else(|error| fallback_text(key, error))
     }
 
-    fn text_count(&self, cx: &App, key: TranslationKey, count: u64) -> String {
+    pub(super) fn text_count(&self, cx: &App, key: TranslationKey, count: u64) -> String {
         self.locale
             .read(cx)
             .translate(TranslationRequest::new(key).count(count as f64))
             .unwrap_or_else(|error| fallback_text(key, error))
     }
 
-    fn text_arg(&self, cx: &App, key: TranslationKey, name: &'static str, value: &str) -> String {
+    pub(super) fn text_arg(
+        &self,
+        cx: &App,
+        key: TranslationKey,
+        name: &'static str,
+        value: &str,
+    ) -> String {
         let arguments = [(name, ArgumentValue::Text(value))];
         self.locale
             .read(cx)
