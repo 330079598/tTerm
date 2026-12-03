@@ -217,21 +217,29 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if position == 0 {
-            return false;
-        }
         let cards = self.splits.card_active_ids();
-        if let Some(id) = cards.get(position - 1) {
+        let tunnel_open = self.tunnel_page_is_open();
+        let settings_open = self.settings_tab_is_open();
+        let position = if position == 9 {
+            cards.len() + usize::from(tunnel_open) + usize::from(settings_open)
+        } else {
+            position
+        };
+        let Some(index) = position.checked_sub(1) else {
+            return false;
+        };
+        if let Some(id) = cards.get(index) {
+            if *id == self.tabs.active_id() && !tunnel_open && !self.settings_is_open() {
+                return false;
+            }
             self.select_tab(*id, window, cx);
             return true;
         }
-        let page_position = position - cards.len();
-        if self.tunnel_page_is_open() && page_position == 1 {
+        if tunnel_open && index == cards.len() {
             self.open_tunnel_page(window, cx);
             return true;
         }
-        let settings_position = page_position - usize::from(self.tunnel_page_is_open());
-        if self.settings_tab_is_open() && settings_position == 1 {
+        if settings_open && index == cards.len() + usize::from(tunnel_open) {
             self.open_settings(window, cx);
             return true;
         }
