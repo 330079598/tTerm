@@ -68,29 +68,29 @@
 
 ## 连接
 
-| 功能                           | Tauri 实现                                                                                 | GPUI 实现                                                                               | 状态   | 验收证据与剩余工作                                                                                                                                                             |
-| ------------------------------ | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 已保存连接列表、分组树与搜索   | `src/components/ProfilesPanel/`                                                            | `terminal_demo/window/saved_connections/listing/`                                       | 进行中 | [连接列表 macOS 验收](reports/P4-01-ssh-library-macos.md)：树、搜索、折叠和最近使用已实测；长列表与跨平台待补。                                                                |
-| 分组管理、拖放、多选与批量删除 | `src/components/SettingsDialog/ProfileGroups*`、`ProfileDragRow.tsx`                       | `saved_connections/group_admin.rs`、`move_to_group.rs`、`delete_selected.rs`            | 进行中 | 多选、批量移动到已有分组/未分组、二次确认批量删除、分组新建/重命名/删除已接入并有 UI 测试；拖放移动和完整桌面验收仍待补。                                                      |
-| 连接编辑器基础字段             | `src/components/ConnectionDialog/`                                                         | `saved_connections/editor.rs`、`profile/`                                               | 进行中 | 已支持名称、主机、端口、用户名、分组、密码/私钥；与 Tauri 保存字段的完整对照待补。                                                                                             |
-| 连接编辑器高级字段             | `src/components/ConnectionDialog/`                                                         | `saved_connections/editor/{auth_view,jump_hosts,proxy,session_view,test_connection}.rs` | 进行中 | 密码/私钥+口令+证书/Agent+转发/交互认证、sudo、keepalive、编码、会话自定义、连接测试、多跳跳板机与代理选择已合入；串口字段与双端逐字段验收待补。                               |
-| SSH 配置导入                   | `src/components/SshConfigImportDialog/`                                                    | `saved_connections/import/`                                                             | 进行中 | [P4-03](reports/P4-03-ssh-config-import.md) 与[来源选择](reports/P3-11-P4-03-picker-acceptance.md) 已通过自动验收；系统选择窗口本身和跨平台桌面待复核。                        |
-| 认证、主机密钥与跳板信息提示   | `TerminalTab/HostKeyPromptDialog.tsx`、`SshAuthPromptDialog.tsx`、`JumpHostInfoDialog.tsx` | `terminal_demo/window/ssh_prompts/`                                                     | 进行中 | P4-04 已合入主机密钥（未知/不匹配）、SSH 认证（多字段/sudo/跳板/retry）、ProxyCommand 审批与跳板链信息模态框，32 项窗口测试与回环 SSH 集成通过；隧道凭据、真实桌面与视觉待补。 |
-| 代理服务器管理                 | `src/components/SettingsDialog/ProxySettingsTab.tsx`、`ProxyServerDialog.tsx`              | `crates/tterm-gpui/src/proxy_setting/`、`settings_page/proxies.rs`                      | 进行中 | 已接入默认代理（含缺失告警）、SOCKS5/HTTP/Command 增删改、密码保存/清除、删除引用计数及默认项清理；跨端桌面互写与整页视觉待补。                                                |
-| 已知主机、SSH 密钥与密钥库     | `src/components/SettingsDialog/KnownHostsCard.tsx`、`SshKeysCard.tsx`                      | `crates/tterm-core/src/ssh/store.rs`、`key_file.rs`                                     | 未开始 | core 存储存在；GPUI 没有已知主机、密钥导入、密钥库解锁或密钥存储方式界面。                                                                                                     |
+| 功能                           | Tauri 实现                                                                                 | GPUI 实现                                                                               | 状态   | 验收证据与剩余工作                                                                                                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 已保存连接列表、分组树与搜索   | `src/components/ProfilesPanel/`                                                            | `terminal_demo/window/saved_connections/listing/`                                       | 进行中 | [连接列表 macOS 验收](reports/P4-01-ssh-library-macos.md)：树、搜索、折叠和最近使用已实测；长列表与跨平台待补。                                                                                           |
+| 分组管理、拖放、多选与批量删除 | `src/components/SettingsDialog/ProfileGroups*`、`ProfileDragRow.tsx`                       | `saved_connections/group_admin.rs`、`move_to_group.rs`、`delete_selected.rs`            | 进行中 | 多选、批量移动到已有分组/未分组、二次确认批量删除、分组新建/重命名/删除已接入并有 UI 测试；拖放移动和完整桌面验收仍待补。                                                                                 |
+| 连接编辑器基础字段             | `src/components/ConnectionDialog/`                                                         | `saved_connections/editor.rs`、`profile/`                                               | 进行中 | 已支持名称、主机、端口、用户名、分组、密码/私钥；与 Tauri 保存字段的完整对照待补。                                                                                                                        |
+| 连接编辑器高级字段             | `src/components/ConnectionDialog/`                                                         | `saved_connections/editor/{auth_view,jump_hosts,proxy,session_view,test_connection}.rs` | 进行中 | 密码/私钥+口令+证书/Agent+转发/交互认证、sudo、keepalive、编码、会话自定义、连接测试、多跳跳板机与代理选择已合入；串口字段与双端逐字段验收待补。                                                          |
+| SSH 配置导入                   | `src/components/SshConfigImportDialog/`                                                    | `saved_connections/import/`                                                             | 进行中 | [P4-03](reports/P4-03-ssh-config-import.md) 与[来源选择](reports/P3-11-P4-03-picker-acceptance.md) 已通过自动验收；系统选择窗口本身和跨平台桌面待复核。                                                   |
+| 认证、主机密钥与跳板信息提示   | `TerminalTab/HostKeyPromptDialog.tsx`、`SshAuthPromptDialog.tsx`、`JumpHostInfoDialog.tsx` | `terminal_demo/window/ssh_prompts/`、`tunnel_page/credentials_dialog.rs`                | 进行中 | P4-04/P4-08 已合入主机密钥（含 `"tunnels"` 全局队列）、SSH 认证（多字段/sudo/跳板/retry）、ProxyCommand 审批、跳板链信息及隧道凭据弹窗，38 项 `ssh_prompts` 测试与回环 SSH 集成通过；真实桌面与视觉待补。 |
+| 代理服务器管理                 | `src/components/SettingsDialog/ProxySettingsTab.tsx`、`ProxyServerDialog.tsx`              | `crates/tterm-gpui/src/proxy_setting/`、`settings_page/proxies.rs`                      | 进行中 | 已接入默认代理（含缺失告警）、SOCKS5/HTTP/Command 增删改、密码保存/清除、删除引用计数及默认项清理；跨端桌面互写与整页视觉待补。                                                                           |
+| 已知主机、SSH 密钥与密钥库     | `src/components/SettingsDialog/KnownHostsCard.tsx`、`SshKeysCard.tsx`                      | `crates/tterm-core/src/ssh/store.rs`、`key_file.rs`                                     | 未开始 | core 存储存在；GPUI 没有已知主机、密钥导入、密钥库解锁或密钥存储方式界面。                                                                                                                                |
 
 ## 工具
 
-| 功能                     | Tauri 实现                                                                 | GPUI 实现                                             | 状态   | 验收证据与剩余工作                                                                                                |
-| ------------------------ | -------------------------------------------------------------------------- | ----------------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------- |
-| 端口转发只读页           | `src/components/TunnelsPanel/`                                             | `terminal_demo/window/tunnel_page/`                   | 进行中 | [P3-09 端口转发](reports/P3-09-tunnels.md)：列表、状态、主机和路由结构与 Tauri 一致；新建、编辑、启停和删除未接。 |
-| 隧道创建、启停与后台运行 | `src/components/TunnelsPanel/`                                             | `crates/tterm-core/src/tunnel/`                       | 未开始 | 只有 core 隧道服务；GPUI 没有编辑对话框、自动启动、凭据、通知或托盘入口。                                         |
-| SFTP 浏览器              | `src/components/SftpDrawer/`                                               | `crates/tterm-core/src/sftp/`                         | 未开始 | 只有 core SFTP 服务；GPUI 没有目录列表、路径栏、选择、上传下载、搜索、压缩或 sudo 模式界面。                      |
-| 传输管理器               | `src/components/TransferManager/`                                          | `crates/tterm-core/src/services/sftp.rs`              | 未开始 | 没有传输列表、进度、速度、剩余时间、取消、重试或清除已完成界面。                                                  |
-| 远程文件编辑器           | `src/components/RemoteFileEditor.tsx`、`CodeMirrorEditor.tsx`              | `crates/tterm-core/src/external_editor.rs`            | 未开始 | 没有按连接/身份/路径打开的远程文件标签、保存冲突检测、编码与换行保留、查找替换或语法高亮。                        |
-| 命令库、编写器与变量     | `src/components/CommandLibrary/`、`CommandComposer/`、`CommandVariables*`  | `crates/tterm-core/src/command_library/`、`composer/` | 未开始 | 只有 core 仓储与变量替换；GPUI 没有命令库列表、编辑器、标签管理、编写器或变量对话框。                             |
-| 广播输入                 | `src/components/BroadcastManager.tsx`、`TTermApp/useBroadcast*.ts`         | 无                                                    | 未开始 | 没有广播目标选择、开始/停止、视觉提示或编写器多终端发送。                                                         |
-| 主题库、编辑与导入       | `src/components/ThemeEditor/`、`ThemeGallery.tsx`、`ThemeImportDialog.tsx` | `theme_setting/library.rs`、`library_view.rs`         | 进行中 | 可搜索、筛选、预览和应用共享目录主题；自定义编辑、导入和复制不在本批。                                            |
+| 功能                     | Tauri 实现                                                                 | GPUI 实现                                                   | 状态   | 验收证据与剩余工作                                                                                                                                                                              |
+| ------------------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 端口转发只读页           | `src/components/TunnelsPanel/`                                             | `terminal_demo/window/tunnel_page/`                         | 进行中 | [P3-09 端口转发](reports/P3-09-tunnels.md) 已扩展为完整交互页（P4-08）；远端联调与整页视觉对照待补。                                                                                            |
+| 隧道创建、启停与后台运行 | `src/components/TunnelsPanel/`                                             | `terminal_demo/window/tunnel_page/`、`window/production.rs` | 进行中 | P4-08 已合入 Local/Remote/Dynamic 新建与编辑弹窗、启停/删除/流量归零、启动期自动启动、运行时凭据弹窗及 `"tunnels"` 主机密钥确认（45 项测试通过）；通知与托盘入口及实机验收待补。                |
+| SFTP 浏览器              | `src/components/SftpDrawer/`                                               | `crates/tterm-gpui/src/sftp_drawer/`                        | 进行中 | P4-05a 已合入可调宽停靠抽屉、快捷键开关、导航头、面包屑/可编辑路径栏、隐藏文件过滤与 6 列可排序 10,000+ 行虚拟表（17 项测试通过）；文件操作、上传下载、搜索、压缩与 sudo 模式（P4-05b–f）待补。 |
+| 传输管理器               | `src/components/TransferManager/`                                          | `crates/tterm-core/src/services/sftp.rs`                    | 未开始 | 没有传输列表、进度、速度、剩余时间、取消、重试或清除已完成界面。                                                                                                                                |
+| 远程文件编辑器           | `src/components/RemoteFileEditor.tsx`、`CodeMirrorEditor.tsx`              | `crates/tterm-core/src/external_editor.rs`                  | 未开始 | 没有按连接/身份/路径打开的远程文件标签、保存冲突检测、编码与换行保留、查找替换或语法高亮。                                                                                                      |
+| 命令库、编写器与变量     | `src/components/CommandLibrary/`、`CommandComposer/`、`CommandVariables*`  | `crates/tterm-core/src/command_library/`、`composer/`       | 未开始 | 只有 core 仓储与变量替换；GPUI 没有命令库列表、编辑器、标签管理、编写器或变量对话框。                                                                                                           |
+| 广播输入                 | `src/components/BroadcastManager.tsx`、`TTermApp/useBroadcast*.ts`         | 无                                                          | 未开始 | 没有广播目标选择、开始/停止、视觉提示或编写器多终端发送。                                                                                                                                       |
+| 主题库、编辑与导入       | `src/components/ThemeEditor/`、`ThemeGallery.tsx`、`ThemeImportDialog.tsx` | `theme_setting/library.rs`、`library_view.rs`               | 进行中 | 可搜索、筛选、预览和应用共享目录主题；自定义编辑、导入和复制不在本批。                                                                                                                          |
 
 ## 设置
 
@@ -129,12 +129,12 @@
 
 本表共列出 **75** 个功能行。按当前证据，状态分布为：
 
-| 状态     | 数量 | 说明                                                                                                                           |
-| -------- | ---- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 对齐     | 0    | 目前没有一项满足整卡对齐门槛；局部通过都记在“进行中”。                                                                         |
-| 进行中   | 43   | 终端与调色板、主题库、工作区、连接列表/高级编辑/P4-04 提示弹窗、代理管理、设置外壳与五页、数据迁移与 WebDAV 同步、只读隧道页。 |
-| 未开始   | 32   | SFTP、传输、远程编辑、命令库、广播、服务器监控、后置的串口/日志回放、其余 9 个设置页、平台能力与打包更新。                     |
-| 明确放弃 | 0    | 目前没有经决策人确认的放弃项。                                                                                                 |
+| 状态     | 数量 | 说明                                                                                                                                                  |
+| -------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 对齐     | 0    | 目前没有一项满足整卡对齐门槛；局部通过都记在“进行中”。                                                                                                |
+| 进行中   | 45   | 终端与调色板、主题库、工作区、连接列表/高级编辑/P4-04 提示弹窗、代理管理、设置外壳与五页、数据迁移与 WebDAV 同步、完整交互端口转发、SFTP 浏览第一期。 |
+| 未开始   | 30   | 传输管理器、远程编辑、命令库、广播、服务器监控、后置的串口/日志回放、其余 9 个设置页、平台能力与打包更新。                                            |
+| 明确放弃 | 0    | 目前没有经决策人确认的放弃项。                                                                                                                        |
 
 因此 **P4-27 不能签收**。P4-27 的验收要求“矩阵中没有未开始”，当前仍有大量未开始项；这不是文档遗漏，而是实现缺口。进入 P5-04 之前必须先消除这些行，或为每一项取得明确的放弃决策。
 
@@ -142,9 +142,9 @@
 
 按用户可感知的完整流程排序，影响最大的缺口是：
 
-1. **SFTP、传输管理器和远程文件编辑**没有界面，三条流程都只有 core 服务。
+1. **SFTP 后续能力（P4-05b–f 文件操作/上传下载/搜索/压缩/sudo）、传输管理器和远程文件编辑**尚未完成界面（SFTP 第一期只读浏览抽屉已合入）。
 2. **设置页 14 页中已有 5 页可操作**（`proxies`、`appearance`、`terminal`、`shells`、`data-migration`），其余 9 页（`profile-groups`、`connection`、`highlight`、`notifications`、`keymap`、`logging`、`security`、`general`、`updates`）尚无入口。
-3. **工具类功能缺失**：隧道启停编辑、命令库、编写器、广播、自定义主题编辑与导入、服务器监控、串口、日志回放和 ZMODEM。
+3. **工具类功能缺失**：命令库、编写器、广播、自定义主题编辑与导入、服务器监控、串口、日志回放和 ZMODEM。
 4. **应用级能力缺失**：关于/许可、更新、系统集成、agent 集成、无障碍和打包。
 
 ## 填写
