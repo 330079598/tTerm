@@ -3,9 +3,9 @@
 //! The form edits the address, the group path, the sign-in method and the
 //! connection options it shows. It never reads a saved secret back: the
 //! password, passphrase and sudo password are only ever what the user typed in
-//! this edit. Saving goes through [`super::super::profile`], which keeps every
-//! field the form does not show untouched, so the loaded [`ProfileDraft`] is
-//! kept as the base the visible fields are written over.
+//! this edit. Saving goes through [`super::super::profile`], and the draft it
+//! writes is built from the values the form holds, so every option that was
+//! not shown keeps what was loaded into it.
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, Window};
@@ -102,9 +102,6 @@ pub(crate) struct EditorValues {
 pub(crate) struct Editor {
     /// `None` creates a profile; `Some` edits that exact saved id.
     pub(super) id: Option<String>,
-    /// Every field the form loaded, so a save keeps the jump hosts, proxy and
-    /// session options this batch does not show.
-    pub(super) base: ProfileDraft,
     pub(super) name: Entity<InputState>,
     pub(super) group_path: Entity<InputState>,
     pub(super) host: Entity<InputState>,
@@ -204,7 +201,6 @@ impl Editor {
         let session = SessionEditorState::new(placeholders.login_script.clone(), window, cx);
         Self {
             id,
-            base: ProfileDraft::default(),
             name,
             group_path,
             host,
@@ -354,7 +350,6 @@ impl Editor {
         self.session.apply_draft(&draft, window, cx);
         // A result for the profile this draft replaced must not paint here.
         self.connection_test.reset();
-        self.base = draft;
         self.loading = false;
         self.load_failed = false;
         self.refresh_password_placeholder(window, cx);
@@ -494,13 +489,8 @@ pub(crate) fn invalid_field(values: &EditorValues) -> Option<EditorField> {
     None
 }
 
-/// Builds the model draft over the loaded profile, so every field this form
-/// does not show keeps the value the profile was loaded with.
-pub(crate) fn build_draft(
-    id: Option<String>,
-    base: &ProfileDraft,
-    values: EditorValues,
-) -> ProfileDraft {
+/// Builds the model draft from the values the form read, defaulting the port.
+pub(crate) fn build_draft(id: Option<String>, values: EditorValues) -> ProfileDraft {
     let port = normalized_port(&values);
     ProfileDraft {
         id,
@@ -536,7 +526,6 @@ pub(crate) fn build_draft(
         tab_icon: values.tab_icon,
         group_path: values.group_path,
         group_changed: values.group_changed,
-        ..base.clone()
     }
 }
 

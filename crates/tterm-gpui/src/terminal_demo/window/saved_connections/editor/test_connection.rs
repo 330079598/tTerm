@@ -163,7 +163,7 @@ impl SavedConnectionsUi {
         }
         let draft = {
             let editor = self.editor.as_ref()?;
-            build_draft(editor.id.clone(), &editor.base, values)
+            build_draft(editor.id.clone(), values)
         };
         if let Err(error) = super::super::profile::validate_draft(&draft) {
             let field = super::editor_field_for_draft_field(&error.field);

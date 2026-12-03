@@ -670,7 +670,7 @@ fn a_draft_writes_the_session_choices_the_form_reads() {
         }),
         ..blank_values()
     };
-    let draft = build_draft(None, &ProfileDraft::default(), values);
+    let draft = build_draft(None, values);
     assert_eq!(draft.terminal_theme, "ocean");
     assert_eq!(draft.highlight_set, "off");
     assert_eq!(draft.login_script, "cd /srv\nsudo -i");

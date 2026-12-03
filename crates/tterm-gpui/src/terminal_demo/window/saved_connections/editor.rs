@@ -415,7 +415,7 @@ impl SavedConnectionsUi {
             let Some(editor) = self.editor.as_ref() else {
                 return;
             };
-            build_draft(editor.id.clone(), &editor.base, values)
+            build_draft(editor.id.clone(), values)
         };
         if let Err(error) = super::profile::validate_draft(&draft) {
             self.fail_editor_error(error, window, cx);
@@ -574,11 +574,7 @@ impl SavedConnectionsUi {
     #[cfg(test)]
     pub(super) fn editor_draft_for_test(&self, cx: &App) -> Option<ProfileDraft> {
         let editor = self.editor.as_ref()?;
-        Some(build_draft(
-            editor.id.clone(),
-            &editor.base,
-            editor.values(cx),
-        ))
+        Some(build_draft(editor.id.clone(), editor.values(cx)))
     }
 
     #[cfg(test)]

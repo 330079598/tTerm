@@ -226,11 +226,9 @@ impl Prototype {
             return true;
         }
         let page_position = position - cards.len();
-        if self.tunnel_page_is_open() {
-            if page_position == 1 {
-                self.open_tunnel_page(window, cx);
-                return true;
-            }
+        if self.tunnel_page_is_open() && page_position == 1 {
+            self.open_tunnel_page(window, cx);
+            return true;
         }
         let settings_position = page_position - usize::from(self.tunnel_page_is_open());
         if self.settings_tab_is_open() && settings_position == 1 {

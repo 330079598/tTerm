@@ -425,11 +425,7 @@ fn editing_keeps_the_id_and_unrelated_fields(cx: &mut TestAppContext) {
         assert_eq!(values.key_path, "~/.ssh/id_ed25519");
         assert_eq!(values.group_path, "Prod / Web");
         assert!(!values.group_changed);
-        let draft = build_draft(
-            Some("edit-me".to_string()),
-            &ProfileDraft::default(),
-            values,
-        );
+        let draft = build_draft(Some("edit-me".to_string()), values);
         assert_eq!(draft.id.as_deref(), Some("edit-me"));
         assert_eq!(draft.host, "old.example");
         assert_eq!(draft.port, "2222");
@@ -948,7 +944,7 @@ fn loading_a_profile_keeps_the_options_this_form_does_not_show(cx: &mut TestAppC
 }
 
 #[test]
-fn draft_building_defaults_the_port_and_keeps_hidden_fields() {
+fn draft_building_defaults_the_port_and_copies_the_values() {
     let values = EditorValues {
         port: String::new(),
         key_path: "~/.ssh/keep".to_string(),
@@ -957,7 +953,7 @@ fn draft_building_defaults_the_port_and_keeps_hidden_fields() {
         ..blank_values()
     };
     assert_eq!(invalid_field(&values), None);
-    let draft = build_draft(None, &ProfileDraft::default(), values);
+    let draft = build_draft(None, values);
     assert_eq!(draft.port, "22");
     assert_eq!(draft.key_path, "~/.ssh/keep");
     assert_eq!(draft.group_path, "Prod / Web");
@@ -996,7 +992,7 @@ fn draft_building_defaults_the_port_and_keeps_hidden_fields() {
 }
 
 #[test]
-fn build_draft_keeps_the_loaded_fields_the_form_does_not_show() {
+fn build_draft_writes_the_jump_hosts_and_proxy_it_was_given() {
     let base = ProfileDraft {
         id: Some("kept".to_string()),
         use_jump_host: true,
@@ -1010,7 +1006,6 @@ fn build_draft_keeps_the_loaded_fields_the_form_does_not_show() {
     };
     let draft = build_draft(
         Some("kept".to_string()),
-        &base,
         EditorValues {
             name: "Renamed".to_string(),
             password: "typed".to_string(),
