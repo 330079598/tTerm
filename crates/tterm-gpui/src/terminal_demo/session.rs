@@ -27,7 +27,6 @@ use tterm_terminal::terminal::{ClipboardPolicy, Config, Terminal};
 use super::clipboard::store::ClipboardWrites;
 use super::pipeline::mouse_guard::{ForegroundProbe, MouseGuard};
 use super::pipeline::{self, BellNotifier, QueueSender, RefreshSignal, SessionState};
-use super::prompt::PromptControl;
 
 pub(crate) mod reports;
 use reports::Reports;
@@ -81,7 +80,6 @@ pub struct Session {
     services: Arc<AppServices>,
     key: SessionKey,
     state: SessionState,
-    prompt: Arc<PromptControl>,
     flow: Arc<OutputFlow>,
     reports: Arc<Reports>,
     queue: Mutex<Option<QueueSender>>,
@@ -217,16 +215,10 @@ impl Session {
             return Err(error);
         }
 
-        let prompt = PromptControl::new(
-            Arc::clone(&terminal),
-            Arc::clone(&services.shared.prompts),
-            Arc::clone(&refresh),
-        );
         Ok(Self {
             services,
             key,
             state,
-            prompt,
             flow,
             reports,
             queue: Mutex::new(Some(pipeline.queue)),
@@ -313,16 +305,12 @@ impl Session {
             .unwrap_or_else(PoisonError::into_inner) = Some(observer);
     }
 
-    /// Writes bytes the client constructed itself, bypassing prompt input.
+    /// Writes bytes the client constructed itself.
     ///
-    /// Returns an error when the generation is gone or a host-key or
-    /// authentication prompt still owns the keyboard.
+    /// Returns an error when the generation is gone.
     pub(crate) fn write_input(&self, bytes: &[u8]) -> Result<(), String> {
         if !self.is_live() {
             return Err("The session is no longer running".to_string());
-        }
-        if !self.prompt.is_idle() {
-            return Err("The session is waiting for an SSH prompt answer".to_string());
         }
         self.services.write_pty(&self.key, bytes)
     }
@@ -418,7 +406,6 @@ impl Session {
         let key = self.key.clone();
         let alive = Arc::clone(&self.alive);
         let input_open = Arc::clone(&self.input_open);
-        let prompt = Arc::clone(&self.prompt);
         let input_observer = Arc::clone(&self.input_observer);
         move |bytes| {
             let observer = input_observer
@@ -431,9 +418,7 @@ impl Session {
             if !alive.load(Ordering::Acquire) || !input_open.load(Ordering::Acquire) {
                 return;
             }
-            if !prompt.handle_input(bytes) {
-                let _ = services.write_pty(&key, bytes);
-            }
+            let _ = services.write_pty(&key, bytes);
         }
     }
 
@@ -457,26 +442,6 @@ impl Session {
     /// nonce gate here.
     pub fn accept_output(&self, session_nonce: u32, bytes: &[u8]) -> bool {
         self.state.apply(session_nonce, bytes)
-    }
-
-    /// Shows a host-key question in this session's model.
-    pub fn show_host_key(&self, payload: tterm_core::events::ssh::SshHostKeyPromptPayload) {
-        self.prompt.show_host_key(payload);
-    }
-
-    /// Dismisses a host-key question that expired.
-    pub fn expire_host_key(&self, request_id: &str) {
-        self.prompt.expire(request_id, false);
-    }
-
-    /// Shows an authentication question in this session's model.
-    pub fn show_auth(&self, payload: tterm_core::events::ssh::AuthPromptPayload) {
-        self.prompt.show_auth(payload);
-    }
-
-    /// Dismisses an authentication question that expired.
-    pub fn expire_auth(&self, request_id: &str) {
-        self.prompt.expire(request_id, true);
     }
 
     /// Stops the core session and the parser. Safe to call more than once.

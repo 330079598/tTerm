@@ -103,9 +103,11 @@ fn close_opened(prototype: &mut Prototype, opened: &[usize]) {
     for id in opened.iter().rev() {
         if let Some(closed) = prototype.tabs.close(*id)
             && let Some(binding) = closed.binding
-            && let Err(error) = prototype.factory.sessions.close_tab(binding.tab_id())
         {
-            eprintln!("Failed to close terminal tab: {error}");
+            prototype.ssh_prompts.clear_tab(binding.tab_id());
+            if let Err(error) = prototype.factory.sessions.close_tab(binding.tab_id()) {
+                eprintln!("Failed to close terminal tab: {error}");
+            }
         }
     }
 }

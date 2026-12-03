@@ -5,6 +5,7 @@
 //! a view drops its attachment; the binding and the core session stay, and a
 //! replacement view subscribes to the same model and parser.
 
+pub mod jump_route;
 pub mod scoped;
 
 #[cfg(test)]
@@ -27,6 +28,7 @@ use tterm_terminal::palette::TerminalPalette;
 use tterm_terminal::snapshot::CursorShape;
 use tterm_terminal::terminal::{Config, Terminal};
 
+use self::jump_route::JumpHostRouteInfo;
 use self::scoped::{ConnectionState, SessionScopedState};
 use super::session::{RefreshWatch, RestoredHistory, Session, SessionOptions};
 
@@ -238,6 +240,7 @@ pub struct TabBinding {
     active: AtomicBool,
     saved_profile_id: Mutex<Option<String>>,
     quick_connect_target: Mutex<Option<QuickConnection>>,
+    jump_host_route: Mutex<Option<JumpHostRouteInfo>>,
 }
 
 impl TabBinding {
@@ -252,6 +255,7 @@ impl TabBinding {
             active: AtomicBool::new(false),
             saved_profile_id: Mutex::new(None),
             quick_connect_target: Mutex::new(None),
+            jump_host_route: Mutex::new(None),
         }
     }
 
@@ -303,6 +307,25 @@ impl TabBinding {
     /// deliver its first ready, so a late ready must not record it.
     pub(crate) fn clear_quick_connect_target(&self) {
         self.set_quick_connect_target(None);
+    }
+
+    /// Sets or clears the jump-host route this session was opened through.
+    ///
+    /// A launch without jump hosts stores none, so a reused tab cannot keep
+    /// showing an earlier route's notice.
+    pub(crate) fn set_jump_host_route(&self, route: Option<JumpHostRouteInfo>) {
+        *self
+            .jump_host_route
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = route;
+    }
+
+    /// The jump-host route this session was opened through, when it had one.
+    pub(crate) fn jump_host_route(&self) -> Option<JumpHostRouteInfo> {
+        self.jump_host_route
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The tab these values belong to.

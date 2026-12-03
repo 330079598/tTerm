@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{App, Entity, Focusable as _, TestAppContext, VisualTestContext};
 use tterm_core::connections::profile_recents::{RecentProfile, read_recent_profiles};
-use tterm_core::events::ssh::SshHostKeyPromptPayload;
+use tterm_core::events::ssh::{AuthPromptPayload, SshHostKeyPromptPayload};
 use tterm_core::profiles::launch::SavedSshLaunch;
 use tterm_core::ssh::store::{
     KnownHostRecord, load_known_host, now_unix_ms, save_known_host_entry,
@@ -20,9 +20,11 @@ use tterm_core::ssh::store::{
 use tterm_terminal::terminal::Terminal;
 
 use super::server::ShellServer;
-use super::{Prototype, direct_launch, ensure_storage, harness, output, pump_until};
+use super::{Prototype, click, direct_launch, ensure_storage, harness, output, pump_until};
 
 use crate::terminal_demo::binding::scoped::ConnectionState;
+use crate::terminal_demo::window::ssh_prompts::auth::SSH_AUTH_DIALOG_ID;
+use crate::terminal_demo::window::ssh_prompts::host_key::{HOST_KEY_DIALOG_ID, HOST_KEY_TRUST_ID};
 
 const HOST: &str = "127.0.0.1";
 const PASSWORD: &str = "disposable-test-password";
@@ -88,24 +90,66 @@ fn host_key_question(
         .and_then(|binding| binding.scoped_state().host_key_prompt().cloned())
 }
 
+fn auth_question(root: &Entity<Prototype>, tab_id: usize, cx: &App) -> Option<AuthPromptPayload> {
+    let binding = root.read(cx).tabs.get(tab_id)?.binding.clone()?;
+    root.read(cx)
+        .ssh_prompts
+        .active_auth(binding.tab_id())
+        .cloned()
+}
+
+fn render(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
 fn wait_for_host_key(
     visual: &mut VisualTestContext,
     root: &Entity<Prototype>,
     tab_id: usize,
-    model: &Arc<Terminal>,
 ) -> SshHostKeyPromptPayload {
     pump_until(visual, "the host-key question", |cx| {
-        host_key_question(root, tab_id, cx).is_some() && output(model).contains("Fingerprint:")
+        host_key_question(root, tab_id, cx).is_some()
     });
+    render(visual);
+    assert!(
+        visual.debug_bounds(HOST_KEY_DIALOG_ID).is_some(),
+        "the host-key question shows its modal dialog"
+    );
     visual
         .update(|_, cx| host_key_question(root, tab_id, cx))
         .expect("the host-key question stays in the tab state")
 }
 
-fn wait_for_password(visual: &mut VisualTestContext, model: &Arc<Terminal>) {
-    pump_until(visual, "the password question", |_| {
-        output(model).contains("Password:")
+fn wait_for_password(visual: &mut VisualTestContext, root: &Entity<Prototype>, tab_id: usize) {
+    pump_until(visual, "the password question", |cx| {
+        auth_question(root, tab_id, cx).is_some()
     });
+    render(visual);
+    assert!(
+        visual.debug_bounds(SSH_AUTH_DIALOG_ID).is_some(),
+        "the password question shows its modal dialog"
+    );
+    let focused = visual.update(|window, cx| {
+        let binding = root
+            .read(cx)
+            .tabs
+            .get(tab_id)
+            .unwrap()
+            .binding
+            .clone()
+            .unwrap();
+        let tab_id = binding.tab_id().to_string();
+        let modal = &root.read(cx).ssh_prompts.auth_modal;
+        assert!(
+            root.read(cx).ssh_prompts.active_auth(&tab_id).is_some(),
+            "the authentication question stays queued for the tab"
+        );
+        modal
+            .inputs
+            .first()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    });
+    assert!(focused, "the first answer field takes the keyboard");
 }
 
 fn wait_for_shell(visual: &mut VisualTestContext, model: &Arc<Terminal>) {
@@ -210,9 +254,9 @@ fn an_untrusted_host_asks_first_and_each_session_asks_for_the_password_again(
     );
     let root = harness.root.clone();
 
-    // The unknown key is refused with an empty line, without touching auth.
-    let (refused_id, refused_model) = open_saved(harness.visual, &root, &id, &name, &server);
-    let question = wait_for_host_key(harness.visual, &root, refused_id, &refused_model);
+    // Escape refuses the unknown key, without touching auth.
+    let (refused_id, _refused_model) = open_saved(harness.visual, &root, &id, &name, &server);
+    let question = wait_for_host_key(harness.visual, &root, refused_id);
     assert_eq!(question.profile_name, name);
     assert_eq!(question.host, HOST);
     assert_eq!(question.port, server.port());
@@ -220,7 +264,7 @@ fn an_untrusted_host_asks_first_and_each_session_asks_for_the_password_again(
     assert_eq!(question.known_fingerprint, None);
     assert_eq!(question.fingerprint, server.fingerprint());
 
-    harness.visual.simulate_keystrokes("enter");
+    harness.visual.simulate_keystrokes("escape");
     wait_for_session_end(harness.visual, &root, refused_id);
     assert_not_recent(harness.visual, &id);
     assert_eq!(server.connections(), 1);
@@ -238,10 +282,10 @@ fn an_untrusted_host_asks_first_and_each_session_asks_for_the_password_again(
 
     // The same target is relaunched and explicitly trusted, then authenticates.
     let (trusted_id, trusted_model) = open_saved(harness.visual, &root, &id, &name, &server);
-    let question = wait_for_host_key(harness.visual, &root, trusted_id, &trusted_model);
+    let question = wait_for_host_key(harness.visual, &root, trusted_id);
     assert_eq!(question.reason, "unknown");
-    harness.visual.simulate_keystrokes("y enter");
-    wait_for_password(harness.visual, &trusted_model);
+    click(harness.visual, HOST_KEY_TRUST_ID);
+    wait_for_password(harness.visual, &root, trusted_id);
     assert_password_not_echoed(&trusted_model);
     harness.visual.simulate_input(PASSWORD);
     assert_password_not_echoed(&trusted_model);
@@ -263,7 +307,7 @@ fn an_untrusted_host_asks_first_and_each_session_asks_for_the_password_again(
 
     // Reopening the same target skips the trust question but not authentication.
     let (reopened_id, reopened_model) = open_saved(harness.visual, &root, &id, &name, &server);
-    wait_for_password(harness.visual, &reopened_model);
+    wait_for_password(harness.visual, &root, reopened_id);
     assert_recent_unchanged(harness.visual, &id, first_use.last_used_at);
     harness.visual.update(|_, cx| {
         assert!(
@@ -271,6 +315,11 @@ fn an_untrusted_host_asks_first_and_each_session_asks_for_the_password_again(
             "a pinned target must not ask for trust again"
         );
     });
+    render(harness.visual);
+    assert!(
+        harness.visual.debug_bounds(HOST_KEY_DIALOG_ID).is_none(),
+        "a pinned target must not show the host-key dialog again"
+    );
     assert!(!output(&reopened_model).contains("Trust this host key?"));
     wait_for_clock_after(harness.visual, first_use.last_used_at);
     harness.visual.simulate_input(PASSWORD);
@@ -317,13 +366,13 @@ fn refusing_a_changed_host_key_keeps_the_saved_pin(cx: &mut TestAppContext) {
     .expect("the disposable stale pin should be stored");
     let root = harness.root.clone();
 
-    let (tab_id, model) = open_saved(harness.visual, &root, &id, &name, &server);
-    let question = wait_for_host_key(harness.visual, &root, tab_id, &model);
+    let (tab_id, _model) = open_saved(harness.visual, &root, &id, &name, &server);
+    let question = wait_for_host_key(harness.visual, &root, tab_id);
     assert_eq!(question.reason, "mismatch");
     assert_eq!(question.known_fingerprint, Some(pin.clone()));
     assert_eq!(question.fingerprint, server.fingerprint());
 
-    harness.visual.simulate_keystrokes("ctrl-c");
+    harness.visual.simulate_keystrokes("escape");
     wait_for_session_end(harness.visual, &root, tab_id);
     assert_not_recent(harness.visual, &id);
     assert_eq!(server.connections(), 1);

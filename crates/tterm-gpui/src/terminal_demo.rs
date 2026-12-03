@@ -16,6 +16,7 @@ pub mod keymap;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod native_tray;
 mod pipeline;
+#[cfg(test)]
 mod prompt;
 mod runtime;
 pub mod session;

@@ -40,6 +40,7 @@ mod shell_launcher;
 mod split_session_tests;
 mod split_state;
 mod split_ui;
+pub(super) mod ssh_prompts;
 pub(super) mod ssh_tui_field;
 mod strip;
 mod tabs;
@@ -80,6 +81,7 @@ use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 use tterm_ui::tokens::theme::Theme;
 
 use self::context_menu::{PaneContextMenu, view_handler};
+use super::binding::jump_route::JumpHostRouteInfo;
 use super::binding::{SessionManager, TabBinding};
 use super::clipboard::{PasteController, local_drop_text};
 use super::command::{CommandSpec, TabLaunch};
@@ -135,6 +137,8 @@ pub(super) struct Prototype {
     settings_open: bool,
     /// Close and quit requests, the remembered choice and the modal's focus.
     background: background::BackgroundState,
+    /// Proxy, host-key and authentication questions waiting for an answer.
+    ssh_prompts: ssh_prompts::SshPromptState,
     pending_profile_opens: std::collections::HashSet<String>,
     factory: TabFactory,
     current_title: String,
@@ -328,6 +332,7 @@ impl Prototype {
             settings_tab_open: false,
             settings_open: false,
             background: background::BackgroundState::new(cx),
+            ssh_prompts: ssh_prompts::SshPromptState::new(Arc::clone(&services.shared.prompts), cx),
             pending_profile_opens: Default::default(),
             picker: None,
             overflow: Default::default(),
@@ -350,6 +355,12 @@ impl Prototype {
                     }
                     if prototype.background.record(&event) {
                         will_quit = prototype.background.take_will_quit_for_target();
+                        cx.notify();
+                        return;
+                    }
+                    // Proxy approval is global, so it is recorded before the
+                    // window decides whether the event names a tab.
+                    if prototype.ssh_prompts.record_proxy(&event) {
                         cx.notify();
                         return;
                     }
@@ -392,6 +403,10 @@ impl TabFactory {
             .as_ref()
             .ok()
             .and_then(|connection| launch.saved_profile_id(connection));
+        let jump_host_route = connection
+            .as_ref()
+            .ok()
+            .and_then(JumpHostRouteInfo::from_options);
         match connection {
             Ok(connection) => {
                 let binding = self.sessions.open_with_history(
@@ -404,6 +419,7 @@ impl TabFactory {
                 );
                 binding.set_saved_profile_id(saved_profile_id);
                 binding.set_quick_connect_target(launch.quick_connection_target().cloned());
+                binding.set_jump_host_route(jump_host_route);
                 let error = binding.scoped_state().start_error().map(str::to_string);
                 (Some(binding), error)
             }
@@ -705,6 +721,8 @@ impl Render for Prototype {
             .children((!page_open).then(|| self.ui.template_ui.clone()))
             .children((!page_open).then(|| self.ui.saved_connections.clone()))
             .children(self.background_prompt(window, cx))
+            .children(self.proxy_command_prompt(window, cx))
+            .children(self.ssh_prompt(window, cx))
     }
 }
 

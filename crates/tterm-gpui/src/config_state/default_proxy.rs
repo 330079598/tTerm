@@ -3,14 +3,36 @@
 use std::sync::Arc;
 
 use gpui_kit::{Context, Task};
+#[cfg(test)]
+use tterm_core::config::AppConfig;
 use tterm_core::core::blocking::run_blocking;
 
 use super::{ConfigState, pending_save_error};
+#[cfg(test)]
+use super::{DefaultProxyWriter, echo_local_shells_writer};
 
 const DEFAULT_PROXY_SAVER_STOPPED: &str =
     "The default proxy saver stopped before it reported a result.";
 
 impl ConfigState {
+    /// Creates the state with a default-proxy writer controlled by a test.
+    #[cfg(test)]
+    pub(crate) fn with_default_proxy_writer(
+        config: AppConfig,
+        runtime: &tokio::runtime::Handle,
+        writer: DefaultProxyWriter,
+    ) -> Self {
+        let mut state = Self::with_writers(
+            config,
+            runtime,
+            Arc::new(|_| Ok(())),
+            Arc::new(|_| Ok(())),
+            echo_local_shells_writer(),
+        );
+        state.default_proxy_writer = writer;
+        state
+    }
+
     /// Saves `id` as this device's default proxy, or no default when it is
     /// empty.
     ///

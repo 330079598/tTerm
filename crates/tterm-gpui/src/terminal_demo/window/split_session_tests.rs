@@ -38,13 +38,28 @@ pub(super) fn make_workspace_with(
     config: AppConfig,
     cx: &mut Context<Prototype>,
 ) -> Prototype {
-    let keymap = Rc::new(KeymapRouter::new(&config.keymap, cfg!(target_os = "macos")));
+    let handle = runtime._runtime.handle();
+    let config = cx.new(|_| ConfigState::new(config, handle));
+    make_workspace_with_config_state(runtime, events, command, config, cx)
+}
+
+/// Opens the workspace with the configuration entity a test controls.
+pub(super) fn make_workspace_with_config_state(
+    runtime: &GpuiRuntime,
+    events: UnboundedReceiver<AppEvent>,
+    command: CommandSpec,
+    config: Entity<ConfigState>,
+    cx: &mut Context<Prototype>,
+) -> Prototype {
+    let keymap = Rc::new(KeymapRouter::new(
+        &config.read(cx).config().keymap,
+        cfg!(target_os = "macos"),
+    ));
     let locale = cx.new(|_| Locale::new(Language::En));
     LocaleGlobal::set(cx, locale.clone());
     let handle = runtime._runtime.handle();
     let queue = state::SaveQueue::start(handle, Arc::new(|_| Ok(())));
     let geometry = cx.new(|_| WindowGeometry::new(None, Default::default(), queue));
-    let config = cx.new(|_| ConfigState::new(config, handle));
     Prototype::new(
         cx,
         PrototypeStartup {

@@ -1,8 +1,12 @@
-//! Answers host-key and authentication questions emitted by core SSH sessions.
+//! The inline answer path for host-key and authentication questions.
+//!
+//! The window answers these questions with modal dialogs, so this control is
+//! compiled for its unit tests only. It keeps the byte-level prompt state
+//! machine available to a future headless caller that has no window to draw.
 
 use std::sync::{Arc, Mutex};
 
-use tterm_core::events::ssh::{AuthPromptField, AuthPromptPayload, SshHostKeyPromptPayload};
+use tterm_core::events::ssh::AuthPromptField;
 use tterm_core::prompts::PromptBroker;
 use tterm_terminal::terminal::Terminal;
 
@@ -60,99 +64,6 @@ impl PromptControl {
         })
     }
 
-    pub(super) fn show_host_key(&self, payload: SshHostKeyPromptPayload) {
-        let mut text = format!(
-            "\r\nHost key for {} ({}) at {}:{}\r\n{}\r\nFingerprint: {}\r\n",
-            payload.profile_name,
-            payload.algorithm,
-            payload.host,
-            payload.port,
-            payload.reason,
-            payload.fingerprint
-        );
-        if let Some(known) = payload.known_fingerprint {
-            text.push_str(&format!("Previously saved: {known}\r\n"));
-        }
-        text.push_str("Trust this host key? [y/N] ");
-        self.write(text.as_bytes());
-        if let Ok(mut state) = self.state.lock() {
-            *state = PromptState::HostKey {
-                request_id: payload.request_id,
-                input: Vec::new(),
-            };
-        }
-        self.notify();
-    }
-
-    pub(super) fn show_auth(&self, payload: AuthPromptPayload) {
-        let mut text = format!(
-            "\r\nAuthentication for {}@{}:{}",
-            payload.username, payload.host, payload.port
-        );
-        if payload.retry {
-            text.push_str(" (the previous answer was rejected)");
-        }
-        if !payload.name.trim().is_empty() {
-            text.push_str("\r\n");
-            text.push_str(payload.name.trim());
-        }
-        if !payload.instructions.trim().is_empty() {
-            text.push_str("\r\n");
-            text.push_str(payload.instructions.trim());
-        }
-        if let Some(field) = payload.prompts.first() {
-            text.push_str("\r\n");
-            text.push_str(field.text.trim());
-            if field.text.trim().is_empty() {
-                text.push_str(if field.echo {
-                    "Response: "
-                } else {
-                    "Password: "
-                });
-            }
-        }
-        self.write(text.as_bytes());
-        if let Ok(mut state) = self.state.lock() {
-            *state = PromptState::Auth {
-                request_id: payload.request_id,
-                fields: payload.prompts,
-                answers: Vec::new(),
-                field: 0,
-                input: Vec::new(),
-            };
-        }
-        self.notify();
-    }
-
-    pub(super) fn expire(&self, request_id: &str, auth: bool) {
-        let mut state = match self.state.lock() {
-            Ok(state) => state,
-            Err(_) => return,
-        };
-        let current = match &*state {
-            PromptState::HostKey {
-                request_id: current,
-                ..
-            }
-            | PromptState::Auth {
-                request_id: current,
-                ..
-            } => current,
-            PromptState::Idle => return,
-        };
-        if current != request_id {
-            return;
-        }
-        *state = PromptState::Idle;
-        let text = if auth {
-            "\r\nAuthentication prompt expired.\r\n"
-        } else {
-            "\r\nHost-key prompt expired.\r\n"
-        };
-        self.write(text.as_bytes());
-        self.notify();
-    }
-
     /// Consumes input while a prompt is active. Returns false when the bytes
     /// should continue to the session.
     pub(super) fn handle_input(&self, bytes: &[u8]) -> bool {
@@ -207,17 +118,6 @@ impl PromptControl {
         }
         self.notify();
         true
-    }
-
-    /// Whether no host-key or authentication question is waiting.
-    pub(super) fn is_idle(&self) -> bool {
-        self.state
-            .lock()
-            .is_ok_and(|state| matches!(*state, PromptState::Idle))
-    }
-
-    fn write(&self, bytes: &[u8]) {
-        self.model.write(bytes);
     }
 
     fn notify(&self) {
