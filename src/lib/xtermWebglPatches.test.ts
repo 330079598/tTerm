@@ -119,6 +119,13 @@ describe("patchAtlasLayoutRebuild", () => {
 })
 
 describe("patchWebglAddon", () => {
+  it("registers the cursor blink manager for disposal with the WebGL renderer", () => {
+    const patched = patchWebglAddon(addonSource)
+
+    expect(patched).toContain("this._cursorBlinkStateManager=this._register(new be);")
+    expect(patched).not.toContain("this._cursorBlinkStateManager=new be;")
+  })
+
   it("applies the page version and layout fixes together", () => {
     const patched = patchWebglAddon(addonSource)
 

@@ -114,7 +114,19 @@ export function patchAtlasLayoutRebuild(code: string): string {
 
 /** Applies every rewrite of the bundled addon this module defines. */
 export function patchWebglAddon(code: string): string {
-  return patchAtlasPageVersions(patchAtlasLayoutRebuild(code))
+  // A focused renderer's blink interval retains its redraw callback, the renderer
+  // and the terminal buffer. Dispose its timer owner with the renderer, including
+  // when xterm releases the renderer before the tab is blurred.
+  return rewriteEach(
+    patchAtlasPageVersions(patchAtlasLayoutRebuild(code)),
+    [
+      [
+        "this._cursorBlinkStateManager=new be;",
+        "this._cursorBlinkStateManager=this._register(new be);",
+      ],
+    ],
+    "cursor blink timer cleanup"
+  )
 }
 
 function rewriteEach(
