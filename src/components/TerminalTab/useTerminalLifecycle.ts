@@ -22,6 +22,7 @@ import { startPtySession } from "@/components/TerminalTab/ptySession"
 import { disposeRendererAddon } from "@/components/TerminalTab/rendererRelease"
 import { trackTerminalContent } from "@/components/TerminalTab/savedTerminalContent"
 import { safePreloadFont } from "@/lib/canvasFontHost"
+import { disposeTerminal } from "@/lib/disposeTerminal"
 import { setTabPasswordPrompt } from "@/lib/tabAttention"
 import { EMPTY_COMMAND_CAPTURE_STATE } from "@/lib/terminalCommandCapture"
 import { startAgentResume, type AgentResumeNotice } from "@/components/TerminalTab/agentResume"
@@ -361,7 +362,7 @@ export function useTerminalLifecycle({
       imeFocusRepair?.dispose()
       scrollbackMemory.dispose()
       savedContent.dispose()
-      term.dispose()
+      disposeTerminal(term)
       termRef.current = null
       fitAddonRef.current = null
       initializedRef.current = false
