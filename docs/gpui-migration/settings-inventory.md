@@ -33,15 +33,17 @@
 
 ### 2.1 GPUI 当前页面集合
 
-当前工作树里有 3 个部分可操作的页签，都不等于整页对齐：
+当前工作树里有 5 个可操作的页签，都不等于整页对齐：
 
-| 页面     | GPUI 状态              | 实际内容                                                                                    | 说明                                                                                  |
-| -------- | ---------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| appearance | 局部 | 六套预设、共享主题库、跟随系统开关与深浅槽位 | 当前窗口可预览和应用，见[换肤验收](reports/P4-14-live-theme-library.md)。 |
-| Terminal | 局部 | 字体与间距、光标、剪贴板行为与 OSC 52 权限、macOS Option、命令标记与本机 Shell 集成、回滚、三侧内边距及预览 | 16/16 个与 GPUI 相关的字段已迁移；另有 2 个 WebView 渲染器字段不适用；见[第六批证据](reports/P4-16-shell-integration.md) |
-| shells   | 局部（`82b8ee12`） | Auto、自动发现、自定义 shell 列表、新增/编辑（程序、名称、参数）、设为默认、隐藏/显示、复制、排序、删除、路径检查、显式保存、失败保留草稿、Escape/Enter 处理 | 双端隔离配置桌面读写、Shell 页同状态整页视觉和另一平台复验待补 |
+| 页面           | GPUI 状态          | 实际内容                                                                                                                                                     | 说明                                                                                                                     |
+| -------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| proxies        | 局部（P4-17）      | 默认代理选择与缺失告警、已保存代理列表、SOCKS5/HTTP/Command 新增与编辑弹窗（端口自动跟随、密码保存/清除）、删除引用计数确认与默认项清理                      | `default_proxy_id` 原子落盘，接入 Workspace 分组与设置搜索；跨端桌面读写与整页视觉待补                                   |
+| appearance     | 局部               | 六套预设、共享主题库、跟随系统开关与深浅槽位                                                                                                                 | 当前窗口可预览和应用，见[换肤验收](reports/P4-14-live-theme-library.md)。                                                |
+| Terminal       | 局部               | 字体与间距、光标、剪贴板行为与 OSC 52 权限、macOS Option、命令标记与本机 Shell 集成、回滚、三侧内边距及预览                                                  | 16/16 个与 GPUI 相关的字段已迁移；另有 2 个 WebView 渲染器字段不适用；见[第六批证据](reports/P4-16-shell-integration.md) |
+| shells         | 局部（`82b8ee12`） | Auto、自动发现、自定义 shell 列表、新增/编辑（程序、名称、参数）、设为默认、隐藏/显示、复制、排序、删除、路径检查、显式保存、失败保留草稿、Escape/Enter 处理 | 双端隔离配置桌面读写、Shell 页同状态整页视觉和另一平台复验待补                                                           |
+| data-migration | 局部（`7abd1fb7`） | 自动备份、导出、导入、历史、WebDAV 远程备份列表与操作、同步设置与密钥库解锁验证                                                                              | 接入 Data & security 分组与设置搜索；真实旧数据升级与整页视觉待补                                                        |
 
-侧栏只出现 Experience 组与这三行；搜索只列出已接入设置项。因此“搜索能打开某页”不能当作该页实现。
+侧栏按已接入页面分组显示（Workspace / Experience / Data & security）；搜索只列出已接入设置项。因此“搜索能打开某页”不能当作该页实现。
 
 ## 3. 总览
 
@@ -49,15 +51,15 @@
 | --- | ---------------- | -------------------------------------------------------------------------------------------------- | ------------------- | --------------------------- | --------- | -------- |
 | 1   | `profile-groups` | [`ProfileGroupsSettingsTab.tsx`](../../src/components/SettingsDialog/ProfileGroupsSettingsTab.tsx) | P4-01、P4-15        | SQLite                      | 无        | 待补     |
 | 2   | `connection`     | [`ConnectionSettingsTab.tsx`](../../src/components/SettingsDialog/ConnectionSettingsTab.tsx)       | P4-17               | config                      | 无        | 待补     |
-| 3   | `proxies`        | [`ProxySettingsTab.tsx`](../../src/components/SettingsDialog/ProxySettingsTab.tsx)                 | P4-17               | config + SQLite + 密钥库    | 无        | 待补     |
-| 4   | `appearance`     | [`AppearanceSettingsTab.tsx`](../../src/components/SettingsDialog/AppearanceSettingsTab.tsx)       | P4-16、P4-14        | config + SQLite             | 无        | 待补     |
+| 3   | `proxies`        | [`ProxySettingsTab.tsx`](../../src/components/SettingsDialog/ProxySettingsTab.tsx)                 | P4-17               | config + SQLite + 密钥库    | 局部      | 待补     |
+| 4   | `appearance`     | [`AppearanceSettingsTab.tsx`](../../src/components/SettingsDialog/AppearanceSettingsTab.tsx)       | P4-16、P4-14        | config + SQLite             | 局部      | 局部     |
 | 5   | `terminal`       | [`FontSettingsTab.tsx`](../../src/components/SettingsDialog/FontSettingsTab.tsx)                   | P4-16               | config                      | 局部      | 局部     |
 | 6   | `shells`         | [`LocalShellSettings.tsx`](../../src/components/SettingsDialog/LocalShells/LocalShellSettings.tsx) | P4-17、P3-11        | config                      | 局部      | 待补     |
 | 7   | `highlight`      | [`HighlightSettingsTab.tsx`](../../src/components/SettingsDialog/HighlightSettingsTab.tsx)         | P4-19               | config                      | 无        | 待补     |
 | 8   | `notifications`  | [`NotificationSettingsTab.tsx`](../../src/components/SettingsDialog/NotificationSettingsTab.tsx)   | P4-20、P4-26        | config + 应用数据           | 无        | 待补     |
 | 9   | `keymap`         | [`KeymapSettingsTab.tsx`](../../src/components/SettingsDialog/KeymapSettingsTab.tsx)               | P4-21               | config                      | 无        | 待补     |
 | 10  | `logging`        | [`LoggingSettingsTab.tsx`](../../src/components/SettingsDialog/LoggingSettingsTab.tsx)             | P4-20               | config + 日志目录           | 无        | 待补     |
-| 11  | `data-migration` | [`DataMigrationSettingsTab.tsx`](../../src/components/SettingsDialog/DataMigrationSettingsTab.tsx) | P4-22、P4-23、P4-24 | SQLite + config + WebDAV    | 无        | 待补     |
+| 11  | `data-migration` | [`DataMigrationSettingsTab.tsx`](../../src/components/SettingsDialog/DataMigrationSettingsTab.tsx) | P4-22、P4-23、P4-24 | SQLite + config + WebDAV    | 局部      | 待补     |
 | 12  | `security`       | [`SecuritySettingsTab.tsx`](../../src/components/SettingsDialog/SecuritySettingsTab.tsx)           | P4-18               | 密钥库 + SQLite + config    | 无        | 待补     |
 | 13  | `general`        | [`GeneralSettingsTab.tsx`](../../src/components/SettingsDialog/GeneralSettingsTab.tsx)             | P4-16、P4-17、P4-26 | config                      | 无        | 待补     |
 | 14  | `updates`        | [`UpdateSettingsTab.tsx`](../../src/components/SettingsDialog/UpdateSettingsTab.tsx)               | P4-25               | config + app state + 更新器 | 无        | 待补     |
@@ -104,8 +106,8 @@
 
 - **迁移卡**：P4-17。
 - **React**：[`ProxySettingsTab.tsx`](../../src/components/SettingsDialog/ProxySettingsTab.tsx)、[`ProxyServerDialog.tsx`](../../src/components/SettingsDialog/ProxyServerDialog.tsx)、[`ProxyServerFields.tsx`](../../src/components/SettingsDialog/ProxyServerFields.tsx)、[`useProxyServers.ts`](../../src/hooks/useProxyServers.ts)。
-- **GPUI 交互**：无。
-- **双端存储**：默认项 `default_proxy_id` 在 config；服务器条目在 SQLite `proxies`（`list_proxies`、`save_proxy`、`delete_proxy`）；代理密码在已保存密码存储。
+- **GPUI 交互**：局部。已接入 `crates/tterm-gpui/src/proxy_setting/` 与 `settings_page/proxies.rs`，覆盖默认代理、缺失告警、列表展示、SOCKS5/HTTP/Command 新增/编辑/校验/端口自动跟随、已保存密码与清除、删除引用计数确认及默认项清理，并接入设置搜索与 `base::Root` 窗口回归测试。
+- **双端存储**：默认项 `default_proxy_id` 通过 `default_proxy_file.rs` 原子写入 `config.json`（保留无关与未知键）；服务器条目通过共享 `list_proxies_service` / `save_proxy_service` / `delete_proxy_service` 读写 SQLite `proxies` 与已保存密码存储。
 - **视觉/证据**：待补。
 
 控件与动作：
@@ -251,7 +253,7 @@
 
 - **迁移卡**：P4-22（备份）、P4-23（同步）、P4-24（迁移页）。同步卡嵌在 WebDAV 视图内，不另开页面，所以仍是 14 页。
 - **React**：[`DataMigrationSettingsTab.tsx`](../../src/components/SettingsDialog/DataMigrationSettingsTab.tsx)、[`MigrationViewTabs.tsx`](../../src/components/SettingsDialog/MigrationViewTabs.tsx)、[`dataMigration.ts`](../../src/components/SettingsDialog/dataMigration.ts)、[`backupShared.ts`](../../src/components/SettingsDialog/backupShared.ts)、[`AutomaticBackupCard.tsx`](../../src/components/SettingsDialog/AutomaticBackupCard.tsx)、[`BackupExportCard.tsx`](../../src/components/SettingsDialog/BackupExportCard.tsx)、[`BackupImportCard.tsx`](../../src/components/SettingsDialog/BackupImportCard.tsx)、[`BackupHistoryCard.tsx`](../../src/components/SettingsDialog/BackupHistoryCard.tsx)、[`WebDavBackupPanel.tsx`](../../src/components/SettingsDialog/WebDavBackupPanel.tsx)、[`WebDavBackupOptions.tsx`](../../src/components/SettingsDialog/WebDavBackupOptions.tsx)、[`WebDavServerFields.tsx`](../../src/components/SettingsDialog/WebDavServerFields.tsx)、[`WebDavSyncCard.tsx`](../../src/components/SettingsDialog/WebDavSyncCard.tsx)。
-- **GPUI 交互**：无。共享核心有 backup/sync 服务，但没有设置页界面。
+- **GPUI 交互**：局部。`crates/tterm-gpui/src/data_migration_setting/` 已接入备份（自动备份 + 导出）、WebDAV（配置/测试/远端列表/上传下载删除清理 + 同步）、导入、历史与密钥库解锁验证，并纳入设置侧栏与搜索。
 - **双端存储**：自动备份设置与同步状态在 SQLite（`app_meta`、`sync_state`）；备份历史是备份目录中的文件列表（含自动备份目录）；WebDAV 密码在已保存密码存储的 `webdav:password`；导出文件在用户选择的位置。
 - **视觉/证据**：待补。
 
