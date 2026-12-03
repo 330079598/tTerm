@@ -12,6 +12,8 @@ use tterm_core::settings::search_index::entries_for_page;
 
 use crate::locale::Locale;
 
+/// The proxies page.
+pub(super) const PROXIES_PAGE_VALUE: &str = "proxies";
 /// The appearance page.
 pub(super) const APPEARANCE_PAGE_VALUE: &str = "appearance";
 /// The Terminal page, the route's default.
@@ -23,6 +25,7 @@ pub(super) const DATA_MIGRATION_PAGE_VALUE: &str = "data-migration";
 
 /// Pages this client implements, in sidebar order.
 const PAGES: &[(&str, TranslationKey)] = &[
+    (PROXIES_PAGE_VALUE, keys::proxies::SIDEBAR),
     (APPEARANCE_PAGE_VALUE, keys::SETTINGS_APPEARANCE),
     (TERMINAL_PAGE_VALUE, keys::SETTINGS_TERMINAL),
     (LOCAL_SHELLS_PAGE_VALUE, keys::LOCAL_SHELLS_SIDEBAR),
@@ -34,6 +37,12 @@ const PAGES: &[(&str, TranslationKey)] = &[
 /// Each key must also appear in the shared index; the test below keeps the
 /// lists from drifting apart.
 const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
+    (
+        PROXIES_PAGE_VALUE,
+        keys::proxies::TITLE,
+        Some(keys::proxies::DESCRIPTION),
+    ),
+    (PROXIES_PAGE_VALUE, keys::proxies::DEFAULT_TITLE, None),
     (
         APPEARANCE_PAGE_VALUE,
         keys::THEME_TITLE,

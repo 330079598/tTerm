@@ -20,6 +20,8 @@ pub struct ProxySettingState {
     pub(crate) load_error: Option<String>,
     /// This device's default proxy id; empty for no default.
     pub(crate) default_proxy_id: String,
+    /// Whether the default choice is being written.
+    pub(crate) default_saving: bool,
     pub(crate) default_save_error: Option<String>,
     pub(crate) delete_error: Option<String>,
     /// The proxy whose delete is running.

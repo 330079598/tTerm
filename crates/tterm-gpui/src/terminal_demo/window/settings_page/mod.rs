@@ -7,6 +7,7 @@
 //! than appearing as dead entries.
 
 mod data_migration;
+mod proxies;
 mod route;
 mod search;
 mod shell;
@@ -27,7 +28,8 @@ use std::sync::Arc;
 use tterm_core::services::AppServices;
 
 use self::search::{
-    APPEARANCE_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, TERMINAL_PAGE_VALUE,
+    APPEARANCE_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, PROXIES_PAGE_VALUE,
+    TERMINAL_PAGE_VALUE,
 };
 use crate::appearance_setting::{AppearancePageSubmit, AppearanceSetting};
 use crate::clipboard_setting::ClipboardSetting;
@@ -36,6 +38,7 @@ use crate::data_migration_setting::DataMigrationSetting;
 use crate::font_setting::{FontPageSubmit, FontSetting};
 use crate::local_shells_setting::LocalShellsSetting;
 use crate::locale::Locale;
+use crate::proxy_setting::ProxySetting;
 use crate::scrollback_setting::{ScrollbackPageSubmit, ScrollbackSetting};
 use crate::theme_setting::ThemeSetting;
 
@@ -46,6 +49,7 @@ pub(super) const SETTINGS_CLOSE_BUTTON_ID: &str = "settings-page-close";
 pub(super) const SETTINGS_HEADER_ID: &str = "settings-header";
 pub(super) const SETTINGS_TITLE_ID: &str = "settings-title";
 pub(super) const SETTINGS_SIDEBAR_ID: &str = "settings-sidebar";
+pub(super) const SETTINGS_TAB_PROXIES_ID: &str = "settings-tab-proxies";
 pub(super) const SETTINGS_TAB_APPEARANCE_ID: &str = "settings-tab-appearance";
 pub(super) const SETTINGS_TAB_TERMINAL_ID: &str = "settings-tab-terminal";
 pub(super) const SETTINGS_TAB_LOCAL_SHELLS_ID: &str = "settings-tab-local-shells";
@@ -71,6 +75,7 @@ pub(super) const SETTINGS_SCROLLBACK_ERROR_ID: &str = "settings-scrollback-error
 /// The page the settings route shows below its header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsTab {
+    Proxies,
     Appearance,
     Terminal,
     LocalShells,
@@ -121,6 +126,7 @@ impl SettingsSection {
 impl SettingsTab {
     pub(super) fn value(self) -> &'static str {
         match self {
+            Self::Proxies => PROXIES_PAGE_VALUE,
             Self::Appearance => APPEARANCE_PAGE_VALUE,
             Self::Terminal => TERMINAL_PAGE_VALUE,
             Self::LocalShells => LOCAL_SHELLS_PAGE_VALUE,
@@ -132,16 +138,18 @@ impl SettingsTab {
     /// order arrow keys and the focus handles use.
     pub(super) fn index(self) -> usize {
         match self {
-            Self::Appearance => 0,
-            Self::Terminal => 1,
-            Self::LocalShells => 2,
-            Self::DataMigration => 3,
+            Self::Proxies => 0,
+            Self::Appearance => 1,
+            Self::Terminal => 2,
+            Self::LocalShells => 3,
+            Self::DataMigration => 4,
         }
     }
 
     /// The tab one step away, wrapping at either end.
     pub(super) fn next(self, forward: bool) -> Self {
         let tabs = [
+            Self::Proxies,
             Self::Appearance,
             Self::Terminal,
             Self::LocalShells,
@@ -158,6 +166,7 @@ impl SettingsTab {
 
     fn from_value(value: &str) -> Option<Self> {
         [
+            Self::Proxies,
             Self::Appearance,
             Self::Terminal,
             Self::LocalShells,
@@ -180,10 +189,11 @@ pub(super) struct SettingsPage {
     clipboard: Entity<ClipboardSetting>,
     command_marks: Entity<CommandMarksSetting>,
     local_shells: Entity<LocalShellsSetting>,
+    proxies: Option<Entity<ProxySetting>>,
     data_migration: Option<Entity<DataMigrationSetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 4],
+    tab_focus: [FocusHandle; 5],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -225,6 +235,17 @@ impl SettingsPage {
             cx.new(|cx| ClipboardSetting::new(config.clone(), locale.clone(), theme, cx));
         let command_marks =
             cx.new(|cx| CommandMarksSetting::new(config.clone(), locale.clone(), theme, cx));
+        let proxies = services.as_ref().map(|services| {
+            cx.new(|cx| {
+                ProxySetting::new(
+                    Arc::clone(services),
+                    config.clone(),
+                    locale.clone(),
+                    theme,
+                    cx,
+                )
+            })
+        });
         let data_migration = services.map(|services| {
             cx.new(|cx| DataMigrationSetting::new(services, locale.clone(), theme, cx))
         });
@@ -234,6 +255,9 @@ impl SettingsPage {
         cx.observe(&appearance, |_, _, cx| cx.notify()).detach();
         cx.observe(&clipboard, |_, _, cx| cx.notify()).detach();
         cx.observe(&command_marks, |_, _, cx| cx.notify()).detach();
+        if let Some(proxies) = &proxies {
+            cx.observe(proxies, |_, _, cx| cx.notify()).detach();
+        }
         if let Some(data_migration) = &data_migration {
             cx.observe(data_migration, |_, _, cx| cx.notify()).detach();
         }
@@ -249,9 +273,11 @@ impl SettingsPage {
             clipboard,
             command_marks,
             local_shells,
+            proxies,
             data_migration,
             search_input: None,
             tab_focus: [
+                cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
@@ -285,6 +311,9 @@ impl SettingsPage {
     /// page. Returns whether it changed anything.
     pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.query.is_empty() {
+            if self.dismiss_proxies_dialog(window, cx) {
+                return true;
+            }
             if self.theme_setting.read(cx).library_open() {
                 return self
                     .theme_setting
@@ -541,6 +570,7 @@ impl SettingsPage {
         }
         if !result.is_page {
             match tab {
+                SettingsTab::Proxies => {}
                 SettingsTab::Appearance => {
                     if result.title == search::text(self.locale.read(cx), keys::THEME_FOLLOW_SYSTEM)
                     {
@@ -640,6 +670,9 @@ impl SettingsPage {
         if tab == SettingsTab::DataMigration {
             self.open_data_migration(window, cx);
         }
+        if tab == SettingsTab::Proxies {
+            self.open_proxies(window, cx);
+        }
     }
 
     fn select_tab(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -648,6 +681,25 @@ impl SettingsPage {
         self.clear_search(window, cx);
         self.tab_focus[tab.index()].focus(window, cx);
         cx.notify();
+    }
+
+    /// The tab one step from `tab`, skipping proxies when this window has no
+    /// proxy page, so arrow keys never land on a tab the sidebar omits.
+    pub(super) fn next_tab(&self, tab: SettingsTab, forward: bool) -> SettingsTab {
+        let next = tab.next(forward);
+        if next == SettingsTab::Proxies && self.proxies.is_none() {
+            return next.next(forward);
+        }
+        next
+    }
+
+    /// The first tab the sidebar actually shows.
+    pub(super) fn first_tab(&self) -> SettingsTab {
+        if self.proxies.is_some() {
+            SettingsTab::Proxies
+        } else {
+            SettingsTab::Appearance
+        }
     }
 
     /// The focus stop for one sidebar tab.

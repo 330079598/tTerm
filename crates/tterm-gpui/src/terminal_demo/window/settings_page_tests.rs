@@ -11,6 +11,7 @@ mod font;
 mod layout;
 mod local_shells;
 mod page_save;
+mod proxies;
 mod routes;
 mod scrollback;
 mod search;
