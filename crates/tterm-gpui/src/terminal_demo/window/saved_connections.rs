@@ -104,7 +104,7 @@ pub(super) struct SavedConnectionsUi {
     sort_touched: bool,
     #[cfg(test)]
     injected_listing_options: Option<listing::ListingOptions>,
-    editor: Option<editor::Editor>,
+    editor: Option<editor::state::Editor>,
     /// Invalidates an editor load or save that finishes after it was replaced.
     editor_generation: u64,
     /// The id a finished save should select once the list is read again.
@@ -113,6 +113,10 @@ pub(super) struct SavedConnectionsUi {
     injected_editor_load: Option<Result<profile::ProfileDraft, String>>,
     #[cfg(test)]
     injected_editor_save: Option<Result<String, String>>,
+    /// The draft the last Save submitted, so a test can check what an edit
+    /// writes without a database.
+    #[cfg(test)]
+    submitted_editor_draft: Option<profile::ProfileDraft>,
     import: Option<import::ImportDialog>,
     /// A counter that outlives each dialog, so a request from a closed dialog
     /// cannot be mistaken for one from the dialog opened after it.
@@ -176,6 +180,8 @@ impl SavedConnectionsUi {
             injected_editor_load: None,
             #[cfg(test)]
             injected_editor_save: None,
+            #[cfg(test)]
+            submitted_editor_draft: None,
             import: None,
             import_generation: 0,
             #[cfg(test)]

@@ -167,6 +167,7 @@
     "usernameRequired": "请输入用户名。",
     "portInvalid": "请输入 1 到 65535 之间的端口。",
     "keyPathRequired": "请选择密钥认证使用的私钥文件。",
+    "certificatePathInvalid": "证书路径必须写在一行内。",
     "saving": "正在保存…",
     "loadingEditor": "正在加载连接…",
     "moveSelected": "移动所选",
@@ -1673,7 +1674,7 @@
     "paddingRange": "内边距必须在 0 到 80 像素之间。",
     "scrollbackLinesDesc": "默认 10,000 行；无限制历史可能占用较多内存。",
     "scrollbackLinesPlaceholder": "默认 10000，或选择预设",
-    "scrollbackUnlimitedWarning": "无限制并非真正无限：历史会一直增长到 {{max}} 行，只有清屏时才会释放。每行占用的内存与窗口宽度成正比，120 列时 100 万行约 1.5 GB。所有标签共用同一个界面进程，内存总量超过系统给它的上限（大内存机器约 16 GB，内存较小的机器更低）时，窗口可能崩溃，所有标签的回滚历史都会丢失。需要长期保留输出时，请开启「终端会话日志」。",
+    "scrollbackUnlimitedWarning": "回滚历史最多保留 {{max}} 行，只有清屏时才会释放。120 列时每个标签约占 75 MB。需要长期保留输出时，请开启「终端会话日志」。",
     "unlimited": "无限制",
     "cursorStyles": {
       "bar": "竖线",

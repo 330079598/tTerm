@@ -3,16 +3,28 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, Entity, MouseButton, TestAppContext, VisualTestContext};
 use tterm_core::config::AppConfig;
+use tterm_core::config::tab_icons::TabIconStyle;
 use tterm_core::connections::quick_connect::draft_profile_from_input;
 use tterm_core::profiles::launch::SavedSshProfileSummary;
+use tterm_core::proxy::ProxyChoice;
 
-use super::super::profile::{AuthKind, ProfileDraft};
+use super::super::profile::{AuthKind, JumpHostDraft, ProfileDraft};
 use super::super::{
-    EDIT_BUTTON_ID, EDITOR_AUTH_KEY_ID, EDITOR_CANCEL_ID, EDITOR_KEY_PATH_ID, EDITOR_SAVE_ID,
-    EMPTY_NEW_BUTTON_ID, NEW_BUTTON_ID, OPEN_BUTTON_ID, SavedConnectionsUi,
+    EDIT_BUTTON_ID, EDITOR_AUTH_KEY_ID, EDITOR_AUTH_PASSWORD_ID, EDITOR_CANCEL_ID,
+    EDITOR_KEY_PATH_ID, EDITOR_SAVE_ID, EMPTY_NEW_BUTTON_ID, NEW_BUTTON_ID, OPEN_BUTTON_ID,
+    SavedConnectionsUi,
 };
+use super::state::{EditorField, EditorValues, build_draft, group_path_changed, invalid_field};
 use super::{
-    EDITOR_GROUP_ID, EditorField, EditorValues, build_draft, group_path_changed, invalid_field,
+    EDITOR_AGENT_FORWARD_ID, EDITOR_AGENT_HINT_ID, EDITOR_AUTH_AGENT_ID,
+    EDITOR_AUTH_INTERACTIVE_ID, EDITOR_BROWSE_CERTIFICATE_ID, EDITOR_BROWSE_KEY_ID,
+    EDITOR_CERTIFICATE_PATH_HINT_ID, EDITOR_CERTIFICATE_PATH_ID, EDITOR_ENCODING_DESC_ID,
+    EDITOR_ENCODING_ID, EDITOR_GROUP_ID, EDITOR_INTERACTIVE_HINT_ID, EDITOR_KEEPALIVE_COUNT_ID,
+    EDITOR_KEEPALIVE_DESC_ID, EDITOR_KEEPALIVE_INTERVAL_ID, EDITOR_KEY_PASSPHRASE_ID,
+    EDITOR_PASSWORD_ID, EDITOR_REMEMBER_PASSWORD_ID, EDITOR_SAVED_PASSWORD_HINT_ID,
+    EDITOR_SAVED_PASSWORD_ID, EDITOR_SUDO_AUTOFILL_ID, EDITOR_SUDO_HINT_ID,
+    EDITOR_SUDO_PASSWORD_BADGE_ID, EDITOR_SUDO_PASSWORD_CLEAR_ID, EDITOR_SUDO_PASSWORD_ID,
+    encoding_option_id,
 };
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
@@ -25,6 +37,7 @@ struct Harness<'a> {
     visual: &'a mut VisualTestContext,
 }
 
+const FIRST_ROW: &str = "saved-connections-row-0";
 const SECOND_ROW: &str = "saved-connections-row-1";
 
 fn shell() -> CommandSpec {
@@ -83,6 +96,11 @@ fn with_picker(
     picker.update(cx, update);
 }
 
+/// Leaks a generated selector so a debug lookup can take a `'static` one.
+fn selector(id: String) -> &'static str {
+    Box::leak(id.into_boxed_str())
+}
+
 fn click(visual: &mut VisualTestContext, selector: &'static str) {
     visual.update(|window, cx| window.render_frame(cx));
     let bounds = visual
@@ -92,6 +110,23 @@ fn click(visual: &mut VisualTestContext, selector: &'static str) {
     visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
     visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
     visual.update(|window, cx| window.render_frame(cx));
+}
+
+fn is_laid_out(visual: &mut VisualTestContext, selector: &'static str) -> bool {
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.debug_bounds(selector).is_some()
+}
+
+/// Scrolls the editor body down by `offset` logical pixels, so a test can
+/// reach the fields below the first screen.
+fn scroll_body(harness: &mut Harness<'_>, offset: f32) {
+    let root = harness.root.clone();
+    harness.visual.update(|window, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.scroll_editor_body_for_test(-offset, cx);
+        });
+        window.render_frame(cx);
+    });
 }
 
 fn open_picker(harness: &mut Harness<'_>) {
@@ -106,6 +141,86 @@ fn focus_field(harness: &mut Harness<'_>, field: EditorField) {
             picker.focus_editor_field_for_test(field, window, cx);
         });
     });
+}
+
+/// Focuses a field, clears it and types the new text through the keyboard.
+fn retype(harness: &mut Harness<'_>, field: EditorField, previous: &str, text: &str) {
+    focus_field(harness, field);
+    for _ in 0..previous.chars().count() {
+        harness.visual.simulate_keystrokes("backspace");
+    }
+    harness.visual.simulate_input(text);
+}
+
+/// The values Save would read from the open form.
+fn editor_values(harness: &Harness<'_>) -> EditorValues {
+    harness.visual.read(|cx| {
+        picker(&harness.root, cx)
+            .editor_values_for_test(cx)
+            .expect("the editor is open")
+    })
+}
+
+/// The draft Save would write from the open form.
+fn editor_draft(harness: &Harness<'_>) -> ProfileDraft {
+    harness.visual.read(|cx| {
+        picker(&harness.root, cx)
+            .editor_draft_for_test(cx)
+            .expect("the editor is open")
+    })
+}
+
+fn password_placeholder(harness: &Harness<'_>) -> String {
+    harness.visual.read(|cx| {
+        let picker = picker(&harness.root, cx);
+        let editor = picker.editor.as_ref().expect("the editor is open");
+        editor
+            .password
+            .read(cx)
+            .presentation()
+            .placeholder()
+            .to_string()
+    })
+}
+
+fn sudo_placeholder(harness: &Harness<'_>) -> String {
+    harness.visual.read(|cx| {
+        let picker = picker(&harness.root, cx);
+        let editor = picker.editor.as_ref().expect("the editor is open");
+        editor
+            .sudo_password
+            .read(cx)
+            .presentation()
+            .placeholder()
+            .to_string()
+    })
+}
+
+fn blank_values() -> EditorValues {
+    EditorValues {
+        name: "Box".to_string(),
+        host: "example.com".to_string(),
+        port: "22".to_string(),
+        username: "root".to_string(),
+        auth: AuthKind::Password,
+        password: String::new(),
+        remember_password: false,
+        saved_password_available: false,
+        ignore_saved_password: false,
+        key_path: String::new(),
+        key_passphrase: String::new(),
+        certificate_path: String::new(),
+        agent_forward: false,
+        sudo_autofill: true,
+        sudo_password: String::new(),
+        clear_sudo_password: false,
+        saved_sudo_password_available: false,
+        keepalive_interval_secs: "15".to_string(),
+        keepalive_count_max: "3".to_string(),
+        encoding: "utf-8".to_string(),
+        group_path: String::new(),
+        group_changed: false,
+    }
 }
 
 #[gpui_kit::test]
@@ -166,7 +281,7 @@ fn an_empty_library_creates_selects_and_cancels_a_connection(cx: &mut TestAppCon
         assert_eq!(values.name, "Prod Box");
         assert_eq!(values.host, "prod.example.com");
         assert_eq!(values.username, "deploy");
-        assert!(values.key_auth);
+        assert_eq!(values.auth, AuthKind::Key);
         assert_eq!(values.key_path, "~/.ssh/id_ed25519");
         assert_eq!(values.group_path, "Prod / Web");
         assert!(values.group_changed);
@@ -192,6 +307,10 @@ fn an_empty_library_creates_selects_and_cancels_a_connection(cx: &mut TestAppCon
         assert_eq!(picker.profiles().len(), 1);
         assert_eq!(picker.selected_profile_id(), Some("saved-new"));
         assert!(!picker.is_opening());
+        let submitted = picker.submitted_editor_draft_for_test().expect("draft");
+        assert_eq!(submitted.auth, AuthKind::Key);
+        assert_eq!(submitted.key_path, "~/.ssh/id_ed25519");
+        assert_eq!(submitted.encoding, "utf-8");
     });
     click(harness.visual, NEW_BUTTON_ID);
     harness.visual.update(|window, cx| {
@@ -272,7 +391,7 @@ fn editing_keeps_the_id_and_unrelated_fields(cx: &mut TestAppContext) {
         assert_eq!(values.host, "old.example");
         assert_eq!(values.port, "2222");
         assert_eq!(values.username, "alice");
-        assert!(values.key_auth);
+        assert_eq!(values.auth, AuthKind::Key);
         assert_eq!(values.key_path, "~/.ssh/id_ed25519");
         assert_eq!(values.group_path, "Prod / Web");
         assert!(!values.group_changed);
@@ -292,11 +411,15 @@ fn editing_keeps_the_id_and_unrelated_fields(cx: &mut TestAppContext) {
         assert_eq!(values.host, "old.example");
         assert_eq!(values.port, "2222");
         assert_eq!(values.username, "alice");
-        assert!(values.key_auth);
+        assert_eq!(values.auth, AuthKind::Key);
         assert_eq!(values.key_path, "~/.ssh/id_ed25519");
         assert_eq!(values.group_path, "Prod / Web");
         assert!(!values.group_changed);
-        let draft = build_draft(Some("edit-me".to_string()), values);
+        let draft = build_draft(
+            Some("edit-me".to_string()),
+            &ProfileDraft::default(),
+            values,
+        );
         assert_eq!(draft.id.as_deref(), Some("edit-me"));
         assert_eq!(draft.host, "old.example");
         assert_eq!(draft.port, "2222");
@@ -357,8 +480,7 @@ fn a_save_without_a_host_or_user_stays_in_the_editor(cx: &mut TestAppContext) {
     });
     focus_field(&mut harness, EditorField::Username);
     harness.visual.simulate_input("deploy");
-    focus_field(&mut harness, EditorField::Port);
-    harness.visual.simulate_input("abc");
+    retype(&mut harness, EditorField::Port, "22", "abc");
     click(harness.visual, EDITOR_SAVE_ID);
     harness.visual.update(|_, cx| {
         let picker = picker(&root, cx);
@@ -367,47 +489,543 @@ fn a_save_without_a_host_or_user_stays_in_the_editor(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn the_four_auth_methods_show_their_own_fields(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(Vec::new()), cx);
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, EMPTY_NEW_BUTTON_ID);
+
+    // Password is the default, and it is the only method showing a password.
+    assert!(is_laid_out(harness.visual, EDITOR_PASSWORD_ID));
+    assert!(is_laid_out(harness.visual, EDITOR_REMEMBER_PASSWORD_ID));
+    assert!(!is_laid_out(harness.visual, EDITOR_KEY_PATH_ID));
+    assert!(!is_laid_out(harness.visual, EDITOR_AGENT_HINT_ID));
+    assert_eq!(editor_values(&harness).auth, AuthKind::Password);
+
+    click(harness.visual, EDITOR_AUTH_KEY_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_KEY_PATH_ID));
+    assert!(is_laid_out(harness.visual, EDITOR_KEY_PASSPHRASE_ID));
+    assert!(is_laid_out(harness.visual, EDITOR_CERTIFICATE_PATH_ID));
+    assert!(!is_laid_out(harness.visual, EDITOR_PASSWORD_ID));
+    assert_eq!(editor_values(&harness).auth, AuthKind::Key);
+
+    click(harness.visual, EDITOR_AUTH_AGENT_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_AGENT_HINT_ID));
+    assert!(!is_laid_out(harness.visual, EDITOR_KEY_PATH_ID));
+    assert!(!is_laid_out(harness.visual, EDITOR_PASSWORD_ID));
+    assert_eq!(editor_values(&harness).auth, AuthKind::Agent);
+
+    click(harness.visual, EDITOR_AUTH_INTERACTIVE_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_INTERACTIVE_HINT_ID));
+    assert_eq!(editor_values(&harness).auth, AuthKind::Interactive);
+
+    click(harness.visual, EDITOR_AUTH_PASSWORD_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_PASSWORD_ID));
+    assert!(!is_laid_out(harness.visual, EDITOR_AGENT_HINT_ID));
+    assert_eq!(editor_values(&harness).auth, AuthKind::Password);
+    assert_eq!(editor_draft(&harness).auth, AuthKind::Password);
+
+    // A save submits the method that is selected.
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, _| {
+            picker.set_editor_save_for_test(Ok("saved-auth".to_string()));
+        });
+    });
+    focus_field(&mut harness, EditorField::Host);
+    harness.visual.simulate_input("prod.example.com");
+    focus_field(&mut harness, EditorField::Username);
+    harness.visual.simulate_input("deploy");
+    click(harness.visual, EDITOR_AUTH_AGENT_ID);
+    click(harness.visual, EDITOR_SAVE_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(!picker.editor_is_open(), "the valid form saves");
+        let submitted = picker.submitted_editor_draft_for_test().expect("draft");
+        assert_eq!(submitted.auth, AuthKind::Agent);
+        assert!(submitted.key_path.is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn a_saved_password_is_shown_and_ignored_once_a_new_one_is_typed(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(vec![summary("saved", "Saved", 22)]), cx);
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("saved".to_string()),
+                name: "Saved".to_string(),
+                host: "host.example".to_string(),
+                port: "22".to_string(),
+                username: "deploy".to_string(),
+                remember_password: true,
+                saved_password_available: true,
+                ..ProfileDraft::default()
+            }));
+            picker.set_editor_save_for_test(Ok("saved".to_string()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, FIRST_ROW);
+    click(harness.visual, EDIT_BUTTON_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(picker.editor_is_open());
+    });
+    // The vault holds a password, so the field says so and quotes it.
+    assert!(is_laid_out(harness.visual, EDITOR_SAVED_PASSWORD_ID));
+    assert!(is_laid_out(harness.visual, EDITOR_SAVED_PASSWORD_HINT_ID));
+    assert_eq!(
+        password_placeholder(&harness),
+        "Saved password will be used"
+    );
+    let values = editor_values(&harness);
+    assert!(values.remember_password);
+    assert!(
+        !values.ignore_saved_password,
+        "an untouched field keeps using the saved password"
+    );
+
+    // Typing a new password replaces the saved one on the next connection.
+    focus_field(&mut harness, EditorField::Password);
+    harness.visual.simulate_input("swordfish");
+    let values = editor_values(&harness);
+    assert_eq!(values.password, "swordfish");
+    assert!(values.ignore_saved_password);
+    assert_eq!(editor_draft(&harness).password, "swordfish");
+
+    // Turning remembering off keeps the typed password out of the vault.
+    click(harness.visual, EDITOR_REMEMBER_PASSWORD_ID);
+    let values = editor_values(&harness);
+    assert!(!values.remember_password);
+    assert!(values.ignore_saved_password);
+    let draft = editor_draft(&harness);
+    assert!(!draft.remember_password);
+    assert!(draft.ignore_saved_password);
+
+    // Clearing the field while remembering is off no longer asks for a new
+    // password, but it still skips the saved one.
+    focus_field(&mut harness, EditorField::Password);
+    for _ in 0.."swordfish".len() {
+        harness.visual.simulate_keystrokes("backspace");
+    }
+    let values = editor_values(&harness);
+    assert!(values.password.is_empty());
+    assert!(values.ignore_saved_password);
+
+    click(harness.visual, EDITOR_REMEMBER_PASSWORD_ID);
+    let values = editor_values(&harness);
+    assert!(values.remember_password);
+    assert!(
+        !values.ignore_saved_password,
+        "an empty field with remembering on uses the saved password again"
+    );
+}
+
+#[gpui_kit::test]
+fn key_sign_in_collects_a_path_a_passphrase_and_a_certificate(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(Vec::new()), cx);
+            picker.set_editor_save_for_test(Ok("key-saved".to_string()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, EMPTY_NEW_BUTTON_ID);
+    click(harness.visual, EDITOR_AUTH_KEY_ID);
+    focus_field(&mut harness, EditorField::Host);
+    harness.visual.simulate_input("prod.example.com");
+    focus_field(&mut harness, EditorField::Username);
+    harness.visual.simulate_input("deploy");
+    focus_field(&mut harness, EditorField::KeyPath);
+    harness.visual.simulate_input("~/.ssh/id_ed25519");
+    focus_field(&mut harness, EditorField::KeyPassphrase);
+    harness.visual.simulate_input("open sesame");
+    focus_field(&mut harness, EditorField::CertificatePath);
+    harness.visual.simulate_input("~/.ssh/id_ed25519-cert.pub");
+    assert!(is_laid_out(harness.visual, EDITOR_CERTIFICATE_PATH_HINT_ID));
+    assert!(
+        is_laid_out(harness.visual, EDITOR_BROWSE_KEY_ID),
+        "the key path offers the native picker"
+    );
+    assert!(
+        is_laid_out(harness.visual, EDITOR_BROWSE_CERTIFICATE_ID),
+        "the certificate offers the native picker"
+    );
+
+    let values = editor_values(&harness);
+    assert_eq!(values.auth, AuthKind::Key);
+    assert_eq!(values.key_path, "~/.ssh/id_ed25519");
+    assert_eq!(values.key_passphrase, "open sesame");
+    assert_eq!(values.certificate_path, "~/.ssh/id_ed25519-cert.pub");
+
+    click(harness.visual, EDITOR_SAVE_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(!picker.editor_is_open(), "the complete key form saves");
+        let submitted = picker.submitted_editor_draft_for_test().expect("draft");
+        assert_eq!(submitted.auth, AuthKind::Key);
+        assert_eq!(submitted.key_path, "~/.ssh/id_ed25519");
+        assert_eq!(submitted.key_passphrase, "open sesame");
+        assert_eq!(submitted.certificate_path, "~/.ssh/id_ed25519-cert.pub");
+    });
+}
+
+#[gpui_kit::test]
+fn a_key_save_needs_a_key_path(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(Vec::new()), cx);
+            picker.set_editor_save_for_test(Ok("never-saved".to_string()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, EMPTY_NEW_BUTTON_ID);
+    click(harness.visual, EDITOR_AUTH_KEY_ID);
+    focus_field(&mut harness, EditorField::Host);
+    harness.visual.simulate_input("prod.example.com");
+    focus_field(&mut harness, EditorField::Username);
+    harness.visual.simulate_input("deploy");
+    click(harness.visual, EDITOR_SAVE_ID);
+    harness.visual.update(|window, cx| {
+        let picker = picker(&root, cx);
+        assert!(picker.editor_is_open(), "the key path is still required");
+        assert!(picker.editor_error_for_test().is_some());
+        assert!(!picker.editor_name_focused_for_test(window, cx));
+    });
+}
+
+#[gpui_kit::test]
+fn agent_forward_and_sudo_autofill_follow_their_switches(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(Vec::new()), cx);
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, EMPTY_NEW_BUTTON_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_AGENT_FORWARD_ID));
+    assert!(!editor_values(&harness).agent_forward);
+    click(harness.visual, EDITOR_AGENT_FORWARD_ID);
+    assert!(editor_values(&harness).agent_forward);
+    assert!(editor_draft(&harness).agent_forward);
+
+    // Sudo autofill starts on, so its password field is offered. The box sits
+    // below the first screen of the scrolling body.
+    scroll_body(&mut harness, 300.0);
+    assert!(is_laid_out(harness.visual, EDITOR_SUDO_AUTOFILL_ID));
+    assert!(is_laid_out(harness.visual, EDITOR_SUDO_PASSWORD_ID));
+    focus_field(&mut harness, EditorField::SudoPassword);
+    harness.visual.simulate_input("hunter2");
+    assert_eq!(editor_values(&harness).sudo_password, "hunter2");
+    assert_eq!(editor_draft(&harness).sudo_password, "hunter2");
+
+    // Turning the switch off hides the field but keeps the typed password for
+    // the next time it is turned on.
+    click(harness.visual, EDITOR_SUDO_AUTOFILL_ID);
+    assert!(!editor_values(&harness).sudo_autofill);
+    assert!(!is_laid_out(harness.visual, EDITOR_SUDO_PASSWORD_ID));
+    click(harness.visual, EDITOR_SUDO_AUTOFILL_ID);
+    assert!(editor_values(&harness).sudo_autofill);
+    assert_eq!(editor_values(&harness).sudo_password, "hunter2");
+}
+
+#[gpui_kit::test]
+fn a_saved_sudo_password_can_be_cleared(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(vec![summary("sudo", "Sudo", 22)]), cx);
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("sudo".to_string()),
+                name: "Sudo".to_string(),
+                host: "host.example".to_string(),
+                port: "22".to_string(),
+                username: "deploy".to_string(),
+                auth: AuthKind::Agent,
+                sudo_autofill: true,
+                saved_sudo_password_available: true,
+                ..ProfileDraft::default()
+            }));
+            picker.set_editor_save_for_test(Ok("sudo".to_string()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, FIRST_ROW);
+    click(harness.visual, EDIT_BUTTON_ID);
+    scroll_body(&mut harness, 300.0);
+    assert!(is_laid_out(harness.visual, EDITOR_SUDO_PASSWORD_BADGE_ID));
+    assert!(is_laid_out(harness.visual, EDITOR_SUDO_PASSWORD_CLEAR_ID));
+    assert_eq!(sudo_placeholder(&harness), "Saved, leave empty to keep it");
+    assert!(!editor_values(&harness).clear_sudo_password);
+
+    click(harness.visual, EDITOR_SUDO_PASSWORD_CLEAR_ID);
+    let values = editor_values(&harness);
+    assert!(values.clear_sudo_password);
+    assert!(values.sudo_password.is_empty());
+    assert!(editor_draft(&harness).clear_sudo_password);
+    assert!(
+        !is_laid_out(harness.visual, EDITOR_SUDO_PASSWORD_BADGE_ID),
+        "a password marked for removal is no longer shown as saved"
+    );
+    assert_eq!(sudo_placeholder(&harness), "Optional");
+    assert!(is_laid_out(harness.visual, EDITOR_SUDO_HINT_ID));
+
+    // Typing a new sudo password unmarks the removal.
+    focus_field(&mut harness, EditorField::SudoPassword);
+    harness.visual.simulate_input("new-secret");
+    let values = editor_values(&harness);
+    assert!(!values.clear_sudo_password);
+    assert_eq!(values.sudo_password, "new-secret");
+}
+
+#[gpui_kit::test]
+fn keepalive_and_encoding_are_editable_and_saved(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(Vec::new()), cx);
+            picker.set_editor_save_for_test(Ok("tuned".to_string()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, EMPTY_NEW_BUTTON_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_KEEPALIVE_INTERVAL_ID));
+    assert!(is_laid_out(harness.visual, EDITOR_KEEPALIVE_COUNT_ID));
+    assert!(is_laid_out(harness.visual, EDITOR_KEEPALIVE_DESC_ID));
+    assert!(is_laid_out(harness.visual, EDITOR_ENCODING_ID));
+    assert!(is_laid_out(harness.visual, EDITOR_ENCODING_DESC_ID));
+    assert_eq!(editor_values(&harness).keepalive_interval_secs, "15");
+    assert_eq!(editor_values(&harness).keepalive_count_max, "3");
+    assert_eq!(editor_values(&harness).encoding, "utf-8");
+
+    retype(&mut harness, EditorField::KeepaliveInterval, "15", "30");
+    retype(&mut harness, EditorField::KeepaliveCount, "3", "5");
+    assert_eq!(editor_values(&harness).keepalive_interval_secs, "30");
+    assert_eq!(editor_values(&harness).keepalive_count_max, "5");
+
+    scroll_body(&mut harness, 300.0);
+    click(harness.visual, selector(encoding_option_id("gbk")));
+    assert_eq!(editor_values(&harness).encoding, "gbk");
+    assert_eq!(editor_draft(&harness).encoding, "gbk");
+
+    focus_field(&mut harness, EditorField::Host);
+    harness.visual.simulate_input("prod.example.com");
+    focus_field(&mut harness, EditorField::Username);
+    harness.visual.simulate_input("deploy");
+    click(harness.visual, EDITOR_SAVE_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(!picker.editor_is_open());
+        let submitted = picker.submitted_editor_draft_for_test().expect("draft");
+        assert_eq!(submitted.keepalive_interval_secs, "30");
+        assert_eq!(submitted.keepalive_count_max, "5");
+        assert_eq!(submitted.encoding, "gbk");
+    });
+}
+
+#[gpui_kit::test]
+fn loading_a_profile_keeps_the_options_this_form_does_not_show(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    let hop = JumpHostDraft {
+        id: "jump-1".to_string(),
+        host: "bastion.example.com".to_string(),
+        port: "22".to_string(),
+        username: "jump".to_string(),
+        ..JumpHostDraft::default()
+    };
+    let tab_icon = TabIconStyle {
+        icon: Some("server".to_string()),
+        color: Some("#ff0000".to_string()),
+    };
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(vec![summary("kept", "Kept", 22)]), cx);
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("kept".to_string()),
+                name: "Kept".to_string(),
+                host: "host.example".to_string(),
+                port: "22".to_string(),
+                username: "deploy".to_string(),
+                auth: AuthKind::Agent,
+                use_jump_host: true,
+                jump_hosts: vec![hop.clone()],
+                proxy: ProxyChoice::Direct,
+                terminal_theme: "midnight".to_string(),
+                highlight_set: "ops".to_string(),
+                login_script: "cd /srv/app".to_string(),
+                ssh_shell_integration: Some(false),
+                session_log: Some("always".to_string()),
+                sftp_start_directory: Some("terminal".to_string()),
+                tab_icon: Some(tab_icon.clone()),
+                group_path: "Prod / Web".to_string(),
+                group_changed: false,
+                ..ProfileDraft::default()
+            }));
+            picker.set_editor_save_for_test(Ok("kept".to_string()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, FIRST_ROW);
+    click(harness.visual, EDIT_BUTTON_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(picker.editor_is_open());
+        assert_eq!(picker.editor_error_for_test(), None);
+    });
+
+    // The form only changes the endpoint, so every other loaded field crosses
+    // over unchanged, including the jump hosts it cannot edit yet.
+    let before = editor_draft(&harness);
+    assert!(before.use_jump_host);
+    assert_eq!(before.jump_hosts, vec![hop.clone()]);
+    assert_eq!(before.proxy, ProxyChoice::Direct);
+    assert_eq!(before.terminal_theme, "midnight");
+    assert_eq!(before.highlight_set, "ops");
+    assert_eq!(before.login_script, "cd /srv/app");
+    assert_eq!(before.ssh_shell_integration, Some(false));
+    assert_eq!(before.session_log.as_deref(), Some("always"));
+    assert_eq!(before.sftp_start_directory.as_deref(), Some("terminal"));
+    assert_eq!(before.tab_icon, Some(tab_icon.clone()));
+    assert_eq!(before.group_path, "Prod / Web");
+    assert!(!before.group_changed);
+
+    focus_field(&mut harness, EditorField::Host);
+    harness.visual.simulate_input(".eu");
+    click(harness.visual, EDITOR_SAVE_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(!picker.editor_is_open(), "an agent profile still saves");
+        let submitted = picker.submitted_editor_draft_for_test().expect("draft");
+        assert_eq!(submitted.host, "host.example.eu");
+        assert_eq!(submitted.auth, AuthKind::Agent);
+        assert_eq!(submitted.id.as_deref(), Some("kept"));
+        assert!(submitted.use_jump_host);
+        assert_eq!(submitted.jump_hosts, vec![hop]);
+        assert_eq!(submitted.proxy, ProxyChoice::Direct);
+        assert_eq!(submitted.terminal_theme, "midnight");
+        assert_eq!(submitted.highlight_set, "ops");
+        assert_eq!(submitted.login_script, "cd /srv/app");
+        assert_eq!(submitted.ssh_shell_integration, Some(false));
+        assert_eq!(submitted.session_log.as_deref(), Some("always"));
+        assert_eq!(submitted.sftp_start_directory.as_deref(), Some("terminal"));
+        assert_eq!(submitted.tab_icon, Some(tab_icon));
+        assert_eq!(submitted.group_path, "Prod / Web");
+        assert!(!submitted.group_changed);
+    });
+}
+
 #[test]
 fn draft_building_defaults_the_port_and_keeps_hidden_fields() {
     let values = EditorValues {
-        name: "Box".to_string(),
-        host: "example.com".to_string(),
         port: String::new(),
-        username: "root".to_string(),
-        key_auth: false,
         key_path: "~/.ssh/keep".to_string(),
         group_path: "Prod / Web".to_string(),
         group_changed: true,
+        ..blank_values()
     };
     assert_eq!(invalid_field(&values), None);
-    let draft = build_draft(None, values);
+    let draft = build_draft(None, &ProfileDraft::default(), values);
     assert_eq!(draft.port, "22");
     assert_eq!(draft.key_path, "~/.ssh/keep");
     assert_eq!(draft.group_path, "Prod / Web");
     assert!(draft.group_changed);
-    assert!(matches!(draft.auth, AuthKind::Password));
+    assert_eq!(draft.auth, AuthKind::Password);
+    assert_eq!(draft.keepalive_interval_secs, "15");
+    assert_eq!(draft.keepalive_count_max, "3");
+    assert_eq!(draft.encoding, "utf-8");
+
     let invalid_port = EditorValues {
-        name: "Box".to_string(),
-        host: "example.com".to_string(),
         port: "0".to_string(),
-        username: "root".to_string(),
-        key_auth: false,
-        key_path: String::new(),
-        group_path: String::new(),
-        group_changed: false,
+        ..blank_values()
     };
     assert_eq!(invalid_field(&invalid_port), Some(EditorField::Port));
     let missing_key = EditorValues {
-        name: "Box".to_string(),
-        host: "example.com".to_string(),
-        port: "22".to_string(),
-        username: "root".to_string(),
-        key_auth: true,
+        auth: AuthKind::Key,
         key_path: String::new(),
-        group_path: String::new(),
-        group_changed: false,
+        ..blank_values()
     };
     assert_eq!(invalid_field(&missing_key), Some(EditorField::KeyPath));
+    let broken_certificate = EditorValues {
+        auth: AuthKind::Key,
+        key_path: "~/.ssh/id_ed25519".to_string(),
+        certificate_path: "~/.ssh/cert\n.pub".to_string(),
+        ..blank_values()
+    };
+    assert_eq!(
+        invalid_field(&broken_certificate),
+        Some(EditorField::CertificatePath)
+    );
+    let host_with_user = EditorValues {
+        host: "deploy@example.com".to_string(),
+        ..blank_values()
+    };
+    assert_eq!(invalid_field(&host_with_user), Some(EditorField::Host));
+}
+
+#[test]
+fn build_draft_keeps_the_loaded_profile_fields() {
+    let base = ProfileDraft {
+        id: Some("kept".to_string()),
+        use_jump_host: true,
+        jump_hosts: vec![JumpHostDraft {
+            id: "jump-1".to_string(),
+            host: "bastion.example.com".to_string(),
+            ..JumpHostDraft::default()
+        }],
+        proxy: ProxyChoice::Direct,
+        terminal_theme: "midnight".to_string(),
+        highlight_set: "ops".to_string(),
+        login_script: "cd /srv".to_string(),
+        session_log: Some("never".to_string()),
+        ..ProfileDraft::default()
+    };
+    let draft = build_draft(
+        Some("kept".to_string()),
+        &base,
+        EditorValues {
+            name: "Renamed".to_string(),
+            password: "typed".to_string(),
+            remember_password: true,
+            keepalive_interval_secs: "30".to_string(),
+            encoding: "gbk".to_string(),
+            ..blank_values()
+        },
+    );
+    assert_eq!(draft.name, "Renamed");
+    assert_eq!(draft.password, "typed");
+    assert!(draft.remember_password);
+    assert_eq!(draft.keepalive_interval_secs, "30");
+    assert_eq!(draft.encoding, "gbk");
+    assert!(draft.use_jump_host);
+    assert_eq!(draft.jump_hosts, base.jump_hosts);
+    assert_eq!(draft.proxy, ProxyChoice::Direct);
+    assert_eq!(draft.terminal_theme, "midnight");
+    assert_eq!(draft.highlight_set, "ops");
+    assert_eq!(draft.login_script, "cd /srv");
+    assert_eq!(draft.session_log.as_deref(), Some("never"));
 }
 
 #[test]

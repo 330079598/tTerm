@@ -1,0 +1,476 @@
+//! The saved SSH connection editor's fields, values and draft rules.
+//!
+//! The form edits the address, the group path, the sign-in method and the
+//! connection options it shows. It never reads a saved secret back: the
+//! password, passphrase and sudo password are only ever what the user typed in
+//! this edit. Saving goes through [`super::super::profile`], which keeps every
+//! field the form does not show untouched, so the loaded [`ProfileDraft`] is
+//! kept as the base the visible fields are written over.
+
+use gpui_kit::component::input::InputState;
+use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, Window};
+use tterm_core::connections::profile_groups::normalize_group_path;
+
+use super::super::SavedConnectionsUi;
+use super::super::profile::{
+    AuthKind, DEFAULT_ENCODING, DEFAULT_KEEPALIVE_COUNT_MAX, DEFAULT_KEEPALIVE_INTERVAL_SECS,
+    DEFAULT_PORT, ProfileDraft, TERMINAL_ENCODINGS,
+};
+
+/// The texts the picker translates before creating the fields.
+pub(crate) struct EditorPlaceholders {
+    pub(crate) name: String,
+    pub(crate) host: String,
+    pub(crate) username: String,
+    pub(crate) group_path: String,
+    /// The password field, normally the "Password" label.
+    pub(crate) password: String,
+    /// What the password field says while the vault already holds one.
+    pub(crate) saved_password: String,
+    pub(crate) passphrase: String,
+    pub(crate) sudo_password: String,
+    /// What the sudo password field says while the vault holds one.
+    pub(crate) saved_sudo_password: String,
+}
+
+/// A field the editor holds an input for, so validation can focus it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EditorField {
+    Name,
+    Group,
+    Host,
+    Port,
+    Username,
+    Password,
+    KeyPath,
+    KeyPassphrase,
+    CertificatePath,
+    SudoPassword,
+    KeepaliveInterval,
+    KeepaliveCount,
+}
+
+/// The editable text and chosen options at the moment Save is pressed.
+pub(crate) struct EditorValues {
+    pub(crate) name: String,
+    pub(crate) host: String,
+    pub(crate) port: String,
+    pub(crate) username: String,
+    pub(crate) auth: AuthKind,
+    /// Write-only: what the user typed in this edit, never read back.
+    pub(crate) password: String,
+    pub(crate) remember_password: bool,
+    pub(crate) saved_password_available: bool,
+    pub(crate) ignore_saved_password: bool,
+    pub(crate) key_path: String,
+    pub(crate) key_passphrase: String,
+    pub(crate) certificate_path: String,
+    pub(crate) agent_forward: bool,
+    pub(crate) sudo_autofill: bool,
+    pub(crate) sudo_password: String,
+    pub(crate) clear_sudo_password: bool,
+    pub(crate) saved_sudo_password_available: bool,
+    pub(crate) keepalive_interval_secs: String,
+    pub(crate) keepalive_count_max: String,
+    pub(crate) encoding: String,
+    pub(crate) group_path: String,
+    pub(crate) group_changed: bool,
+}
+
+/// One open editor. Dropping it drops every field's input state.
+pub(crate) struct Editor {
+    /// `None` creates a profile; `Some` edits that exact saved id.
+    pub(super) id: Option<String>,
+    /// Every field the form loaded, so a save keeps the jump hosts, proxy and
+    /// session options this batch does not show.
+    pub(super) base: ProfileDraft,
+    pub(super) name: Entity<InputState>,
+    pub(super) group_path: Entity<InputState>,
+    pub(super) host: Entity<InputState>,
+    pub(super) port: Entity<InputState>,
+    pub(super) username: Entity<InputState>,
+    pub(super) password: Entity<InputState>,
+    pub(super) key_path: Entity<InputState>,
+    pub(super) key_passphrase: Entity<InputState>,
+    pub(super) certificate_path: Entity<InputState>,
+    pub(super) sudo_password: Entity<InputState>,
+    pub(super) keepalive_interval: Entity<InputState>,
+    pub(super) keepalive_count: Entity<InputState>,
+    /// The body's scroll position; a save never reads it.
+    pub(super) body_scroll: ScrollHandle,
+    placeholders: EditorPlaceholders,
+    /// The path the field held when editing loaded, for telling an untouched
+    /// group from one the user typed or cleared.
+    pub(super) loaded_group_path: String,
+    pub(super) auth: AuthKind,
+    /// One of [`INAL_ENCODINGS`].
+    pub(super) encoding: String,
+    pub(super) remember_password: bool,
+    pub(super) agent_forward: bool,
+    pub(super) sudo_autofill: bool,
+    pub(super) clear_sudo_password: bool,
+    pub(super) saved_password_available: bool,
+    pub(super) saved_sudo_password_available: bool,
+    /// The path field whose native picker is open, so a second click waits.
+    pub(super) picking: Option<EditorField>,
+    pub(super) loading: bool,
+    pub(super) load_failed: bool,
+    pub(super) saving: bool,
+    pub(super) error: Option<String>,
+}
+
+impl Editor {
+    /// Builds a blank editor and focuses the name field.
+    pub(super) fn new(
+        id: Option<String>,
+        placeholders: EditorPlaceholders,
+        window: &mut Window,
+        cx: &mut Context<SavedConnectionsUi>,
+    ) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx));
+        let group_path = cx.new(|cx| InputState::new(window, cx));
+        let host = cx.new(|cx| InputState::new(window, cx));
+        let port = cx.new(|cx| InputState::new(window, cx));
+        let username = cx.new(|cx| InputState::new(window, cx));
+        let password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let key_path = cx.new(|cx| InputState::new(window, cx));
+        let key_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let certificate_path = cx.new(|cx| InputState::new(window, cx));
+        let sudo_password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let keepalive_interval = cx.new(|cx| InputState::new(window, cx));
+        let keepalive_count = cx.new(|cx| InputState::new(window, cx));
+        name.update(cx, |state, cx| {
+            state.set_placeholder(placeholders.name.clone(), window, cx);
+            state.focus(window, cx);
+        });
+        group_path.update(cx, |state, cx| {
+            state.set_placeholder(placeholders.group_path.clone(), window, cx);
+        });
+        host.update(cx, |state, cx| {
+            state.set_placeholder(placeholders.host.clone(), window, cx);
+        });
+        port.update(cx, |state, cx| {
+            state.set_value(DEFAULT_PORT.to_string(), window, cx);
+        });
+        username.update(cx, |state, cx| {
+            state.set_placeholder(placeholders.username.clone(), window, cx);
+        });
+        password.update(cx, |state, cx| {
+            state.set_placeholder(placeholders.password.clone(), window, cx);
+        });
+        key_path.update(cx, |state, cx| {
+            state.set_placeholder("~/.ssh/id_rsa", window, cx);
+        });
+        key_passphrase.update(cx, |state, cx| {
+            state.set_placeholder(placeholders.passphrase.clone(), window, cx);
+        });
+        sudo_password.update(cx, |state, cx| {
+            state.set_placeholder(placeholders.sudo_password.clone(), window, cx);
+        });
+        keepalive_interval.update(cx, |state, cx| {
+            state.set_value(DEFAULT_KEEPALIVE_INTERVAL_SECS.to_string(), window, cx);
+        });
+        keepalive_count.update(cx, |state, cx| {
+            state.set_value(DEFAULT_KEEPALIVE_COUNT_MAX.to_string(), window, cx);
+        });
+        Self {
+            id,
+            base: ProfileDraft::default(),
+            name,
+            group_path,
+            host,
+            port,
+            username,
+            password,
+            key_path,
+            key_passphrase,
+            certificate_path,
+            sudo_password,
+            keepalive_interval,
+            keepalive_count,
+            body_scroll: ScrollHandle::default(),
+            placeholders,
+            loaded_group_path: String::new(),
+            auth: AuthKind::Password,
+            encoding: DEFAULT_ENCODING.to_string(),
+            // A new connection remembers nothing until the user asks for it.
+            remember_password: false,
+            agent_forward: false,
+            sudo_autofill: true,
+            clear_sudo_password: false,
+            saved_password_available: false,
+            saved_sudo_password_available: false,
+            picking: None,
+            loading: false,
+            load_failed: false,
+            saving: false,
+            error: None,
+        }
+    }
+
+    /// Reads trimmed field text, leaving the port default to [`build_draft`].
+    pub(super) fn values(&self, cx: &App) -> EditorValues {
+        let text = |state: &Entity<InputState>| state.read(cx).value().trim().to_string();
+        // A secret is sent exactly as typed: trimming one would change it.
+        let secret = |state: &Entity<InputState>| state.read(cx).value().to_string();
+        let group_path = text(&self.group_path);
+        let password = secret(&self.password);
+        let sudo_password = secret(&self.sudo_password);
+        let clear_sudo_password = self.clear_sudo_password && sudo_password.is_empty();
+        let ignore_saved_password = self.saved_password_available
+            && (self.auth != AuthKind::Password || !password.is_empty() || !self.remember_password);
+        EditorValues {
+            name: text(&self.name),
+            host: text(&self.host),
+            port: text(&self.port),
+            username: text(&self.username),
+            auth: self.auth,
+            password,
+            remember_password: self.remember_password,
+            saved_password_available: self.saved_password_available,
+            ignore_saved_password,
+            key_path: text(&self.key_path),
+            key_passphrase: secret(&self.key_passphrase),
+            certificate_path: text(&self.certificate_path),
+            agent_forward: self.agent_forward,
+            sudo_autofill: self.sudo_autofill,
+            sudo_password,
+            // Typing a new password unmarks the removal, as the reference form
+            // does when its clear button was used.
+            clear_sudo_password,
+            saved_sudo_password_available: self.saved_sudo_password_available,
+            keepalive_interval_secs: text(&self.keepalive_interval),
+            keepalive_count_max: text(&self.keepalive_count),
+            encoding: self.encoding.clone(),
+            group_changed: group_path_changed(&group_path, &self.loaded_group_path),
+            group_path,
+        }
+    }
+
+    /// Fills the fields from a loaded profile and moves focus to the name.
+    pub(super) fn apply_draft(
+        &mut self,
+        draft: ProfileDraft,
+        window: &mut Window,
+        cx: &mut Context<SavedConnectionsUi>,
+    ) {
+        self.set_field(&self.name, draft.name.clone(), window, cx);
+        self.loaded_group_path = draft.group_path.clone();
+        self.set_field(&self.group_path, draft.group_path.clone(), window, cx);
+        self.set_field(&self.host, draft.host.clone(), window, cx);
+        let port = if draft.port.trim().is_empty() {
+            DEFAULT_PORT.to_string()
+        } else {
+            draft.port.clone()
+        };
+        self.set_field(&self.port, port, window, cx);
+        self.set_field(&self.username, draft.username.clone(), window, cx);
+        self.set_field(&self.key_path, draft.key_path.clone(), window, cx);
+        self.set_field(
+            &self.certificate_path,
+            draft.certificate_path.clone(),
+            window,
+            cx,
+        );
+        let keepalive_interval = if draft.keepalive_interval_secs.trim().is_empty() {
+            DEFAULT_KEEPALIVE_INTERVAL_SECS.to_string()
+        } else {
+            draft.keepalive_interval_secs.clone()
+        };
+        self.set_field(&self.keepalive_interval, keepalive_interval, window, cx);
+        let keepalive_count = if draft.keepalive_count_max.trim().is_empty() {
+            DEFAULT_KEEPALIVE_COUNT_MAX.to_string()
+        } else {
+            draft.keepalive_count_max.clone()
+        };
+        self.set_field(&self.keepalive_count, keepalive_count, window, cx);
+        // A secret is never read back, so an edit always starts without one.
+        self.set_field(&self.password, String::new(), window, cx);
+        self.set_field(&self.key_passphrase, String::new(), window, cx);
+        self.set_field(&self.sudo_password, String::new(), window, cx);
+        self.auth = draft.auth;
+        self.encoding = normalize_encoding(&draft.encoding);
+        self.remember_password = draft.remember_password;
+        self.saved_password_available = draft.saved_password_available;
+        self.agent_forward = draft.agent_forward;
+        self.sudo_autofill = draft.sudo_autofill;
+        self.saved_sudo_password_available = draft.saved_sudo_password_available;
+        self.clear_sudo_password = false;
+        // A picker still open for the previous draft must not write into the
+        // fields that just replaced it.
+        self.picking = None;
+        self.base = draft;
+        self.loading = false;
+        self.load_failed = false;
+        self.refresh_password_placeholder(window, cx);
+        self.refresh_sudo_password_placeholder(window, cx);
+        self.focus(EditorField::Name, window, cx);
+    }
+
+    /// Returns the input that holds one field's text.
+    pub(super) fn field_input(&self, field: EditorField) -> &Entity<InputState> {
+        match field {
+            EditorField::Name => &self.name,
+            EditorField::Group => &self.group_path,
+            EditorField::Host => &self.host,
+            EditorField::Port => &self.port,
+            EditorField::Username => &self.username,
+            EditorField::Password => &self.password,
+            EditorField::KeyPath => &self.key_path,
+            EditorField::KeyPassphrase => &self.key_passphrase,
+            EditorField::CertificatePath => &self.certificate_path,
+            EditorField::SudoPassword => &self.sudo_password,
+            EditorField::KeepaliveInterval => &self.keepalive_interval,
+            EditorField::KeepaliveCount => &self.keepalive_count,
+        }
+    }
+
+    /// Moves keyboard focus to one field.
+    pub(super) fn focus(
+        &self,
+        field: EditorField,
+        window: &mut Window,
+        cx: &mut Context<SavedConnectionsUi>,
+    ) {
+        self.field_input(field)
+            .update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    /// Points the password field at the vault's saved password or at a new one.
+    pub(super) fn refresh_password_placeholder(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<SavedConnectionsUi>,
+    ) {
+        let placeholder = if self.saved_password_available {
+            self.placeholders.saved_password.clone()
+        } else {
+            self.placeholders.password.clone()
+        };
+        self.password.update(cx, |state, cx| {
+            state.set_placeholder(placeholder, window, cx)
+        });
+    }
+
+    /// Points the sudo field at the saved sudo password or at a new one.
+    pub(super) fn refresh_sudo_password_placeholder(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<SavedConnectionsUi>,
+    ) {
+        let placeholder = if self.saved_sudo_password_available && !self.clear_sudo_password {
+            self.placeholders.saved_sudo_password.clone()
+        } else {
+            self.placeholders.sudo_password.clone()
+        };
+        self.sudo_password.update(cx, |state, cx| {
+            state.set_placeholder(placeholder, window, cx)
+        });
+    }
+
+    fn set_field(
+        &self,
+        state: &Entity<InputState>,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<SavedConnectionsUi>,
+    ) {
+        state.update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+}
+
+/// The first field that stops a save, in the order the model validates them.
+pub(crate) fn invalid_field(values: &EditorValues) -> Option<EditorField> {
+    if values.host.is_empty() || has_whitespace_or_at(&values.host) {
+        return Some(EditorField::Host);
+    }
+    if values.username.is_empty() || has_whitespace_or_at(&values.username) {
+        return Some(EditorField::Username);
+    }
+    let port = normalized_port(values);
+    if port.parse::<u16>().ok().filter(|port| *port > 0).is_none() {
+        return Some(EditorField::Port);
+    }
+    if values.auth == AuthKind::Key {
+        if values.key_path.is_empty() {
+            return Some(EditorField::KeyPath);
+        }
+        if values
+            .certificate_path
+            .chars()
+            .any(|character| character.is_control())
+        {
+            return Some(EditorField::CertificatePath);
+        }
+    }
+    None
+}
+
+/// Builds the model draft over the loaded profile, so every field this form
+/// does not show keeps the value the profile was loaded with.
+pub(crate) fn build_draft(
+    id: Option<String>,
+    base: &ProfileDraft,
+    values: EditorValues,
+) -> ProfileDraft {
+    let port = normalized_port(&values);
+    ProfileDraft {
+        id,
+        name: values.name,
+        host: values.host,
+        port,
+        username: values.username,
+        auth: values.auth,
+        password: values.password,
+        remember_password: values.remember_password,
+        saved_password_available: values.saved_password_available,
+        ignore_saved_password: values.ignore_saved_password,
+        agent_forward: values.agent_forward,
+        key_path: values.key_path,
+        key_passphrase: values.key_passphrase,
+        certificate_path: values.certificate_path,
+        sudo_autofill: values.sudo_autofill,
+        sudo_password: values.sudo_password,
+        clear_sudo_password: values.clear_sudo_password,
+        saved_sudo_password_available: values.saved_sudo_password_available,
+        keepalive_interval_secs: values.keepalive_interval_secs,
+        keepalive_count_max: values.keepalive_count_max,
+        encoding: values.encoding,
+        group_path: values.group_path,
+        group_changed: values.group_changed,
+        ..base.clone()
+    }
+}
+
+/// A stored charset label as one the form offers; anything else is UTF-8.
+pub(crate) fn normalize_encoding(value: &str) -> String {
+    let label = value.trim().to_ascii_lowercase();
+    TERMINAL_ENCODINGS
+        .iter()
+        .copied()
+        .find(|encoding| *encoding == label)
+        .unwrap_or(DEFAULT_ENCODING)
+        .to_string()
+}
+
+/// Whether a typed path names a different group than the one editing loaded.
+/// The shared rules make ` Prod /Web ` and `Prod / Web` the same group.
+pub(crate) fn group_path_changed(path: &str, loaded: &str) -> bool {
+    normalize_group_path(path) != normalize_group_path(loaded)
+}
+
+fn normalized_port(values: &EditorValues) -> String {
+    if values.port.is_empty() {
+        DEFAULT_PORT.to_string()
+    } else {
+        values.port.clone()
+    }
+}
+
+/// Whether a host or user name holds text the model rejects.
+fn has_whitespace_or_at(value: &str) -> bool {
+    value.contains('@')
+        || value
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+}
