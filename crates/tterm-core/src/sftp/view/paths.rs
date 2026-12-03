@@ -1,6 +1,36 @@
 //! The path strings the SFTP drawer builds, from
 //! `src/components/SftpDrawer/sftpDrawerUtils.ts`.
 
+/// One part of the drawer's path bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SftpBreadcrumb {
+    /// The text the bar shows, `/` for the root.
+    pub label: String,
+    /// The directory clicking the part opens.
+    pub path: String,
+}
+
+/// The path bar's parts, from the root down to `path`.
+///
+/// An empty path shows the root alone, so a drawer that has not loaded a
+/// directory yet still has one part to draw.
+pub fn sftp_breadcrumbs(path: &str) -> Vec<SftpBreadcrumb> {
+    let mut parts = vec![SftpBreadcrumb {
+        label: "/".to_owned(),
+        path: "/".to_owned(),
+    }];
+    let mut cursor = String::new();
+    for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+        cursor.push('/');
+        cursor.push_str(segment);
+        parts.push(SftpBreadcrumb {
+            label: segment.to_owned(),
+            path: cursor.clone(),
+        });
+    }
+    parts
+}
+
 /// Appends a name to the directory shown in the drawer.
 ///
 /// The drawer keeps the text the server gave it, so a trailing slash remains

@@ -742,3 +742,42 @@ fn a_quick_target_is_claimed_once_and_cleared_when_the_tab_becomes_a_profile() {
         "a tab saved as a profile records no temporary target"
     );
 }
+
+#[test]
+fn ssh_bindings_keep_the_connection_for_sftp_and_local_ones_do_not() {
+    let attention = Rc::new(RefCell::new(TabAttentionStore::new()));
+    let ssh = PtyConnectionOptions {
+        connection_type: Some("ssh".to_string()),
+        host: Some("db.example".to_string()),
+        port: Some(2222),
+        username: Some("root".to_string()),
+        password: Some("secret".to_string()),
+        sftp_sudo: true,
+        ..PtyConnectionOptions::default()
+    };
+
+    let binding = TabBinding::new("ssh-tab".to_string(), Rc::clone(&attention));
+    binding.set_sftp_connection(&ssh);
+    assert!(binding.is_ssh());
+    let stored = binding
+        .sftp_connection()
+        .expect("the SSH connection is kept in memory");
+    assert_eq!(stored.host.as_deref(), Some("db.example"));
+    assert_eq!(stored.port, Some(2222));
+    assert!(
+        stored.sftp_sudo,
+        "drawer requests keep the tab's connection settings"
+    );
+
+    let local = TabBinding::new("local-tab".to_string(), Rc::clone(&attention));
+    local.set_sftp_connection(&local_connection());
+    assert!(!local.is_ssh());
+    assert!(local.sftp_connection().is_none());
+
+    binding.set_sftp_connection(&local_connection());
+    assert!(
+        !binding.is_ssh(),
+        "a reused tab that becomes local forgets the SSH connection"
+    );
+    assert!(binding.sftp_connection().is_none());
+}
