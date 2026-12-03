@@ -351,9 +351,11 @@ impl Prototype {
     fn release_tab(&mut self, id: usize) {
         if let Some(closed) = self.tabs.close(id)
             && let Some(binding) = closed.binding
-            && let Err(error) = self.factory.sessions.close_tab(binding.tab_id())
         {
-            eprintln!("Failed to close terminal tab: {error}");
+            self.ssh_prompts.clear_tab(binding.tab_id());
+            if let Err(error) = self.factory.sessions.close_tab(binding.tab_id()) {
+                eprintln!("Failed to close terminal tab: {error}");
+            }
         }
     }
 
@@ -364,6 +366,9 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) {
         if self.background_modal_key(event, window, cx) {
+            return;
+        }
+        if self.proxy_command_modal_key(event, window, cx) {
             return;
         }
         if is_system_quit(event) {

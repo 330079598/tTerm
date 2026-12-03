@@ -40,6 +40,7 @@ mod shell_launcher;
 mod split_session_tests;
 mod split_state;
 mod split_ui;
+pub(super) mod ssh_prompts;
 pub(super) mod ssh_tui_field;
 mod strip;
 mod tabs;
@@ -135,6 +136,8 @@ pub(super) struct Prototype {
     settings_open: bool,
     /// Close and quit requests, the remembered choice and the modal's focus.
     background: background::BackgroundState,
+    /// Proxy, host-key and authentication questions waiting for an answer.
+    ssh_prompts: ssh_prompts::SshPromptState,
     pending_profile_opens: std::collections::HashSet<String>,
     factory: TabFactory,
     current_title: String,
@@ -328,6 +331,7 @@ impl Prototype {
             settings_tab_open: false,
             settings_open: false,
             background: background::BackgroundState::new(cx),
+            ssh_prompts: ssh_prompts::SshPromptState::new(Arc::clone(&services.shared.prompts), cx),
             pending_profile_opens: Default::default(),
             picker: None,
             overflow: Default::default(),
@@ -350,6 +354,12 @@ impl Prototype {
                     }
                     if prototype.background.record(&event) {
                         will_quit = prototype.background.take_will_quit_for_target();
+                        cx.notify();
+                        return;
+                    }
+                    // Proxy approval is global, so it is recorded before the
+                    // window decides whether the event names a tab.
+                    if prototype.ssh_prompts.record_proxy(&event) {
                         cx.notify();
                         return;
                     }
@@ -705,6 +715,7 @@ impl Render for Prototype {
             .children((!page_open).then(|| self.ui.template_ui.clone()))
             .children((!page_open).then(|| self.ui.saved_connections.clone()))
             .children(self.background_prompt(window, cx))
+            .children(self.proxy_command_prompt(window, cx))
     }
 }
 

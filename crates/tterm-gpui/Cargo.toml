@@ -96,6 +96,8 @@ image = { version = "=0.25.10", default-features = false, features = ["png"] }
 gpui-kit = { workspace = true, features = ["test-support", "profiler"] }
 # In-memory database fixtures for the window-state tests.
 tterm-core = { path = "../tterm-core", features = ["test-support"] }
+# The proxy approval test derives the key the trusted-command store keeps.
+sha2 = "=0.11.0"
 
 [target.'cfg(unix)'.dev-dependencies]
 portable-pty = "=0.9.0"

@@ -19,13 +19,20 @@ use std::rc::Rc;
 
 impl super::Prototype {
     pub(super) fn dispatch_tab_event(
-        &self,
+        &mut self,
         binding: &Rc<TabBinding>,
         event: AppEvent,
         services: &AppServices,
         cx: &mut Context<Self>,
     ) {
         let previous = binding.attention();
+        if let Some(session_nonce) = binding.session().map(|session| session.session_nonce())
+            && self
+                .ssh_prompts
+                .record_scoped(binding.tab_id(), session_nonce, &event)
+        {
+            cx.notify();
+        }
         if !handle_event(binding, event, services) {
             return;
         }
