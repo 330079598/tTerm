@@ -235,6 +235,7 @@ pub(super) fn build_draft(id: Option<String>, values: EditorValues) -> ProfileDr
         key_path: values.key_path,
         group_path: values.group_path,
         group_changed: values.group_changed,
+        ..ProfileDraft::default()
     }
 }
 
