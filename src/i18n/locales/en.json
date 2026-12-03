@@ -200,7 +200,15 @@
     "groupLoadFailed": "Could not load the groups. Try again.",
     "groupEmpty": "No groups yet. Enter a name to create the first one.",
     "groupSelect": "Select group {{name}}",
-    "groupHint": "Creating adds a top-level group. Select a group to rename or delete it; its connections and subgroups move up one level."
+    "groupCreateParent": "Creating inside: {{name}}",
+    "groupCreateTopLevel": "Top level",
+    "groupMove": "Move group",
+    "groupMoveTitle": "Move \"{{name}}\" to",
+    "groupMoveToTop": "Top level",
+    "groupMoveEmpty": "No other destination available.",
+    "groupMoved": "Group moved.",
+    "groupMoveFailed": "Could not move the group. Try again.",
+    "groupHint": "Create a top-level group, or a subgroup of the selected one. Select a group to rename, move or delete it; deleting it moves its connections and subgroups up one level."
   },
   "broadcast": {
     "title": "Terminal broadcast",

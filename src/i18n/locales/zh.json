@@ -200,7 +200,15 @@
     "groupLoadFailed": "无法加载分组，请重试。",
     "groupEmpty": "还没有分组。输入名称创建第一个分组。",
     "groupSelect": "选择分组 {{name}}",
-    "groupHint": "新建会创建顶层分组。选中分组后可重命名或删除；删除后其中的连接和子分组上移一级。"
+    "groupCreateParent": "将在「{{name}}」下创建",
+    "groupCreateTopLevel": "切回顶层",
+    "groupMove": "移动分组",
+    "groupMoveTitle": "将「{{name}}」移动到",
+    "groupMoveToTop": "移到顶层",
+    "groupMoveEmpty": "没有可移动的目标分组。",
+    "groupMoved": "已移动分组。",
+    "groupMoveFailed": "无法移动分组，请重试。",
+    "groupHint": "可以新建顶层分组，或为选中的分组新建子分组。选中分组后可重命名、移动或删除；删除后其中的连接和子分组上移一级。"
   },
   "broadcast": {
     "title": "终端广播",
