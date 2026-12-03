@@ -97,7 +97,8 @@ impl TunnelPageView {
                             )),
                     ),
             )
-            .child(self.route(row, cx));
+            .child(self.route(row, cx))
+            .child(self.card_actions(row, cx));
         let footer = div()
             .id(format!("tunnel-card-footer-{id}"))
             .debug_selector(move || footer_selector)
@@ -113,6 +114,8 @@ impl TunnelPageView {
         card.child(footer)
     }
 
+    /// The interactive row under the route: start or stop, copy, open, edit,
+    /// reset and delete. A read-only snapshot draws them disabled.
     fn card_metadata(
         &self,
         row: &TunnelRow,
@@ -175,7 +178,7 @@ impl TunnelPageView {
         div()
             .debug_selector(move || selector)
             .text_color(hsla(colors.destructive, 1.0))
-            .child(self.text(cx, keys::TUNNELS_HOST_MISSING))
+            .child(self.text(cx, keys::tunnels::HOST_MISSING))
     }
 
     fn card_footer(
@@ -191,7 +194,7 @@ impl TunnelPageView {
                 footer = footer.child(
                     div()
                         .text_color(hsla(colors.warning, 1.0))
-                        .child(self.text(cx, keys::TUNNELS_NEEDS_CREDENTIALS_HINT)),
+                        .child(self.text(cx, keys::tunnels::NEEDS_CREDENTIALS_HINT)),
                 );
             }
             TunnelState::Error | TunnelState::Reconnecting
@@ -228,10 +231,10 @@ impl TunnelPageView {
         let colors = self.theme.colors;
         let active = self.text_count(
             cx,
-            keys::TUNNELS_STATS_CONNECTIONS,
+            keys::tunnels::STATS_CONNECTIONS,
             row.status.active_connections,
         );
-        let total = self.text_count(cx, keys::TUNNELS_STATS_TOTAL, row.status.total_connections);
+        let total = self.text_count(cx, keys::tunnels::STATS_TOTAL, row.status.total_connections);
         let mut stats = div().flex().flex_col().gap(px(4.0)).child(
             div()
                 .flex()
@@ -247,11 +250,11 @@ impl TunnelPageView {
         if let Some(failure) = &row.status.last_failure {
             let failed = self.text_count(
                 cx,
-                keys::TUNNELS_STATS_FAILED,
+                keys::tunnels::STATS_FAILED,
                 row.status.failed_connections,
             );
             let ago = format_uptime(failure.at, now);
-            let ago = self.text_arg(cx, keys::TUNNELS_STATS_AGO, "time", &ago);
+            let ago = self.text_arg(cx, keys::tunnels::STATS_AGO, "time", &ago);
             stats = stats.child(
                 div()
                     .flex()
@@ -284,10 +287,10 @@ impl TunnelPageView {
             return None;
         }
         let colors = self.theme.colors;
-        let label = self.text(cx, keys::TUNNELS_STATS_LIFETIME);
+        let label = self.text(cx, keys::tunnels::STATS_LIFETIME);
         let connections = self.text_count(
             cx,
-            keys::TUNNELS_STATS_LIFETIME_CONNECTIONS,
+            keys::tunnels::STATS_LIFETIME_CONNECTIONS,
             lifetime.connections,
         );
         let mut line = div()
@@ -302,7 +305,7 @@ impl TunnelPageView {
         if let Some(since) = lifetime.since {
             let language = self.locale.read(cx).language();
             let date = format_date(since, language);
-            line = line.child(self.text_arg(cx, keys::TUNNELS_STATS_SINCE, "date", &date));
+            line = line.child(self.text_arg(cx, keys::tunnels::STATS_SINCE, "date", &date));
         }
         Some(line)
     }
@@ -335,21 +338,21 @@ impl TunnelPageView {
 
     fn kind_label(&self, kind: TunnelKind, cx: &mut Context<Self>) -> String {
         let key = match kind {
-            TunnelKind::Local => keys::TUNNELS_KIND_LOCAL,
-            TunnelKind::Remote => keys::TUNNELS_KIND_REMOTE,
-            TunnelKind::Dynamic => keys::TUNNELS_KIND_DYNAMIC,
+            TunnelKind::Local => keys::tunnels::KIND_LOCAL_BADGE,
+            TunnelKind::Remote => keys::tunnels::KIND_REMOTE_BADGE,
+            TunnelKind::Dynamic => keys::tunnels::KIND_DYNAMIC_BADGE,
         };
         self.text(cx, key)
     }
 
     fn state_label(&self, state: TunnelState, cx: &mut Context<Self>) -> String {
         let key = match state {
-            TunnelState::Stopped => keys::TUNNELS_STATE_STOPPED,
-            TunnelState::Starting => keys::TUNNELS_STATE_STARTING,
-            TunnelState::Running => keys::TUNNELS_STATE_RUNNING,
-            TunnelState::Reconnecting => keys::TUNNELS_STATE_RECONNECTING,
-            TunnelState::Error => keys::TUNNELS_STATE_ERROR,
-            TunnelState::NeedsCredentials => keys::TUNNELS_STATE_NEEDS_CREDENTIALS,
+            TunnelState::Stopped => keys::tunnels::STATE_STOPPED,
+            TunnelState::Starting => keys::tunnels::STATE_STARTING,
+            TunnelState::Running => keys::tunnels::STATE_RUNNING,
+            TunnelState::Reconnecting => keys::tunnels::STATE_RECONNECTING,
+            TunnelState::Error => keys::tunnels::STATE_ERROR,
+            TunnelState::NeedsCredentials => keys::tunnels::STATE_NEEDS_CREDENTIALS,
         };
         self.text(cx, key)
     }

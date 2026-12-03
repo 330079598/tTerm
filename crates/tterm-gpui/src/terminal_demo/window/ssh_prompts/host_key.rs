@@ -76,6 +76,49 @@ impl Prototype {
         Some(self.host_key_dialog(&prompt, window, cx))
     }
 
+    /// The host-key question a tunnel asked, if one is waiting.
+    ///
+    /// Tunnels are not tabs, so this dialog is shown above whatever the window
+    /// displays: a tunnel can start on launch, from the tray menu or while the
+    /// user reads another page.
+    pub(crate) fn tunnel_host_key_prompt(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let prompt = self.ssh_prompts.active_tunnel_host_key().cloned()?;
+        self.prepare_host_key_focus(&prompt, window, cx);
+        Some(self.host_key_dialog(&prompt, window, cx))
+    }
+
+    /// Consumes every key while a tunnel's question is open, so no key
+    /// reaches a PTY or a workspace shortcut. The keys mean the same as in
+    /// [`Self::host_key_modal_key`].
+    pub(crate) fn tunnel_host_key_modal_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.ssh_prompts.active_tunnel_host_key().is_none() {
+            return false;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" => self.answer_tunnel_host_key(false, window, cx),
+            "enter" | "space" => {
+                let trust = self.ssh_prompts.host_key_modal.trust.is_focused(window);
+                self.answer_tunnel_host_key(trust, window, cx);
+            }
+            "tab" => {
+                self.cycle_host_key_focus(event.keystroke.modifiers.shift, window, cx);
+            }
+            _ => {}
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        true
+    }
+
     /// Consumes every key while the question is open, so no key reaches a PTY
     /// or a workspace shortcut. Escape rejects, Enter and Space operate the
     /// focused button, and Tab and Shift+Tab cycle only through the two.
@@ -120,6 +163,11 @@ impl Prototype {
             .is_some_and(|binding| self.ssh_prompts.active_host_key(binding.tab_id()).is_some())
     }
 
+    /// Whether any host-key question is still waiting, of a tab or a tunnel.
+    fn any_host_key_prompt_is_open(&self) -> bool {
+        self.host_key_prompt_is_open() || self.ssh_prompts.active_tunnel_host_key().is_some()
+    }
+
     fn answer_host_key(&mut self, trust: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(binding) = self.active_tab_binding() else {
             return;
@@ -138,17 +186,44 @@ impl Prototype {
         {
             binding.set_host_key_prompt(session_nonce, None);
         }
-        let prompts = self.ssh_prompts.broker();
-        if let Err(error) = prompts.reply_host_key(&prompt.request_id, trust) {
-            eprintln!(
-                "tterm-gpui: failed to answer the host key prompt {}: {error}",
-                prompt.request_id
-            );
-        }
-        if !self.host_key_prompt_is_open() {
+        self.reply_host_key(&prompt.request_id, trust);
+        if !self.any_host_key_prompt_is_open() {
             self.dismiss_host_key_prompt(window, cx);
         }
         cx.notify();
+    }
+
+    /// Answers the question the dialog shows: a tunnel's while one waits,
+    /// otherwise the tab in sight's. The pointer cannot tell them apart,
+    /// because both are drawn by [`Self::host_key_dialog`].
+    fn answer_host_key_dialog(&mut self, trust: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ssh_prompts.active_tunnel_host_key().is_some() {
+            self.answer_tunnel_host_key(trust, window, cx);
+        } else {
+            self.answer_host_key(trust, window, cx);
+        }
+    }
+
+    /// Answers a tunnel's question and shows the next one, if a second tunnel
+    /// asked while this one was open.
+    fn answer_tunnel_host_key(&mut self, trust: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(prompt) = self.ssh_prompts.active_tunnel_host_key().cloned() else {
+            return;
+        };
+        self.ssh_prompts.expire_tunnel_host_key(&prompt.request_id);
+        self.reply_host_key(&prompt.request_id, trust);
+        if !self.any_host_key_prompt_is_open() {
+            self.dismiss_host_key_prompt(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Sends the answer to the broker, which resumes or cancels the connection.
+    fn reply_host_key(&self, request_id: &str, trust: bool) {
+        let prompts = self.ssh_prompts.broker();
+        if let Err(error) = prompts.reply_host_key(request_id, trust) {
+            eprintln!("tterm-gpui: failed to answer the host key prompt {request_id}: {error}");
+        }
     }
 
     fn prepare_host_key_focus(
@@ -345,7 +420,7 @@ impl Prototype {
         .track_focus(&self.ssh_prompts.host_key_modal.reject)
         .tab_index(0)
         .on_click(cx.listener(|this, _, window, cx| {
-            this.answer_host_key(false, window, cx);
+            this.answer_host_key_dialog(false, window, cx);
         }));
         let trust = button(
             HOST_KEY_TRUST_ID,
@@ -361,7 +436,7 @@ impl Prototype {
         .track_focus(&self.ssh_prompts.host_key_modal.trust)
         .tab_index(1)
         .on_click(cx.listener(|this, _, window, cx| {
-            this.answer_host_key(true, window, cx);
+            this.answer_host_key_dialog(true, window, cx);
         }));
         div()
             .flex()

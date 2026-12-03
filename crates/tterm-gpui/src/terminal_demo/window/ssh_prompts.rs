@@ -2,11 +2,12 @@
 //! question queues.
 //!
 //! The dialogs live here with the queues they answer, because a connection, a
-//! tunnel or the file manager may ask for one. Proxy questions are global;
-//! host-key and authentication questions are queued per tab, and a jump-host
-//! notice belongs to the tab whose session went through those hosts. The
-//! queues drop a tab's questions when its session ends, its tab closes or its
-//! session generation changes.
+//! tunnel or the file manager may ask for one. Proxy questions and a tunnel's
+//! host-key questions are global; the host-key and authentication questions of
+//! sessions are queued per tab, and a jump-host notice belongs to the tab whose
+//! session went through those hosts. The tab-scoped queues drop a tab's
+//! questions when its session ends, its tab closes or its session generation
+//! changes.
 
 pub(crate) mod auth;
 pub(crate) mod host_key;
@@ -27,6 +28,7 @@ use tterm_core::events::terminal::TerminalEvent;
 use tterm_core::i18n::translate::TranslationRequest;
 use tterm_core::prompts::PromptBroker;
 use tterm_core::proxy::approval::pending_proxy_command_prompts_service;
+use tterm_core::tunnel::runtime::TUNNEL_EVENT_TAB_ID;
 
 use self::state::JumpHostInfoPrompt;
 use super::Prototype;
@@ -37,6 +39,8 @@ pub(super) struct SshPromptState {
     prompts: Arc<PromptBroker>,
     proxy: state::ProxyCommandQueue,
     host_key: state::TabPromptQueue<SshHostKeyPromptPayload>,
+    /// A tunnel is not a tab, so its questions wait here for the whole window.
+    tunnel_host_key: state::TunnelHostKeyQueue,
     auth: state::TabPromptQueue<AuthPromptPayload>,
     jump_info: state::JumpHostInfoQueue,
     pub(super) modal: proxy_command::ProxyCommandModal,
@@ -55,6 +59,7 @@ impl SshPromptState {
         Self {
             proxy,
             host_key: state::TabPromptQueue::default(),
+            tunnel_host_key: state::TunnelHostKeyQueue::default(),
             auth: state::TabPromptQueue::default(),
             jump_info: state::JumpHostInfoQueue::default(),
             modal: proxy_command::ProxyCommandModal::new(cx),
@@ -80,6 +85,25 @@ impl SshPromptState {
             }
             AppEvent::Proxy(ProxyEvent::CommandPromptExpired(request_id)) => {
                 self.proxy.expire(request_id)
+            }
+            _ => false,
+        }
+    }
+
+    /// Records one of the host-key questions every tunnel shares. They are
+    /// recorded before the window looks for the tab that asked, because no
+    /// tab owns them.
+    pub(super) fn record_tunnel_host_key(&mut self, event: &AppEvent) -> bool {
+        match event {
+            AppEvent::Ssh(SshEvent::HostKeyPrompt { tab_id, payload })
+                if tab_id == TUNNEL_EVENT_TAB_ID =>
+            {
+                self.tunnel_host_key.enqueue(payload.clone())
+            }
+            AppEvent::Ssh(SshEvent::HostKeyPromptExpired { tab_id, request_id })
+                if tab_id == TUNNEL_EVENT_TAB_ID =>
+            {
+                self.tunnel_host_key.expire(request_id)
             }
             _ => false,
         }
@@ -177,6 +201,16 @@ impl SshPromptState {
         self.host_key.active(tab_id)
     }
 
+    /// The tunnel host-key question the window shows next.
+    pub(super) fn active_tunnel_host_key(&self) -> Option<&SshHostKeyPromptPayload> {
+        self.tunnel_host_key.front()
+    }
+
+    /// Drops one tunnel host-key question, because it was answered or gave up.
+    pub(super) fn expire_tunnel_host_key(&mut self, request_id: &str) -> bool {
+        self.tunnel_host_key.expire(request_id)
+    }
+
     /// The authentication question the tab shows next.
     pub(super) fn active_auth(&self, tab_id: &str) -> Option<&AuthPromptPayload> {
         self.auth.active(tab_id)
@@ -215,8 +249,10 @@ impl SshPromptState {
 impl Prototype {
     /// The highest-priority SSH question for the tab in sight.
     ///
-    /// Proxy commands sit above everything, then a host-key question, then
-    /// the server's authentication prompts, then the jump-host notice. The
+    /// Proxy commands sit above everything, then a tunnel's host-key question,
+    /// then a tab's host-key question, then the server's authentication
+    /// prompts, then the jump-host notice. The tunnel dialog is rendered by the
+    /// window itself, so while one is waiting nothing tab-scoped is shown. The
     /// settings and tunnel pages cover the workspace, so their questions wait
     /// until the workspace is in sight again.
     pub(crate) fn ssh_prompt(
@@ -228,6 +264,7 @@ impl Prototype {
             || self.tunnel_page_is_open()
             || self.background_modal_active()
             || self.ssh_prompts.proxy_prompt().is_some()
+            || self.ssh_prompts.active_tunnel_host_key().is_some()
         {
             return None;
         }

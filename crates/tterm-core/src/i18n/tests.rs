@@ -89,6 +89,7 @@ fn every_gpui_key_exists_in_both_languages() {
         .iter()
         .chain(keys::proxies::ALL)
         .chain(keys::sftp::ALL)
+        .chain(keys::tunnels::ALL)
     {
         assert!(
             catalogue.contains(Language::En, *key),

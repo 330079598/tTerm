@@ -2,8 +2,9 @@
 //!
 //! The macro below adds every declared key to [`ALL`], so the catalogue tests
 //! cannot miss a production reference that was added to this registry. The
-//! proxies page's keys live in [`proxies`] and the SFTP drawer's in [`sftp`],
-//! each with its own `ALL` that the catalogue test checks with this one.
+//! proxies page's keys live in [`proxies`], the SFTP drawer's in [`sftp`],
+//! and the Port Forwarding page's in [`tunnels`]; each has its own `ALL` that
+//! the catalogue test checks with this one.
 
 use super::translate::TranslationKey;
 
@@ -20,6 +21,7 @@ macro_rules! translation_keys {
 
 pub mod proxies;
 pub mod sftp;
+pub mod tunnels;
 
 translation_keys! {
     APP_TITLE => "app.title",
@@ -422,7 +424,6 @@ translation_keys! {
     DATA_MIGRATION_SYNC_RESET_CONFIRM => "dataMigration.sync.resetConfirm",
     DATA_MIGRATION_SYNC_RESET_DONE => "dataMigration.sync.resetDone",
     DATA_MIGRATION_SYNC_RESET_FAILED => "dataMigration.sync.resetFailed",
-    TUNNELS_TITLE => "tunnels.title",
     TAB_NEW => "tabs.newTab",
     SHELL_LAUNCH_AUTO => "connection.terminalShellOptions.auto",
     SHELL_LAUNCH_CMD => "connection.terminalShellOptions.cmd",
@@ -630,37 +631,6 @@ translation_keys! {
     PASTE_MULTILINE_DESCRIPTION => "terminalPaste.multilineDescription",
     PASTE_TRAILING_LINE_BREAK_DESCRIPTION => "terminalPaste.trailingLineBreakDescription",
     PASTE_PASTE_ANYWAY => "terminalPaste.pasteAnyway",
-    TUNNELS_DESCRIPTION => "tunnels.description",
-    TUNNELS_RUNNING_COUNT => "tunnels.runningCount",
-    TUNNELS_EMPTY_TITLE => "tunnels.emptyTitle",
-    TUNNELS_EMPTY_DESCRIPTION => "tunnels.emptyDescription",
-    TUNNELS_EMPTY_DESCRIPTION_READ_ONLY => "tunnels.emptyDescriptionReadOnly",
-    TUNNELS_HOST_MISSING => "tunnels.hostMissing",
-    TUNNELS_LOAD_FAILED => "tunnels.loadFailed",
-    TUNNELS_NEEDS_CREDENTIALS_HINT => "tunnels.needsCredentialsHint",
-    TUNNELS_STATE_STOPPED => "tunnels.state.stopped",
-    TUNNELS_STATE_STARTING => "tunnels.state.starting",
-    TUNNELS_STATE_RUNNING => "tunnels.state.running",
-    TUNNELS_STATE_RECONNECTING => "tunnels.state.reconnecting",
-    TUNNELS_STATE_ERROR => "tunnels.state.error",
-    TUNNELS_STATE_NEEDS_CREDENTIALS => "tunnels.state.needsCredentials",
-    TUNNELS_KIND_LOCAL => "tunnels.kinds.local.badge",
-    TUNNELS_KIND_REMOTE => "tunnels.kinds.remote.badge",
-    TUNNELS_KIND_DYNAMIC => "tunnels.kinds.dynamic.badge",
-    TUNNELS_ROUTE_DEVICE => "tunnels.route.device",
-    TUNNELS_ROUTE_PROXY => "tunnels.route.proxy",
-    TUNNELS_ROUTE_SERVER => "tunnels.route.server",
-    TUNNELS_ROUTE_TARGET => "tunnels.route.target",
-    TUNNELS_ROUTE_ANY_DESTINATION => "tunnels.route.anyDestination",
-    TUNNELS_STATS_CONNECTIONS => "tunnels.stats.connections",
-    TUNNELS_STATS_TOTAL => "tunnels.stats.total",
-    TUNNELS_STATS_UP => "tunnels.stats.up",
-    TUNNELS_STATS_DOWN => "tunnels.stats.down",
-    TUNNELS_STATS_FAILED => "tunnels.stats.failed",
-    TUNNELS_STATS_AGO => "tunnels.stats.ago",
-    TUNNELS_STATS_LIFETIME => "tunnels.stats.lifetime",
-    TUNNELS_STATS_LIFETIME_CONNECTIONS => "tunnels.stats.lifetimeConnections",
-    TUNNELS_STATS_SINCE => "tunnels.stats.since",
     // The saved SSH connection editor's sign-in methods and credentials.
     SSH_SSH_AGENT => "ssh.sshAgent",
     SSH_SSH_AGENT_HINT => "ssh.sshAgentHint",

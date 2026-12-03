@@ -17,6 +17,8 @@ use tterm_core::i18n::language::Language;
 use tterm_core::tunnel::types::TunnelRule;
 use tterm_ui::tokens::palette::DARK;
 
+use tterm_core::profiles::launch::SavedSshProfileSummary;
+
 use super::super::data::{TunnelPageModel, TunnelPageState, TunnelRow};
 use super::TunnelPageView;
 use crate::locale::Locale;
@@ -31,7 +33,7 @@ struct Page {
 }
 
 impl Render for Page {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .w(px(VIEWPORT_WIDTH))
             .h(px(VIEWPORT_HEIGHT))
@@ -39,7 +41,7 @@ impl Render for Page {
             .flex_col()
             .child(
                 self.view
-                    .update(cx, |view, cx| view.render_page(&self.model, cx)),
+                    .update(cx, |view, cx| view.render_page(&self.model, window, cx)),
             )
     }
 }
@@ -157,6 +159,19 @@ impl Status {
 /// Joins one fixture the same way the data controller joins a live snapshot.
 fn model_from_fixture(json: &str) -> TunnelPageModel {
     let fixture: Fixture = serde_json::from_str(json).expect("the fixture parses");
+    let saved_profiles = fixture
+        .commands
+        .list_profiles
+        .iter()
+        .map(|profile| SavedSshProfileSummary {
+            id: profile.id.clone(),
+            name: profile.name.clone(),
+            username: profile.username.clone(),
+            host: profile.host.clone(),
+            port: None,
+            group_path: None,
+        })
+        .collect::<Vec<_>>();
     let profiles = fixture
         .commands
         .list_profiles
@@ -204,6 +219,7 @@ fn model_from_fixture(json: &str) -> TunnelPageModel {
         state: TunnelPageState::Ready,
         rules: rows,
         running_count,
+        profiles: saved_profiles,
     }
 }
 
@@ -246,7 +262,7 @@ fn capture(cx: &mut App, model: TunnelPageModel, image_path: &Path) {
     };
     let (handle, _) = gpui_kit::open_window(options, cx, |_, cx| {
         let locale = cx.new(|_| Locale::new(Language::En));
-        let view = cx.new(|_| TunnelPageView::new(locale, DARK));
+        let view = cx.new(|cx| TunnelPageView::new(locale, DARK, cx));
         cx.new(|_| Page { view, model })
     })
     .expect("the tunnel page window opens");

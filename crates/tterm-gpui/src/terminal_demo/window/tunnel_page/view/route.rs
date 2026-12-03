@@ -65,18 +65,18 @@ impl TunnelPageView {
         let colors = self.theme.colors;
         let title = match node.kind {
             RouteNodeKind::Device if kind == TunnelKind::Dynamic => {
-                self.text(cx, keys::TUNNELS_ROUTE_PROXY)
+                self.text(cx, keys::tunnels::ROUTE_PROXY)
             }
-            RouteNodeKind::Device => self.text(cx, keys::TUNNELS_ROUTE_DEVICE),
+            RouteNodeKind::Device => self.text(cx, keys::tunnels::ROUTE_DEVICE),
             RouteNodeKind::Server => node
                 .title
                 .clone()
-                .unwrap_or_else(|| self.text(cx, keys::TUNNELS_ROUTE_SERVER)),
-            RouteNodeKind::Target => self.text(cx, keys::TUNNELS_ROUTE_TARGET),
+                .unwrap_or_else(|| self.text(cx, keys::tunnels::ROUTE_SERVER)),
+            RouteNodeKind::Target => self.text(cx, keys::tunnels::ROUTE_TARGET),
         };
         let detail = node.detail.clone().or_else(|| {
             (node.kind == RouteNodeKind::Target && kind == TunnelKind::Dynamic)
-                .then(|| self.text(cx, keys::TUNNELS_ROUTE_ANY_DESTINATION))
+                .then(|| self.text(cx, keys::tunnels::ROUTE_ANY_DESTINATION))
         });
         let icon_data = match node.kind {
             RouteNodeKind::Device => LAPTOP,
@@ -191,7 +191,7 @@ fn route_nodes(rule: &TunnelRule, host: &str, cx: &App, view: &TunnelPageView) -
     let bind = endpoint(&rule.bind_host, rule.bind_port);
     let destination = endpoint(&rule.dest_host, rule.dest_port);
     let server = if host.is_empty() {
-        view.text(cx, keys::TUNNELS_ROUTE_SERVER)
+        view.text(cx, keys::tunnels::ROUTE_SERVER)
     } else {
         host.to_string()
     };

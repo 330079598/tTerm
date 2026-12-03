@@ -10,6 +10,7 @@ use super::*;
 use crate::app_window::startup;
 use crate::terminal_demo::conpty::prepare_conpty;
 use crate::terminal_demo::window::launch::load_startup_config;
+use crate::terminal_demo::window::tunnel_page::actions;
 
 /// Runs the application with one prototype window until it closes.
 pub(crate) fn run_window(
@@ -112,6 +113,7 @@ pub(crate) fn run_window(
             if let Some(bridge) = bridge.take() {
                 native_bridge::install(cx, handle, prototype.clone(), bridge);
             }
+            start_auto_tunnels(cx, &prototype);
             #[cfg(all(feature = "automation", debug_assertions))]
             if crate::terminal_demo::field::is_armed() {
                 crate::terminal_demo::field::after_window(handle, prototype, cx);
@@ -120,4 +122,17 @@ pub(crate) fn run_window(
             }
         }
     });
+}
+
+/// Starts the tunnels flagged `auto_start`, once the window that shows their
+/// host-key questions exists. The core runs this once per launch, so a window
+/// rebuilt while the app keeps running starts nothing a second time.
+fn start_auto_tunnels(cx: &mut App, prototype: &Entity<Prototype>) {
+    let services = prototype.read(cx).factory.sessions.services();
+    cx.spawn(async move |_| {
+        if let Err(error) = actions::auto_start_tunnels(&services).await {
+            eprintln!("tterm-gpui: failed to auto-start the tunnels: {error}");
+        }
+    })
+    .detach();
 }

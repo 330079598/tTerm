@@ -375,6 +375,9 @@ impl Prototype {
         if self.proxy_command_modal_key(event, window, cx) {
             return;
         }
+        if self.tunnel_host_key_modal_key(event, window, cx) {
+            return;
+        }
         if self.host_key_modal_key(event, window, cx) {
             return;
         }
@@ -397,7 +400,10 @@ impl Prototype {
             if event.keystroke.key == "escape"
                 || self.factory.keymap.dispatch(event) == Some(KeymapActionId::TabsCloseActive)
             {
-                self.close_tunnel_page(window, cx);
+                // A dialog owns Escape first: it closes the dialog, not the page.
+                if !self.ui.tunnel_page.dismiss_dialog(window, cx) {
+                    self.close_tunnel_page(window, cx);
+                }
                 window.prevent_default();
                 cx.stop_propagation();
             } else if let Some(action) = self.factory.keymap.dispatch(event) {
