@@ -215,6 +215,9 @@ fn blank_values() -> EditorValues {
         sudo_password: String::new(),
         clear_sudo_password: false,
         saved_sudo_password_available: false,
+        use_jump_host: false,
+        jump_hosts: Vec::new(),
+        proxy: ProxyChoice::Default,
         keepalive_interval_secs: "15".to_string(),
         keepalive_count_max: "3".to_string(),
         encoding: "utf-8".to_string(),
@@ -896,7 +899,7 @@ fn loading_a_profile_keeps_the_options_this_form_does_not_show(cx: &mut TestAppC
     });
 
     // The form only changes the endpoint, so every other loaded field crosses
-    // over unchanged, including the jump hosts it cannot edit yet.
+    // over unchanged, including the jump hosts it shows as editable rows.
     let before = editor_draft(&harness);
     assert!(before.use_jump_host);
     assert_eq!(before.jump_hosts, vec![hop.clone()]);
@@ -1009,6 +1012,9 @@ fn build_draft_keeps_the_loaded_profile_fields() {
             name: "Renamed".to_string(),
             password: "typed".to_string(),
             remember_password: true,
+            use_jump_host: true,
+            jump_hosts: base.jump_hosts.clone(),
+            proxy: ProxyChoice::Direct,
             keepalive_interval_secs: "30".to_string(),
             encoding: "gbk".to_string(),
             ..blank_values()
