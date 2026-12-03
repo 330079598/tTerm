@@ -31,9 +31,10 @@ fn assert_static_layout(visual: &mut VisualTestContext) {
         192.0,
         527.0,
     );
+    // The Workspace group sits above Experience, so Proxies is the first tab.
     assert_page_box(
         visual,
-        super::settings_page::SETTINGS_TAB_APPEARANCE_ID,
+        super::settings_page::SETTINGS_TAB_PROXIES_ID,
         12.0,
         139.0,
         159.0,
@@ -41,9 +42,17 @@ fn assert_static_layout(visual: &mut VisualTestContext) {
     );
     assert_page_box(
         visual,
+        super::settings_page::SETTINGS_TAB_APPEARANCE_ID,
+        12.0,
+        205.0,
+        159.0,
+        32.0,
+    );
+    assert_page_box(
+        visual,
         super::settings_page::SETTINGS_TAB_TERMINAL_ID,
         12.0,
-        173.0,
+        239.0,
         159.0,
         32.0,
     );

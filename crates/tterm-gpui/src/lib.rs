@@ -13,6 +13,7 @@ mod data_migration_setting;
 mod font_setting;
 mod local_shells_setting;
 pub mod locale;
+mod proxy_setting;
 mod scrollback_setting;
 pub mod terminal_demo;
 mod theme_setting;

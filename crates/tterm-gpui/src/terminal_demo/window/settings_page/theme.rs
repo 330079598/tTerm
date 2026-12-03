@@ -36,6 +36,7 @@ impl SettingsPage {
             .update(cx, |setting, cx| setting.set_theme(theme, cx));
         self.local_shells
             .update(cx, |setting, cx| setting.set_theme(theme, cx));
+        self.set_proxies_theme(theme, cx);
         if let Some(setting) = &self.data_migration {
             setting.update(cx, |setting, cx| setting.set_theme(theme, cx));
         }

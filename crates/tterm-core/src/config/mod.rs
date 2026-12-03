@@ -6,6 +6,7 @@ pub mod app_config_normalize;
 pub mod atomic;
 pub mod close_behavior_file;
 mod compatible_file;
+pub mod default_proxy_file;
 mod defaults;
 mod deserialize;
 mod edit;

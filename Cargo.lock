@@ -11063,6 +11063,7 @@ dependencies = [
  "tterm-terminal",
  "tterm-terminal-view",
  "tterm-ui",
+ "uuid",
  "windows 0.62.2",
  "zeroize",
 ]

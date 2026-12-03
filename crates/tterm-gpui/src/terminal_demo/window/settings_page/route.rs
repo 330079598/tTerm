@@ -256,6 +256,9 @@ impl SettingsPage {
         if self.active_tab == SettingsTab::DataMigration {
             self.open_data_migration(window, cx);
         }
+        if self.active_tab == SettingsTab::Proxies {
+            self.open_proxies(window, cx);
+        }
         self.page_saving = false;
         self.page_saved = false;
         self.page_error = None;
@@ -288,6 +291,7 @@ impl SettingsPage {
             || !self.clipboard.read(cx).can_close()
             || !self.command_marks.read(cx).can_close()
             || !self.local_shells.read(cx).can_close()
+            || !self.proxies_can_close(cx)
             || !self.data_migration_can_close(cx)
         {
             return false;
@@ -311,6 +315,7 @@ impl SettingsPage {
         let local_shells_closed = self
             .local_shells
             .update(cx, |setting, cx| setting.close_page(cx));
+        let proxies_closed = self.close_proxies(window, cx);
         let data_migration_closed = self.close_data_migration(window, cx);
         if !scrollback_closed
             || !font_closed
@@ -319,6 +324,7 @@ impl SettingsPage {
             || !clipboard_closed
             || !command_marks_closed
             || !local_shells_closed
+            || !proxies_closed
             || !data_migration_closed
         {
             return false;

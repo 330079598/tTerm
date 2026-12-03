@@ -1,7 +1,9 @@
 //! Catalogue keys referenced by the GPUI client.
 //!
 //! The macro below adds every declared key to [`ALL`], so the catalogue tests
-//! cannot miss a production reference that was added to this registry.
+//! cannot miss a production reference that was added to this registry. The
+//! proxies page's keys live in [`proxies`], which has its own [`proxies::ALL`]
+//! that the catalogue test checks with this one.
 
 use super::translate::TranslationKey;
 
@@ -16,6 +18,8 @@ macro_rules! translation_keys {
     };
 }
 
+pub mod proxies;
+
 translation_keys! {
     APP_TITLE => "app.title",
     APP_SUBTITLE => "app.subtitle",
@@ -25,6 +29,8 @@ translation_keys! {
     COMMON_CLOSE => "common.close",
     COMMON_LOADING => "common.loading",
     COMMON_RETRY => "common.retry",
+    COMMON_DELETE => "common.delete",
+    ERRORS_CONFIG_SAVE_FAILED => "errors.configSaveFailed",
     SECRET_STORAGE_MASTER_PASSWORD => "secretStorage.masterPassword",
     SECRET_STORAGE_UNLOCK => "secretStorage.unlock",
     SECRET_STORAGE_UNLOCKED => "secretStorage.unlocked",
@@ -55,6 +61,7 @@ translation_keys! {
     SETTINGS_TERMINAL => "settings.terminal",
     SETTINGS_CATEGORIES_EXPERIENCE => "settings.categories.experience",
     SETTINGS_CATEGORIES_DATA => "settings.categories.data",
+    SETTINGS_CATEGORIES_WORKSPACE => "settings.categories.workspace",
     SETTINGS_SEARCH_LABEL => "settings.search.label",
     SETTINGS_SEARCH_PLACEHOLDER => "settings.search.placeholder",
     SETTINGS_SEARCH_EMPTY => "settings.search.empty",
@@ -707,17 +714,6 @@ translation_keys! {
     JUMP_HOST_SOURCE_SAVED => "jumpHost.sourceSaved",
     JUMP_HOST_SAVED_CONNECTION_HINT => "jumpHost.savedConnectionHint",
     JUMP_HOST_SAVED_CONNECTION_MISSING => "jumpHost.savedConnectionMissing",
-    PROXIES_FIELD_LABEL => "proxies.field.label",
-    PROXIES_FIELD_USE_DEFAULT => "proxies.field.useDefault",
-    PROXIES_FIELD_USE_DEFAULT_NAMED => "proxies.field.useDefaultNamed",
-    PROXIES_FIELD_DIRECT => "proxies.field.direct",
-    PROXIES_FIELD_DELETED_OPTION => "proxies.field.deletedOption",
-    PROXIES_FIELD_DELETED_HINT => "proxies.field.deletedHint",
-    PROXIES_FIELD_DEFAULT_HINT => "proxies.field.defaultHint",
-    PROXIES_FIELD_DEFAULT_MISSING_HINT => "proxies.field.defaultMissingHint",
-    PROXIES_FIELD_NO_DEFAULT_HINT => "proxies.field.noDefaultHint",
-    PROXIES_FIELD_FIRST_HOP_HINT => "proxies.field.firstHopHint",
-    PROXIES_FIELD_EMPTY_HINT => "proxies.field.emptyHint",
     CONNECTION_TERMINAL_THEME => "connection.terminalTheme",
     CONNECTION_TERMINAL_THEME_DESC => "connection.terminalThemeDesc",
     CONNECTION_TERMINAL_THEME_FOLLOW_APP => "connection.terminalThemeFollowApp",

@@ -68,7 +68,7 @@ pub struct ProxyServer {
 }
 
 /// A saved proxy server as the settings list shows it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyServerEntry {
     #[serde(flatten)]

@@ -218,10 +218,10 @@ impl SavedConnectionsUi {
         let default_label = match proxy.default_server() {
             Some(server) => self.text_with(
                 cx,
-                keys::PROXIES_FIELD_USE_DEFAULT_NAMED,
+                keys::proxies::FIELD_USE_DEFAULT_NAMED,
                 &[("name", ArgumentValue::Text(&server.name))],
             ),
-            None => self.text(cx, keys::PROXIES_FIELD_USE_DEFAULT),
+            None => self.text(cx, keys::proxies::FIELD_USE_DEFAULT),
         };
         let mut options = div()
             .flex()
@@ -237,7 +237,7 @@ impl SavedConnectionsUi {
             .child(self.proxy_option(
                 cx,
                 PROXY_DIRECT_ID.to_string(),
-                self.text(cx, keys::PROXIES_FIELD_DIRECT),
+                self.text(cx, keys::proxies::FIELD_DIRECT),
                 ProxyChoice::Direct,
                 disabled,
             ));
@@ -257,7 +257,7 @@ impl SavedConnectionsUi {
             options = options.child(
                 button(
                     proxy_server_id(id),
-                    self.text(cx, keys::PROXIES_FIELD_DELETED_OPTION),
+                    self.text(cx, keys::proxies::FIELD_DELETED_OPTION),
                     Variant::Destructive,
                     ButtonSize::Xs,
                     ButtonState {
@@ -271,7 +271,7 @@ impl SavedConnectionsUi {
                     move || selector.clone()
                 })
                 .role(Role::Button)
-                .aria_label(self.text(cx, keys::PROXIES_FIELD_DELETED_OPTION))
+                .aria_label(self.text(cx, keys::proxies::FIELD_DELETED_OPTION))
                 .aria_selected(true),
             );
         }
@@ -287,13 +287,13 @@ impl SavedConnectionsUi {
             .border_color(hsla(theme.colors.border, 1.0))
             .child(section_label(
                 theme,
-                self.text(cx, keys::PROXIES_FIELD_LABEL),
+                self.text(cx, keys::proxies::FIELD_LABEL),
             ))
             .child(options);
         if proxy.missing_server_id().is_some() {
             column = column.child(destructive_hint_line(
                 PROXY_DELETED_HINT_ID,
-                self.text(cx, keys::PROXIES_FIELD_DELETED_HINT),
+                self.text(cx, keys::proxies::FIELD_DELETED_HINT),
                 theme,
             ));
         } else {
@@ -302,7 +302,7 @@ impl SavedConnectionsUi {
         if proxy.is_loaded() && proxy.servers().is_empty() {
             column = column.child(hint_line(
                 PROXY_EMPTY_HINT_ID,
-                self.text(cx, keys::PROXIES_FIELD_EMPTY_HINT),
+                self.text(cx, keys::proxies::FIELD_EMPTY_HINT),
                 theme,
             ));
         }
@@ -357,15 +357,15 @@ impl SavedConnectionsUi {
             ProxyChoice::Default => match proxy.default_server() {
                 Some(server) => self.text_with(
                     cx,
-                    keys::PROXIES_FIELD_DEFAULT_HINT,
+                    keys::proxies::FIELD_DEFAULT_HINT,
                     &[("name", ArgumentValue::Text(&server.name))],
                 ),
                 None if !proxy.default_proxy_id().is_empty() && proxy.is_loaded() => {
-                    self.text(cx, keys::PROXIES_FIELD_DEFAULT_MISSING_HINT)
+                    self.text(cx, keys::proxies::FIELD_DEFAULT_MISSING_HINT)
                 }
-                None => self.text(cx, keys::PROXIES_FIELD_NO_DEFAULT_HINT),
+                None => self.text(cx, keys::proxies::FIELD_NO_DEFAULT_HINT),
             },
-            _ => self.text(cx, keys::PROXIES_FIELD_FIRST_HOP_HINT),
+            _ => self.text(cx, keys::proxies::FIELD_FIRST_HOP_HINT),
         }
     }
 
@@ -409,10 +409,10 @@ impl SavedConnectionsUi {
         Some(match proxy.default_server() {
             Some(server) => self.text_with(
                 cx,
-                keys::PROXIES_FIELD_USE_DEFAULT_NAMED,
+                keys::proxies::FIELD_USE_DEFAULT_NAMED,
                 &[("name", ArgumentValue::Text(&server.name))],
             ),
-            None => self.text(cx, keys::PROXIES_FIELD_USE_DEFAULT),
+            None => self.text(cx, keys::proxies::FIELD_USE_DEFAULT),
         })
     }
 }

@@ -3,6 +3,7 @@
 use super::*;
 use crate::clipboard_setting::ClipboardDraft;
 use crate::command_marks_setting::CommandMarksDraft;
+use crate::proxy_setting::ProxySetting;
 use tterm_core::config::theme_file::ThemeSettings;
 
 impl SettingsPage {
@@ -14,6 +15,11 @@ impl SettingsPage {
     #[cfg(test)]
     pub(crate) fn data_migration(&self) -> Option<&Entity<DataMigrationSetting>> {
         self.data_migration.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn proxies(&self) -> Option<&Entity<ProxySetting>> {
+        self.proxies.as_ref()
     }
 
     #[cfg(test)]

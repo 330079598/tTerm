@@ -27,8 +27,8 @@ use super::{
     SETTINGS_SAVE_ERROR_ID, SETTINGS_SAVE_ID, SETTINGS_SEARCH_CLEAR_ID, SETTINGS_SEARCH_COUNT_ID,
     SETTINGS_SEARCH_EMPTY_ID, SETTINGS_SEARCH_FIELD_ID, SETTINGS_SEARCH_RESULT_0_ID,
     SETTINGS_SEARCH_RESULTS_ID, SETTINGS_SIDEBAR_ID, SETTINGS_TAB_APPEARANCE_ID,
-    SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_TERMINAL_ID,
-    SETTINGS_TITLE_ID, SettingsPage, SettingsTab,
+    SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_PROXIES_ID,
+    SETTINGS_TAB_TERMINAL_ID, SETTINGS_TITLE_ID, SettingsPage, SettingsTab,
 };
 
 const HEADER_HEIGHT: f32 = 73.0;
@@ -88,6 +88,7 @@ pub(super) fn page(
                 .child(sidebar(page, window, cx))
                 .child(body),
         )
+        .children(super::proxies::proxies_dialog(page, window, cx))
         .into_any_element()
 }
 
@@ -209,7 +210,76 @@ fn sidebar(
     cx: &mut Context<SettingsPage>,
 ) -> Stateful<Div> {
     let colors = page.theme.colors;
+    let mut groups = div().flex().flex_col().gap(px(16.0));
+    if page.proxies.is_some() {
+        let group = search::text(page.locale.read(cx), keys::SETTINGS_CATEGORIES_WORKSPACE);
+        groups = groups.child(
+            div()
+                .flex()
+                .flex_col()
+                .child(group_heading(colors, group))
+                .child(div().flex().flex_col().gap(px(2.0)).child(sidebar_tab(
+                    page,
+                    window,
+                    SETTINGS_TAB_PROXIES_ID,
+                    SettingsTab::Proxies,
+                    keys::proxies::SIDEBAR,
+                    cx,
+                ))),
+        );
+    }
     let group = search::text(page.locale.read(cx), keys::SETTINGS_CATEGORIES_EXPERIENCE);
+    groups = groups.child(
+        div()
+            .flex()
+            .flex_col()
+            .child(group_heading(colors, group))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(sidebar_tab(
+                        page,
+                        window,
+                        SETTINGS_TAB_APPEARANCE_ID,
+                        SettingsTab::Appearance,
+                        keys::SETTINGS_APPEARANCE,
+                        cx,
+                    ))
+                    .child(sidebar_tab(
+                        page,
+                        window,
+                        SETTINGS_TAB_TERMINAL_ID,
+                        SettingsTab::Terminal,
+                        keys::SETTINGS_TERMINAL,
+                        cx,
+                    ))
+                    .child(sidebar_tab(
+                        page,
+                        window,
+                        SETTINGS_TAB_LOCAL_SHELLS_ID,
+                        SettingsTab::LocalShells,
+                        keys::LOCAL_SHELLS_SIDEBAR,
+                        cx,
+                    )),
+            ),
+    );
+    let group = search::text(page.locale.read(cx), keys::SETTINGS_CATEGORIES_DATA);
+    groups = groups.child(
+        div()
+            .flex()
+            .flex_col()
+            .child(group_heading(colors, group))
+            .child(sidebar_tab(
+                page,
+                window,
+                SETTINGS_TAB_DATA_MIGRATION_ID,
+                SettingsTab::DataMigration,
+                keys::DATA_MIGRATION_SIDEBAR,
+                cx,
+            )),
+    );
     div()
         .id(SETTINGS_SIDEBAR_ID)
         .debug_selector(|| SETTINGS_SIDEBAR_ID.to_string())
@@ -222,88 +292,21 @@ fn sidebar(
         .pb(px(SIDEBAR_PAD))
         .pl(px(SIDEBAR_PAD))
         .pr(px(SIDEBAR_PAD + SIDEBAR_SCROLLBAR))
-        .child(
-            // The production sidebar spaces groups 16px apart and the items
-            // inside a group 2px apart.
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(16.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .px(px(TAB_PAD_X))
-                                .mb(px(4.0))
-                                .text_size(px(10.0))
-                                .line_height(px(14.0))
-                                .font_weight(FontWeight(600.0))
-                                .text_color(hsla(colors.muted_foreground, 1.0))
-                                .child(group.to_uppercase()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(sidebar_tab(
-                                    page,
-                                    window,
-                                    SETTINGS_TAB_APPEARANCE_ID,
-                                    SettingsTab::Appearance,
-                                    keys::SETTINGS_APPEARANCE,
-                                    cx,
-                                ))
-                                .child(sidebar_tab(
-                                    page,
-                                    window,
-                                    SETTINGS_TAB_TERMINAL_ID,
-                                    SettingsTab::Terminal,
-                                    keys::SETTINGS_TERMINAL,
-                                    cx,
-                                ))
-                                .child(sidebar_tab(
-                                    page,
-                                    window,
-                                    SETTINGS_TAB_LOCAL_SHELLS_ID,
-                                    SettingsTab::LocalShells,
-                                    keys::LOCAL_SHELLS_SIDEBAR,
-                                    cx,
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .px(px(TAB_PAD_X))
-                                .mb(px(4.0))
-                                .text_size(px(10.0))
-                                .line_height(px(14.0))
-                                .font_weight(FontWeight(600.0))
-                                .text_color(hsla(colors.muted_foreground, 1.0))
-                                .child(
-                                    search::text(
-                                        page.locale.read(cx),
-                                        keys::SETTINGS_CATEGORIES_DATA,
-                                    )
-                                    .to_uppercase(),
-                                ),
-                        )
-                        .child(sidebar_tab(
-                            page,
-                            window,
-                            SETTINGS_TAB_DATA_MIGRATION_ID,
-                            SettingsTab::DataMigration,
-                            keys::DATA_MIGRATION_SIDEBAR,
-                            cx,
-                        )),
-                ),
-        )
+        // The production sidebar spaces groups 16px apart and the items
+        // inside a group 2px apart.
+        .child(groups)
+}
+
+/// The uppercase title above one sidebar group.
+fn group_heading(colors: tterm_ui::tokens::palette::Colors, label: String) -> Div {
+    div()
+        .px(px(TAB_PAD_X))
+        .mb(px(4.0))
+        .text_size(px(10.0))
+        .line_height(px(14.0))
+        .font_weight(FontWeight(600.0))
+        .text_color(hsla(colors.muted_foreground, 1.0))
+        .child(label.to_uppercase())
 }
 
 fn sidebar_tab(
@@ -363,9 +366,9 @@ fn sidebar_tab(
             cx.listener(move |this, event: &gpui_kit::KeyDownEvent, window, cx| {
                 let next = match event.keystroke.key.as_str() {
                     "enter" | "space" => tab,
-                    "down" => tab.next(true),
-                    "up" => tab.next(false),
-                    "home" => SettingsTab::Appearance,
+                    "down" => this.next_tab(tab, true),
+                    "up" => this.next_tab(tab, false),
+                    "home" => this.first_tab(),
                     "end" => SettingsTab::DataMigration,
                     _ => return,
                 };
@@ -429,6 +432,19 @@ fn content(page: &mut SettingsPage, cx: &mut Context<SettingsPage>) -> Stateful<
                 .local_shells
                 .update(cx, |setting, cx| setting.section(cx));
             panel.child(section)
+        }
+        SettingsTab::Proxies => {
+            if let Some(setting) = &page.proxies {
+                let section = setting.update(cx, |setting, cx| setting.render(cx));
+                panel.child(section)
+            } else {
+                panel.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(hsla(page.theme.colors.muted_foreground, 1.0))
+                        .child("Proxies are unavailable in this preview."),
+                )
+            }
         }
         SettingsTab::DataMigration => {
             if let Some(setting) = &page.data_migration {
