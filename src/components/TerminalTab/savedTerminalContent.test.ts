@@ -114,6 +114,32 @@ describe("savedTerminalContent", () => {
     }
   })
 
+  it("saves screen transitions and resizes once, skipping alternate-screen redraws", async () => {
+    const content = await load()
+    content.setTerminalContentRestore(true)
+    const { term, write } = terminal()
+    content.trackTerminalContent("tab-1", term)
+    try {
+      await write("main screen\x1b[?1049h")
+      await content.saveTerminalContent()
+      for (let frame = 0; frame < 3; frame++) {
+        await write(`\rframe ${frame}`)
+        await content.saveTerminalContent()
+      }
+      expect(savedTabs()).toEqual([["tab-1"]])
+      expect(calls("save_scrollback_snapshots")[0]).toMatchObject({
+        snapshots: [{ content: expect.stringContaining("main screen") }],
+      })
+      term.resize(60, 20)
+      await content.saveTerminalContent()
+      await write("\x1b[?1049lback at prompt")
+      await content.saveTerminalContent()
+      expect(savedTabs()).toHaveLength(3)
+    } finally {
+      content.setTerminalContentRestore(false)
+    }
+  })
+
   it("saves a failed save again the next time", async () => {
     const content = await load()
     content.setTerminalContentRestore(true)
