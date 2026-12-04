@@ -43,6 +43,9 @@ pub(crate) type CloseBehaviorWriter =
 /// Writes this device's default proxy through the shared core path.
 pub(crate) type DefaultProxyWriter = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
 
+/// Writes the startup unlock prompt switch through the shared core path.
+pub(crate) type PromptUnlockVaultWriter = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
+
 /// Writes the jump-host notice switch through the shared core path.
 pub(crate) type JumpHostInfoWriter = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 
@@ -68,6 +71,7 @@ struct ConfigWriters {
     scrollback: ScrollbackWriter,
     close_behavior: CloseBehaviorWriter,
     default_proxy: DefaultProxyWriter,
+    prompt_unlock_vault: PromptUnlockVaultWriter,
     pane_templates: PaneTemplatesWriter,
     local_shells: LocalShellsWriter,
     shell_list: ShellListWriter,
@@ -164,6 +168,7 @@ pub struct ConfigState {
     scrollback_writer: ScrollbackWriter,
     close_behavior_writer: CloseBehaviorWriter,
     default_proxy_writer: DefaultProxyWriter,
+    prompt_unlock_vault_writer: PromptUnlockVaultWriter,
     pane_templates_writer: PaneTemplatesWriter,
     local_shells_writer: LocalShellsWriter,
     shell_list_writer: ShellListWriter,
@@ -198,6 +203,9 @@ impl ConfigState {
                 default_proxy: Arc::new(|id: String| {
                     tterm_core::config::default_proxy_file::save_default_proxy_id(&id)
                 }),
+                prompt_unlock_vault: Arc::new(
+                    tterm_core::config::security_file::save_prompt_unlock_vault_on_startup,
+                ),
                 pane_templates: Arc::new(tterm_core::config::panes_file::save_pane_templates),
                 local_shells: Arc::new(tterm_core::config::local_shells_file::save_local_shell),
                 shell_list: Arc::new(tterm_core::config::local_shells_file::edit_shell_list),
@@ -280,6 +288,7 @@ impl ConfigState {
                 scrollback: scrollback_writer,
                 close_behavior: isolated_close_behavior_writer(),
                 default_proxy: isolated_default_proxy_writer(),
+                prompt_unlock_vault: Arc::new(|_| Ok(())),
                 pane_templates: pane_templates_writer,
                 local_shells: local_shells_writer,
                 shell_list: shell_list_writer,
@@ -308,6 +317,7 @@ impl ConfigState {
                 scrollback: Arc::new(|_| Ok(())),
                 close_behavior: isolated_close_behavior_writer(),
                 default_proxy: isolated_default_proxy_writer(),
+                prompt_unlock_vault: Arc::new(|_| Ok(())),
                 pane_templates: Arc::new(|_| Ok(())),
                 local_shells: echo_local_shells_writer(),
                 shell_list: shell_list_writer,
@@ -339,6 +349,7 @@ impl ConfigState {
                 scrollback: Arc::new(|_| Ok(())),
                 close_behavior: isolated_close_behavior_writer(),
                 default_proxy: isolated_default_proxy_writer(),
+                prompt_unlock_vault: Arc::new(|_| Ok(())),
                 pane_templates: Arc::new(|_| Ok(())),
                 local_shells: echo_local_shells_writer(),
                 shell_list: shell_list_writer,
@@ -366,6 +377,7 @@ impl ConfigState {
                 scrollback: Arc::new(|_| Ok(())),
                 close_behavior: isolated_close_behavior_writer(),
                 default_proxy: isolated_default_proxy_writer(),
+                prompt_unlock_vault: Arc::new(|_| Ok(())),
                 pane_templates: Arc::new(|_| Ok(())),
                 local_shells: echo_local_shells_writer(),
                 shell_list: shell_list_writer,
@@ -405,6 +417,7 @@ impl ConfigState {
             scrollback_writer: writers.scrollback,
             close_behavior_writer: writers.close_behavior,
             default_proxy_writer: writers.default_proxy,
+            prompt_unlock_vault_writer: writers.prompt_unlock_vault,
             pane_templates_writer: writers.pane_templates,
             local_shells_writer: writers.local_shells,
             shell_list_writer: writers.shell_list,
@@ -708,6 +721,7 @@ mod close_behavior;
 mod default_proxy;
 mod jump_host_info;
 mod local_shells;
+mod security;
 mod theme;
 
 #[cfg(test)]
