@@ -1,0 +1,715 @@
+//! The drawer's uploads, downloads, transfer bar and status notice over a
+//! live workspace window.
+//!
+//! Every picker is answered from memory and every request is logged by the
+//! mock operations the parent module installs, so no test opens a socket and
+//! no test writes anywhere. The pickers themselves are the production ones:
+//! the platform's prompt is what `simulate_path_prompt_response` answers.
+
+use std::path::PathBuf;
+
+use gpui_kit::{MouseButton, TestAppContext, point, px};
+use tterm_core::events::sftp::SftpEvent;
+use tterm_core::events::sftp::delete::{DeleteBatchStartEvent, DeleteMethod};
+use tterm_core::events::sftp::download::{
+    DownloadBatchCompleteEvent, DownloadItemCompleteEvent, DownloadItemStartEvent,
+    DownloadProgressEvent,
+};
+use tterm_core::events::sftp::upload::{
+    UploadBatchCompleteEvent, UploadItemCompleteEvent, UploadItemProgressEvent,
+    UploadItemStartEvent,
+};
+use tterm_core::sftp::conflict::ConflictPolicy;
+use tterm_core::sftp::internal::api::conflict::{ConflictReport, TransferConflict};
+
+use super::{
+    BATCH_ID, Harness, MockSftp, START_DIR, complete_event, file, folder, select_all_chord,
+    small_preview,
+};
+use crate::sftp_drawer::dialog_state::SftpDialogState;
+use crate::sftp_drawer::dialogs::CONFLICT_DIALOG_ID;
+use crate::sftp_drawer::header::{
+    DELETE_SELECTED_ID, DOWNLOAD_SELECTED_ID, SELECTION_MODE_ID, UPLOAD_FILES_ID, UPLOAD_FOLDER_ID,
+};
+use crate::sftp_drawer::panel::DRAWER_ID;
+use crate::sftp_drawer::table::LIST_ID;
+use crate::sftp_drawer::transfer_bar::{
+    STATUS_NOTICE_DISMISS_ID, STATUS_NOTICE_ID, TRANSFER_BAR_ID, TRANSFER_CANCEL_PREFIX,
+    TRANSFER_CLEAR_ID,
+};
+use crate::sftp_drawer::transfers::SftpTransferStatus;
+
+fn conflicts() -> ConflictReport {
+    ConflictReport {
+        total: 1,
+        file_count: 1,
+        conflicts: vec![TransferConflict {
+            source_path: "/local/report.txt".to_owned(),
+            target_path: "/home/user/report.txt".to_owned(),
+            source_size: 10,
+            source_mtime: Some(200),
+            target_size: 20,
+            target_mtime: Some(100),
+            target_is_dir: false,
+        }],
+    }
+}
+
+fn upload_start(tab_id: &str, transfer_id: &str) -> SftpEvent {
+    SftpEvent::UploadItemStart {
+        tab_id: tab_id.to_owned(),
+        payload: UploadItemStartEvent {
+            transfer_id: transfer_id.to_owned(),
+            batch_id: None,
+            file_name: "report.txt".to_owned(),
+            file_size: 1024,
+            local_path: "/local/report.txt".to_owned(),
+            remote_path: "/home/user/report.txt".to_owned(),
+        },
+    }
+}
+
+fn upload_progress(tab_id: &str, transfer_id: &str) -> SftpEvent {
+    SftpEvent::UploadProgress {
+        tab_id: tab_id.to_owned(),
+        payload: UploadItemProgressEvent {
+            transfer_id: transfer_id.to_owned(),
+            local_path: "/local/report.txt".to_owned(),
+            transferred: 512,
+            total: 1024,
+            progress: 50,
+            resumed_from: 0,
+            parallelism: 1,
+            completed_chunks: 1,
+            chunk_count: 2,
+        },
+    }
+}
+
+fn upload_item_complete(tab_id: &str, transfer_id: &str) -> SftpEvent {
+    SftpEvent::UploadItemComplete {
+        tab_id: tab_id.to_owned(),
+        payload: UploadItemCompleteEvent {
+            transfer_id: transfer_id.to_owned(),
+            error: None,
+            local_path: "/local/report.txt".to_owned(),
+            remote_path: "/home/user/report.txt".to_owned(),
+            cancelled: false,
+            success: true,
+            skipped: false,
+        },
+    }
+}
+
+fn upload_batch_complete(tab_id: &str) -> SftpEvent {
+    SftpEvent::UploadBatchComplete {
+        tab_id: tab_id.to_owned(),
+        payload: UploadBatchCompleteEvent {
+            batch_id: "upload-batch-1".to_owned(),
+            cancelled: false,
+            error: None,
+            failed: 0,
+            succeeded: 1,
+        },
+    }
+}
+
+fn download_start(tab_id: &str, transfer_id: &str) -> SftpEvent {
+    SftpEvent::DownloadItemStart {
+        tab_id: tab_id.to_owned(),
+        payload: DownloadItemStartEvent {
+            transfer_id: transfer_id.to_owned(),
+            batch_id: "download-batch-1".to_owned(),
+            file_name: "report.txt".to_owned(),
+            file_size: 1024,
+            local_path: "/local/report.txt".to_owned(),
+            remote_path: "/home/user/report.txt".to_owned(),
+        },
+    }
+}
+
+fn download_progress(tab_id: &str, transfer_id: &str) -> SftpEvent {
+    SftpEvent::DownloadProgress {
+        tab_id: tab_id.to_owned(),
+        payload: DownloadProgressEvent {
+            transfer_id: transfer_id.to_owned(),
+            local_path: "/local/report.txt".to_owned(),
+            remote_path: "/home/user/report.txt".to_owned(),
+            transferred: 768,
+            total: 1024,
+            progress: 75,
+            resumed_from: 0,
+            parallelism: 1,
+            completed_chunks: 1,
+            chunk_count: 2,
+        },
+    }
+}
+
+fn download_canceled(tab_id: &str, transfer_id: &str) -> SftpEvent {
+    SftpEvent::DownloadItemComplete {
+        tab_id: tab_id.to_owned(),
+        payload: DownloadItemCompleteEvent {
+            transfer_id: transfer_id.to_owned(),
+            error: None,
+            local_path: "/local/report.txt".to_owned(),
+            remote_path: "/home/user/report.txt".to_owned(),
+            cancelled: true,
+            success: false,
+            skipped: false,
+        },
+    }
+}
+
+fn download_batch_complete(tab_id: &str) -> SftpEvent {
+    SftpEvent::DownloadBatchComplete {
+        tab_id: tab_id.to_owned(),
+        payload: DownloadBatchCompleteEvent {
+            batch_id: "download-batch-1".to_owned(),
+            cancelled: false,
+            error: None,
+            transferred: 1024,
+            total: 1024,
+            skipped: 0,
+            resumed: 0,
+        },
+    }
+}
+
+fn emit(harness: &mut Harness<'_>, event: SftpEvent) {
+    harness.update(|workspace, _, cx| {
+        workspace.handle_sftp_event(&event, cx);
+    });
+    harness.render();
+}
+
+/// Clicks the empty space under the last row of the list.
+fn click_below_rows(harness: &mut Harness<'_>) {
+    let bounds = harness.bounds(LIST_ID).expect("the list is laid out");
+    let target = point(
+        bounds.origin.x + px(40.0),
+        bounds.origin.y + bounds.size.height - px(12.0),
+    );
+    harness
+        .visual
+        .simulate_mouse_down(target, MouseButton::Left, Default::default());
+    harness
+        .visual
+        .simulate_mouse_up(target, MouseButton::Left, Default::default());
+    harness.render();
+}
+
+fn start_upload(harness: &mut Harness<'_>, paths: Vec<String>) {
+    let drawer = harness.drawer();
+    harness.visual.update(|_, cx| {
+        drawer.update(cx, |drawer, cx| {
+            drawer.start_upload_paths(paths, cx);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn selection_mode_checks_rows_selects_all_and_escape_leaves_it(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![
+            file(START_DIR, "a.txt", 1),
+            file(START_DIR, "b.txt", 2),
+            file(START_DIR, "c.txt", 3),
+        ],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    assert!(harness.click(SELECTION_MODE_ID));
+    assert_eq!(
+        harness.state(&tab_id, |state| state.selection_mode),
+        Some(true)
+    );
+    assert!(harness.shown("sftp-row-check-0"));
+
+    assert!(harness.click_row(&tab_id, "a.txt"));
+    assert_eq!(harness.selection(&tab_id), ["/home/user/a.txt"]);
+    assert!(harness.click_row(&tab_id, "b.txt"));
+    assert_eq!(
+        harness.selection(&tab_id),
+        ["/home/user/a.txt", "/home/user/b.txt"],
+        "a plain click adds the row in selection mode"
+    );
+    assert!(harness.click_row(&tab_id, "b.txt"));
+    assert_eq!(
+        harness.selection(&tab_id),
+        ["/home/user/a.txt"],
+        "clicking a checked row clears it again"
+    );
+
+    harness.press(&select_all_chord());
+    assert_eq!(harness.selection(&tab_id).len(), 3);
+    assert!(
+        harness.state(&tab_id, |state| state.selection_mode) == Some(true),
+        "the chord keeps selection mode on"
+    );
+
+    // A click that misses every row clears the selection and leaves the mode.
+    click_below_rows(&mut harness);
+    assert!(harness.selection(&tab_id).is_empty());
+    assert_eq!(
+        harness.state(&tab_id, |state| state.selection_mode),
+        Some(false)
+    );
+
+    // Escape leaves selection mode without closing the drawer or moving the
+    // keyboard to the pane.
+    assert!(harness.click(SELECTION_MODE_ID));
+    assert!(harness.click_row(&tab_id, "c.txt"));
+    harness.press("escape");
+    assert_eq!(
+        harness.state(&tab_id, |state| state.selection_mode),
+        Some(false)
+    );
+    assert!(harness.selection(&tab_id).is_empty());
+    assert!(harness.shown(DRAWER_ID));
+    assert!(
+        harness.drawer_focused(),
+        "Escape leaves the keyboard in the drawer"
+    );
+}
+
+#[gpui_kit::test]
+fn an_upload_starts_at_once_when_nothing_collides(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let fetches = harness.fetch_count();
+
+    start_upload(&mut harness, vec!["/local/report.txt".to_owned()]);
+    harness.wait_until("the upload pre-flight", |harness| {
+        !harness.ops.log.upload_checks().is_empty()
+    });
+    let checks = harness.ops.log.upload_checks();
+    assert_eq!(checks[0].remote_base_path, START_DIR);
+    harness.wait_until("the upload", |harness| {
+        !harness.ops.log.uploads().is_empty()
+    });
+    let uploads = harness.ops.log.uploads();
+    assert_eq!(uploads[0].local_paths, ["/local/report.txt"]);
+    assert_eq!(uploads[0].remote_base_path, START_DIR);
+    assert_eq!(
+        uploads[0].conflict_policy, None,
+        "a clean destination runs the batch without a policy"
+    );
+    harness.wait_until("the directory to be listed again", |harness| {
+        harness.fetch_count() > fetches
+    });
+    assert_eq!(
+        harness.state(&tab_id, |state| state.checking_conflicts),
+        Some(false)
+    );
+}
+
+#[gpui_kit::test]
+fn a_conflicting_upload_waits_for_the_prompt_and_uses_its_policy(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "report.txt", 20)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    harness
+        .ops
+        .log
+        .set_reports(conflicts(), ConflictReport::default());
+
+    start_upload(&mut harness, vec!["/local/report.txt".to_owned()]);
+    harness.wait_until("the conflict prompt", |harness| {
+        matches!(harness.dialog(&tab_id), SftpDialogState::Conflict { .. })
+    });
+    assert!(harness.shown(CONFLICT_DIALOG_ID));
+    assert!(
+        harness.ops.log.uploads().is_empty(),
+        "the batch waits for the prompt"
+    );
+
+    assert!(harness.click("sftp-conflict-policy-rename"));
+    assert!(harness.click("sftp-conflict-continue"));
+    harness.wait_until("the upload under the chosen policy", |harness| {
+        !harness.ops.log.uploads().is_empty()
+    });
+    let uploads = harness.ops.log.uploads();
+    assert_eq!(uploads[0].conflict_policy, Some(ConflictPolicy::Rename));
+
+    // The service's own progress events fill the transfer bar.
+    emit(&mut harness, upload_start(&tab_id, "upload-1"));
+    emit(&mut harness, upload_progress(&tab_id, "upload-1"));
+    assert!(harness.shown(TRANSFER_BAR_ID));
+    assert!(harness.shown("sftp-transfer-row-0"));
+    assert_eq!(
+        harness.state(&tab_id, |state| {
+            state
+                .transfers
+                .first()
+                .map(|item| (item.transferred, item.total, item.status))
+        }),
+        Some(Some((512, 1024, SftpTransferStatus::Transferring)))
+    );
+
+    emit(&mut harness, upload_item_complete(&tab_id, "upload-1"));
+    emit(&mut harness, upload_batch_complete(&tab_id));
+    harness.render();
+    assert_eq!(
+        harness.state(&tab_id, |state| {
+            state.transfers.first().map(|item| item.status)
+        }),
+        Some(Some(SftpTransferStatus::Completed))
+    );
+    assert!(
+        harness.shown(TRANSFER_CLEAR_ID),
+        "a finished transfer offers Clear"
+    );
+}
+
+#[gpui_kit::test]
+fn the_context_menu_downloads_one_file_through_the_save_dialog(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 7)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    assert!(harness.right_click_row(&tab_id, "notes.txt"));
+    // Copy Full Path is first and Download is second.
+    harness.activate_menu_row(1);
+    assert!(
+        harness.visual.did_prompt_for_new_path(),
+        "one file asks where to save it"
+    );
+    harness
+        .visual
+        .simulate_new_path_selection(|_directory| Some(PathBuf::from("/local/notes.txt")));
+    harness.wait_until("the single-file download", |harness| {
+        !harness.ops.log.download_files().is_empty()
+    });
+    let downloads = harness.ops.log.download_files();
+    assert_eq!(downloads[0].remote_path, "/home/user/notes.txt");
+    assert_eq!(downloads[0].local_path, "/local/notes.txt");
+    assert_eq!(downloads[0].tab_id, tab_id);
+}
+
+#[gpui_kit::test]
+fn folder_and_multi_row_downloads_check_conflicts_and_apply_the_policy(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![
+            folder(START_DIR, "docs"),
+            file(START_DIR, "a.txt", 1),
+            file(START_DIR, "b.txt", 2),
+        ],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    harness
+        .ops
+        .log
+        .set_reports(ConflictReport::default(), conflicts());
+
+    // One folder takes the folder picker, checks the destination and asks
+    // about the file it would replace.
+    assert!(harness.click_row(&tab_id, "docs"));
+    assert!(harness.right_click_row(&tab_id, "docs"));
+    harness.activate_menu_row(1);
+    assert!(
+        harness.visual.did_prompt_for_paths(),
+        "a folder asks which local folder should hold it"
+    );
+    harness.visual.simulate_path_prompt_response(|options| {
+        assert!(!options.files, "a download destination is a folder");
+        assert!(options.directories);
+        assert!(!options.multiple, "one folder is enough");
+        Some(vec![PathBuf::from("/local/downloads")])
+    });
+    harness.wait_until("the download pre-flight", |harness| {
+        !harness.ops.log.download_checks().is_empty()
+    });
+    harness.wait_until("the conflict prompt", |harness| {
+        matches!(harness.dialog(&tab_id), SftpDialogState::Conflict { .. })
+    });
+    assert!(harness.click("sftp-conflict-policy-skip"));
+    assert!(harness.click("sftp-conflict-continue"));
+    harness.wait_until("the download batch", |harness| {
+        !harness.ops.log.download_batches().is_empty()
+    });
+    let batches = harness.ops.log.download_batches();
+    assert_eq!(batches[0].remote_paths, ["/home/user/docs"]);
+    assert_eq!(batches[0].local_parent_path, "/local/downloads");
+    assert_eq!(batches[0].conflict_policy, Some(ConflictPolicy::Skip));
+
+    // Two rows land in one folder as a single batch, under its own policy.
+    assert!(harness.click_row(&tab_id, "a.txt"));
+    assert!(harness.click_row_with(&tab_id, "b.txt", super::shift()));
+    assert_eq!(harness.selection(&tab_id).len(), 2);
+    assert!(harness.right_click_row(&tab_id, "b.txt"));
+    harness.activate_menu_row(1);
+    assert!(harness.visual.did_prompt_for_paths());
+    harness
+        .visual
+        .simulate_path_prompt_response(|_options| Some(vec![PathBuf::from("/local/batch")]));
+    harness.wait_until("the second conflict prompt", |harness| {
+        matches!(harness.dialog(&tab_id), SftpDialogState::Conflict { .. })
+    });
+    assert!(harness.click("sftp-conflict-policy-overwrite"));
+    assert!(harness.click("sftp-conflict-continue"));
+    harness.wait_until("the second download batch", |harness| {
+        harness.ops.log.download_batches().len() > 1
+    });
+    let batches = harness.ops.log.download_batches();
+    assert_eq!(
+        batches[1].remote_paths,
+        ["/home/user/a.txt", "/home/user/b.txt"]
+    );
+    assert_eq!(batches[1].local_parent_path, "/local/batch");
+    assert_eq!(batches[1].conflict_policy, Some(ConflictPolicy::Overwrite));
+}
+
+#[gpui_kit::test]
+fn the_transfer_bar_reports_progress_cancels_and_clears(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "report.txt", 1024)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let transfer_id = "download-1";
+
+    emit(&mut harness, download_start(&tab_id, transfer_id));
+    emit(&mut harness, download_progress(&tab_id, transfer_id));
+    assert!(harness.shown(TRANSFER_BAR_ID));
+    assert_eq!(
+        harness.state(&tab_id, |state| {
+            state
+                .transfers
+                .first()
+                .map(|item| (item.transferred, item.total))
+        }),
+        Some(Some((768, 1024)))
+    );
+
+    assert!(harness.click(&format!("{TRANSFER_CANCEL_PREFIX}{transfer_id}")));
+    harness.wait_until("the cancellation request", |harness| {
+        !harness.ops.log.cancellations().is_empty()
+    });
+    assert_eq!(harness.ops.log.cancellations()[0].transfer_id, transfer_id);
+
+    // The service's own completion is what turns the row cancelled.
+    emit(&mut harness, download_canceled(&tab_id, transfer_id));
+    assert_eq!(
+        harness.state(&tab_id, |state| {
+            state.transfers.first().map(|item| item.status)
+        }),
+        Some(Some(SftpTransferStatus::Canceled))
+    );
+    assert!(harness.shown(TRANSFER_CLEAR_ID));
+
+    assert!(harness.click(TRANSFER_CLEAR_ID));
+    assert_eq!(
+        harness.state(&tab_id, |state| state.transfers.len()),
+        Some(0)
+    );
+    assert!(!harness.shown(TRANSFER_BAR_ID));
+}
+
+#[gpui_kit::test]
+fn a_finished_deletion_refreshes_and_reports_a_dismissible_notice(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let fetches = harness.fetch_count();
+
+    emit(
+        &mut harness,
+        SftpEvent::DeleteBatchStart {
+            tab_id: tab_id.clone(),
+            payload: DeleteBatchStartEvent {
+                batch_id: BATCH_ID.to_owned(),
+                entries: vec!["/home/user/a.txt".to_owned()],
+                method: DeleteMethod::Sftp,
+                total_directories: 0,
+                total_entries: 1,
+                total_files: 1,
+                total_truncated: false,
+            },
+        },
+    );
+    emit(&mut harness, complete_event(&tab_id));
+    harness.wait_until("the directory to be listed again", |harness| {
+        harness.fetch_count() > fetches
+            && harness
+                .state(&tab_id, |state| !state.loading)
+                .unwrap_or(false)
+    });
+    assert!(harness.shown(STATUS_NOTICE_ID));
+
+    assert!(harness.click(STATUS_NOTICE_DISMISS_ID));
+    assert!(!harness.shown(STATUS_NOTICE_ID));
+}
+
+#[gpui_kit::test]
+fn the_delete_selection_button_acts_on_the_checked_rows(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![file(START_DIR, "a.txt", 1), file(START_DIR, "b.txt", 2)],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    assert!(harness.click(SELECTION_MODE_ID));
+    assert!(harness.click_row(&tab_id, "a.txt"));
+    assert!(harness.click(DELETE_SELECTED_ID));
+    match harness.dialog(&tab_id) {
+        SftpDialogState::Delete { entries, .. } => {
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].name, "a.txt");
+        }
+        other => panic!("expected the delete confirmation, got {other:?}"),
+    }
+}
+
+#[gpui_kit::test]
+fn a_download_batch_complete_fills_its_rows_totals(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "report.txt", 1024)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let transfer_id = "download-batch-1";
+
+    emit(&mut harness, download_start(&tab_id, transfer_id));
+    emit(&mut harness, download_batch_complete(&tab_id));
+    assert_eq!(
+        harness.state(&tab_id, |state| {
+            state
+                .transfer(transfer_id)
+                .map(|item| (item.transferred, item.total))
+        }),
+        Some(Some((1024, 1024)))
+    );
+    assert_eq!(
+        harness.state(&tab_id, |state| {
+            state.transfer(transfer_id).map(|item| item.status)
+        }),
+        Some(Some(SftpTransferStatus::Completed))
+    );
+}
+
+fn paste_upload_chord() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    }
+}
+
+#[gpui_kit::test]
+fn the_upload_buttons_open_the_native_pickers(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    harness.open_drawer();
+
+    assert!(harness.click(UPLOAD_FILES_ID));
+    assert!(harness.visual.did_prompt_for_paths());
+    harness.visual.simulate_path_prompt_response(|options| {
+        assert!(options.files, "the files button picks files");
+        assert!(!options.directories);
+        assert!(options.multiple, "several files upload together");
+        Some(vec![
+            PathBuf::from("/local/one.txt"),
+            PathBuf::from("/local/two.txt"),
+        ])
+    });
+    harness.wait_until("the files upload", |harness| {
+        !harness.ops.log.uploads().is_empty()
+    });
+    assert_eq!(
+        harness.ops.log.uploads()[0].local_paths,
+        ["/local/one.txt", "/local/two.txt"]
+    );
+
+    assert!(harness.click(UPLOAD_FOLDER_ID));
+    assert!(harness.visual.did_prompt_for_paths());
+    harness.visual.simulate_path_prompt_response(|options| {
+        assert!(!options.files, "the folder button picks folders");
+        assert!(options.directories);
+        assert!(options.multiple);
+        Some(vec![PathBuf::from("/local/photos")])
+    });
+    harness.wait_until("the folder upload", |harness| {
+        harness.ops.log.uploads().len() > 1
+    });
+    assert_eq!(harness.ops.log.uploads()[1].local_paths, ["/local/photos"]);
+}
+
+#[gpui_kit::test]
+fn pasting_absolute_paths_uploads_them_and_prose_does_nothing(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    harness.open_drawer();
+
+    harness.visual.update(|_, cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            "/local/pasted.txt".to_owned(),
+        ));
+    });
+    harness.press(paste_upload_chord());
+    harness.wait_until("the pasted upload", |harness| {
+        !harness.ops.log.uploads().is_empty()
+    });
+    assert_eq!(
+        harness.ops.log.uploads()[0].local_paths,
+        ["/local/pasted.txt"]
+    );
+
+    let checks = harness.ops.log.upload_checks().len();
+    harness.visual.update(|_, cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            "just some copied words".to_owned(),
+        ));
+    });
+    harness.press(paste_upload_chord());
+    harness.render();
+    assert_eq!(
+        harness.ops.log.upload_checks().len(),
+        checks,
+        "prose is not a file to upload"
+    );
+}
+
+#[gpui_kit::test]
+fn the_selection_bar_downloads_every_checked_row(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![file(START_DIR, "a.txt", 1), file(START_DIR, "b.txt", 2)],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    assert!(harness.click(SELECTION_MODE_ID));
+    assert!(harness.click_row(&tab_id, "a.txt"));
+    assert!(harness.click_row(&tab_id, "b.txt"));
+    assert!(harness.click(DOWNLOAD_SELECTED_ID));
+    assert!(harness.visual.did_prompt_for_paths());
+    harness.visual.simulate_path_prompt_response(|options| {
+        assert!(options.directories);
+        assert!(!options.multiple);
+        Some(vec![PathBuf::from("/local/selected")])
+    });
+    harness.wait_until("the selection download", |harness| {
+        !harness.ops.log.download_batches().is_empty()
+    });
+    let batches = harness.ops.log.download_batches();
+    assert_eq!(
+        batches[0].remote_paths,
+        ["/home/user/a.txt", "/home/user/b.txt"]
+    );
+    assert_eq!(batches[0].local_parent_path, "/local/selected");
+}

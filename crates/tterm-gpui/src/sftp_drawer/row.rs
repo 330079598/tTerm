@@ -60,26 +60,32 @@ impl KindLabels {
 impl SftpDrawerView {
     /// The row at `index` in the visible listing.
     ///
-    /// A plain click selects the row alone; Cmd/Ctrl-click adds it to the
-    /// selection and Shift-click selects the range from the anchor. A second
-    /// click on a folder opens it, and a right-click opens the row menu at the
-    /// pointer without disturbing which rows an action would target.
+    /// A plain click selects the row alone and a second one on a folder opens
+    /// it. Cmd/Ctrl-click adds the row to the selection and Shift-click
+    /// selects the range from the anchor, and both enter selection mode the
+    /// way the WebView does. In selection mode a plain click toggles the row
+    /// instead of replacing the selection, and a right-click opens the row
+    /// menu at the pointer without disturbing which rows an action targets.
     pub(super) fn entry_row(
         index: usize,
         entry: &SftpDirectoryEntry,
-        selected: bool,
-        active: bool,
-        theme: Theme,
-        labels: &KindLabels,
+        paint: RowPaint<'_>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let RowPaint {
+            selected,
+            active,
+            selection_mode,
+            theme,
+            labels,
+        } = paint;
         let colors = theme.colors;
         let (icon_data, icon_color) = entry_icon(entry, theme);
         let click_path = entry.path.clone();
         let open_path = entry.path.clone();
         let menu_path = entry.path.clone();
         let opens_folder = entry.is_dir;
-        div()
+        let mut row = div()
             .id(("sftp-row", index))
             .debug_selector(move || format!("sftp-row-{index}"))
             .h(px(ROW_HEIGHT))
@@ -99,12 +105,21 @@ impl SftpDrawerView {
                     .border_color(hsla(colors.primary, 1.0))
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                // The list below the rows clears the selection on a click;
+                // this row handled its own, so the event must stop here.
+                cx.stop_propagation();
                 let modifiers = event.modifiers();
                 if modifiers.shift {
+                    this.enter_selection_mode(cx);
                     this.select_range_to_row(click_path.clone(), cx);
                     return;
                 }
                 if modifiers.platform || modifiers.control {
+                    this.enter_selection_mode(cx);
+                    this.toggle_row_selection(click_path.clone(), cx);
+                    return;
+                }
+                if selection_mode {
                     this.toggle_row_selection(click_path.clone(), cx);
                     return;
                 }
@@ -122,8 +137,11 @@ impl SftpDrawerView {
                     window.prevent_default();
                     this.open_context_menu(&menu_path, event.position, window, cx);
                 }),
-            )
-            .child(icon(icon_data, icon_color, 14.0))
+            );
+        if selection_mode {
+            row = row.child(selection_checkbox(index, entry, selected, theme));
+        }
+        row.child(icon(icon_data, icon_color, 14.0))
             .child(column(
                 NAME_WEIGHT,
                 entry.name.clone(),
@@ -161,6 +179,56 @@ impl SftpDrawerView {
                 CELL_TEXT,
             ))
     }
+}
+
+/// What one paint knows about a row before it is built.
+pub(super) struct RowPaint<'a> {
+    /// Whether the row is part of the selection.
+    pub(super) selected: bool,
+    /// Whether the row carries the keyboard focus.
+    pub(super) active: bool,
+    /// Whether a plain click toggles instead of replacing the selection.
+    pub(super) selection_mode: bool,
+    /// The palette the row is drawn in.
+    pub(super) theme: Theme,
+    /// The three localized kind names, resolved once per paint.
+    pub(super) labels: &'a KindLabels,
+}
+
+/// The checkbox a row shows in selection mode.
+fn selection_checkbox(
+    index: usize,
+    entry: &SftpDirectoryEntry,
+    selected: bool,
+    theme: Theme,
+) -> Stateful<Div> {
+    let colors = theme.colors;
+    let label = entry.name.clone();
+    div()
+        .id(("sftp-row-check", index))
+        .debug_selector(move || format!("sftp-row-check-{index}"))
+        .flex_none()
+        .size(px(12.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.0))
+        .border(px(1.0))
+        .border_color(hsla(
+            if selected {
+                colors.primary
+            } else {
+                colors.border
+            },
+            1.0,
+        ))
+        .when(selected, move |box_| box_.bg(hsla(colors.primary, 1.0)))
+        .role(Role::CheckBox)
+        .aria_label(label)
+        .aria_selected(selected)
+        .text_size(px(9.0))
+        .text_color(hsla(colors.primary_foreground, 1.0))
+        .when(selected, |box_| box_.child("✓"))
 }
 
 /// The weight of `column` in the header and in every row.

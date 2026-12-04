@@ -38,9 +38,13 @@ use crate::sftp_drawer::header::{
 };
 use crate::sftp_drawer::loader::{SftpDirectoryLoader, SftpListRequest};
 use crate::sftp_drawer::operations::{
+    SftpCancelTransfer, SftpCancelTransferRequest, SftpCheckDownloadConflicts,
+    SftpCheckDownloadConflictsRequest, SftpCheckUploadConflicts, SftpCheckUploadConflictsRequest,
     SftpCreateDirectory, SftpCreateDirectoryRequest, SftpDeleteBatch, SftpDeleteBatchRequest,
-    SftpDeletePreview, SftpDeletePreviewRequest, SftpOperations, SftpRename, SftpRenameRequest,
-    SftpSetPermissions, SftpSetPermissionsRequest,
+    SftpDeletePreview, SftpDeletePreviewRequest, SftpDownloadFile, SftpDownloadFileRequest,
+    SftpDownloadPaths, SftpDownloadPathsRequest, SftpOperations, SftpRename, SftpRenameRequest,
+    SftpSetPermissions, SftpSetPermissionsRequest, SftpUploadBatchOutcome, SftpUploadPaths,
+    SftpUploadPathsRequest,
 };
 use crate::sftp_drawer::panel::SftpDrawerView;
 use crate::sftp_drawer::state::SftpDrawerState;
@@ -241,6 +245,16 @@ struct OperationLog {
     previews: Mutex<Vec<SftpDeletePreviewRequest>>,
     deletes: Mutex<Vec<SftpDeleteBatchRequest>>,
     permission_sets: Mutex<Vec<SftpSetPermissionsRequest>>,
+    upload_checks: Mutex<Vec<SftpCheckUploadConflictsRequest>>,
+    uploads: Mutex<Vec<SftpUploadPathsRequest>>,
+    download_checks: Mutex<Vec<SftpCheckDownloadConflictsRequest>>,
+    download_batches: Mutex<Vec<SftpDownloadPathsRequest>>,
+    download_files: Mutex<Vec<SftpDownloadFileRequest>>,
+    cancellations: Mutex<Vec<SftpCancelTransferRequest>>,
+    /// The collisions an upload pre-flight reports.
+    upload_report: Mutex<ConflictReport>,
+    /// The collisions a download pre-flight reports.
+    download_report: Mutex<ConflictReport>,
 }
 
 impl OperationLog {
@@ -277,6 +291,60 @@ impl OperationLog {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn upload_checks(&self) -> Vec<SftpCheckUploadConflictsRequest> {
+        self.upload_checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn uploads(&self) -> Vec<SftpUploadPathsRequest> {
+        self.uploads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn download_checks(&self) -> Vec<SftpCheckDownloadConflictsRequest> {
+        self.download_checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn download_batches(&self) -> Vec<SftpDownloadPathsRequest> {
+        self.download_batches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn download_files(&self) -> Vec<SftpDownloadFileRequest> {
+        self.download_files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn cancellations(&self) -> Vec<SftpCancelTransferRequest> {
+        self.cancellations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the collisions the pre-flights report.
+    fn set_reports(&self, upload: ConflictReport, download: ConflictReport) {
+        *self
+            .upload_report
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = upload;
+        *self
+            .download_report
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = download;
     }
 }
 
@@ -367,13 +435,88 @@ impl MockOps {
                 .push(request);
             Box::pin(async { Ok(()) })
         });
+        let upload_checks = Arc::clone(log);
+        let check_upload_conflicts: SftpCheckUploadConflicts = Arc::new(move |request| {
+            upload_checks
+                .upload_checks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(request);
+            let report = upload_checks
+                .upload_report
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            Box::pin(async move { Ok(report) })
+        });
+        let uploads = Arc::clone(log);
+        let upload_paths: SftpUploadPaths = Arc::new(move |request| {
+            uploads
+                .uploads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(request);
+            Box::pin(async {
+                Ok(SftpUploadBatchOutcome {
+                    cancelled: false,
+                    failed: 0,
+                    succeeded: 1,
+                })
+            })
+        });
+        let download_checks = Arc::clone(log);
+        let check_download_conflicts: SftpCheckDownloadConflicts = Arc::new(move |request| {
+            download_checks
+                .download_checks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(request);
+            let report = download_checks
+                .download_report
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            Box::pin(async move { Ok(report) })
+        });
+        let batches = Arc::clone(log);
+        let download_paths: SftpDownloadPaths = Arc::new(move |request| {
+            batches
+                .download_batches
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(request);
+            Box::pin(async { Ok(()) })
+        });
+        let downloads = Arc::clone(log);
+        let download_file: SftpDownloadFile = Arc::new(move |request| {
+            downloads
+                .download_files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(request);
+            Box::pin(async { Ok(()) })
+        });
+        let cancellations = Arc::clone(log);
+        let cancel_transfer: SftpCancelTransfer = Arc::new(move |request| {
+            cancellations
+                .cancellations
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(request);
+            Box::pin(async { Ok(()) })
+        });
         SftpOperations {
             create_directory,
             rename,
             preview_delete,
             delete_entries,
             set_permissions,
-            ..SftpOperations::unavailable()
+            check_upload_conflicts,
+            upload_paths,
+            check_download_conflicts,
+            download_paths,
+            download_file,
+            cancel_transfer,
         }
     }
 }
@@ -577,6 +720,12 @@ impl<'a> Harness<'a> {
         self.visual.update(|_, cx| drawer_of(&workspace, cx))
     }
 
+    fn drawer_focused(&mut self) -> bool {
+        let drawer = self.drawer();
+        self.visual
+            .update(|window, cx| drawer.read(cx).has_focus(window))
+    }
+
     fn controller(&mut self) -> Arc<SftpDrawerController> {
         let drawer = self.drawer();
         self.visual.update(|_, cx| drawer.read(cx).controller())
@@ -740,6 +889,9 @@ fn modifier_and_shift_click_build_a_multi_row_selection(cx: &mut TestAppContext)
     // Cmd/Ctrl+A selects every visible row, and a plain click starts over.
     harness.press(&select_all_chord());
     assert_eq!(harness.selection(&tab_id).len(), 4);
+    // The chord enters selection mode, so Escape leaves it before the plain
+    // click replaces the selection again.
+    harness.press("escape");
     assert!(harness.click_row(&tab_id, "b.txt"));
     assert_eq!(harness.selection(&tab_id), ["/home/user/b.txt"]);
 }
@@ -793,8 +945,9 @@ fn the_context_menu_renames_one_entry_and_disables_rename_for_two(cx: &mut TestA
     let fetches = mock.fetch_count();
 
     assert!(harness.right_click_row(&tab_id, "b.txt"));
-    // The first row is Copy Full Path; one step down lands on Rename.
-    harness.activate_menu_row(1);
+    // The first row is Copy Full Path, the second Download; one more step
+    // down lands on Rename.
+    harness.activate_menu_row(2);
     match harness.dialog(&tab_id) {
         SftpDialogState::Rename {
             entry, new_name, ..
@@ -828,12 +981,12 @@ fn the_context_menu_renames_one_entry_and_disables_rename_for_two(cx: &mut TestA
     });
     assert_eq!(harness.ops.log.renames().len(), 1);
 
-    // Two selected rows disable Rename, so one step down opens Permissions.
+    // Two selected rows disable Rename, so the menu skips it for Permissions.
     assert!(harness.click_row(&tab_id, "a.txt"));
     assert!(harness.click_row_with(&tab_id, "b.txt", shift()));
     assert_eq!(harness.selection(&tab_id).len(), 2);
     assert!(harness.right_click_row(&tab_id, "b.txt"));
-    harness.activate_menu_row(1);
+    harness.activate_menu_row(2);
     assert!(
         matches!(harness.dialog(&tab_id), SftpDialogState::Permissions { .. }),
         "Rename is disabled while more than one row is the target"
@@ -858,6 +1011,12 @@ fn copying_a_full_path_writes_it_to_the_clipboard(cx: &mut TestAppContext) {
         .visual
         .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(clipboard.as_deref(), Some("/home/user/notes.txt"));
+    assert!(
+        harness.shown(crate::sftp_drawer::transfer_bar::STATUS_NOTICE_ID),
+        "copying a path reports itself above the table"
+    );
+    assert!(harness.click(crate::sftp_drawer::transfer_bar::STATUS_NOTICE_DISMISS_ID));
+    assert!(!harness.shown(crate::sftp_drawer::transfer_bar::STATUS_NOTICE_ID));
 }
 
 #[gpui_kit::test]
@@ -1042,7 +1201,7 @@ fn permission_checkboxes_and_the_octal_field_edit_one_mode(cx: &mut TestAppConte
     let fetches = mock.fetch_count();
 
     assert!(harness.right_click_row(&tab_id, "run.sh"));
-    harness.activate_menu_row(2);
+    harness.activate_menu_row(3);
     assert!(matches!(
         harness.dialog(&tab_id),
         SftpDialogState::Permissions { .. }
@@ -1165,3 +1324,7 @@ fn the_conflict_prompt_remembers_the_chosen_policy_and_cancel_keeps_it(cx: &mut 
         "cancelling never changes the remembered policy"
     );
 }
+
+#[cfg(test)]
+#[path = "transfers_window_tests.rs"]
+mod transfers;

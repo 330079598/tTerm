@@ -457,17 +457,22 @@ fn finish_upload(
         return;
     };
     state.checking_conflicts = false;
-    let error = match outcome {
+    let notice = match outcome {
         Ok(result) if result.cancelled => None,
-        Ok(result) if result.failed > 0 => {
-            Some(upload_failure_message(result.succeeded, result.failed))
-        }
-        Ok(_) => None,
-        Err(error) => Some(error),
+        Ok(result) if result.failed > 0 => Some(SftpStatusNotice::error(upload_failure_message(
+            result.succeeded,
+            result.failed,
+        ))),
+        Ok(result) => Some(SftpStatusNotice::info(upload_success_message(
+            result.succeeded,
+        ))),
+        Err(error) => Some(SftpStatusNotice::error(error)),
     };
-    if let Some(error) = error {
-        state.error = Some(error.clone());
-        state.status_notice = Some(SftpStatusNotice::error(error));
+    if let Some(notice) = notice {
+        if notice.is_error {
+            state.error = Some(notice.message.clone());
+        }
+        state.status_notice = Some(notice);
     }
 }
 
@@ -506,6 +511,7 @@ fn finish_download_row(
         }
         Err(error) => Some(error),
     };
+    let mut completed = None;
     if let Some(item) = state
         .transfers
         .iter_mut()
@@ -520,12 +526,20 @@ fn finish_download_row(
                 item.status = SftpTransferStatus::Completed;
                 item.transferred = item.total;
                 item.error = None;
+                completed = Some(item.file_name.clone());
             }
         }
     }
-    if let Some(error) = failure {
-        state.error = Some(error.clone());
-        state.status_notice = Some(SftpStatusNotice::error(error));
+    match failure {
+        Some(error) => {
+            state.error = Some(error.clone());
+            state.status_notice = Some(SftpStatusNotice::error(error));
+        }
+        None => {
+            if let Some(name) = completed {
+                state.status_notice = Some(SftpStatusNotice::info(download_success_message(&name)));
+            }
+        }
     }
 }
 
@@ -639,6 +653,16 @@ fn upload_failure_message(succeeded: usize, failed: usize) -> String {
     } else {
         format!("{succeeded} upload(s) succeeded, {failed} failed")
     }
+}
+
+/// The message a finished upload batch reports.
+fn upload_success_message(succeeded: usize) -> String {
+    format!("Uploaded {succeeded} item(s).")
+}
+
+/// The message a finished download reports.
+fn download_success_message(name: &str) -> String {
+    format!("Downloaded {name}.")
 }
 
 /// The tab an event names, for the events the drawer follows.

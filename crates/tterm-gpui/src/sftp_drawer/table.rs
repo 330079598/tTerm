@@ -16,7 +16,7 @@ use tterm_ui::components::icons::{TRIANGLE_ALERT, icon};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::panel::{DrawerSnapshot, SftpDrawerView, TABLE_HEADER_HEIGHT};
-use super::row::{CELL_TEXT, KindLabels, column_weight};
+use super::row::{CELL_TEXT, KindLabels, RowPaint, column_weight};
 
 /// The scrollable body of the table.
 pub const LIST_ID: &str = "sftp-entry-list";
@@ -31,10 +31,12 @@ pub const RETRY_ID: &str = "sftp-drawer-retry";
 /// The empty-folder state, filtered or not.
 pub const EMPTY_ID: &str = "sftp-drawer-empty";
 
-/// Which rows one paint highlights: the selection and the focused row.
+/// Which rows one paint highlights: the selection, the focused row and
+/// whether selection mode is on.
 struct RowHighlights {
     selected: HashSet<String>,
     active: Option<String>,
+    selection_mode: bool,
 }
 
 impl RowHighlights {
@@ -42,6 +44,7 @@ impl RowHighlights {
         Self {
             selected: snapshot.selected_paths.iter().cloned().collect(),
             active: snapshot.active_path.clone(),
+            selection_mode: snapshot.selection_mode,
         }
     }
 
@@ -88,7 +91,11 @@ impl SftpDrawerView {
             .border_b(px(1.0))
             .border_color(hsla(colors.border, 1.0))
             // The rows lead with a 14 px entry icon; the titles keep its room
-            // so every column starts on the same edge.
+            // so every column starts on the same edge. Selection mode adds a
+            // checkbox ahead of the icon and keeps the same room for it.
+            .when(snapshot.selection_mode, |header| {
+                header.child(div().flex_none().w(px(12.0)))
+            })
             .child(div().flex_none().w(px(14.0)));
         for column in SFTP_SORT_COLUMNS {
             header = header.child(self.sort_button(column, snapshot, cx));
@@ -170,6 +177,11 @@ impl SftpDrawerView {
             .w_full()
             .relative()
             .overflow_hidden()
+            .on_click(cx.listener(|this, _, window, cx| {
+                // A click here missed every row, so it clears what the
+                // selection holds and leaves selection mode.
+                this.clear_selection_from_blank(window, cx);
+            }))
             .child(
                 uniform_list("sftp-entry-rows", count, render)
                     .size_full()
@@ -201,12 +213,18 @@ impl SftpDrawerView {
             .unwrap_or_default();
         let labels = KindLabels::new(self, cx);
         let theme = self.theme;
+        let selection_mode = highlights.selection_mode;
         entries
             .into_iter()
             .map(|(index, entry)| {
-                let selected = highlights.is_selected(&entry.path);
-                let active = highlights.is_active(&entry.path);
-                Self::entry_row(index, &entry, selected, active, theme, &labels, cx)
+                let paint = RowPaint {
+                    selected: highlights.is_selected(&entry.path),
+                    active: highlights.is_active(&entry.path),
+                    selection_mode,
+                    theme,
+                    labels: &labels,
+                };
+                Self::entry_row(index, &entry, paint, cx)
             })
             .collect()
     }

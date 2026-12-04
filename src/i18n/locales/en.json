@@ -2402,7 +2402,8 @@
         "renameDesc": "Save incoming files under a new name such as \"name (1).ext\"."
       },
       "cancel": "Cancel transfer",
-      "continue": "Continue"
+      "continue": "Continue",
+      "checking": "Checking the destination for conflicts…"
     },
     "permissions": {
       "title": "Permissions",

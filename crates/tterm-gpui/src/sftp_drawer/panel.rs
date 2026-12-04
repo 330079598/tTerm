@@ -8,14 +8,15 @@
 //! and the context menu and the dialogs in [`super::context_menu`] and
 //! [`super::dialogs`].
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Subscription, UniformListScrollHandle, Window,
-    div, px,
+    AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Subscription,
+    UniformListScrollHandle, Window, div, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::core::session::types::PtyConnectionOptions;
@@ -32,6 +33,9 @@ use super::controller::{SftpDrawerController, SftpWake};
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::dialogs::{self, DialogInput};
 use super::resize::ResizeDrag;
+use super::state::SftpStatusNotice;
+use super::transfer_actions::external_paths;
+use super::transfers::SftpTransferItem;
 use crate::locale::Locale;
 
 /// The drawer root the window mounts beside the panes.
@@ -72,6 +76,16 @@ pub(super) struct DrawerSnapshot {
     pub(super) dialog: SftpDialogState,
     pub(super) context_menu: Option<SftpContextMenuState>,
     pub(super) breadcrumbs: Vec<SftpBreadcrumb>,
+    /// Whether a row click toggles selection instead of replacing it.
+    pub(super) selection_mode: bool,
+    /// The uploads and downloads this drawer follows, oldest first.
+    pub(super) transfers: Vec<SftpTransferItem>,
+    /// Whether a conflict pre-flight check is in flight.
+    pub(super) checking_conflicts: bool,
+    /// The newest report about a deletion, a copy or a transfer.
+    pub(super) status_notice: Option<SftpStatusNotice>,
+    /// Whether the drawer has ever listed a directory.
+    pub(super) has_listing: bool,
 }
 
 impl DrawerSnapshot {
@@ -83,6 +97,11 @@ impl DrawerSnapshot {
     /// Whether a modal dialog is open.
     pub(super) fn dialog_open(&self) -> bool {
         !self.dialog.is_none()
+    }
+
+    /// Whether the transfer list holds a finished transfer.
+    pub(super) fn has_finished_transfers(&self) -> bool {
+        self.transfers.iter().any(|item| !item.status.is_active())
     }
 }
 
@@ -108,6 +127,9 @@ pub struct SftpDrawerView {
     pub(super) list_scroll: UniformListScrollHandle,
     pub(super) focus: FocusHandle,
     pub(super) resizing: Option<ResizeDrag>,
+    /// The directory a single-file download's save dialog starts in; `None`
+    /// when the drawer has no services behind it, as in a test.
+    pub(super) download_dir: Option<PathBuf>,
     close_hook: Option<CloseHook>,
 }
 
@@ -121,11 +143,19 @@ impl SftpDrawerView {
         cx: &mut Context<Self>,
     ) -> Self {
         let (wake, receiver) = wake_channel();
+        let download_dir = services
+            .shared
+            .paths
+            .download_dir
+            .clone()
+            .unwrap_or_else(|| services.shared.paths.data_dir.clone());
         let controller = Arc::new(SftpDrawerController::live(
             Arc::clone(&services),
             Arc::clone(&wake),
         ));
-        Self::create(controller, locale, theme, receiver, cx)
+        let mut view = Self::create(controller, locale, theme, receiver, cx);
+        view.download_dir = Some(download_dir);
+        view
     }
 
     /// The controller the window's tests read a tab's state from.
@@ -156,6 +186,7 @@ impl SftpDrawerView {
             list_scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             resizing: None,
+            download_dir: None,
             close_hook: None,
         };
         // The controller runs its loads on the core runtime; this task brings
@@ -310,6 +341,11 @@ impl SftpDrawerView {
             dialog: state.dialog.clone(),
             context_menu: state.context_menu.clone(),
             breadcrumbs: state.breadcrumbs(),
+            selection_mode: state.selection_mode,
+            transfers: state.transfers.clone(),
+            checking_conflicts: state.checking_conflicts,
+            status_notice: state.status_notice.clone(),
+            has_listing: state.history.index >= 0,
         })
     }
 
@@ -455,9 +491,16 @@ impl Render for SftpDrawerView {
             .border_color(hsla(colors.border, 1.0))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::list_key))
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
+                // A file or folder dropped anywhere on the drawer lands in the
+                // directory on screen, like the WebView's drop target.
+                this.start_upload_paths(external_paths(paths), cx);
+            }))
             .child(self.header(&snapshot, cx))
             .child(self.path_bar(&snapshot, window, cx))
             .child(self.table(&snapshot, cx))
+            .child(self.status_notice(&snapshot, cx))
+            .child(self.transfer_bar(&snapshot, cx))
             .child(self.resize_handle(cx))
             .child(self.resize_tracker(cx))
             .into_any_element()

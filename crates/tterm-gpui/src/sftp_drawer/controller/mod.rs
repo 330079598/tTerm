@@ -21,7 +21,7 @@ use tterm_core::sftp::view::sort::{SftpSortColumn, SftpViewPreferences};
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::loader::{SftpDirectoryLoader, SftpListRequest, live_sftp_loader, release_tab_sftp};
 use super::operations::SftpOperations;
-use super::state::SftpDrawerState;
+use super::state::{SftpDrawerState, SftpStatusNotice};
 
 /// Notifies the view that a request finished, so it repaints.
 pub type SftpWake = Arc<dyn Fn() + Send + Sync>;
@@ -383,6 +383,13 @@ impl SftpDrawerController {
     pub fn close_dialog(&self, tab_id: &str) {
         if let Some(state) = self.shared().tabs.get_mut(tab_id) {
             state.dialog = SftpDialogState::None;
+        }
+    }
+
+    /// Shows or clears the notice above the transfer bar.
+    pub fn set_status_notice(&self, tab_id: &str, notice: Option<SftpStatusNotice>) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.status_notice = notice;
         }
     }
 

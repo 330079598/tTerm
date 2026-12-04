@@ -2375,7 +2375,8 @@
         "renameDesc": "传入的文件自动改名保存，例如“name (1).ext”。"
       },
       "cancel": "取消传输",
-      "continue": "继续"
+      "continue": "继续",
+      "checking": "正在检查目标中的冲突…"
     },
     "permissions": {
       "title": "权限",

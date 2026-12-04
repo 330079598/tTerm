@@ -95,6 +95,8 @@ translation_keys! {
     TRANSFERS => "sftp.transfers",
     TRANSFER_DIRECTION_UPLOAD => "transfer.direction.upload",
     TRANSFER_DIRECTION_DOWNLOAD => "transfer.direction.download",
+    TRANSFER_CANCEL => "transfer.cancel",
+    TRANSFER_CLEAR_FINISHED => "transfer.clearCompleted",
     TRANSFER_STATUS_PENDING => "transfer.status.pending",
     TRANSFER_STATUS_TRANSFERRING => "transfer.status.transferring",
     TRANSFER_STATUS_COMPLETED => "transfer.status.completed",
@@ -137,4 +139,5 @@ translation_keys! {
     CONFLICT_POLICY_RENAME_DESC => "sftp.conflicts.policies.renameDesc",
     CONFLICT_CANCEL => "sftp.conflicts.cancel",
     CONFLICT_CONTINUE => "sftp.conflicts.continue",
+    CONFLICT_CHECKING => "sftp.conflicts.checking",
 }

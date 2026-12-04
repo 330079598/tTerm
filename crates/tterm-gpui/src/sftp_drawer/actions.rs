@@ -13,6 +13,7 @@ use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::sftp::view::sort::SftpSortColumn;
 
 use super::panel::SftpDrawerView;
+use super::transfer_actions::clipboard_upload_paths;
 
 impl SftpDrawerView {
     /// Runs one SFTP keymap action. The window decides which ones the drawer
@@ -32,6 +33,11 @@ impl SftpDrawerView {
             KeymapActionId::SftpBack => self.go_back(cx),
             KeymapActionId::SftpForward => self.go_forward(cx),
             KeymapActionId::SftpUp => self.go_up(cx),
+            KeymapActionId::SftpSelectAll => {
+                self.select_all_rows(cx);
+                true
+            }
+            KeymapActionId::SftpPasteUpload => self.paste_upload(cx),
             _ => false,
         }
     }
@@ -245,6 +251,105 @@ impl SftpDrawerView {
             return;
         };
         self.controller.select_all(&tab_id);
+        cx.notify();
+    }
+
+    /// Enters selection mode, where a plain row click toggles.
+    pub(super) fn enter_selection_mode(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.enter_selection_mode(&tab_id);
+        cx.notify();
+    }
+
+    /// Leaves selection mode, dropping what it had selected and reporting
+    /// whether it was on. Escape keeps focus in the drawer after this.
+    pub(crate) fn exit_selection_mode(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return false;
+        };
+        let was_on = self
+            .controller
+            .with_state(&tab_id, |state| state.selection_mode)
+            .unwrap_or(false);
+        if !was_on {
+            return false;
+        }
+        self.controller.exit_selection_mode(&tab_id);
+        cx.notify();
+        true
+    }
+
+    /// Enters selection mode, or leaves it when it is already on.
+    pub(super) fn toggle_selection_mode(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.toggle_selection_mode(&tab_id);
+        cx.notify();
+    }
+
+    /// Clears the selection after a click that missed every row, and takes
+    /// the keyboard so the next chord reaches the drawer.
+    pub(super) fn clear_selection_from_blank(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus.focus(window, cx);
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        let changed = self
+            .controller
+            .with_state(&tab_id, |state| {
+                state.selection_mode || !state.selection.is_empty()
+            })
+            .unwrap_or(false);
+        if changed {
+            self.controller.exit_selection_mode(&tab_id);
+            cx.notify();
+        }
+    }
+
+    /// Uploads the local paths the clipboard holds, if it holds any.
+    ///
+    /// A clipboard with text that names no absolute path is a no-op, so
+    /// pasting prose never starts a transfer.
+    pub(super) fn paste_upload(&mut self, cx: &mut Context<Self>) -> bool {
+        let paths = clipboard_upload_paths(cx);
+        if paths.is_empty() {
+            return false;
+        }
+        self.start_upload_paths(paths, cx)
+    }
+
+    /// Asks the service to stop one running transfer.
+    pub(super) fn cancel_transfer(&mut self, transfer_id: String, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        if self.controller.cancel_transfer(&tab_id, &transfer_id) {
+            cx.notify();
+        }
+    }
+
+    /// Drops every finished transfer from the progress bar.
+    pub(super) fn clear_finished_transfers(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.clear_finished_transfers(&tab_id);
+        cx.notify();
+    }
+
+    /// Closes the status notice above the transfer bar.
+    pub(super) fn dismiss_status_notice(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.set_status_notice(&tab_id, None);
         cx.notify();
     }
 

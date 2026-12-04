@@ -149,9 +149,14 @@ impl Prototype {
         let focused = drawer.read(cx).has_focus(window);
         if event.keystroke.key == "escape" && focused {
             // The path field closes itself; Escape only leaves the drawer
-            // when the field is not the thing being edited.
+            // when the field is not the thing being edited. Selection mode
+            // is left next, matching the WebView's Escape order, and only
+            // then does the keyboard return to the pane.
             if drawer.read(cx).is_editing_path() {
                 return false;
+            }
+            if drawer.update(cx, |drawer, cx| drawer.exit_selection_mode(cx)) {
+                return true;
             }
             self.focus_active_pane(window, cx);
             return true;
@@ -167,7 +172,9 @@ impl Prototype {
             KeymapActionId::SftpFocusPath
             | KeymapActionId::SftpBack
             | KeymapActionId::SftpForward
-            | KeymapActionId::SftpUp => {
+            | KeymapActionId::SftpUp
+            | KeymapActionId::SftpSelectAll
+            | KeymapActionId::SftpPasteUpload => {
                 if !focused || drawer.read(cx).is_editing_path() {
                     return false;
                 }

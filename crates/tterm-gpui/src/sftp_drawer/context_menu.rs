@@ -19,9 +19,12 @@ use tterm_ui::tokens::theme::Theme;
 
 use super::dialog_state::SftpContextMenuState;
 use super::panel::SftpDrawerView;
+use super::state::SftpStatusNotice;
 
 /// The row that copies the clicked entry's full remote path.
 pub(super) const COPY_PATH_ACTION: &str = "copy-path";
+/// The row that downloads the menu's target entries.
+pub(super) const DOWNLOAD_ACTION: &str = "download";
 /// The row that opens the rename prompt.
 pub(super) const RENAME_ACTION: &str = "rename";
 /// The row that opens the permission editor.
@@ -169,16 +172,21 @@ impl SftpDrawerView {
             entry_path: path.to_owned(),
         };
         self.controller.open_context_menu(&tab_id, state.clone());
-        let (count, deleting) = self
+        let (count, deleting, is_dir) = self
             .controller
             .with_state(&tab_id, |state| {
                 (
                     state.selection.context_selection_count(Some(path)),
                     state.is_deleting,
+                    state
+                        .visible_entries
+                        .iter()
+                        .find(|entry| entry.path == path)
+                        .is_some_and(|entry| entry.is_dir),
                 )
             })
-            .unwrap_or((0, false));
-        let actions = self.menu_actions(count, deleting, cx);
+            .unwrap_or((0, false, false));
+        let actions = self.menu_actions(count, deleting, is_dir, cx);
         let id = self.menu.next_id();
         let action_view = cx.entity().downgrade();
         let close_view = cx.entity().downgrade();
@@ -222,6 +230,9 @@ impl SftpDrawerView {
     fn handle_menu_action(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             COPY_PATH_ACTION => self.copy_context_path(cx),
+            DOWNLOAD_ACTION => {
+                self.open_download_picker(window, cx);
+            }
             RENAME_ACTION => {
                 self.open_rename_dialog(window, cx);
             }
@@ -235,9 +246,34 @@ impl SftpDrawerView {
         }
     }
 
+    /// Opens the picker for the menu's target entries, then downloads them.
+    fn open_download_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        let targets = self
+            .controller
+            .with_state(&tab_id, |state| state.target_entries())
+            .unwrap_or_default();
+        self.download_targets(targets, window, cx);
+    }
+
     /// The rows the menu offers for a target of `count` entries.
-    fn menu_actions(&self, count: usize, deleting: bool, cx: &App) -> Vec<MenuAction> {
+    fn menu_actions(
+        &self,
+        count: usize,
+        deleting: bool,
+        is_dir: bool,
+        cx: &App,
+    ) -> Vec<MenuAction> {
         let copy_path = self.text(cx, keys::sftp::COPY_PATH);
+        let download_key = match (count, is_dir) {
+            (0, _) => keys::sftp::DOWNLOAD,
+            (1, true) => keys::sftp::DOWNLOAD_FOLDER,
+            (1, false) => keys::sftp::DOWNLOAD,
+            _ => keys::sftp::DOWNLOAD_SELECTED,
+        };
+        let download = self.text(cx, download_key);
         let rename = self.text(cx, keys::sftp::RENAME);
         let permissions = self.text(cx, keys::sftp::PERMISSIONS);
         let delete = self.text(cx, keys::sftp::DELETE);
@@ -248,6 +284,14 @@ impl SftpDrawerView {
                 icon: None,
                 separator: false,
                 disabled: false,
+                shortcut: None,
+            },
+            MenuAction {
+                label: download.into(),
+                action: DOWNLOAD_ACTION.into(),
+                icon: None,
+                separator: false,
+                disabled: count == 0,
                 shortcut: None,
             },
             MenuAction {
@@ -300,8 +344,13 @@ impl SftpDrawerView {
                     .or_else(|| state.selected_path().map(str::to_owned))
             })
             .flatten();
-        if let Some(path) = path {
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path));
-        }
+        let Some(path) = path else {
+            return;
+        };
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path));
+        let message = self.text(cx, keys::sftp::COPY_PATH_SUCCESS);
+        self.controller
+            .set_status_notice(&tab_id, Some(SftpStatusNotice::info(message)));
+        cx.notify();
     }
 }

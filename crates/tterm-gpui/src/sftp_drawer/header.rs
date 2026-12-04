@@ -9,7 +9,8 @@ use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::icons::{
-    ARROW_LEFT, ARROW_RIGHT, ARROW_UP, EYE, EYE_OFF, PLUS, ROTATE_CCW, X, icon,
+    ARROW_LEFT, ARROW_RIGHT, ARROW_UP, EYE, EYE_OFF, FILE_UP, FOLDER_UP, LIST_CHECKS, PLUS,
+    ROTATE_CCW, X, icon,
 };
 use tterm_ui::tokens::gpui::hsla;
 
@@ -31,6 +32,14 @@ pub const REFRESH_ID: &str = "sftp-nav-refresh";
 pub const HIDDEN_ID: &str = "sftp-toggle-hidden";
 /// Opens the new-folder prompt.
 pub const NEW_FOLDER_ID: &str = "sftp-action-new-folder";
+/// Shows or hides the per-row checkboxes.
+pub const SELECTION_MODE_ID: &str = "sftp-toggle-selection-mode";
+/// Opens the file picker for an upload.
+pub const UPLOAD_FILES_ID: &str = "sftp-action-upload-files";
+/// Opens the folder picker for an upload.
+pub const UPLOAD_FOLDER_ID: &str = "sftp-action-upload-folder";
+/// Downloads every selected row.
+pub const DOWNLOAD_SELECTED_ID: &str = "sftp-action-download-selected";
 /// Deletes every selected row.
 pub const DELETE_SELECTED_ID: &str = "sftp-action-delete-selected";
 /// Clears the selection without deleting anything.
@@ -203,6 +212,51 @@ impl SftpDrawerView {
                 cx,
             )
             .on_click(cx.listener(|this, _, _, cx| this.toggle_show_hidden(cx)));
+        let selection_mode_enabled = !busy && snapshot.has_listing;
+        let selection_mode = self.header_button(
+            SELECTION_MODE_ID,
+            keys::sftp::SELECTION_MODE,
+            LIST_CHECKS,
+            selection_mode_enabled,
+            snapshot.selection_mode,
+            cx,
+        );
+        let selection_mode = if selection_mode_enabled {
+            selection_mode.on_click(cx.listener(|this, _, _, cx| this.toggle_selection_mode(cx)))
+        } else {
+            selection_mode
+        };
+        // An upload waits for the directory it lands in, and a running
+        // conflict check already holds a transfer of its own.
+        let upload_enabled = !busy && !snapshot.checking_conflicts;
+        let upload_files = self.header_button(
+            UPLOAD_FILES_ID,
+            keys::sftp::UPLOAD_FILES,
+            FILE_UP,
+            upload_enabled,
+            false,
+            cx,
+        );
+        let upload_files = if upload_enabled {
+            upload_files
+                .on_click(cx.listener(|this, _, window, cx| this.prompt_upload_files(window, cx)))
+        } else {
+            upload_files
+        };
+        let upload_folder = self.header_button(
+            UPLOAD_FOLDER_ID,
+            keys::sftp::UPLOAD_FOLDER,
+            FOLDER_UP,
+            upload_enabled,
+            false,
+            cx,
+        );
+        let upload_folder = if upload_enabled {
+            upload_folder
+                .on_click(cx.listener(|this, _, window, cx| this.prompt_upload_folders(window, cx)))
+        } else {
+            upload_folder
+        };
         let close = self
             .header_button(CLOSE_ID, keys::sftp::CLOSE, X, true, false, cx)
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
@@ -210,6 +264,9 @@ impl SftpDrawerView {
             .flex()
             .items_center()
             .gap(px(2.0))
+            .child(selection_mode)
+            .child(upload_files)
+            .child(upload_folder)
             .child(new_folder)
             .child(refresh)
             .child(hidden_button)
@@ -222,6 +279,7 @@ impl SftpDrawerView {
         let count = snapshot.selection_count();
         let summary = self.text_with(cx, keys::sftp::SELECTION_COUNT, Some(count), &[]);
         let clear = self.text(cx, keys::sftp::SELECTION_CLEAR);
+        let download = self.text(cx, keys::sftp::DOWNLOAD_SELECTED);
         let delete = self.text(cx, keys::sftp::DELETE_SELECTED);
         div()
             .id(SELECTION_BAR_ID)
@@ -245,6 +303,12 @@ impl SftpDrawerView {
                     .child(summary),
             )
             .child(self.selection_action(CLEAR_SELECTION_ID, &clear, false, cx))
+            .child(self.selection_action(
+                DOWNLOAD_SELECTED_ID,
+                &download,
+                snapshot.checking_conflicts,
+                cx,
+            ))
             .child(self.selection_action(DELETE_SELECTED_ID, &delete, snapshot.is_deleting, cx))
     }
 
@@ -280,6 +344,9 @@ impl SftpDrawerView {
         match id {
             CLEAR_SELECTION_ID => button.on_click(cx.listener(|this, _, _, cx| {
                 this.clear_selection_rows(cx);
+            })),
+            DOWNLOAD_SELECTED_ID => button.on_click(cx.listener(|this, _, window, cx| {
+                this.download_selection(window, cx);
             })),
             _ => button
                 .on_click(cx.listener(|this, _, window, cx| this.open_delete_dialog(window, cx))),

@@ -23,6 +23,8 @@ pub(crate) mod row;
 pub mod selection;
 pub mod state;
 pub(crate) mod table;
+mod transfer_actions;
+pub(crate) mod transfer_bar;
 pub mod transfers;
 
 #[cfg(test)]
