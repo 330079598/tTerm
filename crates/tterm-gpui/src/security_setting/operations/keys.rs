@@ -3,7 +3,7 @@
 //! The dialogs keep their own draft and submitting flags, so a key action
 //! does not block a vault action running at the same time.
 
-use gpui_kit::Context;
+use gpui_kit::{Context, Window};
 use tterm_core::ssh::key_vault::{
     ExportVaultKeyInput, RenameVaultKeyInput, SetVaultKeyCertificateInput, VaultKeyIdInput,
     VaultKeySummary,
@@ -16,12 +16,13 @@ use super::upsert_key;
 
 impl SecuritySetting {
     /// Opens the import-key dialog with empty fields.
-    pub fn open_import_key(&mut self, cx: &mut Context<Self>) {
+    pub fn open_import_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_dialog_fields(window, cx);
         self.state.import_key = Some(ImportKeyDraft::default());
         cx.notify();
     }
 
-    pub fn close_import_key(&mut self, cx: &mut Context<Self>) {
+    pub fn close_import_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .state
             .import_key
@@ -31,6 +32,7 @@ impl SecuritySetting {
             return;
         }
         self.state.import_key = None;
+        self.clear_dialog_fields(window, cx);
         cx.notify();
     }
 
@@ -75,12 +77,19 @@ impl SecuritySetting {
     }
 
     /// Opens the rename dialog with the key's current name filled in.
-    pub fn open_rename_key(&mut self, id: String, name: String, cx: &mut Context<Self>) {
-        self.state.rename_key = Some(RenameKeyDraft::for_key(id, name));
+    pub fn open_rename_key(
+        &mut self,
+        id: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.rename_key = Some(RenameKeyDraft::for_key(id, name.clone()));
+        self.set_input(|inputs| &inputs.rename_name, name, window, cx);
         cx.notify();
     }
 
-    pub fn close_rename_key(&mut self, cx: &mut Context<Self>) {
+    pub fn close_rename_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .state
             .rename_key
@@ -90,6 +99,7 @@ impl SecuritySetting {
             return;
         }
         self.state.rename_key = None;
+        self.clear_dialog_fields(window, cx);
         cx.notify();
     }
 

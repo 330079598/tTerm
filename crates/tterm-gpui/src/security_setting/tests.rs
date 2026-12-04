@@ -670,3 +670,350 @@ fn a_busy_action_blocks_a_second_one_until_it_finishes() {
     assert!(state.busy());
     assert!(state.submitting());
 }
+
+mod support;
+
+use gpui_kit::Entity;
+use gpui_kit::test::TestWindowExt as _;
+
+use tterm_core::ssh::key_vault::VaultKeySummary;
+use tterm_core::ssh::secret_store::saved::SavedSecretEntry;
+
+use super::state::{SecurityConfirmKind, VerificationPromptState};
+use super::{
+    CHOOSE_PASSWORD_CARD_ID, CHOOSE_PASSWORD_SUBMIT_ID, CONFIRM_CANCEL_ID, CONFIRM_DIALOG_ID,
+    IMPORT_DIALOG_ID, IMPORT_NAME_ID, IMPORT_PATH_ID, KEYRING_ALERT_ID, KNOWN_HOST_TOGGLE_PREFIX,
+    KNOWN_HOSTS_CARD_ID, LOCK_CARD_ID, MASTER_PASSWORD_CARD_ID, MODE_MEMORY_ID, MODE_PASSWORD_ID,
+    MODE_SYSTEM_ID, PAGE_ID, RENAME_DIALOG_ID, RENAME_NAME_ID, SAVED_SECRET_COPY_PREFIX,
+    SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRETS_CARD_ID, SSH_KEY_ROW_PREFIX,
+    SSH_KEYS_CARD_ID, STARTUP_PROMPT_CARD_ID, STORAGE_SECTION_ID, SYSTEM_UNLOCK_CARD_ID,
+    SYSTEM_UNLOCK_RESET_ID, SYSTEM_UNLOCK_RETRY_ID, UNLOCK_CARD_ID, UNLOCK_PASSWORD_ID,
+    UNLOCK_SUBMIT_ID, VERIFY_DIALOG_ID, VERIFY_PASSWORD_ID,
+};
+
+/// A page drawn from `state`, then checked for the selectors it should show.
+fn drawn(
+    cx: &mut TestAppContext,
+    state: SecuritySettingState,
+) -> (
+    support::Fixture,
+    Entity<super::SecuritySetting>,
+    &mut gpui_kit::VisualTestContext,
+) {
+    let (fixture, page) = support::page(cx);
+    let probe = page.clone();
+    let (_, visual) = cx.add_window_view(move |_, _| support::Probe { page: probe });
+    let opening = page.clone();
+    visual.update(|window, cx| support::open(&opening, state, window, cx));
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    (fixture, page, visual)
+}
+
+/// Asserts each selector was laid out.
+fn assert_drawn(visual: &mut gpui_kit::VisualTestContext, ids: &[&str]) {
+    for id in ids {
+        let id: &'static str = Box::leak(id.to_string().into_boxed_str());
+        assert!(visual.debug_bounds(id).is_some(), "{id} should be laid out");
+    }
+}
+
+fn saved_secret(key: &str, label: &str, kind: &str) -> SavedSecretEntry {
+    SavedSecretEntry {
+        key: key.to_string(),
+        profile_id: format!("profile-{key}"),
+        profile_name: "Work".to_string(),
+        label: label.to_string(),
+        kind: kind.to_string(),
+    }
+}
+
+fn vault_key(id: &str, name: &str) -> VaultKeySummary {
+    VaultKeySummary {
+        id: id.to_string(),
+        name: name.to_string(),
+        algorithm: "ssh-ed25519".to_string(),
+        fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789".to_string(),
+        public_key: "ssh-ed25519 AAAA".to_string(),
+        encrypted: true,
+        passphrase_saved: true,
+        has_certificate: true,
+        certificate_valid_before: Some(1_800_000_000),
+        created_at: 1_700_000_000_000,
+        used_by: vec!["Work".to_string()],
+    }
+}
+
+fn listed_state() -> SecuritySettingState {
+    SecuritySettingState {
+        saved_secrets: vec![saved_secret("profile-1", "Work password", "ssh")],
+        vault_keys: vec![vault_key("key-1", "work-key")],
+        known_hosts: vec![host(
+            1,
+            "example.com",
+            22,
+            "ssh-ed25519",
+            "SHA256:one",
+            Some("Work"),
+        )],
+        revealed_secret_key: Some("profile-1".to_string()),
+        revealed_password: Some("hunter2".to_string()),
+        ..state_with(status("password", true, true, false))
+    }
+}
+
+#[gpui_kit::test]
+fn the_unloaded_page_renders_the_storage_mode_and_every_card(cx: &mut TestAppContext) {
+    let (_fixture, _page, visual) = drawn(cx, SecuritySettingState::default());
+
+    assert_drawn(
+        visual,
+        &[
+            PAGE_ID,
+            STORAGE_SECTION_ID,
+            KEYRING_ALERT_ID,
+            MODE_SYSTEM_ID,
+            MODE_PASSWORD_ID,
+            MODE_MEMORY_ID,
+            SAVED_SECRETS_CARD_ID,
+            SSH_KEYS_CARD_ID,
+            KNOWN_HOSTS_CARD_ID,
+        ],
+    );
+    for absent in [
+        LOCK_CARD_ID,
+        MASTER_PASSWORD_CARD_ID,
+        STARTUP_PROMPT_CARD_ID,
+        UNLOCK_CARD_ID,
+    ] {
+        assert!(
+            visual.debug_bounds(absent).is_none(),
+            "{absent} should stay hidden before the status loads"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_loaded_password_mode_page_shows_the_lists_and_the_master_password_cards(
+    cx: &mut TestAppContext,
+) {
+    let (_fixture, _page, visual) = drawn(cx, listed_state());
+
+    assert_drawn(
+        visual,
+        &[
+            PAGE_ID,
+            LOCK_CARD_ID,
+            MASTER_PASSWORD_CARD_ID,
+            STARTUP_PROMPT_CARD_ID,
+            SAVED_SECRETS_CARD_ID,
+            &format!("{SAVED_SECRET_ROW_PREFIX}profile-1"),
+            &format!("{SAVED_SECRET_REVEAL_PREFIX}profile-1"),
+            &format!("{SAVED_SECRET_COPY_PREFIX}profile-1"),
+            SSH_KEYS_CARD_ID,
+            &format!("{SSH_KEY_ROW_PREFIX}key-1"),
+            KNOWN_HOSTS_CARD_ID,
+            &format!("{KNOWN_HOST_TOGGLE_PREFIX}1"),
+        ],
+    );
+}
+
+#[gpui_kit::test]
+fn a_locked_password_mode_shows_the_unlock_form(cx: &mut TestAppContext) {
+    let (_fixture, page, visual) = drawn(cx, state_with(status("password", false, true, false)));
+
+    assert_drawn(
+        visual,
+        &[UNLOCK_CARD_ID, UNLOCK_PASSWORD_ID, UNLOCK_SUBMIT_ID],
+    );
+    let unlock_purpose = visual.update(|_, cx| page.read(cx).unlock_purpose());
+    assert_eq!(unlock_purpose, Some(UnlockPurpose::Unlock));
+}
+
+#[gpui_kit::test]
+fn choosing_the_first_master_password_shows_its_card(cx: &mut TestAppContext) {
+    let state = SecuritySettingState {
+        choosing_password_mode: true,
+        ..state_with(status("password", false, false, false))
+    };
+    let (_fixture, _page, visual) = drawn(cx, state);
+
+    assert_drawn(
+        visual,
+        &[CHOOSE_PASSWORD_CARD_ID, CHOOSE_PASSWORD_SUBMIT_ID],
+    );
+}
+
+#[gpui_kit::test]
+fn the_failed_automatic_unlock_offers_a_retry_and_a_reset(cx: &mut TestAppContext) {
+    let (_fixture, _page, visual) = drawn(cx, state_with(status("system", false, true, false)));
+
+    assert_drawn(
+        visual,
+        &[
+            SYSTEM_UNLOCK_CARD_ID,
+            SYSTEM_UNLOCK_RETRY_ID,
+            SYSTEM_UNLOCK_RESET_ID,
+        ],
+    );
+}
+
+#[gpui_kit::test]
+fn the_confirmation_dialog_renders_and_its_cancel_dismisses_it(cx: &mut TestAppContext) {
+    let state = SecuritySettingState {
+        confirm: Some(SecurityConfirmKind::DeleteSavedSecret {
+            key: "profile-1".to_string(),
+            label: "Work password".to_string(),
+        }),
+        ..listed_state()
+    };
+    let (_fixture, page, visual) = drawn(cx, state);
+
+    assert_drawn(visual, &[CONFIRM_DIALOG_ID, CONFIRM_CANCEL_ID]);
+    support::click(visual, CONFIRM_CANCEL_ID);
+    assert_eq!(
+        visual.update(|_, cx| page.read(cx).state.confirm.clone()),
+        None
+    );
+}
+
+#[gpui_kit::test]
+fn the_import_and_rename_dialogs_render_their_fields(cx: &mut TestAppContext) {
+    let importing = SecuritySettingState {
+        import_key: Some(ImportKeyDraft::default()),
+        ..listed_state()
+    };
+    let (_fixture, page, visual) = drawn(cx, importing);
+    assert_drawn(visual, &[IMPORT_DIALOG_ID, IMPORT_PATH_ID, IMPORT_NAME_ID]);
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.state.import_key = None;
+            page.state.rename_key = Some(RenameKeyDraft::for_key(
+                "key-1".to_string(),
+                "work-key".to_string(),
+            ));
+            cx.notify();
+        });
+    });
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert_drawn(visual, &[RENAME_DIALOG_ID, RENAME_NAME_ID]);
+}
+
+#[gpui_kit::test]
+fn the_verification_dialog_renders_the_master_password_field(cx: &mut TestAppContext) {
+    let state = SecuritySettingState {
+        verification: Some(VerificationPromptState {
+            purpose: VerificationPurpose::Reveal,
+            pending_secret_key: Some("profile-1".to_string()),
+            password: String::new(),
+            error: None,
+            submitting: false,
+        }),
+        ..listed_state()
+    };
+    let (_fixture, _page, visual) = drawn(cx, state);
+
+    assert_drawn(visual, &[VERIFY_DIALOG_ID, VERIFY_PASSWORD_ID]);
+}
+
+#[gpui_kit::test]
+fn closing_the_page_drops_its_inputs_and_every_dialog(cx: &mut TestAppContext) {
+    let state = SecuritySettingState {
+        confirm: Some(SecurityConfirmKind::ResetSavedPasswords),
+        ..listed_state()
+    };
+    let (_fixture, page, visual) = drawn(cx, state);
+    assert!(visual.update(|_, cx| page.read(cx).dialog_open()));
+
+    let closed =
+        visual.update(|window, cx| page.update(cx, |page, cx| page.close_page(window, cx)));
+    assert!(closed, "an idle page closes");
+    visual.update(|_, cx| {
+        let page = page.read(cx);
+        assert!(!page.dialog_open());
+        assert!(
+            page.inputs.is_none(),
+            "the inputs, and their passwords, are gone"
+        );
+        assert_eq!(page.state, SecuritySettingState::default());
+    });
+}
+
+#[gpui_kit::test]
+fn escape_dismisses_an_open_dialog_once_and_reports_it_was_used(cx: &mut TestAppContext) {
+    let state = SecuritySettingState {
+        confirm: Some(SecurityConfirmKind::RemoveRecoveryPassword),
+        ..listed_state()
+    };
+    let (_fixture, page, visual) = drawn(cx, state);
+
+    let dismissed =
+        visual.update(|window, cx| page.update(cx, |page, cx| page.dismiss_dialog(window, cx)));
+    assert!(dismissed);
+    assert!(!visual.update(|_, cx| page.read(cx).dialog_open()));
+    let again =
+        visual.update(|window, cx| page.update(cx, |page, cx| page.dismiss_dialog(window, cx)));
+    assert!(!again, "Escape is reported only while a dialog is open");
+}
+
+#[gpui_kit::test]
+fn typing_in_the_search_filters_the_trusted_hosts(cx: &mut TestAppContext) {
+    let state = SecuritySettingState {
+        known_hosts: vec![
+            host(
+                1,
+                "example.com",
+                22,
+                "ssh-ed25519",
+                "SHA256:one",
+                Some("Work"),
+            ),
+            host(2, "10.0.0.4", 2222, "rsa-sha2-512", "SHA256:two", None),
+        ],
+        ..state_with(status("password", true, true, false))
+    };
+    let (_fixture, page, visual) = drawn(cx, state);
+
+    support::click(visual, super::KNOWN_HOSTS_SEARCH_ID);
+    visual.update(|window, cx| {
+        let input = page
+            .read(cx)
+            .input(|inputs| &inputs.known_hosts_query)
+            .expect("the search field exists");
+        input.update(cx, |input, cx| input.focus(window, cx));
+    });
+    visual.simulate_input("2222");
+    visual.update(|window, cx| window.render_frame(cx));
+
+    let (query, shown) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        let shown = page
+            .state
+            .filtered_known_hosts()
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>();
+        (page.state.known_hosts_query.clone(), shown)
+    });
+    assert_eq!(query, "2222");
+    assert_eq!(shown, [2]);
+}
+
+#[gpui_kit::test]
+fn submitting_an_empty_import_dialog_reports_the_missing_file(cx: &mut TestAppContext) {
+    let state = SecuritySettingState {
+        import_key: Some(ImportKeyDraft::default()),
+        ..listed_state()
+    };
+    let (_fixture, page, visual) = drawn(cx, state);
+
+    visual.update(|_, cx| page.update(cx, |page, cx| page.submit_typed_import(cx)));
+
+    let error = visual.update(|_, cx| {
+        page.read(cx)
+            .state
+            .import_key
+            .clone()
+            .and_then(|draft| draft.error)
+    });
+    assert_eq!(error.as_deref(), Some("Choose a private key file."));
+}

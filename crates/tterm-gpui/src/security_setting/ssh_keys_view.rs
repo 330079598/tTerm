@@ -1,0 +1,347 @@
+//! The SSH key vault: importing a private key, and renaming, exporting or
+//! deleting the keys the vault already holds.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Div, Stateful, div, px};
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_core::ssh::key_vault::VaultKeySummary;
+use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::icons::{PLUS, icon};
+use tterm_ui::tokens::gpui::hsla;
+
+use super::file_picker::short_fingerprint;
+use super::view_common::{action_button, badge, card, card_heading, hint};
+use super::{
+    SSH_KEY_DELETE_PREFIX, SSH_KEY_EXPORT_PREFIX, SSH_KEY_RENAME_PREFIX, SSH_KEY_ROW_PREFIX,
+    SSH_KEYS_CARD_ID, SSH_KEYS_COUNT_ID, SSH_KEYS_EMPTY_ID, SSH_KEYS_ERROR_ID, SSH_KEYS_IMPORT_ID,
+    SSH_KEYS_NOTICE_ID, SecuritySetting,
+};
+
+/// The private keys kept in the vault.
+pub(super) fn render(
+    page: &mut SecuritySetting,
+    cx: &mut Context<SecuritySetting>,
+) -> Stateful<Div> {
+    let theme = page.theme;
+    let colors = theme.colors;
+    let memory = page.state.storage_mode() == "memory";
+    let unlocked = page.state.status.unlocked;
+    let usable = !memory && unlocked;
+    let busy = page.state.busy();
+    let title = page.text(cx, keys::security::KEYS_TITLE);
+    let description = page.text(cx, keys::security::KEYS_DESCRIPTION);
+    let import = page.text(cx, keys::security::KEYS_IMPORT);
+    let count = page.translated(
+        cx,
+        TranslationRequest::new(keys::security::KEYS_COUNT)
+            .count(page.state.vault_keys.len() as f64),
+    );
+    let import_button = button(
+        SSH_KEYS_IMPORT_ID,
+        import.clone(),
+        Variant::Outline,
+        ButtonSize::Sm,
+        ButtonState {
+            disabled: !usable || busy,
+            ..ButtonState::default()
+        },
+        theme,
+    )
+    .debug_selector(|| SSH_KEYS_IMPORT_ID.to_string())
+    .role(gpui_kit::Role::Button)
+    .aria_label(import)
+    .child(icon(PLUS, hsla(colors.foreground, 1.0), 14.0))
+    .when(usable && !busy, |button| {
+        button.on_click(cx.listener(|this, _, window, cx| {
+            this.open_import_key(window, cx);
+        }))
+    });
+    let mut body = div().flex().flex_col().gap(px(12.0)).child(
+        div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(12.0))
+            .child(card_heading(theme, title, description))
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink(0.0)
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(badge(theme, SSH_KEYS_COUNT_ID.to_string(), count, false))
+                    .child(import_button),
+            ),
+    );
+    if memory {
+        body = body.child(notice(
+            page,
+            SSH_KEYS_NOTICE_ID,
+            keys::security::KEYS_UNAVAILABLE_IN_MEMORY,
+            cx,
+        ));
+    } else if !unlocked {
+        body = body.child(notice(
+            page,
+            SSH_KEYS_NOTICE_ID,
+            keys::security::KEYS_LOCKED,
+            cx,
+        ));
+    }
+    if let Some(error) = page.state.vault_keys_error.clone() {
+        let message = page.translated(
+            cx,
+            TranslationRequest::new(keys::security::KEYS_LOAD_FAILED)
+                .arguments(&[("error", ArgumentValue::Text(&error))]),
+        );
+        body = body.child(
+            div()
+                .id(SSH_KEYS_ERROR_ID)
+                .debug_selector(|| SSH_KEYS_ERROR_ID.to_string())
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .text_color(hsla(colors.destructive, 1.0))
+                .child(message),
+        );
+    } else if usable && page.state.vault_keys.is_empty() {
+        body = body.child(
+            div()
+                .id(SSH_KEYS_EMPTY_ID)
+                .debug_selector(|| SSH_KEYS_EMPTY_ID.to_string())
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(page.text(cx, keys::security::KEYS_EMPTY)),
+        );
+    } else if usable {
+        let keys = page.state.vault_keys.clone();
+        let last = keys.len().saturating_sub(1);
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .rounded(px(6.0))
+            .border(px(1.0))
+            .border_color(hsla(colors.border, 1.0));
+        for (index, key) in keys.iter().enumerate() {
+            rows = rows.child(key_row(page, key, index < last, busy, cx));
+        }
+        body = body.child(rows);
+    }
+    card(theme)
+        .id(SSH_KEYS_CARD_ID)
+        .debug_selector(|| SSH_KEYS_CARD_ID.to_string())
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(body)
+}
+
+/// A muted line explaining why the list is not shown.
+fn notice(
+    page: &SecuritySetting,
+    id: &'static str,
+    key: TranslationKey,
+    cx: &App,
+) -> Stateful<Div> {
+    let text = page.text(cx, key);
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .child(hint(page.theme, text))
+}
+
+/// One key: its name, its fingerprints and badges, and its row actions.
+fn key_row(
+    page: &mut SecuritySetting,
+    key: &VaultKeySummary,
+    divided: bool,
+    busy: bool,
+    cx: &mut Context<SecuritySetting>,
+) -> Stateful<Div> {
+    let colors = page.theme.colors;
+    let row_id = format!("{SSH_KEY_ROW_PREFIX}{}", key.id);
+    let selector = row_id.clone();
+    let name = key.name.clone();
+    let details = key_details(page, key, &row_id, cx);
+    let actions = key_actions(page, key, busy, cx);
+    div()
+        .id(row_id)
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap(px(12.0))
+        .px(px(10.0))
+        .py(px(8.0))
+        .when(divided, |row| {
+            row.border_b(px(1.0)).border_color(hsla(colors.border, 1.0))
+        })
+        .child(
+            div()
+                .min_w(px(0.0))
+                .flex()
+                .flex_1()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.0))
+                        .line_height(px(18.0))
+                        .child(name),
+                )
+                .child(details),
+        )
+        .child(actions)
+}
+
+/// The badges, fingerprint and usage line under a key's name.
+fn key_details(
+    page: &SecuritySetting,
+    key: &VaultKeySummary,
+    row_id: &str,
+    cx: &mut Context<SecuritySetting>,
+) -> Div {
+    let theme = page.theme;
+    let colors = theme.colors;
+    let mut badges = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .child(badge(
+            theme,
+            format!("{row_id}-algorithm"),
+            key.algorithm.clone(),
+            false,
+        ));
+    if key.encrypted {
+        let label = page.text(
+            cx,
+            if key.passphrase_saved {
+                keys::security::KEYS_PASSPHRASE_SAVED
+            } else {
+                keys::security::KEYS_ENCRYPTED
+            },
+        );
+        badges = badges.child(badge(theme, format!("{row_id}-passphrase"), label, false));
+    }
+    if key.has_certificate {
+        let label = certificate_label(page, key, cx);
+        badges = badges.child(badge(theme, format!("{row_id}-certificate"), label, false));
+    }
+    let used_by = if key.used_by.is_empty() {
+        page.text(cx, keys::security::KEYS_NOT_USED)
+    } else {
+        let names = key.used_by.join(", ");
+        page.translated(
+            cx,
+            TranslationRequest::new(keys::security::KEYS_USED_BY)
+                .arguments(&[("names", ArgumentValue::Text(&names))]),
+        )
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(badges)
+        .child(
+            div()
+                .truncate()
+                .font_family("monospace")
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(short_fingerprint(&key.fingerprint)),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(used_by),
+        )
+}
+
+/// The certificate badge's text: its expiry, or that it never expires.
+fn certificate_label(
+    page: &SecuritySetting,
+    key: &VaultKeySummary,
+    cx: &mut Context<SecuritySetting>,
+) -> String {
+    let Some(seconds) = key.certificate_valid_before else {
+        return page.text(cx, keys::security::KEYS_CERTIFICATE_FOREVER);
+    };
+    let date = chrono::DateTime::from_timestamp(seconds as i64, 0)
+        .map(|value| value.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+    page.translated(
+        cx,
+        TranslationRequest::new(keys::security::KEYS_CERTIFICATE_VALID_UNTIL)
+            .arguments(&[("date", ArgumentValue::Text(&date))]),
+    )
+}
+
+/// A key's rename, export and delete buttons.
+fn key_actions(
+    page: &SecuritySetting,
+    key: &VaultKeySummary,
+    busy: bool,
+    cx: &mut Context<SecuritySetting>,
+) -> Div {
+    let theme = page.theme;
+    let id = key.id.clone();
+    let name = key.name.clone();
+    let rename_selector = format!("{SSH_KEY_RENAME_PREFIX}{id}");
+    let export_selector = format!("{SSH_KEY_EXPORT_PREFIX}{id}");
+    let delete_selector = format!("{SSH_KEY_DELETE_PREFIX}{id}");
+    let rename_label = page.text(cx, keys::security::KEYS_RENAME);
+    let export_label = page.text(cx, keys::security::KEYS_EXPORT);
+    let delete_label = page.text(cx, keys::security::KEYS_DELETE);
+    let rename_target = (id.clone(), name.clone());
+    let export_target = (id, name);
+    let delete_target = key.clone();
+    div()
+        .flex()
+        .flex_shrink(0.0)
+        .items_center()
+        .gap(px(2.0))
+        .child(action_button(
+            theme,
+            rename_selector,
+            rename_label,
+            Variant::Ghost,
+            busy,
+            cx,
+            move |this, window, cx| {
+                this.open_rename_key(rename_target.0.clone(), rename_target.1.clone(), window, cx);
+            },
+        ))
+        .child(action_button(
+            theme,
+            export_selector,
+            export_label,
+            Variant::Ghost,
+            busy,
+            cx,
+            move |this, window, cx| {
+                this.export_key_dialog(
+                    export_target.0.clone(),
+                    export_target.1.clone(),
+                    window,
+                    cx,
+                );
+            },
+        ))
+        .child(action_button(
+            theme,
+            delete_selector,
+            delete_label,
+            Variant::Ghost,
+            busy,
+            cx,
+            move |this, _, cx| this.request_delete_key(delete_target.clone(), cx),
+        ))
+}

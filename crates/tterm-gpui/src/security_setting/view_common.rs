@@ -1,0 +1,251 @@
+//! The card, field, badge and button pieces every security card shares.
+//!
+//! Keeping them here means the nine cards and the four dialogs draw the same
+//! borders, labels and disabled states, and a selector added once serves both
+//! the view and the window tests.
+
+use gpui_kit::component::input::InputState;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, FontWeight, Role, Stateful, Window, div, px,
+};
+use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::icons::icon;
+use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::password_input::{PasswordOptions, password_input};
+use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::theme::Theme;
+
+use super::SecuritySetting;
+
+/// The icon size inside a compact row button.
+const ICON_SIZE: f32 = 14.0;
+
+/// A section card with the shared border and padding.
+pub(crate) fn card(theme: Theme) -> Div {
+    let colors = theme.colors;
+    div()
+        .p(px(14.0))
+        .rounded(px(8.0))
+        .border(px(1.0))
+        .border_color(hsla(colors.border, 1.0))
+        .bg(hsla(colors.card, 1.0))
+}
+
+/// A card's title above its one-line explanation.
+pub(crate) fn card_heading(theme: Theme, title: String, description: String) -> Div {
+    let colors = theme.colors;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .child(
+            div()
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .font_weight(FontWeight(600.0))
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(description),
+        )
+}
+
+/// A field label above its control.
+pub(crate) fn label(theme: Theme, text: String) -> Div {
+    let colors = theme.colors;
+    div()
+        .mb(px(5.0))
+        .text_size(px(11.0))
+        .line_height(px(16.0))
+        .font_weight(FontWeight(500.0))
+        .text_color(hsla(colors.muted_foreground, 1.0))
+        .child(text)
+}
+
+/// A muted explanatory line under a control.
+pub(crate) fn hint(theme: Theme, text: String) -> Div {
+    let colors = theme.colors;
+    div()
+        .text_size(px(11.0))
+        .line_height(px(16.0))
+        .text_color(hsla(colors.muted_foreground, 1.0))
+        .child(text)
+}
+
+/// One labelled field; the control inside carries its own selector.
+pub(crate) fn field(theme: Theme, label_text: String, control: AnyElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .child(label(theme, label_text))
+        .child(control)
+}
+
+/// A plain text field over `state`.
+pub(crate) fn text_input(
+    theme: Theme,
+    id: &'static str,
+    state: &Entity<InputState>,
+    disabled: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .w_full()
+        .child(input(
+            state,
+            InputOptions {
+                theme: Some(theme),
+                disabled,
+                ..InputOptions::default()
+            },
+        ))
+}
+
+/// A masked password field with the reveal toggle, over `state`.
+pub(crate) fn password_field(
+    theme: Theme,
+    id: &'static str,
+    state: &Entity<InputState>,
+    disabled: bool,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .w_full()
+        .child(password_input(
+            format!("{id}-reveal"),
+            state,
+            PasswordOptions {
+                theme: Some(theme),
+                disabled,
+                ..PasswordOptions::default()
+            },
+            window,
+            cx,
+        ))
+}
+
+/// A bordered destructive message for an operation that failed.
+pub(crate) fn alert(theme: Theme, id: &'static str, text: &str) -> Stateful<Div> {
+    let colors = theme.colors;
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .p(px(10.0))
+        .rounded(px(6.0))
+        .border(px(1.0))
+        .border_color(hsla(colors.destructive, 0.4))
+        .bg(hsla(colors.destructive, 0.1))
+        .text_size(px(12.0))
+        .line_height(px(18.0))
+        .text_color(hsla(colors.destructive, 1.0))
+        .child(text.to_string())
+}
+
+/// A compact badge beside a name or at a card's top right.
+pub(crate) fn badge(theme: Theme, id: String, text: String, emphasised: bool) -> Stateful<Div> {
+    let colors = theme.colors;
+    let selector = id.clone();
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .px(px(6.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .border(px(1.0))
+        .border_color(hsla(
+            if emphasised {
+                colors.ring
+            } else {
+                colors.border
+            },
+            1.0,
+        ))
+        .when(emphasised, |badge| badge.bg(hsla(colors.primary, 0.1)))
+        .text_size(px(10.0))
+        .line_height(px(14.0))
+        .text_color(hsla(
+            if emphasised {
+                colors.foreground
+            } else {
+                colors.muted_foreground
+            },
+            1.0,
+        ))
+        .child(text)
+}
+
+/// A small button that only registers its click while it is enabled.
+pub(crate) fn action_button(
+    theme: Theme,
+    id: String,
+    label_text: String,
+    variant: Variant,
+    disabled: bool,
+    cx: &mut Context<SecuritySetting>,
+    on_click: impl Fn(&mut SecuritySetting, &mut Window, &mut Context<SecuritySetting>) + 'static,
+) -> Stateful<Div> {
+    let selector = id.clone();
+    let button = button(
+        id,
+        label_text.clone(),
+        variant,
+        ButtonSize::Sm,
+        ButtonState {
+            disabled,
+            ..ButtonState::default()
+        },
+        theme,
+    )
+    .debug_selector(move || selector.clone())
+    .role(Role::Button)
+    .aria_label(label_text);
+    if disabled {
+        return button;
+    }
+    button.on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+}
+
+/// A compact icon button that only registers its click while it is enabled.
+pub(crate) fn icon_button(
+    theme: Theme,
+    id: String,
+    icon_bytes: &'static [u8],
+    label_text: String,
+    disabled: bool,
+    cx: &mut Context<SecuritySetting>,
+    on_click: impl Fn(&mut SecuritySetting, &mut Window, &mut Context<SecuritySetting>) + 'static,
+) -> Stateful<Div> {
+    let selector = id.clone();
+    let button = button(
+        id,
+        "",
+        Variant::Ghost,
+        ButtonSize::IconSm,
+        ButtonState {
+            disabled,
+            ..ButtonState::default()
+        },
+        theme,
+    )
+    .debug_selector(move || selector.clone())
+    .role(Role::Button)
+    .aria_label(label_text)
+    .child(icon(
+        icon_bytes,
+        hsla(theme.colors.foreground, 1.0),
+        ICON_SIZE,
+    ));
+    if disabled {
+        return button;
+    }
+    button.on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+}

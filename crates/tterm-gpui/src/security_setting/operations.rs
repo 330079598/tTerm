@@ -516,6 +516,19 @@ impl SecuritySetting {
         }
     }
 
+    /// Asks for confirmation before deleting every saved password that can
+    /// no longer be decrypted.
+    pub fn request_reset_saved_passwords(&mut self, cx: &mut Context<Self>) {
+        self.state.confirm = Some(SecurityConfirmKind::ResetSavedPasswords);
+        cx.notify();
+    }
+
+    /// Asks for confirmation before removing the recovery password.
+    pub fn request_remove_recovery(&mut self, cx: &mut Context<Self>) {
+        self.state.confirm = Some(SecurityConfirmKind::RemoveRecoveryPassword);
+        cx.notify();
+    }
+
     /// The purpose the password box is serving, if it is shown at all.
     pub fn unlock_purpose(&self) -> Option<UnlockPurpose> {
         self.state.unlock_purpose()

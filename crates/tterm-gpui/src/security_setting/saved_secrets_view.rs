@@ -1,0 +1,259 @@
+//! The saved-password list: showing one for a moment, copying it or deleting
+//! it, with the row stating which connection it belongs to.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{ClipboardItem, Context, Div, Stateful, div, px};
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
+use tterm_core::ssh::secret_store::saved::SavedSecretEntry;
+use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::icons::{EYE, EYE_OFF, X};
+use tterm_ui::tokens::gpui::hsla;
+
+use super::view_common::{badge, card, card_heading, icon_button};
+use super::{
+    SAVED_SECRET_COPY_PREFIX, SAVED_SECRET_DELETE_PREFIX, SAVED_SECRET_REVEAL_ERROR_ID,
+    SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRET_VALUE_PREFIX,
+    SAVED_SECRETS_CARD_ID, SAVED_SECRETS_COUNT_ID, SAVED_SECRETS_EMPTY_ID, SecuritySetting,
+};
+
+/// The saved passwords linked to current profiles.
+pub(super) fn render(
+    page: &mut SecuritySetting,
+    cx: &mut Context<SecuritySetting>,
+) -> Stateful<Div> {
+    let theme = page.theme;
+    let colors = theme.colors;
+    let title = page.text(cx, keys::security::SAVED_PASSWORDS);
+    let description = page.text(cx, keys::security::SAVED_PASSWORDS_DESCRIPTION);
+    let count = page.translated(
+        cx,
+        TranslationRequest::new(keys::security::SAVED_PASSWORD_COUNT)
+            .count(page.state.saved_secrets.len() as f64),
+    );
+    let mut body = div().flex().flex_col().gap(px(12.0)).child(
+        div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(12.0))
+            .child(card_heading(theme, title, description))
+            .child(div().flex_shrink(0.0).child(badge(
+                theme,
+                SAVED_SECRETS_COUNT_ID.to_string(),
+                count,
+                false,
+            ))),
+    );
+    if page.state.saved_secrets.is_empty() {
+        body = body.child(
+            div()
+                .id(SAVED_SECRETS_EMPTY_ID)
+                .debug_selector(|| SAVED_SECRETS_EMPTY_ID.to_string())
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(page.text(cx, keys::security::NO_SAVED_PASSWORDS)),
+        );
+    } else {
+        let entries = page.state.saved_secrets.clone();
+        let last = entries.len().saturating_sub(1);
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .rounded(px(6.0))
+            .border(px(1.0))
+            .border_color(hsla(colors.border, 1.0));
+        for (index, entry) in entries.iter().enumerate() {
+            rows = rows.child(secret_row(page, entry, index < last, cx));
+        }
+        body = body.child(rows);
+    }
+    if let Some(error) = page.state.reveal_error.clone() {
+        body = body.child(
+            div()
+                .id(SAVED_SECRET_REVEAL_ERROR_ID)
+                .debug_selector(|| SAVED_SECRET_REVEAL_ERROR_ID.to_string())
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .text_color(hsla(colors.destructive, 1.0))
+                .child(error),
+        );
+    }
+    card(theme)
+        .id(SAVED_SECRETS_CARD_ID)
+        .debug_selector(|| SAVED_SECRETS_CARD_ID.to_string())
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(body)
+}
+
+/// One saved password: the profile it belongs to, its kind and its actions.
+fn secret_row(
+    page: &mut SecuritySetting,
+    entry: &SavedSecretEntry,
+    divided: bool,
+    cx: &mut Context<SecuritySetting>,
+) -> Stateful<Div> {
+    let theme = page.theme;
+    let colors = theme.colors;
+    let key = entry.key.clone();
+    let revealed = page.state.revealed_secret_key.as_deref() == Some(key.as_str());
+    let password = if revealed {
+        page.state.revealed_password.clone()
+    } else {
+        None
+    };
+    let has_password = password.is_some();
+    let busy = page.state.busy();
+    let locked = !page.state.status.unlocked;
+    let kind = page.text(cx, kind_key(&entry.kind));
+    let profile = entry.profile_name.clone();
+    let row_id = format!("{SAVED_SECRET_ROW_PREFIX}{key}");
+    let selector = row_id.clone();
+    let value_id = format!("{SAVED_SECRET_VALUE_PREFIX}{key}");
+    let value_selector = value_id.clone();
+    let reveal_id = format!("{SAVED_SECRET_REVEAL_PREFIX}{key}");
+    let copy_id = format!("{SAVED_SECRET_COPY_PREFIX}{key}");
+    let delete_id = format!("{SAVED_SECRET_DELETE_PREFIX}{key}");
+    let reveal_label = page.text(
+        cx,
+        if revealed {
+            keys::security::HIDE_SAVED_SECRET
+        } else {
+            keys::security::SHOW_SAVED_SECRET
+        },
+    );
+    let copy_label = page.text(cx, keys::security::COPY_SAVED_SECRET);
+    let delete_label = page.text(cx, keys::security::DELETE_SAVED_SECRET);
+    let copy_selector = copy_id.clone();
+    let toggle_entry = entry.clone();
+    let delete_entry = entry.clone();
+    let mut details = div()
+        .min_w(px(0.0))
+        .flex()
+        .flex_1()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .truncate()
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .child(entry.label.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(11.0))
+                        .line_height(px(16.0))
+                        .text_color(hsla(colors.muted_foreground, 1.0))
+                        .child(profile),
+                )
+                .child(badge(theme, format!("{row_id}-kind"), kind, false)),
+        );
+    if let Some(password) = password {
+        details = details.child(
+            div()
+                .id(value_id)
+                .debug_selector(move || value_selector.clone())
+                .mt(px(2.0))
+                .px(px(6.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .bg(hsla(colors.muted, 1.0))
+                .font_family("monospace")
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .child(password),
+        );
+    }
+    let mut actions = div()
+        .flex()
+        .flex_shrink(0.0)
+        .items_center()
+        .gap(px(2.0))
+        .child(icon_button(
+            theme,
+            reveal_id,
+            if revealed { EYE_OFF } else { EYE },
+            reveal_label,
+            busy || locked,
+            cx,
+            move |this, _, cx| this.toggle_reveal(toggle_entry.clone(), cx),
+        ));
+    if has_password {
+        actions = actions.child(
+            button(
+                copy_id,
+                copy_label.clone(),
+                Variant::Ghost,
+                ButtonSize::Xs,
+                ButtonState {
+                    disabled: busy,
+                    ..ButtonState::default()
+                },
+                theme,
+            )
+            .debug_selector(move || copy_selector.clone())
+            .role(gpui_kit::Role::Button)
+            .aria_label(copy_label)
+            .when(!busy, |button| {
+                button.on_click(cx.listener(|this, _, _, cx| this.copy_revealed_password(cx)))
+            }),
+        );
+    }
+    actions = actions.child(icon_button(
+        theme,
+        delete_id,
+        X,
+        delete_label,
+        busy,
+        cx,
+        move |this, _, cx| this.request_delete_secret(delete_entry.clone(), cx),
+    ));
+    div()
+        .id(row_id)
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap(px(12.0))
+        .px(px(10.0))
+        .py(px(8.0))
+        .when(divided, |row| {
+            row.border_b(px(1.0)).border_color(hsla(colors.border, 1.0))
+        })
+        .child(details)
+        .child(actions)
+}
+
+impl SecuritySetting {
+    /// Puts the revealed saved password on the system clipboard.
+    pub fn copy_revealed_password(&mut self, cx: &mut Context<Self>) {
+        let Some(password) = self.state.revealed_password.clone() else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(password));
+    }
+}
+
+/// The catalogue key naming one saved password's kind.
+fn kind_key(kind: &str) -> TranslationKey {
+    if kind.contains("jump") {
+        keys::security::SECRET_KIND_JUMP_HOST
+    } else if kind == "sudo" {
+        keys::security::SECRET_KIND_SUDO
+    } else if kind == "proxy" {
+        keys::security::SECRET_KIND_PROXY
+    } else {
+        keys::security::SECRET_KIND_SSH
+    }
+}
