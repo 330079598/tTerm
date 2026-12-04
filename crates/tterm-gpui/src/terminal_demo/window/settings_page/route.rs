@@ -258,6 +258,9 @@ impl SettingsPage {
         if self.active_tab == SettingsTab::Proxies {
             self.open_proxies(window, cx);
         }
+        if self.active_tab == SettingsTab::Security {
+            self.open_security(window, cx);
+        }
         self.page_saving = false;
         self.page_saved = false;
         self.page_error = None;
@@ -292,6 +295,7 @@ impl SettingsPage {
             || !self.local_shells.read(cx).can_close()
             || !self.proxies_can_close(cx)
             || !self.data_migration_can_close(cx)
+            || !self.security_can_close(cx)
         {
             return false;
         }
@@ -316,6 +320,7 @@ impl SettingsPage {
             .update(cx, |setting, cx| setting.close_page(cx));
         let proxies_closed = self.close_proxies(window, cx);
         let data_migration_closed = self.close_data_migration(window, cx);
+        let security_closed = self.close_security(window, cx);
         if !scrollback_closed
             || !font_closed
             || !theme_closed
@@ -325,6 +330,7 @@ impl SettingsPage {
             || !local_shells_closed
             || !proxies_closed
             || !data_migration_closed
+            || !security_closed
         {
             return false;
         }

@@ -10,6 +10,7 @@ mod data_migration;
 mod proxies;
 mod route;
 mod search;
+mod security;
 mod shell;
 pub(super) mod tabs;
 #[cfg(test)]
@@ -38,6 +39,7 @@ use crate::local_shells_setting::LocalShellsSetting;
 use crate::locale::Locale;
 use crate::proxy_setting::ProxySetting;
 use crate::scrollback_setting::{ScrollbackPageSubmit, ScrollbackSetting};
+use crate::security_setting::SecuritySetting;
 use crate::theme_setting::ThemeSetting;
 
 pub(super) const SETTINGS_PAGE_ID: &str = "settings-page";
@@ -52,6 +54,7 @@ pub(super) const SETTINGS_TAB_APPEARANCE_ID: &str = "settings-tab-appearance";
 pub(super) const SETTINGS_TAB_TERMINAL_ID: &str = "settings-tab-terminal";
 pub(super) const SETTINGS_TAB_LOCAL_SHELLS_ID: &str = "settings-tab-local-shells";
 pub(super) const SETTINGS_TAB_DATA_MIGRATION_ID: &str = "settings-tab-data-migration";
+pub(super) const SETTINGS_TAB_SECURITY_ID: &str = "settings-tab-security";
 pub(super) const SETTINGS_PANEL_ID: &str = "settings-panel";
 pub(super) const SETTINGS_SEARCH_FIELD_ID: &str = "settings-search-field";
 pub(super) const SETTINGS_SEARCH_CLEAR_ID: &str = "settings-search-clear";
@@ -84,9 +87,10 @@ pub(super) struct SettingsPage {
     local_shells: Entity<LocalShellsSetting>,
     proxies: Option<Entity<ProxySetting>>,
     data_migration: Option<Entity<DataMigrationSetting>>,
+    security: Option<Entity<SecuritySetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 5],
+    tab_focus: [FocusHandle; 6],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -139,8 +143,11 @@ impl SettingsPage {
                 )
             })
         });
-        let data_migration = services.map(|services| {
-            cx.new(|cx| DataMigrationSetting::new(services, locale.clone(), theme, cx))
+        let data_migration = services.as_ref().map(|services| {
+            cx.new(|cx| DataMigrationSetting::new(Arc::clone(services), locale.clone(), theme, cx))
+        });
+        let security = services.map(|services| {
+            cx.new(|cx| SecuritySetting::new(services, config.clone(), locale.clone(), theme, cx))
         });
         cx.observe(&scrollback, |_, _, cx| cx.notify()).detach();
         cx.observe(&font, |_, _, cx| cx.notify()).detach();
@@ -153,6 +160,9 @@ impl SettingsPage {
         }
         if let Some(data_migration) = &data_migration {
             cx.observe(data_migration, |_, _, cx| cx.notify()).detach();
+        }
+        if let Some(security) = &security {
+            cx.observe(security, |_, _, cx| cx.notify()).detach();
         }
         let content_scroll = gpui_kit::ScrollHandle::new();
         cx.observe(&local_shells, |_, _, cx| cx.notify()).detach();
@@ -168,8 +178,10 @@ impl SettingsPage {
             local_shells,
             proxies,
             data_migration,
+            security,
             search_input: None,
             tab_focus: [
+                cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
@@ -204,6 +216,9 @@ impl SettingsPage {
     /// page. Returns whether it changed anything.
     pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.query.is_empty() {
+            if self.dismiss_security_dialog(window, cx) {
+                return true;
+            }
             if self.dismiss_proxies_dialog(window, cx) {
                 return true;
             }
@@ -547,6 +562,9 @@ impl SettingsPage {
                 SettingsTab::DataMigration => {
                     self.focus_data_migration(window, cx);
                 }
+                SettingsTab::Security => {
+                    self.focus_security(window, cx);
+                }
             }
         }
         cx.notify();
@@ -565,6 +583,9 @@ impl SettingsPage {
         }
         if tab == SettingsTab::Proxies {
             self.open_proxies(window, cx);
+        }
+        if tab == SettingsTab::Security {
+            self.open_security(window, cx);
         }
     }
 

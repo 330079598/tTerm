@@ -22,6 +22,8 @@ pub(super) const TERMINAL_PAGE_VALUE: &str = "terminal";
 pub(super) const LOCAL_SHELLS_PAGE_VALUE: &str = "shells";
 /// The data migration page.
 pub(super) const DATA_MIGRATION_PAGE_VALUE: &str = "data-migration";
+/// The security page.
+pub(super) const SECURITY_PAGE_VALUE: &str = "security";
 
 /// Pages this client implements, in sidebar order.
 const PAGES: &[(&str, TranslationKey)] = &[
@@ -30,6 +32,7 @@ const PAGES: &[(&str, TranslationKey)] = &[
     (TERMINAL_PAGE_VALUE, keys::SETTINGS_TERMINAL),
     (LOCAL_SHELLS_PAGE_VALUE, keys::LOCAL_SHELLS_SIDEBAR),
     (DATA_MIGRATION_PAGE_VALUE, keys::DATA_MIGRATION_SIDEBAR),
+    (SECURITY_PAGE_VALUE, keys::security::SIDEBAR),
 ];
 
 /// Settings that exist in this client, with the page that owns them.
@@ -152,6 +155,33 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         DATA_MIGRATION_PAGE_VALUE,
         keys::DATA_MIGRATION_HISTORY_TITLE,
         Some(keys::DATA_MIGRATION_HISTORY_DESCRIPTION),
+    ),
+    (
+        SECURITY_PAGE_VALUE,
+        keys::security::VAULT_TITLE,
+        Some(keys::security::VAULT_DESCRIPTION),
+    ),
+    (SECURITY_PAGE_VALUE, keys::security::STORAGE_MODE, None),
+    (SECURITY_PAGE_VALUE, keys::security::CHANGE_PASSWORD, None),
+    (
+        SECURITY_PAGE_VALUE,
+        keys::security::PROMPT_UNLOCK_ON_STARTUP,
+        Some(keys::security::PROMPT_UNLOCK_ON_STARTUP_DESCRIPTION),
+    ),
+    (
+        SECURITY_PAGE_VALUE,
+        keys::security::SAVED_PASSWORDS,
+        Some(keys::security::SAVED_PASSWORDS_DESCRIPTION),
+    ),
+    (
+        SECURITY_PAGE_VALUE,
+        keys::security::KEYS_TITLE,
+        Some(keys::security::KEYS_DESCRIPTION),
+    ),
+    (
+        SECURITY_PAGE_VALUE,
+        keys::security::KNOWN_HOSTS_TITLE,
+        Some(keys::security::KNOWN_HOSTS_DESCRIPTION),
     ),
 ];
 

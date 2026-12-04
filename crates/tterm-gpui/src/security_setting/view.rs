@@ -13,7 +13,7 @@ use super::{
 
 pub(super) fn render(
     page: &mut SecuritySetting,
-    window: &mut Window,
+    window: &Window,
     cx: &mut Context<SecuritySetting>,
 ) -> AnyElement {
     let theme = page.theme;
@@ -23,6 +23,9 @@ pub(super) fn render(
     let mut panel = div()
         .id(PAGE_ID)
         .debug_selector(|| PAGE_ID.to_string())
+        // The page root owns the keyboard whenever no field does, so a closed
+        // dialog and a search result both return keys here.
+        .track_focus(&page.focus)
         .flex()
         .flex_col()
         .gap(px(16.0))

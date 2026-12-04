@@ -5,7 +5,7 @@
 
 use super::search::{
     APPEARANCE_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, PROXIES_PAGE_VALUE,
-    TERMINAL_PAGE_VALUE,
+    SECURITY_PAGE_VALUE, TERMINAL_PAGE_VALUE,
 };
 
 /// The page the settings route shows below its header.
@@ -16,6 +16,7 @@ pub(crate) enum SettingsTab {
     Terminal,
     LocalShells,
     DataMigration,
+    Security,
 }
 
 /// The sections of the Terminal page, in the order the reference page shows them.
@@ -67,6 +68,7 @@ impl SettingsTab {
             Self::Terminal => TERMINAL_PAGE_VALUE,
             Self::LocalShells => LOCAL_SHELLS_PAGE_VALUE,
             Self::DataMigration => DATA_MIGRATION_PAGE_VALUE,
+            Self::Security => SECURITY_PAGE_VALUE,
         }
     }
 
@@ -79,18 +81,13 @@ impl SettingsTab {
             Self::Terminal => 2,
             Self::LocalShells => 3,
             Self::DataMigration => 4,
+            Self::Security => 5,
         }
     }
 
     /// The tab one step away, wrapping at either end.
     pub(super) fn next(self, forward: bool) -> Self {
-        let tabs = [
-            Self::Proxies,
-            Self::Appearance,
-            Self::Terminal,
-            Self::LocalShells,
-            Self::DataMigration,
-        ];
+        let tabs = ALL;
         let index = self.index();
         let next = if forward {
             (index + 1) % tabs.len()
@@ -101,14 +98,16 @@ impl SettingsTab {
     }
 
     pub(super) fn from_value(value: &str) -> Option<Self> {
-        [
-            Self::Proxies,
-            Self::Appearance,
-            Self::Terminal,
-            Self::LocalShells,
-            Self::DataMigration,
-        ]
-        .into_iter()
-        .find(|tab| tab.value() == value)
+        ALL.into_iter().find(|tab| tab.value() == value)
     }
 }
+
+/// Every tab in the order the sidebar shows them.
+const ALL: [SettingsTab; 6] = [
+    SettingsTab::Proxies,
+    SettingsTab::Appearance,
+    SettingsTab::Terminal,
+    SettingsTab::LocalShells,
+    SettingsTab::DataMigration,
+    SettingsTab::Security,
+];

@@ -287,7 +287,7 @@ impl SecuritySetting {
         true
     }
 
-    pub fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         view::render(self, window, cx)
     }
 

@@ -29,7 +29,7 @@ use super::{
     SETTINGS_SEARCH_EMPTY_ID, SETTINGS_SEARCH_FIELD_ID, SETTINGS_SEARCH_RESULT_0_ID,
     SETTINGS_SEARCH_RESULTS_ID, SETTINGS_SIDEBAR_ID, SETTINGS_TAB_APPEARANCE_ID,
     SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_PROXIES_ID,
-    SETTINGS_TAB_TERMINAL_ID, SETTINGS_TITLE_ID, SettingsPage,
+    SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SETTINGS_TITLE_ID, SettingsPage,
 };
 
 const HEADER_HEIGHT: f32 = 73.0;
@@ -68,7 +68,7 @@ pub(super) fn page(
         let results = page.results(cx);
         search_results(page, &results, cx).into_any_element()
     } else {
-        content(page, cx).into_any_element()
+        content(page, window, cx).into_any_element()
     };
     div()
         .id(SETTINGS_PAGE_ID)
@@ -90,6 +90,7 @@ pub(super) fn page(
                 .child(body),
         )
         .children(super::proxies::proxies_dialog(page, window, cx))
+        .children(super::security::security_dialog(page, window, cx))
         .into_any_element()
 }
 
@@ -272,14 +273,28 @@ fn sidebar(
             .flex()
             .flex_col()
             .child(group_heading(colors, group))
-            .child(sidebar_tab(
-                page,
-                window,
-                SETTINGS_TAB_DATA_MIGRATION_ID,
-                SettingsTab::DataMigration,
-                keys::DATA_MIGRATION_SIDEBAR,
-                cx,
-            )),
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(sidebar_tab(
+                        page,
+                        window,
+                        SETTINGS_TAB_DATA_MIGRATION_ID,
+                        SettingsTab::DataMigration,
+                        keys::DATA_MIGRATION_SIDEBAR,
+                        cx,
+                    ))
+                    .child(sidebar_tab(
+                        page,
+                        window,
+                        SETTINGS_TAB_SECURITY_ID,
+                        SettingsTab::Security,
+                        keys::security::SIDEBAR,
+                        cx,
+                    )),
+            ),
     );
     div()
         .id(SETTINGS_SIDEBAR_ID)
@@ -370,7 +385,7 @@ fn sidebar_tab(
                     "down" => this.next_tab(tab, true),
                     "up" => this.next_tab(tab, false),
                     "home" => this.first_tab(),
-                    "end" => SettingsTab::DataMigration,
+                    "end" => SettingsTab::Security,
                     _ => return,
                 };
                 this.select_tab(next, window, cx);
@@ -398,7 +413,11 @@ fn focus_ring_shadow(ring: gpui_kit::Hsla) -> Vec<gpui_kit::BoxShadow> {
     ]
 }
 
-fn content(page: &mut SettingsPage, cx: &mut Context<SettingsPage>) -> Stateful<Div> {
+fn content(
+    page: &mut SettingsPage,
+    window: &Window,
+    cx: &mut Context<SettingsPage>,
+) -> Stateful<Div> {
     let mut panel = div()
         .id(SETTINGS_PANEL_ID)
         .track_scroll(&page.content_scroll)
@@ -457,6 +476,19 @@ fn content(page: &mut SettingsPage, cx: &mut Context<SettingsPage>) -> Stateful<
                         .text_size(px(12.0))
                         .text_color(hsla(page.theme.colors.muted_foreground, 1.0))
                         .child("Data migration is unavailable in this preview."),
+                )
+            }
+        }
+        SettingsTab::Security => {
+            if let Some(setting) = &page.security {
+                let section = setting.update(cx, |setting, cx| setting.render(window, cx));
+                panel.child(section)
+            } else {
+                panel.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(hsla(page.theme.colors.muted_foreground, 1.0))
+                        .child("Security is unavailable in this preview."),
                 )
             }
         }
