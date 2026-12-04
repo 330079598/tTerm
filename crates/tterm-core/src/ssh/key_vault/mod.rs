@@ -34,7 +34,7 @@ const MAX_FILE_BYTES: u64 = 64 * 1024;
 static SECRET_STORE: OnceLock<SecretStoreState> = OnceLock::new();
 
 /// A key in the vault as listed in the settings and the connection dialog.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultKeySummary {
     pub id: String,
@@ -58,7 +58,7 @@ pub struct VaultKeySummary {
     pub used_by: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportVaultKeyInput {
     /// The private key file.
@@ -66,6 +66,22 @@ pub struct ImportVaultKeyInput {
     /// The file name when empty.
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub passphrase: Option<String>,
+    /// Keep the passphrase with the key.
+    #[serde(default)]
+    pub remember_passphrase: bool,
+    #[serde(default)]
+    pub certificate_path: Option<String>,
+}
+
+/// A private key pasted as text instead of read from a file.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportVaultKeyTextInput {
+    pub name: String,
+    /// The private key's text, exactly as pasted.
+    pub private_key: String,
     #[serde(default)]
     pub passphrase: Option<String>,
     /// Keep the passphrase with the key.
@@ -184,22 +200,41 @@ pub async fn list_vault_keys_service(
     run_blocking(move || summarize_all(&state)).await
 }
 
+/// Stores a key read from a file and returns its summary.
 pub async fn import_vault_key_service(
     secret_state: SecretStoreState,
     input: ImportVaultKeyInput,
 ) -> Result<VaultKeySummary, String> {
     let state = secret_state.clone();
     run_blocking(move || {
-        let data_key = state.data_key()?;
         let key = import::read_import(&input)?;
-        let id = uuid::Uuid::new_v4().to_string();
-        crate::db::write(|transaction| {
-            import::ensure_new(transaction, &data_key, &key)?;
-            store::put(transaction, &data_key, &id, &key)
-        })?;
-        Ok(key.summary(&id, Vec::new()))
+        store_imported(&state, key)
     })
     .await
+}
+
+/// Stores a key pasted as text and returns its summary.
+pub async fn import_vault_key_text_service(
+    secret_state: SecretStoreState,
+    input: ImportVaultKeyTextInput,
+) -> Result<VaultKeySummary, String> {
+    let state = secret_state.clone();
+    run_blocking(move || {
+        let key = import::read_import_text(&input)?;
+        store_imported(&state, key)
+    })
+    .await
+}
+
+/// Seals `key` in the vault under a fresh id and returns its summary.
+fn store_imported(state: &SecretStoreState, key: VaultKey) -> Result<VaultKeySummary, String> {
+    let data_key = state.data_key()?;
+    let id = uuid::Uuid::new_v4().to_string();
+    crate::db::write(|transaction| {
+        import::ensure_new(transaction, &data_key, &key)?;
+        store::put(transaction, &data_key, &id, &key)
+    })?;
+    Ok(key.summary(&id, Vec::new()))
 }
 
 pub async fn rename_vault_key_service(

@@ -1,7 +1,7 @@
 //! Bringing a key file, and the certificate that goes with it, into the vault.
 
 use super::entry::{VaultKey, inspect};
-use super::{ImportVaultKeyInput, MAX_FILE_BYTES, store};
+use super::{ImportVaultKeyInput, ImportVaultKeyTextInput, MAX_FILE_BYTES, store};
 use crate::ssh::secret_store::crypto::SecretKey as DataKey;
 use rusqlite::Connection;
 use russh::keys::{HashAlg, PublicKey};
@@ -15,11 +15,6 @@ const MAX_NAME_CHARS: usize = 100;
 pub(super) fn read_import(input: &ImportVaultKeyInput) -> Result<VaultKey, String> {
     let path = Path::new(input.path.trim());
     let text = read_small_file(path, "key")?;
-    let passphrase = input
-        .passphrase
-        .as_deref()
-        .filter(|value| !value.is_empty());
-    let info = inspect(&text, passphrase)?;
     let name = match input.name.as_deref().map(str::trim) {
         Some(name) if !name.is_empty() => name.to_string(),
         _ => path
@@ -27,17 +22,46 @@ pub(super) fn read_import(input: &ImportVaultKeyInput) -> Result<VaultKey, Strin
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "SSH key".to_string()),
     };
-    let certificate = input
-        .certificate_path
-        .as_deref()
+    build_key(
+        text.to_string(),
+        &name,
+        input.passphrase.as_deref(),
+        input.remember_passphrase,
+        input.certificate_path.as_deref(),
+    )
+}
+
+/// Reads a pasted private key into a new vault key. A pasted key has no file
+/// name, so the user must name it.
+pub(super) fn read_import_text(input: &ImportVaultKeyTextInput) -> Result<VaultKey, String> {
+    build_key(
+        input.private_key.clone(),
+        &input.name,
+        input.passphrase.as_deref(),
+        input.remember_passphrase,
+        input.certificate_path.as_deref(),
+    )
+}
+
+/// Checks the key's text and optional certificate, then builds the vault key.
+fn build_key(
+    text: String,
+    name: &str,
+    passphrase: Option<&str>,
+    remember_passphrase: bool,
+    certificate_path: Option<&str>,
+) -> Result<VaultKey, String> {
+    let passphrase = passphrase.filter(|value| !value.is_empty());
+    let info = inspect(&text, passphrase)?;
+    let certificate = certificate_path
         .map(str::trim)
         .filter(|path| !path.is_empty())
         .map(|path| read_certificate(Path::new(path), &info.public_key))
         .transpose()?;
 
     Ok(VaultKey {
-        name: checked_name(&name)?,
-        private_key: text.to_string(),
+        name: checked_name(name)?,
+        private_key: text,
         public_key: info
             .public_key
             .to_openssh()
@@ -45,7 +69,7 @@ pub(super) fn read_import(input: &ImportVaultKeyInput) -> Result<VaultKey, Strin
         // A passphrase is only worth keeping when the key has one, and only
         // if the user asked for it.
         passphrase: passphrase
-            .filter(|_| info.encrypted && input.remember_passphrase)
+            .filter(|_| info.encrypted && remember_passphrase)
             .map(str::to_string),
         certificate,
         created_at: crate::ssh::store::now_unix_ms(),

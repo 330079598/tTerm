@@ -1,6 +1,8 @@
 use super::entry::{VaultKey, inspect};
-use super::import::{ensure_new, read_import};
-use super::{ImportVaultKeyInput, REFERENCE_PREFIX, export, reference_id, store};
+use super::import::{ensure_new, read_import, read_import_text};
+use super::{
+    ImportVaultKeyInput, ImportVaultKeyTextInput, REFERENCE_PREFIX, export, reference_id, store,
+};
 use crate::db::Database;
 use crate::profiles::types::SavedProfile;
 use crate::ssh::secret_store::crypto::SecretKey as DataKey;
@@ -97,6 +99,36 @@ fn inspect_reads_the_public_half_and_checks_a_passphrase() {
         error.starts_with("The file is not a private key"),
         "{error}"
     );
+}
+
+#[test]
+fn a_pasted_key_needs_a_name_and_keeps_its_text() {
+    let key = new_key(None);
+    let text = key_text(&key);
+    let imported = read_import_text(&ImportVaultKeyTextInput {
+        name: "  Pasted key ".to_string(),
+        private_key: text.clone(),
+        passphrase: None,
+        remember_passphrase: false,
+        certificate_path: None,
+    })
+    .unwrap();
+    assert_eq!(imported.name, "Pasted key");
+    assert_eq!(imported.private_key, text);
+    assert_eq!(
+        PublicKey::from_openssh(&imported.public_key).unwrap(),
+        *key.public_key()
+    );
+
+    let error = read_import_text(&ImportVaultKeyTextInput {
+        name: "   ".to_string(),
+        private_key: text,
+        passphrase: None,
+        remember_passphrase: false,
+        certificate_path: None,
+    })
+    .unwrap_err();
+    assert_eq!(error, "Enter a name for the key.");
 }
 
 #[test]
