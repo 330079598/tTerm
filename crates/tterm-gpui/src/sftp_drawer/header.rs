@@ -52,14 +52,57 @@ impl SftpDrawerView {
     ) -> Stateful<Div> {
         let colors = self.theme.colors;
         let title = self.text(cx, keys::sftp::TITLE);
-        let busy = snapshot.loading;
-        let hidden = if snapshot.preferences.show_hidden {
-            keys::sftp::HIDE_HIDDEN
-        } else {
-            keys::sftp::SHOW_HIDDEN
-        };
-        let mut nav = div().flex().items_center().gap(px(2.0));
+        let top = div()
+            .h(px(HEADER_HEIGHT))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(4.0))
+            .px(px(8.0))
+            .bg(hsla(colors.background, 1.0))
+            .border_b(px(1.0))
+            .border_color(hsla(colors.border, 1.0))
+            .child(
+                div()
+                    .id(TITLE_ID)
+                    .debug_selector(|| TITLE_ID.to_string())
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(11.0))
+                    .line_height(px(14.0))
+                    .font_weight(FontWeight(700.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(self.nav_controls(snapshot, cx))
+                    .child(self.view_controls(snapshot, cx)),
+            );
+        let mut header = div()
+            .id("sftp-drawer-header")
+            .flex_none()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(top);
+        if snapshot.selection_count() > 0 {
+            header = header.child(self.selection_bar(snapshot, cx));
+        }
+        if snapshot.is_deleting {
+            header = header.child(self.deleting_banner(snapshot, cx));
+        }
+        header
+    }
 
+    /// The back, forward and up buttons.
+    fn nav_controls(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Div {
+        let busy = snapshot.loading;
         let back_enabled = snapshot.can_go_back && !busy;
         let back = self.header_button(
             BACK_ID,
@@ -69,14 +112,13 @@ impl SftpDrawerView {
             false,
             cx,
         );
-        nav = nav.child(if back_enabled {
+        let back = if back_enabled {
             back.on_click(cx.listener(|this, _, _, cx| {
                 this.go_back(cx);
             }))
         } else {
             back
-        });
-
+        };
         let forward_enabled = snapshot.can_go_forward && !busy;
         let forward = self.header_button(
             FORWARD_ID,
@@ -86,24 +128,39 @@ impl SftpDrawerView {
             false,
             cx,
         );
-        nav = nav.child(if forward_enabled {
+        let forward = if forward_enabled {
             forward.on_click(cx.listener(|this, _, _, cx| {
                 this.go_forward(cx);
             }))
         } else {
             forward
-        });
-
+        };
         let up_enabled = snapshot.can_go_up && !busy;
         let up = self.header_button(UP_ID, keys::sftp::UP, ARROW_UP, up_enabled, false, cx);
-        nav = nav.child(if up_enabled {
+        let up = if up_enabled {
             up.on_click(cx.listener(|this, _, _, cx| {
                 this.go_up(cx);
             }))
         } else {
             up
-        });
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .child(back)
+            .child(forward)
+            .child(up)
+    }
 
+    /// The view and entry buttons beside the navigation.
+    fn view_controls(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Div {
+        let busy = snapshot.loading;
+        let hidden = if snapshot.preferences.show_hidden {
+            keys::sftp::HIDE_HIDDEN
+        } else {
+            keys::sftp::SHOW_HIDDEN
+        };
         let refresh = self.header_button(
             REFRESH_ID,
             keys::sftp::REFRESH,
@@ -149,56 +206,14 @@ impl SftpDrawerView {
         let close = self
             .header_button(CLOSE_ID, keys::sftp::CLOSE, X, true, false, cx)
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
-
-        let top = div()
-            .h(px(HEADER_HEIGHT))
-            .flex_none()
+        div()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(4.0))
-            .px(px(8.0))
-            .bg(hsla(colors.background, 1.0))
-            .border_b(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .child(
-                div()
-                    .id(TITLE_ID)
-                    .debug_selector(|| TITLE_ID.to_string())
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .text_size(px(11.0))
-                    .line_height(px(14.0))
-                    .font_weight(FontWeight(700.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(nav)
-                    .child(new_folder)
-                    .child(refresh)
-                    .child(hidden_button)
-                    .child(close),
-            );
-        let mut header = div()
-            .id("sftp-drawer-header")
-            .flex_none()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(top);
-        if snapshot.selection_count() > 0 {
-            header = header.child(self.selection_bar(snapshot, cx));
-        }
-        if snapshot.is_deleting {
-            header = header.child(self.deleting_banner(snapshot, cx));
-        }
-        header
+            .gap(px(2.0))
+            .child(new_folder)
+            .child(refresh)
+            .child(hidden_button)
+            .child(close)
     }
 
     /// The compact bar above the path that acts on the selected rows.
