@@ -23,6 +23,7 @@ pub(crate) mod row;
 pub mod selection;
 pub mod state;
 pub(crate) mod table;
+pub mod transfers;
 
 #[cfg(test)]
 mod dialog_tests;
@@ -34,3 +35,5 @@ mod selection_tests;
 mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transfers_tests;

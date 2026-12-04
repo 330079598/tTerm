@@ -54,9 +54,12 @@ impl SftpDrawerView {
         self.sync_dialog_input(window, cx);
     }
 
-    /// Opens the delete confirmation, which also counts the target first.
+    /// Opens the delete confirmation.
+    ///
+    /// The tree is not scanned here: the pre-scan runs when the user
+    /// confirms, so asking to delete never walks a large folder by itself.
     pub(super) fn open_delete_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((tab_id, connection)) = self.active_target() else {
+        let Some(tab_id) = self.active_tab_id.clone() else {
             return;
         };
         if self
@@ -64,10 +67,6 @@ impl SftpDrawerView {
             .with_state(&tab_id, |state| state.is_deleting)
             .unwrap_or(true)
         {
-            return;
-        }
-        let targets = self.target_entries();
-        if targets.is_empty() {
             return;
         }
         let targets = self
@@ -80,8 +79,10 @@ impl SftpDrawerView {
                 }
             })
             .unwrap_or_default();
-        self.controller
-            .preview_and_delete(&tab_id, connection, targets);
+        if targets.is_empty() {
+            return;
+        }
+        self.controller.open_delete_dialog(&tab_id, targets);
         self.sync_dialog_input(window, cx);
     }
 
@@ -199,24 +200,20 @@ impl SftpDrawerView {
                 self.controller
                     .rename_entry(&tab_id, connection, entry, &entered);
             }
-            SftpDialogState::Delete { entries, .. } => {
-                self.controller.start_delete_batch(
-                    &tab_id,
-                    connection,
-                    entries,
-                    DeleteOptions {
-                        command: None,
-                        use_command_delete: false,
-                    },
-                );
+            SftpDialogState::Delete { .. } => {
+                self.controller.confirm_delete(&tab_id, connection);
             }
             SftpDialogState::CommandDelete { entries, .. } => {
+                let command = entered.trim();
+                if command.is_empty() {
+                    return;
+                }
                 self.controller.start_delete_batch(
                     &tab_id,
                     connection,
                     entries,
                     DeleteOptions {
-                        command: Some(entered),
+                        command: Some(command.to_owned()),
                         use_command_delete: true,
                     },
                 );
@@ -228,7 +225,8 @@ impl SftpDrawerView {
                 }
             }
             SftpDialogState::Conflict { policy, .. } => {
-                self.controller.resolve_conflict(&tab_id, Some(policy));
+                self.controller
+                    .confirm_conflict_and_transfer(&tab_id, connection, Some(policy));
             }
             SftpDialogState::None => return,
         }
@@ -252,13 +250,17 @@ impl SftpDrawerView {
         let command = self
             .dialog_input
             .as_ref()
-            .map(|held| held.input.read(cx).value().to_string());
+            .map(|held| held.input.read(cx).value().trim().to_owned())
+            .unwrap_or_default();
+        if use_command && command.is_empty() {
+            return;
+        }
         self.controller.start_delete_batch(
             &tab_id,
             connection,
             entries,
             DeleteOptions {
-                command: if use_command { command } else { None },
+                command: use_command.then_some(command),
                 use_command_delete: use_command,
             },
         );
@@ -267,8 +269,8 @@ impl SftpDrawerView {
 
     /// Closes the dialog without running its request.
     ///
-    /// A cancelled conflict prompt resolves with no policy, which is what the
-    /// waiting transfer acts on, and keeps the policy chosen last time.
+    /// A cancelled delete confirmation was never scanned, and a cancelled
+    /// conflict prompt drops the transfer it held back.
     pub(super) fn cancel_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab_id) = self.active_tab_id.clone() else {
             return;
@@ -277,7 +279,11 @@ impl SftpDrawerView {
             dialogs::current_dialog(self),
             Some(SftpDialogState::Conflict { .. })
         ) {
-            self.controller.resolve_conflict(&tab_id, None);
+            let Some((tab_id, connection)) = self.active_target() else {
+                return;
+            };
+            self.controller
+                .confirm_conflict_and_transfer(&tab_id, connection, None);
         } else {
             self.controller.close_dialog(&tab_id);
         }

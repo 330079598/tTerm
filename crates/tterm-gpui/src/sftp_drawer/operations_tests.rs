@@ -118,6 +118,7 @@ fn mock_operations(log: &OperationLog, results: &OperationResults) -> SftpOperat
         preview_delete,
         delete_entries,
         set_permissions,
+        ..SftpOperations::unavailable()
     }
 }
 
@@ -325,35 +326,62 @@ fn a_failed_rename_stays_in_the_prompt_with_the_servers_message() {
 }
 
 #[test]
-fn deleting_a_small_folder_waits_for_the_confirmation_then_drops_its_rows() {
+fn opening_the_delete_confirmation_does_not_scan_the_tree() {
     let runtime = runtime();
     let fixture = Fixture::new(&runtime, &OperationResults::default());
     let controller = &fixture.controller;
     let tab_id = fixture.tab_id.as_str();
     let folder = entry("/home/user", "sub", true);
 
-    assert!(controller.preview_and_delete(tab_id, ssh_connection(), vec![folder.clone()]));
-    fixture.wait(|state| {
-        matches!(state.dialog, SftpDialogState::Delete { .. }) && !state.dialog.is_busy()
-    });
+    assert!(controller.open_delete_dialog(tab_id, vec![folder]));
     assert!(
-        !fixture
-            .controller
-            .with_state(tab_id, |state| state.is_deleting)
-            .expect("the tab's drawer exists"),
-        "a finished scan alone starts nothing"
+        matches!(
+            controller
+                .with_state(tab_id, |state| state.dialog.clone())
+                .expect("the tab's drawer exists"),
+            SftpDialogState::Delete {
+                previewing: false,
+                ..
+            }
+        ),
+        "the confirmation opens ready to be confirmed"
     );
+    assert!(
+        fixture
+            .log
+            .previews
+            .lock()
+            .expect("the request log")
+            .is_empty(),
+        "asking to delete never walks the tree by itself"
+    );
+    assert!(
+        fixture
+            .log
+            .deletes
+            .lock()
+            .expect("the request log")
+            .is_empty()
+    );
+}
 
-    assert!(controller.start_delete_batch(
-        tab_id,
-        ssh_connection(),
-        vec![folder],
-        DeleteOptions {
-            command: None,
-            use_command_delete: false,
-        },
-    ));
+#[test]
+fn confirming_the_delete_confirmation_scans_then_drops_the_rows() {
+    let runtime = runtime();
+    let fixture = Fixture::new(&runtime, &OperationResults::default());
+    let controller = &fixture.controller;
+    let tab_id = fixture.tab_id.as_str();
+    let folder = entry("/home/user", "sub", true);
+
+    assert!(controller.open_delete_dialog(tab_id, vec![folder]));
+    assert!(controller.confirm_delete(tab_id, ssh_connection()));
     fixture.wait(|state| state.is_deleting && state.active_delete_batch_id.is_some());
+
+    let previews = fixture.log.previews.lock().expect("the request log");
+    assert_eq!(previews.len(), 1, "confirming runs the pre-scan once");
+    assert_eq!(previews[0].entries.len(), 1);
+    assert_eq!(previews[0].entries[0].path, "/home/user/sub");
+    drop(previews);
 
     assert!(
         controller
@@ -377,7 +405,12 @@ fn deleting_a_small_folder_waits_for_the_confirmation_then_drops_its_rows() {
     assert_eq!(deletes[0].entries[0].path, "/home/user/sub");
     drop(deletes);
 
-    assert!(controller.handle_sftp_event(&complete_event(tab_id, 0)));
+    let effect = controller.handle_sftp_event(&complete_event(tab_id, 0));
+    assert!(effect.handled);
+    assert!(
+        effect.needs_refresh,
+        "a finished deletion lists the folder again"
+    );
     fixture.wait(|state| !state.is_deleting);
     assert!(
         controller
@@ -407,7 +440,17 @@ fn a_large_folder_opens_the_command_prompt_with_the_scans_totals() {
     let tab_id = fixture.tab_id.as_str();
     let folder = entry("/home/user", "big", true);
 
-    assert!(controller.preview_and_delete(tab_id, ssh_connection(), vec![folder.clone()]));
+    assert!(controller.open_delete_dialog(tab_id, vec![folder.clone()]));
+    assert!(
+        matches!(
+            controller
+                .with_state(tab_id, |state| state.dialog.clone())
+                .expect("the tab's drawer exists"),
+            SftpDialogState::Delete { .. }
+        ),
+        "the confirmation is plain until it is confirmed"
+    );
+    assert!(controller.confirm_delete(tab_id, ssh_connection()));
     fixture.wait(|state| matches!(state.dialog, SftpDialogState::CommandDelete { .. }));
 
     controller
@@ -466,7 +509,8 @@ fn a_large_folder_can_still_be_deleted_over_sftp() {
     let tab_id = fixture.tab_id.as_str();
     let folder = entry("/home/user", "big", true);
 
-    assert!(controller.preview_and_delete(tab_id, ssh_connection(), vec![folder.clone()]));
+    assert!(controller.open_delete_dialog(tab_id, vec![folder.clone()]));
+    assert!(controller.confirm_delete(tab_id, ssh_connection()));
     fixture.wait(|state| matches!(state.dialog, SftpDialogState::CommandDelete { .. }));
 
     assert!(controller.start_delete_batch(
@@ -497,16 +541,19 @@ fn a_failed_pre_scans_message_stays_in_the_confirmation() {
     let controller = &fixture.controller;
     let tab_id = fixture.tab_id.as_str();
 
-    assert!(controller.preview_and_delete(
-        tab_id,
-        ssh_connection(),
-        vec![entry("/home/user", "sub", true)]
-    ));
+    assert!(controller.open_delete_dialog(tab_id, vec![entry("/home/user", "sub", true)]));
+    assert!(controller.confirm_delete(tab_id, ssh_connection()));
     fixture.wait(|state| state.dialog.error() == Some("No entries selected for deletion"));
     assert!(
         !controller
             .with_state(tab_id, |state| state.dialog.is_busy())
             .expect("the tab's drawer exists")
+    );
+    assert!(
+        !controller
+            .with_state(tab_id, |state| state.is_deleting)
+            .expect("the tab's drawer exists"),
+        "a failed scan leaves nothing deleting"
     );
     assert!(
         fixture
@@ -638,10 +685,33 @@ fn a_deletion_event_for_another_tab_is_not_routed() {
             total_truncated: false,
         },
     };
-    assert!(!controller.handle_sftp_event(&event));
+    let effect = controller.handle_sftp_event(&event);
+    assert!(!effect.handled);
+    assert!(!effect.needs_refresh);
     assert!(
         !controller
             .with_state(&fixture.tab_id, |state| state.is_deleting)
             .expect("the tab's drawer exists")
+    );
+}
+
+#[test]
+fn a_finished_deletion_always_asks_for_a_refresh() {
+    let runtime = runtime();
+    let fixture = Fixture::new(&runtime, &OperationResults::default());
+    let controller = &fixture.controller;
+    let tab_id = fixture.tab_id.as_str();
+
+    let effect = controller.handle_sftp_event(&complete_event(tab_id, 0));
+    assert!(
+        effect.needs_refresh,
+        "a completion for a batch this drawer did not start still refreshes"
+    );
+
+    let effect = controller.handle_sftp_event(&complete_event("another-tab", 0));
+    assert!(!effect.handled);
+    assert!(
+        !effect.needs_refresh,
+        "a tab the controller does not hold has no directory to list"
     );
 }

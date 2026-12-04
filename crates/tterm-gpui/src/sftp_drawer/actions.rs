@@ -156,23 +156,23 @@ impl SftpDrawerView {
 
     /// Routes one SFTP event to the drawer of the tab it names.
     ///
-    /// A finished deletion lists the directory again, so the rows the batch
-    /// could not remove come back; progress and completion repaint the status
-    /// banner on the way. Only the tab on screen refreshes here, because the
-    /// drawer keeps no connection for a tab it is not showing.
+    /// A finished deletion lists the directory again, whether it succeeded or
+    /// left rows behind, and so does a finished upload batch. Only the tab on
+    /// screen refreshes here, because the drawer keeps no connection for a
+    /// tab it is not showing.
     pub fn handle_sftp_event(&mut self, event: &SftpEvent, cx: &mut Context<Self>) -> bool {
-        let refresh = self.controller.handle_sftp_event(event);
-        if !refresh {
-            return false;
-        }
-        if let Some(tab_id) = event_tab_id(event)
-            && self.active_tab_id.as_deref() == Some(tab_id.as_str())
+        let effect = self.controller.handle_sftp_event(event);
+        if effect.needs_refresh
+            && let Some(tab_id) = event_tab_id(event)
+            && self.active_tab_id.as_deref() == Some(tab_id)
             && let Some(connection) = self.active_connection.clone()
         {
-            self.controller.refresh(&tab_id, connection);
+            self.controller.refresh(tab_id, connection);
         }
-        cx.notify();
-        true
+        if effect.handled || effect.needs_refresh {
+            cx.notify();
+        }
+        effect.handled
     }
 
     /// Fetches the current directory again. A drawer that failed its first
@@ -239,7 +239,7 @@ impl SftpDrawerView {
         cx.notify();
     }
 
-    /// Selects every visible row.
+    /// Selects every visible row, entering selection mode.
     pub(super) fn select_all_rows(&mut self, cx: &mut Context<Self>) {
         let Some(tab_id) = self.active_tab_id.clone() else {
             return;
@@ -363,11 +363,20 @@ impl SftpDrawerView {
 }
 
 /// The tab an event names, for the events the drawer follows.
-fn event_tab_id(event: &SftpEvent) -> Option<String> {
+fn event_tab_id(event: &SftpEvent) -> Option<&str> {
     match event {
-        SftpEvent::DeleteBatchStart { tab_id, .. }
+        SftpEvent::UploadBatchStart { tab_id, .. }
+        | SftpEvent::UploadBatchComplete { tab_id, .. }
+        | SftpEvent::UploadItemStart { tab_id, .. }
+        | SftpEvent::UploadItemComplete { tab_id, .. }
+        | SftpEvent::UploadProgress { tab_id, .. }
+        | SftpEvent::DownloadProgress { tab_id, .. }
+        | SftpEvent::DownloadItemStart { tab_id, .. }
+        | SftpEvent::DownloadItemComplete { tab_id, .. }
+        | SftpEvent::DownloadBatchComplete { tab_id, .. }
+        | SftpEvent::DeleteBatchStart { tab_id, .. }
         | SftpEvent::DeleteProgress { tab_id, .. }
-        | SftpEvent::DeleteBatchComplete { tab_id, .. } => Some(tab_id.clone()),
-        _ => None,
+        | SftpEvent::DeleteBatchComplete { tab_id, .. } => Some(tab_id),
+        SftpEvent::ExternalEditChanged(_) => None,
     }
 }

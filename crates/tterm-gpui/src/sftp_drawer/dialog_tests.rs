@@ -137,7 +137,10 @@ fn the_rename_prompt_starts_from_the_entry_name() {
 fn a_delete_confirmation_becomes_the_command_prompt_the_scan_asks_for() {
     let folder = entry("/home/user", "big", true);
     let dialog = SftpDialogState::delete(vec![folder.clone()]);
-    assert!(dialog.is_busy(), "the pre-scan runs while the dialog opens");
+    assert!(
+        !dialog.is_busy(),
+        "the confirmation opens before the pre-scan starts"
+    );
     assert_eq!(dialog.entries(), std::slice::from_ref(&folder));
 
     let answer = preview("rm -rf -- '/home/user/big'", true, 40, 300);

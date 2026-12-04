@@ -46,6 +46,23 @@ pub struct UploadBatchResult {
     succeeded: usize,
 }
 
+impl UploadBatchResult {
+    /// Whether the user cancelled the batch before it finished.
+    pub fn cancelled(&self) -> bool {
+        self.cancelled
+    }
+
+    /// How many items the batch could not transfer.
+    pub fn failed(&self) -> usize {
+        self.failed
+    }
+
+    /// How many items the batch transferred.
+    pub fn succeeded(&self) -> usize {
+        self.succeeded
+    }
+}
+
 struct UploadRootSummary {
     has_directories: bool,
     label: String,

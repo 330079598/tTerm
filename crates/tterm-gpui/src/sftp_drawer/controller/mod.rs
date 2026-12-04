@@ -7,6 +7,7 @@
 //! opened. The requests that change the server's files run in `actions.rs`.
 
 mod actions;
+pub mod transfers;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -313,10 +314,32 @@ impl SftpDrawerController {
         }
     }
 
-    /// Selects every visible row.
+    /// Selects every visible row, entering selection mode.
     pub fn select_all(&self, tab_id: &str) {
         if let Some(state) = self.shared().tabs.get_mut(tab_id) {
             state.select_all();
+        }
+    }
+
+    /// Enters selection mode, where a click adds rows instead of replacing
+    /// the selection.
+    pub fn enter_selection_mode(&self, tab_id: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.enter_selection_mode();
+        }
+    }
+
+    /// Leaves selection mode and drops what it had selected.
+    pub fn exit_selection_mode(&self, tab_id: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.exit_selection_mode();
+        }
+    }
+
+    /// Enters selection mode, or leaves it when it is already on.
+    pub fn toggle_selection_mode(&self, tab_id: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.toggle_selection_mode();
         }
     }
 

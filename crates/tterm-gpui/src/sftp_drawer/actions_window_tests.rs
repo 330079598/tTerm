@@ -265,6 +265,13 @@ impl OperationLog {
             .clone()
     }
 
+    fn previews(&self) -> Vec<SftpDeletePreviewRequest> {
+        self.previews
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     fn permission_sets(&self) -> Vec<SftpSetPermissionsRequest> {
         self.permission_sets
             .lock()
@@ -366,6 +373,7 @@ impl MockOps {
             preview_delete,
             delete_entries,
             set_permissions,
+            ..SftpOperations::unavailable()
         }
     }
 }
@@ -871,21 +879,23 @@ fn deleting_a_small_folder_waits_for_the_confirmation_and_finishes_cleanly(
         SftpDialogState::Delete { .. }
     ));
     assert!(harness.shown(DELETE_DIALOG_ID));
-    harness.wait_until("the pre-scan to finish", |harness| {
-        matches!(
-            harness.dialog(&tab_id),
-            SftpDialogState::Delete {
-                previewing: false,
-                ..
-            }
-        )
-    });
+    assert!(
+        !harness.dialog(&tab_id).is_busy(),
+        "the confirmation opens ready to be confirmed"
+    );
+    assert!(
+        harness.ops.log.previews().is_empty(),
+        "opening the confirmation scans nothing"
+    );
     assert!(
         harness.ops.log.deletes().is_empty(),
         "opening the confirmation starts nothing"
     );
 
     assert!(harness.click("sftp-delete-confirm"));
+    harness.wait_until("the pre-scan to finish", |harness| {
+        !harness.ops.log.previews().is_empty()
+    });
     harness.wait_until("the batch to start", |harness| {
         harness
             .state(&tab_id, |state| {
@@ -937,6 +947,15 @@ fn a_large_folder_offers_both_deletion_methods(cx: &mut TestAppContext) {
 
     assert!(harness.click_row(&tab_id, "big"));
     harness.press("delete");
+    assert!(
+        matches!(harness.dialog(&tab_id), SftpDialogState::Delete { .. }),
+        "the confirmation opens before any scan"
+    );
+    assert!(
+        harness.ops.log.previews().is_empty(),
+        "the scan waits for the confirmation"
+    );
+    assert!(harness.click("sftp-delete-confirm"));
     harness.wait_until("the command prompt", |harness| {
         matches!(
             harness.dialog(&tab_id),
@@ -991,6 +1010,11 @@ fn a_large_folder_offers_both_deletion_methods(cx: &mut TestAppContext) {
     // The same prompt's other button deletes over SFTP instead.
     assert!(harness.click_row(&tab_id, "huge"));
     harness.press("delete");
+    assert!(matches!(
+        harness.dialog(&tab_id),
+        SftpDialogState::Delete { .. }
+    ));
+    assert!(harness.click("sftp-delete-confirm"));
     harness.wait_until("the second command prompt", |harness| {
         matches!(
             harness.dialog(&tab_id),

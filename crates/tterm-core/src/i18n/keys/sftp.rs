@@ -48,6 +48,11 @@ translation_keys! {
     NOT_READY => "sftp.errors.notReady",
     // Entry actions the context menu and the toolbar offer.
     NEW_FOLDER => "sftp.actions.newFolder",
+    UPLOAD_FILES => "sftp.actions.uploadFiles",
+    UPLOAD_FOLDER => "sftp.actions.uploadFolder",
+    DOWNLOAD => "sftp.actions.download",
+    DOWNLOAD_FOLDER => "sftp.actions.downloadFolder",
+    DOWNLOAD_SELECTED => "sftp.actions.downloadSelected",
     RENAME => "sftp.actions.rename",
     DELETE => "sftp.actions.delete",
     DELETE_SELECTED => "sftp.actions.deleteSelected",
@@ -85,6 +90,20 @@ translation_keys! {
     DELETE_PROGRESS => "sftp.deleteProgress.sftp",
     COPY_PATH_SUCCESS => "sftp.messages.copyPathSuccess",
     COPY_PATH_FAILURE => "sftp.messages.copyPathFailure",
+    // The transfer list: its heading, the two directions and the five states
+    // an upload or a download moves through.
+    TRANSFERS => "sftp.transfers",
+    TRANSFER_DIRECTION_UPLOAD => "transfer.direction.upload",
+    TRANSFER_DIRECTION_DOWNLOAD => "transfer.direction.download",
+    TRANSFER_STATUS_PENDING => "transfer.status.pending",
+    TRANSFER_STATUS_TRANSFERRING => "transfer.status.transferring",
+    TRANSFER_STATUS_COMPLETED => "transfer.status.completed",
+    TRANSFER_STATUS_FAILED => "transfer.status.failed",
+    TRANSFER_STATUS_CANCELLED => "transfer.status.cancelled",
+    // What a refused upload reports before anything is sent.
+    NO_VALID_FILES => "sftp.errors.noValidFiles",
+    UPLOAD_ALL_FAILED => "sftp.errors.uploadAllFailed",
+    UPLOAD_PARTIAL_FAILED => "sftp.errors.uploadPartialFailed",
     // The permissions dialog.
     PERMISSIONS_TITLE => "sftp.permissions.title",
     PERMISSIONS_MULTIPLE => "sftp.permissions.multiple",

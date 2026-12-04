@@ -164,10 +164,13 @@ impl SftpDialogState {
     }
 
     /// The confirmation for `entries`, before the pre-scan runs.
+    ///
+    /// The scan starts when the user confirms, so opening the confirmation
+    /// never walks the tree.
     pub fn delete(entries: Vec<SftpDirectoryEntry>) -> Self {
         Self::Delete {
             entries,
-            previewing: true,
+            previewing: false,
             error: None,
         }
     }

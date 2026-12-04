@@ -7,7 +7,9 @@
 use std::collections::HashSet;
 
 use tterm_core::events::sftp::SftpEvent;
-use tterm_core::events::sftp::delete::DeleteProgressEvent;
+use tterm_core::events::sftp::delete::{
+    DeleteBatchCompleteEvent, DeleteMethod, DeleteProgressEvent,
+};
 use tterm_core::sftp::conflict::ConflictPolicy;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::internal::api::conflict::ConflictReport;
@@ -24,6 +26,7 @@ use tterm_core::sftp::view::sort::{
 
 use super::dialog_state::{SftpConflictDirection, SftpContextMenuState, SftpDialogState};
 use super::selection::{SftpSelection, is_deleted_entry_path};
+use super::transfers::{PendingTransfer, SftpTransferItem};
 
 /// The width a drawer starts at.
 pub const DEFAULT_SFTP_DRAWER_WIDTH: f32 = 420.0;
@@ -57,12 +60,23 @@ pub struct SftpDrawerState {
     pub preferences: SftpViewPreferences,
     /// The rows selected, the focused row and the range anchor.
     pub selection: SftpSelection,
+    /// Whether the drawer is in the multi-select mode its selection bar
+    /// belongs to.
+    pub selection_mode: bool,
     /// The open row context menu, if any.
     pub context_menu: Option<SftpContextMenuState>,
     /// The dialog the drawer shows, if any.
     pub dialog: SftpDialogState,
     /// The conflict policy chosen last time, which the next prompt preselects.
     pub last_conflict_policy: ConflictPolicy,
+    /// The uploads and downloads this drawer follows, oldest first.
+    pub transfers: Vec<SftpTransferItem>,
+    /// The transfer a conflict prompt is holding back, if any.
+    pub pending_transfer: Option<PendingTransfer>,
+    /// Whether a conflict pre-flight check is in flight.
+    pub checking_conflicts: bool,
+    /// The newest report about a deletion or a transfer, while it is current.
+    pub status_notice: Option<SftpStatusNotice>,
     /// Whether a deletion batch is running for this drawer.
     pub is_deleting: bool,
     /// The deletion batch whose events this drawer follows.
@@ -92,9 +106,14 @@ impl SftpDrawerState {
             history: EMPTY_SFTP_HISTORY,
             preferences,
             selection: SftpSelection::new(),
+            selection_mode: false,
             context_menu: None,
             dialog: SftpDialogState::None,
             last_conflict_policy: ConflictPolicy::OverwriteIfNewer,
+            transfers: Vec::new(),
+            pending_transfer: None,
+            checking_conflicts: false,
+            status_notice: None,
             is_deleting: false,
             active_delete_batch_id: None,
             delete_progress: None,
@@ -150,6 +169,7 @@ impl SftpDrawerState {
             self.selection.prune(&self.visible_entries);
         } else {
             self.selection.clear();
+            self.selection_mode = false;
         }
         self.context_menu = None;
         self.path_editing = false;
@@ -288,9 +308,37 @@ impl SftpDrawerState {
         self.selection.select_range(&self.visible_entries, path);
     }
 
-    /// Selects every visible row.
+    /// Selects every visible row, entering selection mode.
+    ///
+    /// The focus stays on its row while the listing still holds it, so the
+    /// table does not jump, and the row menu closes because its target is no
+    /// longer one row.
     pub fn select_all(&mut self) {
+        self.selection_mode = true;
         self.selection.select_all(&self.visible_entries);
+        self.context_menu = None;
+    }
+
+    /// Enters selection mode, where a click adds rows instead of replacing
+    /// the selection.
+    pub fn enter_selection_mode(&mut self) {
+        self.selection_mode = true;
+    }
+
+    /// Leaves selection mode and drops what it had selected.
+    pub fn exit_selection_mode(&mut self) {
+        self.selection_mode = false;
+        self.selection.clear();
+        self.context_menu = None;
+    }
+
+    /// Enters selection mode, or leaves it when it is already on.
+    pub fn toggle_selection_mode(&mut self) {
+        if self.selection_mode {
+            self.exit_selection_mode();
+        } else {
+            self.enter_selection_mode();
+        }
     }
 
     /// Clears the selection and the focus.
@@ -380,10 +428,19 @@ impl SftpDrawerState {
                 self.is_deleting = false;
                 self.active_delete_batch_id = None;
                 self.delete_progress = None;
-                if let Some(error) = &payload.error {
-                    self.error = Some(error.clone());
-                } else if payload.failed > 0 {
-                    self.error = Some(failed_delete_message(payload.failed));
+                let failure = payload.error.clone().or_else(|| {
+                    (payload.failed > 0).then(|| failed_delete_message(payload.failed))
+                });
+                match failure {
+                    Some(message) => {
+                        self.error = Some(message.clone());
+                        self.status_notice = Some(SftpStatusNotice::error(message));
+                    }
+                    None => {
+                        self.error = None;
+                        self.status_notice =
+                            Some(SftpStatusNotice::info(delete_success_message(payload)));
+                    }
                 }
                 true
             }
@@ -438,6 +495,47 @@ impl SftpDrawerState {
 /// that carries the server's message uses that instead.
 fn failed_delete_message(failed: usize) -> String {
     format!("Failed to delete {failed} item(s).")
+}
+
+/// The message a finished batch reports, with the command hint when the
+/// batch deleted over the remote host instead of SFTP.
+///
+/// Like [`failed_delete_message`], this is the drawer's fallback wording;
+/// the view localizes what it renders.
+fn delete_success_message(payload: &DeleteBatchCompleteEvent) -> String {
+    let count = payload.deleted_files + payload.deleted_directories;
+    let mut message = format!("Deleted {count} item(s).");
+    if payload.method == DeleteMethod::Command {
+        message.push_str(" Used remote command delete for a large folder.");
+    }
+    message
+}
+
+/// A short report about the last deletion or transfer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SftpStatusNotice {
+    /// What happened, in the drawer's fallback wording.
+    pub message: String,
+    /// Whether the report describes a failure.
+    pub is_error: bool,
+}
+
+impl SftpStatusNotice {
+    /// A report about something that failed.
+    pub fn error(message: String) -> Self {
+        Self {
+            message,
+            is_error: true,
+        }
+    }
+
+    /// A report about something that worked.
+    pub fn info(message: String) -> Self {
+        Self {
+            message,
+            is_error: false,
+        }
+    }
 }
 
 impl Default for SftpDrawerState {

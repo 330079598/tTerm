@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::runtime::Handle;
 use tterm_core::core::session::types::PtyConnectionOptions;
-use tterm_core::events::sftp::SftpEvent;
 use tterm_core::sftp::conflict::ConflictPolicy;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::internal::api::conflict::ConflictReport;
@@ -103,40 +102,74 @@ impl SftpDrawerController {
         true
     }
 
-    /// Counts what deleting `entries` would remove and opens the confirmation.
+    /// Opens the delete confirmation for `entries` without scanning first.
     ///
-    /// Below the command-delete threshold the confirmation keeps its plain
-    /// Delete button and starts nothing until the user confirms. Above it the
-    /// confirmation becomes a [`SftpDialogState::CommandDelete`] holding the
-    /// pre-scan's totals and command, so the user can switch methods.
-    /// Returns whether the pre-scan was started.
-    pub fn preview_and_delete(
-        &self,
-        tab_id: &str,
-        connection: PtyConnectionOptions,
-        entries: Vec<SftpDirectoryEntry>,
-    ) -> bool {
+    /// The pre-scan runs only once the user confirms, exactly as the WebView
+    /// does: asking to delete never walks a large tree by itself. A deletion
+    /// already running on the tab keeps a second confirmation from opening.
+    /// Returns whether the confirmation is open.
+    pub fn open_delete_dialog(&self, tab_id: &str, entries: Vec<SftpDirectoryEntry>) -> bool {
         if entries.is_empty() {
             return false;
         }
-        let opened = self
-            .with_state_mut(tab_id, |state| {
-                state.dialog = SftpDialogState::delete(entries.clone());
-                state.context_menu = None;
+        self.with_state_mut(tab_id, |state| {
+            if state.is_deleting {
+                return false;
+            }
+            state.dialog = SftpDialogState::delete(entries);
+            state.context_menu = None;
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// Confirms the open delete dialog: scans the tree, then deletes it.
+    ///
+    /// The scan runs while the confirmation reports itself busy. A tree large
+    /// enough to offer a remote command turns the confirmation into the
+    /// command prompt; a smaller one starts the SFTP batch at once, so one
+    /// confirmation is still all the user gives. A failed scan stays in the
+    /// confirmation with the server's message. Returns whether the scan was
+    /// started.
+    pub fn confirm_delete(&self, tab_id: &str, connection: PtyConnectionOptions) -> bool {
+        let Some(entries) = self
+            .with_state(tab_id, |state| match &state.dialog {
+                SftpDialogState::Delete { entries, .. } => Some(entries.clone()),
+                _ => None,
             })
-            .is_some();
-        if !opened {
+            .flatten()
+        else {
+            return false;
+        };
+        if entries.is_empty() {
+            return false;
+        }
+        let marked = self
+            .with_state_mut(tab_id, |state| {
+                if state.is_deleting {
+                    return false;
+                }
+                state.dialog.set_previewing(true);
+                state.dialog.set_error(None);
+                state.is_deleting = true;
+                state.error = None;
+                true
+            })
+            .unwrap_or(false);
+        if !marked {
             return false;
         }
         let preview = self.operations_snapshot().preview_delete;
+        let delete = self.operations_snapshot().delete_entries;
+        let runtime = self.runtime.clone();
         let shared = Arc::clone(&self.shared);
         let wake = Arc::clone(&self.wake);
+        let tab = tab_id.to_owned();
         let request = SftpDeletePreviewRequest {
-            tab_id: tab_id.to_owned(),
+            tab_id: tab.clone(),
             connection: connection.clone(),
             entries: delete_entry_requests(&entries),
         };
-        let tab = tab_id.to_owned();
         self.runtime.spawn(async move {
             match (preview)(request).await {
                 Ok(result) if result.should_prompt_for_command => {
@@ -144,11 +177,25 @@ impl SftpDrawerController {
                     (wake)();
                 }
                 Ok(_) => {
-                    finish_preview_confirmed(&shared, &tab);
+                    if release_preview(&shared, &tab) {
+                        start_delete_request(
+                            &runtime,
+                            &shared,
+                            &wake,
+                            &delete,
+                            DeleteBatchDispatch {
+                                tab_id: tab,
+                                connection,
+                                entries,
+                                use_command_delete: false,
+                                command: None,
+                            },
+                        );
+                    }
                     (wake)();
                 }
                 Err(error) => {
-                    finish_preview(&shared, &tab, error);
+                    fail_preview(&shared, &tab, error);
                     (wake)();
                 }
             }
@@ -222,28 +269,6 @@ impl SftpDrawerController {
             async move { (operation)(request).await },
         );
         true
-    }
-
-    /// Routes one SFTP event to the drawer of the tab it names.
-    ///
-    /// Only deletion events concern the drawer. Returns whether the drawer
-    /// should list its directory again, which a finished batch asks for so
-    /// the rows it could not delete come back.
-    pub fn handle_sftp_event(&self, event: &SftpEvent) -> bool {
-        let tab_id = match event {
-            SftpEvent::DeleteBatchStart { tab_id, .. }
-            | SftpEvent::DeleteProgress { tab_id, .. }
-            | SftpEvent::DeleteBatchComplete { tab_id, .. } => tab_id,
-            _ => return false,
-        };
-        let finished = matches!(event, SftpEvent::DeleteBatchComplete { .. });
-        let applied = self
-            .with_state_mut(tab_id, |state| state.apply_delete_event(event))
-            .unwrap_or(false);
-        if applied {
-            (self.wake)();
-        }
-        applied && finished
     }
 
     /// Opens the conflict prompt for `report` with the last policy chosen.
@@ -370,7 +395,7 @@ fn finish_dialog_operation(
 }
 
 /// Lists the tab's directory again and hands the answer to its drawer.
-async fn refresh_listing(
+pub(super) async fn refresh_listing(
     loader: &SftpDirectoryLoader,
     shared: &Mutex<Shared>,
     tab_id: &str,
@@ -398,7 +423,8 @@ fn show_command_delete(
     let Some(state) = shared.tabs.get_mut(tab_id) else {
         return;
     };
-    // A prompt the user already cancelled keeps the late answer out.
+    state.is_deleting = false;
+    // A prompt the user already closed keeps the late answer out.
     if !matches!(state.dialog, SftpDialogState::Delete { .. }) {
         return;
     }
@@ -407,25 +433,29 @@ fn show_command_delete(
 
 /// Reports a finished pre-scan that asks for no command deletion.
 ///
-/// The confirmation stays open with a live Delete button, so the batch starts
-/// only once the user confirms it rather than as a side effect of the scan.
-fn finish_preview_confirmed(shared: &Mutex<Shared>, tab_id: &str) {
+/// The pre-scan's busy mark is cleared here, and the caller starts the batch
+/// right afterwards, so the confirmation never sits between the two.
+/// Returns whether the batch may start.
+fn release_preview(shared: &Mutex<Shared>, tab_id: &str) -> bool {
     let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(state) = shared.tabs.get_mut(tab_id) else {
-        return;
+        return false;
     };
+    state.is_deleting = false;
     if !matches!(state.dialog, SftpDialogState::Delete { .. }) {
-        return;
+        return false;
     }
     state.dialog.set_previewing(false);
+    true
 }
 
 /// Reports a failed pre-scan in the confirmation that asked for it.
-fn finish_preview(shared: &Mutex<Shared>, tab_id: &str, error: String) {
+fn fail_preview(shared: &Mutex<Shared>, tab_id: &str, error: String) {
     let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(state) = shared.tabs.get_mut(tab_id) else {
         return;
     };
+    state.is_deleting = false;
     if !matches!(state.dialog, SftpDialogState::Delete { .. }) {
         return;
     }
