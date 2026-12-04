@@ -1,8 +1,10 @@
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tterm_core::core::blocking::run_blocking;
 use tterm_core::{
+    ssh::secret_store::saved::{self, SavedSecretEntry},
     ssh::secret_store::types::ChangeVaultPasswordInput,
-    ssh::secret_store::types::SecretBackendStatus, ssh::secret_store::types::SecretStoreState,
+    ssh::secret_store::types::SecretBackendStatus,
+    ssh::secret_store::types::SecretStoreState,
     ssh::secret_store::types::VaultPasswordInput,
     ssh::secret_store::verification::VerificationPurpose,
 };
@@ -42,16 +44,6 @@ pub struct DeleteSavedSecretInput {
 #[serde(rename_all = "camelCase")]
 pub struct GetSavedSecretInput {
     pub key: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedSecretEntry {
-    pub key: String,
-    pub profile_id: String,
-    pub profile_name: String,
-    pub label: String,
-    pub kind: String,
 }
 
 #[tauri::command]
@@ -239,42 +231,7 @@ async fn verify_user_service(
 pub async fn list_saved_secrets(
     services: tauri::State<'_, std::sync::Arc<tterm_core::services::AppServices>>,
 ) -> Result<Vec<SavedSecretEntry>, String> {
-    let secret_state = services.shared.secrets.clone();
-    list_saved_secrets_service(secret_state).await
-}
-async fn list_saved_secrets_service(
-    secret_state: SecretStoreState,
-) -> Result<Vec<SavedSecretEntry>, String> {
-    let secret_state = secret_state.clone();
-    run_blocking(move || {
-        let saved = secret_state
-            .saved_keys()?
-            .into_iter()
-            .collect::<std::collections::HashSet<_>>();
-        let mut entries = Vec::new();
-        for summary in tterm_core::profiles::storage::saved_secret_summaries()? {
-            if saved.contains(&summary.key) {
-                entries.push(SavedSecretEntry {
-                    key: summary.key,
-                    profile_id: summary.profile_id,
-                    profile_name: summary.profile_name,
-                    label: summary.label,
-                    kind: summary.kind,
-                });
-            }
-        }
-
-        entries.sort_by(|left, right| {
-            left.profile_name
-                .to_lowercase()
-                .cmp(&right.profile_name.to_lowercase())
-                .then_with(|| left.kind.cmp(&right.kind))
-                .then_with(|| left.key.cmp(&right.key))
-        });
-        entries.dedup_by(|left, right| left.key == right.key);
-        Ok(entries)
-    })
-    .await
+    saved::list_saved_secrets_service(services.shared.secrets.clone()).await
 }
 
 #[tauri::command]
@@ -282,36 +239,7 @@ pub async fn get_saved_secret(
     input: GetSavedSecretInput,
     services: tauri::State<'_, std::sync::Arc<tterm_core::services::AppServices>>,
 ) -> Result<String, String> {
-    let secret_state = services.shared.secrets.clone();
-    get_saved_secret_service(secret_state, input).await
-}
-async fn get_saved_secret_service(
-    secret_state: SecretStoreState,
-    input: GetSavedSecretInput,
-) -> Result<String, String> {
-    let secret_state = secret_state.clone();
-    run_blocking(move || {
-        let key = input.key.trim();
-        if key.is_empty() {
-            return Err("Secret key is required".to_string());
-        }
-
-        let allowed = tterm_core::profiles::storage::saved_secret_keys()?
-            .into_iter()
-            .any(|candidate| candidate == key);
-        if !allowed {
-            return Err("Saved secret is not linked to a current profile.".to_string());
-        }
-
-        if !secret_state.unlocked()? {
-            return Err("Saved passwords are locked. Unlock them first.".to_string());
-        }
-        secret_state.require_verification(VerificationPurpose::Reveal)?;
-        secret_state
-            .get_password(key)?
-            .ok_or_else(|| "Saved password is no longer available.".to_string())
-    })
-    .await
+    saved::get_saved_secret_service(services.shared.secrets.clone(), input.key).await
 }
 
 #[tauri::command]
@@ -319,28 +247,5 @@ pub async fn delete_saved_secret(
     input: DeleteSavedSecretInput,
     services: tauri::State<'_, std::sync::Arc<tterm_core::services::AppServices>>,
 ) -> Result<bool, String> {
-    let secret_state = services.shared.secrets.clone();
-    delete_saved_secret_service(secret_state, input).await
-}
-async fn delete_saved_secret_service(
-    secret_state: SecretStoreState,
-    input: DeleteSavedSecretInput,
-) -> Result<bool, String> {
-    let secret_state = secret_state.clone();
-    run_blocking(move || {
-        let key = input.key.trim();
-        if key.is_empty() {
-            return Err("Secret key is required".to_string());
-        }
-
-        let allowed = tterm_core::profiles::storage::saved_secret_keys()?
-            .into_iter()
-            .any(|candidate| candidate == key);
-        if !allowed {
-            return Err("Saved secret is not linked to a current profile.".to_string());
-        }
-
-        secret_state.delete_password(key)
-    })
-    .await
+    saved::delete_saved_secret_service(services.shared.secrets.clone(), input.key).await
 }
