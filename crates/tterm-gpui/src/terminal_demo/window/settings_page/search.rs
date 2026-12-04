@@ -59,6 +59,27 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         keys::THEME_FOLLOW_SYSTEM,
         Some(keys::THEME_FOLLOW_SYSTEM_DESC),
     ),
+    (APPEARANCE_PAGE_VALUE, keys::tab_appearance::TAB_WIDTH, None),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::TAB_WIDTH_MODE,
+        Some(keys::tab_appearance::TAB_WIDTH_MODE_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::TAB_STANDARD_WIDTH,
+        None,
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::TAB_ICONS_TITLE,
+        Some(keys::tab_appearance::TAB_ICONS_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::TAB_ICONS_SHOW,
+        Some(keys::tab_appearance::TAB_ICONS_SHOW_DESC),
+    ),
     (
         TERMINAL_PAGE_VALUE,
         keys::FONT_SETTINGS_TEXT_RENDERING,

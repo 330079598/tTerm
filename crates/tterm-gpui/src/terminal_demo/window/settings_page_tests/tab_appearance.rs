@@ -1,0 +1,210 @@
+//! The Tab Appearance section over the live settings route.
+//!
+//! Every control saves as it changes, so these scenarios drive the real
+//! sidebar, the live search and the shared configuration state, and then read
+//! the live tab strip to prove an accepted width repaints the window.
+
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::general_setting::LANGUAGE_ZH_ID;
+use crate::tab_appearance_setting::{
+    ICONS_SHOW_SWITCH_ID, SECTION_ID, STANDARD_WIDTH_INPUT_ID, WIDTH_ADAPTIVE_ID, WIDTH_STANDARD_ID,
+};
+
+/// A configuration that starts in English whatever locale the host reports.
+fn english_config() -> AppConfig {
+    AppConfig {
+        language: "en".to_string(),
+        ..AppConfig::default()
+    }
+}
+
+/// A harness whose window shows the theme section and the whole Tab
+/// Appearance section below it, so no click is clipped by the scroll area.
+fn tall_harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
+    let harness = harness(cx, english_config());
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
+    harness
+}
+
+/// Waits for a condition that a save publishes, pumping the executor between
+/// reads because the write runs off the UI thread.
+fn wait_for(harness: &mut Harness<'_>, what: &str, mut done: impl FnMut(&App) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if harness.visual.update(|_, cx| done(cx)) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        harness.visual.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Waits for the configuration snapshot to hold a value once nothing is pending.
+fn wait_for_config(
+    harness: &mut Harness<'_>,
+    what: &str,
+    mut done: impl FnMut(&AppConfig) -> bool,
+) {
+    let config = harness.config.clone();
+    wait_for(harness, what, move |cx| {
+        let state = config.read(cx);
+        !state.is_save_pending() && done(state.config())
+    });
+}
+
+/// Opens the route and selects the Appearance tab from the sidebar.
+fn open_appearance_tab(harness: &mut Harness<'_>, root: &Entity<Prototype>) {
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, settings_page::SETTINGS_TAB_APPEARANCE_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            root.read(cx).ui.settings_page.read(cx).active_tab(),
+            SettingsTab::Appearance
+        );
+    });
+    assert!(
+        harness.visual.debug_bounds(SECTION_ID).is_some(),
+        "the tab appearance section should render on its tab"
+    );
+}
+
+/// The rendered width of the first session tab in the live title bar.
+fn live_tab_width(harness: &mut Harness<'_>) -> f32 {
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    let bounds = harness
+        .visual
+        .debug_bounds("session-tab-1")
+        .expect("the first session tab should be laid out");
+    bounds.size.width.as_f32()
+}
+
+#[gpui_kit::test]
+fn tab_width_changes_repaint_the_live_tab_strip(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+
+    click(harness.visual, WIDTH_STANDARD_ID);
+    wait_for_config(&mut harness, "the saved standard width mode", |config| {
+        config.tab_width_mode == "standard"
+    });
+    assert_eq!(
+        live_tab_width(&mut harness),
+        120.0,
+        "the saved standard width should size the live tab"
+    );
+
+    click(harness.visual, STANDARD_WIDTH_INPUT_ID);
+    replace_focused_text(&mut harness, "160");
+    press(harness.visual, "enter");
+    wait_for_config(&mut harness, "the saved standard width", |config| {
+        config.tab_standard_width == 160
+    });
+    assert_eq!(
+        live_tab_width(&mut harness),
+        160.0,
+        "the accepted width should resize the live tab without a restart"
+    );
+
+    click(harness.visual, WIDTH_ADAPTIVE_ID);
+    wait_for_config(&mut harness, "the saved adaptive width mode", |config| {
+        config.tab_width_mode == "adaptive"
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn toggling_tab_icons_persists_through_the_appearance_page(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+
+    click(harness.visual, ICONS_SHOW_SWITCH_ID);
+    wait_for_config(&mut harness, "the hidden tab icons", |config| {
+        !config.tab_icons.enabled
+    });
+
+    click(harness.visual, ICONS_SHOW_SWITCH_ID);
+    wait_for_config(&mut harness, "the shown tab icons", |config| {
+        config.tab_icons.enabled
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn search_finds_tab_appearance_settings_in_english_and_chinese(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+
+    click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
+    type_search(&mut harness, "Tab width");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            root.read(cx)
+                .ui
+                .settings_page
+                .read(cx)
+                .result_titles(cx)
+                .first()
+                .map(String::as_str),
+            Some("Tab width")
+        );
+    });
+    press(harness.visual, "enter");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(page.search_query(), "");
+        assert_eq!(page.active_tab(), SettingsTab::Appearance);
+    });
+    assert!(
+        harness.visual.debug_bounds(SECTION_ID).is_some(),
+        "the English result should open the tab appearance section"
+    );
+
+    click(harness.visual, settings_page::SETTINGS_TAB_GENERAL_ID);
+    click(harness.visual, LANGUAGE_ZH_ID);
+    wait_for_config(&mut harness, "the saved Chinese language", |config| {
+        config.language == "zh"
+    });
+
+    click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
+    type_search(&mut harness, "标签页图标");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            root.read(cx)
+                .ui
+                .settings_page
+                .read(cx)
+                .result_titles(cx)
+                .first()
+                .map(String::as_str),
+            Some("标签页图标")
+        );
+    });
+    press(harness.visual, "enter");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            root.read(cx).ui.settings_page.read(cx).active_tab(),
+            SettingsTab::Appearance
+        );
+    });
+    assert!(
+        harness.visual.debug_bounds(SECTION_ID).is_some(),
+        "the Chinese result should open the tab appearance section"
+    );
+
+    harness.visual.update(|window, _| window.remove_window());
+}

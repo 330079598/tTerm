@@ -401,7 +401,7 @@ fn sidebar_tab(
                 window.prevent_default();
             }),
         )
-        .child(icon(SQUARE_TERMINAL, hsla(foreground, 1.0), TAB_ICON))
+        .child(icon(tab.icon(), hsla(foreground, 1.0), TAB_ICON))
         .child(div().min_w(px(0.0)).truncate().child(label));
     if key_focused {
         tab_view = tab_view
@@ -440,7 +440,18 @@ fn content(
             let section = page
                 .theme_setting
                 .update(cx, |setting, cx| setting.section(cx));
-            panel.child(section)
+            panel = panel.child(section);
+            // The theme library replaces the presets with its own panel, so
+            // the tab preferences wait until the user leaves the library.
+            if !page.theme_setting.read(cx).library_open() {
+                panel = panel.child(
+                    div().mt(px(24.0)).child(
+                        page.tab_appearance
+                            .update(cx, |setting, cx| setting.section(cx)),
+                    ),
+                );
+            }
+            panel
         }
         SettingsTab::Terminal => {
             for (index, section) in SETTINGS_SECTIONS.iter().enumerate() {
@@ -736,7 +747,9 @@ fn result_row(
         .on_mouse_move(move_listener)
         .on_click(open_listener)
         .child(icon(
-            SQUARE_TERMINAL,
+            SettingsTab::from_value(&result.tab)
+                .map(SettingsTab::icon)
+                .unwrap_or(SQUARE_TERMINAL),
             hsla(colors.muted_foreground, 1.0),
             16.0,
         ))

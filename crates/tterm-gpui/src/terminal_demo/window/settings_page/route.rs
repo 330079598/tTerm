@@ -207,6 +207,8 @@ impl SettingsPage {
             .update(cx, |setting, cx| setting.open_page(window, cx));
         self.theme_setting
             .update(cx, |setting, cx| setting.open_page(window, cx));
+        self.tab_appearance
+            .update(cx, |setting, cx| setting.open_page(window, cx));
         self.appearance
             .update(cx, |setting, cx| setting.open_page(window, cx));
         self.clipboard
@@ -253,6 +255,7 @@ impl SettingsPage {
             || !self.scrollback.read(cx).can_close()
             || !self.font.read(cx).can_close()
             || !self.theme_setting.read(cx).can_close()
+            || !self.tab_appearance.read(cx).can_close()
             || !self.appearance.read(cx).can_close()
             || !self.clipboard.read(cx).can_close()
             || !self.command_marks.read(cx).can_close()
@@ -270,6 +273,9 @@ impl SettingsPage {
         let font_closed = self.font.update(cx, |setting, cx| setting.close_page(cx));
         let theme_closed = self
             .theme_setting
+            .update(cx, |setting, cx| setting.close_page(cx));
+        let tab_appearance_closed = self
+            .tab_appearance
             .update(cx, |setting, cx| setting.close_page(cx));
         let appearance_closed = self
             .appearance
@@ -292,6 +298,7 @@ impl SettingsPage {
         if !scrollback_closed
             || !font_closed
             || !theme_closed
+            || !tab_appearance_closed
             || !appearance_closed
             || !clipboard_closed
             || !command_marks_closed

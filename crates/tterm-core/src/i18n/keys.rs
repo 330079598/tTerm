@@ -26,6 +26,7 @@ pub mod general;
 pub mod proxies;
 pub mod security;
 pub mod sftp;
+pub mod tab_appearance;
 pub mod tunnels;
 pub mod window;
 

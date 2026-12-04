@@ -3,6 +3,10 @@
 //! The sidebar, the arrow keys and the search all read one order from here,
 //! so a new page or section cannot leave them disagreeing.
 
+use tterm_ui::components::icons::{
+    HARD_DRIVE_DOWNLOAD, INFO, NETWORK, PALETTE, SHIELD, SQUARE_TERMINAL, TERMINAL,
+};
+
 use super::search::{
     APPEARANCE_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, GENERAL_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE,
     PROXIES_PAGE_VALUE, SECURITY_PAGE_VALUE, TERMINAL_PAGE_VALUE,
@@ -71,6 +75,19 @@ impl SettingsTab {
             Self::DataMigration => DATA_MIGRATION_PAGE_VALUE,
             Self::Security => SECURITY_PAGE_VALUE,
             Self::General => GENERAL_PAGE_VALUE,
+        }
+    }
+
+    /// The Lucide icon the Tauri settings sidebar gives this tab.
+    pub(super) fn icon(self) -> &'static [u8] {
+        match self {
+            Self::Proxies => NETWORK,
+            Self::Appearance => PALETTE,
+            Self::Terminal => SQUARE_TERMINAL,
+            Self::LocalShells => TERMINAL,
+            Self::DataMigration => HARD_DRIVE_DOWNLOAD,
+            Self::Security => SHIELD,
+            Self::General => INFO,
         }
     }
 

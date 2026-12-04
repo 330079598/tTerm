@@ -31,6 +31,7 @@ pub mod security_file;
 pub mod sftp_start_directory;
 
 pub mod tab_agent_indicator;
+pub mod tab_appearance_file;
 pub mod tab_icons;
 pub mod terminal_font;
 pub mod terminal_font_file;

@@ -35,6 +35,8 @@ pub const TERMINAL_FONT_SIZE_RANGE: RangeInclusive<u16> = 6..=72;
 pub const TERMINAL_LINE_HEIGHT_RANGE: RangeInclusive<f64> = 1.0..=2.0;
 /// Accepted letter spacing in pixels.
 pub const TERMINAL_LETTER_SPACING_RANGE: RangeInclusive<i16> = -5..=10;
+/// Accepted standard tab widths in pixels.
+pub const TAB_STANDARD_WIDTH_RANGE: RangeInclusive<u16> = 80..=300;
 /// Accepted translucent window opacity percentages.
 pub const WINDOW_OPACITY_PERCENT_RANGE: RangeInclusive<u8> = 30..=95;
 /// Accepted window blur radii.

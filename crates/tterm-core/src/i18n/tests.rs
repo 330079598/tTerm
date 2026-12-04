@@ -91,6 +91,7 @@ fn every_gpui_key_exists_in_both_languages() {
         .chain(keys::proxies::ALL)
         .chain(keys::security::ALL)
         .chain(keys::sftp::ALL)
+        .chain(keys::tab_appearance::ALL)
         .chain(keys::tunnels::ALL)
         .chain(keys::window::ALL)
     {

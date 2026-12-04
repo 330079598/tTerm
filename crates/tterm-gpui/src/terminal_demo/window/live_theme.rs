@@ -24,6 +24,7 @@ use crate::theme_setting::{ThemePreviewRequested, ThemeSetting};
 pub(super) struct Subscriptions {
     _preview: Subscription,
     _config: Subscription,
+    _config_observer: Subscription,
     _language: Subscription,
     appearance: Option<Subscription>,
 }
@@ -39,6 +40,9 @@ impl Subscriptions {
         Self {
             _preview: subscribe_theme_preview(cx, &theme_setting),
             _config: subscribe_theme_changes(cx, config),
+            // Any accepted config update repaints the window and its tab strip,
+            // so tab appearance changes show without reopening the page.
+            _config_observer: cx.observe(config, |_, _, cx| cx.notify()),
             _language: subscribe_language_changes(cx, config),
             appearance: None,
         }

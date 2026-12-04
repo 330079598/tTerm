@@ -41,6 +41,7 @@ use crate::locale::Locale;
 use crate::proxy_setting::ProxySetting;
 use crate::scrollback_setting::{ScrollbackPageSubmit, ScrollbackSetting};
 use crate::security_setting::SecuritySetting;
+use crate::tab_appearance_setting::TabAppearanceSetting;
 use crate::theme_setting::ThemeSetting;
 
 pub(super) const SETTINGS_PAGE_ID: &str = "settings-page";
@@ -83,6 +84,7 @@ pub(super) struct SettingsPage {
     scrollback: Entity<ScrollbackSetting>,
     font: Entity<FontSetting>,
     theme_setting: Entity<ThemeSetting>,
+    tab_appearance: Entity<TabAppearanceSetting>,
     appearance: Entity<AppearanceSetting>,
     clipboard: Entity<ClipboardSetting>,
     command_marks: Entity<CommandMarksSetting>,
@@ -129,6 +131,8 @@ impl SettingsPage {
         let font = cx.new(|cx| FontSetting::new(config.clone(), locale.clone(), theme, cx));
         let theme_setting =
             cx.new(|cx| ThemeSetting::new(config.clone(), locale.clone(), theme, cx));
+        let tab_appearance =
+            cx.new(|cx| TabAppearanceSetting::new(config.clone(), locale.clone(), theme, cx));
         let appearance =
             cx.new(|cx| AppearanceSetting::new(config.clone(), locale.clone(), theme, cx));
         let clipboard =
@@ -156,6 +160,7 @@ impl SettingsPage {
         cx.observe(&scrollback, |_, _, cx| cx.notify()).detach();
         cx.observe(&font, |_, _, cx| cx.notify()).detach();
         cx.observe(&theme_setting, |_, _, cx| cx.notify()).detach();
+        cx.observe(&tab_appearance, |_, _, cx| cx.notify()).detach();
         cx.observe(&appearance, |_, _, cx| cx.notify()).detach();
         cx.observe(&clipboard, |_, _, cx| cx.notify()).detach();
         cx.observe(&command_marks, |_, _, cx| cx.notify()).detach();
@@ -177,6 +182,7 @@ impl SettingsPage {
             scrollback,
             font,
             theme_setting,
+            tab_appearance,
             appearance,
             clipboard,
             command_marks,
@@ -491,15 +497,21 @@ impl SettingsPage {
             match tab {
                 SettingsTab::Proxies => {}
                 SettingsTab::Appearance => {
-                    if result.title == search::text(self.locale.read(cx), keys::THEME_FOLLOW_SYSTEM)
-                    {
-                        self.theme_setting.update(cx, |setting, cx| {
-                            setting.focus_follow(window, cx);
-                        });
-                    } else {
-                        self.theme_setting.update(cx, |setting, cx| {
-                            setting.focus_theme(window, cx);
-                        });
+                    let focused = self.tab_appearance.update(cx, |setting, cx| {
+                        setting.focus_search_result(&result.title, window, cx)
+                    });
+                    if !focused {
+                        if result.title
+                            == search::text(self.locale.read(cx), keys::THEME_FOLLOW_SYSTEM)
+                        {
+                            self.theme_setting.update(cx, |setting, cx| {
+                                setting.focus_follow(window, cx);
+                            });
+                        } else {
+                            self.theme_setting.update(cx, |setting, cx| {
+                                setting.focus_theme(window, cx);
+                            });
+                        }
                     }
                 }
                 SettingsTab::Terminal => {
