@@ -80,7 +80,6 @@ pub(super) fn modal(
         .relative()
         .w(px(CARD_WIDTH))
         .max_h(px(CARD_MAX_HEIGHT))
-        .overflow_y_scroll()
         .flex()
         .flex_col()
         .rounded(px(8.0))
@@ -113,9 +112,15 @@ pub(super) fn modal(
                 ),
         )
         .child(
+            // Only the body scrolls, so a dialog whose fields do not fit
+            // keeps its action buttons inside the card.
             div()
+                .id("settings-security-dialog-body")
                 .flex()
                 .flex_col()
+                .min_h(px(0.0))
+                .flex_1()
+                .overflow_y_scroll()
                 .gap(px(14.0))
                 .px(px(20.0))
                 .py(px(16.0))
