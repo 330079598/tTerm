@@ -12,6 +12,7 @@ pub mod gpui;
 pub mod palette;
 pub mod theme;
 pub mod type_scale;
+pub mod ui_scale;
 
 #[cfg(test)]
 mod tests;
