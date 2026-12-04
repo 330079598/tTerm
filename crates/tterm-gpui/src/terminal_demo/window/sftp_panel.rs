@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, KeyDownEvent, Stateful, Window, div};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, KeyDownEvent, Stateful, Window, div};
 use tterm_core::core::session::types::PtyConnectionOptions;
+use tterm_core::events::sftp::SftpEvent;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::keymap::actions::KeymapActionId;
@@ -99,6 +100,32 @@ impl Prototype {
         }
     }
 
+    /// Routes one SFTP event to the drawer. The window forwards every event the
+    /// core runtime emits, so a deletion's progress and completion reach the
+    /// drawer that started it even while another tab is in sight.
+    pub(super) fn handle_sftp_event(&mut self, event: &SftpEvent, cx: &mut Context<Self>) {
+        let Some(drawer) = self.ui.sftp_drawer.clone() else {
+            return;
+        };
+        drawer.update(cx, |drawer, cx| {
+            drawer.handle_sftp_event(event, cx);
+        });
+    }
+
+    /// The window-level layer with the open SFTP dialog or row menu, if any.
+    ///
+    /// It is mounted at the window root rather than beside the drawer, because
+    /// a modal must cover the whole window and a menu opened near the drawer's
+    /// edge must not be clipped by its width.
+    pub(super) fn sftp_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let drawer = self.ui.sftp_drawer.clone()?;
+        drawer.update(cx, |drawer, cx| drawer.overlay(window, cx))
+    }
+
     /// Handles the SFTP chords the drawer owns, returning whether the key was
     /// consumed. The drawer takes its navigation chords only while it has
     /// focus, because a terminal binds the same combinations.
@@ -111,6 +138,14 @@ impl Prototype {
         let Some(drawer) = self.ui.sftp_drawer.clone() else {
             return false;
         };
+        // A dialog or menu above the drawer takes Escape before the drawer
+        // does; otherwise Escape would return the keyboard to the pane while
+        // a modal is still on screen.
+        if event.keystroke.key == "escape"
+            && drawer.update(cx, |drawer, cx| drawer.dismiss_overlay(window, cx))
+        {
+            return true;
+        }
         let focused = drawer.read(cx).has_focus(window);
         if event.keystroke.key == "escape" && focused {
             // The path field closes itself; Escape only leaves the drawer

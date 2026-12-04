@@ -4,8 +4,9 @@
 //! requests. This view only reads the active tab's state and forwards the
 //! user's actions to it, so switching tabs changes what is on screen without
 //! touching either session. The actions live in [`super::actions`], the drag
-//! in [`super::resize`], and the three bands of the panel in their own
-//! modules.
+//! in [`super::resize`], the three bands of the panel in their own modules,
+//! and the context menu and the dialogs in [`super::context_menu`] and
+//! [`super::dialogs`].
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,18 +14,23 @@ use std::sync::Arc;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Subscription, UniformListScrollHandle, Window, div, px,
+    AnyElement, App, Context, Entity, FocusHandle, Subscription, UniformListScrollHandle, Window,
+    div, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::core::session::types::PtyConnectionOptions;
-use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::events::sftp::delete::DeleteProgressEvent;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::services::AppServices;
 use tterm_core::sftp::view::paths::SftpBreadcrumb;
 use tterm_core::sftp::view::sort::SftpViewPreferences;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
+use super::context_menu::SftpEntryMenu;
 use super::controller::{SftpDrawerController, SftpWake};
+use super::dialog_state::{SftpContextMenuState, SftpDialogState};
+use super::dialogs::{self, DialogInput};
 use super::resize::ResizeDrag;
 use crate::locale::Locale;
 
@@ -51,6 +57,7 @@ pub(super) struct DrawerSnapshot {
     pub(super) width: f32,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
+    pub(super) current_path: String,
     pub(super) raw_count: usize,
     pub(super) visible_count: usize,
     pub(super) preferences: SftpViewPreferences,
@@ -58,8 +65,25 @@ pub(super) struct DrawerSnapshot {
     pub(super) can_go_forward: bool,
     pub(super) can_go_up: bool,
     pub(super) path_editing: bool,
-    pub(super) selected_path: Option<String>,
+    pub(super) selected_paths: Vec<String>,
+    pub(super) active_path: Option<String>,
+    pub(super) is_deleting: bool,
+    pub(super) delete_progress: Option<DeleteProgressEvent>,
+    pub(super) dialog: SftpDialogState,
+    pub(super) context_menu: Option<SftpContextMenuState>,
     pub(super) breadcrumbs: Vec<SftpBreadcrumb>,
+}
+
+impl DrawerSnapshot {
+    /// How many rows are selected.
+    pub(super) fn selection_count(&self) -> usize {
+        self.selected_paths.len()
+    }
+
+    /// Whether a modal dialog is open.
+    pub(super) fn dialog_open(&self) -> bool {
+        !self.dialog.is_none()
+    }
 }
 
 /// One window's SFTP drawer, docked beside the terminal panes.
@@ -75,6 +99,12 @@ pub struct SftpDrawerView {
     /// The path field, while the bar is editing.
     pub(super) path_input: Option<Entity<InputState>>,
     pub(super) path_subscription: Option<Subscription>,
+    /// The text field of the dialog on screen, while it has one.
+    pub(super) dialog_input: Option<DialogInput>,
+    /// Bounds the open dialog's tab cycle and receives Escape and Enter.
+    pub(super) dialog_focus: FocusHandle,
+    /// The row menu, which the window draws above the drawer.
+    pub(super) menu: SftpEntryMenu,
     pub(super) list_scroll: UniformListScrollHandle,
     pub(super) focus: FocusHandle,
     pub(super) resizing: Option<ResizeDrag>,
@@ -111,6 +141,7 @@ impl SftpDrawerView {
         receiver: UnboundedReceiver<()>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let dialog_focus = cx.focus_handle();
         let view = Self {
             controller,
             locale,
@@ -119,6 +150,9 @@ impl SftpDrawerView {
             active_connection: None,
             path_input: None,
             path_subscription: None,
+            dialog_input: None,
+            dialog_focus,
+            menu: SftpEntryMenu::new(theme),
             list_scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             resizing: None,
@@ -152,6 +186,8 @@ impl SftpDrawerView {
             self.discard_path_input();
             if let Some(previous) = self.active_tab_id.clone() {
                 self.controller.set_path_editing(&previous, false);
+                self.controller.close_context_menu(&previous);
+                self.controller.close_dialog(&previous);
             }
             self.active_tab_id = tab_id;
             self.active_connection = tab.map(|(_, connection)| connection);
@@ -181,7 +217,7 @@ impl SftpDrawerView {
         if open {
             self.focus.focus(window, cx);
         } else {
-            self.discard_path_input();
+            self.clear_overlays(&tab_id, window, cx);
             self.resizing = None;
         }
         cx.notify();
@@ -196,7 +232,7 @@ impl SftpDrawerView {
             && self.controller.is_open(&tab_id)
         {
             self.controller.toggle(&tab_id, connection);
-            self.discard_path_input();
+            self.clear_overlays(&tab_id, window, cx);
             self.resizing = None;
             cx.notify();
         }
@@ -223,6 +259,7 @@ impl SftpDrawerView {
             return;
         }
         self.theme = theme;
+        self.menu.set_theme(theme, cx);
         cx.notify();
     }
 
@@ -258,6 +295,7 @@ impl SftpDrawerView {
             width: state.width,
             loading: state.loading,
             error: state.error.clone(),
+            current_path: state.current_path.clone(),
             raw_count: state.raw_entries.len(),
             visible_count: state.visible_entries.len(),
             preferences: state.preferences,
@@ -265,7 +303,12 @@ impl SftpDrawerView {
             can_go_forward: state.can_go_forward(),
             can_go_up: state.can_go_up(),
             path_editing: state.path_editing,
-            selected_path: state.selected_path().map(str::to_owned),
+            selected_paths: state.selection.selected_paths.clone(),
+            active_path: state.selection.active_path.clone(),
+            is_deleting: state.is_deleting,
+            delete_progress: state.delete_progress.clone(),
+            dialog: state.dialog.clone(),
+            context_menu: state.context_menu.clone(),
             breadcrumbs: state.breadcrumbs(),
         })
     }
@@ -276,6 +319,101 @@ impl SftpDrawerView {
             eprintln!("tterm-gpui: failed to translate an SFTP drawer label: {error}");
             key.as_str().to_string()
         })
+    }
+
+    /// Translates one label with interpolation arguments and an optional
+    /// plural count.
+    pub(super) fn text_with(
+        &self,
+        cx: &App,
+        key: TranslationKey,
+        count: Option<usize>,
+        arguments: &[(&str, ArgumentValue<'_>)],
+    ) -> String {
+        let mut request = TranslationRequest::new(key).arguments(arguments);
+        if let Some(count) = count {
+            request = request.count(count as f64);
+        }
+        self.locale
+            .read(cx)
+            .translate(request)
+            .unwrap_or_else(|error| {
+                eprintln!("tterm-gpui: failed to translate an SFTP drawer label: {error}");
+                key.as_str().to_string()
+            })
+    }
+
+    /// The window-level layer holding the open dialog or the row menu.
+    ///
+    /// The window calls this at its root, so a modal covers the full window
+    /// instead of being clipped to the drawer's width. It also closes an
+    /// overlay whose controller state went away, which is what a tab switch or
+    /// a closed drawer leaves behind.
+    pub fn overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let snapshot = self.snapshot();
+        let open = snapshot.as_ref().is_some_and(|snapshot| snapshot.open);
+        let Some(snapshot) = snapshot.filter(|_| open) else {
+            self.clear_overlays_for_state(window, cx);
+            return None;
+        };
+        dialogs::sync_input(self, &snapshot, window, cx);
+        if snapshot.context_menu.is_none() && self.menu.is_open(cx) {
+            self.menu.dismiss(window, cx);
+        }
+        if let Some(dialog) = dialogs::overlay(self, &snapshot, cx) {
+            return Some(dialog);
+        }
+        self.menu.render()
+    }
+
+    /// Dismisses the open dialog or menu, as Escape does. Returns whether
+    /// there was one, so the window keeps the key away from the pane.
+    pub fn dismiss_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return false;
+        };
+        let dialog = self
+            .controller
+            .with_state(&tab_id, |state| state.dialog.clone())
+            .unwrap_or_default();
+        if !dialog.is_none() {
+            if !dialog.is_busy() {
+                self.cancel_dialog(window, cx);
+            }
+            return true;
+        }
+        if self.menu.is_open(cx) || self.context_menu_open() {
+            self.menu.dismiss(window, cx);
+            self.controller.close_context_menu(&tab_id);
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// Whether the active tab's controller still names a context menu.
+    fn context_menu_open(&self) -> bool {
+        self.active_tab_id
+            .as_deref()
+            .and_then(|tab_id| {
+                self.controller
+                    .with_state(tab_id, |state| state.context_menu.is_some())
+            })
+            .unwrap_or(false)
+    }
+
+    /// Drops the dialog and the menu a tab no longer shows.
+    fn clear_overlays(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.controller.close_dialog(tab_id);
+        self.controller.close_context_menu(tab_id);
+        self.menu.dismiss(window, cx);
+        dialogs::drop_input(self, window, cx);
+    }
+
+    /// Drops the overlays whose tab is no longer the one on screen.
+    fn clear_overlays_for_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu.dismiss(window, cx);
+        dialogs::drop_input(self, window, cx);
     }
 
     pub(super) fn active_target(&self) -> Option<(String, PtyConnectionOptions)> {

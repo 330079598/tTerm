@@ -9,7 +9,7 @@ use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::icons::{
-    ARROW_LEFT, ARROW_RIGHT, ARROW_UP, EYE, EYE_OFF, ROTATE_CCW, X, icon,
+    ARROW_LEFT, ARROW_RIGHT, ARROW_UP, EYE, EYE_OFF, PLUS, ROTATE_CCW, X, icon,
 };
 use tterm_ui::tokens::gpui::hsla;
 
@@ -29,6 +29,16 @@ pub const UP_ID: &str = "sftp-nav-up";
 pub const REFRESH_ID: &str = "sftp-nav-refresh";
 /// Shows or hides dotfiles without fetching anything.
 pub const HIDDEN_ID: &str = "sftp-toggle-hidden";
+/// Opens the new-folder prompt.
+pub const NEW_FOLDER_ID: &str = "sftp-action-new-folder";
+/// Deletes every selected row.
+pub const DELETE_SELECTED_ID: &str = "sftp-action-delete-selected";
+/// Clears the selection without deleting anything.
+pub const CLEAR_SELECTION_ID: &str = "sftp-action-clear-selection";
+/// The row that reports how many rows are selected.
+pub const SELECTION_BAR_ID: &str = "sftp-selection-bar";
+/// The subtle banner a running deletion shows.
+pub const DELETING_ID: &str = "sftp-deleting-banner";
 
 const BUTTON_SIZE: f32 = 22.0;
 const BUTTON_ICON: f32 = 14.0;
@@ -107,6 +117,21 @@ impl SftpDrawerView {
         } else {
             refresh.on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
         };
+        let new_folder = self.header_button(
+            NEW_FOLDER_ID,
+            keys::sftp::NEW_FOLDER,
+            PLUS,
+            !busy,
+            false,
+            cx,
+        );
+        let new_folder = if busy {
+            new_folder
+        } else {
+            new_folder.on_click(
+                cx.listener(|this, _, window, cx| this.open_create_folder_dialog(window, cx)),
+            )
+        };
         let hidden_button = self
             .header_button(
                 HIDDEN_ID,
@@ -125,8 +150,7 @@ impl SftpDrawerView {
             .header_button(CLOSE_ID, keys::sftp::CLOSE, X, true, false, cx)
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
 
-        div()
-            .id("sftp-drawer-header")
+        let top = div()
             .h(px(HEADER_HEIGHT))
             .flex_none()
             .flex()
@@ -156,10 +180,121 @@ impl SftpDrawerView {
                     .items_center()
                     .gap(px(2.0))
                     .child(nav)
+                    .child(new_folder)
                     .child(refresh)
                     .child(hidden_button)
                     .child(close),
+            );
+        let mut header = div()
+            .id("sftp-drawer-header")
+            .flex_none()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(top);
+        if snapshot.selection_count() > 0 {
+            header = header.child(self.selection_bar(snapshot, cx));
+        }
+        if snapshot.is_deleting {
+            header = header.child(self.deleting_banner(snapshot, cx));
+        }
+        header
+    }
+
+    /// The compact bar above the path that acts on the selected rows.
+    fn selection_bar(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let count = snapshot.selection_count();
+        let summary = self.text_with(cx, keys::sftp::SELECTION_COUNT, Some(count), &[]);
+        let clear = self.text(cx, keys::sftp::SELECTION_CLEAR);
+        let delete = self.text(cx, keys::sftp::DELETE_SELECTED);
+        div()
+            .id(SELECTION_BAR_ID)
+            .debug_selector(|| SELECTION_BAR_ID.to_string())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(8.0))
+            .py(px(4.0))
+            .bg(hsla(colors.accent, 0.35))
+            .border_b(px(1.0))
+            .border_color(hsla(colors.border, 1.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(11.0))
+                    .text_color(hsla(colors.foreground, 1.0))
+                    .child(summary),
             )
+            .child(self.selection_action(CLEAR_SELECTION_ID, &clear, false, cx))
+            .child(self.selection_action(DELETE_SELECTED_ID, &delete, snapshot.is_deleting, cx))
+    }
+
+    /// One small text button of the selection bar.
+    fn selection_action(
+        &self,
+        id: &'static str,
+        label: &str,
+        disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let button = div()
+            .id(id)
+            .debug_selector(move || id.to_string())
+            .h(px(18.0))
+            .px(px(6.0))
+            .flex()
+            .items_center()
+            .rounded(px(4.0))
+            .border(px(1.0))
+            .border_color(hsla(colors.border, 1.0))
+            .role(Role::Button)
+            .aria_label(label.to_owned())
+            .opacity(if disabled { 0.4 } else { 1.0 })
+            .text_size(px(11.0))
+            .text_color(hsla(colors.foreground, 1.0))
+            .child(label.to_owned());
+        if disabled {
+            return button;
+        }
+        let button = button.hover(move |style| style.bg(hsla(colors.muted, 1.0)));
+        match id {
+            CLEAR_SELECTION_ID => button.on_click(cx.listener(|this, _, _, cx| {
+                this.clear_selection_rows(cx);
+            })),
+            _ => button
+                .on_click(cx.listener(|this, _, window, cx| this.open_delete_dialog(window, cx))),
+        }
+    }
+
+    /// The subtle status line a running deletion shows.
+    fn deleting_banner(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let label = self.text(cx, keys::sftp::DELETE_PROGRESS);
+        let progress = snapshot.delete_progress.as_ref().map(|sample| {
+            let done = sample.deleted_files + sample.deleted_directories;
+            format!("{done}/{} ", sample.total_entries)
+        });
+        div()
+            .id(DELETING_ID)
+            .debug_selector(|| DELETING_ID.to_string())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(8.0))
+            .py(px(3.0))
+            .bg(hsla(colors.warning, 0.12))
+            .border_b(px(1.0))
+            .border_color(hsla(colors.warning, 0.35))
+            .text_size(px(11.0))
+            .text_color(hsla(colors.warning, 1.0))
+            .children(progress)
+            .child(label)
     }
 
     /// One icon button: a fixed hit area, a muted icon, and a fill under the

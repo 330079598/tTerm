@@ -325,14 +325,34 @@ fn a_failed_rename_stays_in_the_prompt_with_the_servers_message() {
 }
 
 #[test]
-fn deleting_a_small_folder_starts_the_batch_and_drops_its_rows() {
+fn deleting_a_small_folder_waits_for_the_confirmation_then_drops_its_rows() {
     let runtime = runtime();
     let fixture = Fixture::new(&runtime, &OperationResults::default());
     let controller = &fixture.controller;
     let tab_id = fixture.tab_id.as_str();
     let folder = entry("/home/user", "sub", true);
 
-    assert!(controller.preview_and_delete(tab_id, ssh_connection(), vec![folder]));
+    assert!(controller.preview_and_delete(tab_id, ssh_connection(), vec![folder.clone()]));
+    fixture.wait(|state| {
+        matches!(state.dialog, SftpDialogState::Delete { .. }) && !state.dialog.is_busy()
+    });
+    assert!(
+        !fixture
+            .controller
+            .with_state(tab_id, |state| state.is_deleting)
+            .expect("the tab's drawer exists"),
+        "a finished scan alone starts nothing"
+    );
+
+    assert!(controller.start_delete_batch(
+        tab_id,
+        ssh_connection(),
+        vec![folder],
+        DeleteOptions {
+            command: None,
+            use_command_delete: false,
+        },
+    ));
     fixture.wait(|state| state.is_deleting && state.active_delete_batch_id.is_some());
 
     assert!(

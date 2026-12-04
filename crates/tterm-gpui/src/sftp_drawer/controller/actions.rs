@@ -103,11 +103,12 @@ impl SftpDrawerController {
         true
     }
 
-    /// Counts what deleting `entries` would remove and starts the deletion.
+    /// Counts what deleting `entries` would remove and opens the confirmation.
     ///
-    /// Below the command-delete threshold the batch starts at once; above it
-    /// the confirmation becomes a [`SftpDialogState::CommandDelete`] holding
-    /// the pre-scan's totals and command, so the user can switch methods.
+    /// Below the command-delete threshold the confirmation keeps its plain
+    /// Delete button and starts nothing until the user confirms. Above it the
+    /// confirmation becomes a [`SftpDialogState::CommandDelete`] holding the
+    /// pre-scan's totals and command, so the user can switch methods.
     /// Returns whether the pre-scan was started.
     pub fn preview_and_delete(
         &self,
@@ -128,10 +129,8 @@ impl SftpDrawerController {
             return false;
         }
         let preview = self.operations_snapshot().preview_delete;
-        let delete = self.operations_snapshot().delete_entries;
         let shared = Arc::clone(&self.shared);
         let wake = Arc::clone(&self.wake);
-        let runtime = self.runtime.clone();
         let request = SftpDeletePreviewRequest {
             tab_id: tab_id.to_owned(),
             connection: connection.clone(),
@@ -145,19 +144,8 @@ impl SftpDrawerController {
                     (wake)();
                 }
                 Ok(_) => {
-                    start_delete_request(
-                        &runtime,
-                        &shared,
-                        &wake,
-                        &delete,
-                        DeleteBatchDispatch {
-                            tab_id: tab,
-                            connection,
-                            entries,
-                            use_command_delete: false,
-                            command: None,
-                        },
-                    );
+                    finish_preview_confirmed(&shared, &tab);
+                    (wake)();
                 }
                 Err(error) => {
                     finish_preview(&shared, &tab, error);
@@ -410,7 +398,26 @@ fn show_command_delete(
     let Some(state) = shared.tabs.get_mut(tab_id) else {
         return;
     };
+    // A prompt the user already cancelled keeps the late answer out.
+    if !matches!(state.dialog, SftpDialogState::Delete { .. }) {
+        return;
+    }
     state.dialog = SftpDialogState::command_delete(entries.to_vec(), preview);
+}
+
+/// Reports a finished pre-scan that asks for no command deletion.
+///
+/// The confirmation stays open with a live Delete button, so the batch starts
+/// only once the user confirms it rather than as a side effect of the scan.
+fn finish_preview_confirmed(shared: &Mutex<Shared>, tab_id: &str) {
+    let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(state) = shared.tabs.get_mut(tab_id) else {
+        return;
+    };
+    if !matches!(state.dialog, SftpDialogState::Delete { .. }) {
+        return;
+    }
+    state.dialog.set_previewing(false);
 }
 
 /// Reports a failed pre-scan in the confirmation that asked for it.
@@ -419,6 +426,9 @@ fn finish_preview(shared: &Mutex<Shared>, tab_id: &str, error: String) {
     let Some(state) = shared.tabs.get_mut(tab_id) else {
         return;
     };
+    if !matches!(state.dialog, SftpDialogState::Delete { .. }) {
+        return;
+    }
     state.dialog.set_previewing(false);
     state.dialog.set_error(Some(error));
 }

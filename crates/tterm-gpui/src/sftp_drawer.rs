@@ -8,8 +8,11 @@
 //! tested without a window.
 
 mod actions;
+mod context_menu;
 pub mod controller;
+mod dialog_actions;
 pub mod dialog_state;
+pub mod dialogs;
 pub(crate) mod header;
 pub mod loader;
 pub(crate) mod operations;

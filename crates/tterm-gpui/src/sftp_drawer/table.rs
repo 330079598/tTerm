@@ -7,6 +7,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, Window, div, px, uniform_list};
+use std::collections::HashSet;
+
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::sftp::view::sort::{SFTP_SORT_COLUMNS, SftpSortColumn, SftpSortDirection};
@@ -28,6 +30,29 @@ pub const ERROR_ID: &str = "sftp-drawer-error";
 pub const RETRY_ID: &str = "sftp-drawer-retry";
 /// The empty-folder state, filtered or not.
 pub const EMPTY_ID: &str = "sftp-drawer-empty";
+
+/// Which rows one paint highlights: the selection and the focused row.
+struct RowHighlights {
+    selected: HashSet<String>,
+    active: Option<String>,
+}
+
+impl RowHighlights {
+    fn new(snapshot: &DrawerSnapshot) -> Self {
+        Self {
+            selected: snapshot.selected_paths.iter().cloned().collect(),
+            active: snapshot.active_path.clone(),
+        }
+    }
+
+    fn is_selected(&self, path: &str) -> bool {
+        self.selected.contains(path)
+    }
+
+    fn is_active(&self, path: &str) -> bool {
+        self.active.as_deref() == Some(path)
+    }
+}
 
 impl SftpDrawerView {
     /// Builds the table header, any failure banner, and the row list or its
@@ -126,14 +151,14 @@ impl SftpDrawerView {
 
     fn entry_list(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Stateful<Div> {
         let tab_id = snapshot.tab_id.clone();
-        let selected = snapshot.selected_path.clone();
+        let highlights = RowHighlights::new(snapshot);
         let count = snapshot.visible_count;
         let render = cx.processor(
             move |view: &mut SftpDrawerView,
                   range: std::ops::Range<usize>,
                   _window: &mut Window,
                   cx: &mut Context<Self>| {
-                view.rows(&tab_id, selected.as_deref(), range, cx)
+                view.rows(&tab_id, &highlights, range, cx)
             },
         );
         div()
@@ -156,7 +181,7 @@ impl SftpDrawerView {
     fn rows(
         &mut self,
         tab_id: &str,
-        selected: Option<&str>,
+        highlights: &RowHighlights,
         range: std::ops::Range<usize>,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
@@ -179,8 +204,9 @@ impl SftpDrawerView {
         entries
             .into_iter()
             .map(|(index, entry)| {
-                let highlighted = selected.is_some_and(|path| path == entry.path);
-                Self::entry_row(index, &entry, highlighted, theme, &labels, cx)
+                let selected = highlights.is_selected(&entry.path);
+                let active = highlights.is_active(&entry.path);
+                Self::entry_row(index, &entry, selected, active, theme, &labels, cx)
             })
             .collect()
     }

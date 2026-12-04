@@ -303,6 +303,41 @@ impl SftpDrawerState {
         self.selection.active_entry(&self.visible_entries)
     }
 
+    /// The selected rows, copied out of the listing in selection order.
+    ///
+    /// The header's delete button and the Delete key act on these, while a
+    /// context menu may narrow the target to the row it was opened on.
+    pub fn selection_entries(&self) -> Vec<SftpDirectoryEntry> {
+        self.selection
+            .selected_paths
+            .iter()
+            .filter_map(|path| {
+                self.visible_entries
+                    .iter()
+                    .find(|entry| &entry.path == path)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The entries an entry action would act on, copied out of the listing.
+    ///
+    /// A context menu opened on a selected row acts on the whole selection,
+    /// one opened on another row acts on that row alone, and without a menu
+    /// the focused row is the target. This is the same rule the context menu
+    /// header prints as its count.
+    pub fn target_entries(&self) -> Vec<SftpDirectoryEntry> {
+        let menu_path = self
+            .context_menu
+            .as_ref()
+            .map(|menu| menu.entry_path.as_str());
+        self.selection
+            .target_entries(&self.visible_entries, menu_path)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
     /// Opens the conflict prompt with the policy chosen last time.
     pub fn open_conflict(&mut self, direction: SftpConflictDirection, report: ConflictReport) {
         self.dialog = SftpDialogState::conflict(direction, report, self.last_conflict_policy);

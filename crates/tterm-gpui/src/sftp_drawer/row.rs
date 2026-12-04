@@ -5,7 +5,9 @@
 //! and the columns share the header's weights so the two always line up.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Role, Stateful, div, px};
+use gpui_kit::{
+    App, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Role, Stateful, div, px,
+};
 use tterm_core::i18n::keys;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::view::format::{format_bytes, format_timestamp};
@@ -58,20 +60,24 @@ impl KindLabels {
 impl SftpDrawerView {
     /// The row at `index` in the visible listing.
     ///
-    /// One click highlights the row; a second click opens a folder. A file
-    /// stays selected, because the drawer has nothing else to do with it.
+    /// A plain click selects the row alone; Cmd/Ctrl-click adds it to the
+    /// selection and Shift-click selects the range from the anchor. A second
+    /// click on a folder opens it, and a right-click opens the row menu at the
+    /// pointer without disturbing which rows an action would target.
     pub(super) fn entry_row(
         index: usize,
         entry: &SftpDirectoryEntry,
         selected: bool,
+        active: bool,
         theme: Theme,
         labels: &KindLabels,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let colors = theme.colors;
         let (icon_data, icon_color) = entry_icon(entry, theme);
-        let select_path = entry.path.clone();
+        let click_path = entry.path.clone();
         let open_path = entry.path.clone();
+        let menu_path = entry.path.clone();
         let opens_folder = entry.is_dir;
         div()
             .id(("sftp-row", index))
@@ -87,12 +93,34 @@ impl SftpDrawerView {
             .role(Role::ListItem)
             .hover(move |style| style.bg(hsla(colors.muted, 0.6)))
             .when(selected, move |row| row.bg(hsla(colors.accent, 0.3)))
-            .on_click(
-                cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
-                    this.select(select_path.clone(), cx);
-                    if event.click_count() >= 2 && opens_folder {
-                        this.navigate_to(open_path.clone(), cx);
-                    }
+            .when(active, move |row| {
+                row.bg(hsla(colors.accent, 0.45))
+                    .border_l(px(2.0))
+                    .border_color(hsla(colors.primary, 1.0))
+            })
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                let modifiers = event.modifiers();
+                if modifiers.shift {
+                    this.select_range_to_row(click_path.clone(), cx);
+                    return;
+                }
+                if modifiers.platform || modifiers.control {
+                    this.toggle_row_selection(click_path.clone(), cx);
+                    return;
+                }
+                this.select(click_path.clone(), cx);
+                if event.click_count() >= 2 && opens_folder {
+                    this.navigate_to(open_path.clone(), cx);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // The drawer transfers focus to itself on every mouse
+                    // down inside it. The menu took the keyboard when it
+                    // opened, so that transfer must not run afterwards.
+                    window.prevent_default();
+                    this.open_context_menu(&menu_path, event.position, window, cx);
                 }),
             )
             .child(icon(icon_data, icon_color, 14.0))

@@ -7,6 +7,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, KeyDownEvent, ScrollStrategy, Window};
+use tterm_core::events::sftp::SftpEvent;
 use tterm_core::i18n::keys;
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::sftp::view::sort::SftpSortColumn;
@@ -49,11 +50,9 @@ impl SftpDrawerView {
             return false;
         };
         let current = self
-            .controller
-            .with_state(&tab_id, |state| {
-                (state.open && !state.loading).then(|| state.current_path.clone())
-            })
-            .flatten();
+            .snapshot()
+            .filter(|snapshot| snapshot.open && !snapshot.loading)
+            .map(|snapshot| snapshot.current_path);
         let Some(current) = current else {
             return false;
         };
@@ -155,6 +154,27 @@ impl SftpDrawerView {
         true
     }
 
+    /// Routes one SFTP event to the drawer of the tab it names.
+    ///
+    /// A finished deletion lists the directory again, so the rows the batch
+    /// could not remove come back; progress and completion repaint the status
+    /// banner on the way. Only the tab on screen refreshes here, because the
+    /// drawer keeps no connection for a tab it is not showing.
+    pub fn handle_sftp_event(&mut self, event: &SftpEvent, cx: &mut Context<Self>) -> bool {
+        let refresh = self.controller.handle_sftp_event(event);
+        if !refresh {
+            return false;
+        }
+        if let Some(tab_id) = event_tab_id(event)
+            && self.active_tab_id.as_deref() == Some(tab_id.as_str())
+            && let Some(connection) = self.active_connection.clone()
+        {
+            self.controller.refresh(&tab_id, connection);
+        }
+        cx.notify();
+        true
+    }
+
     /// Fetches the current directory again. A drawer that failed its first
     /// request has no history yet, so its retry asks for the start directory
     /// the same way the first open did.
@@ -197,7 +217,43 @@ impl SftpDrawerView {
         let Some(tab_id) = self.active_tab_id.clone() else {
             return;
         };
-        self.controller.select(&tab_id, Some(path));
+        self.controller.select_row(&tab_id, &path);
+        cx.notify();
+    }
+
+    /// Adds or removes one row, as a Cmd- or Ctrl-click does.
+    pub(super) fn toggle_row_selection(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.toggle_row(&tab_id, &path);
+        cx.notify();
+    }
+
+    /// Selects the range from the anchor to one row, as a Shift-click does.
+    pub(super) fn select_range_to_row(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.select_range(&tab_id, &path);
+        cx.notify();
+    }
+
+    /// Selects every visible row.
+    pub(super) fn select_all_rows(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.select_all(&tab_id);
+        cx.notify();
+    }
+
+    /// Clears the selection without deleting anything.
+    pub(super) fn clear_selection_rows(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.clear_selection(&tab_id);
         cx.notify();
     }
 
@@ -233,7 +289,9 @@ impl SftpDrawerView {
         cx.notify();
     }
 
-    /// Handles the keys the table owns: rows, folders and leaving the drawer.
+    /// Handles the keys the table owns: rows, folders, entry actions and
+    /// leaving the drawer. A modal dialog takes Escape and Enter first, and
+    /// while it is open the table behind it does not move.
     pub(super) fn list_key(
         &mut self,
         event: &KeyDownEvent,
@@ -241,12 +299,37 @@ impl SftpDrawerView {
         cx: &mut Context<Self>,
     ) {
         let keys = &event.keystroke;
-        if keys.modifiers.platform || keys.modifiers.control || keys.modifiers.alt {
-            return;
-        }
         let Some(snapshot) = self.snapshot() else {
             return;
         };
+        if snapshot.dialog_open() {
+            let handled = match keys.key.as_str() {
+                "escape" => {
+                    self.cancel_dialog(window, cx);
+                    true
+                }
+                "enter" => {
+                    self.submit_dialog(window, cx);
+                    true
+                }
+                _ => false,
+            };
+            if handled {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        let command = keys.modifiers.platform || keys.modifiers.control;
+        if command && keys.key == "a" && !snapshot.path_editing {
+            self.select_all_rows(cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if command || keys.modifiers.alt {
+            return;
+        }
         let handled = match keys.key.as_str() {
             "escape" if snapshot.path_editing => {
                 self.cancel_path_edit(window, cx);
@@ -262,11 +345,29 @@ impl SftpDrawerView {
             }
             "enter" if !snapshot.path_editing => self.open_selected(cx),
             "backspace" if !snapshot.path_editing => self.go_up(cx),
+            "f2" if !snapshot.path_editing => {
+                self.open_rename_dialog(window, cx);
+                true
+            }
+            "delete" if !snapshot.path_editing => {
+                self.open_delete_dialog(window, cx);
+                true
+            }
             _ => false,
         };
         if handled {
             window.prevent_default();
             cx.stop_propagation();
         }
+    }
+}
+
+/// The tab an event names, for the events the drawer follows.
+fn event_tab_id(event: &SftpEvent) -> Option<String> {
+    match event {
+        SftpEvent::DeleteBatchStart { tab_id, .. }
+        | SftpEvent::DeleteProgress { tab_id, .. }
+        | SftpEvent::DeleteBatchComplete { tab_id, .. } => Some(tab_id.clone()),
+        _ => None,
     }
 }

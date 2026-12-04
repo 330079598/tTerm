@@ -37,6 +37,9 @@ pub(super) mod settings_page_capture;
 #[cfg(test)]
 mod settings_page_tests;
 #[cfg(test)]
+#[path = "../sftp_drawer/actions_window_tests.rs"]
+mod sftp_drawer_actions_tests;
+#[cfg(test)]
 #[path = "../sftp_drawer/window_tests.rs"]
 mod sftp_drawer_tests;
 mod sftp_panel;
@@ -380,6 +383,12 @@ impl Prototype {
                     if prototype.ssh_prompts.record_tunnel_host_key(&event) {
                         cx.notify();
                         return;
+                    }
+                    // SFTP deletions report progress through events, so the
+                    // drawer follows them even when its tab is not the one in
+                    // sight.
+                    if let AppEvent::Sftp(event) = &event {
+                        prototype.handle_sftp_event(event, cx);
                     }
                     let tterm_core::events::EventName::TabScoped { tab_id, .. } = event.name()
                     else {
@@ -741,6 +750,7 @@ impl Render for Prototype {
             )
             .children((!page_open).then(|| self.ui.template_ui.clone()))
             .children((!page_open).then(|| self.ui.saved_connections.clone()))
+            .children(self.sftp_overlay(window, cx))
             .children(self.background_prompt(window, cx))
             .children(self.proxy_command_prompt(window, cx))
             .children(self.tunnel_host_key_prompt(window, cx))
