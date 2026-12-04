@@ -582,7 +582,7 @@ fn navigation_by_rows_buttons_crumbs_and_path_field(cx: &mut TestAppContext) {
     // Select a folder row, then open it with Enter.
     assert!(harness.click_row(&tab_id, "docs"));
     assert_eq!(
-        harness.state(&tab_id, |state| state.selected_path.clone()),
+        harness.state(&tab_id, |state| state.selected_path().map(str::to_owned)),
         Some(Some("/home/user/docs".to_string()))
     );
     harness.press("enter");

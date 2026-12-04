@@ -135,7 +135,7 @@ pub struct TransferConflict {
     pub target_is_dir: bool,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictReport {
     /// Every conflicting file, including those beyond `conflicts`.

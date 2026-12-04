@@ -1,9 +1,12 @@
-//! Owns every tab's drawer state and drives the asynchronous directory loads.
+//! Owns every tab's drawer state and drives the asynchronous directory loads
+//! and entry operations.
 //!
-//! A view calls the synchronous methods from the UI thread. Each request
+//! A view calls the synchronous methods from the UI thread. Each load
 //! carries a generation: only the newest one may change the state, so a
 //! response that arrives late never replaces a directory the user has since
-//! opened.
+//! opened. The requests that change the server's files run in `actions.rs`.
+
+mod actions;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -14,7 +17,9 @@ use tterm_core::services::AppServices;
 use tterm_core::sftp::internal::types::SftpDirectoryListing;
 use tterm_core::sftp::view::sort::{SftpSortColumn, SftpViewPreferences};
 
+use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::loader::{SftpDirectoryLoader, SftpListRequest, live_sftp_loader, release_tab_sftp};
+use super::operations::SftpOperations;
 use super::state::SftpDrawerState;
 
 /// Notifies the view that a request finished, so it repaints.
@@ -35,6 +40,9 @@ pub struct SftpDrawerController {
     /// The directory request every tab runs; window tests replace it with an
     /// in-memory answer so no server is involved.
     loader: Mutex<SftpDirectoryLoader>,
+    /// The requests that change the server's files; tests replace them the
+    /// same way.
+    operations: Mutex<SftpOperations>,
     runtime: Handle,
     /// The services whose pool a closed drawer releases; `None` when the
     /// loader is injected from memory.
@@ -47,24 +55,41 @@ impl SftpDrawerController {
     /// Builds the controller for a running window.
     pub fn live(services: Arc<AppServices>, wake: SftpWake) -> Self {
         let loader = live_sftp_loader(Arc::clone(&services));
+        let operations = SftpOperations::live(Arc::clone(&services));
         let runtime = services.shared.runtime.clone();
-        Self::create(loader, runtime, Some(services), wake)
+        Self::create(loader, operations, runtime, Some(services), wake)
     }
 
     /// Builds a controller whose directory requests use `loader`, as tests
     /// and previews do.
+    ///
+    /// Its entry operations fail with a plain message, since no server is
+    /// configured; `set_operations` installs the ones a test needs.
     pub fn with_loader(loader: SftpDirectoryLoader, runtime: Handle, wake: SftpWake) -> Self {
-        Self::create(loader, runtime, None, wake)
+        Self::create(loader, SftpOperations::unavailable(), runtime, None, wake)
+    }
+
+    /// Builds a controller whose directory requests and entry operations are
+    /// both injected, as tests do.
+    pub fn with_loader_and_operations(
+        loader: SftpDirectoryLoader,
+        operations: SftpOperations,
+        runtime: Handle,
+        wake: SftpWake,
+    ) -> Self {
+        Self::create(loader, operations, runtime, None, wake)
     }
 
     fn create(
         loader: SftpDirectoryLoader,
+        operations: SftpOperations,
         runtime: Handle,
         services: Option<Arc<AppServices>>,
         wake: SftpWake,
     ) -> Self {
         Self {
             loader: Mutex::new(loader),
+            operations: Mutex::new(operations),
             runtime,
             services,
             wake,
@@ -194,6 +219,17 @@ impl SftpDrawerController {
         self.shared().tabs.get(tab_id).map(read)
     }
 
+    /// Changes one tab's drawer and returns `update`'s answer.
+    pub fn with_state_mut<R>(
+        &self,
+        tab_id: &str,
+        update: impl FnOnce(&mut SftpDrawerState) -> R,
+    ) -> Option<R> {
+        let mut shared = self.shared();
+        let state = shared.tabs.get_mut(tab_id)?;
+        Some(update(state))
+    }
+
     /// The preferences new drawers start with.
     pub fn preferences(&self) -> SftpViewPreferences {
         self.shared().preferences
@@ -240,7 +276,7 @@ impl SftpDrawerController {
         let mut shared = self.shared();
         let state = shared.tabs.get_mut(tab_id)?;
         state.move_selection(delta);
-        let path = state.selected_path.as_deref()?;
+        let path = state.selected_path()?;
         state
             .visible_entries
             .iter()
@@ -251,6 +287,79 @@ impl SftpDrawerController {
     pub fn select(&self, tab_id: &str, path: Option<String>) {
         if let Some(state) = self.shared().tabs.get_mut(tab_id) {
             state.select(path);
+        }
+    }
+
+    /// Selects one row alone, as a plain click does.
+    pub fn select_row(&self, tab_id: &str, path: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.click_row(path);
+        }
+    }
+
+    /// Adds a row to the selection or removes it, as a Cmd- or Ctrl-click
+    /// does.
+    pub fn toggle_row(&self, tab_id: &str, path: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.toggle_row(path);
+        }
+    }
+
+    /// Extends the selection from the anchor to `path`, as a Shift-click
+    /// does.
+    pub fn select_range(&self, tab_id: &str, path: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.select_range_to(path);
+        }
+    }
+
+    /// Selects every visible row.
+    pub fn select_all(&self, tab_id: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.select_all();
+        }
+    }
+
+    /// Clears the selection and the focus.
+    pub fn clear_selection(&self, tab_id: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.clear_selection();
+        }
+    }
+
+    /// Opens `menu` over the tab's table, replacing any other menu.
+    pub fn open_context_menu(&self, tab_id: &str, menu: SftpContextMenuState) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.context_menu = Some(menu);
+        }
+    }
+
+    /// Closes the tab's context menu.
+    pub fn close_context_menu(&self, tab_id: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.context_menu = None;
+        }
+    }
+
+    /// Opens `dialog` on the tab's drawer, replacing whatever was open.
+    pub fn open_dialog(&self, tab_id: &str, dialog: SftpDialogState) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.dialog = dialog;
+            state.context_menu = None;
+        }
+    }
+
+    /// Changes the open dialog through `update`.
+    pub fn update_dialog(&self, tab_id: &str, update: impl FnOnce(&mut SftpDialogState)) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            update(&mut state.dialog);
+        }
+    }
+
+    /// Closes the tab's dialog.
+    pub fn close_dialog(&self, tab_id: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.dialog = SftpDialogState::None;
         }
     }
 
@@ -290,6 +399,31 @@ impl SftpDrawerController {
         *self.loader.lock().unwrap_or_else(PoisonError::into_inner) = loader;
     }
 
+    /// Replaces the entry operations, for tests that never reach a server.
+    #[cfg(test)]
+    pub fn set_operations(&self, operations: SftpOperations) {
+        *self
+            .operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = operations;
+    }
+
+    /// The loader the next request runs, cloned out of its lock.
+    fn loader_snapshot(&self) -> SftpDirectoryLoader {
+        self.loader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The entry operations the next request runs, cloned out of their lock.
+    fn operations_snapshot(&self) -> SftpOperations {
+        self.operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     fn spawn_load(
         &self,
         tab_id: String,
@@ -297,11 +431,7 @@ impl SftpDrawerController {
         path: Option<String>,
         generation: u64,
     ) {
-        let loader = self
-            .loader
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let loader = self.loader_snapshot();
         let wake = Arc::clone(&self.wake);
         let shared = Arc::clone(&self.shared);
         self.runtime.spawn(async move {
@@ -336,4 +466,19 @@ fn apply_outcome(
         Ok(listing) => state.apply_listing(generation, listing),
         Err(error) => state.apply_error(generation, error),
     }
+}
+
+/// Starts a fresh load of the tab's current directory after an operation.
+///
+/// Returns the generation and path of the request the caller must run, or
+/// `None` when the drawer is closed or has never loaded a directory.
+fn begin_refresh(shared: &mut Shared, tab_id: &str) -> Option<(u64, String)> {
+    let state = shared.tabs.get_mut(tab_id)?;
+    if !state.open || state.history.index < 0 {
+        return None;
+    }
+    let path = state.current_path.clone();
+    let generation = state.begin_load(None);
+    shared.next_generation = generation;
+    Some((generation, path))
 }

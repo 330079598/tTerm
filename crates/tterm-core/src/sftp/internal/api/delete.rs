@@ -8,36 +8,52 @@ use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-#[derive(Deserialize)]
+/// One selected entry to delete.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteEntryRequest {
-    path: String,
-    name: String,
-    is_dir: bool,
+    /// The remote path to remove, which may sit below the listing on screen.
+    pub path: String,
+    /// The entry's own name, as the table shows it.
+    pub name: String,
+    /// Whether the path is a folder and must be removed recursively.
+    pub is_dir: bool,
 }
 
-#[derive(Deserialize)]
+/// How a deletion batch removes the entries it was given.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteOptions {
-    command: Option<String>,
-    use_command_delete: bool,
+    /// The remote command to run when command deletion is chosen.
+    pub command: Option<String>,
+    /// Whether the batch runs `command` instead of deleting over SFTP.
+    pub use_command_delete: bool,
 }
 
-#[derive(Serialize)]
+/// What a deletion would remove, before the user confirms it.
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletePreviewResult {
-    command: String,
-    should_prompt_for_command: bool,
-    total_directories: usize,
-    total_entries: usize,
-    total_files: usize,
-    total_truncated: bool,
+    /// The command a command deletion would run.
+    pub command: String,
+    /// Whether the tree is large enough that the UI should offer the command.
+    pub should_prompt_for_command: bool,
+    /// Folders counted by the bounded pre-scan, including selected roots.
+    pub total_directories: usize,
+    /// Files and folders counted by the bounded pre-scan.
+    pub total_entries: usize,
+    /// Files counted by the bounded pre-scan.
+    pub total_files: usize,
+    /// The pre-scan reached its limit, so the totals may be incomplete.
+    pub total_truncated: bool,
 }
 
-#[derive(Serialize)]
+/// The id a started deletion batch reports its progress under.
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteBatchStartResult {
-    batch_id: String,
+    /// Correlates the start, progress and completion events of the batch.
+    pub batch_id: String,
 }
 
 #[derive(Default)]

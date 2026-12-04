@@ -1,21 +1,33 @@
-//! The SFTP drawer's state, its per-tab controller, its directory loader and
-//! the docked view the window draws.
+//! The SFTP drawer's state, its per-tab controller, the directory loader and
+//! entry operations it runs, and the docked view the window draws.
 //!
 //! The controller owns what each tab shows, where it has been and how a
 //! directory request reaches the server. The view reads the active tab's
 //! state and never talks to the network itself; the state transitions below
-//! the view are pure, so they are tested without a window.
+//! the view, including the selection and the dialogs, are pure, so they are
+//! tested without a window.
 
 mod actions;
 pub mod controller;
+pub mod dialog_state;
 pub(crate) mod header;
 pub mod loader;
+pub(crate) mod operations;
 pub mod panel;
 pub(crate) mod path_bar;
 pub(crate) mod resize;
 pub(crate) mod row;
+pub mod selection;
 pub mod state;
 pub(crate) mod table;
 
+#[cfg(test)]
+mod dialog_tests;
+#[cfg(test)]
+mod operations_tests;
+#[cfg(test)]
+mod selection_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;

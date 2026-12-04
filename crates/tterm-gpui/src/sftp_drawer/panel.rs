@@ -265,7 +265,7 @@ impl SftpDrawerView {
             can_go_forward: state.can_go_forward(),
             can_go_up: state.can_go_up(),
             path_editing: state.path_editing,
-            selected_path: state.selected_path.clone(),
+            selected_path: state.selected_path().map(str::to_owned),
             breadcrumbs: state.breadcrumbs(),
         })
     }

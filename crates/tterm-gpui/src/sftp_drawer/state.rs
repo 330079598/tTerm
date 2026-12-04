@@ -4,7 +4,13 @@
 //! load and hands its result back, so a view never waits on the network while
 //! it holds this state.
 
+use std::collections::HashSet;
+
+use tterm_core::events::sftp::SftpEvent;
+use tterm_core::events::sftp::delete::DeleteProgressEvent;
+use tterm_core::sftp::conflict::ConflictPolicy;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
+use tterm_core::sftp::internal::api::conflict::ConflictReport;
 use tterm_core::sftp::internal::types::SftpDirectoryListing;
 use tterm_core::sftp::view::history::{
     EMPTY_SFTP_HISTORY, SftpHistory, SftpHistoryStep, drop_sftp_history_entry, land_sftp_history,
@@ -15,6 +21,9 @@ use tterm_core::sftp::view::sort::{
     DEFAULT_SFTP_VIEW_PREFERENCES, SftpSortColumn, SftpViewPreferences, apply_sftp_view,
     next_sftp_sort,
 };
+
+use super::dialog_state::{SftpConflictDirection, SftpContextMenuState, SftpDialogState};
+use super::selection::{SftpSelection, is_deleted_entry_path};
 
 /// The width a drawer starts at.
 pub const DEFAULT_SFTP_DRAWER_WIDTH: f32 = 420.0;
@@ -46,8 +55,20 @@ pub struct SftpDrawerState {
     pub history: SftpHistory,
     /// The sort order and hidden-file rule.
     pub preferences: SftpViewPreferences,
-    /// The highlighted row's path, for keyboard navigation.
-    pub selected_path: Option<String>,
+    /// The rows selected, the focused row and the range anchor.
+    pub selection: SftpSelection,
+    /// The open row context menu, if any.
+    pub context_menu: Option<SftpContextMenuState>,
+    /// The dialog the drawer shows, if any.
+    pub dialog: SftpDialogState,
+    /// The conflict policy chosen last time, which the next prompt preselects.
+    pub last_conflict_policy: ConflictPolicy,
+    /// Whether a deletion batch is running for this drawer.
+    pub is_deleting: bool,
+    /// The deletion batch whose events this drawer follows.
+    pub active_delete_batch_id: Option<String>,
+    /// The newest progress sample of the active deletion batch.
+    pub delete_progress: Option<DeleteProgressEvent>,
     /// Whether the path bar shows its input.
     pub path_editing: bool,
     /// The generation of the newest request; older answers are discarded.
@@ -70,7 +91,13 @@ impl SftpDrawerState {
             visible_entries: Vec::new(),
             history: EMPTY_SFTP_HISTORY,
             preferences,
-            selected_path: None,
+            selection: SftpSelection::new(),
+            context_menu: None,
+            dialog: SftpDialogState::None,
+            last_conflict_policy: ConflictPolicy::OverwriteIfNewer,
+            is_deleting: false,
+            active_delete_batch_id: None,
+            delete_progress: None,
             path_editing: false,
             load_generation: 0,
             pending_history_target: None,
@@ -102,14 +129,16 @@ impl SftpDrawerState {
 
     /// Shows a finished listing, when it is the newest request's answer.
     ///
+    /// A refresh of the directory on screen keeps whichever selected rows it
+    /// still holds; opening another directory starts with nothing selected.
     /// Returns whether the listing was applied.
     pub fn apply_listing(&mut self, generation: u64, listing: SftpDirectoryListing) -> bool {
         if generation != self.load_generation {
             return false;
         }
+        let previous_path = std::mem::replace(&mut self.current_path, listing.current_path);
         self.loading = false;
         self.error = None;
-        self.current_path = listing.current_path;
         self.parent_path = listing.parent_path;
         self.raw_entries = listing.entries;
         self.visible_entries = apply_sftp_view(&self.raw_entries, self.preferences);
@@ -117,7 +146,12 @@ impl SftpDrawerState {
             Some(index) => land_sftp_history(&self.history, index, &self.current_path),
             None => record_sftp_visit(&self.history, &self.current_path),
         };
-        self.selected_path = None;
+        if previous_path == self.current_path {
+            self.selection.prune(&self.visible_entries);
+        } else {
+            self.selection.clear();
+        }
+        self.context_menu = None;
         self.path_editing = false;
         true
     }
@@ -193,16 +227,16 @@ impl SftpDrawerState {
     /// Moves the highlighted row by `delta` rows, clamped to the table.
     ///
     /// Without a highlighted row, a forward step starts at the first row and
-    /// a backward step at the last.
+    /// a backward step at the last. A step selects the row it lands on alone,
+    /// the way an arrow key in the WebView's table does.
     pub fn move_selection(&mut self, delta: isize) {
         if self.visible_entries.is_empty() {
-            self.selected_path = None;
+            self.selection.clear();
             return;
         }
         let last = self.visible_entries.len() as isize - 1;
         let current = self
-            .selected_path
-            .as_deref()
+            .selected_path()
             .and_then(|path| self.visible_entries.iter().position(|row| row.path == path))
             .map(|index| index as isize);
         let next = match current {
@@ -210,22 +244,144 @@ impl SftpDrawerState {
             None if delta < 0 => last,
             None => 0,
         };
-        self.selected_path = self
+        match self
             .visible_entries
             .get(next as usize)
-            .map(|row| row.path.clone());
+            .map(|row| row.path.clone())
+        {
+            Some(path) => self.selection.click(&path),
+            None => self.selection.clear(),
+        }
     }
 
     /// Highlights `path`, or clears the highlight when no row has it.
     pub fn select(&mut self, path: Option<String>) {
-        self.selected_path =
-            path.filter(|path| self.visible_entries.iter().any(|row| &row.path == path));
+        let path = path.filter(|path| self.visible_entries.iter().any(|row| &row.path == path));
+        match path {
+            Some(path) => self.selection.click(&path),
+            None => self.selection.clear(),
+        }
     }
 
-    /// The highlighted row, when the table still shows it.
+    /// The focused row's path, for keyboard navigation.
+    pub fn selected_path(&self) -> Option<&str> {
+        self.selection.active_path.as_deref()
+    }
+
+    /// Selects `path` alone, as a plain click does.
+    pub fn click_row(&mut self, path: &str) {
+        if self.visible_entries.iter().any(|row| row.path == path) {
+            self.selection.click(path);
+        }
+    }
+
+    /// Adds `path` to the selection or removes it, as a Cmd- or Ctrl-click
+    /// does.
+    pub fn toggle_row(&mut self, path: &str) {
+        if self.visible_entries.iter().any(|row| row.path == path) {
+            self.selection.toggle(path);
+        }
+    }
+
+    /// Extends the selection from the anchor to `path`, as a Shift-click does.
+    pub fn select_range_to(&mut self, path: &str) {
+        self.selection.select_range(&self.visible_entries, path);
+    }
+
+    /// Selects every visible row.
+    pub fn select_all(&mut self) {
+        self.selection.select_all(&self.visible_entries);
+    }
+
+    /// Clears the selection and the focus.
+    pub fn clear_selection(&mut self) {
+        self.selection.clear();
+    }
+
+    /// The focused row, when the table still shows it.
     pub fn selected_entry(&self) -> Option<&SftpDirectoryEntry> {
-        let path = self.selected_path.as_deref()?;
-        self.visible_entries.iter().find(|row| row.path == path)
+        self.selection.active_entry(&self.visible_entries)
+    }
+
+    /// Opens the conflict prompt with the policy chosen last time.
+    pub fn open_conflict(&mut self, direction: SftpConflictDirection, report: ConflictReport) {
+        self.dialog = SftpDialogState::conflict(direction, report, self.last_conflict_policy);
+    }
+
+    /// Changes the conflict policy the open prompt highlights.
+    ///
+    /// The choice is remembered only when the prompt is resolved, so closing
+    /// it without choosing keeps the previous one.
+    pub fn set_conflict_policy(&mut self, policy: ConflictPolicy) {
+        self.dialog.set_conflict_policy(policy);
+    }
+
+    /// Applies one deletion event to this drawer.
+    ///
+    /// The controller routes events by their tab, so a deletion event that
+    /// reaches this drawer belongs to it. Progress and completion are ignored
+    /// when they name another batch than the one this drawer started.
+    /// Returns whether the state changed.
+    pub fn apply_delete_event(&mut self, event: &SftpEvent) -> bool {
+        match event {
+            SftpEvent::DeleteBatchStart { payload, .. } => {
+                self.is_deleting = true;
+                self.error = None;
+                self.active_delete_batch_id = Some(payload.batch_id.clone());
+                self.delete_progress = None;
+                true
+            }
+            SftpEvent::DeleteProgress { payload, .. } => {
+                if !self.follows_delete_batch(&payload.batch_id) {
+                    return false;
+                }
+                self.delete_progress = Some(payload.clone());
+                true
+            }
+            SftpEvent::DeleteBatchComplete { payload, .. } => {
+                if !self.follows_delete_batch(&payload.batch_id) {
+                    return false;
+                }
+                self.is_deleting = false;
+                self.active_delete_batch_id = None;
+                self.delete_progress = None;
+                if let Some(error) = &payload.error {
+                    self.error = Some(error.clone());
+                } else if payload.failed > 0 {
+                    self.error = Some(failed_delete_message(payload.failed));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Removes the entries a started deletion took, and everything beneath
+    /// them, from the listing on screen.
+    ///
+    /// The server's own listing follows when the batch finishes, but the rows
+    /// disappear as soon as the batch starts so the table never shows an entry
+    /// the user just deleted.
+    pub fn optimistically_remove_deleted(&mut self, deleted_paths: &[String]) {
+        if deleted_paths.is_empty() {
+            return;
+        }
+        let deleted: HashSet<String> = deleted_paths.iter().cloned().collect();
+        self.raw_entries
+            .retain(|entry| !is_deleted_entry_path(&entry.path, &deleted));
+        self.recompute_visible();
+        self.selection.remove_deleted(deleted_paths);
+        if self
+            .context_menu
+            .as_ref()
+            .is_some_and(|menu| is_deleted_entry_path(&menu.entry_path, &deleted))
+        {
+            self.context_menu = None;
+        }
+    }
+
+    fn follows_delete_batch(&self, batch_id: &str) -> bool {
+        self.active_delete_batch_id.as_deref() == Some(batch_id)
     }
 
     fn history_target(&self, step: SftpHistoryStep) -> Option<(i32, String)> {
@@ -236,12 +392,17 @@ impl SftpDrawerState {
 
     fn recompute_visible(&mut self) {
         self.visible_entries = apply_sftp_view(&self.raw_entries, self.preferences);
-        if let Some(path) = &self.selected_path
-            && !self.visible_entries.iter().any(|row| &row.path == path)
-        {
-            self.selected_path = None;
-        }
+        self.selection.prune(&self.visible_entries);
     }
+}
+
+/// The message a batch that left entries behind reports.
+///
+/// The drawer state holds no catalogue, so the fallback for a batch that
+/// reports failures without a reason of its own is plain English; a batch
+/// that carries the server's message uses that instead.
+fn failed_delete_message(failed: usize) -> String {
+    format!("Failed to delete {failed} item(s).")
 }
 
 impl Default for SftpDrawerState {

@@ -325,7 +325,7 @@ fn the_width_is_clamped_and_keyboard_selection_stays_inside_the_table() {
 
     state.move_selection(1);
     assert!(
-        state.selected_path.is_none(),
+        state.selected_path().is_none(),
         "an empty table selects nothing"
     );
 
@@ -336,29 +336,29 @@ fn the_width_is_clamped_and_keyboard_selection_stays_inside_the_table() {
         .map(|row| row.path.clone())
         .collect();
     state.move_selection(1);
-    assert_eq!(state.selected_path.as_ref(), Some(&rows[0]));
+    assert_eq!(state.selected_path(), Some(rows[0].as_str()));
     state.move_selection(1);
-    assert_eq!(state.selected_path.as_ref(), Some(&rows[1]));
+    assert_eq!(state.selected_path(), Some(rows[1].as_str()));
     state.move_selection(-1);
-    assert_eq!(state.selected_path.as_ref(), Some(&rows[0]));
+    assert_eq!(state.selected_path(), Some(rows[0].as_str()));
     state.move_selection(-1);
     assert_eq!(
-        state.selected_path.as_ref(),
-        Some(&rows[0]),
+        state.selected_path(),
+        Some(rows[0].as_str()),
         "clamped at the top"
     );
     state.move_selection(100);
     assert_eq!(
-        state.selected_path.as_ref(),
-        Some(rows.last().expect("at least one row")),
+        state.selected_path(),
+        Some(rows.last().expect("at least one row").as_str()),
         "clamped at the bottom"
     );
 
     state.select(None);
     state.move_selection(-1);
     assert_eq!(
-        state.selected_path.as_ref(),
-        Some(rows.last().expect("at least one row")),
+        state.selected_path(),
+        Some(rows.last().expect("at least one row").as_str()),
         "a backward step without a selection starts at the last row"
     );
 
@@ -368,7 +368,7 @@ fn the_width_is_clamped_and_keyboard_selection_stays_inside_the_table() {
         Some(rows[2].clone())
     );
     state.select(Some("/home/user/missing".to_owned()));
-    assert!(state.selected_path.is_none());
+    assert!(state.selected_path().is_none());
     assert!(state.selected_entry().is_none());
 }
 
