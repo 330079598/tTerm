@@ -59,7 +59,7 @@ fn make_workspace(
                 }
                 Ok(())
             }),
-            crate::config_state::echo_local_shells_writer(),
+            crate::config_state::isolated_writers::echo_local_shells_writer(),
         )
     });
     Prototype::new(

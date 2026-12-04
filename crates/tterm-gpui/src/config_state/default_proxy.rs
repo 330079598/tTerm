@@ -9,7 +9,7 @@ use tterm_core::core::blocking::run_blocking;
 
 use super::{ConfigState, pending_save_error};
 #[cfg(test)]
-use super::{DefaultProxyWriter, echo_local_shells_writer};
+use super::{DefaultProxyWriter, isolated_writers::echo_local_shells_writer};
 
 const DEFAULT_PROXY_SAVER_STOPPED: &str =
     "The default proxy saver stopped before it reported a result.";

@@ -62,7 +62,7 @@ fn make_workspace(
             handle,
             scrollback_writer,
             pane_templates_writer,
-            crate::config_state::echo_local_shells_writer(),
+            crate::config_state::isolated_writers::echo_local_shells_writer(),
         )
     });
     Prototype::new(

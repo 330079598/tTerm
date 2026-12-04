@@ -17,11 +17,11 @@ use tterm_core::terminal::pty::TerminalShellProfile;
 use tterm_core::workspace::local_shells::default_shell::default_shell_updates;
 use tterm_core::workspace::local_shells::types::{DefaultShellSettings, LocalShellChoice};
 
+use super::isolated_writers::echo_local_shells_writer;
 use super::{
     CloseBehaviorChanged, CloseBehaviorWriter, ConfigState, DefaultShellWriter, LocalShellsChanged,
     LocalShellsWriter, PaneTemplatesChanged, PaneTemplatesWriter, ScrollbackChanged,
     ScrollbackWriter, ShellListWriter, TerminalFontChanged, TerminalFontWriter,
-    echo_local_shells_writer,
 };
 
 fn runtime() -> tokio::runtime::Runtime {

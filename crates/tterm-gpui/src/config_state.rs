@@ -9,6 +9,13 @@
 
 use std::sync::Arc;
 
+#[cfg(test)]
+use self::isolated_writers::echo_local_shells_writer;
+#[cfg(any(test, all(debug_assertions, feature = "automation")))]
+use self::isolated_writers::{
+    composed_page_saver, echo_terminal_font_writer, isolated_close_behavior_writer,
+    isolated_default_proxy_writer, isolated_default_shell_writer, isolated_shell_list_writer,
+};
 #[cfg(any(test, all(debug_assertions, feature = "automation")))]
 use self::theme::isolated_theme_writer;
 use gpui_kit::{Context, EventEmitter, Task};
@@ -25,10 +32,7 @@ use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::config::theme_file::ThemeSettings;
 use tterm_core::core::blocking::run_blocking;
 use tterm_core::terminal::pty::TerminalShellProfile;
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
-use tterm_core::workspace::local_shells::default_shell::default_shell_updates;
 use tterm_core::workspace::local_shells::types::{DefaultShellSettings, LocalShellChoice};
-
 /// Writes one normalized scrollback setting through the shared core path.
 pub(crate) type ScrollbackWriter = Arc<dyn Fn(u32) -> Result<(), String> + Send + Sync>;
 
@@ -697,83 +701,8 @@ fn terminal_page_saver_stopped() -> String {
     "The terminal page saver stopped before it reported a result.".to_string()
 }
 
-/// Combines the legacy per-field writers into one page edit for tests and
-/// captures that do not use the isolated page writer.
 #[cfg(any(test, all(debug_assertions, feature = "automation")))]
-fn composed_page_saver(
-    scrollback_writer: ScrollbackWriter,
-    font_writer: TerminalFontWriter,
-) -> TerminalPageSaver {
-    Arc::new(move |_previous, settings| {
-        scrollback_writer(settings.scrollback_lines)?;
-        let saved = font_writer(settings.family.clone(), settings.size)?;
-        Ok(TerminalPageSettings {
-            family: saved.family,
-            size: saved.size,
-            ..settings
-        })
-    })
-}
-
-/// A writer for tests that do not persist settings: it keeps the saved shell
-/// alone and reports the platform default.
-#[cfg(test)]
-pub(crate) fn echo_local_shells_writer() -> LocalShellsWriter {
-    Arc::new(|shell| {
-        Ok(SavedLocalShells {
-            local_shells: vec![shell],
-            default_shell: DefaultShellSettings::default(),
-        })
-    })
-}
-
-/// A writer for tests and captures that do not persist settings: it keeps the
-/// shells the state started with and reports the requested default.
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
-fn isolated_default_shell_writer(local_shells: Vec<LocalShell>) -> DefaultShellWriter {
-    Arc::new(move |choice| {
-        Ok(SavedLocalShells {
-            local_shells: local_shells.clone(),
-            default_shell: default_shell_updates(&choice),
-        })
-    })
-}
-
-/// A writer for tests and captures that do not persist settings: it applies
-/// each edit to the shell settings the state started with, so the same core
-/// rules decide an edit without touching a config file.
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
-fn isolated_shell_list_writer(config: &AppConfig) -> ShellListWriter {
-    let config = std::sync::Mutex::new(config.clone());
-    Arc::new(move |edit| {
-        let mut config = config
-            .lock()
-            .map_err(|_| "The isolated shell list writer was poisoned".to_string())?;
-        tterm_core::config::local_shells_file::apply_shell_list_edit(&mut config, &edit)?;
-        Ok(SavedShellLists::from(&*config))
-    })
-}
-
-/// A writer for tests and captures that do not persist settings: it accepts
-/// the requested close behavior without touching a config file.
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
-fn isolated_close_behavior_writer() -> CloseBehaviorWriter {
-    Arc::new(|_| Ok(()))
-}
-
-/// A writer for tests and captures that do not persist settings: it accepts
-/// the requested default proxy without touching a config file.
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
-fn isolated_default_proxy_writer() -> DefaultProxyWriter {
-    Arc::new(|_| Ok(()))
-}
-
-/// A writer for tests and captures that do not persist settings: it reports
-/// the requested font back without touching a config file.
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
-fn echo_terminal_font_writer() -> TerminalFontWriter {
-    Arc::new(|family, size| Ok(SavedTerminalFont { family, size }))
-}
+pub(crate) mod isolated_writers;
 
 mod close_behavior;
 mod default_proxy;

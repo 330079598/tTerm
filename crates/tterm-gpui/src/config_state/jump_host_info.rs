@@ -91,7 +91,7 @@ impl ConfigState {
             runtime,
             Arc::new(|_| Ok(())),
             Arc::new(|_| Ok(())),
-            super::echo_local_shells_writer(),
+            super::isolated_writers::echo_local_shells_writer(),
         );
         state.jump_host_info_writer = writer;
         state
