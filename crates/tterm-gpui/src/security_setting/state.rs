@@ -53,13 +53,23 @@ pub enum UnlockPurpose {
 /// A destructive change waiting for the user to confirm it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecurityConfirmKind {
-    SwitchToMemory,
-    SwitchToSystem,
     ResetSavedPasswords,
     RemoveRecoveryPassword,
-    DeleteSavedSecret { key: String, label: String },
-    DeleteVaultKey { id: String, name: String },
-    DeleteKnownHosts { ids: Vec<i64>, count: usize },
+    DeleteSavedSecret {
+        key: String,
+        label: String,
+    },
+    /// `used_by` names the connections that sign in with the key, so the
+    /// question can warn before their ability to connect disappears.
+    DeleteVaultKey {
+        id: String,
+        name: String,
+        used_by: Vec<String>,
+    },
+    DeleteKnownHosts {
+        ids: Vec<i64>,
+        count: usize,
+    },
 }
 
 /// Where an imported private key comes from.
@@ -138,16 +148,56 @@ impl RenameKeyDraft {
     }
 }
 
+/// The vault operation whose `VERIFICATION_REQUIRED` error started the
+/// prompt, so a successful verification can run it once more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingVerifiedAction {
+    /// Shows this saved password.
+    RevealSecret(String),
+    /// Removes the recovery password in automatic mode.
+    RemoveRecoveryPassword,
+    /// Writes this vault key to `path`, with its certificate beside it when
+    /// `has_certificate` is set.
+    ExportVaultKey {
+        id: String,
+        path: String,
+        has_certificate: bool,
+    },
+}
+
+impl PendingVerifiedAction {
+    /// The grant the core operation needs before it runs again.
+    pub fn purpose(&self) -> VerificationPurpose {
+        match self {
+            Self::RevealSecret(_) => VerificationPurpose::Reveal,
+            Self::RemoveRecoveryPassword | Self::ExportVaultKey { .. } => {
+                VerificationPurpose::Sensitive
+            }
+        }
+    }
+}
+
 /// The prompt that confirms the person at the keyboard before a saved
 /// password is shown or leaves the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerificationPromptState {
     pub purpose: VerificationPurpose,
-    /// The saved password a successful verification reveals again.
-    pub pending_secret_key: Option<String>,
+    /// The operation a successful verification runs again.
+    pub pending_action: PendingVerifiedAction,
     pub password: String,
     pub error: Option<String>,
     pub submitting: bool,
+}
+
+/// The green feedback banner for the last action that succeeded.
+///
+/// The text is translated when the action finishes rather than when the
+/// banner is drawn, because some messages carry the file path or the name the
+/// action worked on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecurityNotice {
+    pub title: String,
+    pub description: Option<String>,
 }
 
 /// The status shown before the first read completes: locked, in the mode a
@@ -187,6 +237,8 @@ pub struct SecuritySettingState {
     pub known_hosts_query: String,
     pub selected_known_host_ids: Vec<i64>,
     pub known_hosts_error: Option<String>,
+    /// The last action's success message, until the next action or dismissal.
+    pub notice: Option<SecurityNotice>,
     pub confirm: Option<SecurityConfirmKind>,
     pub import_key: Option<ImportKeyDraft>,
     pub rename_key: Option<RenameKeyDraft>,
@@ -212,12 +264,43 @@ impl Default for SecuritySettingState {
             known_hosts_query: String::new(),
             selected_known_host_ids: Vec::new(),
             known_hosts_error: None,
+            notice: None,
             confirm: None,
             import_key: None,
             rename_key: None,
             verification: None,
         }
     }
+}
+
+/// The line under a known host's endpoint: the connection that trusted it,
+/// if any, then the algorithm and when it was trusted.
+///
+/// Jump hosts are trusted per endpoint and have no connection name, which
+/// must not leave an empty part that prints a leading separator.
+pub fn known_host_details(profile_name: Option<&str>, algorithm: &str, trusted: &str) -> String {
+    [profile_name, Some(algorithm), Some(trusted)]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Whether the timer that started when a saved password was revealed still
+/// owns the page.
+///
+/// A newer reveal, a lock, a reset, a delete or closing the page bumps one of
+/// the two counters, so the old timer must not hide the password that is
+/// shown now.
+pub fn reveal_timer_is_current(
+    open: bool,
+    generation: u64,
+    timer_generation: u64,
+    reveal_generation: u64,
+    timer_reveal_generation: u64,
+) -> bool {
+    open && generation == timer_generation && reveal_generation == timer_reveal_generation
 }
 
 impl SecuritySettingState {

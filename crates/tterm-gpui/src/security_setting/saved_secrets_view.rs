@@ -14,8 +14,20 @@ use super::view_common::{badge, card, card_heading, icon_button};
 use super::{
     SAVED_SECRET_COPY_PREFIX, SAVED_SECRET_DELETE_PREFIX, SAVED_SECRET_REVEAL_ERROR_ID,
     SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRET_VALUE_PREFIX,
-    SAVED_SECRETS_CARD_ID, SAVED_SECRETS_COUNT_ID, SAVED_SECRETS_EMPTY_ID, SecuritySetting,
+    SAVED_SECRETS_CARD_ID, SAVED_SECRETS_COUNT_ID, SAVED_SECRETS_EMPTY_ID,
+    SAVED_SECRETS_VERIFICATION_METHOD_ID, SecuritySetting,
 };
+
+/// The catalogue key explaining how showing or exporting a saved password is
+/// confirmed on this device.
+pub(super) fn verification_method_key(method: &str) -> TranslationKey {
+    match method {
+        "system" if cfg!(target_os = "macos") => keys::security::VERIFY_METHOD_SYSTEM_MAC,
+        "system" => keys::security::VERIFY_METHOD_SYSTEM,
+        "masterPassword" => keys::security::VERIFY_METHOD_MASTER_PASSWORD,
+        _ => keys::security::VERIFY_METHOD_NONE,
+    }
+}
 
 /// The saved passwords linked to current profiles.
 pub(super) fn render(
@@ -26,18 +38,34 @@ pub(super) fn render(
     let colors = theme.colors;
     let title = page.text(cx, keys::security::SAVED_PASSWORDS);
     let description = page.text(cx, keys::security::SAVED_PASSWORDS_DESCRIPTION);
+    let method = (page.state.storage_mode() != "memory").then(|| {
+        let key = verification_method_key(&page.state.status.verification_method);
+        page.text(cx, key)
+    });
     let count = page.translated(
         cx,
         TranslationRequest::new(keys::security::SAVED_PASSWORD_COUNT)
             .count(page.state.saved_secrets.len() as f64),
     );
+    let mut heading = card_heading(theme, title, description);
+    if let Some(method) = method {
+        heading = heading.child(
+            div()
+                .id(SAVED_SECRETS_VERIFICATION_METHOD_ID)
+                .debug_selector(|| SAVED_SECRETS_VERIFICATION_METHOD_ID.to_string())
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(method),
+        );
+    }
     let mut body = div().flex().flex_col().gap(px(12.0)).child(
         div()
             .flex()
             .items_start()
             .justify_between()
             .gap(px(12.0))
-            .child(card_heading(theme, title, description))
+            .child(heading)
             .child(div().flex_shrink(0.0).child(badge(
                 theme,
                 SAVED_SECRETS_COUNT_ID.to_string(),

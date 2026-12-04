@@ -14,6 +14,7 @@ impl SecuritySetting {
         &mut self,
         id: String,
         name: String,
+        has_certificate: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -41,7 +42,54 @@ impl SecuritySetting {
                     let Some(path) = selected else {
                         return;
                     };
-                    this.export_key(id.clone(), path.to_string_lossy().into_owned(), cx);
+                    this.export_key(
+                        id.clone(),
+                        path.to_string_lossy().into_owned(),
+                        has_certificate,
+                        cx,
+                    );
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Asks for the certificate file that belongs to one vault key, then
+    /// stores it with the key.
+    pub fn choose_certificate_dialog(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prompt = self.text(cx, keys::security::IMPORT_KEY_CERTIFICATE);
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        let generation = self.generation;
+        let open = self.open;
+        cx.spawn_in(window, async move |this, cx| {
+            let selected = match receiver.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let _ = cx.update(|_, app| {
+                let _ = this.update(app, |this, cx| {
+                    if !open || !this.open || this.generation != generation {
+                        return;
+                    }
+                    let Some(path) = selected else {
+                        return;
+                    };
+                    this.set_key_certificate(
+                        id.clone(),
+                        Some(path.to_string_lossy().into_owned()),
+                        cx,
+                    );
                     cx.notify();
                 });
             });

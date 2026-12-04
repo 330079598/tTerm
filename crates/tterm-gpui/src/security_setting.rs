@@ -8,6 +8,7 @@
 //! the page drops them together with the state that named them.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Subscription, Window};
 use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
@@ -18,7 +19,7 @@ use crate::config_state::ConfigState;
 use crate::locale::Locale;
 
 use self::inputs::SecurityInputs;
-use self::state::SecuritySettingState;
+use self::state::{SecurityNotice, SecuritySettingState};
 
 pub mod actions;
 mod dialogs;
@@ -43,6 +44,13 @@ mod view_common;
 
 /// The whole panel and its debug selectors.
 pub const PAGE_ID: &str = "settings-security-page";
+
+/// The success banner above the cards and its dismiss button.
+pub const SECURITY_NOTICE_ID: &str = "settings-security-notice";
+pub const SECURITY_NOTICE_DISMISS_ID: &str = "settings-security-notice-dismiss";
+
+/// How long a revealed saved password stays visible before it hides itself.
+pub const REVEAL_VISIBLE: Duration = Duration::from_secs(10);
 
 // Saved passwords: the status, the mode choices and the keyring alert.
 pub const STORAGE_SECTION_ID: &str = "settings-security-storage";
@@ -93,6 +101,8 @@ pub const VAULT_ERROR_ID: &str = "settings-security-error";
 pub const SAVED_SECRETS_CARD_ID: &str = "settings-security-saved-secrets";
 pub const SAVED_SECRETS_COUNT_ID: &str = "settings-security-saved-secrets-count";
 pub const SAVED_SECRETS_EMPTY_ID: &str = "settings-security-saved-secrets-empty";
+pub const SAVED_SECRETS_VERIFICATION_METHOD_ID: &str =
+    "settings-security-saved-secrets-verification-method";
 pub const SAVED_SECRET_REVEAL_ERROR_ID: &str = "settings-security-reveal-error";
 pub const SAVED_SECRET_ROW_PREFIX: &str = "settings-security-secret-row-";
 pub const SAVED_SECRET_VALUE_PREFIX: &str = "settings-security-secret-value-";
@@ -108,7 +118,10 @@ pub const SSH_KEYS_NOTICE_ID: &str = "settings-security-ssh-keys-notice";
 pub const SSH_KEYS_EMPTY_ID: &str = "settings-security-ssh-keys-empty";
 pub const SSH_KEYS_ERROR_ID: &str = "settings-security-ssh-keys-error";
 pub const SSH_KEY_ROW_PREFIX: &str = "settings-security-key-row-";
+pub const SSH_KEY_COPY_PUBLIC_PREFIX: &str = "settings-security-ssh-key-copy-public-";
 pub const SSH_KEY_RENAME_PREFIX: &str = "settings-security-key-rename-";
+pub const SSH_KEY_CERT_PREFIX: &str = "settings-security-ssh-key-cert-";
+pub const SSH_KEY_REMOVE_CERT_PREFIX: &str = "settings-security-ssh-key-remove-cert-";
 pub const SSH_KEY_EXPORT_PREFIX: &str = "settings-security-key-export-";
 pub const SSH_KEY_DELETE_PREFIX: &str = "settings-security-key-delete-";
 
@@ -181,6 +194,15 @@ pub struct SecuritySetting {
     pub(super) open: bool,
     /// Changes on every open and close, so a late result is dropped.
     pub(super) generation: u64,
+    /// Changes whenever the revealed password is hidden or replaced, so only
+    /// the timer of the newest reveal may hide it.
+    pub(super) reveal_generation: u64,
+    /// How long a revealed password stays visible; tests shorten it.
+    pub(super) reveal_timeout: Duration,
+    /// Set when a submitted master password must leave its field, which can
+    /// only happen on the next render because the write finishes without a
+    /// window.
+    pub(super) clear_password_inputs_pending: bool,
     _locale_observer: Option<Subscription>,
 }
 
@@ -204,6 +226,9 @@ impl SecuritySetting {
             focus: cx.focus_handle(),
             open: false,
             generation: 0,
+            reveal_generation: 0,
+            reveal_timeout: REVEAL_VISIBLE,
+            clear_password_inputs_pending: false,
             _locale_observer: Some(observer),
         }
     }
@@ -229,6 +254,7 @@ impl SecuritySetting {
         }
         self.open = true;
         self.generation = self.generation.wrapping_add(1);
+        self.clear_password_inputs_pending = false;
         self.state = SecuritySettingState {
             prompt_unlock_on_startup: self.config.read(cx).prompt_unlock_vault_on_startup(),
             ..SecuritySettingState::default()
@@ -254,6 +280,8 @@ impl SecuritySetting {
             return false;
         }
         self.generation = self.generation.wrapping_add(1);
+        self.reveal_generation = self.reveal_generation.wrapping_add(1);
+        self.clear_password_inputs_pending = false;
         self.inputs = None;
         self.state = SecuritySettingState::default();
         self.open = false;
@@ -287,7 +315,12 @@ impl SecuritySetting {
         true
     }
 
-    pub fn render(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // A vault write finishes without a window, so its fields are emptied
+        // here, before anything can draw the typed password again.
+        if std::mem::take(&mut self.clear_password_inputs_pending) {
+            self.clear_vault_fields(window, cx);
+        }
         view::render(self, window, cx)
     }
 
@@ -311,5 +344,30 @@ impl SecuritySetting {
                 eprintln!("tterm-gpui: failed to translate a security message: {error}");
                 request.key.as_str().to_string()
             })
+    }
+
+    /// Publishes the success banner for the action that just finished.
+    pub(crate) fn show_notice(
+        &mut self,
+        title: TranslationKey,
+        description: Option<String>,
+        cx: &App,
+    ) {
+        self.state.notice = Some(SecurityNotice {
+            title: self.text(cx, title),
+            description,
+        });
+    }
+
+    /// Hides the success banner without running anything else.
+    pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        self.state.notice = None;
+        cx.notify();
+    }
+
+    /// Shortens the reveal timeout so a test does not wait ten seconds.
+    #[cfg(test)]
+    pub(crate) fn set_reveal_timeout(&mut self, timeout: Duration) {
+        self.reveal_timeout = timeout;
     }
 }

@@ -56,7 +56,7 @@ const RESULT_ROW_PAD_Y: f32 = 10.0;
 
 pub(super) fn page(
     page: &mut SettingsPage,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SettingsPage>,
 ) -> AnyElement {
     if !page.open {
@@ -415,7 +415,7 @@ fn focus_ring_shadow(ring: gpui_kit::Hsla) -> Vec<gpui_kit::BoxShadow> {
 
 fn content(
     page: &mut SettingsPage,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SettingsPage>,
 ) -> Stateful<Div> {
     let mut panel = div()

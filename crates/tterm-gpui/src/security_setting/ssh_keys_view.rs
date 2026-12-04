@@ -13,8 +13,9 @@ use tterm_ui::tokens::gpui::hsla;
 use super::file_picker::short_fingerprint;
 use super::view_common::{action_button, badge, card, card_heading, hint};
 use super::{
-    SSH_KEY_DELETE_PREFIX, SSH_KEY_EXPORT_PREFIX, SSH_KEY_RENAME_PREFIX, SSH_KEY_ROW_PREFIX,
-    SSH_KEYS_CARD_ID, SSH_KEYS_COUNT_ID, SSH_KEYS_EMPTY_ID, SSH_KEYS_ERROR_ID, SSH_KEYS_IMPORT_ID,
+    SSH_KEY_CERT_PREFIX, SSH_KEY_COPY_PUBLIC_PREFIX, SSH_KEY_DELETE_PREFIX, SSH_KEY_EXPORT_PREFIX,
+    SSH_KEY_REMOVE_CERT_PREFIX, SSH_KEY_RENAME_PREFIX, SSH_KEY_ROW_PREFIX, SSH_KEYS_CARD_ID,
+    SSH_KEYS_COUNT_ID, SSH_KEYS_EMPTY_ID, SSH_KEYS_ERROR_ID, SSH_KEYS_IMPORT_ID,
     SSH_KEYS_NOTICE_ID, SecuritySetting,
 };
 
@@ -284,7 +285,8 @@ fn certificate_label(
     )
 }
 
-/// A key's rename, export and delete buttons.
+/// A key's rename, certificate, export and delete buttons, and the copy of
+/// its public half.
 fn key_actions(
     page: &SecuritySetting,
     key: &VaultKeySummary,
@@ -294,20 +296,46 @@ fn key_actions(
     let theme = page.theme;
     let id = key.id.clone();
     let name = key.name.clone();
+    let has_certificate = key.has_certificate;
+    let copy_selector = format!("{SSH_KEY_COPY_PUBLIC_PREFIX}{id}");
     let rename_selector = format!("{SSH_KEY_RENAME_PREFIX}{id}");
+    let cert_selector = format!("{SSH_KEY_CERT_PREFIX}{id}");
+    let remove_cert_selector = format!("{SSH_KEY_REMOVE_CERT_PREFIX}{id}");
     let export_selector = format!("{SSH_KEY_EXPORT_PREFIX}{id}");
     let delete_selector = format!("{SSH_KEY_DELETE_PREFIX}{id}");
+    let copy_label = page.text(cx, keys::security::KEYS_COPY_PUBLIC_KEY);
     let rename_label = page.text(cx, keys::security::KEYS_RENAME);
+    let cert_label = page.text(
+        cx,
+        if has_certificate {
+            keys::security::KEYS_REPLACE_CERTIFICATE
+        } else {
+            keys::security::KEYS_ADD_CERTIFICATE
+        },
+    );
+    let remove_cert_label = page.text(cx, keys::security::KEYS_REMOVE_CERTIFICATE);
     let export_label = page.text(cx, keys::security::KEYS_EXPORT);
     let delete_label = page.text(cx, keys::security::KEYS_DELETE);
+    let copy_target = id.clone();
     let rename_target = (id.clone(), name.clone());
-    let export_target = (id, name);
+    let cert_target = id.clone();
+    let remove_cert_target = id.clone();
+    let export_target = (id, name, has_certificate);
     let delete_target = key.clone();
-    div()
+    let mut actions = div()
         .flex()
         .flex_shrink(0.0)
         .items_center()
         .gap(px(2.0))
+        .child(action_button(
+            theme,
+            copy_selector,
+            copy_label,
+            Variant::Ghost,
+            busy,
+            cx,
+            move |this, _, cx| this.copy_public_key(&copy_target, cx),
+        ))
         .child(action_button(
             theme,
             rename_selector,
@@ -321,6 +349,31 @@ fn key_actions(
         ))
         .child(action_button(
             theme,
+            cert_selector,
+            cert_label,
+            Variant::Ghost,
+            busy,
+            cx,
+            move |this, window, cx| {
+                this.choose_certificate_dialog(cert_target.clone(), window, cx);
+            },
+        ));
+    if has_certificate {
+        actions = actions.child(action_button(
+            theme,
+            remove_cert_selector,
+            remove_cert_label,
+            Variant::Ghost,
+            busy,
+            cx,
+            move |this, _, cx| {
+                this.set_key_certificate(remove_cert_target.clone(), None, cx);
+            },
+        ));
+    }
+    actions
+        .child(action_button(
+            theme,
             export_selector,
             export_label,
             Variant::Ghost,
@@ -330,6 +383,7 @@ fn key_actions(
                 this.export_key_dialog(
                     export_target.0.clone(),
                     export_target.1.clone(),
+                    export_target.2,
                     window,
                     cx,
                 );

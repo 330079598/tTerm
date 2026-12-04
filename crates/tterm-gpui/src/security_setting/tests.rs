@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::TestAppContext;
 use gpui_kit::prelude::*;
+use tterm_core::i18n::keys;
 use tterm_core::paths::AppPaths;
 use tterm_core::profiles::storage::upsert_profile;
 use tterm_core::profiles::types::SavedProfile;
@@ -14,9 +15,10 @@ use tterm_core::ssh::store::KnownHostEntry;
 use tterm_platform::verification::UserVerification;
 
 use super::actions;
+use super::saved_secrets_view::verification_method_key;
 use super::state::{
     ImportKeyDraft, ImportKeySource, RenameKeyDraft, SecuritySettingState, UnlockPurpose,
-    VaultAction,
+    VaultAction, known_host_details, reveal_timer_is_current,
 };
 use super::validation::{
     ImportKeySubmission, ImportKeyValidationError, PasswordValidationError,
@@ -671,6 +673,83 @@ fn a_busy_action_blocks_a_second_one_until_it_finishes() {
     assert!(state.submitting());
 }
 
+#[test]
+fn known_host_details_leave_out_a_missing_connection_name() {
+    assert_eq!(
+        known_host_details(Some("Work"), "ssh-ed25519", "trusted 2026-01-01"),
+        "Work · ssh-ed25519 · trusted 2026-01-01"
+    );
+    // A jump host is trusted per endpoint, so its line starts with the
+    // algorithm instead of an empty part that prints a leading separator.
+    assert_eq!(
+        known_host_details(None, "ssh-ed25519", "trusted 2026-01-01"),
+        "ssh-ed25519 · trusted 2026-01-01"
+    );
+    assert_eq!(
+        known_host_details(Some(""), "ed25519", "trusted"),
+        "ed25519 · trusted"
+    );
+}
+
+#[test]
+fn known_hosts_filter_matches_a_connection_name_alone() {
+    let mut state = SecuritySettingState {
+        known_hosts: vec![
+            host(
+                1,
+                "example.com",
+                22,
+                "ssh-ed25519",
+                "SHA256:AbCdEf",
+                Some("Prod"),
+            ),
+            host(2, "10.0.0.4", 2222, "rsa-sha2-512", "SHA256:ZzYyXx", None),
+        ],
+        known_hosts_query: "prod".to_string(),
+        ..SecuritySettingState::default()
+    };
+
+    assert_eq!(
+        state
+            .filtered_known_hosts()
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    state.known_hosts_query = "work".to_string();
+    assert!(
+        state.filtered_known_hosts().is_empty(),
+        "the jump host has no connection name to match"
+    );
+}
+
+#[test]
+fn a_reveal_timer_is_stale_after_a_newer_reveal_a_lock_or_a_close() {
+    assert!(reveal_timer_is_current(true, 3, 3, 5, 5));
+    assert!(!reveal_timer_is_current(false, 3, 3, 5, 5));
+    assert!(!reveal_timer_is_current(true, 4, 3, 5, 5));
+    assert!(!reveal_timer_is_current(true, 3, 3, 6, 5));
+}
+
+#[test]
+fn the_verification_method_line_follows_the_device() {
+    assert_eq!(
+        verification_method_key("masterPassword"),
+        keys::security::VERIFY_METHOD_MASTER_PASSWORD
+    );
+    assert_eq!(
+        verification_method_key("none"),
+        keys::security::VERIFY_METHOD_NONE
+    );
+    let system = if cfg!(target_os = "macos") {
+        keys::security::VERIFY_METHOD_SYSTEM_MAC
+    } else {
+        keys::security::VERIFY_METHOD_SYSTEM
+    };
+    assert_eq!(verification_method_key("system"), system);
+}
+
 mod support;
 
 use gpui_kit::Entity;
@@ -679,16 +758,17 @@ use gpui_kit::test::TestWindowExt as _;
 use tterm_core::ssh::key_vault::VaultKeySummary;
 use tterm_core::ssh::secret_store::saved::SavedSecretEntry;
 
-use super::state::{SecurityConfirmKind, VerificationPromptState};
+use super::state::{PendingVerifiedAction, SecurityConfirmKind, VerificationPromptState};
 use super::{
     CHOOSE_PASSWORD_CARD_ID, CHOOSE_PASSWORD_SUBMIT_ID, CONFIRM_CANCEL_ID, CONFIRM_DIALOG_ID,
     IMPORT_DIALOG_ID, IMPORT_NAME_ID, IMPORT_PATH_ID, KEYRING_ALERT_ID, KNOWN_HOST_TOGGLE_PREFIX,
     KNOWN_HOSTS_CARD_ID, LOCK_CARD_ID, MASTER_PASSWORD_CARD_ID, MODE_MEMORY_ID, MODE_PASSWORD_ID,
     MODE_SYSTEM_ID, PAGE_ID, RENAME_DIALOG_ID, RENAME_NAME_ID, SAVED_SECRET_COPY_PREFIX,
-    SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRETS_CARD_ID, SSH_KEY_ROW_PREFIX,
-    SSH_KEYS_CARD_ID, STARTUP_PROMPT_CARD_ID, STORAGE_SECTION_ID, SYSTEM_UNLOCK_CARD_ID,
-    SYSTEM_UNLOCK_RESET_ID, SYSTEM_UNLOCK_RETRY_ID, UNLOCK_CARD_ID, UNLOCK_PASSWORD_ID,
-    UNLOCK_SUBMIT_ID, VERIFY_DIALOG_ID, VERIFY_PASSWORD_ID,
+    SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRETS_CARD_ID,
+    SECURITY_NOTICE_DISMISS_ID, SECURITY_NOTICE_ID, SSH_KEY_ROW_PREFIX, SSH_KEYS_CARD_ID,
+    STARTUP_PROMPT_CARD_ID, STORAGE_SECTION_ID, SYSTEM_UNLOCK_CARD_ID, SYSTEM_UNLOCK_RESET_ID,
+    SYSTEM_UNLOCK_RETRY_ID, UNLOCK_CARD_ID, UNLOCK_CONFIRM_PASSWORD_ID, UNLOCK_NEW_PASSWORD_ID,
+    UNLOCK_PASSWORD_ID, UNLOCK_SUBMIT_ID, VERIFY_DIALOG_ID, VERIFY_PASSWORD_ID,
 };
 
 /// A page drawn from `state`, then checked for the selectors it should show.
@@ -903,7 +983,7 @@ fn the_verification_dialog_renders_the_master_password_field(cx: &mut TestAppCon
     let state = SecuritySettingState {
         verification: Some(VerificationPromptState {
             purpose: VerificationPurpose::Reveal,
-            pending_secret_key: Some("profile-1".to_string()),
+            pending_action: PendingVerifiedAction::RevealSecret("profile-1".to_string()),
             password: String::new(),
             error: None,
             submitting: false,
@@ -1016,4 +1096,399 @@ fn submitting_an_empty_import_dialog_reports_the_missing_file(cx: &mut TestAppCo
             .and_then(|draft| draft.error)
     });
     assert_eq!(error.as_deref(), Some("Choose a private key file."));
+}
+
+#[gpui_kit::test]
+fn a_master_password_verification_opens_the_prompt_for_each_pending_action(
+    cx: &mut TestAppContext,
+) {
+    let (_fixture, page) = support::page(cx);
+    let mut state = state_with(status("password", true, true, false));
+    state.status.verification_method = "masterPassword".to_string();
+    page.update(cx, |page, _| page.state = state);
+
+    let cases = [
+        (
+            PendingVerifiedAction::RevealSecret("profile-1".to_string()),
+            VerificationPurpose::Reveal,
+        ),
+        (
+            PendingVerifiedAction::RemoveRecoveryPassword,
+            VerificationPurpose::Sensitive,
+        ),
+        (
+            PendingVerifiedAction::ExportVaultKey {
+                id: "key-1".to_string(),
+                path: "/tmp/id_ed25519".to_string(),
+                has_certificate: true,
+            },
+            VerificationPurpose::Sensitive,
+        ),
+    ];
+    for (action, purpose) in cases {
+        let handled = page.update(cx, |page, cx| {
+            page.state.verification = None;
+            page.handle_verification_required(
+                &format!("{VERIFICATION_REQUIRED}masterPassword"),
+                action.clone(),
+                cx,
+            )
+        });
+        assert!(handled);
+        let (verification, confirm) = cx.read(|app| {
+            let page = page.read(app);
+            (page.state.verification.clone(), page.state.confirm.clone())
+        });
+        let prompt = verification.expect("the master password prompt opens");
+        assert_eq!(prompt.purpose, purpose);
+        assert_eq!(prompt.pending_action, action);
+        assert_eq!(confirm, None, "no confirmation dialog is opened first");
+    }
+}
+
+#[gpui_kit::test]
+fn a_system_verification_runs_without_opening_the_password_prompt(cx: &mut TestAppContext) {
+    let (_fixture, page) = support::page(cx);
+    let mut state = state_with(status("system", true, true, false));
+    state.status.verification_method = "system".to_string();
+    page.update(cx, |page, _| page.state = state);
+
+    let handled = page.update(cx, |page, cx| {
+        page.handle_verification_required(
+            &format!("{VERIFICATION_REQUIRED}system"),
+            PendingVerifiedAction::RemoveRecoveryPassword,
+            cx,
+        )
+    });
+    assert!(handled);
+    let (verification, busy) = cx.read(|app| {
+        let page = page.read(app);
+        (page.state.verification.clone(), page.state.busy_action)
+    });
+    assert_eq!(
+        verification, None,
+        "Touch ID and Windows Hello never open the master password dialog"
+    );
+    assert_eq!(busy, Some(VaultAction::VerifyUser));
+}
+
+#[gpui_kit::test]
+fn an_ordinary_error_does_not_start_verification(cx: &mut TestAppContext) {
+    let (_fixture, page) = support::page(cx);
+    page.update(cx, |page, _| {
+        page.state = state_with(status("password", true, true, false));
+    });
+
+    let handled = page.update(cx, |page, cx| {
+        page.handle_verification_required(
+            "The key file is damaged.",
+            PendingVerifiedAction::RemoveRecoveryPassword,
+            cx,
+        )
+    });
+    assert!(!handled);
+    assert!(cx.read(|app| page.read(app).state.verification.is_none()));
+}
+
+#[gpui_kit::test]
+fn the_delete_key_question_names_the_connections_that_use_it(cx: &mut TestAppContext) {
+    let (_fixture, page) = support::page(cx);
+    let mut used = listed_state();
+    used.confirm = Some(SecurityConfirmKind::DeleteVaultKey {
+        id: "key-1".to_string(),
+        name: "work-key".to_string(),
+        used_by: vec!["Work".to_string(), "Laptop".to_string()],
+    });
+    page.update(cx, |page, _| page.state = used);
+    let (title, description) = page.update(cx, |page, cx| super::dialogs::confirm_text(page, cx));
+    assert_eq!(title, "Delete this key?");
+    assert!(description.contains("work-key"));
+    assert!(
+        description.contains("Work, Laptop"),
+        "the warning names every connection that would lose the key: {description}"
+    );
+
+    let mut unused = listed_state();
+    unused.confirm = Some(SecurityConfirmKind::DeleteVaultKey {
+        id: "key-1".to_string(),
+        name: "work-key".to_string(),
+        used_by: Vec::new(),
+    });
+    page.update(cx, |page, _| page.state = unused);
+    let (_, description) = page.update(cx, |page, cx| super::dialogs::confirm_text(page, cx));
+    assert!(description.contains("work-key"));
+    assert!(
+        !description.contains("is used by"),
+        "a key no connection uses gets the plain question: {description}"
+    );
+}
+
+#[gpui_kit::test]
+fn choosing_a_storage_mode_switches_without_a_confirmation(cx: &mut TestAppContext) {
+    let (_fixture, page, visual) = drawn(cx, listed_state());
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| page.request_storage_mode("memory", cx));
+    });
+
+    let (confirm, busy) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (page.state.confirm.clone(), page.state.busy_action)
+    });
+    assert_eq!(confirm, None, "the reference tab does not ask again");
+    assert_eq!(busy, Some(VaultAction::ModeChange));
+}
+
+#[gpui_kit::test]
+fn setting_the_first_master_password_checks_both_fields_before_unlocking(cx: &mut TestAppContext) {
+    let (_fixture, page, visual) = drawn(cx, state_with(status("password", false, false, false)));
+
+    assert_drawn(
+        visual,
+        &[
+            UNLOCK_CARD_ID,
+            UNLOCK_NEW_PASSWORD_ID,
+            UNLOCK_CONFIRM_PASSWORD_ID,
+        ],
+    );
+    assert!(
+        visual.debug_bounds(UNLOCK_PASSWORD_ID).is_none(),
+        "the first password is typed twice, not once"
+    );
+
+    visual.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.set_input(
+                |inputs| &inputs.unlock_new_password,
+                "one".to_string(),
+                window,
+                cx,
+            );
+            page.set_input(
+                |inputs| &inputs.unlock_confirm_password,
+                "two".to_string(),
+                window,
+                cx,
+            );
+            page.submit_unlock(window, cx);
+        });
+    });
+    let (error, busy) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (page.state.error.clone(), page.state.busy_action)
+    });
+    assert_eq!(error.as_deref(), Some("New passwords do not match"));
+    assert_eq!(busy, None, "a mismatch never reaches the vault");
+}
+
+#[gpui_kit::test]
+fn the_success_banner_reports_an_action_and_can_be_dismissed(cx: &mut TestAppContext) {
+    let (_fixture, page, visual) = drawn(cx, listed_state());
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            let description = page.text(cx, keys::security::UNLOCKED_DESCRIPTION);
+            page.show_notice(keys::security::UNLOCKED, Some(description), cx);
+        });
+    });
+    visual.update(|window, cx| window.render_frame(cx));
+    assert_drawn(visual, &[SECURITY_NOTICE_ID, SECURITY_NOTICE_DISMISS_ID]);
+    let notice = visual.update(|_, cx| page.read(cx).state.notice.clone());
+    let notice = notice.expect("the banner is published");
+    assert_eq!(notice.title, "Saved passwords unlocked");
+    assert_eq!(
+        notice.description.as_deref(),
+        Some("Saved passwords can be used now.")
+    );
+
+    support::click(visual, SECURITY_NOTICE_DISMISS_ID);
+    assert!(visual.update(|_, cx| page.read(cx).state.notice.is_none()));
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            let description = page.text(cx, keys::security::LOCKED_DESCRIPTION);
+            page.show_notice(keys::security::LOCKED, Some(description), cx);
+            page.lock(cx);
+        });
+    });
+    assert!(
+        visual.update(|_, cx| page.read(cx).state.notice.is_none()),
+        "starting the next action clears the old banner"
+    );
+}
+
+#[gpui_kit::test]
+fn a_revealed_password_hides_itself_and_an_older_timer_cannot_hide_a_newer_one(
+    cx: &mut TestAppContext,
+) {
+    let (_fixture, page, visual) = drawn(cx, listed_state());
+    let short = std::time::Duration::from_millis(100);
+    let long = std::time::Duration::from_millis(600);
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.set_reveal_timeout(short);
+            page.start_reveal_timer(cx);
+        });
+    });
+    // A newer reveal replaces the shown password and starts its own timer.
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.hide_revealed_secret(cx);
+            page.state.revealed_secret_key = Some("profile-1".to_string());
+            page.state.revealed_password = Some("second".to_string());
+            page.set_reveal_timeout(long);
+            page.start_reveal_timer(cx);
+        });
+    });
+
+    visual
+        .executor()
+        .advance_clock(short + std::time::Duration::from_millis(50));
+    while visual.executor().tick() {}
+    assert_eq!(
+        visual.update(|_, cx| page.read(cx).state.revealed_password.clone()),
+        Some("second".to_string()),
+        "the timer of the replaced reveal must not hide the newer one"
+    );
+
+    visual.executor().advance_clock(long);
+    while visual.executor().tick() {}
+    let (key, password) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (
+            page.state.revealed_secret_key.clone(),
+            page.state.revealed_password.clone(),
+        )
+    });
+    assert_eq!(key, None);
+    assert_eq!(password, None);
+}
+
+#[gpui_kit::test]
+fn a_submitted_password_leaves_its_field_on_the_next_render(cx: &mut TestAppContext) {
+    let (_fixture, page, visual) = drawn(cx, listed_state());
+
+    visual.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.set_input(
+                |inputs| &inputs.current_password,
+                "old-secret".to_string(),
+                window,
+                cx,
+            );
+            page.clear_password_inputs_pending = true;
+        });
+    });
+    visual.update(|window, cx| window.render_frame(cx));
+
+    let (text, pending) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (
+            page.input_text(cx, |inputs| &inputs.current_password),
+            page.clear_password_inputs_pending,
+        )
+    });
+    assert!(text.is_empty(), "the submitted password is gone");
+    assert!(!pending, "the request is spent after the render");
+}
+
+#[gpui_kit::test]
+fn a_reveal_that_fails_while_locked_says_to_unlock_first(cx: &mut TestAppContext) {
+    let state = SecuritySettingState {
+        saved_secrets: vec![saved_secret("profile-1", "Work password", "ssh")],
+        ..state_with(status("password", false, true, false))
+    };
+    let (_fixture, page, visual) = drawn(cx, state);
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.toggle_reveal(saved_secret("profile-1", "Work password", "ssh"), cx);
+        });
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let error = loop {
+        visual.run_until_parked();
+        let error = visual.update(|_, cx| page.read(cx).state().reveal_error.clone());
+        if let Some(error) = error {
+            break error;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the reveal reports back"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert_eq!(
+        error,
+        "Unable to show the saved password. Unlock saved passwords first."
+    );
+}
+
+#[test]
+fn the_verification_dialog_explains_what_the_grant_is_for() {
+    assert_eq!(
+        super::verification_dialog::description_key(VerificationPurpose::Reveal),
+        keys::security::VERIFY_REVEAL_DESCRIPTION
+    );
+    assert_eq!(
+        super::verification_dialog::description_key(VerificationPurpose::Sensitive),
+        keys::USER_VERIFICATION_SENSITIVE_DESC
+    );
+}
+
+#[gpui_kit::test]
+fn every_action_that_forgets_a_reveal_bumps_its_generation(cx: &mut TestAppContext) {
+    let (_fixture, page, visual) = drawn(cx, listed_state());
+    let mut generation = visual.update(|_, cx| page.read(cx).reveal_generation);
+
+    visual.update(|_, cx| page.update(cx, |page, cx| page.hide_revealed_secret(cx)));
+    let hidden = visual.update(|_, cx| page.read(cx).reveal_generation);
+    assert!(hidden > generation, "hiding a password retires its timer");
+    generation = hidden;
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            // The lock above is still reporting back; an idle page is what a
+            // person clicks in next.
+            page.state.busy_action = None;
+            page.lock(cx);
+        });
+    });
+    let locked = visual.update(|_, cx| page.read(cx).reveal_generation);
+    assert!(locked > generation, "locking retires the reveal timer");
+    generation = locked;
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.state.busy_action = None;
+            page.reset_saved_passwords(cx);
+        });
+    });
+    let reset = visual.update(|_, cx| page.read(cx).reveal_generation);
+    assert!(reset > generation, "resetting retires the reveal timer");
+    generation = reset;
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.state.busy_action = None;
+            page.request_delete_secret(saved_secret("profile-1", "Work password", "ssh"), cx);
+            page.confirm(cx);
+        });
+    });
+    let deleted = visual.update(|_, cx| page.read(cx).reveal_generation);
+    assert!(deleted > generation, "deleting retires the reveal timer");
+    generation = deleted;
+
+    visual.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.state.busy_action = None;
+            page.close_page(window, cx);
+        });
+    });
+    let closed = visual.update(|_, cx| page.read(cx).reveal_generation);
+    assert!(
+        closed > generation,
+        "closing the page retires the reveal timer"
+    );
 }

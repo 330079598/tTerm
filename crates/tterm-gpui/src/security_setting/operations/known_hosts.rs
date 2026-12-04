@@ -1,6 +1,8 @@
 //! The known-hosts list's reload, search, selection and delete actions.
 
 use gpui_kit::Context;
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::ssh::store::KnownHostEntry;
 
 use super::super::SecuritySetting;
@@ -62,15 +64,32 @@ impl SecuritySetting {
         if ids.is_empty() {
             return;
         }
+        self.state.notice = None;
         let deleting = ids.clone();
+        let removed: Vec<KnownHostEntry> = self
+            .state
+            .known_hosts
+            .iter()
+            .filter(|entry| ids.contains(&entry.id))
+            .cloned()
+            .collect();
         let handle = self.runtime().spawn(actions::delete_known_hosts(ids));
-        self.spawn(cx, handle, move |this, result, _cx| match result {
+        self.spawn(cx, handle, move |this, result, cx| match result {
             Ok(_) => {
                 this.state
                     .known_hosts
                     .retain(|entry| !deleting.contains(&entry.id));
                 this.state.prune_known_host_selection();
                 this.state.known_hosts_error = None;
+                let description = removed.first().map(|entry| {
+                    let host = format!("{}:{}", entry.host, entry.port);
+                    this.translated(
+                        cx,
+                        TranslationRequest::new(keys::security::KNOWN_HOSTS_DELETED_DESCRIPTION)
+                            .arguments(&[("host", ArgumentValue::Text(&host))]),
+                    )
+                });
+                this.show_notice(keys::security::KNOWN_HOSTS_DELETED, description, cx);
             }
             Err(error) => this.state.known_hosts_error = Some(error),
         });

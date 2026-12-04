@@ -234,15 +234,13 @@ fn confirm_footer(page: &SecuritySetting, cx: &mut Context<SecuritySetting>) -> 
 }
 
 /// The confirmation's title and the question it asks.
-fn confirm_text(page: &SecuritySetting, cx: &App) -> (String, String) {
+pub(super) fn confirm_text(page: &SecuritySetting, cx: &App) -> (String, String) {
     let Some(confirm) = page.state.confirm.as_ref() else {
         return (String::new(), String::new());
     };
     let title = page.text(
         cx,
         match confirm {
-            SecurityConfirmKind::SwitchToMemory => keys::security::MODE_MEMORY,
-            SecurityConfirmKind::SwitchToSystem => keys::security::MODE_SYSTEM,
             SecurityConfirmKind::ResetSavedPasswords => keys::security::RESET_TITLE,
             SecurityConfirmKind::RemoveRecoveryPassword => keys::security::REMOVE_RECOVERY,
             SecurityConfirmKind::DeleteSavedSecret { .. } => keys::security::DELETE_SAVED_SECRET,
@@ -253,12 +251,6 @@ fn confirm_text(page: &SecuritySetting, cx: &App) -> (String, String) {
         },
     );
     let description = match confirm {
-        SecurityConfirmKind::SwitchToMemory => {
-            page.text(cx, keys::security::MODE_DESCRIPTION_MEMORY)
-        }
-        SecurityConfirmKind::SwitchToSystem => {
-            page.text(cx, keys::security::MODE_DESCRIPTION_SYSTEM)
-        }
         SecurityConfirmKind::ResetSavedPasswords => page.text(cx, keys::security::RESET_CONFIRM),
         SecurityConfirmKind::RemoveRecoveryPassword => {
             page.text(cx, keys::security::REMOVE_RECOVERY_CONFIRM)
@@ -268,11 +260,24 @@ fn confirm_text(page: &SecuritySetting, cx: &App) -> (String, String) {
             TranslationRequest::new(keys::security::DELETE_SAVED_SECRET_CONFIRM)
                 .arguments(&[("label", ArgumentValue::Text(label))]),
         ),
-        SecurityConfirmKind::DeleteVaultKey { name, .. } => page.translated(
-            cx,
-            TranslationRequest::new(keys::security::KEYS_DELETE_CONFIRM)
-                .arguments(&[("name", ArgumentValue::Text(name))]),
-        ),
+        SecurityConfirmKind::DeleteVaultKey { name, used_by, .. } => {
+            if used_by.is_empty() {
+                page.translated(
+                    cx,
+                    TranslationRequest::new(keys::security::KEYS_DELETE_CONFIRM)
+                        .arguments(&[("name", ArgumentValue::Text(name))]),
+                )
+            } else {
+                let names = used_by.join(", ");
+                page.translated(
+                    cx,
+                    TranslationRequest::new(keys::security::KEYS_DELETE_CONFIRM_USED).arguments(&[
+                        ("name", ArgumentValue::Text(name)),
+                        ("names", ArgumentValue::Text(&names)),
+                    ]),
+                )
+            }
+        }
         SecurityConfirmKind::DeleteKnownHosts { ids, count } => {
             known_hosts_question(page, ids, *count, cx)
         }
@@ -306,9 +311,6 @@ fn known_hosts_question(page: &SecuritySetting, ids: &[i64], count: usize, cx: &
 /// The word on the confirmation's primary button.
 fn confirm_action_label(page: &SecuritySetting, cx: &App) -> String {
     let key = match page.state.confirm.as_ref() {
-        Some(SecurityConfirmKind::SwitchToMemory | SecurityConfirmKind::SwitchToSystem) => {
-            keys::COMMON_OK
-        }
         Some(SecurityConfirmKind::ResetSavedPasswords) => keys::security::RESET,
         Some(SecurityConfirmKind::RemoveRecoveryPassword) => keys::security::REMOVE_RECOVERY,
         _ => keys::COMMON_DELETE,

@@ -242,7 +242,11 @@ impl SettingsPage {
     }
 
     /// Renders the page body. The title bar stays mounted above it.
-    pub(super) fn render_page(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         shell::page(self, window, cx)
     }
 

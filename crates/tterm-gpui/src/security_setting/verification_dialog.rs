@@ -4,6 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, KeyDownEvent, Window, div, px};
 use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::ssh::secret_store::verification::VerificationPurpose;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 
@@ -13,6 +14,16 @@ use super::{
     SecuritySetting, VERIFY_CANCEL_ID, VERIFY_DIALOG_ID, VERIFY_ERROR_ID, VERIFY_PASSWORD_ID,
     VERIFY_SUBMIT_ID, VERIFY_TRAP_ID,
 };
+
+/// The line explaining what the verification protects: showing a saved
+/// password, or letting saved passwords leave the app.
+pub(super) fn description_key(purpose: VerificationPurpose) -> TranslationKey {
+    if purpose == VerificationPurpose::Reveal {
+        keys::security::VERIFY_REVEAL_DESCRIPTION
+    } else {
+        keys::USER_VERIFICATION_SENSITIVE_DESC
+    }
+}
 
 /// The prompt that confirms the person at the keyboard before a saved
 /// password is shown.
@@ -26,14 +37,7 @@ pub(super) fn render(
         return div().into_any_element();
     };
     let title = page.text(cx, keys::USER_VERIFICATION_TITLE);
-    let description = page.text(
-        cx,
-        if prompt.purpose == VerificationPurpose::Reveal {
-            keys::security::VERIFY_REVEAL_DESCRIPTION
-        } else {
-            keys::USER_VERIFICATION_SENSITIVE_DESC
-        },
-    );
+    let description = page.text(cx, description_key(prompt.purpose));
     let label_text = page.text(cx, keys::security::MASTER_PASSWORD);
     let input = page.input(|inputs| &inputs.verify_password);
     let mut body = div().flex().flex_col().gap(px(10.0));

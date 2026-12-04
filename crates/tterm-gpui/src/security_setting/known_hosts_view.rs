@@ -11,6 +11,7 @@ use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::SecuritySetting;
+use super::state::known_host_details;
 use super::view_common::{action_button, badge, card, card_heading, hint, text_input};
 use super::{
     KNOWN_HOST_DELETE_PREFIX, KNOWN_HOST_ROW_PREFIX, KNOWN_HOST_TOGGLE_PREFIX, KNOWN_HOSTS_CARD_ID,
@@ -186,11 +187,7 @@ fn host_row(
     );
     let jump = page.text(cx, keys::security::KNOWN_HOSTS_JUMP_HOST);
     let delete = page.text(cx, keys::security::KNOWN_HOSTS_DELETE);
-    let details = format!(
-        "{} · {} · {trusted}",
-        entry.profile_name.clone().unwrap_or_default(),
-        entry.algorithm
-    );
+    let details = known_host_details(entry.profile_name.as_deref(), &entry.algorithm, &trusted);
     let id = entry.id;
     let target = entry.clone();
     div()

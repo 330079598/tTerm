@@ -164,10 +164,14 @@ fn mode_chip(
         .role(Role::Button)
         .aria_selected(selected)
         .aria_label(label.clone())
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if !disabled {
-                this.request_storage_mode(mode, cx);
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if disabled {
+                return;
             }
+            // The fields never outlive the switch, so a typed master password
+            // cannot be submitted by the form the other mode shows.
+            this.clear_vault_fields(window, cx);
+            this.request_storage_mode(mode, cx);
         }))
         .child(label)
 }
@@ -307,7 +311,7 @@ fn status_label(page: &SecuritySetting, cx: &App) -> String {
     page.text(cx, key)
 }
 
-fn mode_description_key(mode: &str) -> TranslationKey {
+pub(super) fn mode_description_key(mode: &str) -> TranslationKey {
     match mode {
         "password" => keys::security::MODE_DESCRIPTION_PASSWORD,
         "memory" => keys::security::MODE_DESCRIPTION_MEMORY,
