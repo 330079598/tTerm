@@ -88,6 +88,7 @@ fn every_gpui_key_exists_in_both_languages() {
     for key in keys::ALL
         .iter()
         .chain(keys::proxies::ALL)
+        .chain(keys::security::ALL)
         .chain(keys::sftp::ALL)
         .chain(keys::tunnels::ALL)
     {
