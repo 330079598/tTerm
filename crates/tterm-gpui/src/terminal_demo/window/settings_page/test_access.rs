@@ -5,6 +5,7 @@ use super::*;
 use crate::clipboard_setting::ClipboardDraft;
 use crate::command_marks_setting::CommandMarksDraft;
 use crate::proxy_setting::ProxySetting;
+use crate::security_setting::SecuritySetting;
 use tterm_core::config::theme_file::ThemeSettings;
 
 impl SettingsPage {
@@ -21,6 +22,11 @@ impl SettingsPage {
     #[cfg(test)]
     pub(crate) fn proxies(&self) -> Option<&Entity<ProxySetting>> {
         self.proxies.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn security(&self) -> Option<&Entity<SecuritySetting>> {
+        self.security.as_ref()
     }
 
     #[cfg(test)]

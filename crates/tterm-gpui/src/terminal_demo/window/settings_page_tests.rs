@@ -15,6 +15,7 @@ mod proxies;
 mod routes;
 mod scrollback;
 mod search;
+mod security;
 mod theme_library;
 mod theme_library_smoke;
 mod theme_page;
@@ -33,6 +34,7 @@ use tterm_core::config::scrollback::resolve_scrollback_lines;
 use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::i18n::keys;
 use tterm_core::ssh::secret_store::types::SecretBackendStatus;
+use tterm_core::ssh::secret_store::types::SecretStoreState;
 use tterm_core::workspace::local_shells::types::DefaultShellSettings;
 use tterm_core::workspace::tab_groups::{PaneNode, SplitOrientation};
 
@@ -53,7 +55,7 @@ use crate::local_shells_setting::{
     PAGE_ADD_ID as LOCAL_SHELLS_ADD_ID, PAGE_SECTION_ID as LOCAL_SHELLS_SECTION_ID,
     SAVE_ID as LOCAL_SHELLS_SAVE_ID,
 };
-use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime, test_runtime_with_secrets};
 
 fn test_shell() -> CommandSpec {
     #[cfg(windows)]
@@ -330,6 +332,17 @@ fn harness_with_options<'a>(
     config: AppConfig,
     writers: HarnessWriters,
 ) -> Harness<'a> {
+    harness_with_secrets(cx, config, writers, None)
+}
+
+/// Whether the harness starts a runtime whose saved passwords use a test's
+/// own state instead of the one that probes the machine's credential store.
+fn harness_with_secrets<'a>(
+    cx: &'a mut TestAppContext,
+    config: AppConfig,
+    writers: HarnessWriters,
+    secrets: Option<SecretStoreState>,
+) -> Harness<'a> {
     let HarnessWriters {
         scrollback,
         writes,
@@ -339,7 +352,10 @@ fn harness_with_options<'a>(
         page,
         theme,
     } = writers;
-    let mut runtime = test_runtime();
+    let mut runtime = match secrets {
+        Some(secrets) => test_runtime_with_secrets(secrets),
+        None => test_runtime(),
+    };
     let events = std::mem::replace(
         &mut runtime.events,
         tokio::sync::mpsc::unbounded_channel().1,

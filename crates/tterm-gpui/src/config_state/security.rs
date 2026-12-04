@@ -96,6 +96,13 @@ impl ConfigState {
         state.prompt_unlock_vault_writer = writer;
         state
     }
+
+    /// Replaces the startup prompt writer of a state built through another
+    /// harness, so a test can observe the write without touching the config.
+    #[cfg(test)]
+    pub(crate) fn set_prompt_unlock_vault_writer(&mut self, writer: PromptUnlockVaultWriter) {
+        self.prompt_unlock_vault_writer = writer;
+    }
 }
 
 fn prompt_unlock_saver_stopped() -> String {

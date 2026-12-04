@@ -71,12 +71,14 @@ pub(super) fn start() -> Result<GpuiRuntime, String> {
     let (sender, event_rx) = mpsc::unbounded_channel();
     let events: Arc<dyn EventSink> = Arc::new(GpuiEventSink { sender });
     let (adapters, bridge) = native_bridge::production_platform();
-    let (services, secrets) = build_services(
+    let secrets = tterm_core::ssh::secret_store::types::SecretStoreState::new();
+    let services = build_services(
         Arc::clone(&paths),
         Arc::clone(&identity),
         events,
         runtime.handle().clone(),
         Some(adapters),
+        secrets.clone(),
     );
     secrets.initialize(identity.as_ref(), &paths.data_dir);
 
@@ -94,12 +96,9 @@ fn build_services(
     events: Arc<dyn EventSink>,
     runtime: tokio::runtime::Handle,
     adapters: Option<PlatformAdapters>,
-) -> (
-    Arc<AppServices>,
-    tterm_core::ssh::secret_store::types::SecretStoreState,
-) {
+    secrets: tterm_core::ssh::secret_store::types::SecretStoreState,
+) -> Arc<AppServices> {
     let prompts = Arc::new(tterm_core::prompts::PromptBroker::new(Arc::clone(&events)));
-    let secrets = tterm_core::ssh::secret_store::types::SecretStoreState::new();
     tterm_core::ssh::key_vault::install(secrets.clone());
     let process = Arc::new(exit::GpuiProcess::new(Arc::clone(&events)));
     let mut platform = platform::services(identity.as_ref(), process);
@@ -150,11 +149,21 @@ fn build_services(
     // wait would only delay the exit request and emit a second WillQuit.
     services.app.quit.set_save_before_quit(false);
     services.validate_wiring();
-    (services, secrets)
+    services
 }
 
 #[cfg(test)]
 pub(super) fn test_runtime() -> GpuiRuntime {
+    test_runtime_with_secrets(tterm_core::ssh::secret_store::types::SecretStoreState::new())
+}
+
+/// A test runtime whose saved passwords use the given state, so a test can fix
+/// the credential store's availability instead of letting the page probe the
+/// machine's real one.
+#[cfg(test)]
+pub(super) fn test_runtime_with_secrets(
+    secrets: tterm_core::ssh::secret_store::types::SecretStoreState,
+) -> GpuiRuntime {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT_TEST_DATA: AtomicU32 = AtomicU32::new(1);
@@ -177,7 +186,14 @@ pub(super) fn test_runtime() -> GpuiRuntime {
         .expect("build GPUI test runtime");
     let (sender, events) = mpsc::unbounded_channel();
     let sink: Arc<dyn EventSink> = Arc::new(GpuiEventSink { sender });
-    let (services, _) = build_services(paths, identity, sink, runtime.handle().clone(), None);
+    let services = build_services(
+        paths,
+        identity,
+        sink,
+        runtime.handle().clone(),
+        None,
+        secrets,
+    );
     GpuiRuntime {
         services,
         events,
