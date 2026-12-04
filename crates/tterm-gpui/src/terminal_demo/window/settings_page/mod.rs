@@ -6,6 +6,7 @@
 //! native client actually implements; unimplemented sections stay out rather
 //! than appearing as dead entries.
 
+mod appearance;
 mod data_migration;
 mod proxies;
 mod route;
@@ -33,16 +34,19 @@ use self::tabs::{SettingsSection, SettingsTab};
 use crate::appearance_setting::{AppearancePageSubmit, AppearanceSetting};
 use crate::clipboard_setting::ClipboardSetting;
 use crate::command_marks_setting::CommandMarksSetting;
+use crate::config_state::ConfigState;
 use crate::data_migration_setting::DataMigrationSetting;
 use crate::font_setting::{FontPageSubmit, FontSetting};
 use crate::general_setting::GeneralSetting;
 use crate::local_shells_setting::LocalShellsSetting;
 use crate::locale::Locale;
+use crate::pane_appearance_setting::PaneAppearanceSetting;
 use crate::proxy_setting::ProxySetting;
 use crate::scrollback_setting::{ScrollbackPageSubmit, ScrollbackSetting};
 use crate::security_setting::SecuritySetting;
 use crate::tab_appearance_setting::TabAppearanceSetting;
 use crate::theme_setting::ThemeSetting;
+use crate::window_appearance_setting::WindowAppearanceSetting;
 
 pub(super) const SETTINGS_PAGE_ID: &str = "settings-page";
 pub(super) const SETTINGS_OPEN_BUTTON_ID: &str = "settings-page-open";
@@ -81,10 +85,15 @@ pub(super) const SETTINGS_SCROLLBACK_ERROR_ID: &str = "settings-scrollback-error
 pub(super) struct SettingsPage {
     locale: Entity<Locale>,
     theme: Theme,
+    /// The live configuration, read for the interface scale and written by the
+    /// page editors through their own save paths.
+    config: Entity<ConfigState>,
     scrollback: Entity<ScrollbackSetting>,
     font: Entity<FontSetting>,
     theme_setting: Entity<ThemeSetting>,
+    window_appearance: Entity<WindowAppearanceSetting>,
     tab_appearance: Entity<TabAppearanceSetting>,
+    pane_appearance: Entity<PaneAppearanceSetting>,
     appearance: Entity<AppearanceSetting>,
     clipboard: Entity<ClipboardSetting>,
     command_marks: Entity<CommandMarksSetting>,
@@ -131,8 +140,12 @@ impl SettingsPage {
         let font = cx.new(|cx| FontSetting::new(config.clone(), locale.clone(), theme, cx));
         let theme_setting =
             cx.new(|cx| ThemeSetting::new(config.clone(), locale.clone(), theme, cx));
+        let window_appearance =
+            cx.new(|cx| WindowAppearanceSetting::new(config.clone(), locale.clone(), theme, cx));
         let tab_appearance =
             cx.new(|cx| TabAppearanceSetting::new(config.clone(), locale.clone(), theme, cx));
+        let pane_appearance =
+            cx.new(|cx| PaneAppearanceSetting::new(config.clone(), locale.clone(), theme, cx));
         let appearance =
             cx.new(|cx| AppearanceSetting::new(config.clone(), locale.clone(), theme, cx));
         let clipboard =
@@ -158,9 +171,14 @@ impl SettingsPage {
             cx.new(|cx| SecuritySetting::new(services, config.clone(), locale.clone(), theme, cx))
         });
         cx.observe(&scrollback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&config, |_, _, cx| cx.notify()).detach();
         cx.observe(&font, |_, _, cx| cx.notify()).detach();
         cx.observe(&theme_setting, |_, _, cx| cx.notify()).detach();
+        cx.observe(&window_appearance, |_, _, cx| cx.notify())
+            .detach();
         cx.observe(&tab_appearance, |_, _, cx| cx.notify()).detach();
+        cx.observe(&pane_appearance, |_, _, cx| cx.notify())
+            .detach();
         cx.observe(&appearance, |_, _, cx| cx.notify()).detach();
         cx.observe(&clipboard, |_, _, cx| cx.notify()).detach();
         cx.observe(&command_marks, |_, _, cx| cx.notify()).detach();
@@ -179,10 +197,13 @@ impl SettingsPage {
         Self {
             locale,
             theme,
+            config,
             scrollback,
             font,
             theme_setting,
+            window_appearance,
             tab_appearance,
+            pane_appearance,
             appearance,
             clipboard,
             command_marks,
@@ -361,7 +382,7 @@ impl SettingsPage {
             command_marks: command_marks.command_marks,
             local_unix_shell_integration: command_marks.local_unix_shell_integration,
         };
-        let config = self.scrollback.read(cx).config_entity();
+        let config = self.config.clone();
         let task = config.update(cx, |config, cx| config.save_terminal_page(settings, cx));
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;

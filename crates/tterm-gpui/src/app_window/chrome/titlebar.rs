@@ -29,6 +29,7 @@ pub struct TitleBar {
     tools: Option<AnyElement>,
     on_action: Option<ActionHandler>,
     control_labels: Option<buttons::ControlLabels>,
+    background_alpha: f32,
 }
 
 impl TitleBar {
@@ -40,6 +41,7 @@ impl TitleBar {
             tools: None,
             on_action: None,
             control_labels: None,
+            background_alpha: 1.0,
         }
     }
 
@@ -67,6 +69,14 @@ impl TitleBar {
         self
     }
 
+    /// Sets how opaque the bar's fill is. A window that blurs behind it paints
+    /// the bar at the saved bar opacity so the tint reads over the desktop;
+    /// an opaque window keeps the default of `1.0`.
+    pub fn background_alpha(mut self, alpha: f32) -> Self {
+        self.background_alpha = alpha.clamp(0.0, 1.0);
+        self
+    }
+
     pub fn render(self, window: &Window) -> Div {
         let Self {
             title,
@@ -75,6 +85,7 @@ impl TitleBar {
             tools,
             on_action,
             control_labels,
+            background_alpha,
         } = self;
         let platform = Platform::current();
         let server_decorations = matches!(platform, Platform::Linux)
@@ -157,7 +168,7 @@ impl TitleBar {
             .h(px(BAR_HEIGHT))
             .flex()
             .items_center()
-            .bg(hsla(theme.colors.titlebar, 1.0))
+            .bg(hsla(theme.colors.titlebar, background_alpha))
             .child(left)
             .child(drag)
             .child(right)
@@ -208,9 +219,33 @@ pub(crate) fn layout(platform: Platform, server_decorations: bool) -> ChromeLayo
 
 #[cfg(test)]
 mod tests {
-    use super::{TRAFFIC_LIGHT_INSET, layout};
+    use super::{TRAFFIC_LIGHT_INSET, TitleBar, layout};
     use crate::app_window::Platform;
     use crate::app_window::chrome::BAR_HEIGHT;
+    use tterm_ui::tokens::palette::DARK;
+
+    #[test]
+    fn the_bar_is_opaque_until_a_translucent_alpha_is_set() {
+        assert_eq!(TitleBar::new("title", DARK).background_alpha, 1.0);
+        assert_eq!(
+            TitleBar::new("title", DARK)
+                .background_alpha(0.75)
+                .background_alpha,
+            0.75
+        );
+        assert_eq!(
+            TitleBar::new("title", DARK)
+                .background_alpha(-0.5)
+                .background_alpha,
+            0.0
+        );
+        assert_eq!(
+            TitleBar::new("title", DARK)
+                .background_alpha(1.5)
+                .background_alpha,
+            1.0
+        );
+    }
 
     #[test]
     fn macos_reserves_the_traffic_lights_without_app_buttons() {

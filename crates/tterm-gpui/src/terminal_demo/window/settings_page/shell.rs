@@ -21,6 +21,7 @@ use tterm_ui::components::icons::{
 use tterm_ui::components::input::caret::caret_overlay;
 use tterm_ui::components::input::field_fill;
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::search;
 use super::tabs::{SETTINGS_SECTIONS, SettingsSection, SettingsTab};
@@ -65,6 +66,7 @@ pub(super) fn page(
         return div().into_any_element();
     }
     let colors = page.theme.colors;
+    let typography = UiTypography::for_scale(page.ui_scale_percent(cx));
     let searching = page.has_query();
     let body: AnyElement = if searching {
         let results = page.results(cx);
@@ -72,6 +74,7 @@ pub(super) fn page(
     } else {
         content(page, window, cx).into_any_element()
     };
+    let (body_size, body_line) = typography.body();
     div()
         .id(SETTINGS_PAGE_ID)
         .debug_selector(|| SETTINGS_PAGE_ID.to_string())
@@ -80,15 +83,15 @@ pub(super) fn page(
         .flex_col()
         .bg(hsla(colors.background, 1.0))
         .text_color(hsla(colors.foreground, 1.0))
-        .text_size(px(13.0))
-        .line_height(px(18.2))
-        .child(header(page, window, cx))
+        .text_size(body_size)
+        .line_height(body_line)
+        .child(header(page, window, typography, cx))
         .child(
             div()
                 .min_h(px(0.0))
                 .flex()
                 .flex_1()
-                .child(sidebar(page, window, cx))
+                .child(sidebar(page, window, typography, cx))
                 .child(body),
         )
         .children(super::proxies::proxies_dialog(page, window, cx))
@@ -99,10 +102,12 @@ pub(super) fn page(
 fn header(
     page: &mut SettingsPage,
     window: &Window,
+    typography: UiTypography,
     cx: &mut Context<SettingsPage>,
 ) -> Stateful<Div> {
     let colors = page.theme.colors;
     let title = search::text(page.locale.read(cx), keys::SETTINGS_TITLE);
+    let title_size = typography.px(18.0);
     div()
         .id(SETTINGS_HEADER_ID)
         .debug_selector(|| SETTINGS_HEADER_ID.to_string())
@@ -124,8 +129,8 @@ fn header(
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .text_size(px(18.0))
-                .line_height(px(18.0))
+                .text_size(title_size)
+                .line_height(title_size)
                 .font_weight(FontWeight(600.0))
                 .child(icon(SETTINGS, hsla(colors.foreground, 1.0), TITLE_ICON))
                 .child(title),
@@ -211,6 +216,7 @@ fn search_field(
 fn sidebar(
     page: &mut SettingsPage,
     window: &Window,
+    typography: UiTypography,
     cx: &mut Context<SettingsPage>,
 ) -> Stateful<Div> {
     let colors = page.theme.colors;
@@ -219,6 +225,7 @@ fn sidebar(
         groups = groups.child(sidebar_group(
             page,
             window,
+            typography,
             keys::SETTINGS_CATEGORIES_WORKSPACE,
             &[(
                 SETTINGS_TAB_PROXIES_ID,
@@ -232,6 +239,7 @@ fn sidebar(
         .child(sidebar_group(
             page,
             window,
+            typography,
             keys::SETTINGS_CATEGORIES_EXPERIENCE,
             &[
                 (
@@ -255,6 +263,7 @@ fn sidebar(
         .child(sidebar_group(
             page,
             window,
+            typography,
             keys::SETTINGS_CATEGORIES_DATA,
             &[
                 (
@@ -275,6 +284,7 @@ fn sidebar(
         .child(sidebar_group(
             page,
             window,
+            typography,
             keys::general::CATEGORIES_APPLICATION,
             &[(
                 SETTINGS_TAB_GENERAL_ID,
@@ -304,6 +314,7 @@ fn sidebar(
 fn sidebar_group(
     page: &mut SettingsPage,
     window: &Window,
+    typography: UiTypography,
     heading_key: TranslationKey,
     tabs: &[(&'static str, SettingsTab, TranslationKey)],
     cx: &mut Context<SettingsPage>,
@@ -312,7 +323,9 @@ fn sidebar_group(
     let heading = search::text(page.locale.read(cx), heading_key);
     let mut items = div().flex().flex_col().gap(px(2.0));
     for (id, tab, label_key) in tabs {
-        items = items.child(sidebar_tab(page, window, id, *tab, *label_key, cx));
+        items = items.child(sidebar_tab(
+            page, window, typography, id, *tab, *label_key, cx,
+        ));
     }
     div()
         .flex()
@@ -336,6 +349,7 @@ fn group_heading(colors: tterm_ui::tokens::palette::Colors, label: String) -> Di
 fn sidebar_tab(
     page: &mut SettingsPage,
     window: &Window,
+    typography: UiTypography,
     id: &'static str,
     tab: SettingsTab,
     label_key: TranslationKey,
@@ -343,6 +357,8 @@ fn sidebar_tab(
 ) -> Stateful<Div> {
     let colors = page.theme.colors;
     let label = search::text(page.locale.read(cx), label_key);
+    let label_size = typography.px(13.0);
+    let label_line = typography.px(18.2);
     let selected = page.active_tab == tab;
     let focus = page.tab_focus(tab);
     let key_focused = focus.is_focused(window) && window.last_input_was_keyboard();
@@ -368,8 +384,8 @@ fn sidebar_tab(
         .aria_selected(selected)
         .aria_label(label.clone())
         .text_color(hsla(foreground, 1.0))
-        .text_size(px(13.0))
-        .line_height(px(18.2))
+        .text_size(label_size)
+        .line_height(label_line)
         .font_weight(FontWeight(500.0))
         .when(selected, |tab_view| {
             tab_view.bg(hsla(colors.background, 1.0))
@@ -436,23 +452,7 @@ fn content(
         .p(px(CONTENT_PAD))
         .pr(px(CONTENT_PAD + CONTENT_SCROLLBAR));
     match page.active_tab {
-        SettingsTab::Appearance => {
-            let section = page
-                .theme_setting
-                .update(cx, |setting, cx| setting.section(cx));
-            panel = panel.child(section);
-            // The theme library replaces the presets with its own panel, so
-            // the tab preferences wait until the user leaves the library.
-            if !page.theme_setting.read(cx).library_open() {
-                panel = panel.child(
-                    div().mt(px(24.0)).child(
-                        page.tab_appearance
-                            .update(cx, |setting, cx| setting.section(cx)),
-                    ),
-                );
-            }
-            panel
-        }
+        SettingsTab::Appearance => panel.child(super::appearance::render(page, cx)),
         SettingsTab::Terminal => {
             for (index, section) in SETTINGS_SECTIONS.iter().enumerate() {
                 let child = final_section(page, *section, cx);

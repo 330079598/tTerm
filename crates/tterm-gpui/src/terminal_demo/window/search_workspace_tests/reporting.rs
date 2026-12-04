@@ -122,7 +122,9 @@ fn six_hundred_pixel_viewport_starts_at_ten_then_drags_to_eight(cx: &mut TestApp
         visual.run_until_parked();
         let pane = visual.debug_bounds("workspace-pane-1").unwrap();
         let initial = visual.debug_bounds(search::BAR_SELECTOR).unwrap();
-        assert_eq!(pane.size.width, px(600.));
+        // The islands frame insets the workspace by six pixels on each side,
+        // so the zoomed pane is narrower than the 600-pixel viewport.
+        assert_eq!(pane.size.width, px(600.) - px(12.));
         assert_eq!(initial.left() - pane.left(), px(10.));
         assert_eq!(pane.right() - initial.right(), px(10.));
         assert_eq!(initial.top() - pane.top(), px(10.));

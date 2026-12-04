@@ -61,6 +61,7 @@ mod terminal_font;
 #[cfg(test)]
 mod terminal_font_tests;
 mod title;
+pub(super) mod toast;
 /// The Port Forwarding page, its dialogs and its card actions.
 pub(super) mod tunnel_page;
 #[cfg(test)]
@@ -73,7 +74,7 @@ use live_theme::{Subscriptions, is_dark_appearance};
 use tabs::Tabs;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Rgba, Task, Window, div, px};
+use gpui_kit::{App, Entity, Rgba, Task, Window, WindowBackgroundAppearance, div, px};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::agent_status::AgentResumeSession;
 #[cfg(test)]
@@ -102,10 +103,7 @@ use super::command::{CommandSpec, TabLaunch};
 use super::conpty::log_conpty_source;
 use super::intents::DEFAULT_TITLE;
 use super::keymap::{KeymapRouter, encoder_config, route_keymap};
-use crate::app_window::chrome::buttons::ControlLabels;
 use crate::app_window::chrome::shell;
-use crate::app_window::chrome::titlebar::TitleBar;
-use crate::app_window::chrome::{ActionHandler, TitleBarAction};
 use crate::app_window::state;
 use crate::app_window::state::WindowGeometry;
 use crate::app_window::theme::{self, ResolvedTheme};
@@ -159,6 +157,9 @@ pub(super) struct Prototype {
     current_title: String,
     system_dark: bool,
     theme_subscriptions: Subscriptions,
+    /// The background appearance last handed to the platform window, so a
+    /// frame does not reapply it.
+    window_background: Option<WindowBackgroundAppearance>,
     ui: WindowUi,
 }
 
@@ -280,6 +281,7 @@ impl Prototype {
         } = startup;
         let theme = app_theme.ui;
         tterm_ui::sync_toolkit_theme(theme, cx);
+        let toast_center = live_theme::new_toast_center(theme, &config, &locale, cx);
         let session_workspace::StartupWorkspace {
             load,
             persistence,
@@ -314,10 +316,8 @@ impl Prototype {
             locale.clone(),
             geometry,
             &app_theme,
-            page,
-            template_ui,
-            saved_connections,
-            tunnel_page,
+            live_theme::WindowUiPages::new(page, template_ui, saved_connections, tunnel_page),
+            toast_center,
         );
         let sftp_drawer = sftp_panel::new_drawer(locale.clone(), theme, Arc::clone(&services), cx);
         cx.observe(&sftp_drawer, |_, _, cx| cx.notify()).detach();
@@ -360,6 +360,7 @@ impl Prototype {
             current_title: DEFAULT_TITLE.to_string(),
             system_dark: is_dark_appearance(cx.window_appearance()),
             theme_subscriptions,
+            window_background: None,
             ui,
         };
         prototype.publish_workspace(cx);
@@ -393,6 +394,11 @@ impl Prototype {
                     // sight.
                     if let AppEvent::Sftp(event) = &event {
                         prototype.handle_sftp_event(event, cx);
+                    }
+                    // A failed session log has no surface of its own, so it
+                    // reaches the user as a toast above the workspace.
+                    if let AppEvent::SessionLog(event) = &event {
+                        prototype.report_session_log_event(event, cx);
                     }
                     let tterm_core::events::EventName::TabScoped { tab_id, .. } = event.name()
                     else {
@@ -649,6 +655,8 @@ struct WindowUi {
     locale: Entity<Locale>,
     geometry: Entity<WindowGeometry>,
     theme: Theme,
+    /// The opaque interface background, painted by the frame when no blur is
+    /// on. The blur path tints the theme colour instead.
     background: Rgba,
     settings_page: Entity<SettingsPage>,
     template_ui: Entity<TemplateUi>,
@@ -659,6 +667,8 @@ struct WindowUi {
     /// The SFTP drawer, drawn as a sheet over the active pane, installed once
     /// the services exist.
     sftp_drawer: Option<Entity<crate::sftp_drawer::panel::SftpDrawerView>>,
+    /// The window's toasts, painted above every other surface.
+    toast_center: Entity<toast::ToastCenter>,
 }
 
 /// A pending title update: either the parser's default marker, which resolves
@@ -679,6 +689,7 @@ fn classify_title_update(pending: Option<String>) -> Option<TitleUpdate> {
 
 impl Render for Prototype {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_window_appearance(window, cx);
         self.observe_theme(window, cx);
         self.sync_layout_template_target(cx);
         let settings_open = self.settings_is_open();
@@ -687,33 +698,10 @@ impl Render for Prototype {
         let strip = self.tab_strip(window, cx);
         let title = self.logical_window_title(cx);
         self.apply_window_title(window, title);
-        let close_root = cx.entity().downgrade();
-        let on_action: ActionHandler = Rc::new(move |action, window, cx| match action {
-            TitleBarAction::Minimize => window.minimize_window(),
-            TitleBarAction::ToggleMaximize => window.zoom_window(),
-            TitleBarAction::Close => {
-                let _ = close_root.update(cx, |prototype, cx| {
-                    prototype.handle_close_requested(cx);
-                });
-            }
-        });
-        // Tauri's `AppTitleBar` keeps the same two tools on the right whether
-        // or not a page tab is open; the tab strip carries the rest.
-        let settings_button = self.settings_button(cx);
-        let tunnels_button = self.tunnel_page_button(cx);
-        let tools = div()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .child(tunnels_button)
-            .child(settings_button);
-        let control_labels = ControlLabels::from_locale(self.ui.locale.read(cx));
-        let titlebar = TitleBar::new(self.current_title.clone(), self.ui.theme)
-            .slot(strip)
-            .tools(tools)
-            .control_labels(control_labels)
-            .on_action(on_action)
-            .render(window);
+        // The frame decides whether the bar's fill is opaque or lets the blur
+        // through, so the bar paints the same alpha the ground does.
+        let surface = self.frame_surface(cx);
+        let titlebar = self.title_bar(strip, surface, window, cx);
         let content = if self.settings_is_open() {
             self.settings_page(window, cx)
         } else if tunnel_page_open {
@@ -733,7 +721,7 @@ impl Render for Prototype {
             .capture_key_down(cx.listener(Self::workspace_key))
             .size_full()
             .relative()
-            .child(shell::frame(titlebar, content, self.ui.background))
+            .child(shell::styled_frame(titlebar, content, surface))
             .children(self.ui.tab_context_menu.element())
             .children(
                 (!page_open)
@@ -752,6 +740,7 @@ impl Render for Prototype {
             .children(self.proxy_command_prompt(window, cx))
             .children(self.tunnel_host_key_prompt(window, cx))
             .children(self.ssh_prompt(window, cx))
+            .child(self.ui.toast_center.clone())
     }
 }
 

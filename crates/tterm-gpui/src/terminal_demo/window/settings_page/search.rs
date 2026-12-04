@@ -59,6 +59,47 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         keys::THEME_FOLLOW_SYSTEM,
         Some(keys::THEME_FOLLOW_SYSTEM_DESC),
     ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::THEME_PRESETS,
+        None,
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::INTERFACE,
+        Some(keys::window_appearance::INTERFACE_SCALE_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::INTERFACE_SCALE,
+        Some(keys::window_appearance::INTERFACE_SCALE_RANGE),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::UI_STYLE,
+        Some(keys::window_appearance::UI_STYLE_DESC),
+    ),
+    (APPEARANCE_PAGE_VALUE, keys::window_appearance::WINDOW, None),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::WINDOW_BLUR,
+        Some(keys::window_appearance::WINDOW_BLUR_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::WINDOW_BLUR_MATERIAL,
+        Some(keys::window_appearance::WINDOW_BLUR_MATERIAL_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::WINDOW_BLUR_RADIUS,
+        Some(keys::window_appearance::WINDOW_BLUR_RADIUS_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::WINDOW_OPACITY,
+        Some(keys::window_appearance::WINDOW_OPACITY_DESC),
+    ),
     (APPEARANCE_PAGE_VALUE, keys::tab_appearance::TAB_WIDTH, None),
     (
         APPEARANCE_PAGE_VALUE,
@@ -79,6 +120,26 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         APPEARANCE_PAGE_VALUE,
         keys::tab_appearance::TAB_ICONS_SHOW,
         Some(keys::tab_appearance::TAB_ICONS_SHOW_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::PANES,
+        Some(keys::window_appearance::PANES_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::PANE_HEADERS,
+        Some(keys::window_appearance::PANE_HEADERS_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::DIM_INACTIVE_PANES,
+        Some(keys::window_appearance::DIM_INACTIVE_PANES_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::LAYOUT_TEMPLATES_SAVED,
+        Some(keys::window_appearance::LAYOUT_TEMPLATES_DESC),
     ),
     (
         TERMINAL_PAGE_VALUE,

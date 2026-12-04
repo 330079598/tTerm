@@ -3,7 +3,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, Render, Window};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Entity, Render, Window, WindowBackgroundAppearance,
+};
 
 use super::Platform;
 use super::config;
@@ -16,8 +18,8 @@ pub struct Opened<V> {
     pub geometry: Entity<WindowGeometry>,
 }
 
-/// Opens the main window and leaves title, activation and app-specific view
-/// wiring to the caller.
+/// Opens the main window with an opaque background and leaves title,
+/// activation and app-specific view wiring to the caller.
 pub fn open<V: Render + 'static>(
     cx: &mut App,
     initial: InitialWindowState,
@@ -26,7 +28,31 @@ pub fn open<V: Render + 'static>(
     app_id: &str,
     build: impl FnOnce(&mut App, Entity<WindowGeometry>, &Window) -> Entity<V> + 'static,
 ) -> Result<Opened<V>, String> {
-    let plan = config::plan_for(cx, &initial, app_id, Platform::current());
+    open_with_background(
+        cx,
+        initial,
+        shared_geometry,
+        queue,
+        app_id,
+        WindowBackgroundAppearance::Opaque,
+        build,
+    )
+}
+
+/// Opens the main window with the background the saved blur settings ask the
+/// platform for, and leaves title, activation and app-specific view wiring to
+/// the caller.
+pub fn open_with_background<V: Render + 'static>(
+    cx: &mut App,
+    initial: InitialWindowState,
+    shared_geometry: Arc<Mutex<Option<SavedWindowState>>>,
+    queue: SaveQueue,
+    app_id: &str,
+    window_background: WindowBackgroundAppearance,
+    build: impl FnOnce(&mut App, Entity<WindowGeometry>, &Window) -> Entity<V> + 'static,
+) -> Result<Opened<V>, String> {
+    let plan = config::plan_for(cx, &initial, app_id, Platform::current())
+        .with_window_background(window_background);
     let geometry = cx.new(|_| WindowGeometry::new(plan.saved, shared_geometry, queue));
     let geometry_for_build = geometry.clone();
     let (handle, root) = gpui_kit::open_window(plan.options, cx, move |window, cx| {

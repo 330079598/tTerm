@@ -178,6 +178,7 @@ pub struct ConfigState {
     jump_host_info_writer: JumpHostInfoWriter,
     general_settings_writer: general::GeneralSettingsWriter,
     tab_appearance_writer: tab_appearance::TabAppearanceWriter,
+    window_appearance_writer: window_appearance::WindowAppearanceWriter,
     detected_shells: Vec<TerminalShellProfile>,
     shell_discovery_started: bool,
     pending: bool,
@@ -226,6 +227,8 @@ impl ConfigState {
             Arc::new(tterm_core::config::general_file::save_general_settings);
         state.tab_appearance_writer =
             Arc::new(tterm_core::config::tab_appearance_file::save_tab_appearance);
+        state.window_appearance_writer =
+            Arc::new(tterm_core::config::window_appearance_file::save_window_appearance);
         state
     }
 
@@ -434,6 +437,7 @@ impl ConfigState {
             // Tests and captures must never write the user's config file.
             general_settings_writer: Arc::new(|_| Ok(())),
             tab_appearance_writer: Arc::new(|_| Ok(())),
+            window_appearance_writer: Arc::new(|_| Ok(())),
             detected_shells: Vec::new(),
             shell_discovery_started: false,
             pending: false,
@@ -734,8 +738,11 @@ mod local_shells;
 mod security;
 pub mod tab_appearance;
 mod theme;
+pub mod window_appearance;
 
 #[cfg(test)]
 mod terminal_page_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod window_appearance_tests;

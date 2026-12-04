@@ -1,9 +1,10 @@
 //! Rendering for the Tab Appearance section: the width mode, the standard
 //! width field and the tab icon switch.
 //!
-//! The width group opens with a divider because the Appearance page places it
-//! directly below the theme editor; the icon group divides itself from the
-//! width group the same way.
+//! Both groups are `SettingsSection`s and every row is the shared `SettingsRow`
+//! card, so the tab preferences look like the Interface, Window and Split pane
+//! groups beside them. The width group opens the Appearance page's tab
+//! preferences; the icon group follows it the same way.
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{Div, FontWeight, Role, Stateful, div, px};
@@ -11,10 +12,19 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::icons::{CHECK, GALLERY_HORIZONTAL, SHAPES, TRIANGLE_ALERT, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::settings_layout::{
+    SettingsRowSpec, SettingsSectionSpec, settings_row, settings_section,
+};
 use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::*;
+
+/// The row that holds the width-mode choice, which starts its own group.
+const WIDTH_MODE_ROW_ID: &str = "settings-tab-width-mode-row";
+/// The row that holds the tab icon switch.
+const ICONS_ROW_ID: &str = "settings-tab-icons-row";
 
 /// The width mode choices in the order the reference page shows them.
 const WIDTH_MODE_CHOICES: [(&str, &str, TranslationKey); 2] = [
@@ -46,6 +56,7 @@ impl TabAppearanceSetting {
     /// Renders every Tab preference as one stack of two groups.
     pub(crate) fn section(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let values = self.values(cx);
+        let typography = self.typography(cx);
         let mut section = div()
             .id(SECTION_ID)
             .debug_selector(|| SECTION_ID.to_string())
@@ -53,42 +64,51 @@ impl TabAppearanceSetting {
             .flex_col()
             .gap(px(24.0));
         if let Some(error) = self.error.clone() {
-            section = section.child(error_banner(self.theme, &error));
+            section = section.child(error_banner(self.theme, typography, &error));
         }
         section
             .child(self.width_section(&values, cx))
             .child(self.icons_section(&values, cx))
     }
 
+    /// The interface scale the section follows, from the saved configuration.
+    fn typography(&self, cx: &App) -> UiTypography {
+        UiTypography::for_scale(self.config.read(cx).config().ui_scale_percent)
+    }
+
     fn width_section(
         &self,
         values: &TabAppearanceValues,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let colors = self.theme.colors;
-        let mut section = div()
-            .id(WIDTH_SECTION_ID)
-            .debug_selector(|| WIDTH_SECTION_ID.to_string())
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .border_t(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .pt(px(24.0))
-            .child(self.header(
-                GALLERY_HORIZONTAL,
-                keys::tab_appearance::TAB_WIDTH,
-                Some(keys::tab_appearance::TAB_WIDTH_DESC),
-                cx,
-            ))
-            .child(self.width_mode_row(values, cx));
+    ) -> impl IntoElement + use<> {
+        let typography = self.typography(cx);
+        let mut rows = vec![
+            self.width_mode_row(values, typography, cx)
+                .into_any_element(),
+        ];
         if values.width_mode == STANDARD_WIDTH_MODE {
-            section = section.child(self.standard_width_row(cx));
+            rows.push(self.standard_width_row(typography, cx).into_any_element());
         }
-        section.test_support()
+        settings_section(
+            SettingsSectionSpec {
+                id: WIDTH_SECTION_ID,
+                icon: Some(GALLERY_HORIZONTAL),
+                title: self.text(cx, keys::tab_appearance::TAB_WIDTH),
+                description: Some(self.text(cx, keys::tab_appearance::TAB_WIDTH_DESC)),
+                theme: self.theme,
+                typography,
+            },
+            rows,
+        )
+        .test_support()
     }
 
-    fn width_mode_row(&self, values: &TabAppearanceValues, cx: &mut Context<Self>) -> Div {
+    fn width_mode_row(
+        &self,
+        values: &TabAppearanceValues,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let options = WIDTH_MODE_CHOICES
             .into_iter()
             .map(|(mode, id, key)| WidthModeOption {
@@ -101,22 +121,30 @@ impl TabAppearanceSetting {
         let mut segments = div()
             .flex()
             .gap(px(8.0))
-            .mt(px(8.0))
             .track_focus(&self.width_mode_focus);
         for option in options {
-            segments = segments.child(self.segment(option, cx));
+            segments = segments.child(self.segment(option, typography, cx));
         }
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .child(self.field_label(self.text(cx, keys::tab_appearance::TAB_WIDTH_MODE)))
-            .child(self.field_description(self.text(cx, keys::tab_appearance::TAB_WIDTH_MODE_DESC)))
-            .child(segments)
+        settings_row(SettingsRowSpec {
+            id: WIDTH_MODE_ROW_ID,
+            title: self.text(cx, keys::tab_appearance::TAB_WIDTH_MODE),
+            description: Some(self.text(cx, keys::tab_appearance::TAB_WIDTH_MODE_DESC)),
+            icon: None,
+            action: None,
+            body: Some(segments.into_any_element()),
+            theme: self.theme,
+            typography,
+        })
     }
 
-    fn segment(&self, option: WidthModeOption, cx: &mut Context<Self>) -> impl IntoElement {
+    fn segment(
+        &self,
+        option: WidthModeOption,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let colors = self.theme.colors;
+        let (font_size, line_height) = typography.xs();
         let WidthModeOption {
             id,
             label,
@@ -154,8 +182,8 @@ impl TabAppearanceSetting {
             .child(
                 div()
                     .truncate()
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
+                    .text_size(font_size)
+                    .line_height(line_height)
                     .font_weight(if active {
                         FontWeight(500.0)
                     } else {
@@ -183,12 +211,15 @@ impl TabAppearanceSetting {
         segment.test_support()
     }
 
-    /// The standard width row: its label and accepted range, the field and
-    /// the pixel unit.
-    fn standard_width_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The standard width row: its accepted range, the field and the pixel
+    /// unit.
+    fn standard_width_row(
+        &self,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let colors = self.theme.colors;
-        let label = self.text(cx, keys::tab_appearance::TAB_STANDARD_WIDTH);
-        let range = self.text(cx, keys::tab_appearance::TAB_STANDARD_WIDTH_RANGE);
+        let (font_size, line_height) = typography.xs();
         let field = self.width_input.as_ref().map(|state| {
             input(
                 state,
@@ -203,66 +234,61 @@ impl TabAppearanceSetting {
             .w(px(WIDTH_INPUT))
             .test_support()
         });
-        div()
-            .id(STANDARD_WIDTH_ROW_ID)
-            .debug_selector(|| STANDARD_WIDTH_ROW_ID.to_string())
+        let action = div()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(16.0))
+            .gap(px(8.0))
+            .children(field)
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(self.field_label(label))
-                    .child(self.field_description(range)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .children(field)
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .line_height(px(16.0))
-                            .text_color(hsla(colors.muted_foreground, 1.0))
-                            .child("px"),
-                    ),
-            )
-            .test_support()
+                    .text_size(font_size)
+                    .line_height(line_height)
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child("px"),
+            );
+        settings_row(SettingsRowSpec {
+            id: STANDARD_WIDTH_ROW_ID,
+            title: self.text(cx, keys::tab_appearance::TAB_STANDARD_WIDTH),
+            description: Some(self.text(cx, keys::tab_appearance::TAB_STANDARD_WIDTH_RANGE)),
+            icon: None,
+            action: Some(action.into_any_element()),
+            body: None,
+            theme: self.theme,
+            typography,
+        })
     }
 
     fn icons_section(
         &self,
         values: &TabAppearanceValues,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let colors = self.theme.colors;
-        let section = div()
-            .id(ICONS_SECTION_ID)
-            .debug_selector(|| ICONS_SECTION_ID.to_string())
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .border_t(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .pt(px(24.0))
-            .child(self.header(
-                SHAPES,
-                keys::tab_appearance::TAB_ICONS_TITLE,
-                Some(keys::tab_appearance::TAB_ICONS_DESC),
-                cx,
-            ))
-            .child(self.icons_switch_row(values.icons_enabled, cx));
-        section.test_support()
+    ) -> impl IntoElement + use<> {
+        let typography = self.typography(cx);
+        let rows = vec![
+            self.icons_switch_row(values.icons_enabled, typography, cx)
+                .into_any_element(),
+        ];
+        settings_section(
+            SettingsSectionSpec {
+                id: ICONS_SECTION_ID,
+                icon: Some(SHAPES),
+                title: self.text(cx, keys::tab_appearance::TAB_ICONS_TITLE),
+                description: Some(self.text(cx, keys::tab_appearance::TAB_ICONS_DESC)),
+                theme: self.theme,
+                typography,
+            },
+            rows,
+        )
+        .test_support()
     }
 
-    fn icons_switch_row(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
+    fn icons_switch_row(
+        &self,
+        enabled: bool,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let label = self.text(cx, keys::tab_appearance::TAB_ICONS_SHOW);
-        let description = self.text(cx, keys::tab_appearance::TAB_ICONS_SHOW_DESC);
         let entity = cx.entity().downgrade();
         let control = switch(
             ICONS_SHOW_SWITCH_ID,
@@ -280,89 +306,23 @@ impl TabAppearanceSetting {
         .flex_shrink_0()
         .debug_selector(|| ICONS_SHOW_SWITCH_ID.to_string())
         .accessibility_label(label.clone());
-        div()
-            .flex()
-            .items_start()
-            .justify_between()
-            .gap(px(16.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.field_label(label))
-                    .child(self.field_description(description)),
-            )
-            .child(control)
-    }
-
-    /// The group heading: an icon, a title and an optional description.
-    fn header(
-        &self,
-        glyph: &'static [u8],
-        title_key: TranslationKey,
-        description_key: Option<TranslationKey>,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let colors = self.theme.colors;
-        let title = self.text(cx, title_key);
-        let description = description_key.map(|key| self.text(cx, key));
-        let mut column = div().flex().flex_col().gap(px(2.0)).min_w_0().child(
-            div()
-                .text_size(px(14.0))
-                .line_height(px(18.0))
-                .font_weight(FontWeight(500.0))
-                .text_color(hsla(colors.foreground, 1.0))
-                .child(title),
-        );
-        if let Some(description) = description {
-            column = column.child(
-                div()
-                    .whitespace_normal()
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(description),
-            );
-        }
-        div()
-            .flex()
-            .items_start()
-            .gap(px(8.0))
-            .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                glyph,
-                hsla(colors.muted_foreground, 1.0),
-                16.0,
-            )))
-            .child(column)
-    }
-
-    fn field_label(&self, label: String) -> Div {
-        let colors = self.theme.colors;
-        div()
-            .text_size(px(13.0))
-            .line_height(px(18.0))
-            .font_weight(FontWeight(500.0))
-            .text_color(hsla(colors.foreground, 1.0))
-            .child(label)
-    }
-
-    fn field_description(&self, description: String) -> Div {
-        let colors = self.theme.colors;
-        div()
-            .mt(px(2.0))
-            .whitespace_normal()
-            .text_size(px(12.0))
-            .line_height(px(16.0))
-            .text_color(hsla(colors.muted_foreground, 1.0))
-            .child(description)
+        settings_row(SettingsRowSpec {
+            id: ICONS_ROW_ID,
+            title: label,
+            description: Some(self.text(cx, keys::tab_appearance::TAB_ICONS_SHOW_DESC)),
+            icon: None,
+            action: Some(control.into_any_element()),
+            body: None,
+            theme: self.theme,
+            typography,
+        })
     }
 }
 
 /// The banner that shows a failed write above the groups.
-fn error_banner(theme: Theme, message: &str) -> impl IntoElement {
+fn error_banner(theme: Theme, typography: UiTypography, message: &str) -> impl IntoElement + use<> {
     let colors = theme.colors;
+    let (font_size, line_height) = typography.xs();
     div()
         .id(ERROR_ID)
         .debug_selector(|| ERROR_ID.to_string())
@@ -385,8 +345,8 @@ fn error_banner(theme: Theme, message: &str) -> impl IntoElement {
                 .flex_1()
                 .min_w_0()
                 .whitespace_normal()
-                .text_size(px(12.0))
-                .line_height(px(16.0))
+                .text_size(font_size)
+                .line_height(line_height)
                 .text_color(hsla(colors.destructive, 1.0))
                 .child(message.to_string()),
         )

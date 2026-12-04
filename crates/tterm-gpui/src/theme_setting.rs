@@ -97,6 +97,18 @@ fn name_key(id: &str) -> TranslationKey {
     }
 }
 
+/// The localized one-line description of a built-in theme.
+fn description_key(id: &str) -> TranslationKey {
+    match id {
+        "light" => keys::window_appearance::THEME_LIGHT_DESC,
+        "ocean" => keys::window_appearance::THEME_OCEAN_DESC,
+        "forest" => keys::window_appearance::THEME_FOREST_DESC,
+        "sunset" => keys::window_appearance::THEME_SUNSET_DESC,
+        "ubuntu" => keys::window_appearance::THEME_UBUNTU_DESC,
+        _ => keys::window_appearance::THEME_DEFAULT_DESC,
+    }
+}
+
 impl EventEmitter<ThemePreviewRequested> for ThemeSetting {}
 
 /// Whether a saved preset or library id is a dark theme.

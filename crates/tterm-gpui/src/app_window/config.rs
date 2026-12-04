@@ -1,8 +1,9 @@
 //! The main window's creation plan: geometry, title bar and platform options.
 //!
 //! The plan is built before `gpui_kit::open_window`; it contains no database
-//! or window work. Appearance is the saved-background bootstrap only — blur,
-//! acrylic and radius are not claimed here.
+//! or window work. The window background is the appearance the saved blur
+//! settings ask the platform for; the blur radius and the theme tint are
+//! painted by the views, not claimed here.
 
 use super::Platform;
 use super::logical_bounds::LogicalArea;
@@ -23,6 +24,43 @@ pub const MIN_HEIGHT: f32 = 400.0;
 pub struct MainWindowPlan {
     pub options: WindowOptions,
     pub saved: Option<SavedWindowState>,
+}
+
+impl MainWindowPlan {
+    /// Asks the platform for `appearance` behind the window instead of the
+    /// opaque background a first launch plans.
+    pub fn with_window_background(mut self, appearance: WindowBackgroundAppearance) -> Self {
+        self.options.window_background = appearance;
+        self
+    }
+}
+
+/// The window background the saved blur settings ask the platform for.
+///
+/// Without the blur the window stays opaque. Windows 11 can tint the blur with
+/// the desktop wallpaper instead of blurring it; every other supported window
+/// system, including a Linux compositor that offers it, gets the plain blur.
+pub fn window_background_for(
+    window_blur: bool,
+    material: &str,
+    platform: Platform,
+) -> WindowBackgroundAppearance {
+    if !window_blur {
+        return WindowBackgroundAppearance::Opaque;
+    }
+    if platform == Platform::Windows && material.eq_ignore_ascii_case("mica") {
+        WindowBackgroundAppearance::MicaBackdrop
+    } else {
+        WindowBackgroundAppearance::Blurred
+    }
+}
+
+/// Whether the platform's window system can blur what is behind the window.
+///
+/// This mirrors `isWindowBlurSupported` in `src/lib/uiPlatform.ts`: Linux
+/// leaves the blur to the compositor, which this build cannot rely on.
+pub fn is_window_blur_supported(platform: Platform) -> bool {
+    matches!(platform, Platform::MacOs | Platform::Windows)
 }
 
 /// Builds the plan from GPUI's current display list. This keeps monitor and
@@ -102,10 +140,11 @@ fn decorations(platform: Platform) -> Option<WindowDecorations> {
 mod tests {
     use gpui_kit::{Bounds, WindowBounds, WindowDecorations, point, px, size};
 
-    use super::{MIN_HEIGHT, MIN_WIDTH, plan};
+    use super::{MIN_HEIGHT, MIN_WIDTH, is_window_blur_supported, plan, window_background_for};
     use crate::app_window::Platform;
     use crate::app_window::logical_bounds::{LogicalArea, LogicalBounds};
     use crate::app_window::state::{InitialWindowState, SavedWindowState};
+    use gpui_kit::WindowBackgroundAppearance;
 
     fn default_bounds() -> Bounds<gpui_kit::Pixels> {
         Bounds {
@@ -220,5 +259,78 @@ mod tests {
             }
             other => panic!("maximized state expected, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_planned_window_is_opaque_without_the_saved_blur() {
+        assert_eq!(
+            window_background_for(false, "acrylic", Platform::MacOs),
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            window_background_for(false, "mica", Platform::Windows),
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            window_background_for(false, "acrylic", Platform::Linux),
+            WindowBackgroundAppearance::Opaque
+        );
+    }
+
+    #[test]
+    fn the_saved_blur_blurs_the_window_on_macos_and_linux() {
+        for platform in [Platform::MacOs, Platform::Linux] {
+            assert_eq!(
+                window_background_for(true, "acrylic", platform),
+                WindowBackgroundAppearance::Blurred,
+                "{platform:?} leaves the blur to the window system"
+            );
+            assert_eq!(
+                window_background_for(true, "mica", platform),
+                WindowBackgroundAppearance::Blurred,
+                "{platform:?} has no mica backdrop"
+            );
+        }
+    }
+
+    #[test]
+    fn windows_blurs_with_acrylic_and_tints_with_mica() {
+        assert_eq!(
+            window_background_for(true, "acrylic", Platform::Windows),
+            WindowBackgroundAppearance::Blurred
+        );
+        assert_eq!(
+            window_background_for(true, "mica", Platform::Windows),
+            WindowBackgroundAppearance::MicaBackdrop
+        );
+        assert_eq!(
+            window_background_for(true, "Mica", Platform::Windows),
+            WindowBackgroundAppearance::MicaBackdrop,
+            "the stored material is compared without case"
+        );
+    }
+
+    #[test]
+    fn only_macos_and_windows_support_the_window_blur() {
+        assert!(is_window_blur_supported(Platform::MacOs));
+        assert!(is_window_blur_supported(Platform::Windows));
+        assert!(!is_window_blur_supported(Platform::Linux));
+    }
+
+    #[test]
+    fn a_plan_can_ask_for_the_saved_background() {
+        let window = plan(
+            &initial(),
+            &[],
+            None,
+            default_bounds(),
+            "com.example.gpui",
+            Platform::Windows,
+        )
+        .with_window_background(WindowBackgroundAppearance::MicaBackdrop);
+        assert_eq!(
+            window.options.window_background,
+            WindowBackgroundAppearance::MicaBackdrop
+        );
     }
 }

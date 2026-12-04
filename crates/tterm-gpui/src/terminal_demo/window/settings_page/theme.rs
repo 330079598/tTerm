@@ -28,7 +28,11 @@ impl SettingsPage {
             .update(cx, |setting, cx| setting.set_theme(theme, cx));
         self.theme_setting
             .update(cx, |setting, cx| setting.set_theme(theme, cx));
+        self.window_appearance
+            .update(cx, |setting, cx| setting.set_theme(theme, cx));
         self.tab_appearance
+            .update(cx, |setting, cx| setting.set_theme(theme, cx));
+        self.pane_appearance
             .update(cx, |setting, cx| setting.set_theme(theme, cx));
         self.appearance
             .update(cx, |setting, cx| setting.set_theme(theme, cx));

@@ -1,0 +1,313 @@
+//! The Window and Pane Appearance groups over the live settings route.
+//!
+//! Every control saves as it changes, so these scenarios drive the real
+//! sidebar and the shared configuration state, and then read the live window
+//! to prove an accepted style, scale or blur reaches the frame on the next
+//! one.
+
+use std::time::{Duration, Instant};
+
+use tterm_core::config::panes::{PaneConfig, PaneLayoutTemplate};
+use tterm_ui::components::toast::ToastVariant;
+
+use super::*;
+use crate::app_window::chrome::shell::ISLANDS_FRAME;
+use crate::pane_appearance_setting::{
+    DIM_OPTION_PREFIX, PANE_HEADERS_SWITCH_ID, TEMPLATE_DELETE_PREFIX, TEMPLATES_EMPTY_ID,
+};
+use crate::window_appearance_setting::{
+    INTERFACE_SECTION_ID, UI_SCALE_RESET_ID, UI_SCALE_SLIDER_ID, UI_STYLE_CLASSIC_ID,
+    UI_STYLE_ISLANDS_ID, WINDOW_BLUR_SWITCH_ID, WINDOW_OPACITY_SLIDER_ID,
+};
+
+/// The toast stack's container, which `tterm-ui` keeps private.
+const TOAST_VIEWPORT_ID: &str = "toast-viewport";
+
+/// A configuration that starts in English whatever locale the host reports.
+fn english_config() -> AppConfig {
+    AppConfig {
+        language: "en".to_string(),
+        ..AppConfig::default()
+    }
+}
+
+/// A saved layout with one horizontal split of two panes.
+fn saved_layout(id: &str, name: &str) -> PaneLayoutTemplate {
+    PaneLayoutTemplate {
+        id: id.to_string(),
+        name: name.to_string(),
+        root: serde_json::json!({
+            "type": "split",
+            "orientation": "horizontal",
+            "children": [{"type": "pane"}, {"type": "pane"}],
+            "sizes": [0.6, 0.4],
+        }),
+    }
+}
+
+/// A configuration with one layout saved from a split tab.
+fn config_with_saved_layout() -> AppConfig {
+    AppConfig {
+        panes: PaneConfig {
+            templates: vec![saved_layout("ops", "Ops")],
+            ..PaneConfig::default()
+        },
+        ..english_config()
+    }
+}
+
+/// A harness tall enough to show every Appearance group, so no click is
+/// clipped by the scroll area.
+fn tall_harness<'a>(cx: &'a mut TestAppContext, config: AppConfig) -> Harness<'a> {
+    let harness = harness(cx, config);
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(900.0), gpui_kit::px(2400.0)));
+    harness
+}
+
+/// Waits for a condition that a save publishes, pumping the executor between
+/// reads because the write runs off the UI thread.
+fn wait_for(harness: &mut Harness<'_>, what: &str, mut done: impl FnMut(&App) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if harness.visual.update(|_, cx| done(cx)) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        harness.visual.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Waits for the configuration snapshot to hold a value once nothing is pending.
+fn wait_for_config(
+    harness: &mut Harness<'_>,
+    what: &str,
+    mut done: impl FnMut(&AppConfig) -> bool,
+) {
+    let config = harness.config.clone();
+    wait_for(harness, what, move |cx| {
+        let state = config.read(cx);
+        !state.is_save_pending() && done(state.config())
+    });
+}
+
+/// Opens the route and selects the Appearance tab from the sidebar.
+fn open_appearance_tab(harness: &mut Harness<'_>, root: &Entity<Prototype>) {
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, settings_page::SETTINGS_TAB_APPEARANCE_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            root.read(cx).ui.settings_page.read(cx).active_tab(),
+            SettingsTab::Appearance
+        );
+    });
+    assert!(
+        harness.visual.debug_bounds(INTERFACE_SECTION_ID).is_some(),
+        "the interface group should render on the appearance tab"
+    );
+}
+
+/// Whether the next frame wraps the content in the islands ground.
+fn islands_frame(visual: &mut VisualTestContext) -> bool {
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.debug_bounds(ISLANDS_FRAME).is_some()
+}
+
+/// Whether the next frame paints the window's toast stack.
+fn toast_viewport(visual: &mut VisualTestContext) -> bool {
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.debug_bounds(TOAST_VIEWPORT_ID).is_some()
+}
+
+#[gpui_kit::test]
+fn choosing_the_window_style_saves_it_and_repaints_the_live_frame(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx, english_config());
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+    assert!(
+        islands_frame(harness.visual),
+        "the saved islands style should frame the window on the first frame"
+    );
+
+    click(harness.visual, UI_STYLE_CLASSIC_ID);
+    wait_for_config(&mut harness, "the saved classic style", |config| {
+        config.ui_style == "classic"
+    });
+    assert!(
+        !islands_frame(harness.visual),
+        "the classic frame draws the panes edge to edge"
+    );
+
+    click(harness.visual, UI_STYLE_ISLANDS_ID);
+    wait_for_config(&mut harness, "the saved islands style", |config| {
+        config.ui_style == "islands"
+    });
+    assert!(
+        islands_frame(harness.visual),
+        "the accepted style should float the panes again without a restart"
+    );
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn the_scale_slider_steps_to_110_and_the_reset_returns_to_100(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx, english_config());
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+
+    click_id(harness.visual, &format!("{UI_SCALE_SLIDER_ID}-inc"));
+    wait_for_config(&mut harness, "the saved 110% scale", |config| {
+        config.ui_scale_percent == 110
+    });
+
+    click(harness.visual, UI_SCALE_RESET_ID);
+    wait_for_config(&mut harness, "the reset 100% scale", |config| {
+        config.ui_scale_percent == 100
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[cfg(not(target_os = "linux"))]
+#[gpui_kit::test]
+fn the_blur_switch_reveals_the_opacity_slider_and_saves_its_steps(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx, english_config());
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness
+            .visual
+            .debug_bounds(WINDOW_OPACITY_SLIDER_ID)
+            .is_none(),
+        "the opacity follows the blur switch"
+    );
+
+    click(harness.visual, WINDOW_BLUR_SWITCH_ID);
+    wait_for_config(&mut harness, "the saved window blur", |config| {
+        config.window_blur
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness
+            .visual
+            .debug_bounds(WINDOW_OPACITY_SLIDER_ID)
+            .is_some(),
+        "the enabled blur reveals the opacity slider"
+    );
+
+    click_id(harness.visual, &format!("{WINDOW_OPACITY_SLIDER_ID}-inc"));
+    wait_for_config(&mut harness, "the saved 75% opacity", |config| {
+        config.window_opacity_percent == 75
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn the_pane_controls_save_and_deleting_a_layout_leaves_the_empty_state(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx, config_with_saved_layout());
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+
+    click(harness.visual, PANE_HEADERS_SWITCH_ID);
+    wait_for_config(&mut harness, "the hidden pane headers", |config| {
+        !config.panes.show_headers
+    });
+
+    click_id(harness.visual, &format!("{DIM_OPTION_PREFIX}30"));
+    wait_for_config(&mut harness, "the 30% pane dimming", |config| {
+        config.panes.dim_inactive_percent == 30
+    });
+
+    click_id(harness.visual, &format!("{TEMPLATE_DELETE_PREFIX}ops"));
+    wait_for_config(&mut harness, "the deleted saved layout", |config| {
+        config.panes.templates.is_empty()
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(TEMPLATES_EMPTY_ID).is_some(),
+        "the last deleted layout should leave the empty state"
+    );
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn search_finds_the_new_appearance_settings_and_opens_their_page(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx, english_config());
+    let root = harness.root.clone();
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+
+    for (query, title) in [
+        ("Islands", "Window style"),
+        ("Window style", "Window style"),
+        ("Dim inactive panes", "Dim inactive panes"),
+    ] {
+        click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
+        type_search(&mut harness, query);
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                root.read(cx)
+                    .ui
+                    .settings_page
+                    .read(cx)
+                    .result_titles(cx)
+                    .first()
+                    .map(String::as_str),
+                Some(title),
+                "{query} should find {title} first"
+            );
+        });
+        press(harness.visual, "enter");
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let page = root.read(cx).ui.settings_page.read(cx);
+            assert_eq!(page.search_query(), "");
+            assert_eq!(page.active_tab(), SettingsTab::Appearance);
+        });
+        assert!(
+            harness.visual.debug_bounds(INTERFACE_SECTION_ID).is_some(),
+            "selecting {query} should open the appearance page"
+        );
+    }
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn a_pushed_toast_renders_on_the_live_window_and_its_dismiss_removes_it(cx: &mut TestAppContext) {
+    let harness = tall_harness(cx, english_config());
+    let root = harness.root.clone();
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    assert!(!toast_viewport(harness.visual), "the stack starts empty");
+
+    harness.visual.update(|_, cx| {
+        root.update(cx, |prototype, cx| {
+            prototype.push_toast(
+                ToastVariant::Default,
+                "Settings saved".to_string(),
+                None,
+                cx,
+            );
+        });
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds("toast-item-1").is_some(),
+        "the pushed toast should render on the live window"
+    );
+
+    click_id(harness.visual, "toast-dismiss-1");
+    assert!(
+        !toast_viewport(harness.visual),
+        "the dismiss button should remove the toast"
+    );
+
+    harness.visual.update(|window, _| window.remove_window());
+}

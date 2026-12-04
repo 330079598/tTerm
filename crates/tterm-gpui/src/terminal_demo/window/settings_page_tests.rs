@@ -23,6 +23,7 @@ mod theme_library_smoke;
 mod theme_page;
 mod webdav_form;
 mod webdav_sync;
+mod window_appearance;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

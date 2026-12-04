@@ -5,17 +5,34 @@
 //! change after the file saved. Both paths resolve to one palette and repaint
 //! every open surface in place, keeping each tab's view, session and draft.
 
-use gpui_kit::{Context, Entity, Subscription, Window};
+use gpui_kit::{
+    App, AppContext as _, Context, Div, Entity, Hsla, IntoElement, ParentElement, Styled,
+    Subscription, Window, div, px,
+};
+use std::rc::Rc;
+use tterm_core::events::session_log::SessionLogEvent;
+use tterm_ui::components::toast::ToastVariant;
+use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::theme::Theme;
+use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::saved_connections::SavedConnectionsUi;
 use super::settings_page::SettingsPage;
 use super::tab_context_menu::TabContextMenu;
 use super::template_ui::TemplateUi;
+use super::toast::ToastCenter;
 use super::tunnel_page::TunnelPage;
 use super::{Prototype, WindowUi};
+use crate::app_window::Platform;
+use crate::app_window::chrome::buttons::ControlLabels;
+use crate::app_window::chrome::shell;
+use crate::app_window::chrome::titlebar::TitleBar;
+use crate::app_window::chrome::{ActionHandler, TitleBarAction};
+use crate::app_window::config::window_background_for;
 use crate::app_window::state::WindowGeometry;
 use crate::app_window::theme::{self, ResolvedTheme};
 use crate::config_state::general::LanguageChanged;
+use crate::config_state::window_appearance::WindowAppearanceChanged;
 use crate::config_state::{ConfigState, ThemeChanged};
 use crate::locale::Locale;
 use crate::theme_setting::{ThemePreviewRequested, ThemeSetting};
@@ -26,6 +43,7 @@ pub(super) struct Subscriptions {
     _config: Subscription,
     _config_observer: Subscription,
     _language: Subscription,
+    _window_appearance: Subscription,
     appearance: Option<Subscription>,
 }
 
@@ -44,6 +62,7 @@ impl Subscriptions {
             // so tab appearance changes show without reopening the page.
             _config_observer: cx.observe(config, |_, _, cx| cx.notify()),
             _language: subscribe_language_changes(cx, config),
+            _window_appearance: subscribe_window_appearance(cx, config),
             appearance: None,
         }
     }
@@ -110,8 +129,66 @@ pub(super) fn subscribe_language_changes(
             .ui
             .locale
             .update(cx, |locale, cx| locale.set_language(event.language, cx));
+        // The toast stack translates its own close label, so it repaints too.
+        prototype.ui.toast_center.update(cx, |_, cx| cx.notify());
         cx.notify();
     })
+}
+
+/// Subscribes the window to accepted Window Appearance edits.
+///
+/// The platform window's blur, the frame tints and the toast text all read the
+/// new values in the next frame, which [`Prototype::sync_window_appearance`]
+/// applies once instead of on every frame.
+pub(super) fn subscribe_window_appearance(
+    cx: &mut Context<Prototype>,
+    config: &Entity<ConfigState>,
+) -> Subscription {
+    cx.subscribe(config, |_, _, _: &WindowAppearanceChanged, cx| {
+        cx.notify();
+    })
+}
+
+/// The long-lived page entities the window mounts beside its workspaces.
+pub(super) struct WindowUiPages {
+    pub(super) settings_page: Entity<SettingsPage>,
+    pub(super) template_ui: Entity<TemplateUi>,
+    pub(super) saved_connections: Entity<SavedConnectionsUi>,
+    pub(super) tunnel_page: TunnelPage,
+}
+
+impl WindowUiPages {
+    pub(super) fn new(
+        settings_page: Entity<SettingsPage>,
+        template_ui: Entity<TemplateUi>,
+        saved_connections: Entity<SavedConnectionsUi>,
+        tunnel_page: TunnelPage,
+    ) -> Self {
+        Self {
+            settings_page,
+            template_ui,
+            saved_connections,
+            tunnel_page,
+        }
+    }
+}
+
+/// Creates the toast stack the window paints above every other surface.
+pub(super) fn new_toast_center(
+    theme: Theme,
+    config: &Entity<ConfigState>,
+    locale: &Entity<Locale>,
+    cx: &mut Context<Prototype>,
+) -> Entity<ToastCenter> {
+    let (typography, max_visible) = {
+        let saved = config.read(cx).config();
+        (
+            UiTypography::for_scale(saved.ui_scale_percent),
+            usize::from(saved.toast_max_visible),
+        )
+    };
+    let center_locale = locale.clone();
+    cx.new(|_| ToastCenter::new(theme, typography, max_visible, center_locale))
 }
 
 impl WindowUi {
@@ -120,22 +197,21 @@ impl WindowUi {
         locale: Entity<Locale>,
         geometry: Entity<WindowGeometry>,
         theme: &ResolvedTheme,
-        settings_page: Entity<SettingsPage>,
-        template_ui: Entity<TemplateUi>,
-        saved_connections: Entity<SavedConnectionsUi>,
-        tunnel_page: TunnelPage,
+        pages: WindowUiPages,
+        toast_center: Entity<ToastCenter>,
     ) -> Self {
         Self {
             locale,
             geometry,
             theme: theme.ui,
             background: theme.background(),
-            settings_page,
-            template_ui,
-            saved_connections,
-            tunnel_page,
+            settings_page: pages.settings_page,
+            template_ui: pages.template_ui,
+            saved_connections: pages.saved_connections,
+            tunnel_page: pages.tunnel_page,
             tab_context_menu: TabContextMenu::new(),
             sftp_drawer: None,
+            toast_center,
         }
     }
 }
@@ -220,5 +296,143 @@ impl Prototype {
             .settings_page
             .update(cx, |page, cx| page.set_system_dark(system_dark, cx));
         self.refresh_theme(cx);
+    }
+}
+
+impl Prototype {
+    /// Applies the saved window appearance to the platform window and pushes
+    /// the current theme, scale and toast limit into the toast stack.
+    ///
+    /// It runs once per frame, so the platform call is made only when the saved
+    /// blur or material actually changed.
+    pub(super) fn sync_window_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (appearance, theme, scale, max_visible) = {
+            let saved = self.factory.config.read(cx).config();
+            (
+                window_background_for(
+                    saved.window_blur,
+                    &saved.window_blur_material,
+                    Platform::current(),
+                ),
+                self.ui.theme,
+                saved.ui_scale_percent,
+                usize::from(saved.toast_max_visible),
+            )
+        };
+        if self.window_background != Some(appearance) {
+            window.set_background_appearance(appearance);
+            self.window_background = Some(appearance);
+        }
+        self.ui.toast_center.update(cx, |center, cx| {
+            center.set_theme(theme, cx);
+            center.set_scale(scale, cx);
+            center.set_max_visible(max_visible, cx);
+        });
+    }
+
+    /// The tints and shape of the window frame for the saved look.
+    pub(super) fn frame_surface(&self, cx: &App) -> shell::FrameSurface {
+        let (window_blur, opacity_percent) = {
+            let saved = self.factory.config.read(cx).config();
+            (saved.window_blur, saved.window_opacity_percent)
+        };
+        let colors = self.ui.theme.colors;
+        // An opaque window paints the resolved background exactly. A blurring
+        // one tints the theme colour by the saved content opacity instead.
+        let background = if window_blur {
+            hsla(
+                colors.background,
+                shell::content_alpha(true, opacity_percent),
+            )
+        } else {
+            Hsla::from(self.ui.background)
+        };
+        shell::FrameSurface {
+            background,
+            titlebar: hsla(
+                colors.titlebar,
+                shell::titlebar_alpha(window_blur, opacity_percent),
+            ),
+            islands: self.uses_islands(cx),
+            round_content: !self.is_split_workspace(),
+            blur: window_blur,
+        }
+    }
+
+    /// Whether the interface floats each pane as a rounded card.
+    pub(super) fn uses_islands(&self, cx: &App) -> bool {
+        self.factory.config.read(cx).config().ui_style == "islands"
+    }
+
+    /// Whether the window shows tiled panes, each of which paints its own
+    /// card instead of the content area painting one card for all of them.
+    pub(super) fn is_split_workspace(&self) -> bool {
+        if self.settings_is_open() || self.tunnel_page_is_open() {
+            return false;
+        }
+        let active = self.tabs.active_id();
+        self.splits.root(active).is_some() && self.splits.zoomed(active).is_none()
+    }
+
+    /// Shows one toast above every other surface.
+    pub(crate) fn push_toast(
+        &self,
+        variant: ToastVariant,
+        title: String,
+        description: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.ui.toast_center.update(cx, |center, cx| {
+            center.push(variant, title, description, cx);
+        });
+    }
+
+    /// Surfaces a session-logging failure. The window has no other place for
+    /// it, and a log that stopped costs the user the history they asked for.
+    pub(super) fn report_session_log_event(&self, event: &SessionLogEvent, cx: &mut Context<Self>) {
+        let SessionLogEvent::Error(error) = event else {
+            return;
+        };
+        self.push_toast(ToastVariant::Destructive, error.message.clone(), None, cx);
+    }
+
+    /// Builds the title bar for the frame being drawn, with the tab strip as
+    /// its slot, the page tools on the right and the window controls wired to
+    /// this window.
+    pub(super) fn title_bar(
+        &self,
+        strip: impl IntoElement,
+        surface: shell::FrameSurface,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let close_root = cx.entity().downgrade();
+        let on_action: ActionHandler = Rc::new(move |action, window, cx| match action {
+            TitleBarAction::Minimize => window.minimize_window(),
+            TitleBarAction::ToggleMaximize => window.zoom_window(),
+            TitleBarAction::Close => {
+                let _ = close_root.update(cx, |prototype, cx| {
+                    prototype.handle_close_requested(cx);
+                });
+            }
+        });
+        // Tauri's `AppTitleBar` keeps the same two tools on the right whether
+        // or not a page tab is open; the tab strip carries the rest.
+        let settings_button = self.settings_button(cx);
+        let tunnels_button = self.tunnel_page_button(cx);
+        let tools = div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(tunnels_button)
+            .child(settings_button);
+        let control_labels = ControlLabels::from_locale(self.ui.locale.read(cx));
+        TitleBar::new(self.current_title.clone(), self.ui.theme)
+            .background_alpha(surface.titlebar.a)
+            .slot(strip)
+            .tools(tools)
+            .control_labels(control_labels)
+            .on_action(on_action)
+            .render(window)
     }
 }

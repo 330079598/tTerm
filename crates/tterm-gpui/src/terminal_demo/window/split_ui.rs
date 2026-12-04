@@ -14,6 +14,7 @@ use tterm_core::workspace::{
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{Prototype, drag::TabDrag, split_state::Edge};
+use crate::app_window::chrome::shell;
 mod sash;
 
 #[cfg(test)]
@@ -119,28 +120,76 @@ fn named_drop_surface(
         })
 }
 
+/// The look every pane of one window shares while a frame is drawn.
+#[derive(Clone, Copy, Debug)]
+struct PaneLook {
+    /// The islands style floats the panes on the title bar's colour.
+    islands: bool,
+    /// The window shows tiled panes, each of which paints its own card.
+    split: bool,
+    /// The alpha of a pane's own background over the window blur.
+    background_alpha: f32,
+    /// How much a pane without the keyboard fades toward the background.
+    dim_percent: u8,
+}
+
+/// The details one split node and its leaves share, including the path the
+/// sashes report their drags under.
+struct PaneFrame {
+    /// The split path of this node, outermost first.
+    path: Vec<usize>,
+    /// The tab that owns the keyboard.
+    active: usize,
+    /// The tab being dragged over the workspace, when there is one.
+    source: Option<usize>,
+    look: PaneLook,
+}
+
 impl Prototype {
     pub(super) fn workspace_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let active = self.tabs.active_id();
         let source = self.drag_layout.gesture.get().and_then(|(id, _)| {
             (cx.has_active_drag() && self.tabs.get(id).is_some()).then_some(id)
         });
+        let look = self.pane_look(cx);
         let root = div().size_full().relative().flex().min_w_0().min_h_0();
+        let frame = PaneFrame {
+            path: Vec::new(),
+            active,
+            source,
+            look,
+        };
         let Some(tree) = self.splits.root(active).cloned() else {
-            return root.child(self.render_pane(active, source, cx));
+            return root.child(self.render_pane(active, &frame, cx));
         };
         if let Some(zoomed) = self.splits.zoomed(active) {
-            return root.child(self.render_pane(zoomed, source, cx));
+            return root.child(self.render_pane(zoomed, &frame, cx));
         }
-        root.child(self.render_node(&tree, Vec::new(), active, source, window, cx))
+        root.child(self.render_node(&tree, &frame, window, cx))
+    }
+
+    /// The look every pane of this window shares for the frame being drawn.
+    fn pane_look(&self, cx: &App) -> PaneLook {
+        let (window_blur, opacity_percent, dim_percent) = {
+            let config = self.factory.config.read(cx).config();
+            (
+                config.window_blur,
+                config.window_opacity_percent,
+                config.panes.dim_inactive_percent,
+            )
+        };
+        PaneLook {
+            islands: self.uses_islands(cx),
+            split: self.is_split_workspace(),
+            background_alpha: shell::content_alpha(window_blur, opacity_percent),
+            dim_percent,
+        }
     }
 
     fn render_node(
         &self,
         node: &PaneNode,
-        path: Vec<usize>,
-        active: usize,
-        source: Option<usize>,
+        frame: &PaneFrame,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -148,7 +197,7 @@ impl Prototype {
             PaneNode::Pane { tab_id } => tab_id
                 .parse::<usize>()
                 .ok()
-                .map_or_else(|| div().size_full(), |id| self.render_pane(id, source, cx)),
+                .map_or_else(|| div().size_full(), |id| self.render_pane(id, frame, cx)),
             PaneNode::Split {
                 orientation,
                 children,
@@ -167,8 +216,8 @@ impl Prototype {
                     .collect();
                 let sashes = sash::Sashes::new(
                     sash::SplitSpec {
-                        tab: active,
-                        path: &path,
+                        tab: frame.active,
+                        path: &frame.path,
                         orientation: *orientation,
                         sizes: &resolved,
                         minimums,
@@ -182,9 +231,15 @@ impl Prototype {
                     split = split.flex_col();
                 }
                 for (index, child) in children.iter().enumerate() {
-                    let mut child_path = path.clone();
+                    let mut child_path = frame.path.clone();
                     child_path.push(index);
-                    let pane = self.render_node(child, child_path, active, source, window, cx);
+                    let child_frame = PaneFrame {
+                        path: child_path,
+                        active: frame.active,
+                        source: frame.source,
+                        look: frame.look,
+                    };
+                    let pane = self.render_node(child, &child_frame, window, cx);
                     split = split.child(
                         div()
                             .flex_basis(px(0.))
@@ -195,7 +250,8 @@ impl Prototype {
                             .child(pane),
                     );
                     if index + 1 < count {
-                        split = split.child(sashes.divider(index, self.ui.theme));
+                        split =
+                            split.child(sashes.divider(index, self.ui.theme, frame.look.islands));
                     }
                 }
                 split.child(sashes.tracker())
@@ -203,10 +259,11 @@ impl Prototype {
         }
     }
 
-    fn render_pane(&self, tab_id: usize, source: Option<usize>, cx: &mut Context<Self>) -> Div {
+    fn render_pane(&self, tab_id: usize, frame: &PaneFrame, cx: &mut Context<Self>) -> Div {
         let Some(tab) = self.tabs.get(tab_id) else {
             return div().size_full();
         };
+        let source = frame.source;
         let owner = cx.entity_id();
         let workspace = cx.weak_entity();
         let armed = source.is_some_and(|source| self.splits.can_split(source, tab_id));
@@ -247,25 +304,45 @@ impl Prototype {
             .flex_col()
             .min_w_0()
             .min_h_0()
-            .overflow_hidden()
-            .children(header)
-            .child(surface)
-            .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
-                if this.tabs.active_id() != tab_id {
-                    if this
-                        .tabs
-                        .active()
-                        .search_bar
-                        .as_ref()
-                        .is_some_and(|bar| bar.read(cx).owns_pointer())
-                    {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        return;
-                    }
-                    this.focus_pane(tab_id, window, cx);
+            .overflow_hidden();
+        if frame.look.islands && frame.look.split {
+            // A tile of a split workspace is its own card, so the ground of
+            // the islands frame shows in the gaps the sashes leave.
+            pane = pane.rounded(px(8.0)).bg(hsla(
+                self.ui.theme.colors.background,
+                frame.look.background_alpha,
+            ));
+        }
+        pane = pane.children(header).child(surface);
+        if frame.look.split && tab_id != frame.active && frame.look.dim_percent > 0 {
+            // The veil is inert: it neither occludes nor handles the mouse, so
+            // a click on the dimmed pane still focuses it. It stays below the
+            // drop surface so a drag preview is never dimmed.
+            let dim = f32::from(frame.look.dim_percent.min(60)) / 100.0;
+            pane = pane.child(
+                div()
+                    .debug_selector(|| format!("workspace-pane-dim-{tab_id}"))
+                    .absolute()
+                    .inset_0()
+                    .bg(hsla(self.ui.theme.colors.background, dim)),
+            );
+        }
+        let mut pane = pane.capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+            if this.tabs.active_id() != tab_id {
+                if this
+                    .tabs
+                    .active()
+                    .search_bar
+                    .as_ref()
+                    .is_some_and(|bar| bar.read(cx).owns_pointer())
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
                 }
-            }));
+                this.focus_pane(tab_id, window, cx);
+            }
+        }));
         let primary = self.ui.theme.colors.primary;
         // The surface must already be in the rendered hit-test tree when the
         // release arrives, because macOS can deliver it before the frame that
@@ -310,4 +387,110 @@ fn resolve_sizes(sizes: &[f64], count: usize) -> Vec<f64> {
         resolved.fill(fallback);
     }
     resolved
+}
+
+#[cfg(test)]
+mod dim_tests {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    use tterm_core::config::AppConfig;
+    use tterm_core::config::panes::PaneConfig;
+
+    use super::super::Prototype;
+    use super::super::split_session_tests::make_workspace_with;
+    use super::super::split_state::Edge;
+    use crate::terminal_demo::command::CommandSpec;
+    use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+
+    fn shell() -> CommandSpec {
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", vec!["/d".into(), "/q".into()]);
+        #[cfg(not(windows))]
+        let (program, args) = ("/bin/sh", vec!["-i".into()]);
+        CommandSpec::Program {
+            program: program.into(),
+            args,
+        }
+    }
+
+    fn open(
+        cx: &mut TestAppContext,
+        dim_percent: u8,
+    ) -> (GpuiRuntime, Entity<Prototype>, &mut VisualTestContext) {
+        let mut runtime = test_runtime();
+        let events = std::mem::replace(
+            &mut runtime.events,
+            tokio::sync::mpsc::unbounded_channel().1,
+        );
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            tterm_terminal_view::view::bind_keys(cx);
+        });
+        let config = AppConfig {
+            panes: PaneConfig {
+                dim_inactive_percent: dim_percent,
+                ..PaneConfig::default()
+            },
+            ..AppConfig::default()
+        };
+        let (root, visual) =
+            cx.add_window_view(|_, cx| make_workspace_with(&runtime, events, shell(), config, cx));
+        (runtime, root, visual)
+    }
+
+    /// Opens a second tab and tiles it beside the first, which leaves the
+    /// second tab with the keyboard.
+    fn split_two(visual: &mut VisualTestContext, root: &Entity<Prototype>) {
+        visual.update(|window, cx| {
+            root.update(cx, |workspace, cx| {
+                workspace.tabs.push(|id| {
+                    workspace
+                        .factory
+                        .open(id, shell(), &workspace.ui.locale, cx)
+                });
+                workspace.select_tab(1, window, cx);
+                workspace.split_tab(2, 1, Edge::Right, window, cx);
+            });
+            window.render_frame(cx);
+        });
+    }
+
+    fn dim_present(visual: &mut VisualTestContext, tab_id: usize) -> bool {
+        let selector: &'static str =
+            Box::leak(format!("workspace-pane-dim-{tab_id}").into_boxed_str());
+        visual.debug_bounds(selector).is_some()
+    }
+
+    #[gpui_kit::test]
+    fn only_the_pane_without_the_keyboard_dims(cx: &mut TestAppContext) {
+        let (_runtime, root, visual) = open(cx, 30);
+        split_two(visual, &root);
+        assert!(
+            dim_present(visual, 1),
+            "the pane without the keyboard is dimmed"
+        );
+        assert!(!dim_present(visual, 2), "the focused pane stays clear");
+
+        visual.update(|window, cx| {
+            root.update(cx, |workspace, cx| workspace.focus_pane(1, window, cx));
+            window.render_frame(cx);
+        });
+        assert!(
+            !dim_present(visual, 1),
+            "focusing the pane takes its veil away"
+        );
+        assert!(
+            dim_present(visual, 2),
+            "the pane that lost the keyboard dims"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_zero_percent_setting_dims_no_pane(cx: &mut TestAppContext) {
+        let (_runtime, root, visual) = open(cx, 0);
+        split_two(visual, &root);
+        assert!(!dim_present(visual, 1));
+        assert!(!dim_present(visual, 2));
+    }
 }

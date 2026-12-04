@@ -85,7 +85,11 @@ impl Sashes {
     }
 
     /// One hit target for the divider after `index`.
-    pub(super) fn divider(&self, index: usize, theme: Theme) -> Stateful<Div> {
+    ///
+    /// In the islands style the two panes are already told apart by the gap
+    /// between their cards, so the divider draws no line until a drag starts;
+    /// the hover highlight and the eight-pixel hit area stay either way.
+    pub(super) fn divider(&self, index: usize, theme: Theme, islands: bool) -> Stateful<Div> {
         let selector = selector(&self.path, index);
         let horizontal = self.orientation == SplitOrientation::Horizontal;
         let gesture = self.gesture.clone();
@@ -93,7 +97,8 @@ impl Sashes {
         let minimums = self.minimums.clone();
         let signature = self.signature.clone();
         let room = self.room.clone();
-        div()
+        let rule = !islands || self.gesture.borrow().is_some();
+        let mut sash = div()
             .id(selector.clone())
             .debug_selector(move || selector)
             .flex()
@@ -109,26 +114,28 @@ impl Sashes {
             .when(!horizontal, |sash| {
                 sash.h(px(GAP)).w_full().cursor(CursorStyle::ResizeUpDown)
             })
-            .hover(|sash| sash.bg(hsla(theme.colors.foreground, 0.12)))
-            .child(
+            .hover(|sash| sash.bg(hsla(theme.colors.foreground, 0.12)));
+        if rule {
+            sash = sash.child(
                 div()
                     .bg(hsla(theme.colors.border, 0.42))
                     .when(horizontal, |line| line.w(px(1.)).h_full())
                     .when(!horizontal, |line| line.h(px(1.)).w_full()),
-            )
-            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                let origin = coordinate(horizontal, event.position);
-                *gesture.borrow_mut() = Some(Drag {
-                    origin,
-                    index,
-                    sizes: sizes.clone(),
-                    room: room.get(),
-                    minimums: minimums.clone(),
-                    signature: signature.clone(),
-                });
-                window.prevent_default();
-                cx.stop_propagation();
-            })
+            );
+        }
+        sash.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            let origin = coordinate(horizontal, event.position);
+            *gesture.borrow_mut() = Some(Drag {
+                origin,
+                index,
+                sizes: sizes.clone(),
+                room: room.get(),
+                minimums: minimums.clone(),
+                signature: signature.clone(),
+            });
+            window.prevent_default();
+            cx.stop_propagation();
+        })
     }
 
     /// Measures the split and keeps the drag alive beyond the divider bounds.

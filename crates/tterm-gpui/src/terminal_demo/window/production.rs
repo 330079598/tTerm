@@ -7,6 +7,8 @@
 
 use super::*;
 
+use crate::app_window::Platform;
+use crate::app_window::config::window_background_for;
 use crate::app_window::startup;
 use crate::terminal_demo::conpty::prepare_conpty;
 use crate::terminal_demo::window::launch::load_startup_config;
@@ -49,6 +51,11 @@ pub(crate) fn run_window(
         app_config.restore_terminal_content,
     );
     let theme_config = app_config.clone();
+    let window_background = window_background_for(
+        app_config.window_blur,
+        &app_config.window_blur_material,
+        Platform::current(),
+    );
     let app_id = services.shared.identity.identifier.clone();
     let mut bridge = bridge;
     gpui_kit::application().run(move |cx: &mut App| {
@@ -67,12 +74,13 @@ pub(crate) fn run_window(
             }
         })
         .detach();
-        let opened = match startup::open(
+        let opened = match startup::open_with_background(
             cx,
             lifecycle.initial,
             Arc::clone(&lifecycle.geometry),
             lifecycle.queue(),
             &app_id,
+            window_background,
             move |cx, geometry, window| {
                 let startup = PrototypeStartup {
                     command,

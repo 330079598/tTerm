@@ -158,7 +158,16 @@ fn assert_later_sections(visual: &mut VisualTestContext) {
 
 #[gpui_kit::test]
 fn page_layout_matches_the_reference_metrics(cx: &mut TestAppContext) {
-    let mut harness = harness(cx, AppConfig::default());
+    // The reference metrics describe the full-bleed page: `parity/screens.json`
+    // captures the settings screens in the classic style only, so the test
+    // renders that style instead of the islands frame's rounded card.
+    let mut harness = harness(
+        cx,
+        AppConfig {
+            ui_style: "classic".to_string(),
+            ..AppConfig::default()
+        },
+    );
     harness
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(800.0), gpui_kit::px(636.0)));

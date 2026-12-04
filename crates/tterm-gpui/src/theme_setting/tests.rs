@@ -104,3 +104,31 @@ fn library_darkness_uses_the_shared_palette_rule() {
     assert!(!theme_is_dark("light"));
     assert!(!theme_is_dark("custom-from-tauri"));
 }
+
+#[test]
+fn the_neutral_presets_are_recommended_and_the_expressive_ones_are_not() {
+    use tterm_ui::components::badge::BadgeVariant;
+
+    for id in ["default", "light"] {
+        let (key, variant) = view::preset_tone(id);
+        assert_eq!(key, keys::window_appearance::THEME_RECOMMENDED, "{id}");
+        assert_eq!(variant, BadgeVariant::Secondary, "{id}");
+    }
+    for id in ["ocean", "forest", "sunset", "ubuntu"] {
+        let (key, variant) = view::preset_tone(id);
+        assert_eq!(key, keys::window_appearance::THEME_EXPRESSIVE, "{id}");
+        assert_eq!(variant, BadgeVariant::Outline, "{id}");
+    }
+}
+
+#[test]
+fn every_preset_has_its_own_description() {
+    let mut seen = Vec::new();
+    for id in PRESETS {
+        let key = description_key(id);
+        assert!(key.as_str().starts_with("theme."), "{id}");
+        assert!(key.as_str().ends_with("Desc"), "{id}");
+        assert!(!seen.contains(&key), "{id} reuses a description");
+        seen.push(key);
+    }
+}
