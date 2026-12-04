@@ -38,6 +38,7 @@ pub(crate) fn card_heading(theme: Theme, title: String, description: String) -> 
     div()
         .flex()
         .flex_col()
+        .min_w(px(0.0))
         .gap(px(3.0))
         .child(
             div()
