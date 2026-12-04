@@ -1,5 +1,6 @@
 //! Test access to the settings page's drafts, focus and search results.
 
+use super::tabs::SettingsTab;
 use super::*;
 use crate::clipboard_setting::ClipboardDraft;
 use crate::command_marks_setting::CommandMarksDraft;

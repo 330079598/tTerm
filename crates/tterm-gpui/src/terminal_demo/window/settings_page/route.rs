@@ -11,9 +11,8 @@ use tterm_ui::components::icons::{SETTINGS, icon};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::Prototype;
-use super::{
-    SETTINGS_CLOSE_BUTTON_ID, SETTINGS_OPEN_BUTTON_ID, SETTINGS_TAB_ID, SettingsPage, SettingsTab,
-};
+use super::tabs::SettingsTab;
+use super::{SETTINGS_CLOSE_BUTTON_ID, SETTINGS_OPEN_BUTTON_ID, SETTINGS_TAB_ID, SettingsPage};
 use crate::app_window::chrome::actions::action_button;
 
 impl Prototype {

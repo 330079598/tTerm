@@ -11,6 +11,7 @@ mod proxies;
 mod route;
 mod search;
 mod shell;
+pub(super) mod tabs;
 #[cfg(test)]
 mod test_access;
 mod theme;
@@ -27,10 +28,7 @@ use std::sync::Arc;
 
 use tterm_core::services::AppServices;
 
-use self::search::{
-    APPEARANCE_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, PROXIES_PAGE_VALUE,
-    TERMINAL_PAGE_VALUE,
-};
+use self::tabs::{SettingsSection, SettingsTab};
 use crate::appearance_setting::{AppearancePageSubmit, AppearanceSetting};
 use crate::clipboard_setting::ClipboardSetting;
 use crate::command_marks_setting::CommandMarksSetting;
@@ -71,111 +69,6 @@ pub(super) const SETTINGS_SCROLLBACK_SECTION_ID: &str = "settings-scrollback-lin
 pub(super) const SETTINGS_SCROLLBACK_INPUT_ID: &str = "settings-scrollback-input";
 #[cfg(test)]
 pub(super) const SETTINGS_SCROLLBACK_ERROR_ID: &str = "settings-scrollback-error";
-
-/// The page the settings route shows below its header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SettingsTab {
-    Proxies,
-    Appearance,
-    Terminal,
-    LocalShells,
-    DataMigration,
-}
-
-/// The sections of the Terminal page, in the order the reference page shows them.
-///
-/// The content loop and the search scroll use this one order, so adding a
-/// section cannot leave a search result pointing at the wrong child index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SettingsSection {
-    Font,
-    Cursor,
-    Clipboard,
-    CommandMarks,
-    Scrollback,
-    Padding,
-    Preview,
-    Save,
-}
-
-pub(super) const SETTINGS_SECTIONS: [SettingsSection; 8] = [
-    SettingsSection::Font,
-    SettingsSection::Cursor,
-    SettingsSection::Clipboard,
-    SettingsSection::CommandMarks,
-    SettingsSection::Scrollback,
-    SettingsSection::Padding,
-    SettingsSection::Preview,
-    SettingsSection::Save,
-];
-
-impl SettingsSection {
-    fn index(self) -> usize {
-        SETTINGS_SECTIONS
-            .iter()
-            .position(|section| *section == self)
-            .unwrap_or_default()
-    }
-
-    /// Whether this section continues the block above without a section gap.
-    pub(super) fn continues_previous(self) -> bool {
-        self == Self::CommandMarks
-    }
-}
-
-impl SettingsTab {
-    pub(super) fn value(self) -> &'static str {
-        match self {
-            Self::Proxies => PROXIES_PAGE_VALUE,
-            Self::Appearance => APPEARANCE_PAGE_VALUE,
-            Self::Terminal => TERMINAL_PAGE_VALUE,
-            Self::LocalShells => LOCAL_SHELLS_PAGE_VALUE,
-            Self::DataMigration => DATA_MIGRATION_PAGE_VALUE,
-        }
-    }
-
-    /// The position of the tab among the implemented pages, which fixes the
-    /// order arrow keys and the focus handles use.
-    pub(super) fn index(self) -> usize {
-        match self {
-            Self::Proxies => 0,
-            Self::Appearance => 1,
-            Self::Terminal => 2,
-            Self::LocalShells => 3,
-            Self::DataMigration => 4,
-        }
-    }
-
-    /// The tab one step away, wrapping at either end.
-    pub(super) fn next(self, forward: bool) -> Self {
-        let tabs = [
-            Self::Proxies,
-            Self::Appearance,
-            Self::Terminal,
-            Self::LocalShells,
-            Self::DataMigration,
-        ];
-        let index = self.index();
-        let next = if forward {
-            (index + 1) % tabs.len()
-        } else {
-            (index + tabs.len() - 1) % tabs.len()
-        };
-        tabs[next]
-    }
-
-    fn from_value(value: &str) -> Option<Self> {
-        [
-            Self::Proxies,
-            Self::Appearance,
-            Self::Terminal,
-            Self::LocalShells,
-            Self::DataMigration,
-        ]
-        .into_iter()
-        .find(|tab| tab.value() == value)
-    }
-}
 
 /// The settings page entity. It owns the live search and delegates each
 /// implemented page to its own setting editor.
