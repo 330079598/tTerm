@@ -2,7 +2,7 @@
 
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, MouseButton, Role, Stateful, Window, div, px};
+use gpui_kit::{Context, Div, MouseButton, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
@@ -73,10 +73,6 @@ impl TemplateUi {
                 .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             ),
         )
-    }
-
-    pub(super) fn open_button_label(&self, cx: &App) -> String {
-        self.text(cx, keys::LAYOUT_TEMPLATES_OPEN)
     }
 }
 

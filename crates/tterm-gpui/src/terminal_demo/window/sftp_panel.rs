@@ -1,5 +1,5 @@
-//! The SFTP drawer's place in the window: its title-bar button, the keys that
-//! drive it, and the strip of terminal that stays visible above it.
+//! The SFTP drawer's place in the window: the keys that drive it and the
+//! strip of terminal that stays visible above it.
 //!
 //! The panes are rendered exactly as before. The drawer is an overlay inside
 //! the active SSH pane, so opening or closing it never rebuilds a terminal
@@ -9,44 +9,27 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, KeyDownEvent, Stateful, Window, div, relative,
-};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, KeyDownEvent, Window, div, relative};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::services::AppServices;
-use tterm_ui::components::icons::FOLDER;
 use tterm_ui::tokens::theme::Theme;
 
-use crate::app_window::chrome::actions::action_button;
 use crate::locale::Locale;
 use crate::sftp_drawer::panel::{CdHook, CloseHook, SftpDrawerView};
 use crate::terminal_demo::binding::terminal_cd_command;
 
 use super::Prototype;
 
-/// The title-bar button that toggles the active SSH tab's drawer.
-pub const TOGGLE_BUTTON_ID: &str = "sftp-toggle-button";
 /// The transparent strip of terminal left above an open drawer.
 pub const PEEK_BACKDROP_ID: &str = "sftp-peek-backdrop";
 /// The box the open drawer fills, below that strip.
 pub const DRAWER_OVERLAY_ID: &str = "sftp-drawer-overlay";
 
 impl Prototype {
-    /// The title-bar entry beside Port Forwarding. It is dimmed on a tab that
-    /// has no SSH session, because only an SSH tab can open a drawer.
-    pub(super) fn sftp_toggle_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let label = self.sftp_text(cx, keys::sftp::TOGGLE_TOOLTIP);
-        let button = action_button(TOGGLE_BUTTON_ID, label, FOLDER, self.ui.theme);
-        if self.sftp_target().is_none() {
-            return button.opacity(0.4);
-        }
-        button.on_click(cx.listener(|this, _, window, cx| this.toggle_active_sftp(window, cx)))
-    }
-
     /// Points the drawer at the active tab before the row is drawn.
     ///
     /// The shell's newest directory report is forwarded on every render, so

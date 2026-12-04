@@ -3,9 +3,10 @@
 //! The macro below adds every declared key to [`ALL`], so the catalogue tests
 //! cannot miss a production reference that was added to this registry. The
 //! proxies page's keys live in [`proxies`], the SFTP drawer's in [`sftp`],
-//! the Port Forwarding page's in [`tunnels`], and the security settings page's
-//! in [`security`]; each has its own `ALL` that the catalogue test checks with
-//! this one.
+//! the Port Forwarding page's in [`tunnels`], the security settings page's in
+//! [`security`], and the window controls, the workspace pane controls and the
+//! tab context menu's in [`window`]; each has its own `ALL` that the catalogue
+//! test checks with this one.
 
 use super::translate::TranslationKey;
 
@@ -24,6 +25,7 @@ pub mod proxies;
 pub mod security;
 pub mod sftp;
 pub mod tunnels;
+pub mod window;
 
 translation_keys! {
     APP_TITLE => "app.title",

@@ -9,6 +9,7 @@ use gpui_kit::{Context, Entity, Subscription, Window};
 
 use super::saved_connections::SavedConnectionsUi;
 use super::settings_page::SettingsPage;
+use super::tab_context_menu::TabContextMenu;
 use super::template_ui::TemplateUi;
 use super::tunnel_page::TunnelPage;
 use super::{Prototype, WindowUi};
@@ -111,6 +112,7 @@ impl WindowUi {
             template_ui,
             saved_connections,
             tunnel_page,
+            tab_context_menu: TabContextMenu::new(),
             sftp_drawer: None,
         }
     }
@@ -145,6 +147,7 @@ impl Prototype {
             profiles.set_theme(ui_theme, cx);
         });
         self.ui.tunnel_page.set_theme(ui_theme, cx);
+        self.ui.tab_context_menu.set_theme(ui_theme, cx);
         if let Some(drawer) = self.ui.sftp_drawer.clone() {
             drawer.update(cx, |drawer, cx| drawer.set_theme(ui_theme, cx));
         }

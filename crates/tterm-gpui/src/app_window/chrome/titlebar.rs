@@ -28,6 +28,7 @@ pub struct TitleBar {
     slot: Option<AnyElement>,
     tools: Option<AnyElement>,
     on_action: Option<ActionHandler>,
+    control_labels: Option<buttons::ControlLabels>,
 }
 
 impl TitleBar {
@@ -38,6 +39,7 @@ impl TitleBar {
             slot: None,
             tools: None,
             on_action: None,
+            control_labels: None,
         }
     }
 
@@ -53,6 +55,13 @@ impl TitleBar {
         self
     }
 
+    /// Sets the localized names and hover tooltips of the window-control
+    /// buttons.
+    pub fn control_labels(mut self, labels: buttons::ControlLabels) -> Self {
+        self.control_labels = Some(labels);
+        self
+    }
+
     pub fn on_action(mut self, handler: ActionHandler) -> Self {
         self.on_action = Some(handler);
         self
@@ -65,6 +74,7 @@ impl TitleBar {
             slot,
             tools,
             on_action,
+            control_labels,
         } = self;
         let platform = Platform::current();
         let server_decorations = matches!(platform, Platform::Linux)
@@ -130,7 +140,7 @@ impl TitleBar {
             .flex_shrink_0()
             .items_center();
         if let Some(tools) = tools {
-            right = right.child(tools);
+            right = right.child(div().flex().items_center().pr(px(4.0)).child(tools));
         }
         if layout.show_buttons {
             right = right.child(buttons::controls(
@@ -138,6 +148,7 @@ impl TitleBar {
                 window.is_maximized(),
                 layout.native_buttons,
                 on_action,
+                &control_labels.unwrap_or_default(),
             ));
         }
 

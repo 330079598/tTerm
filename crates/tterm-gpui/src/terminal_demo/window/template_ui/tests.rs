@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::config::AppConfig;
 use tterm_core::events::AppEvent;
@@ -11,6 +11,7 @@ use tterm_core::workspace::pane_templates::LayoutShape;
 use tterm_core::workspace::tab_groups::{PaneNode, SplitOrientation};
 
 use super::super::split_state::Edge;
+use super::super::tab_context_menu::{TabMenuState, TabMenuTarget, actions};
 use super::super::*;
 use super::*;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
@@ -96,6 +97,7 @@ fn workspace(
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);
+        tterm_ui::init(cx);
         tterm_terminal_view::view::bind_keys(cx);
     });
     let (root, visual) =
@@ -129,6 +131,21 @@ fn two_pane_shape() -> LayoutShape {
         children: vec![LayoutShape::Pane, LayoutShape::Pane],
         sizes: vec![0.5, 0.5],
     }
+}
+
+/// The picker's persisted chord, as the keymap config spells it.
+fn chord() -> String {
+    "mod+alt+l".to_string()
+}
+
+/// The same chord as the window test presses it.
+fn keystroke() -> String {
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    format!("{modifier}-alt-l")
 }
 
 fn config_template(id: &str, name: &str) -> ConfigTemplate {
@@ -434,7 +451,12 @@ fn closing_the_target_tab_dismisses_the_picker(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_titlebar_action_opens_the_picker_for_the_active_tab(cx: &mut TestAppContext) {
     let writes = TemplateWrites::default();
-    let (_runtime, root, visual) = workspace(cx, CommandSpec::Shell, AppConfig::default(), writes);
+    let mut config = AppConfig::default();
+    config
+        .keymap
+        .bindings
+        .insert("workspace.chooseLayout".into(), Some(vec![chord()]));
+    let (_runtime, root, visual) = workspace(cx, CommandSpec::Shell, config, writes);
     visual.update(|window, cx| {
         root.update(cx, |workspace, cx| {
             workspace.tabs.push(|id| {
@@ -449,11 +471,76 @@ fn the_titlebar_action_opens_the_picker_for_the_active_tab(cx: &mut TestAppConte
         });
         window.render_frame(cx);
     });
-    click(visual, OPEN_BUTTON_ID);
+    // Tauri mounts no layout entry in the title bar; the picker is reached
+    // from the tab's context menu and from its keymap chord.
+    assert!(visual.debug_bounds("layout-template-open").is_none());
+    visual.simulate_keystrokes(&keystroke());
     visual.update(|window, cx| {
         let template_ui = root.read(cx).ui.template_ui.read(cx);
         assert!(template_ui.open);
         assert_eq!(template_ui.target_tab(), Some(1));
+        window.remove_window();
+    });
+}
+
+#[gpui_kit::test]
+fn the_tab_menu_opens_the_layout_picker_for_the_clicked_tab(cx: &mut TestAppContext) {
+    let writes = TemplateWrites::default();
+    let (_runtime, root, visual) = workspace(cx, CommandSpec::Shell, AppConfig::default(), writes);
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.tabs.push(|id| {
+                workspace
+                    .factory
+                    .open(id, CommandSpec::Shell, &workspace.ui.locale, cx)
+            });
+            // The menu must act on the card it was opened on, not this one.
+            workspace.select_tab(2, window, cx);
+        });
+        window.render_frame(cx);
+    });
+    let bounds = visual
+        .debug_bounds("session-tab-1")
+        .expect("the first card is laid out");
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
+    visual.update(|window, cx| window.render_frame(cx));
+
+    let downs = visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        let menu = &workspace.ui.tab_context_menu;
+        assert!(menu.is_open(cx), "the right-click opens the tab menu");
+        assert_eq!(menu.menu_id(cx).as_deref(), Some("tab-context-menu"));
+        let state = TabMenuState::new(workspace, 1);
+        let rows = actions(
+            workspace.ui.locale.read(cx),
+            TabMenuTarget::Session(1),
+            state,
+        );
+        let index = rows
+            .iter()
+            .position(|row| row.action == "layout-templates")
+            .expect("a session tab offers the layout picker");
+        assert_eq!(rows[index].label, "Split Layout…");
+        // The menu highlights its first enabled row, so count the enabled
+        // rows before the layout one to reach it from `home`.
+        rows[..index]
+            .iter()
+            .filter(|row| !row.separator && !row.disabled)
+            .count()
+    });
+    visual.simulate_keystrokes(&format!("home {}enter", "down ".repeat(downs)));
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        root.update(cx, |workspace, cx| {
+            let template_ui = workspace.ui.template_ui.read(cx);
+            assert!(template_ui.open, "the layout row opens the picker");
+            assert_eq!(template_ui.target_tab(), Some(1));
+            assert_eq!(
+                workspace.tabs.active_id(),
+                2,
+                "the picker targets the clicked card, not the active one"
+            );
+        });
         window.remove_window();
     });
 }

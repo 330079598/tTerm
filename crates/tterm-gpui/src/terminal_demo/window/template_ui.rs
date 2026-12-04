@@ -37,7 +37,6 @@ mod tests;
 mod wiring;
 
 const DIALOG_ID: &str = "layout-template-dialog";
-const OPEN_BUTTON_ID: &str = "layout-template-open";
 const CANCEL_BUTTON_ID: &str = "layout-template-cancel";
 const SAVE_BUTTON_ID: &str = "layout-template-save";
 const NAME_FIELD_ID: &str = "layout-template-name";

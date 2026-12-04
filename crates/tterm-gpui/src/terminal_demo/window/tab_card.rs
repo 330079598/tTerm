@@ -1,0 +1,260 @@
+//! The tab chrome shared by session cards and the singleton page tabs.
+//!
+//! React draws every tab with `.tab-item`, `.tab-pane-count` and
+//! `.tab-close`, so the geometry, colours and accessible names live here
+//! rather than being copied into each route.
+
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Div, ElementId, FontWeight, MouseButton, Role, Stateful, StatefulInteractiveElement, div, px,
+};
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::TranslationRequest;
+use tterm_ui::components::icons::{MAXIMIZE_2, X, icon};
+use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::theme::Theme;
+
+use super::Locale;
+
+/// The per-card values a close button needs from the tab that owns it.
+pub(super) struct CloseButtonSpec {
+    /// The element id the route keeps for its automation selectors.
+    pub id: ElementId,
+    /// The debug selector the automation tests click.
+    pub selector: String,
+    /// Whether the card owns the window, which keeps the button visible.
+    pub active: bool,
+    /// The hover group of the card that reveals the button.
+    pub group: String,
+    /// The localized "Close tab" accessible name and tooltip.
+    pub label: String,
+}
+
+/// Builds one tab's close button. The caller attaches the click handler.
+pub(super) fn tab_close_button(spec: CloseButtonSpec, theme: Theme) -> Stateful<Div> {
+    let muted = hsla(theme.colors.muted, 0.82);
+    let tooltip_label = spec.label.clone();
+    let CloseButtonSpec {
+        id,
+        selector,
+        active,
+        group,
+        label,
+    } = spec;
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .size(px(18.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .when(!active, move |button| {
+            button
+                .opacity(0.)
+                .group_hover(group, |style| style.opacity(1.))
+        })
+        .hover(move |style| style.bg(muted))
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
+        .child(icon(X, hsla(theme.colors.muted_foreground, 1.), 12.))
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+}
+
+/// Builds a session card's close button. The caller attaches the click
+/// handler, which knows the tab to close.
+pub(super) fn session_tab_close_button(
+    id: usize,
+    active: bool,
+    group: String,
+    label: String,
+    theme: Theme,
+) -> Stateful<Div> {
+    tab_close_button(
+        CloseButtonSpec {
+            id: ("close-session-tab", id).into(),
+            selector: format!("close-session-tab-{id}"),
+            active,
+            group,
+            label,
+        },
+        theme,
+    )
+}
+
+/// The accessible name of a split card's pane-count badge.
+pub(super) fn pane_count_aria_label(locale: &Locale, pane_count: usize, zoomed: bool) -> String {
+    let count = locale
+        .translate(
+            TranslationRequest::new(keys::window::WORKSPACE_PANE_COUNT).count(pane_count as f64),
+        )
+        .unwrap_or_else(|_| pane_count.to_string());
+    if !zoomed {
+        return count;
+    }
+    let zoomed_label = locale
+        .translate(TranslationRequest::new(keys::window::WORKSPACE_PANE_ZOOMED))
+        .unwrap_or_else(|_| keys::window::WORKSPACE_PANE_ZOOMED.as_str().to_owned());
+    format!("{count}, {zoomed_label}")
+}
+
+/// Builds the badge a split card shows for its pane count.
+pub(super) fn pane_count_badge(
+    id: usize,
+    pane_count: usize,
+    zoomed: bool,
+    label: String,
+    theme: Theme,
+) -> Stateful<Div> {
+    let muted_foreground = hsla(theme.colors.muted_foreground, 1.);
+    let tooltip_label = label.clone();
+    div()
+        .id(("tab-pane-count", id))
+        .debug_selector(move || format!("tab-card-pane-count-{id}"))
+        .h(px(15.))
+        .px(px(4.))
+        .rounded(px(4.))
+        .bg(hsla(theme.colors.muted, 0.8))
+        .text_color(muted_foreground)
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(2.))
+        .text_size(px(10.))
+        .line_height(px(15.))
+        .aria_label(label.clone())
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
+        .when(zoomed, |badge| {
+            badge.child(icon(MAXIMIZE_2, muted_foreground, 9.))
+        })
+        .child(pane_count.to_string())
+}
+
+/// The per-card values the singleton page routes hand to [`page_tab_card`].
+pub(super) struct PageTabSpec {
+    /// The card's element and debug selector id.
+    pub id: &'static str,
+    /// The hover group its close button watches.
+    pub group: &'static str,
+    /// The card's place in the strip, from 1.
+    pub number: usize,
+    /// Whether the page owns the window.
+    pub active: bool,
+    /// The fixed width when the tab bar uses the standard width mode.
+    pub width: Option<u16>,
+    /// The Lucide icon the page shows.
+    pub icon_data: &'static [u8],
+    /// The localized page title.
+    pub label: String,
+    /// The close button, already wired to the route's close handler.
+    pub close_button: Stateful<Div>,
+}
+
+/// Builds a singleton page's tab with the same chrome as a session card.
+pub(super) fn page_tab_card(spec: PageTabSpec, theme: Theme) -> Stateful<Div> {
+    let colors = theme.colors;
+    let title_selector = format!("tab-card-title-{}-{}", spec.id, spec.label);
+    let number_selector = format!("tab-card-number-{}-{}", spec.number, spec.id);
+    let foreground = hsla(colors.foreground, if spec.active { 1. } else { 0.8 });
+    div()
+        .id(spec.id)
+        .debug_selector(move || spec.id.to_string())
+        .group(spec.group)
+        .relative()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(6.))
+        .h(px(30.))
+        .pl(px(9.))
+        .pr(px(7.))
+        .rounded(px(5.))
+        // React's .tab-item keeps a 1px transparent border, which is what
+        // insets the active indicator by one more pixel.
+        .border(px(1.))
+        .border_color(gpui_kit::transparent_black())
+        .min_w(px(96.))
+        .max_w(px(220.))
+        .text_color(foreground)
+        .cursor_pointer()
+        .bg(hsla(
+            if spec.active {
+                colors.tab_active
+            } else {
+                colors.tab_background
+            },
+            1.,
+        ))
+        .when(!spec.active, |tab| {
+            tab.hover(|style| style.bg(hsla(colors.tab_hover, 1.)))
+        })
+        .when_some(spec.width, |tab, width| {
+            let width = px(f32::from(width));
+            tab.w(width).min_w(width).max_w(width)
+        })
+        .when(spec.active, |tab| {
+            tab.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(5.))
+                    .right(px(5.))
+                    .h(px(2.5))
+                    .bg(hsla(colors.tab_active_border, 1.)),
+            )
+        })
+        .child(
+            div()
+                .debug_selector(move || number_selector.clone())
+                .min_w(px(12.))
+                .text_size(px(11.))
+                .opacity(if spec.active { 0.72 } else { 0.55 })
+                .child(spec.number.to_string()),
+        )
+        .child(icon(spec.icon_data, foreground, 13.))
+        .child(
+            div()
+                .debug_selector(move || title_selector.clone())
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_size(px(13.))
+                .when(spec.active, |title| title.font_weight(FontWeight(500.)))
+                .child(spec.label),
+        )
+        .child(spec.close_button)
+}
+
+#[cfg(test)]
+mod tests {
+    use tterm_core::i18n::language::Language;
+
+    use super::*;
+
+    #[test]
+    fn pane_count_label_pluralizes_in_english() {
+        let locale = Locale::new(Language::En);
+        assert_eq!(pane_count_aria_label(&locale, 1, false), "1 pane");
+        assert_eq!(pane_count_aria_label(&locale, 2, false), "2 panes");
+        assert_eq!(
+            pane_count_aria_label(&locale, 2, true),
+            "2 panes, A pane is maximized"
+        );
+    }
+
+    #[test]
+    fn pane_count_label_localizes_in_chinese() {
+        let locale = Locale::new(Language::Zh);
+        assert_eq!(pane_count_aria_label(&locale, 2, false), "2 个分屏");
+        assert_eq!(
+            pane_count_aria_label(&locale, 2, true),
+            "2 个分屏, 有分屏已最大化"
+        );
+    }
+}

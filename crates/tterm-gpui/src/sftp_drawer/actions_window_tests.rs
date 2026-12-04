@@ -27,7 +27,7 @@ use tterm_core::sftp::internal::api::delete::{DeleteBatchStartResult, DeletePrev
 use tterm_core::sftp::internal::types::SftpDirectoryListing;
 use tterm_core::sftp::view::paths::{join_remote_path, parent_remote_path};
 
-use super::sftp_panel::TOGGLE_BUTTON_ID;
+use super::connection_header::SFTP_BUTTON_ID;
 use super::*;
 use crate::sftp_drawer::controller::SftpDrawerController;
 use crate::sftp_drawer::dialog_state::{SftpConflictDirection, SftpDialogState};
@@ -814,7 +814,13 @@ impl<'a> Harness<'a> {
     fn open_drawer(&mut self) -> String {
         let id = self.active_id();
         self.mark_ssh(id);
-        assert!(self.click(TOGGLE_BUTTON_ID), "the SFTP toggle is laid out");
+        // The SSH connection header owns the drawer's entry, so it has to be
+        // laid out before the click can find it.
+        self.render();
+        assert!(
+            self.click(SFTP_BUTTON_ID),
+            "the SSH header's SFTP toggle is laid out"
+        );
         let tab_id = self.tab_id(id);
         self.wait_loaded(&tab_id);
         tab_id

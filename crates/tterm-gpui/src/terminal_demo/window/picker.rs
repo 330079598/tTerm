@@ -1,11 +1,14 @@
 //! Searchable overflow menu for sessions already owned by the workspace.
 
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, MouseButton, Subscription, Window, div, px};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::workspace::tab::TabType;
+use tterm_ui::components::icons::{X, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::tokens::gpui::hsla;
 
@@ -58,21 +61,50 @@ fn text(locale: &Locale, key: TranslationKey) -> String {
 
 impl WindowTab {
     pub(super) fn display_title(&self, locale: &Locale) -> String {
-        self.program_title
-            .borrow()
-            .clone()
-            .or_else(|| {
-                self.restored
-                    .then(|| self.saved.title.trim())
-                    .filter(|title| !title.is_empty())
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| text(locale, self.fallback_key))
+        resolve_display_title(
+            self.program_title.borrow().clone(),
+            &self.saved.title,
+            self.restored,
+            &self.saved.tab_type,
+            self.fallback_key,
+            locale,
+        )
     }
 }
 
+/// Chooses the label a tab shows: the running program, a known name for an
+/// SSH or restored tab, or the localized kind of session.
+fn resolve_display_title(
+    program_title: Option<String>,
+    saved_title: &str,
+    restored: bool,
+    tab_type: &TabType,
+    fallback_key: TranslationKey,
+    locale: &Locale,
+) -> String {
+    program_title
+        .or_else(|| {
+            (restored || *tab_type == TabType::Ssh)
+                .then(|| saved_title.trim())
+                .filter(|title| !title.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| text(locale, fallback_key))
+}
+
+/// What activating a search result does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowTarget {
+    /// Focus a session card by its strip id.
+    Session(usize),
+    /// Open the singleton tunnels page.
+    Tunnels,
+    /// Open the singleton settings page.
+    Settings,
+}
+
 struct Row {
-    id: usize,
+    target: RowTarget,
     number: Option<usize>,
     title: String,
     host: String,
@@ -80,19 +112,52 @@ struct Row {
     matches_card: bool,
 }
 
-fn first_target(rows: &[Row]) -> Option<usize> {
+impl Row {
+    /// A card row for one of the singleton pages.
+    fn page(number: usize, title: String, target: RowTarget) -> Self {
+        Self {
+            target,
+            number: Some(number),
+            title,
+            host: String::new(),
+            pane: false,
+            matches_card: true,
+        }
+    }
+
+    /// Whether a page row's number or localized title contains the query.
+    fn matches(&self, query: &str) -> bool {
+        query.is_empty()
+            || format!("{} {}", self.number.unwrap_or(0), self.title)
+                .to_lowercase()
+                .contains(query)
+    }
+
+    fn selector(&self) -> String {
+        let number = self.number.unwrap_or(0);
+        match self.target {
+            RowTarget::Session(id) if self.pane => format!("tab-picker-pane-{id}"),
+            RowTarget::Session(id) => format!("tab-picker-card-{number}-{id}"),
+            RowTarget::Tunnels => format!("tab-picker-card-{number}-tunnels"),
+            RowTarget::Settings => format!("tab-picker-card-{number}-settings"),
+        }
+    }
+}
+
+fn first_target(rows: &[Row]) -> Option<RowTarget> {
     let first = rows.first()?;
     if !first.pane && first.matches_card {
-        return Some(first.id);
+        return Some(first.target);
     }
-    rows.iter().find(|row| row.pane).map(|row| row.id)
+    rows.iter().find(|row| row.pane).map(|row| row.target)
 }
 
 impl Prototype {
     fn matching_rows(&self, query: &str, cx: &App) -> Vec<Row> {
         let query = query.trim().to_lowercase();
         let mut rows = Vec::new();
-        for (index, active) in self.splits.card_active_ids().into_iter().enumerate() {
+        let cards = self.splits.card_active_ids();
+        for (index, active) in cards.iter().copied().enumerate() {
             let number = index + 1;
             let Some(tab) = self.tabs.get(active) else {
                 continue;
@@ -119,7 +184,7 @@ impl Prototype {
                 continue;
             }
             rows.push(Row {
-                id: active,
+                target: RowTarget::Session(active),
                 number: Some(number),
                 title,
                 host,
@@ -128,7 +193,7 @@ impl Prototype {
             });
             for (id, title, host) in panes {
                 rows.push(Row {
-                    id,
+                    target: RowTarget::Session(id),
                     number: None,
                     title,
                     host,
@@ -137,7 +202,57 @@ impl Prototype {
                 });
             }
         }
+        let tunnel_open = self.tunnel_page_is_open();
+        if tunnel_open {
+            let row = Row::page(
+                cards.len() + 1,
+                self.tunnel_page_title(cx),
+                RowTarget::Tunnels,
+            );
+            if row.matches(&query) {
+                rows.push(row);
+            }
+        }
+        if self.settings_tab_is_open() {
+            let number = cards.len() + usize::from(tunnel_open) + 1;
+            let row = Row::page(
+                number,
+                self.settings_text(cx, keys::SETTINGS_TITLE),
+                RowTarget::Settings,
+            );
+            if row.matches(&query) {
+                rows.push(row);
+            }
+        }
         rows
+    }
+
+    /// Whether a search result is the one the window currently shows.
+    fn row_is_active(&self, target: RowTarget) -> bool {
+        match target {
+            RowTarget::Tunnels => self.tunnel_page_is_open(),
+            RowTarget::Settings => self.settings_is_open(),
+            RowTarget::Session(id) => {
+                !self.settings_is_open()
+                    && !self.tunnel_page_is_open()
+                    && id == self.tabs.active_id()
+            }
+        }
+    }
+
+    /// Activates a search result and dismisses the picker.
+    fn activate_picker_target(
+        &mut self,
+        target: RowTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.picker = None;
+        match target {
+            RowTarget::Session(id) => self.select_tab(id, window, cx),
+            RowTarget::Tunnels => self.open_tunnel_page(window, cx),
+            RowTarget::Settings => self.open_settings(window, cx),
+        }
     }
 
     pub(super) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -154,9 +269,8 @@ impl Prototype {
                 InputEvent::Change => cx.notify(),
                 InputEvent::PressEnter { .. } => {
                     let rows = this.matching_rows(&field.read(cx).value(), cx);
-                    if let Some(id) = first_target(&rows) {
-                        this.picker = None;
-                        this.select_tab(id, window, cx);
+                    if let Some(target) = first_target(&rows) {
+                        this.activate_picker_target(target, window, cx);
                     }
                 }
                 _ => {}
@@ -200,13 +314,11 @@ impl Prototype {
             results = results.child(div().p_2().child(text(locale, keys::TAB_NO_MATCH)));
         }
         for (row_index, row) in rows.into_iter().enumerate() {
-            let id = row.id;
+            let row_selector = row.selector();
+            let target = row.target;
             let number = row.number;
-            let row_selector = if row.pane {
-                format!("tab-picker-pane-{id}")
-            } else {
-                format!("tab-picker-card-{}-{id}", number.unwrap_or(0))
-            };
+            let pane = row.pane;
+            let active = self.row_is_active(target);
             results = results.child(
                 div()
                     .id(("tab-picker-row", row_index))
@@ -218,10 +330,8 @@ impl Prototype {
                     .h(px(32.))
                     .rounded_sm()
                     .cursor_pointer()
-                    .when(row.pane, |row| row.pl_6())
-                    .when(id == self.tabs.active_id(), |row| {
-                        row.bg(hsla(colors.tab_active, 1.))
-                    })
+                    .when(pane, |row| row.pl_6())
+                    .when(active, |row| row.bg(hsla(colors.tab_active, 1.)))
                     .hover(|style| style.bg(hsla(colors.tab_hover, 1.)))
                     .child(
                         div()
@@ -231,8 +341,7 @@ impl Prototype {
                     .child(div().flex_1().min_w_0().truncate().child(row.title))
                     .child(div().truncate().child(row.host))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.picker = None;
-                        this.select_tab(id, window, cx);
+                        this.activate_picker_target(target, window, cx);
                     })),
             );
         }
@@ -248,13 +357,22 @@ impl Prototype {
                 },
             )))
             .when(!query.is_empty(), |header| {
+                let tooltip_label = clear.clone();
                 header.child(
                     div()
                         .id("tab-picker-clear")
-                        .aria_label(clear)
-                        .px_2()
+                        .aria_label(clear.clone())
+                        .size(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(3.))
                         .cursor_pointer()
-                        .child("×")
+                        .hover(|style| style.bg(hsla(colors.muted, 1.)))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(tooltip_label.clone()).build(window, cx)
+                        })
+                        .child(icon(X, hsla(colors.muted_foreground, 1.), 12.))
                         .on_click(cx.listener(move |_, _, window, cx| {
                             field.update(cx, |state, cx| {
                                 state.set_value("", window, cx);
@@ -309,7 +427,116 @@ impl Prototype {
 
 #[cfg(test)]
 mod tests {
+    use tterm_core::i18n::language::Language;
+
     use super::*;
+
+    fn row(target: RowTarget, number: Option<usize>, pane: bool, matches_card: bool) -> Row {
+        Row {
+            target,
+            number,
+            title: String::new(),
+            host: String::new(),
+            pane,
+            matches_card,
+        }
+    }
+
+    #[test]
+    fn display_titles_prefer_the_program_then_a_saved_connection_name() {
+        let en = Locale::new(Language::En);
+        let zh = Locale::new(Language::Zh);
+        // An SSH tab shows its profile name before an OSC title arrives.
+        assert_eq!(
+            resolve_display_title(
+                None,
+                "Nightly Jobs",
+                false,
+                &TabType::Ssh,
+                keys::TAB_SSH,
+                &en
+            ),
+            "Nightly Jobs"
+        );
+        // A restored local tab keeps its saved title, trimmed.
+        assert_eq!(
+            resolve_display_title(
+                None,
+                "  Work  ",
+                true,
+                &TabType::Terminal,
+                keys::TAB_TERMINAL,
+                &en,
+            ),
+            "Work"
+        );
+        // The running program overrides both.
+        assert_eq!(
+            resolve_display_title(
+                Some("vim".into()),
+                "Work",
+                true,
+                &TabType::Terminal,
+                keys::TAB_TERMINAL,
+                &en,
+            ),
+            "vim"
+        );
+        // A fresh local shell with no saved title still localizes.
+        assert_eq!(
+            resolve_display_title(None, "", false, &TabType::Terminal, keys::TAB_TERMINAL, &en,),
+            "Terminal"
+        );
+        assert_eq!(
+            resolve_display_title(
+                None,
+                "   ",
+                false,
+                &TabType::Terminal,
+                keys::TAB_TERMINAL,
+                &zh,
+            ),
+            "终端"
+        );
+        // A quick SSH connection with no profile name falls back to the kind.
+        assert_eq!(
+            resolve_display_title(None, "", false, &TabType::Ssh, keys::TAB_SSH, &zh),
+            "SSH"
+        );
+    }
+
+    #[test]
+    fn enter_prefers_a_matching_card_over_a_matching_pane() {
+        let rows = vec![
+            row(RowTarget::Tunnels, Some(3), false, true),
+            row(RowTarget::Session(7), None, true, false),
+        ];
+        assert_eq!(first_target(&rows), Some(RowTarget::Tunnels));
+
+        let rows = vec![
+            row(RowTarget::Session(1), Some(1), false, false),
+            row(RowTarget::Session(2), None, true, false),
+        ];
+        assert_eq!(first_target(&rows), Some(RowTarget::Session(2)));
+        assert_eq!(first_target(&[]), None);
+    }
+
+    #[test]
+    fn page_rows_match_by_position_and_localized_title() {
+        let en = Locale::new(Language::En);
+        let zh = Locale::new(Language::Zh);
+        let tunnels = Row::page(3, text(&en, keys::tunnels::TITLE), RowTarget::Tunnels);
+        let settings = Row::page(4, text(&zh, keys::SETTINGS_TITLE), RowTarget::Settings);
+        assert_eq!(tunnels.selector(), "tab-picker-card-3-tunnels");
+        assert_eq!(settings.selector(), "tab-picker-card-4-settings");
+        assert!(tunnels.matches(""));
+        assert!(tunnels.matches("3"));
+        assert!(tunnels.matches(&text(&en, keys::tunnels::TITLE).to_lowercase()));
+        assert!(!tunnels.matches("settings"));
+        assert!(settings.matches("4"));
+        assert!(settings.matches(&text(&zh, keys::SETTINGS_TITLE).to_lowercase()));
+        assert!(!settings.matches("port"));
+    }
 
     #[test]
     fn searches_tab_position_title_and_public_connection_fields_but_not_credentials() {

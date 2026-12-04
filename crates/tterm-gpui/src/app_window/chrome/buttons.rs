@@ -5,18 +5,66 @@
 //! handler directly. The glyphs are simple shapes drawn here rather than a
 //! copied icon set.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    Div, Hsla, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled,
-    WindowControlArea, div, px, svg,
+    Div, Hsla, InteractiveElement, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, WindowControlArea, div, px, svg,
 };
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::BAR_HEIGHT;
 use super::{ActionHandler, TitleBarAction};
+use crate::locale::Locale;
 
 const BUTTON_WIDTH: f32 = 46.0;
 const CLOSE_HOVER: u32 = 0x00c4_2b1c;
+
+/// The localized names of the window-control row and its buttons.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlLabels {
+    /// The accessible name of the row.
+    pub controls: SharedString,
+    /// The minimize button's accessible name and hover tooltip.
+    pub minimize: SharedString,
+    /// The maximize button's accessible name and hover tooltip.
+    pub maximize: SharedString,
+    /// The close button's accessible name and hover tooltip.
+    pub close: SharedString,
+}
+
+impl Default for ControlLabels {
+    fn default() -> Self {
+        Self {
+            controls: "Window controls".into(),
+            minimize: "Minimize".into(),
+            maximize: "Maximize".into(),
+            close: "Close".into(),
+        }
+    }
+}
+
+impl ControlLabels {
+    /// Reads the labels from the shared catalogue. A missing key falls back
+    /// to the dotted key so every button still has a name.
+    pub fn from_locale(locale: &Locale) -> Self {
+        Self {
+            controls: translated(locale, keys::window::CONTROLS),
+            minimize: translated(locale, keys::window::MINIMIZE),
+            maximize: translated(locale, keys::window::MAXIMIZE),
+            close: translated(locale, keys::window::CLOSE),
+        }
+    }
+}
+
+fn translated(locale: &Locale, key: TranslationKey) -> SharedString {
+    locale
+        .text(key)
+        .unwrap_or_else(|_| key.as_str().to_string())
+        .into()
+}
 
 /// The three buttons, in their Windows and Linux order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,10 +98,23 @@ pub(crate) fn controls(
     maximized: bool,
     native: bool,
     handler: Option<ActionHandler>,
-) -> Div {
-    let mut row = div().h(px(BAR_HEIGHT)).flex().items_center();
+    labels: &ControlLabels,
+) -> Stateful<Div> {
+    let mut row = div()
+        .id("window-controls")
+        .h(px(BAR_HEIGHT))
+        .flex()
+        .items_center()
+        .aria_label(labels.controls.clone());
     for control in [Control::Minimize, Control::Maximize, Control::Close] {
-        row = row.child(button(control, theme, maximized, native, handler.clone()));
+        row = row.child(button(
+            control,
+            theme,
+            maximized,
+            native,
+            handler.clone(),
+            labels,
+        ));
     }
     row
 }
@@ -64,8 +125,15 @@ fn button(
     maximized: bool,
     native: bool,
     handler: Option<ActionHandler>,
+    labels: &ControlLabels,
 ) -> Stateful<Div> {
     let close = control == Control::Close;
+    let label = match control {
+        Control::Minimize => labels.minimize.clone(),
+        Control::Maximize => labels.maximize.clone(),
+        Control::Close => labels.close.clone(),
+    };
+    let tooltip_label = label.clone();
     let hover: Hsla = if close {
         gpui_kit::rgb(CLOSE_HOVER).into()
     } else {
@@ -82,7 +150,9 @@ fn button(
         .flex()
         .items_center()
         .justify_center()
-        .hover(move |style| style.bg(hover));
+        .hover(move |style| style.bg(hover))
+        .aria_label(label.clone())
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx));
 
     if native {
         if let Some(area) = control_area(control) {
@@ -127,9 +197,11 @@ const CLOSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" heig
 #[cfg(test)]
 mod tests {
     use gpui_kit::WindowControlArea;
+    use tterm_core::i18n::language::Language;
 
-    use super::{Control, action, control_area};
+    use super::{Control, ControlLabels, action, control_area};
     use crate::app_window::chrome::TitleBarAction;
+    use crate::locale::Locale;
 
     #[test]
     fn each_button_maps_to_the_windows_hit_test_area() {
@@ -149,5 +221,20 @@ mod tests {
         assert_eq!(action(Control::Minimize), TitleBarAction::Minimize);
         assert_eq!(action(Control::Maximize), TitleBarAction::ToggleMaximize);
         assert_eq!(action(Control::Close), TitleBarAction::Close);
+    }
+
+    #[test]
+    fn control_labels_come_from_the_catalogue_in_both_languages() {
+        let english = ControlLabels::from_locale(&Locale::new(Language::En));
+        assert_eq!(english.controls, "Window controls");
+        assert_eq!(english.minimize, "Minimize");
+        assert_eq!(english.maximize, "Maximize");
+        assert_eq!(english.close, "Close");
+
+        let chinese = ControlLabels::from_locale(&Locale::new(Language::Zh));
+        assert_eq!(chinese.controls, "窗口控制");
+        assert_eq!(chinese.minimize, "最小化");
+        assert_eq!(chinese.maximize, "最大化");
+        assert_eq!(chinese.close, "关闭");
     }
 }

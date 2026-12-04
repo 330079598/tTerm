@@ -3,8 +3,10 @@
 //! React draws these with `tab-action` and `settings-button`; `layout.css`
 //! gives them a 28 by 28 hit area, the `--radius` corners, a muted 16 px
 //! Lucide icon and a muted background under the pointer. The localized label
-//! stays in the accessible name, so no action widens with its translation.
+//! stays in the accessible name and the hover tooltip, so no action widens
+//! with its translation.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Div, Hsla, InteractiveElement, ParentElement, Role, SharedString, Stateful,
     StatefulInteractiveElement, Styled, div, px, svg,
@@ -20,8 +22,8 @@ pub(crate) const ACTION_ICON_SIZE: f32 = 16.0;
 const ACTION_RADIUS: f32 = 4.0;
 
 /// Builds one title-bar action. The caller attaches its click handler, and
-/// the localized `label` becomes the accessible name and description because
-/// GPUI has no hover tooltip for a plain element.
+/// the localized `label` becomes the accessible name, its description and
+/// the hover tooltip.
 pub(crate) fn action_button(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -29,6 +31,7 @@ pub(crate) fn action_button(
     theme: Theme,
 ) -> Stateful<Div> {
     let label: SharedString = label.into();
+    let tooltip_label = label.clone();
     let muted: Hsla = hsla(theme.colors.muted_foreground, 1.0);
     let foreground: Hsla = hsla(theme.colors.foreground, 1.0);
     let group = SharedString::from(id);
@@ -47,6 +50,7 @@ pub(crate) fn action_button(
         .role(Role::Button)
         .aria_label(label.clone())
         .aria_description(label)
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
         .child(
             svg()
                 .data(icon_data)
@@ -63,16 +67,15 @@ mod tests {
         Context, IntoElement, ParentElement, Pixels, Render, Size, Styled, TestAppContext,
         VisualTestContext, Window, div, px,
     };
-    use tterm_ui::components::icons::{BOOK_MARKED, LAYOUT_TEMPLATE, SETTINGS, WAYPOINTS};
+    use tterm_ui::components::icons::{SETTINGS, WAYPOINTS};
 
     use super::{ACTION_SIZE, action_button};
     use crate::app_window::config::MIN_WIDTH;
     use crate::app_window::theme::default_theme;
 
-    const ACTIONS: [(&str, &[u8]); 4] = [
+    /// The tools Tauri keeps on the right side of the title bar.
+    const ACTIONS: [(&str, &[u8]); 2] = [
         ("titlebar-action-tunnels", WAYPOINTS),
-        ("titlebar-action-layouts", LAYOUT_TEMPLATE),
-        ("titlebar-action-saved", BOOK_MARKED),
         ("titlebar-action-settings", SETTINGS),
     ];
     /// The gap `Prototype::render` puts between the title-bar tools.
@@ -112,7 +115,7 @@ mod tests {
             previous_right = Some(bounds.right());
         }
         let last = visual
-            .debug_bounds(ACTIONS[3].0)
+            .debug_bounds(ACTIONS[ACTIONS.len() - 1].0)
             .expect("the last action is laid out");
         assert!(
             (last.right() - width).abs() <= px(0.5),

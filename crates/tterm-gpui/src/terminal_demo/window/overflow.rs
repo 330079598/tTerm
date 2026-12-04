@@ -3,13 +3,29 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, MouseButton, Pixels, ScrollHandle, div, px};
 use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::icons::{CHEVRON_DOWN, CHEVRON_LEFT, CHEVRON_RIGHT, icon};
+use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::theme::Theme;
 
 use super::{Locale, Prototype};
 
 const ARROW_WIDTH: f32 = 26.;
+
+fn localized_label(
+    key: TranslationKey,
+    locale: &Entity<Locale>,
+    cx: &mut Context<Prototype>,
+) -> String {
+    locale
+        .read(cx)
+        .text(key)
+        .unwrap_or_else(|_| key.as_str().to_owned())
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Edges {
@@ -42,6 +58,7 @@ impl TabViewport {
         strip: Div,
         active: usize,
         index: usize,
+        theme: Theme,
         locale: &Entity<Locale>,
         cx: &mut Context<Prototype>,
     ) -> Div {
@@ -69,16 +86,14 @@ impl TabViewport {
             .track_scroll(&self.handle);
         let mut bar = div().flex().min_w_0().items_center();
         if showing.overflow {
-            bar = bar.child(self.arrow(false, showing.left, locale, cx));
+            bar = bar.child(self.arrow(false, showing.left, theme, locale, cx));
         }
         bar = bar.child(list);
         if showing.overflow {
-            let label = locale
-                .read(cx)
-                .text(keys::TAB_SHOW_ALL)
-                .unwrap_or_else(|_| keys::TAB_SHOW_ALL.as_str().into());
+            let label = localized_label(keys::TAB_SHOW_ALL, locale, cx);
+            let tooltip_label = label.clone();
             bar = bar
-                .child(self.arrow(true, showing.right, locale, cx))
+                .child(self.arrow(true, showing.right, theme, locale, cx))
                 .child(
                     div()
                         .id("tabs-show-all")
@@ -89,8 +104,17 @@ impl TabViewport {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .rounded(px(4.))
                         .cursor_pointer()
-                        .child("⌄")
+                        .hover(move |style| style.bg(hsla(theme.colors.muted, 1.)))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(tooltip_label.clone()).build(window, cx)
+                        })
+                        .child(icon(
+                            CHEVRON_DOWN,
+                            hsla(theme.colors.muted_foreground, 1.),
+                            15.0,
+                        ))
                         .on_click(cx.listener(|this, _, window, cx| this.open_picker(window, cx))),
                 );
         }
@@ -101,19 +125,18 @@ impl TabViewport {
         &self,
         right: bool,
         enabled: bool,
+        theme: Theme,
         locale: &Entity<Locale>,
         cx: &mut Context<Prototype>,
     ) -> impl IntoElement + use<> {
-        let (id, key, glyph) = if right {
-            ("tabs-scroll-right", keys::TAB_SCROLL_RIGHT, "›")
+        let (id, key, icon_data) = if right {
+            ("tabs-scroll-right", keys::TAB_SCROLL_RIGHT, CHEVRON_RIGHT)
         } else {
-            ("tabs-scroll-left", keys::TAB_SCROLL_LEFT, "‹")
+            ("tabs-scroll-left", keys::TAB_SCROLL_LEFT, CHEVRON_LEFT)
         };
         let handle = self.handle.clone();
-        let label = locale
-            .read(cx)
-            .text(key)
-            .unwrap_or_else(|_| key.as_str().to_owned());
+        let label = localized_label(key, locale, cx);
+        let tooltip_label = label.clone();
         div()
             .id(id)
             .aria_label(label)
@@ -123,12 +146,15 @@ impl TabViewport {
             .flex()
             .items_center()
             .justify_center()
+            .rounded(px(4.))
             .opacity(if enabled { 1. } else { 0.35 })
-            .child(glyph)
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .when(enabled, |button| {
                 button
                     .cursor_pointer()
+                    .hover(move |style| style.bg(hsla(theme.colors.muted, 1.)))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(tooltip_label.clone()).build(window, cx)
+                    })
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let distance = px((f32::from(handle.bounds().size.width) * 0.72)
                             .floor()
@@ -140,6 +166,12 @@ impl TabViewport {
                         cx.notify();
                     }))
             })
+            .child(icon(
+                icon_data,
+                hsla(theme.colors.muted_foreground, 1.),
+                15.0,
+            ))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
     }
 
     pub(super) fn trigger_right(&self) -> Pixels {

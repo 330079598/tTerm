@@ -147,6 +147,10 @@ impl ContextMenu {
     pub fn is_open(&self) -> bool {
         self.open
     }
+    /// The id the menu was opened with, so an owner's test can name it.
+    pub fn id(&self) -> &SharedString {
+        &self.id
+    }
     /// Closes the menu and restores the focus it took, as Escape does.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);

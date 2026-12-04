@@ -4,13 +4,14 @@
 //! session alive, so closing it returns to the exact pane that had focus.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, MouseButton, Stateful, Window, div, px};
+use gpui_kit::{App, Context, Div, MouseButton, MouseDownEvent, Stateful, Window};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
-use tterm_ui::components::icons::{SETTINGS, icon};
-use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::components::icons::SETTINGS;
 
 use super::super::Prototype;
+use super::super::tab_card::{self, CloseButtonSpec, PageTabSpec};
+use super::super::tab_context_menu::TabMenuTarget;
 use super::tabs::SettingsTab;
 use super::{SETTINGS_CLOSE_BUTTON_ID, SETTINGS_OPEN_BUTTON_ID, SETTINGS_TAB_ID, SettingsPage};
 use crate::app_window::chrome::actions::action_button;
@@ -116,96 +117,54 @@ impl Prototype {
     /// Draws the singleton page as a tab beside the workspace tabs.
     pub(in crate::terminal_demo::window) fn settings_page_tab(
         &self,
+        number: usize,
+        width: Option<u16>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let colors = self.ui.theme.colors;
         let active = self.settings_is_open();
         let label = self.settings_text(cx, keys::SETTINGS_TITLE);
+        let close_label = self.settings_text(cx, keys::TAB_CLOSE);
         let group = "settings-page-tab-group";
-        div()
-            .id(SETTINGS_TAB_ID)
-            .debug_selector(|| SETTINGS_TAB_ID.to_string())
-            .group(group)
-            .relative()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(6.0))
-            .h(px(30.0))
-            .pl(px(9.0))
-            .pr(px(7.0))
-            .rounded(px(5.0))
-            .min_w(px(112.0))
-            .max_w(px(220.0))
-            .cursor_pointer()
-            .bg(hsla(
-                if active {
-                    colors.tab_active
-                } else {
-                    colors.tab_background
-                },
-                1.0,
-            ))
-            .when(!active, |tab| {
-                tab.hover(|style| style.bg(hsla(colors.tab_hover, 1.0)))
-            })
-            .when(active, |tab| {
-                tab.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(5.0))
-                        .right(px(5.0))
-                        .h(px(2.5))
-                        .bg(hsla(colors.tab_active_border, 1.0)),
-                )
-            })
-            .child(icon(SETTINGS, hsla(colors.foreground, 0.72), 13.0))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(13.0))
-                    .child(label.clone()),
-            )
-            .child(self.settings_close_button(active, group, label, cx))
-            .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
-    }
-
-    fn settings_close_button(
-        &self,
-        active: bool,
-        group: &'static str,
-        label: String,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let muted = self.ui.theme.colors.muted;
-        div()
-            .id(SETTINGS_CLOSE_BUTTON_ID)
-            .debug_selector(|| SETTINGS_CLOSE_BUTTON_ID.to_string())
-            .aria_label(label)
-            .size(px(18.0))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(3.0))
-            .when(!active, |button| {
-                button
-                    .opacity(0.0)
-                    .group_hover(group, |style| style.opacity(1.0))
-            })
-            .hover(move |style| style.bg(hsla(muted, 0.82)))
-            .child("×")
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                window.prevent_default();
+        let close_button = tab_card::tab_close_button(
+            CloseButtonSpec {
+                id: SETTINGS_CLOSE_BUTTON_ID.into(),
+                selector: SETTINGS_CLOSE_BUTTON_ID.to_string(),
+                active,
+                group: group.to_string(),
+                label: close_label,
+            },
+            self.ui.theme,
+        )
+        .on_click(cx.listener(|this, _, window, cx| {
+            cx.stop_propagation();
+            this.close_settings(window, cx);
+        }));
+        tab_card::page_tab_card(
+            PageTabSpec {
+                id: SETTINGS_TAB_ID,
+                group,
+                number,
+                active,
+                width,
+                icon_data: SETTINGS,
+                label,
+                close_button,
+            },
+            self.ui.theme,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-            })
-            .on_click(cx.listener(|this, _, window, cx| {
-                cx.stop_propagation();
-                this.close_settings(window, cx);
-            }))
+                this.open_tab_context_menu(
+                    TabMenuTarget::Settings,
+                    (event.position.x.as_f32(), event.position.y.as_f32()),
+                    window,
+                    cx,
+                );
+            }),
+        )
     }
 
     /// Renders the page content; the title bar and tab strip stay mounted above it.
@@ -219,7 +178,11 @@ impl Prototype {
             .update(cx, |page, cx| page.render_page(window, cx))
     }
 
-    fn settings_text(&self, cx: &App, key: TranslationKey) -> String {
+    pub(in crate::terminal_demo::window) fn settings_text(
+        &self,
+        cx: &App,
+        key: TranslationKey,
+    ) -> String {
         self.ui.locale.read(cx).text(key).unwrap_or_else(|error| {
             eprintln!("tterm-gpui: failed to translate a settings label: {error}");
             key.as_str().to_string()

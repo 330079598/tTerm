@@ -52,6 +52,8 @@ mod split_ui;
 pub(super) mod ssh_prompts;
 pub(super) mod ssh_tui_field;
 mod strip;
+mod tab_card;
+mod tab_context_menu;
 mod tabs;
 mod template_actions;
 mod template_ui;
@@ -100,6 +102,7 @@ use super::command::{CommandSpec, TabLaunch};
 use super::conpty::log_conpty_source;
 use super::intents::DEFAULT_TITLE;
 use super::keymap::{KeymapRouter, encoder_config, route_keymap};
+use crate::app_window::chrome::buttons::ControlLabels;
 use crate::app_window::chrome::shell;
 use crate::app_window::chrome::titlebar::TitleBar;
 use crate::app_window::chrome::{ActionHandler, TitleBarAction};
@@ -651,6 +654,8 @@ struct WindowUi {
     template_ui: Entity<TemplateUi>,
     saved_connections: Entity<SavedConnectionsUi>,
     tunnel_page: TunnelPage,
+    /// The tab strip's right-click menu, painted above the window frame.
+    tab_context_menu: tab_context_menu::TabContextMenu,
     /// The SFTP drawer, drawn as a sheet over the active pane, installed once
     /// the services exist.
     sftp_drawer: Option<Entity<crate::sftp_drawer::panel::SftpDrawerView>>,
@@ -692,32 +697,21 @@ impl Render for Prototype {
                 });
             }
         });
+        // Tauri's `AppTitleBar` keeps the same two tools on the right whether
+        // or not a page tab is open; the tab strip carries the rest.
         let settings_button = self.settings_button(cx);
         let tunnels_button = self.tunnel_page_button(cx);
-        let sftp_button = self.sftp_toggle_button(cx);
-        let tools = if settings_open {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(tunnels_button)
-                .child(settings_button)
-        } else {
-            let layout_button = self.layout_template_button(cx);
-            let saved_connections_button = self.saved_connections_button(cx);
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(tunnels_button)
-                .child(sftp_button)
-                .child(layout_button)
-                .child(saved_connections_button)
-                .child(settings_button)
-        };
+        let tools = div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(tunnels_button)
+            .child(settings_button);
+        let control_labels = ControlLabels::from_locale(self.ui.locale.read(cx));
         let titlebar = TitleBar::new(self.current_title.clone(), self.ui.theme)
             .slot(strip)
             .tools(tools)
+            .control_labels(control_labels)
             .on_action(on_action)
             .render(window);
         let content = if self.settings_is_open() {
@@ -740,6 +734,7 @@ impl Render for Prototype {
             .size_full()
             .relative()
             .child(shell::frame(titlebar, content, self.ui.background))
+            .children(self.ui.tab_context_menu.element())
             .children(
                 (!page_open)
                     .then(|| self.tabs.active().paste_controller.clone())

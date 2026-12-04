@@ -1,17 +1,20 @@
 //! Native workspace actions share one focus transition for the mouse and keymap.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, FontWeight, Window, div, px};
+use gpui_kit::{Context, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::workspace::local_shells::default_shell::default_shell_choice;
 use tterm_core::workspace::local_shells::types::ShellConfig;
+use tterm_core::workspace::tab::TabType;
 use tterm_core::workspace::tab_attention::TabAttentionLevel;
-use tterm_ui::components::icons::{SQUARE_TERMINAL, icon};
+use tterm_ui::components::icons::{SERVER, SQUARE_TERMINAL, icon};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::keyboard::tab_position;
 use super::split_state::{Edge, FOCUS_ACTIONS};
+use super::tab_card;
+use super::tab_context_menu::TabMenuTarget;
 use super::{
     CommandSpec, KeymapRouter, Prototype, TabLaunch, TitleUpdate, WindowTab, classify_title_update,
 };
@@ -71,6 +74,19 @@ impl WindowTab {
         self.view.update(cx, |view, cx| view.activate(window, cx));
         cx.notify();
     }
+}
+
+/// The per-card values the strip derives before it builds a session card.
+struct SessionCardSpec {
+    id: usize,
+    position: usize,
+    width: Option<u16>,
+    icons: bool,
+    closable: bool,
+    page_open: bool,
+    close_label: String,
+    offset: f32,
+    hidden: bool,
 }
 
 impl Prototype {
@@ -390,112 +406,6 @@ impl Prototype {
         let closable = self.tabs.len() > 1;
         let page_open = self.tunnel_page_is_open() || self.settings_is_open();
         for (position, id) in cards.iter().copied().enumerate() {
-            let Some(tab) = self.tabs.get(id) else {
-                continue;
-            };
-            let pending = tab.title.lock().ok().and_then(|mut title| title.take());
-            if let Some(update) = classify_title_update(pending) {
-                *tab.program_title.borrow_mut() = match update {
-                    TitleUpdate::Program(title) => Some(title),
-                    TitleUpdate::Default => None,
-                };
-            }
-            let label = tab.display_title(self.ui.locale.read(cx));
-            let number = position + 1;
-            let active = !page_open && self.tabs.active_id() == id;
-            let group = format!("session-tab-{id}");
-            let number_selector = format!("tab-card-number-{number}-{id}");
-            let title_selector = format!("tab-card-title-{id}-{label}");
-            let pane_count = self.splits.card_panes(id).len();
-            let pane_count_selector = format!("tab-card-pane-count-{id}");
-            let mut item = div()
-                .id(("session-tab", id))
-                .debug_selector(move || format!("session-tab-{id}"))
-                .group(group.clone())
-                .relative()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(6.))
-                .h(px(30.))
-                .pl(px(9.))
-                .pr(px(7.))
-                .rounded(px(5.))
-                // React's .tab-item keeps a 1px transparent border, which is
-                // what insets the active indicator by one more pixel.
-                .border(px(1.))
-                .border_color(gpui_kit::transparent_black())
-                .min_w(px(96.))
-                .max_w(px(220.))
-                .text_color(hsla(colors.foreground, if active { 1. } else { 0.8 }))
-                .cursor_pointer()
-                .bg(hsla(
-                    if active {
-                        colors.tab_active
-                    } else {
-                        colors.tab_background
-                    },
-                    1.,
-                ))
-                .when(!active, |item| {
-                    item.hover(|style| style.bg(hsla(colors.tab_hover, 1.)))
-                })
-                .when_some(width, |item, width| {
-                    let width = px(f32::from(width));
-                    item.w(width).min_w(width).max_w(width)
-                })
-                .when(active, |item| {
-                    item.children(flash.take()).child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left(px(5.))
-                            .right(px(5.))
-                            .h(px(2.5))
-                            .bg(hsla(colors.tab_active_border, 1.)),
-                    )
-                })
-                .child(
-                    div()
-                        .debug_selector(move || number_selector.clone())
-                        .min_w(px(12.))
-                        .text_size(px(11.))
-                        .opacity(if active { 0.72 } else { 0.55 })
-                        .child(number.to_string()),
-                )
-                .when(icons, |item| {
-                    item.child(icon(
-                        SQUARE_TERMINAL,
-                        hsla(colors.foreground, if active { 1. } else { 0.8 }),
-                        13.,
-                    ))
-                })
-                .child(
-                    div()
-                        .debug_selector(move || title_selector.clone())
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .text_size(px(13.))
-                        .when(active, |label| label.font_weight(FontWeight(500.)))
-                        .child(label.clone()),
-                )
-                .when(pane_count > 1, |item| {
-                    item.child(
-                        div()
-                            .debug_selector(move || pane_count_selector.clone())
-                            .text_size(px(10.))
-                            .opacity(0.7)
-                            .child(pane_count.to_string()),
-                    )
-                })
-                .when_some(self.attention_dot(tab), |item, dot| item.child(dot))
-                .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)));
-            if closable {
-                item =
-                    super::drag::reorderable(item, id, label, self.ui.theme, &self.drag_layout, cx);
-                item = item.child(self.close_button(id, active, group, close.clone(), cx));
-            }
             let shift = placement
                 .as_ref()
                 .map_or(0., |layout| layout.displacement(position));
@@ -505,30 +415,209 @@ impl Prototype {
                 .gesture
                 .get()
                 .is_some_and(|(dragged, _)| dragged == id);
-            strip = strip.child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .child(item.left(px(offset)).when(hidden, |item| item.opacity(0.))),
-            );
+            let spec = SessionCardSpec {
+                id,
+                position,
+                width,
+                icons,
+                closable,
+                page_open,
+                close_label: close.clone(),
+                offset,
+                hidden,
+            };
+            // Only the active card paints the flash, so it takes the element
+            // and every other card gets none.
+            let card_flash = if !page_open && self.tabs.active_id() == id {
+                flash.take()
+            } else {
+                None
+            };
+            if let Some(card) = self.session_tab_card(spec, card_flash, cx) {
+                strip = strip.child(card);
+            }
         }
-        self.finish_strip(strip, &cards, new, cx)
+        self.finish_strip(strip, &cards, width, new, cx)
+    }
+
+    /// Folds the tab's pending title update into its program title and
+    /// returns the label the card shows.
+    fn card_label(&self, tab: &WindowTab, cx: &Context<Self>) -> String {
+        let pending = tab.title.lock().ok().and_then(|mut title| title.take());
+        if let Some(update) = classify_title_update(pending) {
+            *tab.program_title.borrow_mut() = match update {
+                TitleUpdate::Program(title) => Some(title),
+                TitleUpdate::Default => None,
+            };
+        }
+        tab.display_title(self.ui.locale.read(cx))
+    }
+
+    /// Builds one session card, or nothing when its tab is already gone.
+    fn session_tab_card(
+        &self,
+        spec: SessionCardSpec,
+        flash: Option<Div>,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let SessionCardSpec {
+            id,
+            position,
+            width,
+            icons,
+            closable,
+            page_open,
+            close_label,
+            offset,
+            hidden,
+        } = spec;
+        let tab = self.tabs.get(id)?;
+        let colors = self.ui.theme.colors;
+        let label = self.card_label(tab, cx);
+        let number = position + 1;
+        let active = !page_open && self.tabs.active_id() == id;
+        let group = format!("session-tab-{id}");
+        let number_selector = format!("tab-card-number-{number}-{id}");
+        let title_selector = format!("tab-card-title-{id}-{label}");
+        let pane_count = self.splits.card_panes(id).len();
+        let zoomed = self
+            .splits
+            .group_for(id)
+            .is_some_and(|group| group.zoomed_tab_id.is_some());
+        let pane_count_label =
+            tab_card::pane_count_aria_label(self.ui.locale.read(cx), pane_count, zoomed);
+        let theme = self.ui.theme;
+        let icon_data = if tab.saved.tab_type == TabType::Ssh
+            || tab.binding.as_ref().is_some_and(|binding| binding.is_ssh())
+        {
+            SERVER
+        } else {
+            SQUARE_TERMINAL
+        };
+        let mut item = div()
+            .id(("session-tab", id))
+            .debug_selector(move || format!("session-tab-{id}"))
+            .group(group.clone())
+            .relative()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(6.))
+            .h(px(30.))
+            .pl(px(9.))
+            .pr(px(7.))
+            .rounded(px(5.))
+            // React's .tab-item keeps a 1px transparent border, which is
+            // what insets the active indicator by one more pixel.
+            .border(px(1.))
+            .border_color(gpui_kit::transparent_black())
+            .min_w(px(96.))
+            .max_w(px(220.))
+            .text_color(hsla(colors.foreground, if active { 1. } else { 0.8 }))
+            .cursor_pointer()
+            .bg(hsla(
+                if active {
+                    colors.tab_active
+                } else {
+                    colors.tab_background
+                },
+                1.,
+            ))
+            .when(!active, |item| {
+                item.hover(|style| style.bg(hsla(colors.tab_hover, 1.)))
+            })
+            .when_some(width, |item, width| {
+                let width = px(f32::from(width));
+                item.w(width).min_w(width).max_w(width)
+            })
+            .when(active, |item| {
+                item.children(flash).child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(5.))
+                        .right(px(5.))
+                        .h(px(2.5))
+                        .bg(hsla(colors.tab_active_border, 1.)),
+                )
+            })
+            .child(
+                div()
+                    .debug_selector(move || number_selector.clone())
+                    .min_w(px(12.))
+                    .text_size(px(11.))
+                    .opacity(if active { 0.72 } else { 0.55 })
+                    .child(number.to_string()),
+            )
+            .when(icons, |item| {
+                item.child(icon(
+                    icon_data,
+                    hsla(colors.foreground, if active { 1. } else { 0.8 }),
+                    13.,
+                ))
+            })
+            .child(
+                div()
+                    .debug_selector(move || title_selector.clone())
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(13.))
+                    .when(active, |label| label.font_weight(FontWeight(500.)))
+                    .child(label.clone()),
+            )
+            .when(pane_count > 1, move |item| {
+                item.child(tab_card::pane_count_badge(
+                    id,
+                    pane_count,
+                    zoomed,
+                    pane_count_label,
+                    theme,
+                ))
+            })
+            .when_some(self.attention_dot(tab), |item, dot| item.child(dot))
+            .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_tab_context_menu(
+                        TabMenuTarget::Session(id),
+                        (event.position.x.as_f32(), event.position.y.as_f32()),
+                        window,
+                        cx,
+                    );
+                }),
+            );
+        if closable {
+            item = super::drag::reorderable(item, id, label, self.ui.theme, &self.drag_layout, cx);
+            item = item.child(self.close_button(id, active, group, close_label, cx));
+        }
+        Some(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .child(item.left(px(offset)).when(hidden, |item| item.opacity(0.))),
+        )
     }
 
     fn finish_strip(
         &mut self,
         mut strip: Div,
         cards: &[usize],
+        width: Option<u16>,
         new: String,
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = self.ui.theme.colors;
         let tunnel_open = self.tunnel_page_is_open();
+        let tunnel_number = cards.len() + 1;
+        let settings_number = cards.len() + usize::from(tunnel_open) + 1;
         if tunnel_open {
-            strip = strip.child(self.tunnel_page_tab(cx));
+            strip = strip.child(self.tunnel_page_tab(tunnel_number, width, cx));
         }
         if self.settings_tab_is_open() {
-            strip = strip.child(self.settings_page_tab(cx));
+            strip = strip.child(self.settings_page_tab(settings_number, width, cx));
         }
         let focus_index = if self.settings_is_open() {
             cards.len() + usize::from(tunnel_open)
@@ -544,6 +633,7 @@ impl Prototype {
             super::drag::drop_target(strip, cx),
             self.tabs.active_id(),
             focus_index,
+            self.ui.theme,
             &self.ui.locale,
             cx,
         );
@@ -555,10 +645,20 @@ impl Prototype {
             .child(viewport)
             .child(
                 div()
-                    .debug_selector(|| "new-shell-menu".into())
-                    // React's .tab-add-button has 0 4px padding.
-                    .pl(px(4.))
-                    .child(self.shell_launcher(new, cx)),
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(2.))
+                    .px(px(4.))
+                    // React keeps the plus and the saved-connections entry in
+                    // one `.tab-add-button`; the selector stays on the plus
+                    // alone so the launcher tests keep clicking the button.
+                    .child(
+                        div()
+                            .debug_selector(|| "new-shell-menu".into())
+                            .child(self.shell_launcher(new, cx)),
+                    )
+                    .child(self.saved_connections_button(cx)),
             )
     }
 
@@ -586,32 +686,12 @@ impl Prototype {
         group: String,
         label: String,
         cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let muted = self.ui.theme.colors.muted;
-        div()
-            .id(("close-session-tab", id))
-            .debug_selector(move || format!("close-session-tab-{id}"))
-            .aria_label(label)
-            .size(px(18.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(3.))
-            .when(!active, |button| {
-                button
-                    .opacity(0.)
-                    .group_hover(group, |style| style.opacity(1.))
-            })
-            .hover(move |style| style.bg(hsla(muted, 0.82)))
-            .child("×")
-            .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
+    ) -> Stateful<Div> {
+        tab_card::session_tab_close_button(id, active, group, label, self.ui.theme).on_click(
+            cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.close_tab(id, window, cx);
-            }))
+            }),
+        )
     }
 }

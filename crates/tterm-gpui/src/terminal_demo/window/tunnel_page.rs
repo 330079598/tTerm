@@ -4,11 +4,12 @@
 //! only while it is open, it never owns a PTY, and it is never written into
 //! the saved workspace. Closing it returns to the pane that had focus.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui_kit::{App, AppContext, Context, Entity, FocusHandle, Window};
 use tterm_core::events::AppEvent;
-use tterm_core::events::tunnel::{TunnelEvent, TunnelStatus};
+use tterm_core::events::tunnel::{TunnelEvent, TunnelState, TunnelStatus};
 use tterm_core::services::AppServices;
 use tterm_ui::tokens::theme::Theme;
 
@@ -32,6 +33,8 @@ pub(super) mod view;
 mod wiring;
 
 pub(super) const OPEN_BUTTON_ID: &str = "tunnel-page-open";
+/// The count of running tunnels drawn on the title-bar entry.
+pub(super) const BADGE_ID: &str = "tunnel-page-running-badge";
 pub(super) const TAB_ID: &str = "tunnel-page-tab";
 pub(super) const CLOSE_BUTTON_ID: &str = "tunnel-page-close";
 
@@ -42,6 +45,9 @@ pub(super) struct TunnelPage {
     view: Entity<view::TunnelPageView>,
     open: bool,
     restore_focus: Option<FocusHandle>,
+    /// The tunnels known to be running, kept while the page is closed so the
+    /// title-bar badge does not need the page's data.
+    running_ids: HashSet<String>,
 }
 
 impl TunnelPage {
@@ -63,12 +69,36 @@ impl TunnelPage {
             view,
             open: false,
             restore_focus: None,
+            running_ids: HashSet::new(),
         }
     }
 
     pub(super) fn apply_status(&mut self, status: TunnelStatus, cx: &mut Context<Prototype>) {
+        self.remember_status(&status);
         self.data
             .update(cx, |data, cx| data.apply_status(status, cx));
+    }
+
+    /// Records whether one tunnel is running and reports whether that changed
+    /// the set, so the caller only repaints when the badge can differ.
+    fn remember_status(&mut self, status: &TunnelStatus) -> bool {
+        match status.state {
+            TunnelState::Running => self.running_ids.insert(status.id.clone()),
+            _ => self.running_ids.remove(&status.id),
+        }
+    }
+
+    /// The running tunnels the title-bar entry counts.
+    ///
+    /// A visible page has the live count from its model; otherwise the ids
+    /// recorded as the events arrived answer for it.
+    pub(super) fn running_count(&self, cx: &App) -> usize {
+        let data = self.data.read(cx);
+        if data.is_visible() && data.model().state == data::TunnelPageState::Ready {
+            data.model().running_count
+        } else {
+            self.running_ids.len()
+        }
     }
 
     /// Closes the open tunnel dialog, if any, and reports whether it did.
@@ -95,14 +125,20 @@ impl TunnelPage {
     }
 
     /// Applies a window event that belongs to the page, and consumes it.
+    ///
+    /// The running set follows every status even while the page is closed,
+    /// because the title-bar badge is always on screen.
     pub(super) fn handle_event(&mut self, event: &AppEvent, cx: &mut Context<Prototype>) -> bool {
         let AppEvent::Tunnel(TunnelEvent::Status(status)) = event else {
             return false;
         };
-        if !self.data.read(cx).is_visible() {
-            return false;
+        if self.remember_status(status) {
+            cx.notify();
         }
-        self.apply_status(status.clone(), cx);
+        let visible = self.data.read(cx).is_visible();
+        if visible {
+            self.apply_status(status.clone(), cx);
+        }
         true
     }
 }

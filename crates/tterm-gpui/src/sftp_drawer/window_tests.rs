@@ -19,7 +19,7 @@ use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::internal::types::SftpDirectoryListing;
 use tterm_core::sftp::view::paths::{join_remote_path, parent_remote_path};
 
-use super::sftp_panel::{DRAWER_OVERLAY_ID, PEEK_BACKDROP_ID, TOGGLE_BUTTON_ID};
+use super::sftp_panel::{DRAWER_OVERLAY_ID, PEEK_BACKDROP_ID};
 use super::*;
 use crate::sftp_drawer::header::{BACK_ID, CLOSE_ID, FORWARD_ID, HIDDEN_ID, UP_ID};
 use crate::sftp_drawer::loader::{SftpDirectoryLoader, SftpListRequest};
@@ -490,9 +490,12 @@ impl<'a> Harness<'a> {
     fn open_drawer(&mut self) -> String {
         let id = self.active_id();
         self.mark_ssh(id);
+        // The SSH connection header owns the drawer's entry, so it has to be
+        // laid out before the click can find it.
+        self.render();
         assert!(
-            self.click(TOGGLE_BUTTON_ID),
-            "the SFTP toggle button is laid out"
+            self.click(SFTP_BUTTON_ID),
+            "the SSH header's SFTP toggle is laid out"
         );
         let tab_id = self.tab_id(id);
         self.wait_loaded(&tab_id);
@@ -526,13 +529,17 @@ fn toggle_opens_the_ssh_drawer_and_closing_keeps_the_session(cx: &mut TestAppCon
     let visible = harness.read(|workspace, _| workspace.visible_ids());
     let sizes = harness.read(|workspace, _| workspace.splits.split_sizes(pane_id, &[]));
 
-    // A local tab has no SSH connection, so its toggle opens nothing.
-    assert!(harness.click(TOGGLE_BUTTON_ID));
+    // A local tab has no SSH header, so its drawer entry is not on screen and
+    // the window chord opens nothing.
+    assert!(!harness.shown("sftp-toggle-button"));
+    assert!(!harness.shown(SFTP_BUTTON_ID));
+    harness.press(toggle_chord());
     assert!(!harness.shown(DRAWER_ID));
     assert!(mock.requests().is_empty());
 
     harness.mark_ssh(pane_id);
-    assert!(harness.click(TOGGLE_BUTTON_ID));
+    harness.render();
+    assert!(harness.click(SFTP_BUTTON_ID));
     let tab_id = harness.tab_id(pane_id);
     harness.wait_loaded(&tab_id);
     assert_eq!(harness.current_path(&tab_id), Some(START_DIR.to_string()));
@@ -678,7 +685,8 @@ fn a_failed_listing_offers_a_retry_that_recovers(cx: &mut TestAppContext) {
     let mut harness = Harness::new(cx, &mock);
     let pane_id = harness.active_id();
     harness.mark_ssh(pane_id);
-    assert!(harness.click(TOGGLE_BUTTON_ID));
+    harness.render();
+    assert!(harness.click(SFTP_BUTTON_ID));
     let tab_id = harness.tab_id(pane_id);
     harness.wait_failed(&tab_id);
     assert_eq!(
@@ -730,7 +738,8 @@ fn tabs_keep_their_own_drawer_and_closing_one_forgets_it(cx: &mut TestAppContext
     harness.select_tab(second);
     assert!(!harness.shown(DRAWER_ID));
 
-    assert!(harness.click(TOGGLE_BUTTON_ID));
+    harness.render();
+    assert!(harness.click(SFTP_BUTTON_ID));
     let second_tab = harness.tab_id(second);
     harness.wait_loaded(&second_tab);
     assert!(harness.click(PATH_EDIT_ID));

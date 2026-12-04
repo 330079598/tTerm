@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, MouseButton, TestAppContext, VisualTestContext};
 use tterm_core::config::AppConfig;
+use tterm_core::events::tunnel::{TunnelEvent, TunnelState, TunnelStatus, TunnelTraffic};
 use tterm_core::workspace::tab_groups::{PaneNode, SplitOrientation};
 
+use super::settings_page::SETTINGS_OPEN_BUTTON_ID;
 use super::split_state::Edge;
-use super::tunnel_page::{CLOSE_BUTTON_ID, OPEN_BUTTON_ID, TAB_ID};
+use super::tunnel_page::{BADGE_ID, CLOSE_BUTTON_ID, OPEN_BUTTON_ID, TAB_ID};
 use super::*;
 use crate::config_state::{PaneTemplatesWriter, ScrollbackWriter};
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
@@ -466,5 +468,100 @@ fn selecting_a_session_tab_leaves_the_page_without_replacing_panes(cx: &mut Test
         assert_eq!(workspace.tabs.active_id(), 2);
         assert!(pane_focus(workspace, 2, cx).is_focused(window));
     });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+/// One live status for a tunnel the test controls.
+fn tunnel_status(id: &str, state: TunnelState) -> TunnelStatus {
+    let mut status = TunnelStatus::stopped(id, TunnelTraffic::default());
+    status.state = state;
+    status
+}
+
+fn render_frame(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+#[gpui_kit::test]
+fn the_titlebar_badge_follows_running_tunnels_and_keeps_saved_connections(cx: &mut TestAppContext) {
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+
+    render_frame(harness.visual);
+    assert!(
+        harness.visual.debug_bounds(BADGE_ID).is_none(),
+        "an idle page shows no badge"
+    );
+
+    // Tauri's `.tab-add-button` holds the plus and the saved-connections
+    // entry, and the title bar's tools stay at the right end.
+    let saved = harness
+        .visual
+        .debug_bounds("saved-connections-open")
+        .expect("the saved-connections entry is in the strip");
+    let plus = harness
+        .visual
+        .debug_bounds("new-shell-menu")
+        .expect("the plus is in the strip");
+    let tunnels = harness
+        .visual
+        .debug_bounds(OPEN_BUTTON_ID)
+        .expect("the tunnels entry is in the title bar");
+    assert!(saved.left() > plus.left(), "saved connections follow +");
+    assert_eq!(
+        saved.center().y,
+        plus.center().y,
+        "both entries share the tab strip's row"
+    );
+    assert!(
+        saved.right() <= tunnels.left(),
+        "the saved-connections entry stays on the strip's side"
+    );
+
+    // The page is closed, but a status event still reaches the badge.
+    harness.visual.update(|_, cx| {
+        root.update(cx, |workspace, cx| {
+            let running = AppEvent::Tunnel(TunnelEvent::Status(tunnel_status(
+                "alpha",
+                TunnelState::Running,
+            )));
+            assert!(workspace.ui.tunnel_page.handle_event(&running, cx));
+        });
+    });
+    render_frame(harness.visual);
+    assert_eq!(page_count(harness.visual), 0);
+    assert!(
+        harness.visual.debug_bounds(BADGE_ID).is_some(),
+        "a running tunnel shows its count on the closed page's entry"
+    );
+
+    harness.visual.update(|_, cx| {
+        root.update(cx, |workspace, cx| {
+            let stopped = AppEvent::Tunnel(TunnelEvent::Status(tunnel_status(
+                "alpha",
+                TunnelState::Stopped,
+            )));
+            assert!(workspace.ui.tunnel_page.handle_event(&stopped, cx));
+        });
+    });
+    render_frame(harness.visual);
+    assert!(
+        harness.visual.debug_bounds(BADGE_ID).is_none(),
+        "the badge leaves with the last running tunnel"
+    );
+
+    // Both entries are on the title bar whatever route owns the window.
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    assert!(
+        harness
+            .visual
+            .debug_bounds("saved-connections-open")
+            .is_some(),
+        "the settings route keeps the saved-connections entry"
+    );
+    assert!(
+        harness.visual.debug_bounds(OPEN_BUTTON_ID).is_some(),
+        "the settings route keeps the tunnels entry"
+    );
     harness.visual.update(|window, _| window.remove_window());
 }

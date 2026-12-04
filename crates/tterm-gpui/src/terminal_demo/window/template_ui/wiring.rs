@@ -1,12 +1,9 @@
-//! Connects the layout picker to the workspace and its title bar.
+//! Connects the layout picker to the workspace and the tab it edits.
 
-use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Stateful, Window};
-use tterm_ui::components::icons::LAYOUT_TEMPLATE;
+use gpui_kit::{Context, Window};
 
 use super::super::Prototype;
-use super::{OPEN_BUTTON_ID, TemplateTarget};
-use crate::app_window::chrome::actions::action_button;
+use super::TemplateTarget;
 
 impl Prototype {
     /// Opens the picker for the active tab.
@@ -15,9 +12,25 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(target) = self.layout_template_target(self.tabs.active_id()) else {
+        self.open_layout_templates_for(self.tabs.active_id(), window, cx);
+    }
+
+    /// Opens the picker for `tab`, which the strip menu names even when it is
+    /// not the active one.
+    pub(in super::super) fn open_layout_templates_for(
+        &mut self,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = self.layout_template_target(tab) else {
             return;
         };
+        // The page would hide the picker, so leaving it comes before opening
+        // one, and a page that cannot close yet leaves the picker closed too.
+        if self.settings_is_open() && !self.deactivate_settings(window, cx) {
+            return;
+        }
         if self.tunnel_page_is_open() {
             self.close_tunnel_page(window, cx);
         }
@@ -43,12 +56,5 @@ impl Prototype {
             root: self.splits.root(tab)?.clone(),
             can_copy: self.template_can_add_panes(tab),
         })
-    }
-
-    /// The title-bar entry that opens the picker.
-    pub(in super::super) fn layout_template_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let label = self.ui.template_ui.read(cx).open_button_label(cx);
-        action_button(OPEN_BUTTON_ID, label, LAYOUT_TEMPLATE, self.ui.theme)
-            .on_click(cx.listener(|this, _, window, cx| this.open_layout_templates(window, cx)))
     }
 }
