@@ -9,8 +9,8 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Role, Stateful,
-    Subscription, Task, Window, div, px,
+    App, Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Role, ScrollStrategy,
+    Stateful, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use tterm_core::config::terminal_font::first_installed_font;
 use tterm_core::i18n::keys;
@@ -103,6 +103,7 @@ pub(crate) struct FontSetting {
     _letter_spacing_events: Option<Subscription>,
     _search_events: Option<Subscription>,
     _font_task: Option<Task<()>>,
+    font_list_scroll: UniformListScrollHandle,
 }
 
 impl FontSetting {
@@ -139,6 +140,7 @@ impl FontSetting {
             _letter_spacing_events: None,
             _search_events: None,
             _font_task: None,
+            font_list_scroll: UniformListScrollHandle::new(),
         }
     }
 
@@ -162,6 +164,7 @@ impl FontSetting {
         self.saved = false;
         self.saving = false;
         self.show_nerd_fonts_only = false;
+        self.font_list_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.ensure_inputs(window, cx);
         self.reload_from_saved(window, cx);
         self.start_font_load(cx);
@@ -283,6 +286,7 @@ impl FontSetting {
         let search_events = cx.subscribe_in(&search, window, |this, _, event, _, cx| {
             if matches!(event, InputEvent::Change) {
                 this.show_nerd_fonts_only = false;
+                this.font_list_scroll.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
             }
         });
@@ -681,115 +685,5 @@ impl FontSetting {
         parse_letter_spacing(&self.letter_spacing_value(cx))
             .map(f32::from)
             .unwrap_or_else(|_| f32::from(self.config.read(cx).config().terminal_letter_spacing))
-    }
-}
-
-/// Test access to the draft and the picker state.
-#[cfg(test)]
-impl FontSetting {
-    pub(crate) fn family(&self, cx: &App) -> String {
-        self.family_value(cx)
-    }
-
-    pub(crate) fn size(&self, cx: &App) -> String {
-        self.size_value(cx)
-    }
-
-    pub(crate) fn line_height(&self, cx: &App) -> String {
-        self.line_height_value(cx)
-    }
-
-    pub(crate) fn letter_spacing(&self, cx: &App) -> String {
-        self.letter_spacing_value(cx)
-    }
-
-    pub(crate) fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
-    pub(crate) fn is_saving(&self) -> bool {
-        self.saving
-    }
-
-    pub(crate) fn saved(&self) -> bool {
-        self.saved
-    }
-
-    pub(crate) fn system_fonts(&self) -> &[String] {
-        self.system_fonts.as_deref().unwrap_or(&[])
-    }
-
-    pub(crate) fn family_focus(&self, cx: &App) -> Option<FocusHandle> {
-        self.family_input
-            .as_ref()
-            .map(|input| input.read(cx).presentation().focus_handle().clone())
-    }
-
-    pub(crate) fn size_focus(&self, cx: &App) -> Option<FocusHandle> {
-        self.size_input
-            .as_ref()
-            .map(|input| input.read(cx).presentation().focus_handle().clone())
-    }
-
-    pub(crate) fn line_height_focus(&self, cx: &App) -> Option<FocusHandle> {
-        self.line_height_input
-            .as_ref()
-            .map(|input| input.read(cx).presentation().focus_handle().clone())
-    }
-
-    pub(crate) fn letter_spacing_focus(&self, cx: &App) -> Option<FocusHandle> {
-        self.letter_spacing_input
-            .as_ref()
-            .map(|input| input.read(cx).presentation().focus_handle().clone())
-    }
-
-    pub(crate) fn family_placeholder(&self, cx: &App) -> String {
-        self.family_input
-            .as_ref()
-            .map(|input| input.read(cx).presentation().placeholder().to_string())
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn set_draft(
-        &mut self,
-        family: &str,
-        size: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(input) = &self.family_input {
-            input.update(cx, |state, cx| state.set_value(family, window, cx));
-        }
-        if let Some(input) = &self.size_input {
-            input.update(cx, |state, cx| state.set_value(size, window, cx));
-        }
-        self.error = None;
-        self.saved = false;
-        cx.notify();
-    }
-
-    pub(crate) fn set_spacing_draft(
-        &mut self,
-        line_height: &str,
-        letter_spacing: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(input) = &self.line_height_input {
-            input.update(cx, |state, cx| state.set_value(line_height, window, cx));
-        }
-        if let Some(input) = &self.letter_spacing_input {
-            input.update(cx, |state, cx| state.set_value(letter_spacing, window, cx));
-        }
-        self.error = None;
-        self.saved = false;
-        cx.notify();
-    }
-
-    pub(crate) fn set_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(input) = &self.font_search_input {
-            input.update(cx, |state, cx| state.set_value(text, window, cx));
-        }
-        cx.notify();
     }
 }

@@ -498,3 +498,171 @@ fn wait_until(
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+/// Test access to the draft and the picker state.
+impl FontSetting {
+    pub(crate) fn family(&self, cx: &App) -> String {
+        self.family_value(cx)
+    }
+
+    pub(crate) fn size(&self, cx: &App) -> String {
+        self.size_value(cx)
+    }
+
+    pub(crate) fn line_height(&self, cx: &App) -> String {
+        self.line_height_value(cx)
+    }
+
+    pub(crate) fn letter_spacing(&self, cx: &App) -> String {
+        self.letter_spacing_value(cx)
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub(crate) fn is_saving(&self) -> bool {
+        self.saving
+    }
+
+    pub(crate) fn saved(&self) -> bool {
+        self.saved
+    }
+
+    pub(crate) fn system_fonts(&self) -> &[String] {
+        self.system_fonts.as_deref().unwrap_or(&[])
+    }
+
+    pub(crate) fn family_focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.family_input
+            .as_ref()
+            .map(|input| input.read(cx).presentation().focus_handle().clone())
+    }
+
+    pub(crate) fn size_focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.size_input
+            .as_ref()
+            .map(|input| input.read(cx).presentation().focus_handle().clone())
+    }
+
+    pub(crate) fn line_height_focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.line_height_input
+            .as_ref()
+            .map(|input| input.read(cx).presentation().focus_handle().clone())
+    }
+
+    pub(crate) fn letter_spacing_focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.letter_spacing_input
+            .as_ref()
+            .map(|input| input.read(cx).presentation().focus_handle().clone())
+    }
+
+    pub(crate) fn family_placeholder(&self, cx: &App) -> String {
+        self.family_input
+            .as_ref()
+            .map(|input| input.read(cx).presentation().placeholder().to_string())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_draft(
+        &mut self,
+        family: &str,
+        size: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(input) = &self.family_input {
+            input.update(cx, |state, cx| state.set_value(family, window, cx));
+        }
+        if let Some(input) = &self.size_input {
+            input.update(cx, |state, cx| state.set_value(size, window, cx));
+        }
+        self.error = None;
+        self.saved = false;
+        cx.notify();
+    }
+
+    pub(crate) fn set_spacing_draft(
+        &mut self,
+        line_height: &str,
+        letter_spacing: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(input) = &self.line_height_input {
+            input.update(cx, |state, cx| state.set_value(line_height, window, cx));
+        }
+        if let Some(input) = &self.letter_spacing_input {
+            input.update(cx, |state, cx| state.set_value(letter_spacing, window, cx));
+        }
+        self.error = None;
+        self.saved = false;
+        cx.notify();
+    }
+
+    pub(crate) fn set_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = &self.font_search_input {
+            input.update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+        cx.notify();
+    }
+}
+
+#[gpui_kit::test]
+fn font_list_virtualizes_large_system_font_lists(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        AppConfig::default(),
+        save_echo(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let fonts: Vec<String> = (0..500).map(|index| format!("Font {index:03}")).collect();
+    setting.update(cx, |setting, cx| {
+        setting.set_system_fonts(fonts);
+        cx.notify();
+    });
+    let visual = show(cx, setting.clone());
+    visual.simulate_resize(gpui_kit::size(px(800.0), px(1200.0)));
+    open(visual, &setting);
+    visual.update(|window, cx| window.render_frame(cx));
+
+    assert!(visual.debug_bounds(FONT_LIST_ID).is_some());
+    assert!(
+        visual.debug_bounds("settings-font-row-0").is_some(),
+        "the first visible font row should render"
+    );
+    assert!(
+        visual.debug_bounds("settings-font-row-499").is_none(),
+        "off-screen font rows should not be built or shaped on the first frame"
+    );
+
+    visual.update(|window, cx| {
+        setting.update(cx, |setting, cx| setting.set_search("Font 499", window, cx));
+        window.render_frame(cx);
+    });
+    assert!(
+        visual.debug_bounds("settings-font-row-0").is_some(),
+        "filtering should surface the matching row at index 0"
+    );
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_system_fonts_all_resolve_in_directwrite() {
+    let fonts = tterm_core::fonts::list_fonts_sync();
+    assert!(!fonts.is_empty(), "Windows should list installed fonts");
+    let platform = gpui_kit::platform::current_platform(false);
+    let text_system = platform.text_system();
+    let misses: Vec<&str> = fonts
+        .iter()
+        .filter(|name| {
+            text_system
+                .font_id(&gpui_kit::font((*name).clone()))
+                .is_err()
+        })
+        .map(String::as_str)
+        .collect();
+    assert!(
+        misses.is_empty(),
+        "every enumerated Windows font should resolve in DirectWrite without triggering refreshes, misses={misses:?}"
+    );
+}

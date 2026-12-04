@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 pub fn list_fonts_sync() -> Vec<String> {
     let mut font_names: HashSet<String> = HashSet::new();
 
-    // Try to get fonts from system API first (most reliable)
+    // Try to get fonts from system API first (most reliable).
     #[cfg(target_os = "windows")]
     {
         if let Ok(system_fonts) = get_windows_fonts() {
@@ -13,10 +13,14 @@ pub fn list_fonts_sync() -> Vec<String> {
         }
     }
 
-    // Fallback: scan font directories and parse font files
-    let dirs = get_font_directories();
-    for dir in &dirs {
-        collect_fonts_from_dir(dir, &mut font_names);
+    // Fallback: scan font directories and parse font files only when no system
+    // API populated the list. On Windows this avoids reading hundreds of
+    // megabytes of font files and adding names DirectWrite cannot resolve.
+    if font_names.is_empty() {
+        let dirs = get_font_directories();
+        for dir in &dirs {
+            collect_fonts_from_dir(dir, &mut font_names);
+        }
     }
 
     let mut result: Vec<String> = font_names.into_iter().collect();
@@ -68,6 +72,83 @@ fn get_font_directories() -> Vec<PathBuf> {
 
 #[cfg(target_os = "windows")]
 fn get_windows_fonts() -> Result<HashSet<String>, Box<dyn std::error::Error>> {
+    // DirectWrite returns the exact typographic family names that GPUI and
+    // WebView2 resolve, avoiding GDI weight/width sub-families whose misses
+    // force DirectWrite to re-scan the system font collection on the UI thread.
+    match get_windows_directwrite_fonts() {
+        Ok(fonts) if !fonts.is_empty() => Ok(fonts),
+        _ => get_windows_gdi_fonts(),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn get_windows_directwrite_fonts() -> Result<HashSet<String>, Box<dyn std::error::Error>> {
+    use windows::Win32::Graphics::DirectWrite::{
+        DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory3,
+    };
+    use windows::core::w;
+
+    let mut fonts = HashSet::new();
+    // SAFETY: `DWriteCreateFactory` and the returned COM interfaces follow
+    // standard Win32 DirectWrite lifetime rules; no pointers escape this call.
+    unsafe {
+        let factory: IDWriteFactory3 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let mut collection = None;
+        factory.GetSystemFontCollection(false, &mut collection, false)?;
+        let Some(collection) = collection else {
+            return Ok(fonts);
+        };
+        let family_count = collection.GetFontFamilyCount();
+        for index in 0..family_count {
+            let Ok(family) = collection.GetFontFamily(index) else {
+                continue;
+            };
+            let Ok(names) = family.GetFamilyNames() else {
+                continue;
+            };
+            if let Some(name) = localized_font_family_name(&names, w!("en-us"))
+                && !name.is_empty()
+                && !name.starts_with('@')
+            {
+                fonts.insert(name);
+            }
+        }
+    }
+    Ok(fonts)
+}
+
+#[cfg(target_os = "windows")]
+fn localized_font_family_name(
+    names: &windows::Win32::Graphics::DirectWrite::IDWriteLocalizedStrings,
+    preferred_locale: windows::core::PCWSTR,
+) -> Option<String> {
+    use windows::core::BOOL;
+
+    // SAFETY: `names` is a valid DirectWrite localized-strings object and
+    // `buffer` is sized to `length + 1` UTF-16 code units as required by
+    // `IDWriteLocalizedStrings::GetString`.
+    unsafe {
+        let mut index = 0u32;
+        let mut exists = BOOL(0);
+        if names
+            .FindLocaleName(preferred_locale, &mut index, &mut exists)
+            .is_err()
+            || !exists.as_bool()
+        {
+            if names.GetCount() == 0 {
+                return None;
+            }
+            index = 0;
+        }
+        let length = names.GetStringLength(index).ok()? as usize;
+        let mut buffer = vec![0u16; length + 1];
+        names.GetString(index, &mut buffer).ok()?;
+        Some(String::from_utf16_lossy(&buffer[..length]))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn get_windows_gdi_fonts() -> Result<HashSet<String>, Box<dyn std::error::Error>> {
     use std::sync::Mutex;
     use windows::Win32::Foundation::LPARAM;
     use windows::Win32::Graphics::Gdi::{
@@ -247,5 +328,30 @@ fn extract_font_name_from_filename(path: &Path) -> Option<String> {
         None
     } else {
         Some(display)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_fonts_sync_returns_sorted_unique_non_vertical_names() {
+        let fonts = list_fonts_sync();
+        assert!(
+            fonts.windows(2).all(|pair| pair[0] < pair[1]),
+            "font names must be strictly sorted and deduplicated"
+        );
+        assert!(
+            fonts
+                .iter()
+                .all(|name| !name.is_empty() && !name.starts_with('@')),
+            "font names must exclude empty and vertical @-prefixed names"
+        );
+        #[cfg(target_os = "windows")]
+        assert!(
+            !fonts.is_empty(),
+            "DirectWrite enumeration should return installed Windows fonts"
+        );
     }
 }

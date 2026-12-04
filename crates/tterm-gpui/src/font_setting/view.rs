@@ -1,12 +1,14 @@
 //! Rendering for the Terminal font editor: inputs, picker and preview.
 
-use gpui_kit::{Bounds, FontFeatures, Hsla, Pixels, TextRun, canvas, font, point};
+use gpui_kit::{Bounds, FontFeatures, Hsla, Pixels, TextRun, canvas, font, point, uniform_list};
 
 use super::*;
 
 /// The React page keeps the prompt preview at this fixed line height so Nerd
 /// Font icons do not collide when the user changes terminal spacing.
 const NERD_PREVIEW_LINE_HEIGHT: f32 = 1.6;
+/// Fixed row height so `uniform_list` measures and paints only visible fonts.
+const FONT_ROW_HEIGHT: f32 = 26.0;
 
 impl FontSetting {
     /// Renders the text-rendering part of the Terminal settings page.
@@ -404,10 +406,11 @@ impl FontSetting {
             );
         }
         let nerd_count = fonts.iter().filter(|font| is_nerd_font(font)).count();
+        let visible = self.visible_fonts(cx);
         if nerd_count > 0 {
-            picker = picker.child(self.nerd_toggle(theme, cx, nerd_count));
+            picker = picker.child(self.nerd_toggle(theme, cx, nerd_count, visible.len()));
         }
-        if self.visible_fonts(cx).is_empty() {
+        if visible.is_empty() {
             return picker.child(self.picker_message(
                 cx,
                 NO_MATCH_ID,
@@ -415,7 +418,7 @@ impl FontSetting {
                 colors.muted_foreground,
             ));
         }
-        picker.child(self.font_list(theme, cx))
+        picker.child(self.font_list(theme, visible, cx))
     }
 
     fn picker_message(
@@ -440,10 +443,10 @@ impl FontSetting {
         theme: Theme,
         cx: &mut Context<Self>,
         nerd_count: usize,
+        visible_count: usize,
     ) -> Stateful<Div> {
-        let visible = self.visible_fonts(cx).len();
         let label = if self.show_nerd_fonts_only {
-            format!("Nerd Font ({visible})")
+            format!("Nerd Font ({visible_count})")
         } else {
             format!("Nerd Font ({nerd_count})")
         };
@@ -465,27 +468,48 @@ impl FontSetting {
         .aria_label(label)
         .on_click(cx.listener(|this, _, _, cx| {
             this.show_nerd_fonts_only = !this.show_nerd_fonts_only;
+            this.font_list_scroll.scroll_to_item(0, ScrollStrategy::Top);
             cx.notify();
         }))
     }
 
-    fn font_list(&mut self, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn font_list(
+        &mut self,
+        theme: Theme,
+        visible: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let colors = theme.colors;
-        let visible = self.visible_fonts(cx);
         let current = self.family_value(cx);
-        let mut list = div()
+        let count = visible.len();
+        let render = cx.processor(
+            move |this: &mut FontSetting,
+                  range: std::ops::Range<usize>,
+                  _window: &mut Window,
+                  cx: &mut Context<Self>| {
+                range
+                    .filter_map(|index| {
+                        visible.get(index).map(|font| {
+                            this.font_row(theme, cx, index, font, current.contains(font.as_str()))
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            },
+        );
+        div()
             .id(FONT_LIST_ID)
             .debug_selector(|| FONT_LIST_ID.to_string())
             .h(px(FONT_LIST_HEIGHT))
-            .overflow_y_scroll()
+            .overflow_hidden()
             .rounded(px(4.0))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .p(px(4.0));
-        for (index, font) in visible.into_iter().enumerate() {
-            list = list.child(self.font_row(theme, cx, index, &font, current.contains(&font)));
-        }
-        list
+            .p(px(4.0))
+            .child(
+                uniform_list("settings-font-rows", count, render)
+                    .size_full()
+                    .track_scroll(&self.font_list_scroll),
+            )
     }
 
     fn font_row(
@@ -504,12 +528,13 @@ impl FontSetting {
         div()
             .id(row_id.clone())
             .debug_selector(move || row_id.clone())
+            .w_full()
+            .h(px(FONT_ROW_HEIGHT))
             .flex()
             .items_center()
             .justify_between()
             .gap(px(8.0))
             .px(px(8.0))
-            .py(px(4.0))
             .rounded(px(4.0))
             .when(selected, |row| row.bg(hsla(colors.primary, 0.15)))
             .cursor_pointer()
