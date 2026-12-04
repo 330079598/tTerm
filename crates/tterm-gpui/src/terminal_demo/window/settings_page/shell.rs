@@ -12,6 +12,7 @@ use gpui_kit::{
     AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Role, Stateful, Window, div, px,
 };
 use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::settings::search::SettingsSearchResult;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
@@ -28,8 +29,9 @@ use super::{
     SETTINGS_SAVE_ERROR_ID, SETTINGS_SAVE_ID, SETTINGS_SEARCH_CLEAR_ID, SETTINGS_SEARCH_COUNT_ID,
     SETTINGS_SEARCH_EMPTY_ID, SETTINGS_SEARCH_FIELD_ID, SETTINGS_SEARCH_RESULT_0_ID,
     SETTINGS_SEARCH_RESULTS_ID, SETTINGS_SIDEBAR_ID, SETTINGS_TAB_APPEARANCE_ID,
-    SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_PROXIES_ID,
-    SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SETTINGS_TITLE_ID, SettingsPage,
+    SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_GENERAL_ID, SETTINGS_TAB_LOCAL_SHELLS_ID,
+    SETTINGS_TAB_PROXIES_ID, SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SETTINGS_TITLE_ID,
+    SettingsPage,
 };
 
 const HEADER_HEIGHT: f32 = 73.0;
@@ -214,88 +216,73 @@ fn sidebar(
     let colors = page.theme.colors;
     let mut groups = div().flex().flex_col().gap(px(16.0));
     if page.proxies.is_some() {
-        let group = search::text(page.locale.read(cx), keys::SETTINGS_CATEGORIES_WORKSPACE);
-        groups = groups.child(
-            div()
-                .flex()
-                .flex_col()
-                .child(group_heading(colors, group))
-                .child(div().flex().flex_col().gap(px(2.0)).child(sidebar_tab(
-                    page,
-                    window,
-                    SETTINGS_TAB_PROXIES_ID,
-                    SettingsTab::Proxies,
-                    keys::proxies::SIDEBAR,
-                    cx,
-                ))),
-        );
+        groups = groups.child(sidebar_group(
+            page,
+            window,
+            keys::SETTINGS_CATEGORIES_WORKSPACE,
+            &[(
+                SETTINGS_TAB_PROXIES_ID,
+                SettingsTab::Proxies,
+                keys::proxies::SIDEBAR,
+            )],
+            cx,
+        ));
     }
-    let group = search::text(page.locale.read(cx), keys::SETTINGS_CATEGORIES_EXPERIENCE);
-    groups = groups.child(
-        div()
-            .flex()
-            .flex_col()
-            .child(group_heading(colors, group))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(sidebar_tab(
-                        page,
-                        window,
-                        SETTINGS_TAB_APPEARANCE_ID,
-                        SettingsTab::Appearance,
-                        keys::SETTINGS_APPEARANCE,
-                        cx,
-                    ))
-                    .child(sidebar_tab(
-                        page,
-                        window,
-                        SETTINGS_TAB_TERMINAL_ID,
-                        SettingsTab::Terminal,
-                        keys::SETTINGS_TERMINAL,
-                        cx,
-                    ))
-                    .child(sidebar_tab(
-                        page,
-                        window,
-                        SETTINGS_TAB_LOCAL_SHELLS_ID,
-                        SettingsTab::LocalShells,
-                        keys::LOCAL_SHELLS_SIDEBAR,
-                        cx,
-                    )),
-            ),
-    );
-    let group = search::text(page.locale.read(cx), keys::SETTINGS_CATEGORIES_DATA);
-    groups = groups.child(
-        div()
-            .flex()
-            .flex_col()
-            .child(group_heading(colors, group))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(sidebar_tab(
-                        page,
-                        window,
-                        SETTINGS_TAB_DATA_MIGRATION_ID,
-                        SettingsTab::DataMigration,
-                        keys::DATA_MIGRATION_SIDEBAR,
-                        cx,
-                    ))
-                    .child(sidebar_tab(
-                        page,
-                        window,
-                        SETTINGS_TAB_SECURITY_ID,
-                        SettingsTab::Security,
-                        keys::security::SIDEBAR,
-                        cx,
-                    )),
-            ),
-    );
+    groups = groups
+        .child(sidebar_group(
+            page,
+            window,
+            keys::SETTINGS_CATEGORIES_EXPERIENCE,
+            &[
+                (
+                    SETTINGS_TAB_APPEARANCE_ID,
+                    SettingsTab::Appearance,
+                    keys::SETTINGS_APPEARANCE,
+                ),
+                (
+                    SETTINGS_TAB_TERMINAL_ID,
+                    SettingsTab::Terminal,
+                    keys::SETTINGS_TERMINAL,
+                ),
+                (
+                    SETTINGS_TAB_LOCAL_SHELLS_ID,
+                    SettingsTab::LocalShells,
+                    keys::LOCAL_SHELLS_SIDEBAR,
+                ),
+            ],
+            cx,
+        ))
+        .child(sidebar_group(
+            page,
+            window,
+            keys::SETTINGS_CATEGORIES_DATA,
+            &[
+                (
+                    SETTINGS_TAB_DATA_MIGRATION_ID,
+                    SettingsTab::DataMigration,
+                    keys::DATA_MIGRATION_SIDEBAR,
+                ),
+                (
+                    SETTINGS_TAB_SECURITY_ID,
+                    SettingsTab::Security,
+                    keys::security::SIDEBAR,
+                ),
+            ],
+            cx,
+        ))
+        // The Application group comes last, the way the reference sidebar
+        // lists it, so every group above keeps its position.
+        .child(sidebar_group(
+            page,
+            window,
+            keys::general::CATEGORIES_APPLICATION,
+            &[(
+                SETTINGS_TAB_GENERAL_ID,
+                SettingsTab::General,
+                keys::general::SIDEBAR,
+            )],
+            cx,
+        ));
     div()
         .id(SETTINGS_SIDEBAR_ID)
         .debug_selector(|| SETTINGS_SIDEBAR_ID.to_string())
@@ -311,6 +298,27 @@ fn sidebar(
         // The production sidebar spaces groups 16px apart and the items
         // inside a group 2px apart.
         .child(groups)
+}
+
+/// One sidebar group: the uppercase heading over the tabs it lists.
+fn sidebar_group(
+    page: &mut SettingsPage,
+    window: &Window,
+    heading_key: TranslationKey,
+    tabs: &[(&'static str, SettingsTab, TranslationKey)],
+    cx: &mut Context<SettingsPage>,
+) -> Div {
+    let colors = page.theme.colors;
+    let heading = search::text(page.locale.read(cx), heading_key);
+    let mut items = div().flex().flex_col().gap(px(2.0));
+    for (id, tab, label_key) in tabs {
+        items = items.child(sidebar_tab(page, window, id, *tab, *label_key, cx));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(group_heading(colors, heading))
+        .child(items)
 }
 
 /// The uppercase title above one sidebar group.
@@ -330,7 +338,7 @@ fn sidebar_tab(
     window: &Window,
     id: &'static str,
     tab: SettingsTab,
-    label_key: tterm_core::i18n::translate::TranslationKey,
+    label_key: TranslationKey,
     cx: &mut Context<SettingsPage>,
 ) -> Stateful<Div> {
     let colors = page.theme.colors;
@@ -385,7 +393,7 @@ fn sidebar_tab(
                     "down" => this.next_tab(tab, true),
                     "up" => this.next_tab(tab, false),
                     "home" => this.first_tab(),
-                    "end" => SettingsTab::Security,
+                    "end" => SettingsTab::General,
                     _ => return,
                 };
                 this.select_tab(next, window, cx);
@@ -491,6 +499,10 @@ fn content(
                         .child("Security is unavailable in this preview."),
                 )
             }
+        }
+        SettingsTab::General => {
+            let section = page.general.update(cx, |setting, cx| setting.section(cx));
+            panel.child(section)
         }
     }
 }

@@ -1,0 +1,319 @@
+//! The General settings page: the interface language, the SFTP drawer's
+//! defaults, what a restart restores and what closing the window does.
+//!
+//! Every control saves as soon as it changes, the way the reference page does,
+//! so the page has no Save button and keeps no draft. A write in flight keeps
+//! the route open ([`GeneralSetting::can_close`]) and disables the switches
+//! until it reports back. A failed write shows the writer's message and leaves
+//! the saved values alone, because the configuration snapshot only changes
+//! after the strict config file accepted the edit.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, FocusHandle, Task, Window};
+use tterm_core::background::CloseBehavior;
+use tterm_core::config::AppConfig;
+use tterm_core::config::general_file::GeneralSettingsEdit;
+use tterm_core::config::sftp_start_directory::SftpStartDirectory;
+use tterm_core::i18n::keys;
+use tterm_core::i18n::language::Language;
+use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::tokens::theme::Theme;
+
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+use crate::config_state::ConfigState;
+use crate::locale::Locale;
+
+/// The page, its sections and the controls the route tests look up.
+pub(crate) const SECTION_ID: &str = "settings-general";
+pub(crate) const ERROR_ID: &str = "settings-general-error";
+pub(crate) const LANGUAGE_SECTION_ID: &str = "settings-general-language";
+pub(crate) const LANGUAGE_EN_ID: &str = "settings-general-language-en";
+pub(crate) const LANGUAGE_ZH_ID: &str = "settings-general-language-zh";
+pub(crate) const SFTP_SECTION_ID: &str = "settings-general-sftp";
+pub(crate) const SFTP_START_HOME_ID: &str = "settings-general-sftp-start-home";
+pub(crate) const SFTP_START_LAST_ID: &str = "settings-general-sftp-start-last";
+pub(crate) const SFTP_START_TERMINAL_ID: &str = "settings-general-sftp-start-terminal";
+pub(crate) const SFTP_PASTE_UPLOAD_SWITCH_ID: &str = "settings-general-sftp-paste-upload-switch";
+pub(crate) const SFTP_EXTERNAL_ASK_ID: &str = "settings-general-sftp-external-ask";
+pub(crate) const SFTP_EXTERNAL_AUTO_ID: &str = "settings-general-sftp-external-auto";
+pub(crate) const STARTUP_SECTION_ID: &str = "settings-general-startup";
+pub(crate) const RESTORE_ALL_SWITCH_ID: &str = "settings-general-restore-all-switch";
+pub(crate) const RESTORE_CONTENT_SWITCH_ID: &str = "settings-general-restore-content-switch";
+pub(crate) const RESUME_AGENTS_SWITCH_ID: &str = "settings-general-resume-agents-switch";
+pub(crate) const BACKGROUND_SECTION_ID: &str = "settings-general-background";
+pub(crate) const CLOSE_ASK_ID: &str = "settings-general-close-ask";
+pub(crate) const CLOSE_TRAY_ID: &str = "settings-general-close-tray";
+pub(crate) const CLOSE_QUIT_ID: &str = "settings-general-close-quit";
+
+/// The saved choices the page renders, read once per frame.
+///
+/// A stored value this version does not know falls back to the choice the
+/// configuration defaults to, so the page always shows one active option.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GeneralValues {
+    /// The language the interface and the catalogue run in.
+    pub(crate) language: Language,
+    /// Where a tab's SFTP drawer first opens.
+    pub(crate) sftp_start_directory: SftpStartDirectory,
+    /// Whether pasting copied files into the drawer uploads them.
+    pub(crate) sftp_paste_upload: bool,
+    /// Whether saving a file opened in another program uploads it at once.
+    pub(crate) sftp_external_upload_auto: bool,
+    /// Whether a restart reopens every saved connection or only active tabs.
+    pub(crate) restore_all_connections: bool,
+    /// Whether a restart shows each terminal tab's content from before.
+    pub(crate) restore_terminal_content: bool,
+    /// Whether a restart continues the AI agent sessions a tab was running.
+    pub(crate) resume_agent_sessions: bool,
+    /// What closing the main window does.
+    pub(crate) close_behavior: CloseBehavior,
+}
+
+impl From<&AppConfig> for GeneralValues {
+    fn from(config: &AppConfig) -> Self {
+        Self {
+            language: Language::from_locale(&config.language),
+            sftp_start_directory: SftpStartDirectory::parse(&config.sftp_start_directory)
+                .unwrap_or(SftpStartDirectory::Last),
+            sftp_paste_upload: config.sftp_paste_upload_enabled,
+            sftp_external_upload_auto: config.sftp_external_upload == "auto",
+            restore_all_connections: config.startup_session_restore_mode == "all",
+            restore_terminal_content: config.restore_terminal_content,
+            resume_agent_sessions: config.resume_agent_sessions,
+            close_behavior: CloseBehavior::parse(&config.close_behavior),
+        }
+    }
+}
+
+/// The General preferences, saved one change at a time.
+pub(crate) struct GeneralSetting {
+    config: Entity<ConfigState>,
+    locale: Entity<Locale>,
+    theme: Theme,
+    saving: bool,
+    error: Option<String>,
+    open: bool,
+    language_focus: FocusHandle,
+    sftp_start_focus: FocusHandle,
+    sftp_paste_focus: FocusHandle,
+    sftp_external_focus: FocusHandle,
+    restore_all_focus: FocusHandle,
+    restore_content_focus: FocusHandle,
+    resume_agents_focus: FocusHandle,
+    close_behavior_focus: FocusHandle,
+}
+
+impl GeneralSetting {
+    /// Creates the page over the shared configuration and locale.
+    ///
+    /// Both entities are observed, so a change another surface wrote — a
+    /// language switch, a new close behavior, an external config edit — repaints
+    /// every control without the page keeping a copy.
+    pub(crate) fn new(
+        config: Entity<ConfigState>,
+        locale: Entity<Locale>,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&config, |_, _, cx| cx.notify()).detach();
+        cx.observe(&locale, |_, _, cx| cx.notify()).detach();
+        Self {
+            config,
+            locale,
+            theme,
+            saving: false,
+            error: None,
+            open: false,
+            language_focus: cx.focus_handle(),
+            sftp_start_focus: cx.focus_handle(),
+            sftp_paste_focus: cx.focus_handle(),
+            sftp_external_focus: cx.focus_handle(),
+            restore_all_focus: cx.focus_handle(),
+            restore_content_focus: cx.focus_handle(),
+            resume_agents_focus: cx.focus_handle(),
+            close_behavior_focus: cx.focus_handle(),
+        }
+    }
+
+    /// Replaces the interface palette without touching a write in flight.
+    pub(crate) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        cx.notify();
+    }
+
+    /// Shows the page for this settings visit with the saved values.
+    pub(crate) fn open_page(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            return;
+        }
+        self.open = true;
+        self.error = None;
+        cx.notify();
+    }
+
+    /// Hides the page. A write in flight keeps the route open instead, because
+    /// closing it would hide the writer's answer from the user.
+    pub(crate) fn close_page(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.is_open() {
+            return true;
+        }
+        if self.saving {
+            return false;
+        }
+        self.open = false;
+        self.error = None;
+        cx.notify();
+        true
+    }
+
+    /// Whether the route may close without dropping a pending write.
+    pub(crate) fn can_close(&self) -> bool {
+        !self.saving
+    }
+
+    /// Whether the page was opened for this settings visit.
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Saves the interface language through the shared General settings write.
+    ///
+    /// The catalogue and every open surface switch only after the strict config
+    /// file accepted the edit, so a failed write keeps the current language.
+    pub(crate) fn save_language(&mut self, language: Language, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.begin_save();
+        cx.notify();
+        let task = self
+            .config
+            .update(cx, |config, cx| config.save_language(language, cx));
+        self.await_save(task, cx);
+    }
+
+    /// Saves one field the SFTP drawer or the startup restore reads.
+    pub(crate) fn save_edit(&mut self, edit: GeneralSettingsEdit, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.begin_save();
+        cx.notify();
+        let task = self
+            .config
+            .update(cx, |config, cx| config.save_general_settings(edit, cx));
+        self.await_save(task, cx);
+    }
+
+    /// Saves the behavior closing the window applies the next time.
+    pub(crate) fn save_close_behavior(&mut self, behavior: CloseBehavior, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.begin_save();
+        cx.notify();
+        let task = self
+            .config
+            .update(cx, |config, cx| config.save_close_behavior(behavior, cx));
+        self.await_save(task, cx);
+    }
+
+    /// Focuses the control a settings search result names.
+    ///
+    /// A section title lands on that section's first control, so the result
+    /// always opens where the user can act on it. Returns whether the title
+    /// named a control on this page.
+    pub(crate) fn focus_search_result(
+        &self,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let targets = [
+            (keys::general::LANGUAGE_TITLE, &self.language_focus),
+            (keys::general::SFTP_TITLE, &self.sftp_start_focus),
+            (keys::general::SFTP_START_DIRECTORY, &self.sftp_start_focus),
+            (keys::general::SFTP_PASTE_UPLOAD, &self.sftp_paste_focus),
+            (
+                keys::general::SFTP_EXTERNAL_UPLOAD,
+                &self.sftp_external_focus,
+            ),
+            (keys::general::STARTUP_TITLE, &self.restore_all_focus),
+            (
+                keys::general::RESTORE_ALL_CONNECTIONS,
+                &self.restore_all_focus,
+            ),
+            (
+                keys::general::RESTORE_TERMINAL_CONTENT,
+                &self.restore_content_focus,
+            ),
+            (
+                keys::general::RESUME_AGENT_SESSIONS,
+                &self.resume_agents_focus,
+            ),
+            (keys::general::BACKGROUND_TITLE, &self.close_behavior_focus),
+            (keys::general::CLOSE_BEHAVIOR, &self.close_behavior_focus),
+        ];
+        for (key, focus) in targets {
+            if self.text(cx, key) == title {
+                focus.focus(window, cx);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn begin_save(&mut self) {
+        self.saving = true;
+        self.error = None;
+    }
+
+    /// Waits for the shared save so the page can show its result and enable the
+    /// controls again; [`ConfigState`] publishes the accepted snapshot itself.
+    fn await_save(&mut self, task: Task<Result<(), String>>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| this.finish_save(result, cx));
+        })
+        .detach();
+    }
+
+    fn finish_save(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        self.saving = false;
+        match result {
+            Ok(()) => self.error = None,
+            Err(message) => self.error = Some(message),
+        }
+        cx.notify();
+    }
+
+    fn values(&self, cx: &App) -> GeneralValues {
+        GeneralValues::from(self.config.read(cx).config())
+    }
+
+    fn text(&self, cx: &App, key: TranslationKey) -> String {
+        self.locale.read(cx).text(key).unwrap_or_else(|error| {
+            eprintln!("tterm-gpui: failed to translate a general setting label: {error}");
+            key.as_str().to_string()
+        })
+    }
+}
+
+/// Test access to the page's pending write and its error.
+#[cfg(test)]
+impl GeneralSetting {
+    pub(crate) fn is_saving(&self) -> bool {
+        self.saving
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}

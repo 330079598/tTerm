@@ -15,6 +15,7 @@ use super::tunnel_page::TunnelPage;
 use super::{Prototype, WindowUi};
 use crate::app_window::state::WindowGeometry;
 use crate::app_window::theme::{self, ResolvedTheme};
+use crate::config_state::general::LanguageChanged;
 use crate::config_state::{ConfigState, ThemeChanged};
 use crate::locale::Locale;
 use crate::theme_setting::{ThemePreviewRequested, ThemeSetting};
@@ -23,6 +24,7 @@ use crate::theme_setting::{ThemePreviewRequested, ThemeSetting};
 pub(super) struct Subscriptions {
     _preview: Subscription,
     _config: Subscription,
+    _language: Subscription,
     appearance: Option<Subscription>,
 }
 
@@ -37,6 +39,7 @@ impl Subscriptions {
         Self {
             _preview: subscribe_theme_preview(cx, &theme_setting),
             _config: subscribe_theme_changes(cx, config),
+            _language: subscribe_language_changes(cx, config),
             appearance: None,
         }
     }
@@ -89,6 +92,21 @@ pub(super) fn subscribe_theme_changes(
 ) -> Subscription {
     cx.subscribe(config, |prototype, _, _: &ThemeChanged, cx| {
         prototype.refresh_theme(cx)
+    })
+}
+
+/// Subscribes the window to language changes the config accepted and saved, so
+/// every label reads from the shared catalogue in the new language at once.
+pub(super) fn subscribe_language_changes(
+    cx: &mut Context<Prototype>,
+    config: &Entity<ConfigState>,
+) -> Subscription {
+    cx.subscribe(config, |prototype, _, event: &LanguageChanged, cx| {
+        prototype
+            .ui
+            .locale
+            .update(cx, |locale, cx| locale.set_language(event.language, cx));
+        cx.notify();
     })
 }
 

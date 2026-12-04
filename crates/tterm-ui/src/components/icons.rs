@@ -66,3 +66,4 @@ pub const UPLOAD: &[u8] = include_bytes!("../../assets/icons/upload.svg");
 pub const APP_WINDOW: &[u8] = include_bytes!("../../assets/icons/app-window.svg");
 pub const SAVE: &[u8] = include_bytes!("../../assets/icons/save.svg");
 pub const ARCHIVE: &[u8] = include_bytes!("../../assets/icons/archive.svg");
+pub const LANGUAGES: &[u8] = include_bytes!("../../assets/icons/languages.svg");

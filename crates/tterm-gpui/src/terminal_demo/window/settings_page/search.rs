@@ -24,6 +24,8 @@ pub(super) const LOCAL_SHELLS_PAGE_VALUE: &str = "shells";
 pub(super) const DATA_MIGRATION_PAGE_VALUE: &str = "data-migration";
 /// The security page.
 pub(super) const SECURITY_PAGE_VALUE: &str = "security";
+/// The general page: language, SFTP defaults, startup restore and closing.
+pub(super) const GENERAL_PAGE_VALUE: &str = "general";
 
 /// Pages this client implements, in sidebar order.
 const PAGES: &[(&str, TranslationKey)] = &[
@@ -33,6 +35,7 @@ const PAGES: &[(&str, TranslationKey)] = &[
     (LOCAL_SHELLS_PAGE_VALUE, keys::LOCAL_SHELLS_SIDEBAR),
     (DATA_MIGRATION_PAGE_VALUE, keys::DATA_MIGRATION_SIDEBAR),
     (SECURITY_PAGE_VALUE, keys::security::SIDEBAR),
+    (GENERAL_PAGE_VALUE, keys::general::SIDEBAR),
 ];
 
 /// Settings that exist in this client, with the page that owns them.
@@ -182,6 +185,48 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         SECURITY_PAGE_VALUE,
         keys::security::KNOWN_HOSTS_TITLE,
         Some(keys::security::KNOWN_HOSTS_DESCRIPTION),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::LANGUAGE_TITLE,
+        Some(keys::general::LANGUAGE_DESCRIPTION),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::SFTP_TITLE,
+        Some(keys::general::SFTP_DESC),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::SFTP_START_DIRECTORY,
+        Some(keys::general::SFTP_START_DIRECTORY_DESC),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::SFTP_PASTE_UPLOAD,
+        Some(keys::general::SFTP_PASTE_UPLOAD_DESC),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::SFTP_EXTERNAL_UPLOAD,
+        Some(keys::general::SFTP_EXTERNAL_UPLOAD_DESC),
+    ),
+    (GENERAL_PAGE_VALUE, keys::general::STARTUP_TITLE, None),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::RESTORE_ALL_CONNECTIONS,
+        Some(keys::general::RESTORE_ALL_CONNECTIONS_DESC),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::RESTORE_TERMINAL_CONTENT,
+        Some(keys::general::RESTORE_TERMINAL_CONTENT_DESC),
+    ),
+    (GENERAL_PAGE_VALUE, keys::general::BACKGROUND_TITLE, None),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::CLOSE_BEHAVIOR,
+        Some(keys::general::CLOSE_BEHAVIOR_DESC),
     ),
 ];
 

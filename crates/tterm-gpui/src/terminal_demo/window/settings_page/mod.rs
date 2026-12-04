@@ -35,6 +35,7 @@ use crate::clipboard_setting::ClipboardSetting;
 use crate::command_marks_setting::CommandMarksSetting;
 use crate::data_migration_setting::DataMigrationSetting;
 use crate::font_setting::{FontPageSubmit, FontSetting};
+use crate::general_setting::GeneralSetting;
 use crate::local_shells_setting::LocalShellsSetting;
 use crate::locale::Locale;
 use crate::proxy_setting::ProxySetting;
@@ -55,6 +56,7 @@ pub(super) const SETTINGS_TAB_TERMINAL_ID: &str = "settings-tab-terminal";
 pub(super) const SETTINGS_TAB_LOCAL_SHELLS_ID: &str = "settings-tab-local-shells";
 pub(super) const SETTINGS_TAB_DATA_MIGRATION_ID: &str = "settings-tab-data-migration";
 pub(super) const SETTINGS_TAB_SECURITY_ID: &str = "settings-tab-security";
+pub(super) const SETTINGS_TAB_GENERAL_ID: &str = "settings-tab-general";
 pub(super) const SETTINGS_PANEL_ID: &str = "settings-panel";
 pub(super) const SETTINGS_SEARCH_FIELD_ID: &str = "settings-search-field";
 pub(super) const SETTINGS_SEARCH_CLEAR_ID: &str = "settings-search-clear";
@@ -85,12 +87,13 @@ pub(super) struct SettingsPage {
     clipboard: Entity<ClipboardSetting>,
     command_marks: Entity<CommandMarksSetting>,
     local_shells: Entity<LocalShellsSetting>,
+    general: Entity<GeneralSetting>,
     proxies: Option<Entity<ProxySetting>>,
     data_migration: Option<Entity<DataMigrationSetting>>,
     security: Option<Entity<SecuritySetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 6],
+    tab_focus: [FocusHandle; 7],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -132,6 +135,7 @@ impl SettingsPage {
             cx.new(|cx| ClipboardSetting::new(config.clone(), locale.clone(), theme, cx));
         let command_marks =
             cx.new(|cx| CommandMarksSetting::new(config.clone(), locale.clone(), theme, cx));
+        let general = cx.new(|cx| GeneralSetting::new(config.clone(), locale.clone(), theme, cx));
         let proxies = services.as_ref().map(|services| {
             cx.new(|cx| {
                 ProxySetting::new(
@@ -155,6 +159,7 @@ impl SettingsPage {
         cx.observe(&appearance, |_, _, cx| cx.notify()).detach();
         cx.observe(&clipboard, |_, _, cx| cx.notify()).detach();
         cx.observe(&command_marks, |_, _, cx| cx.notify()).detach();
+        cx.observe(&general, |_, _, cx| cx.notify()).detach();
         if let Some(proxies) = &proxies {
             cx.observe(proxies, |_, _, cx| cx.notify()).detach();
         }
@@ -176,11 +181,13 @@ impl SettingsPage {
             clipboard,
             command_marks,
             local_shells,
+            general,
             proxies,
             data_migration,
             security,
             search_input: None,
             tab_focus: [
+                cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
@@ -568,6 +575,11 @@ impl SettingsPage {
                 }
                 SettingsTab::Security => {
                     self.focus_security(window, cx);
+                }
+                SettingsTab::General => {
+                    self.general.update(cx, |setting, cx| {
+                        setting.focus_search_result(&result.title, window, cx);
+                    });
                 }
             }
         }

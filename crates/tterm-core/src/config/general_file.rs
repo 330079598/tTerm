@@ -1,0 +1,400 @@
+//! Persists a General settings edit without replacing other settings with a
+//! snapshot the page loaded earlier.
+//!
+//! Each save starts from the latest `config.json` while holding the shared
+//! edit lock and changes only the fields the edit sets, so a setting another
+//! client changed just before it, and a key this version does not know, survive
+//! the save. A damaged file is never overwritten with defaults.
+
+use std::{fs, io::ErrorKind, path::Path};
+
+use indexmap::IndexMap;
+use serde::Serialize;
+use serde_json::value::{RawValue, to_raw_value};
+
+use super::AppConfig;
+use super::atomic::atomic_write;
+use super::paths::ensure_config_dir;
+use crate::config::sftp_start_directory::{SftpStartDirectory, normalize_sftp_start_directory};
+use crate::i18n::language::Language;
+
+/// One top-level config file field, kept as raw JSON so a value this version
+/// does not own is written back byte for byte.
+type Fields = IndexMap<String, Box<RawValue>>;
+
+/// The fields the General settings page edits, with `None` for a field the
+/// edit leaves as the file already has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GeneralSettingsEdit {
+    /// The language the interface and the catalogue run in.
+    pub language: Option<Language>,
+    /// Which sessions a restart reopens: `"active"` for the profiles that had
+    /// a tab open, or `"all"` for every saved connection.
+    pub startup_session_restore_mode: Option<String>,
+    /// Whether a restart shows each terminal tab's content from before.
+    pub restore_terminal_content: Option<bool>,
+    /// Whether a restart continues the AI agent sessions a tab was running.
+    pub resume_agent_sessions: Option<bool>,
+    /// Where the SFTP drawer first opens: `"home"`, `"last"` or `"terminal"`.
+    pub sftp_start_directory: Option<String>,
+    /// Whether pasting files into the SFTP drawer uploads them.
+    pub sftp_paste_upload_enabled: Option<bool>,
+    /// What a saved change to a file opened in another program does: `"ask"`
+    /// before uploading it, or `"auto"` at once.
+    pub sftp_external_upload: Option<String>,
+}
+
+impl GeneralSettingsEdit {
+    /// Applies every field this edit sets to `config`, normalizing each choice.
+    ///
+    /// Every choice is checked before any field is applied, so a refused value
+    /// cannot leave a half-applied edit.
+    pub fn apply_to_config(&self, config: &mut AppConfig) -> Result<(), String> {
+        let start_directory = self
+            .sftp_start_directory
+            .as_deref()
+            .map(normalize_start_directory)
+            .transpose()?;
+        if let Some(language) = self.language {
+            config.language = language.code().to_owned();
+        }
+        if let Some(mode) = self.startup_session_restore_mode.as_deref() {
+            config.startup_session_restore_mode = normalize_restore_mode(mode).to_owned();
+        }
+        if let Some(restore) = self.restore_terminal_content {
+            config.restore_terminal_content = restore;
+        }
+        if let Some(resume) = self.resume_agent_sessions {
+            config.resume_agent_sessions = resume;
+        }
+        if let Some(directory) = start_directory {
+            config.sftp_start_directory = directory.to_owned();
+        }
+        if let Some(paste) = self.sftp_paste_upload_enabled {
+            config.sftp_paste_upload_enabled = paste;
+        }
+        if let Some(upload) = self.sftp_external_upload.as_deref() {
+            config.sftp_external_upload = normalize_external_upload(upload).to_owned();
+        }
+        Ok(())
+    }
+
+    /// Replaces the fields this edit sets in an already parsed config file,
+    /// leaving every other field as the file has it.
+    fn write_fields(&self, fields: &mut Fields) -> Result<(), String> {
+        let start_directory = self
+            .sftp_start_directory
+            .as_deref()
+            .map(normalize_start_directory)
+            .transpose()?;
+        if let Some(language) = self.language {
+            insert(fields, "language", language.code())?;
+        }
+        if let Some(mode) = self.startup_session_restore_mode.as_deref() {
+            insert(
+                fields,
+                "startup_session_restore_mode",
+                normalize_restore_mode(mode),
+            )?;
+        }
+        if let Some(restore) = self.restore_terminal_content {
+            insert(fields, "restore_terminal_content", &restore)?;
+        }
+        if let Some(resume) = self.resume_agent_sessions {
+            insert(fields, "resume_agent_sessions", &resume)?;
+        }
+        if let Some(directory) = start_directory {
+            insert(fields, "sftp_start_directory", directory)?;
+        }
+        if let Some(paste) = self.sftp_paste_upload_enabled {
+            insert(fields, "sftp_paste_upload_enabled", &paste)?;
+        }
+        if let Some(upload) = self.sftp_external_upload.as_deref() {
+            insert(
+                fields,
+                "sftp_external_upload",
+                normalize_external_upload(upload),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// Updates the General settings in the shared file format, or creates a
+/// complete first config.
+pub fn save_general_settings(edit: &GeneralSettingsEdit) -> Result<(), String> {
+    save_at(&ensure_config_dir()?.join("config.json"), edit)
+}
+
+pub(super) fn save_at(path: &Path, edit: &GeneralSettingsEdit) -> Result<(), String> {
+    let _edit = super::edit::lock()?;
+    let previous = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let mut config = AppConfig::default();
+            edit.apply_to_config(&mut config)?;
+            return super::compatible_file::save_at(path, &config);
+        }
+        Err(error) => {
+            return Err(format!(
+                "Cannot read settings at '{}': {error}",
+                path.display()
+            ));
+        }
+    };
+    serde_json::from_str::<AppConfig>(&previous).map_err(|error| {
+        format!(
+            "Repair the settings at '{}' before saving: {error}",
+            path.display()
+        )
+    })?;
+    let mut fields: Fields = serde_json::from_str(&previous)
+        .map_err(|error| format!("Cannot read settings fields: {error}"))?;
+    edit.write_fields(&mut fields)?;
+    let bytes = serde_json::to_vec_pretty(&fields).map_err(|error| error.to_string())?;
+    atomic_write(path, bytes)
+}
+
+/// Saves the language choice alone, keeping the rest of the file as it is.
+pub fn save_language(language: Language) -> Result<(), String> {
+    save_general_settings(&GeneralSettingsEdit {
+        language: Some(language),
+        ..GeneralSettingsEdit::default()
+    })
+}
+
+/// Stores `value` as the JSON for `field`, leaving every other field as it was.
+fn insert<T>(fields: &mut Fields, field: &str, value: &T) -> Result<(), String>
+where
+    T: Serialize + ?Sized,
+{
+    let raw = to_raw_value(value).map_err(|error| error.to_string())?;
+    fields.insert(field.to_owned(), raw);
+    Ok(())
+}
+
+/// The restore mode the page's choice means: only `"active"` reopens the tabs
+/// that were open, and anything else restores every saved connection.
+fn normalize_restore_mode(value: &str) -> &'static str {
+    if value == "active" { "active" } else { "all" }
+}
+
+/// The external-upload mode the page's choice means: only `"auto"` uploads at
+/// once, and anything else asks first.
+fn normalize_external_upload(value: &str) -> &'static str {
+    if value == "auto" { "auto" } else { "ask" }
+}
+
+/// The stored start directory for `value`, or an error naming the choices.
+fn normalize_start_directory(value: &str) -> Result<&'static str, String> {
+    normalize_sftp_start_directory(Some(value))
+        .map(SftpStartDirectory::as_str)
+        .ok_or_else(|| {
+            format!("The SFTP start directory '{value}' is not 'home', 'last' or 'terminal'.")
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn temp_path() -> PathBuf {
+        std::env::temp_dir().join(format!("config-{}.json", uuid::Uuid::new_v4()))
+    }
+
+    fn seeded(config: &AppConfig) -> (PathBuf, String) {
+        let path = temp_path();
+        let content = serde_json::to_string_pretty(config).expect("config serializes");
+        fs::write(&path, &content).expect("seed config");
+        (path, content)
+    }
+
+    #[test]
+    fn saving_the_language_keeps_unrelated_and_unknown_settings() {
+        let config = AppConfig {
+            font_size: 24,
+            scrollback_lines: 4321,
+            ..AppConfig::default()
+        };
+        let (path, content) = seeded(&config);
+        let raw = r#"{"precision":123456789012345678901234567890,"exponent":1.2300e+45}"#;
+        let extended = content.replacen('{', &format!(r#"{{"future":{raw},"#), 1);
+        fs::write(&path, &extended).expect("extend config");
+
+        save_at(
+            &path,
+            &GeneralSettingsEdit {
+                language: Some(Language::Zh),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .expect("language save");
+
+        let saved = fs::read_to_string(&path).expect("read config");
+        let fields: Fields = serde_json::from_str(&saved).expect("parse config fields");
+        assert_eq!(fields["future"].get(), raw);
+        let reloaded = crate::config::load_config_at(&path).expect("reload config");
+        assert_eq!(reloaded.language, "zh");
+        assert_eq!(reloaded.font_size, 24);
+        assert_eq!(reloaded.scrollback_lines, 4321);
+        fs::remove_file(path).expect("remove config");
+    }
+
+    #[test]
+    fn saving_every_general_field_keeps_unknown_settings() {
+        let (path, content) = seeded(&AppConfig {
+            font_size: 23,
+            ..AppConfig::default()
+        });
+        let raw = r#"[123456789012345678901234567890,1.2300e+05]"#;
+        let extended = content.replacen('{', &format!(r#"{{"future":{raw},"#), 1);
+        fs::write(&path, &extended).expect("extend config");
+
+        save_at(
+            &path,
+            &GeneralSettingsEdit {
+                language: Some(Language::En),
+                startup_session_restore_mode: Some("active".to_string()),
+                restore_terminal_content: Some(false),
+                resume_agent_sessions: Some(false),
+                sftp_start_directory: Some("last".to_string()),
+                sftp_paste_upload_enabled: Some(true),
+                sftp_external_upload: Some("auto".to_string()),
+            },
+        )
+        .expect("general save");
+
+        let saved = fs::read_to_string(&path).expect("read config");
+        let fields: Fields = serde_json::from_str(&saved).expect("parse config fields");
+        assert_eq!(fields["future"].get(), raw);
+        let reloaded = crate::config::load_config_at(&path).expect("reload config");
+        assert_eq!(reloaded.language, "en");
+        assert_eq!(reloaded.startup_session_restore_mode, "active");
+        assert!(!reloaded.restore_terminal_content);
+        assert!(!reloaded.resume_agent_sessions);
+        assert_eq!(reloaded.sftp_start_directory, "last");
+        assert!(reloaded.sftp_paste_upload_enabled);
+        assert_eq!(reloaded.sftp_external_upload, "auto");
+        assert_eq!(reloaded.font_size, 23);
+        fs::remove_file(path).expect("remove config");
+    }
+
+    #[test]
+    fn unknown_choices_fall_back_to_the_stored_defaults() {
+        let (path, _) = seeded(&AppConfig::default());
+
+        save_at(
+            &path,
+            &GeneralSettingsEdit {
+                startup_session_restore_mode: Some("some-future-mode".to_string()),
+                sftp_start_directory: Some("terminal".to_string()),
+                sftp_external_upload: Some("never".to_string()),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .expect("general save");
+
+        let reloaded = crate::config::load_config_at(&path).expect("reload config");
+        assert_eq!(reloaded.startup_session_restore_mode, "all");
+        assert_eq!(reloaded.sftp_start_directory, "terminal");
+        assert_eq!(reloaded.sftp_external_upload, "ask");
+        fs::remove_file(path).expect("remove config");
+    }
+
+    #[test]
+    fn an_unknown_start_directory_is_refused_without_touching_the_file() {
+        let (path, content) = seeded(&AppConfig::default());
+
+        let error = save_at(
+            &path,
+            &GeneralSettingsEdit {
+                language: Some(Language::Zh),
+                sftp_start_directory: Some("cwd".to_string()),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .expect_err("an unknown start directory is refused");
+
+        assert!(error.contains("cwd"), "{error}");
+        assert_eq!(fs::read_to_string(&path).expect("read config"), content);
+        fs::remove_file(path).expect("remove config");
+    }
+
+    #[test]
+    fn an_unreadable_config_is_not_overwritten_with_defaults() {
+        let path = temp_path();
+        for damaged in ["{", "[]", "null", r#"{"theme":false}"#] {
+            fs::write(&path, damaged).expect("damaged config");
+            let edit = GeneralSettingsEdit {
+                language: Some(Language::En),
+                ..GeneralSettingsEdit::default()
+            };
+            assert!(save_at(&path, &edit).is_err());
+            assert_eq!(fs::read_to_string(&path).expect("read config"), damaged);
+        }
+        fs::remove_file(path).expect("remove config");
+    }
+
+    #[test]
+    fn a_missing_config_gets_a_complete_first_file() {
+        let path = temp_path();
+
+        save_at(
+            &path,
+            &GeneralSettingsEdit {
+                language: Some(Language::Zh),
+                sftp_start_directory: Some("home".to_string()),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .expect("first save");
+
+        let reloaded = crate::config::load_config_at(&path).expect("reload config");
+        assert_eq!(reloaded.language, "zh");
+        assert_eq!(reloaded.sftp_start_directory, "home");
+        assert_eq!(reloaded.theme, AppConfig::default().theme);
+        fs::remove_file(path).expect("remove config");
+    }
+
+    #[test]
+    fn an_edit_that_sets_no_field_leaves_the_config_alone() {
+        let mut config = AppConfig {
+            font_size: 19,
+            ..AppConfig::default()
+        };
+        let before = serde_json::to_value(&config).expect("serialize config");
+
+        GeneralSettingsEdit::default()
+            .apply_to_config(&mut config)
+            .expect("empty edit");
+
+        assert_eq!(
+            serde_json::to_value(&config).expect("serialize config"),
+            before
+        );
+    }
+
+    #[test]
+    fn a_refused_start_directory_applies_no_other_field() {
+        let mut config = AppConfig::default();
+        let before = serde_json::to_value(&config).expect("serialize config");
+
+        assert!(
+            GeneralSettingsEdit {
+                language: Some(Language::Zh),
+                sftp_start_directory: Some("cwd".to_string()),
+                ..GeneralSettingsEdit::default()
+            }
+            .apply_to_config(&mut config)
+            .is_err()
+        );
+
+        assert_eq!(
+            serde_json::to_value(&config).expect("serialize config"),
+            before
+        );
+    }
+}

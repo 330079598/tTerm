@@ -176,6 +176,7 @@ pub struct ConfigState {
     theme_saver: ThemeSettingsWriter,
     terminal_page_saver: TerminalPageSaver,
     jump_host_info_writer: JumpHostInfoWriter,
+    general_settings_writer: general::GeneralSettingsWriter,
     detected_shells: Vec<TerminalShellProfile>,
     shell_discovery_started: bool,
     pending: bool,
@@ -220,6 +221,8 @@ impl ConfigState {
         );
         state.jump_host_info_writer =
             Arc::new(tterm_core::config::jump_host_info_file::save_show_jump_host_connection_info);
+        state.general_settings_writer =
+            Arc::new(tterm_core::config::general_file::save_general_settings);
         state
     }
 
@@ -425,6 +428,8 @@ impl ConfigState {
             theme_saver: writers.theme,
             terminal_page_saver: writers.final_page,
             jump_host_info_writer: Arc::new(|_| Ok(())),
+            // Tests and captures must never write the user's config file.
+            general_settings_writer: Arc::new(|_| Ok(())),
             detected_shells: Vec::new(),
             shell_discovery_started: false,
             pending: false,
@@ -719,6 +724,7 @@ pub(crate) mod isolated_writers;
 
 mod close_behavior;
 mod default_proxy;
+pub mod general;
 mod jump_host_info;
 mod local_shells;
 mod security;

@@ -11,6 +11,7 @@ mod command_marks_setting;
 mod config_state;
 mod data_migration_setting;
 mod font_setting;
+mod general_setting;
 mod local_shells_setting;
 pub mod locale;
 mod proxy_setting;

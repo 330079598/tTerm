@@ -4,8 +4,8 @@
 //! so a new page or section cannot leave them disagreeing.
 
 use super::search::{
-    APPEARANCE_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, PROXIES_PAGE_VALUE,
-    SECURITY_PAGE_VALUE, TERMINAL_PAGE_VALUE,
+    APPEARANCE_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, GENERAL_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE,
+    PROXIES_PAGE_VALUE, SECURITY_PAGE_VALUE, TERMINAL_PAGE_VALUE,
 };
 
 /// The page the settings route shows below its header.
@@ -17,6 +17,7 @@ pub(crate) enum SettingsTab {
     LocalShells,
     DataMigration,
     Security,
+    General,
 }
 
 /// The sections of the Terminal page, in the order the reference page shows them.
@@ -69,6 +70,7 @@ impl SettingsTab {
             Self::LocalShells => LOCAL_SHELLS_PAGE_VALUE,
             Self::DataMigration => DATA_MIGRATION_PAGE_VALUE,
             Self::Security => SECURITY_PAGE_VALUE,
+            Self::General => GENERAL_PAGE_VALUE,
         }
     }
 
@@ -82,6 +84,7 @@ impl SettingsTab {
             Self::LocalShells => 3,
             Self::DataMigration => 4,
             Self::Security => 5,
+            Self::General => 6,
         }
     }
 
@@ -103,11 +106,12 @@ impl SettingsTab {
 }
 
 /// Every tab in the order the sidebar shows them.
-const ALL: [SettingsTab; 6] = [
+const ALL: [SettingsTab; 7] = [
     SettingsTab::Proxies,
     SettingsTab::Appearance,
     SettingsTab::Terminal,
     SettingsTab::LocalShells,
     SettingsTab::DataMigration,
     SettingsTab::Security,
+    SettingsTab::General,
 ];

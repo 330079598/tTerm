@@ -87,6 +87,7 @@ fn every_gpui_key_exists_in_both_languages() {
     let catalogue = Catalogue::embedded().expect("embedded catalogue");
     for key in keys::ALL
         .iter()
+        .chain(keys::general::ALL)
         .chain(keys::proxies::ALL)
         .chain(keys::security::ALL)
         .chain(keys::sftp::ALL)
