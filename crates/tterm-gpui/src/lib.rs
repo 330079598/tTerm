@@ -15,6 +15,7 @@ mod local_shells_setting;
 pub mod locale;
 mod proxy_setting;
 mod scrollback_setting;
+pub mod security_setting;
 pub mod sftp_drawer;
 pub mod terminal_demo;
 mod theme_setting;

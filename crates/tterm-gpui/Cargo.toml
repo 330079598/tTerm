@@ -86,6 +86,7 @@ uuid = { version = "=1.26.1", features = ["v4"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 
 [dev-dependencies]
+tempfile = "=3.27.0"
 rand = "=0.10.3"
 russh = { version = "=0.63.3", default-features = false, features = ["ring", "rsa"] }
 # The opt-in tunnel screenshot test crops its rendered viewport to the fixed

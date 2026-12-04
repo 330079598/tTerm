@@ -2,7 +2,7 @@ use super::crypto::SecretKey;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Condvar, Mutex};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretBackendStatus {
     /// `system`, `password` or `memory`.

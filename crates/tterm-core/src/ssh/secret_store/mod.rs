@@ -199,6 +199,17 @@ impl SecretStoreState {
         }
     }
 
+    /// Creates a state whose credential store availability is known, so an
+    /// isolated test never probes the user's real credential store.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_keyring_available(available: bool) -> Self {
+        let state = Self::new();
+        if let Ok(mut runtime) = state.runtime() {
+            runtime.keyring_available = Some(available);
+        }
+        state
+    }
+
     fn runtime(&self) -> Result<MutexGuard<'_, SecretStoreRuntime>, String> {
         self.inner
             .lock()
