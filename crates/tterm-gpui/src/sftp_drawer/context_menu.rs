@@ -6,6 +6,11 @@
 //! its edge would otherwise be clipped by the drawer's own bounds. The
 //! controller still owns the menu's opening state, so a finished action, an
 //! outside click and a tab switch all close the same thing.
+//!
+//! The rows are the WebView's thirteen: what can be done with the file itself,
+//! what can only be done with one file, what needs a selection, and the
+//! deletion that ends the menu. Each row is only offered when the entry it was
+//! opened on makes it meaningful.
 
 use std::sync::Arc;
 
@@ -13,24 +18,70 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement, IntoElement,
     ParentElement, Pixels, Point, Styled, Window, div,
 };
+use tterm_core::external_editor::editor_display_name;
 use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::ArgumentValue;
+use tterm_core::sftp::entry::SftpDirectoryEntry;
+use tterm_core::sftp::internal::api::external::OpenIn;
+use tterm_core::sftp::view::archive::archive_format_of;
 use tterm_ui::components::context_menu::{ContextMenu, MenuAction};
 use tterm_ui::tokens::theme::Theme;
 
 use super::dialog_state::SftpContextMenuState;
+use super::dialogs;
 use super::panel::SftpDrawerView;
 use super::state::SftpStatusNotice;
 
 /// The row that copies the clicked entry's full remote path.
 pub(super) const COPY_PATH_ACTION: &str = "copy-path";
+/// The row that opens the folder holding a search result.
+pub(super) const REVEAL_ACTION: &str = "reveal";
+/// The row that writes `cd` into the terminal.
+pub(super) const CD_ACTION: &str = "cd";
 /// The row that downloads the menu's target entries.
 pub(super) const DOWNLOAD_ACTION: &str = "download";
+/// The row that opens the compress prompt.
+pub(super) const COMPRESS_ACTION: &str = "compress";
+/// The row that opens the extract prompt for one archive.
+pub(super) const EXTRACT_ACTION: &str = "extract";
+/// The row that opens the file in the built-in editor.
+pub(super) const EDIT_ACTION: &str = "edit";
+/// The row that opens the file in the configured external editor.
+pub(super) const OPEN_EDITOR_ACTION: &str = "open-editor";
+/// The row that opens the file in its default program.
+pub(super) const OPEN_DEFAULT_ACTION: &str = "open-default";
+/// The row that asks which program should open the file.
+pub(super) const OPEN_WITH_ACTION: &str = "open-with";
 /// The row that opens the rename prompt.
 pub(super) const RENAME_ACTION: &str = "rename";
 /// The row that opens the permission editor.
 pub(super) const PERMISSIONS_ACTION: &str = "permissions";
 /// The row that opens the delete confirmation.
 pub(super) const DELETE_ACTION: &str = "delete";
+
+/// What the menu offers for the entry it was opened on.
+pub(super) struct MenuTargets {
+    /// How many entries the menu's actions act on.
+    count: usize,
+    /// Whether a deletion is already running.
+    deleting: bool,
+    /// Whether the clicked entry is a folder.
+    is_dir: bool,
+    /// Whether the clicked entry names an archive this window can unpack.
+    can_extract: bool,
+    /// Whether the rows are a search of subfolders, whose matches can be
+    /// shown in the folder they sit in.
+    can_reveal: bool,
+    /// Whether the drawer has a terminal to change directory in.
+    can_cd: bool,
+}
+
+impl MenuTargets {
+    /// Whether one file is the target, which the rows that open it need.
+    fn one_file(&self) -> bool {
+        self.count == 1 && !self.is_dir
+    }
+}
 
 /// What one menu should show: its identity, its anchor and its rows.
 pub(super) struct MenuRequest {
@@ -172,21 +223,32 @@ impl SftpDrawerView {
             entry_path: path.to_owned(),
         };
         self.controller.open_context_menu(&tab_id, state.clone());
-        let (count, deleting, is_dir) = self
+        let can_cd = self.can_cd();
+        let targets = self
             .controller
             .with_state(&tab_id, |state| {
-                (
-                    state.selection.context_selection_count(Some(path)),
-                    state.is_deleting,
-                    state
-                        .visible_entries
-                        .iter()
-                        .find(|entry| entry.path == path)
-                        .is_some_and(|entry| entry.is_dir),
-                )
+                let entry = state
+                    .visible_entries
+                    .iter()
+                    .find(|entry| entry.path == path);
+                MenuTargets {
+                    count: state.selection.context_selection_count(Some(path)),
+                    deleting: state.is_deleting,
+                    is_dir: entry.is_some_and(|entry| entry.is_dir),
+                    can_extract: entry.is_some_and(|entry| archive_format_of(entry).is_some()),
+                    can_reveal: state.search.recursive.is_some(),
+                    can_cd,
+                }
             })
-            .unwrap_or((0, false, false));
-        let actions = self.menu_actions(count, deleting, is_dir, cx);
+            .unwrap_or(MenuTargets {
+                count: 0,
+                deleting: false,
+                is_dir: false,
+                can_extract: false,
+                can_reveal: false,
+                can_cd: false,
+            });
+        let actions = self.menu_actions(&targets, cx);
         let id = self.menu.next_id();
         let action_view = cx.entity().downgrade();
         let close_view = cx.entity().downgrade();
@@ -230,9 +292,17 @@ impl SftpDrawerView {
     fn handle_menu_action(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             COPY_PATH_ACTION => self.copy_context_path(cx),
+            REVEAL_ACTION => self.reveal_menu_entry(cx),
+            CD_ACTION => self.cd_menu_entry(window, cx),
             DOWNLOAD_ACTION => {
                 self.open_download_picker(window, cx);
             }
+            COMPRESS_ACTION => self.open_compress_dialog_for_targets(window, cx),
+            EXTRACT_ACTION => self.open_extract_dialog_for_entry(window, cx),
+            EDIT_ACTION => self.open_remote_file_edit(window, cx),
+            OPEN_EDITOR_ACTION => self.open_menu_entry_in_editor(window, cx),
+            OPEN_DEFAULT_ACTION => self.open_external_for_entry(window, cx),
+            OPEN_WITH_ACTION => self.open_with_for_entry(window, cx),
             RENAME_ACTION => {
                 self.open_rename_dialog(window, cx);
             }
@@ -258,75 +328,185 @@ impl SftpDrawerView {
         self.download_targets(targets, window, cx);
     }
 
-    /// The rows the menu offers for a target of `count` entries.
-    fn menu_actions(
-        &self,
-        count: usize,
-        deleting: bool,
-        is_dir: bool,
-        cx: &App,
-    ) -> Vec<MenuAction> {
-        let copy_path = self.text(cx, keys::sftp::COPY_PATH);
-        let download_key = match (count, is_dir) {
+    /// The rows the menu offers, in the WebView's order.
+    ///
+    /// A row is left out rather than disabled when the entry makes it
+    /// meaningless: only a search result can be shown in its folder, only a
+    /// folder can be opened in a terminal, and only one archive can be
+    /// unpacked at a time.
+    fn menu_actions(&self, targets: &MenuTargets, cx: &App) -> Vec<MenuAction> {
+        let one_file = targets.one_file();
+        let mut actions = vec![row(
+            self.text(cx, keys::sftp::COPY_PATH),
+            COPY_PATH_ACTION,
+            false,
+        )];
+        if targets.can_reveal {
+            actions.push(row(
+                self.text(cx, keys::sftp::SHOW_IN_FOLDER),
+                REVEAL_ACTION,
+                false,
+            ));
+        }
+        if targets.is_dir && targets.can_cd {
+            actions.push(row(
+                self.text(cx, keys::sftp::OPEN_IN_TERMINAL),
+                CD_ACTION,
+                false,
+            ));
+        }
+        let download_key = match (targets.count, targets.is_dir) {
             (0, _) => keys::sftp::DOWNLOAD,
             (1, true) => keys::sftp::DOWNLOAD_FOLDER,
             (1, false) => keys::sftp::DOWNLOAD,
             _ => keys::sftp::DOWNLOAD_SELECTED,
         };
-        let download = self.text(cx, download_key);
-        let rename = self.text(cx, keys::sftp::RENAME);
-        let permissions = self.text(cx, keys::sftp::PERMISSIONS);
-        let delete = self.text(cx, keys::sftp::DELETE);
-        vec![
-            MenuAction {
-                label: copy_path.into(),
-                action: COPY_PATH_ACTION.into(),
-                icon: None,
-                separator: false,
-                disabled: false,
-                shortcut: None,
-            },
-            MenuAction {
-                label: download.into(),
-                action: DOWNLOAD_ACTION.into(),
-                icon: None,
-                separator: false,
-                disabled: count == 0,
-                shortcut: None,
-            },
-            MenuAction {
-                label: rename.into(),
-                action: RENAME_ACTION.into(),
-                icon: None,
-                separator: false,
-                disabled: count != 1,
-                shortcut: None,
-            },
-            MenuAction {
-                label: permissions.into(),
-                action: PERMISSIONS_ACTION.into(),
-                icon: None,
-                separator: false,
-                disabled: count == 0,
-                shortcut: None,
-            },
-            MenuAction {
-                label: "".into(),
-                action: "".into(),
-                icon: None,
-                separator: true,
-                disabled: false,
-                shortcut: None,
-            },
-            MenuAction {
-                label: delete.into(),
-                action: DELETE_ACTION.into(),
-                icon: None,
-                separator: false,
-                disabled: deleting,
-                shortcut: None,
-            },
-        ]
+        actions.push(row(
+            self.text(cx, download_key),
+            DOWNLOAD_ACTION,
+            targets.count == 0,
+        ));
+        actions.push(row(
+            self.text(cx, keys::sftp::COMPRESS),
+            COMPRESS_ACTION,
+            targets.count == 0,
+        ));
+        if targets.count == 1 && targets.can_extract {
+            actions.push(row(
+                self.text(cx, keys::sftp::EXTRACT),
+                EXTRACT_ACTION,
+                false,
+            ));
+        }
+        actions.push(row(self.text(cx, keys::sftp::EDIT), EDIT_ACTION, !one_file));
+        actions.push(row(
+            self.open_editor_label(cx),
+            OPEN_EDITOR_ACTION,
+            !one_file,
+        ));
+        actions.push(row(
+            self.text(cx, keys::sftp::OPEN_WITH_DEFAULT),
+            OPEN_DEFAULT_ACTION,
+            !one_file,
+        ));
+        actions.push(row(
+            self.text(cx, keys::sftp::OPEN_WITH),
+            OPEN_WITH_ACTION,
+            !one_file,
+        ));
+        actions.push(row(
+            self.text(cx, keys::sftp::RENAME),
+            RENAME_ACTION,
+            targets.count != 1,
+        ));
+        actions.push(row(
+            self.text(cx, keys::sftp::PERMISSIONS),
+            PERMISSIONS_ACTION,
+            targets.count == 0,
+        ));
+        actions.push(MenuAction {
+            label: "".into(),
+            action: "".into(),
+            icon: None,
+            separator: true,
+            disabled: false,
+            shortcut: None,
+        });
+        actions.push(row(
+            self.text(cx, keys::sftp::DELETE),
+            DELETE_ACTION,
+            targets.deleting,
+        ));
+        actions
+    }
+
+    /// The label of the row that hands a file to another program: the
+    /// configured editor's name when there is one.
+    fn open_editor_label(&self, cx: &App) -> String {
+        let editor = self.external_editor.trim();
+        if editor.is_empty() {
+            return self.text(cx, keys::sftp::OPEN_IN_EDITOR);
+        }
+        let name = editor_display_name(editor);
+        self.text_with(
+            cx,
+            keys::sftp::OPEN_IN_PROGRAM,
+            None,
+            &[("program", ArgumentValue::Text(&name))],
+        )
+    }
+
+    /// The entry path the open menu names, while the controller still holds it.
+    fn menu_entry_path(&self) -> Option<String> {
+        let tab_id = self.active_tab_id.as_deref()?;
+        self.controller
+            .with_state(tab_id, |state| {
+                state
+                    .context_menu
+                    .as_ref()
+                    .map(|menu| menu.entry_path.clone())
+            })
+            .flatten()
+    }
+
+    /// The one entry the menu acts on, copied for an action that needs it.
+    fn menu_target_entry(&self) -> Option<SftpDirectoryEntry> {
+        let tab_id = self.active_tab_id.as_deref()?;
+        match self
+            .controller
+            .with_state(tab_id, |state| state.target_entries())?
+            .as_slice()
+        {
+            [entry] => Some(entry.clone()),
+            _ => None,
+        }
+    }
+
+    /// Closes the search and opens the folder holding the menu's match, with
+    /// that match highlighted once the listing arrives.
+    fn reveal_menu_entry(&mut self, cx: &mut Context<Self>) {
+        let Some((tab_id, connection)) = self.active_target() else {
+            return;
+        };
+        let Some(path) = self.menu_entry_path() else {
+            return;
+        };
+        if self.controller.reveal_entry(&tab_id, connection, &path) {
+            cx.notify();
+        }
+    }
+
+    /// Writes `cd` for the menu's folder into the terminal.
+    fn cd_menu_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.menu_entry_path() else {
+            return;
+        };
+        self.cd_in_terminal(path, window, cx);
+    }
+
+    /// Opens the menu's one target file in the configured editor.
+    ///
+    /// Without a configured editor the file opens in its default program,
+    /// since the row promises to hand it to another program either way.
+    fn open_menu_entry_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.external_editor.trim().to_owned();
+        if editor.is_empty() {
+            self.open_external_for_entry(window, cx);
+            return;
+        }
+        let Some((tab_id, connection)) = self.active_target() else {
+            return;
+        };
+        let Some(entry) = self.menu_target_entry() else {
+            return;
+        };
+        let open_in = OpenIn::Program { program: editor };
+        self.controller
+            .open_external(&tab_id, connection, entry, open_in, false);
+        if let Some(snapshot) = self.snapshot() {
+            dialogs::sync_input(self, &snapshot, window, cx);
+        }
+        cx.notify();
     }
 
     /// Writes the clicked entry's full remote path to the clipboard.
@@ -352,5 +532,17 @@ impl SftpDrawerView {
         self.controller
             .set_status_notice(&tab_id, Some(SftpStatusNotice::info(message)));
         cx.notify();
+    }
+}
+
+/// One text row: its label, the action it runs and whether it is dimmed.
+fn row(label: String, action: &str, disabled: bool) -> MenuAction {
+    MenuAction {
+        label: label.into(),
+        action: action.into(),
+        icon: None,
+        separator: false,
+        disabled,
+        shortcut: None,
     }
 }

@@ -413,10 +413,11 @@ fn folder_and_multi_row_downloads_check_conflicts_and_apply_the_policy(cx: &mut 
         .set_reports(ConflictReport::default(), conflicts());
 
     // One folder takes the folder picker, checks the destination and asks
-    // about the file it would replace.
+    // about the file it would replace. A folder offers Open in Terminal second,
+    // so Download is two rows down.
     assert!(harness.click_row(&tab_id, "docs"));
     assert!(harness.right_click_row(&tab_id, "docs"));
-    harness.activate_menu_row(1);
+    harness.activate_menu_row(2);
     assert!(
         harness.visual.did_prompt_for_paths(),
         "a folder asks which local folder should hold it"

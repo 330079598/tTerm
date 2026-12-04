@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 
+use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::events::sftp::delete::{
     DeleteBatchCompleteEvent, DeleteMethod, DeleteProgressEvent,
@@ -24,7 +25,10 @@ use tterm_core::sftp::view::sort::{
     next_sftp_sort,
 };
 
+use super::column_widths::SftpColumnWidths;
 use super::dialog_state::{SftpConflictDirection, SftpContextMenuState, SftpDialogState};
+use super::external_state::SftpExternalEditsState;
+use super::search_state::SftpSearchState;
 use super::selection::{SftpSelection, is_deleted_entry_path};
 use super::transfers::{PendingTransfer, SftpTransferItem};
 
@@ -89,6 +93,29 @@ pub struct SftpDrawerState {
     pub load_generation: u64,
     /// The history index a back or forward request is loading.
     pub pending_history_target: Option<i32>,
+    /// Whether the drawer works on the host as root, through sudo.
+    pub sudo_mode: bool,
+    /// The folder the last failed request tried to open, which "Open as
+    /// root" reopens as root instead of the folder on screen.
+    pub failed_path: Option<String>,
+    /// Whether the drawer follows the directory the terminal's shell reports.
+    pub follows_terminal: bool,
+    /// The terminal directory the drawer last followed, so a repeated report
+    /// does not list the same folder twice.
+    pub last_followed_cwd: Option<String>,
+    /// The header's search field, its filter and the search of subfolders.
+    pub search: SftpSearchState,
+    /// The files the user keeps open in other programs.
+    pub external: SftpExternalEditsState,
+    /// The file table's column weights.
+    pub column_widths: SftpColumnWidths,
+    /// The folder the request in flight asks for, which a failure reports.
+    pending_load_path: Option<String>,
+    /// Whether the request in flight switches the drawer to root, which a
+    /// failure turns back off.
+    revert_sudo_on_failure: bool,
+    /// The entry the next listing highlights once it arrives.
+    pending_reveal: Option<String>,
 }
 
 impl SftpDrawerState {
@@ -120,6 +147,16 @@ impl SftpDrawerState {
             path_editing: false,
             load_generation: 0,
             pending_history_target: None,
+            sudo_mode: false,
+            failed_path: None,
+            follows_terminal: false,
+            last_followed_cwd: None,
+            search: SftpSearchState::default(),
+            external: SftpExternalEditsState::default(),
+            column_widths: SftpColumnWidths::default(),
+            pending_load_path: None,
+            revert_sudo_on_failure: false,
+            pending_reveal: None,
         }
     }
 
@@ -142,15 +179,55 @@ impl SftpDrawerState {
         self.load_generation = self.load_generation.wrapping_add(1);
         self.loading = true;
         self.error = None;
+        self.failed_path = None;
         self.pending_history_target = history_target;
+        self.pending_load_path = None;
+        self.revert_sudo_on_failure = false;
         self.load_generation
+    }
+
+    /// Marks a request for `path` as current, as [`Self::begin_load`] does
+    /// while remembering the folder it asks for.
+    pub fn begin_load_at(&mut self, history_target: Option<i32>, path: Option<String>) -> u64 {
+        let generation = self.begin_load(history_target);
+        self.pending_load_path = path;
+        generation
+    }
+
+    /// Marks the request that switches the drawer to root as current.
+    ///
+    /// A failure turns sudo back off, so the drawer never stays as root on a
+    /// host that refused, and the error stays in view beside the listing the
+    /// user already had.
+    pub fn begin_sudo_load(&mut self, path: Option<String>) -> u64 {
+        let generation = self.begin_load_at(None, path);
+        self.revert_sudo_on_failure = true;
+        generation
+    }
+
+    /// Asks the next listing to highlight `path`, which is how a search
+    /// result is revealed once its folder has loaded.
+    pub fn reveal_on_next_listing(&mut self, path: &str) {
+        self.pending_reveal = Some(path.to_owned());
+    }
+
+    /// The connection options this drawer's requests carry: the tab's own,
+    /// with sudo when the drawer works as root.
+    pub fn effective_connection(&self, base: &PtyConnectionOptions) -> PtyConnectionOptions {
+        if !self.sudo_mode {
+            return base.clone();
+        }
+        let mut connection = base.clone();
+        connection.sftp_sudo = true;
+        connection
     }
 
     /// Shows a finished listing, when it is the newest request's answer.
     ///
     /// A refresh of the directory on screen keeps whichever selected rows it
-    /// still holds; opening another directory starts with nothing selected.
-    /// Returns whether the listing was applied.
+    /// still holds, and the query filtering it; opening another directory
+    /// starts with nothing selected and drops the query and the matches a
+    /// search of subfolders found. Returns whether the listing was applied.
     pub fn apply_listing(&mut self, generation: u64, listing: SftpDirectoryListing) -> bool {
         if generation != self.load_generation {
             return false;
@@ -160,16 +237,20 @@ impl SftpDrawerState {
         self.error = None;
         self.parent_path = listing.parent_path;
         self.raw_entries = listing.entries;
-        self.visible_entries = apply_sftp_view(&self.raw_entries, self.preferences);
         self.history = match self.pending_history_target.take() {
             Some(index) => land_sftp_history(&self.history, index, &self.current_path),
             None => record_sftp_visit(&self.history, &self.current_path),
         };
         if previous_path == self.current_path {
-            self.selection.prune(&self.visible_entries);
+            self.recompute_visible();
         } else {
+            self.reset_search_for_navigation();
+            self.recompute_visible();
             self.selection.clear();
             self.selection_mode = false;
+        }
+        if let Some(path) = self.pending_reveal.take() {
+            self.select(Some(path));
         }
         self.context_menu = None;
         self.path_editing = false;
@@ -187,6 +268,11 @@ impl SftpDrawerState {
         }
         self.loading = false;
         self.error = Some(error);
+        self.failed_path = self.pending_load_path.take();
+        self.pending_reveal = None;
+        if std::mem::take(&mut self.revert_sudo_on_failure) {
+            self.sudo_mode = false;
+        }
         if let Some(index) = self.pending_history_target.take() {
             self.history = drop_sftp_history_entry(&self.history, index);
         }
@@ -482,9 +568,32 @@ impl SftpDrawerState {
         Some((index, path))
     }
 
-    fn recompute_visible(&mut self) {
-        self.visible_entries = apply_sftp_view(&self.raw_entries, self.preferences);
+    /// Recomputes the rows the table draws from the listing, the search and
+    /// the sort order.
+    ///
+    /// A search of subfolders stands in for the listing: its matches are
+    /// sorted and hidden-filtered like the folder on screen but not filtered
+    /// by name again, since the server already matched them.
+    pub fn recompute_visible(&mut self) {
+        self.visible_entries = match &self.search.recursive {
+            Some(recursive) => apply_sftp_view(&recursive.entries, self.preferences),
+            None => {
+                let matcher = self.search.matcher();
+                apply_sftp_view(&self.raw_entries, self.preferences)
+                    .into_iter()
+                    .filter(|entry| matcher.matches(entry))
+                    .collect()
+            }
+        };
         self.selection.prune(&self.visible_entries);
+    }
+
+    /// Drops the query and the search of subfolders that a newly opened folder
+    /// replaces, as the WebView clears its search on every load.
+    fn reset_search_for_navigation(&mut self) {
+        self.search.query.clear();
+        self.search.recursive = None;
+        self.search.error = None;
     }
 }
 

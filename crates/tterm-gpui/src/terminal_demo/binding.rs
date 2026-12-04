@@ -395,6 +395,32 @@ impl TabBinding {
         &self.tab_id
     }
 
+    /// The directory the remote shell last reported, when it reports one.
+    ///
+    /// The parser records it on the session, so a reader gets the newest
+    /// directory without taking the reports the agent-resume controller reads.
+    pub fn remote_cwd(&self) -> Option<String> {
+        self.session()
+            .and_then(|session| session.reports().latest_cwd())
+    }
+
+    /// Whether the shell waits at a prompt for input.
+    ///
+    /// A line typed into a program such as an editor or a pager would be read
+    /// by that program, so a caller that composes one asks this first.
+    pub fn is_at_prompt(&self) -> bool {
+        self.session()
+            .is_some_and(|session| session.reports().at_prompt())
+    }
+
+    /// Writes a line the client composed itself to this tab's terminal.
+    pub fn write_terminal_input(&self, data: &str) -> Result<(), String> {
+        let session = self
+            .session()
+            .ok_or_else(|| "The terminal session is no longer running".to_string())?;
+        session.write_input(data.as_bytes())
+    }
+
     /// The current session, if opening it succeeded.
     pub fn session(&self) -> Option<Arc<Session>> {
         self.session
@@ -595,6 +621,18 @@ impl Drop for TabBinding {
     }
 }
 
+/// The line that takes a remote shell to `path`, Enter included.
+///
+/// The path is single-quoted, and a quote inside it is closed, escaped and
+/// reopened, so bash, zsh and fish all read the line back as one argument.
+/// The WebView's `terminalCdCommand` builds the same line and lets
+/// `quotePosix` escape the path character by character instead; both spellings
+/// mean the same argument to those shells.
+pub fn terminal_cd_command(path: &str) -> String {
+    let quoted = format!("'{}'", path.replace('\'', "'\\''"));
+    format!("cd {quoted}\r")
+}
+
 /// A view's subscription to one session generation.
 ///
 /// The attachment does not own the session. Dropping it leaves the session in
@@ -648,5 +686,24 @@ impl SessionAttachment {
     /// Applies already-routed output only from this live generation.
     pub fn accept_output(&self, session_nonce: u32, bytes: &[u8]) -> bool {
         self.session.accept_output(session_nonce, bytes)
+    }
+}
+
+#[cfg(test)]
+mod cd_command_tests {
+    use super::terminal_cd_command;
+
+    #[test]
+    fn a_directory_without_quotes_is_sent_single_quoted_with_enter() {
+        assert_eq!(terminal_cd_command("/var/log"), "cd '/var/log'\r");
+        assert_eq!(
+            terminal_cd_command("/srv/my app/$HOME"),
+            "cd '/srv/my app/$HOME'\r"
+        );
+    }
+
+    #[test]
+    fn a_quote_in_the_path_is_closed_escaped_and_reopened() {
+        assert_eq!(terminal_cd_command("/tmp/it's"), "cd '/tmp/it'\\''s'\r");
     }
 }

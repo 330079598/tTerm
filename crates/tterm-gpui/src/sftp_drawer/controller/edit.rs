@@ -1,0 +1,332 @@
+//! The built-in remote file editor, from `src/components/RemoteFileEditor.tsx`.
+//!
+//! The editor loads a remote text file, keeps the version it came from and
+//! saves over that version, which is how the server notices that someone else
+//! changed the file first. A close asks before unsaved changes are dropped.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use tterm_core::core::session::types::PtyConnectionOptions;
+use tterm_core::sftp::entry::SftpDirectoryEntry;
+use tterm_core::sftp::internal::api::edit::{SftpEditableFile, SftpSaveEditedFileResult};
+use tterm_core::sftp::view::paths::parent_remote_path;
+
+use super::super::dialog_state::SftpDialogState;
+use super::super::edit_state::{LoadedRemoteFile, RemoteFileEditState, SavedFileVersion};
+use super::super::loader::SftpDirectoryLoader;
+use super::super::operations::extra::{SftpOpenFileForEditRequest, SftpSaveEditedFileRequest};
+use super::super::state::SftpStatusNotice;
+use super::actions::refresh_listing;
+use super::{SftpDrawerController, Shared, begin_refresh};
+
+impl SftpDrawerController {
+    /// Opens `entry` in the built-in editor, which reads it as the drawer's
+    /// current identity.
+    ///
+    /// Returns whether the editor is open; its text arrives afterwards.
+    pub fn open_remote_file_edit(
+        &self,
+        tab_id: &str,
+        connection: PtyConnectionOptions,
+        entry: SftpDirectoryEntry,
+    ) -> bool {
+        let opened = self
+            .with_state_mut(tab_id, |state| {
+                state.dialog = SftpDialogState::remote_file_edit(RemoteFileEditState::loading(
+                    entry.path.clone(),
+                    entry.name.clone(),
+                    state.sudo_mode,
+                ));
+                state.context_menu = None;
+                true
+            })
+            .unwrap_or(false);
+        if !opened {
+            return false;
+        }
+        let path = entry.path;
+        let connection = self.connection_for(tab_id, &connection);
+        let open = self.operations_snapshot().extra.open_file_for_edit;
+        let shared = Arc::clone(&self.shared);
+        let wake = Arc::clone(&self.wake);
+        let tab = tab_id.to_owned();
+        self.runtime.spawn(async move {
+            let request = SftpOpenFileForEditRequest {
+                tab_id: tab.clone(),
+                connection,
+                path: path.clone(),
+            };
+            let outcome = (open)(request).await.and_then(|file| loaded_file(&file));
+            let applied = apply_loaded_file(&shared, &tab, &path, outcome);
+            if applied {
+                (wake)();
+            }
+        });
+        (self.wake)();
+        true
+    }
+
+    /// Reads the open file again, keeping whatever the editor shows until the
+    /// answer arrives.
+    ///
+    /// Returns whether a request was started.
+    pub fn reload_remote_file_edit(&self, tab_id: &str, connection: PtyConnectionOptions) -> bool {
+        let Some(path) = self
+            .with_state_mut(tab_id, |state| match &mut state.dialog {
+                SftpDialogState::RemoteFileEdit(edit) => {
+                    edit.loading = true;
+                    edit.error = None;
+                    Some(edit.path.clone())
+                }
+                _ => None,
+            })
+            .flatten()
+        else {
+            return false;
+        };
+        let connection = self.connection_for(tab_id, &connection);
+        let open = self.operations_snapshot().extra.open_file_for_edit;
+        let shared = Arc::clone(&self.shared);
+        let wake = Arc::clone(&self.wake);
+        let tab = tab_id.to_owned();
+        self.runtime.spawn(async move {
+            let request = SftpOpenFileForEditRequest {
+                tab_id: tab.clone(),
+                connection,
+                path: path.clone(),
+            };
+            let outcome = (open)(request).await.and_then(|file| loaded_file(&file));
+            let applied = apply_loaded_file(&shared, &tab, &path, outcome);
+            if applied {
+                (wake)();
+            }
+        });
+        (self.wake)();
+        true
+    }
+
+    /// Writes the open editor's text over its remote file.
+    ///
+    /// A success reports the file and lists its folder again, since the
+    /// file's size and time changed. A failure keeps the changes unsaved so
+    /// the next save sends them again. Returns whether a request was started.
+    pub fn save_remote_file_edit(&self, tab_id: &str, connection: PtyConnectionOptions) -> bool {
+        let Some((path, content, baseline, file_name)) = self
+            .with_state_mut(tab_id, |state| {
+                let SftpDialogState::RemoteFileEdit(edit) = &mut state.dialog else {
+                    return None;
+                };
+                let baseline = edit.begin_save()?;
+                Some((
+                    edit.path.clone(),
+                    edit.content.clone(),
+                    baseline,
+                    edit.file_name.clone(),
+                ))
+            })
+            .flatten()
+        else {
+            return false;
+        };
+        let connection = self.connection_for(tab_id, &connection);
+        let save = self.operations_snapshot().extra.save_edited_file;
+        let loader = self.loader_snapshot();
+        let shared = Arc::clone(&self.shared);
+        let wake = Arc::clone(&self.wake);
+        let tab = tab_id.to_owned();
+        self.runtime.spawn(async move {
+            let request = SftpSaveEditedFileRequest {
+                tab_id: tab.clone(),
+                connection: connection.clone(),
+                path: path.clone(),
+                content,
+                baseline,
+            };
+            let outcome = (save)(request)
+                .await
+                .and_then(|result| saved_version(&result));
+            let refresh = apply_save_outcome(&shared, &tab, &path, outcome, &file_name);
+            if refresh {
+                refresh_current_directory(&loader, &shared, &tab, connection).await;
+            }
+            (wake)();
+        });
+        (self.wake)();
+        true
+    }
+
+    /// Asks to close the editor: `true` when it may close, `false` when
+    /// unsaved changes raised the question [`Self::cancel_close_remote_file_edit`]
+    /// drops.
+    pub fn request_close_remote_file_edit(&self, tab_id: &str) -> bool {
+        let may_close = self
+            .with_state_mut(tab_id, |state| {
+                let SftpDialogState::RemoteFileEdit(edit) = &mut state.dialog else {
+                    return true;
+                };
+                if !edit.request_close() {
+                    return false;
+                }
+                state.dialog = SftpDialogState::None;
+                true
+            })
+            .unwrap_or(true);
+        if may_close {
+            (self.wake)();
+        }
+        may_close
+    }
+
+    /// Closes the editor and drops the changes it held.
+    ///
+    /// Returns whether an editor was open.
+    pub fn force_close_remote_file_edit(&self, tab_id: &str) -> bool {
+        let closed = self
+            .with_state_mut(tab_id, |state| {
+                if !matches!(state.dialog, SftpDialogState::RemoteFileEdit(_)) {
+                    return false;
+                }
+                state.dialog = SftpDialogState::None;
+                true
+            })
+            .unwrap_or(false);
+        if closed {
+            (self.wake)();
+        }
+        closed
+    }
+
+    /// Drops the question a close raised, so the editor and its changes stay.
+    ///
+    /// Returns whether an editor was waiting for the answer.
+    pub fn cancel_close_remote_file_edit(&self, tab_id: &str) -> bool {
+        let cancelled = self
+            .with_state_mut(tab_id, |state| match &mut state.dialog {
+                SftpDialogState::RemoteFileEdit(edit) => {
+                    edit.cancel_close();
+                    true
+                }
+                _ => false,
+            })
+            .unwrap_or(false);
+        if cancelled {
+            (self.wake)();
+        }
+        cancelled
+    }
+}
+
+/// Reads the file the backend sent through the JSON it serializes to, which
+/// is how the editor keeps its own fields.
+fn loaded_file(file: &SftpEditableFile) -> Result<LoadedRemoteFile, String> {
+    serde_json::to_value(file)
+        .ok()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .ok_or_else(|| {
+            "The remote file could not be read: the answer was not one this editor understands."
+                .to_owned()
+        })
+}
+
+/// Reads the version a save wrote through the JSON the backend serializes it
+/// to.
+fn saved_version(result: &SftpSaveEditedFileResult) -> Result<SavedFileVersion, String> {
+    serde_json::to_value(result)
+        .ok()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .ok_or_else(|| {
+            "The save could not be confirmed: the answer was not one this editor understands."
+                .to_owned()
+        })
+}
+
+/// Applies the file the editor asked for to the drawer that asked for it.
+///
+/// A failure keeps whatever the editor shows, so a reload that fails does not
+/// throw the user's text away. Returns whether a drawer took the answer.
+pub(super) fn apply_loaded_file(
+    shared: &Arc<Mutex<Shared>>,
+    tab_id: &str,
+    path: &str,
+    outcome: Result<LoadedRemoteFile, String>,
+) -> bool {
+    let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(state) = shared.tabs.get_mut(tab_id) else {
+        return false;
+    };
+    let SftpDialogState::RemoteFileEdit(edit) = &mut state.dialog else {
+        return false;
+    };
+    // An editor the user already closed keeps a late answer out.
+    if edit.path != path {
+        return false;
+    }
+    match outcome {
+        Ok(file) => edit.apply_loaded_file(file),
+        Err(error) => edit.apply_load_error(error),
+    }
+    true
+}
+
+/// Applies a finished save to the drawer that asked for it.
+///
+/// Returns whether the file's folder is the one on screen, and so should be
+/// listed again.
+pub(super) fn apply_save_outcome(
+    shared: &Arc<Mutex<Shared>>,
+    tab_id: &str,
+    path: &str,
+    outcome: Result<SavedFileVersion, String>,
+    file_name: &str,
+) -> bool {
+    let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(state) = shared.tabs.get_mut(tab_id) else {
+        return false;
+    };
+    let directory = state.current_path.clone();
+    let mut failure = None;
+    {
+        let SftpDialogState::RemoteFileEdit(edit) = &mut state.dialog else {
+            return false;
+        };
+        if edit.path != path {
+            return false;
+        }
+        match outcome {
+            Ok(version) => edit.apply_saved_version(version),
+            Err(error) => {
+                edit.apply_save_error(error.clone());
+                failure = Some(error);
+            }
+        }
+    }
+    match failure {
+        Some(error) => {
+            state.error = Some(error.clone());
+            state.status_notice = Some(SftpStatusNotice::error(error));
+            false
+        }
+        None => {
+            state.error = None;
+            state.status_notice = Some(SftpStatusNotice::info(format!("Saved {file_name}.")));
+            parent_remote_path(path) == directory
+        }
+    }
+}
+
+/// Lists the tab's directory again after a save changed one of its files.
+async fn refresh_current_directory(
+    loader: &SftpDirectoryLoader,
+    shared: &Arc<Mutex<Shared>>,
+    tab_id: &str,
+    connection: PtyConnectionOptions,
+) {
+    let request = {
+        let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        begin_refresh(&mut shared, tab_id)
+    };
+    let Some((generation, path)) = request else {
+        return;
+    };
+    refresh_listing(loader, shared, tab_id, connection, generation, path).await;
+}

@@ -13,6 +13,7 @@ use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::sftp::view::sort::SftpSortColumn;
 
 use super::panel::SftpDrawerView;
+use super::state::SftpStatusNotice;
 use super::transfer_actions::clipboard_upload_paths;
 
 impl SftpDrawerView {
@@ -219,6 +220,67 @@ impl SftpDrawerView {
         cx.notify();
     }
 
+    /// Switches the drawer between working as the user and as root.
+    ///
+    /// Either way the folder on screen is listed again, so the table shows
+    /// what the new identity sees; a refusal turns sudo back off.
+    pub(super) fn toggle_sudo_mode(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((tab_id, connection)) = self.active_target() else {
+            return false;
+        };
+        let started = self.controller.toggle_sudo_mode(&tab_id, connection);
+        cx.notify();
+        started
+    }
+
+    /// Switches the drawer to root and reopens the folder that was refused.
+    pub(super) fn open_as_root(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((tab_id, connection)) = self.active_target() else {
+            return false;
+        };
+        let started = self.controller.open_as_root(&tab_id, connection);
+        cx.notify();
+        started
+    }
+
+    /// Starts or stops following the directory the terminal's shell reports.
+    pub(super) fn toggle_follow_terminal(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((tab_id, connection)) = self.active_target() else {
+            return false;
+        };
+        self.controller
+            .toggle_follow_terminal(&tab_id, connection, self.terminal_cwd.clone());
+        cx.notify();
+        true
+    }
+
+    /// Writes `cd <path>` into the terminal's shell and closes the drawer.
+    ///
+    /// The hook owns the session and refuses while a command holds it; the
+    /// drawer closes itself once the line is written, so the keyboard returns
+    /// to the terminal that is about to change directory. A refusal stays
+    /// in the drawer as its newest notice.
+    pub(super) fn cd_in_terminal(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(hook) = self.cd_hook.clone() else {
+            return false;
+        };
+        if let Err(error) = hook(&path, window, cx) {
+            if let Some(tab_id) = self.active_tab_id.clone() {
+                self.controller
+                    .set_status_notice(&tab_id, Some(SftpStatusNotice::error(error)));
+            }
+            cx.notify();
+            return false;
+        }
+        self.close(window, cx);
+        true
+    }
+
     pub(super) fn select(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(tab_id) = self.active_tab_id.clone() else {
             return;
@@ -404,6 +466,11 @@ impl SftpDrawerView {
         cx: &mut Context<Self>,
     ) {
         let keys = &event.keystroke;
+        // A search field holding the keyboard owns its own keys: its Escape
+        // closes the box and its arrows move the caret, not the table.
+        if self.is_editing_search(window, cx) {
+            return;
+        }
         let Some(snapshot) = self.snapshot() else {
             return;
         };

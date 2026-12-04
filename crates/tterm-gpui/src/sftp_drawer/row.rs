@@ -2,33 +2,39 @@
 //!
 //! The row is a fixed-height element so `uniform_list` can lay out only the
 //! visible rows. Values are formatted by the same helpers the WebView uses,
-//! and the columns share the header's weights so the two always line up.
+//! and the columns grow by the same weights the header reads, so the two
+//! always line up however far a divider has been dragged.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Role, Stateful, div, px,
+    App, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, Stateful, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::view::format::{format_bytes, format_timestamp};
 use tterm_core::sftp::view::sort::SftpSortColumn;
-use tterm_ui::components::icons::{FILE, FOLDER, LINK, icon};
+use tterm_ui::components::icons::{CHECK, FILE, FOLDER, LINK, icon};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
+use super::column_widths::SftpColumnWidths;
 use super::panel::{ROW_HEIGHT, SftpDrawerView};
+use super::search_state::location_under;
 
 /// The column text size.
 pub(super) const CELL_TEXT: f32 = 11.0;
 /// The file name's text size, one step larger than the metadata.
 const NAME_TEXT: f32 = 12.0;
-
-pub(super) const NAME_WEIGHT: f32 = 0.3;
-pub(super) const MODIFIED_WEIGHT: f32 = 0.24;
-pub(super) const SIZE_WEIGHT: f32 = 0.1;
-pub(super) const KIND_WEIGHT: f32 = 0.1;
-pub(super) const PERMISSIONS_WEIGHT: f32 = 0.14;
-pub(super) const OWNER_WEIGHT: f32 = 0.12;
+/// The room the row keeps between its icon and the table's edges.
+pub(super) const ROW_PADDING: f32 = 14.0;
+/// The room between two columns, which the header and the rows share.
+pub(super) const COLUMN_GAP: f32 = 10.0;
+/// The size of the entry icon, which the header leaves room for.
+pub(super) const ICON_SIZE: f32 = 14.0;
+/// The size of the selection checkbox, which the header leaves room for.
+pub(super) const CHECKBOX_SIZE: f32 = 14.0;
+/// The width of the accent bar at the row's left edge.
+const ACCENT_BAR_WIDTH: f32 = 3.0;
 
 /// The three localized kind names, resolved once per paint.
 pub(super) struct KindLabels {
@@ -60,12 +66,14 @@ impl KindLabels {
 impl SftpDrawerView {
     /// The row at `index` in the visible listing.
     ///
-    /// A plain click selects the row alone and a second one on a folder opens
-    /// it. Cmd/Ctrl-click adds the row to the selection and Shift-click
-    /// selects the range from the anchor, and both enter selection mode the
-    /// way the WebView does. In selection mode a plain click toggles the row
-    /// instead of replacing the selection, and a right-click opens the row
-    /// menu at the pointer without disturbing which rows an action targets.
+    /// A plain click selects the row alone and a second one opens what it
+    /// names: a folder becomes the drawer's directory and a file opens in the
+    /// built-in editor. Cmd/Ctrl-click adds the row to the selection and
+    /// Shift-click selects the range from the anchor, and both enter selection
+    /// mode the way the WebView does. In selection mode a plain click toggles
+    /// the row instead of replacing the selection, and a right-click opens the
+    /// row menu at the pointer without disturbing which rows an action
+    /// targets.
     pub(super) fn entry_row(
         index: usize,
         entry: &SftpDirectoryEntry,
@@ -78,6 +86,8 @@ impl SftpDrawerView {
             selection_mode,
             theme,
             labels,
+            widths,
+            root,
         } = paint;
         let colors = theme.colors;
         let (icon_data, icon_color) = entry_icon(entry, theme);
@@ -88,23 +98,57 @@ impl SftpDrawerView {
         let mut row = div()
             .id(("sftp-row", index))
             .debug_selector(move || format!("sftp-row-{index}"))
+            .relative()
             .h(px(ROW_HEIGHT))
             .w_full()
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .px(px(6.0))
+            .gap(px(COLUMN_GAP))
+            .px(px(ROW_PADDING))
+            .border_b(px(1.0))
+            .border_color(hsla(colors.border, 0.3))
             .cursor_pointer()
-            .role(Role::ListItem)
-            .hover(move |style| style.bg(hsla(colors.muted, 0.6)))
-            .when(selected, move |row| row.bg(hsla(colors.accent, 0.3)))
-            .when(active, move |row| {
-                row.bg(hsla(colors.accent, 0.45))
-                    .border_l(px(2.0))
-                    .border_color(hsla(colors.primary, 1.0))
-            })
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            .role(Role::ListItem);
+        row = apply_highlight(row, active, selected, theme);
+        let location = root
+            .map(|root| location_under(root, &entry.path))
+            .filter(|location| !location.is_empty());
+        let name_weight = if selected { 600.0 } else { 400.0 };
+        let mut name = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .flex_grow(widths.weight(SftpSortColumn::Name))
+            .flex_basis(px(0.0))
+            .min_w(px(0.0))
+            .px(px(4.0))
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(NAME_TEXT))
+                    .font_weight(FontWeight(name_weight))
+                    .text_color(hsla(colors.foreground, 1.0))
+                    .child(entry.name.clone()),
+            );
+        if let Some(location) = location {
+            // A search of subfolders names the folder a match sits in, so two
+            // files of the same name stay apart.
+            name = name.child(
+                div()
+                    .id(("sftp-entry-location", index))
+                    .debug_selector(|| "sftp-entry-location".to_string())
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(CELL_TEXT))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(location),
+            );
+        }
+        let mut row = row
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 // The list below the rows clears the selection on a click;
                 // this row handled its own, so the event must stop here.
                 cx.stop_propagation();
@@ -126,6 +170,10 @@ impl SftpDrawerView {
                 this.select(click_path.clone(), cx);
                 if event.click_count() >= 2 && opens_folder {
                     this.navigate_to(open_path.clone(), cx);
+                } else if event.click_count() >= 2 {
+                    // The editor reads the one entry the drawer targets, so
+                    // the row becomes that target before it opens.
+                    this.open_remote_file_edit(window, cx);
                 }
             }))
             .on_mouse_down(
@@ -141,43 +189,39 @@ impl SftpDrawerView {
         if selection_mode {
             row = row.child(selection_checkbox(index, entry, selected, theme));
         }
-        row.child(icon(icon_data, icon_color, 14.0))
+        row.child(icon(icon_data, icon_color, ICON_SIZE))
+            .child(name)
             .child(column(
-                NAME_WEIGHT,
-                entry.name.clone(),
-                hsla(colors.foreground, 1.0),
-                NAME_TEXT,
-            ))
-            .child(column(
-                MODIFIED_WEIGHT,
+                widths.weight(SftpSortColumn::Modified),
                 format_timestamp(entry.modified_at),
                 hsla(colors.muted_foreground, 1.0),
                 CELL_TEXT,
             ))
             .child(column(
-                SIZE_WEIGHT,
+                widths.weight(SftpSortColumn::Size),
                 entry_size(entry),
                 hsla(colors.muted_foreground, 1.0),
                 CELL_TEXT,
             ))
             .child(column(
-                KIND_WEIGHT,
+                widths.weight(SftpSortColumn::Kind),
                 labels.kind(entry).to_owned(),
                 hsla(colors.muted_foreground, 1.0),
                 CELL_TEXT,
             ))
             .child(column(
-                PERMISSIONS_WEIGHT,
+                widths.weight(SftpSortColumn::Permissions),
                 entry.permissions.clone().unwrap_or_else(|| "--".to_owned()),
                 hsla(colors.muted_foreground, 1.0),
                 CELL_TEXT,
             ))
             .child(column(
-                OWNER_WEIGHT,
+                widths.weight(SftpSortColumn::Owner),
                 owner_label(entry),
                 hsla(colors.muted_foreground, 1.0),
                 CELL_TEXT,
             ))
+            .children(highlight_bar(active, selected, theme))
     }
 }
 
@@ -193,6 +237,53 @@ pub(super) struct RowPaint<'a> {
     pub(super) theme: Theme,
     /// The three localized kind names, resolved once per paint.
     pub(super) labels: &'a KindLabels,
+    /// The column weights the table's header currently has.
+    pub(super) widths: SftpColumnWidths,
+    /// The folder a search of subfolders started from, while its matches are
+    /// the rows; each row then names the folder it sits in.
+    pub(super) root: Option<&'a str>,
+}
+
+/// Tints a row by what it is: the focused row, one of the selection's, or
+/// both, and a hover while it is neither.
+fn apply_highlight(
+    mut row: Stateful<Div>,
+    active: bool,
+    selected: bool,
+    theme: Theme,
+) -> Stateful<Div> {
+    let colors = theme.colors;
+    if !active && !selected {
+        return row.hover(move |style| style.bg(hsla(colors.accent, 0.16)));
+    }
+    let background = match (active, selected) {
+        (true, true) => hsla(colors.primary, 0.28),
+        (true, false) => hsla(colors.accent, 0.24),
+        _ => hsla(colors.primary, 0.20),
+    };
+    row = row.bg(background);
+    row
+}
+
+/// The bar at the row's left edge that marks the states a tint alone would
+/// not separate enough, as `.sftp-row::before` does in the WebView.
+fn highlight_bar(active: bool, selected: bool, theme: Theme) -> Option<Div> {
+    let colors = theme.colors;
+    let color = match (active, selected) {
+        (true, _) => colors.accent,
+        (false, true) => colors.primary,
+        (false, false) => return None,
+    };
+    Some(
+        div()
+            .absolute()
+            .left_0()
+            .top(px(4.0))
+            .bottom(px(4.0))
+            .w(px(ACCENT_BAR_WIDTH))
+            .rounded(px(ACCENT_BAR_WIDTH))
+            .bg(hsla(color, 1.0)),
+    )
 }
 
 /// The checkbox a row shows in selection mode.
@@ -208,7 +299,7 @@ fn selection_checkbox(
         .id(("sftp-row-check", index))
         .debug_selector(move || format!("sftp-row-check-{index}"))
         .flex_none()
-        .size(px(12.0))
+        .size(px(CHECKBOX_SIZE))
         .flex()
         .items_center()
         .justify_center()
@@ -226,28 +317,16 @@ fn selection_checkbox(
         .role(Role::CheckBox)
         .aria_label(label)
         .aria_selected(selected)
-        .text_size(px(9.0))
-        .text_color(hsla(colors.primary_foreground, 1.0))
-        .when(selected, |box_| box_.child("✓"))
-}
-
-/// The weight of `column` in the header and in every row.
-pub(super) fn column_weight(column: SftpSortColumn) -> f32 {
-    match column {
-        SftpSortColumn::Name => NAME_WEIGHT,
-        SftpSortColumn::Modified => MODIFIED_WEIGHT,
-        SftpSortColumn::Size => SIZE_WEIGHT,
-        SftpSortColumn::Kind => KIND_WEIGHT,
-        SftpSortColumn::Permissions => PERMISSIONS_WEIGHT,
-        SftpSortColumn::Owner => OWNER_WEIGHT,
-    }
+        .when(selected, move |box_| {
+            box_.child(icon(CHECK, hsla(colors.primary_foreground, 1.0), 10.0))
+        })
 }
 
 fn column(grow: f32, text: String, color: gpui_kit::Hsla, size: f32) -> Div {
     div()
         .flex_grow(grow)
         .flex_basis(px(0.0))
-        .min_w_0()
+        .min_w(px(0.0))
         .px(px(4.0))
         .truncate()
         .text_size(px(size))

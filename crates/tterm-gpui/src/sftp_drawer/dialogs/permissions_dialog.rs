@@ -16,7 +16,7 @@ use tterm_ui::tokens::theme::Theme;
 
 use super::super::dialog_state::SftpDialogState;
 use super::super::panel::{DrawerSnapshot, SftpDrawerView};
-use super::shell::{ModalParts, alert, field, footer_button, hint, modal, text_input};
+use super::shell::{ModalParts, alert, footer_button, hint, modal};
 use super::{OCTAL_INPUT_ID, PERMISSIONS_DIALOG_ID};
 
 const BOX_SIZE: f32 = 16.0;
@@ -85,7 +85,7 @@ pub(super) fn render(
                 .children(
                     view.dialog_input
                         .as_ref()
-                        .map(|held| field(OCTAL_INPUT_ID, text_input(theme, &held.input, busy))),
+                        .and_then(|held| held.text_field(OCTAL_INPUT_ID, theme, busy)),
                 )
                 .child(hint(theme, hint_text)),
         )

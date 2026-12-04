@@ -34,6 +34,11 @@ struct Inner {
     scanner: SessionReportScanner,
     sender: Option<mpsc::Sender<SessionReport>>,
     backlog: VecDeque<SessionReport>,
+    /// The directory the newest `Cwd` report named.
+    ///
+    /// Any reader can ask for it, so a tab that follows the shell's directory
+    /// never has to take the `AgentResume` receiver away from the controller.
+    latest_cwd: Option<String>,
 }
 
 impl Reports {
@@ -44,6 +49,7 @@ impl Reports {
                 scanner: SessionReportScanner::new(),
                 sender: None,
                 backlog: VecDeque::new(),
+                latest_cwd: None,
             }),
             at_prompt: Arc::new(AtomicBool::new(false)),
             lost: Arc::new(AtomicBool::new(false)),
@@ -53,14 +59,29 @@ impl Reports {
     /// Scans one applied output chunk and delivers every report it contains.
     pub(crate) fn observe(&self, bytes: &[u8]) {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        for report in inner.scanner.scan(bytes) {
-            match report {
+        let reports = inner.scanner.scan(bytes);
+        for report in reports {
+            match &report {
                 SessionReport::Prompt => self.at_prompt.store(true, Ordering::Release),
                 SessionReport::CommandStarted => self.at_prompt.store(false, Ordering::Release),
-                SessionReport::AgentReport(_) | SessionReport::Cwd(_) => {}
+                SessionReport::Cwd(directory) => inner.latest_cwd = Some(directory.clone()),
+                SessionReport::AgentReport(_) => {}
             }
             inner.publish(report, &self.lost);
         }
+    }
+
+    /// Whether the newest prompt or command-start mark says the shell waits
+    /// for input, read without taking the report receiver.
+    pub(crate) fn at_prompt(&self) -> bool {
+        self.at_prompt.load(Ordering::Acquire)
+    }
+
+    /// The directory the shell last reported, read without taking the report
+    /// receiver.
+    pub(crate) fn latest_cwd(&self) -> Option<String> {
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.latest_cwd.clone()
     }
 
     /// Takes the backlog and starts delivering live reports to the returned
@@ -178,6 +199,36 @@ mod tests {
             !signal.at_prompt(),
             "the dropped command start must still stop a stale send"
         );
+    }
+
+    #[test]
+    fn the_latest_reported_directory_is_kept_without_taking_a_receiver() {
+        let reports = Reports::new();
+        assert_eq!(reports.latest_cwd(), None);
+        reports.observe(b"\x1b]7;file:///work\x07");
+        assert_eq!(reports.latest_cwd().as_deref(), Some("/work"));
+        reports.observe(b"\x1b]7;file:///work/sub\x07");
+        assert_eq!(reports.latest_cwd().as_deref(), Some("/work/sub"));
+        // A report published before attach still reaches the controller, and
+        // reading the directory does not consume it.
+        let (backlog, _receiver, _signal) = reports.attach();
+        assert_eq!(
+            backlog,
+            vec![
+                SessionReport::Cwd("/work".to_string()),
+                SessionReport::Cwd("/work/sub".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_prompt_signal_is_readable_without_a_receiver() {
+        let reports = Reports::new();
+        assert!(!reports.at_prompt());
+        reports.observe(b"\x1b]133;A\x07");
+        assert!(reports.at_prompt());
+        reports.observe(b"\x1b]133;C\x07");
+        assert!(!reports.at_prompt());
     }
 
     #[test]

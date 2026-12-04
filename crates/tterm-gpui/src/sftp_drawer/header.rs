@@ -1,22 +1,27 @@
-//! The drawer's header: its name, the close button and the view controls.
+//! The drawer's header: one row holding its name, the sudo switch, the
+//! navigation buttons, the inline path bar and every control that acts on the
+//! folder on screen, from `SftpDrawerHeader.tsx` and `SftpDrawerHeader.css`.
 //!
-//! Every action here is a statement about the directory on screen, so a
-//! disabled button is simply one the drawer could not act on: there is no
-//! history to step through or no parent folder to open.
+//! The row is split the way the WebView splits it: what navigates sits on the
+//! left beside the breadcrumbs, and what acts on the listing on the right.
+//! Every action is a statement about the directory on screen, so a disabled
+//! button is simply one the drawer could not act on: there is no history to
+//! step through or no parent folder to open.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, div, px};
+use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::icons::{
-    ARROW_LEFT, ARROW_RIGHT, ARROW_UP, EYE, EYE_OFF, FILE_UP, FOLDER_UP, LIST_CHECKS, PLUS,
-    ROTATE_CCW, X, icon,
+    ARROW_DOWN_TO_LINE, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, EYE, EYE_OFF, FILE_UP, FOLDER_PLUS,
+    FOLDER_SYNC, FOLDER_UP, LIST_CHECKS, LIST_X, ROTATE_CCW, SHIELD, SHIELD_ALERT, SQUARE_TERMINAL,
+    TRASH_2, X, icon,
 };
 use tterm_ui::tokens::gpui::hsla;
 
 use super::panel::{DrawerSnapshot, HEADER_HEIGHT, SftpDrawerView};
 
-/// The drawer's own name, which also names the title-bar toggle.
+/// The drawer's own name in the header, which starts its left-hand group.
 pub const TITLE_ID: &str = "sftp-drawer-title";
 /// The close button that also returns focus to the terminal.
 pub const CLOSE_ID: &str = "sftp-drawer-close";
@@ -44,69 +49,187 @@ pub const DOWNLOAD_SELECTED_ID: &str = "sftp-action-download-selected";
 pub const DELETE_SELECTED_ID: &str = "sftp-action-delete-selected";
 /// Clears the selection without deleting anything.
 pub const CLEAR_SELECTION_ID: &str = "sftp-action-clear-selection";
-/// The row that reports how many rows are selected.
+/// The pill that reports how many rows are selected and acts on them.
 pub const SELECTION_BAR_ID: &str = "sftp-selection-bar";
 /// The subtle banner a running deletion shows.
 pub const DELETING_ID: &str = "sftp-deleting-banner";
+/// Switches the drawer between working as the user and as root.
+pub const SUDO_TOGGLE_ID: &str = "sftp-sudo-toggle";
+/// Follows the directory the terminal's shell reports.
+pub const FOLLOW_ID: &str = "sftp-follow-toggle";
+/// Takes the terminal's shell to the folder on screen.
+pub const OPEN_IN_TERMINAL_ID: &str = "sftp-open-in-terminal";
 
-const BUTTON_SIZE: f32 = 22.0;
+const BUTTON_SIZE: f32 = 24.0;
 const BUTTON_ICON: f32 = 14.0;
+/// The smaller hit area the selection pill and the sudo switch use.
+const COMPACT_SIZE: f32 = 22.0;
+const COMPACT_ICON: f32 = 12.0;
+const PILL_HEIGHT: f32 = 30.0;
 
 impl SftpDrawerView {
-    /// Builds the header for one snapshot of the active tab's drawer.
+    /// Builds the header band that sits above the table.
+    ///
+    /// A drawer working as root carries the destructive color along its top
+    /// edge, as `.sftp-drawer.is-sudo .sftp-drawer-header` does, so a drawer
+    /// that changes files as root never looks like one that does not.
     pub(super) fn header(
         &self,
         snapshot: &DrawerSnapshot,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Div {
         let colors = self.theme.colors;
-        let title = self.text(cx, keys::sftp::TITLE);
-        let top = div()
-            .h(px(HEADER_HEIGHT))
+        let bar = div()
+            .id("sftp-drawer-header")
+            .debug_selector(|| "sftp-drawer-header".to_string())
             .flex_none()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(4.0))
-            .px(px(8.0))
-            .bg(hsla(colors.background, 1.0))
-            .border_b(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .child(
-                div()
-                    .id(TITLE_ID)
-                    .debug_selector(|| TITLE_ID.to_string())
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .text_size(px(11.0))
-                    .line_height(px(14.0))
-                    .font_weight(FontWeight(700.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(self.nav_controls(snapshot, cx))
-                    .child(self.view_controls(snapshot, cx)),
-            );
+            .gap(px(12.0))
+            .h(px(HEADER_HEIGHT))
+            .px(px(14.0))
+            .bg(hsla(colors.card, 1.0))
+            .when(snapshot.sudo_mode, |bar| {
+                bar.border_t(px(2.0))
+                    .border_color(hsla(colors.destructive, 1.0))
+            })
+            .child(self.header_left(snapshot, window, cx))
+            .child(self.header_actions(snapshot, window, cx));
         let mut header = div()
-            .id("sftp-drawer-header")
             .flex_none()
             .flex()
             .flex_col()
             .w_full()
-            .child(top);
-        if snapshot.selection_count() > 0 {
-            header = header.child(self.selection_bar(snapshot, cx));
-        }
+            .border_b(px(1.0))
+            .border_color(hsla(colors.border, 1.0))
+            .child(bar);
         if snapshot.is_deleting {
             header = header.child(self.deleting_banner(snapshot, cx));
         }
         header
+    }
+
+    /// The name, the sudo switch, the history buttons and the path bar.
+    fn header_left(
+        &self,
+        snapshot: &DrawerSnapshot,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let colors = self.theme.colors;
+        let title = self.text(cx, keys::sftp::TITLE);
+        div()
+            .flex()
+            .flex_1()
+            .min_w(px(0.0))
+            .items_center()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .id(TITLE_ID)
+                    .debug_selector(|| TITLE_ID.to_string())
+                    .flex_none()
+                    .text_size(px(11.0))
+                    .line_height(px(14.0))
+                    .font_weight(FontWeight(600.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(title),
+            )
+            .child(self.sudo_toggle(snapshot, cx))
+            .child(self.nav_controls(snapshot, cx))
+            .child(self.path_bar(snapshot, window, cx))
+    }
+
+    /// Everything the header offers besides navigation and the path bar.
+    fn header_actions(
+        &self,
+        snapshot: &DrawerSnapshot,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .children(self.external_edits_trigger(snapshot, cx))
+            .child(self.terminal_actions(snapshot, cx))
+            .child(self.divider())
+            .child(self.search_bar(snapshot, window, cx))
+            .child(self.divider())
+            .child(self.selection_mode_button(snapshot, cx))
+            .children(self.selection_pill(snapshot, cx))
+            .child(self.divider())
+            .child(self.action_controls(snapshot, cx))
+    }
+
+    /// The compact switch that turns working as root on and off.
+    ///
+    /// Switched on it reads "root" in the destructive color, so the drawer
+    /// never looks like it works as the user while it does not.
+    fn sudo_toggle(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let enabled = snapshot.sudo_mode;
+        let disabled = snapshot.loading;
+        let label = if enabled {
+            self.text(cx, keys::sftp::SUDO_DISABLE)
+        } else {
+            self.text(cx, keys::sftp::SUDO_ENABLE)
+        };
+        let text = if enabled {
+            self.text(cx, keys::sftp::SUDO_ROOT)
+        } else {
+            self.text(cx, keys::sftp::SUDO_LABEL)
+        };
+        let foreground = if enabled {
+            hsla(colors.destructive, 1.0)
+        } else {
+            hsla(colors.muted_foreground, 1.0)
+        };
+        let button = div()
+            .id(SUDO_TOGGLE_ID)
+            .debug_selector(|| SUDO_TOGGLE_ID.to_string())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .h(px(COMPACT_SIZE))
+            .px(px(6.0))
+            .rounded(px(4.0))
+            .role(Role::Button)
+            .aria_label(label)
+            .aria_selected(enabled)
+            .opacity(if disabled { 0.4 } else { 1.0 })
+            .when(enabled, |button| button.bg(hsla(colors.destructive, 0.15)))
+            .when(!disabled, |button| {
+                button.cursor_pointer().hover(move |style| {
+                    let tint = if enabled {
+                        colors.destructive
+                    } else {
+                        colors.muted
+                    };
+                    style.bg(hsla(tint, 0.25))
+                })
+            })
+            .child(icon(
+                if enabled { SHIELD_ALERT } else { SHIELD },
+                foreground,
+                COMPACT_ICON,
+            ))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .line_height(px(14.0))
+                    .text_color(foreground)
+                    .child(text),
+            );
+        if disabled {
+            return button;
+        }
+        button.on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_sudo_mode(cx);
+        }))
     }
 
     /// The back, forward and up buttons.
@@ -154,6 +277,7 @@ impl SftpDrawerView {
             up
         };
         div()
+            .flex_none()
             .flex()
             .items_center()
             .gap(px(2.0))
@@ -162,8 +286,189 @@ impl SftpDrawerView {
             .child(up)
     }
 
-    /// The view and entry buttons beside the navigation.
-    fn view_controls(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Div {
+    /// The drawer's two links to its terminal.
+    fn terminal_actions(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Div {
+        let colors = self.theme.colors;
+        let follows = snapshot.follows_terminal;
+        // Following waits for a report that may never come; the dot says so.
+        let waiting = follows && snapshot.terminal_cwd.is_none();
+        let follow_label = self.text(cx, keys::sftp::FOLLOW_LABEL);
+        let follow = div()
+            .id(FOLLOW_ID)
+            .debug_selector(|| FOLLOW_ID.to_string())
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(BUTTON_SIZE))
+            .rounded(px(4.0))
+            .role(Role::Button)
+            .aria_label(follow_label)
+            .aria_selected(follows)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .when(follows, |button| button.bg(hsla(colors.secondary, 1.0)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.toggle_follow_terminal(cx);
+            }))
+            .child(icon(
+                FOLDER_SYNC,
+                if follows {
+                    hsla(colors.foreground, 1.0)
+                } else {
+                    hsla(colors.muted_foreground, 1.0)
+                },
+                BUTTON_ICON,
+            ))
+            .when(waiting, |button| {
+                button.child(
+                    div()
+                        .absolute()
+                        .top(px(1.0))
+                        .right(px(1.0))
+                        .size(px(6.0))
+                        .rounded(px(3.0))
+                        .bg(hsla(colors.warning, 1.0)),
+                )
+            });
+        let open_label = self.text(cx, keys::sftp::OPEN_CURRENT_IN_TERMINAL);
+        let path = snapshot.current_path.clone();
+        let open_enabled = snapshot.has_listing && !snapshot.loading;
+        let open = self.icon_button(
+            OPEN_IN_TERMINAL_ID,
+            open_label,
+            SQUARE_TERMINAL,
+            open_enabled,
+            false,
+        );
+        let open = if open_enabled {
+            open.on_click(cx.listener(move |this, _, window, cx| {
+                this.cd_in_terminal(path.clone(), window, cx);
+            }))
+        } else {
+            open
+        };
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .child(follow)
+            .child(open)
+    }
+
+    /// The per-row checkbox switch, highlighted while selection mode is on.
+    fn selection_mode_button(
+        &self,
+        snapshot: &DrawerSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let busy = snapshot.loading;
+        let enabled = !busy && snapshot.has_listing;
+        let button = self.header_button(
+            SELECTION_MODE_ID,
+            keys::sftp::SELECTION_MODE,
+            LIST_CHECKS,
+            enabled,
+            snapshot.selection_mode,
+            cx,
+        );
+        if !enabled {
+            return button;
+        }
+        button.on_click(cx.listener(|this, _, _, cx| this.toggle_selection_mode(cx)))
+    }
+
+    /// The count and the actions of the selection, inside the header.
+    ///
+    /// The WebView shows the same pill in its header row, so selecting rows
+    /// never pushes the table down.
+    fn selection_pill(
+        &self,
+        snapshot: &DrawerSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let colors = self.theme.colors;
+        let count = snapshot.selection_count();
+        if count == 0 {
+            return None;
+        }
+        let summary = self.text_with(cx, keys::sftp::SELECTION_COUNT, Some(count), &[]);
+        let clear = self.text(cx, keys::sftp::SELECTION_CLEAR);
+        let download = self.text(cx, keys::sftp::DOWNLOAD_SELECTED);
+        let delete = self.text(cx, keys::sftp::DELETE_SELECTED);
+        Some(
+            div()
+                .id(SELECTION_BAR_ID)
+                .debug_selector(|| SELECTION_BAR_ID.to_string())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(1.0))
+                .h(px(PILL_HEIGHT))
+                .px(px(2.0))
+                .ml(px(2.0))
+                .rounded(px(6.0))
+                .border(px(1.0))
+                .border_color(hsla(colors.border, 1.0))
+                .bg(hsla(colors.muted, 0.35))
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(120.0))
+                        .px(px(6.0))
+                        .truncate()
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                        .text_color(hsla(colors.foreground, 1.0))
+                        .child(summary),
+                )
+                .child(self.selection_action(CLEAR_SELECTION_ID, &clear, LIST_X, false, cx))
+                .child(self.selection_action(
+                    DOWNLOAD_SELECTED_ID,
+                    &download,
+                    ARROW_DOWN_TO_LINE,
+                    snapshot.checking_conflicts,
+                    cx,
+                ))
+                .child(self.selection_action(
+                    DELETE_SELECTED_ID,
+                    &delete,
+                    TRASH_2,
+                    snapshot.is_deleting,
+                    cx,
+                )),
+        )
+    }
+
+    /// One icon button of the selection pill.
+    fn selection_action(
+        &self,
+        id: &'static str,
+        label: &str,
+        data: &'static [u8],
+        disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let button = self.icon_button(id, label.to_owned(), data, !disabled, false);
+        if disabled {
+            return button;
+        }
+        match id {
+            CLEAR_SELECTION_ID => button.on_click(cx.listener(|this, _, _, cx| {
+                this.clear_selection_rows(cx);
+            })),
+            DOWNLOAD_SELECTED_ID => button.on_click(cx.listener(|this, _, window, cx| {
+                this.download_selection(window, cx);
+            })),
+            _ => button
+                .on_click(cx.listener(|this, _, window, cx| this.open_delete_dialog(window, cx))),
+        }
+    }
+
+    /// The buttons that change the folder or how it is shown.
+    fn action_controls(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Div {
         let busy = snapshot.loading;
         let hidden = if snapshot.preferences.show_hidden {
             keys::sftp::HIDE_HIDDEN
@@ -186,7 +491,7 @@ impl SftpDrawerView {
         let new_folder = self.header_button(
             NEW_FOLDER_ID,
             keys::sftp::NEW_FOLDER,
-            PLUS,
+            FOLDER_PLUS,
             !busy,
             false,
             cx,
@@ -212,20 +517,6 @@ impl SftpDrawerView {
                 cx,
             )
             .on_click(cx.listener(|this, _, _, cx| this.toggle_show_hidden(cx)));
-        let selection_mode_enabled = !busy && snapshot.has_listing;
-        let selection_mode = self.header_button(
-            SELECTION_MODE_ID,
-            keys::sftp::SELECTION_MODE,
-            LIST_CHECKS,
-            selection_mode_enabled,
-            snapshot.selection_mode,
-            cx,
-        );
-        let selection_mode = if selection_mode_enabled {
-            selection_mode.on_click(cx.listener(|this, _, _, cx| this.toggle_selection_mode(cx)))
-        } else {
-            selection_mode
-        };
         // An upload waits for the directory it lands in, and a running
         // conflict check already holds a transfer of its own.
         let upload_enabled = !busy && !snapshot.checking_conflicts;
@@ -261,96 +552,27 @@ impl SftpDrawerView {
             .header_button(CLOSE_ID, keys::sftp::CLOSE, X, true, false, cx)
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
         div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .child(selection_mode)
-            .child(upload_files)
-            .child(upload_folder)
-            .child(new_folder)
-            .child(refresh)
-            .child(hidden_button)
-            .child(close)
-    }
-
-    /// The compact bar above the path that acts on the selected rows.
-    fn selection_bar(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Stateful<Div> {
-        let colors = self.theme.colors;
-        let count = snapshot.selection_count();
-        let summary = self.text_with(cx, keys::sftp::SELECTION_COUNT, Some(count), &[]);
-        let clear = self.text(cx, keys::sftp::SELECTION_CLEAR);
-        let download = self.text(cx, keys::sftp::DOWNLOAD_SELECTED);
-        let delete = self.text(cx, keys::sftp::DELETE_SELECTED);
-        div()
-            .id(SELECTION_BAR_ID)
-            .debug_selector(|| SELECTION_BAR_ID.to_string())
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .px(px(8.0))
-            .py(px(4.0))
-            .bg(hsla(colors.accent, 0.35))
-            .border_b(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(11.0))
-                    .text_color(hsla(colors.foreground, 1.0))
-                    .child(summary),
-            )
-            .child(self.selection_action(CLEAR_SELECTION_ID, &clear, false, cx))
-            .child(self.selection_action(
-                DOWNLOAD_SELECTED_ID,
-                &download,
-                snapshot.checking_conflicts,
-                cx,
-            ))
-            .child(self.selection_action(DELETE_SELECTED_ID, &delete, snapshot.is_deleting, cx))
+            .gap(px(2.0))
+            .child(upload_files)
+            .child(upload_folder)
+            .child(new_folder)
+            .child(hidden_button)
+            .child(refresh)
+            .child(close)
     }
 
-    /// One small text button of the selection bar.
-    fn selection_action(
-        &self,
-        id: &'static str,
-        label: &str,
-        disabled: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    /// The one-pixel rule between two groups of header controls.
+    fn divider(&self) -> Div {
         let colors = self.theme.colors;
-        let button = div()
-            .id(id)
-            .debug_selector(move || id.to_string())
-            .h(px(18.0))
-            .px(px(6.0))
-            .flex()
-            .items_center()
-            .rounded(px(4.0))
-            .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .role(Role::Button)
-            .aria_label(label.to_owned())
-            .opacity(if disabled { 0.4 } else { 1.0 })
-            .text_size(px(11.0))
-            .text_color(hsla(colors.foreground, 1.0))
-            .child(label.to_owned());
-        if disabled {
-            return button;
-        }
-        let button = button.hover(move |style| style.bg(hsla(colors.muted, 1.0)));
-        match id {
-            CLEAR_SELECTION_ID => button.on_click(cx.listener(|this, _, _, cx| {
-                this.clear_selection_rows(cx);
-            })),
-            DOWNLOAD_SELECTED_ID => button.on_click(cx.listener(|this, _, window, cx| {
-                this.download_selection(window, cx);
-            })),
-            _ => button
-                .on_click(cx.listener(|this, _, window, cx| this.open_delete_dialog(window, cx))),
-        }
+        div()
+            .flex_none()
+            .w(px(1.0))
+            .h(px(20.0))
+            .mx(px(2.0))
+            .bg(hsla(colors.border, 0.7))
     }
 
     /// The subtle status line a running deletion shows.
@@ -379,9 +601,8 @@ impl SftpDrawerView {
             .child(label)
     }
 
-    /// One icon button: a fixed hit area, a muted icon, and a fill under the
-    /// pointer. A disabled button carries no click handler at all.
-    fn header_button(
+    /// One header button whose label is one catalogue key.
+    pub(super) fn header_button(
         &self,
         id: &'static str,
         label: TranslationKey,
@@ -390,8 +611,21 @@ impl SftpDrawerView {
         active: bool,
         cx: &App,
     ) -> Stateful<Div> {
-        let colors = self.theme.colors;
         let text = self.text(cx, label);
+        self.icon_button(id, text, data, enabled, active)
+    }
+
+    /// One icon button: a fixed hit area, a muted icon, and a fill under the
+    /// pointer. A disabled button carries no click handler at all.
+    pub(super) fn icon_button(
+        &self,
+        id: &'static str,
+        label: String,
+        data: &'static [u8],
+        enabled: bool,
+        active: bool,
+    ) -> Stateful<Div> {
+        let colors = self.theme.colors;
         let foreground = if active {
             hsla(colors.foreground, 1.0)
         } else {
@@ -407,7 +641,8 @@ impl SftpDrawerView {
             .size(px(BUTTON_SIZE))
             .rounded(px(4.0))
             .role(Role::Button)
-            .aria_label(text)
+            .aria_label(label)
+            .aria_selected(active)
             .opacity(if enabled { 1.0 } else { 0.4 })
             .when(enabled, |button| {
                 button.cursor_pointer().hover(move |style| {

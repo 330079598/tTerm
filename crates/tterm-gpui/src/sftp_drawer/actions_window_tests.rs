@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    App, Entity, InputEvent as _, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+};
 use tterm_core::config::AppConfig;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::sftp::SftpEvent;
@@ -48,6 +50,7 @@ use crate::sftp_drawer::operations::{
 };
 use crate::sftp_drawer::panel::SftpDrawerView;
 use crate::sftp_drawer::state::SftpDrawerState;
+use crate::terminal_demo::binding::TabBinding;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 
 const START_DIR: &str = "/home/user";
@@ -517,6 +520,7 @@ impl MockOps {
             download_paths,
             download_file,
             cancel_transfer,
+            ..SftpOperations::unavailable()
         }
     }
 }
@@ -724,6 +728,28 @@ impl<'a> Harness<'a> {
         let drawer = self.drawer();
         self.visual
             .update(|window, cx| drawer.read(cx).has_focus(window))
+    }
+
+    fn pane_focused(&mut self, id: usize) -> bool {
+        let workspace = self.workspace.clone();
+        self.visual.update(|window, cx| {
+            let tab = workspace.read(cx).tabs.get(id).expect("the tab exists");
+            tab.view.read(cx).focus_handle().is_focused(window)
+        })
+    }
+
+    fn binding(&mut self, id: usize) -> Rc<TabBinding> {
+        self.read(|workspace, _| {
+            Rc::clone(
+                workspace
+                    .tabs
+                    .get(id)
+                    .expect("the tab exists")
+                    .binding
+                    .as_ref()
+                    .expect("the tab has a live binding"),
+            )
+        })
     }
 
     fn controller(&mut self) -> Arc<SftpDrawerController> {
@@ -945,9 +971,10 @@ fn the_context_menu_renames_one_entry_and_disables_rename_for_two(cx: &mut TestA
     let fetches = mock.fetch_count();
 
     assert!(harness.right_click_row(&tab_id, "b.txt"));
-    // The first row is Copy Full Path, the second Download; one more step
-    // down lands on Rename.
-    harness.activate_menu_row(2);
+    // The menu opens on Copy Full Path; Download, Compress and the four rows
+    // that hand the file to a program come next, so Rename is seven steps
+    // down.
+    harness.activate_menu_row(7);
     match harness.dialog(&tab_id) {
         SftpDialogState::Rename {
             entry, new_name, ..
@@ -981,12 +1008,13 @@ fn the_context_menu_renames_one_entry_and_disables_rename_for_two(cx: &mut TestA
     });
     assert_eq!(harness.ops.log.renames().len(), 1);
 
-    // Two selected rows disable Rename, so the menu skips it for Permissions.
+    // Two selected rows disable Rename and the rows that open a file, so the
+    // menu skips them for Permissions.
     assert!(harness.click_row(&tab_id, "a.txt"));
     assert!(harness.click_row_with(&tab_id, "b.txt", shift()));
     assert_eq!(harness.selection(&tab_id).len(), 2);
     assert!(harness.right_click_row(&tab_id, "b.txt"));
-    harness.activate_menu_row(2);
+    harness.activate_menu_row(3);
     assert!(
         matches!(harness.dialog(&tab_id), SftpDialogState::Permissions { .. }),
         "Rename is disabled while more than one row is the target"
@@ -1201,7 +1229,9 @@ fn permission_checkboxes_and_the_octal_field_edit_one_mode(cx: &mut TestAppConte
     let fetches = mock.fetch_count();
 
     assert!(harness.right_click_row(&tab_id, "run.sh"));
-    harness.activate_menu_row(3);
+    // Copy, Download and Compress come first, then the four rows that open a
+    // file; Rename is disabled for a lone file only when it is a folder.
+    harness.activate_menu_row(8);
     assert!(matches!(
         harness.dialog(&tab_id),
         SftpDialogState::Permissions { .. }
@@ -1328,3 +1358,166 @@ fn the_conflict_prompt_remembers_the_chosen_policy_and_cancel_keeps_it(cx: &mut 
 #[cfg(test)]
 #[path = "transfers_window_tests.rs"]
 mod transfers;
+
+#[cfg(test)]
+#[path = "parity_window_tests.rs"]
+mod parity;
+
+#[gpui_kit::test]
+fn dragging_a_column_divider_moves_weight_between_its_pair(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![file(START_DIR, "a.txt", 1), file(START_DIR, "b.txt", 2)],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let before = harness
+        .state(&tab_id, |state| state.column_widths.weights())
+        .expect("the drawer state");
+    let handle = harness
+        .bounds("sftp-col-resizer-0")
+        .expect("the first column ends in a divider");
+    let start = handle.center();
+    let end = gpui_kit::point(start.x - gpui_kit::px(40.0), start.y);
+
+    harness
+        .visual
+        .update(|window, cx| window.drag(start, end, cx));
+    harness.render();
+
+    let after = harness
+        .state(&tab_id, |state| state.column_widths.weights())
+        .expect("the drawer state");
+    assert!(
+        after[0] < before[0],
+        "the column left of the divider follows the drag: {before:?} -> {after:?}"
+    );
+    assert_eq!(
+        &after[2..],
+        &before[2..],
+        "only the pair the divider separates moves"
+    );
+    let pair_moved = (after[0] + after[1]) - (before[0] + before[1]);
+    assert!(
+        pair_moved.abs() < 0.5,
+        "the pair keeps the width they shared: {pair_moved}"
+    );
+    // The divider under the pointer follows it rather than lagging behind it.
+    let dragged = harness
+        .bounds("sftp-col-resizer-0")
+        .expect("the divider is still laid out")
+        .center();
+    let travelled = f32::from(dragged.x) - f32::from(start.x);
+    assert!(
+        (travelled + 40.0).abs() < 8.0,
+        "the divider moved {travelled} px for a 40 px drag"
+    );
+
+    // The release ended the drag, so a later move leaves the columns alone.
+    harness.visual.simulate_mouse_move(
+        gpui_kit::point(end.x + gpui_kit::px(120.0), end.y),
+        None,
+        Default::default(),
+    );
+    harness.render();
+    assert_eq!(
+        harness.state(&tab_id, |state| state.column_widths.weights()),
+        Some(after)
+    );
+}
+
+#[gpui_kit::test]
+fn a_filter_or_the_selection_turns_the_last_column_into_the_summary(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![
+            file(START_DIR, "a.txt", 1),
+            file(START_DIR, "b.txt", 2),
+            file(START_DIR, "c.log", 3),
+        ],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let summary = crate::sftp_drawer::table::SUMMARY_ID;
+    assert!(harness.shown("sftp-sort-owner"));
+    assert!(!harness.shown(summary));
+
+    let controller = harness.controller();
+    controller.set_search_query(&tab_id, "*.txt".to_owned());
+    harness.render();
+    assert_eq!(harness.names(&tab_id), ["a.txt", "b.txt"]);
+    assert!(
+        harness.shown(summary),
+        "a filter shows how many rows it left"
+    );
+    assert!(
+        !harness.shown("sftp-sort-owner"),
+        "the summary takes the last column's place, so its title cannot sort"
+    );
+
+    // Selection mode counts every row the drawer holds.
+    controller.set_search_query(&tab_id, String::new());
+    controller.enter_selection_mode(&tab_id);
+    harness.render();
+    assert!(harness.shown(summary));
+    assert!(!harness.shown("sftp-sort-owner"));
+    assert_eq!(harness.names(&tab_id).len(), 3);
+}
+
+#[gpui_kit::test]
+fn double_clicking_a_file_opens_the_remote_editor(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![file(START_DIR, "notes.txt", 7), folder(START_DIR, "docs")],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let index = harness
+        .row_index(&tab_id, "notes.txt")
+        .expect("the file has a row");
+    let center = harness
+        .bounds(&format!("sftp-row-{index}"))
+        .expect("the file's row is laid out")
+        .center();
+
+    // The click counter is what separates one click from two, and the
+    // simulated click helpers always send one, so both presses are dispatched
+    // by hand, the second one counted as the double click.
+    harness.visual.update(|window, cx| {
+        for click_count in 1..=2 {
+            window.dispatch_event(
+                gpui_kit::MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: center,
+                    modifiers: Default::default(),
+                    click_count,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                gpui_kit::MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: center,
+                    modifiers: Default::default(),
+                    click_count,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        }
+        window.render_frame(cx);
+    });
+    harness.render();
+
+    match harness.dialog(&tab_id) {
+        SftpDialogState::RemoteFileEdit(edit) => {
+            assert_eq!(edit.path, "/home/user/notes.txt");
+        }
+        other => panic!("expected the built-in editor, got {other:?}"),
+    }
+}

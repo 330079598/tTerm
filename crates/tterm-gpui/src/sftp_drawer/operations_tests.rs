@@ -8,13 +8,26 @@ use tterm_core::events::sftp::delete::{
     DeleteBatchCompleteEvent, DeleteBatchStartEvent, DeleteMethod,
 };
 use tterm_core::sftp::conflict::ConflictPolicy;
+use tterm_core::sftp::internal::api::archive::{CompressRequest, ExtractRequest};
 use tterm_core::sftp::internal::api::conflict::ConflictReport;
 use tterm_core::sftp::internal::api::delete::{
     DeleteBatchStartResult, DeleteOptions, DeletePreviewResult,
 };
+use tterm_core::sftp::internal::api::edit::SftpEditBaseline;
+use tterm_core::sftp::internal::api::external::OpenIn;
+use tterm_core::sftp::internal::api::search::SearchRequest;
+use tterm_core::sftp::search::{SearchEvent, SearchResultSink};
 
 use super::controller::SftpDrawerController;
 use super::dialog_state::{SftpConflictDirection, SftpDialogState};
+use super::operations::SFTP_OPERATIONS_UNAVAILABLE;
+use super::operations::extra::{
+    SftpCancelRemoteOperationRequest, SftpCompressEntriesRequest, SftpExternalEditListRequest,
+    SftpExternalEditOpenRequest, SftpExternalEditRevealRequest, SftpExternalEditStopRequest,
+    SftpExternalEditUploadRequest, SftpExternalOpenWithChoicesRequest, SftpExtraOperations,
+    SftpExtractArchiveRequest, SftpOpenFileForEditRequest, SftpSaveEditedFileRequest,
+    SftpSearchEntriesRequest,
+};
 use super::operations::{
     SftpCreateDirectory, SftpCreateDirectoryRequest, SftpDeleteBatch, SftpDeleteBatchRequest,
     SftpDeletePreview, SftpDeletePreviewRequest, SftpOperations, SftpRename, SftpRenameRequest,
@@ -179,6 +192,47 @@ fn complete_event(tab_id: &str, failed: usize) -> SftpEvent {
             total_truncated: false,
         },
     }
+}
+
+/// A sink for a search that never runs, so the request has somewhere to
+/// report if it ever does.
+struct NoSearchResults;
+
+impl SearchResultSink for NoSearchResults {
+    fn send(&self, _event: SearchEvent) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// The search a request carries. The core reads it through serde, so the test
+/// builds it the way the frontend sends it.
+fn search_request() -> SearchRequest {
+    serde_json::from_str(
+        r#"{"root":"/home/user","query":"log","regex":false,"includeHidden":false}"#,
+    )
+    .expect("a search request")
+}
+
+/// The compress a request carries, built the way the frontend sends it.
+fn compress_request() -> CompressRequest {
+    serde_json::from_str(
+        r#"{"directory":"/home/user","names":["app.log"],"archiveName":"logs.zip","format":"zip"}"#,
+    )
+    .expect("a compress request")
+}
+
+/// The extract a request carries, built the way the frontend sends it.
+fn extract_request() -> ExtractRequest {
+    serde_json::from_str(
+        r#"{"archivePath":"/home/user/logs.zip","destination":"/home/user","format":"zip","overwrite":false}"#,
+    )
+    .expect("an extract request")
+}
+
+/// The version the built-in editor loaded, built the way the frontend sends
+/// it.
+fn edit_baseline() -> SftpEditBaseline {
+    serde_json::from_str(r#"{"modifiedAt":null,"size":0}"#).expect("an edit baseline")
 }
 
 #[test]
@@ -713,5 +767,140 @@ fn a_finished_deletion_always_asks_for_a_refresh() {
     assert!(
         !effect.needs_refresh,
         "a tab the controller does not hold has no directory to list"
+    );
+}
+
+#[test]
+fn every_unavailable_extra_operation_reports_the_same_message() {
+    let runtime = runtime();
+    let extra = SftpExtraOperations::unavailable();
+    let connection = ssh_connection();
+    let tab_id = || "gpui-extra".to_owned();
+    let path = || "/home/user/app.log".to_owned();
+
+    let mut failures: Vec<Option<String>> = Vec::new();
+    runtime.block_on(async {
+        let failure = (extra.search_entries)(SftpSearchEntriesRequest {
+            tab_id: tab_id(),
+            connection: connection.clone(),
+            search_id: "search-1".to_owned(),
+            request: search_request(),
+            on_event: Arc::new(NoSearchResults),
+        })
+        .await
+        .err();
+        failures.push(failure);
+
+        let failure = (extra.compress_entries)(SftpCompressEntriesRequest {
+            tab_id: tab_id(),
+            connection: connection.clone(),
+            operation_id: "operation-1".to_owned(),
+            request: compress_request(),
+        })
+        .await
+        .err();
+        failures.push(failure);
+
+        let failure = (extra.extract_archive)(SftpExtractArchiveRequest {
+            tab_id: tab_id(),
+            connection: connection.clone(),
+            operation_id: "operation-1".to_owned(),
+            request: extract_request(),
+        })
+        .await
+        .err();
+        failures.push(failure);
+
+        let failure = (extra.cancel_remote_operation)(SftpCancelRemoteOperationRequest {
+            operation_id: "operation-1".to_owned(),
+        })
+        .await
+        .err();
+        failures.push(failure);
+
+        let failure = (extra.external_edit_open)(SftpExternalEditOpenRequest {
+            tab_id: tab_id(),
+            connection: connection.clone(),
+            path: path(),
+            open_in: OpenIn::Default,
+            transfer_id: None,
+        })
+        .await
+        .err();
+        failures.push(failure);
+
+        let failure = (extra.external_open_with_choices)(SftpExternalOpenWithChoicesRequest {
+            file_name: "app.log".to_owned(),
+        })
+        .await
+        .err();
+        failures.push(failure);
+
+        let failure = (extra.external_edit_upload)(SftpExternalEditUploadRequest {
+            tab_id: tab_id(),
+            connection: connection.clone(),
+            id: "edit-1".to_owned(),
+            overwrite: false,
+        })
+        .await
+        .err();
+        failures.push(failure);
+
+        let failure = (extra.external_edit_stop)(SftpExternalEditStopRequest {
+            id: "edit-1".to_owned(),
+        })
+        .await
+        .err();
+        failures.push(failure);
+
+        let failure = (extra.external_edit_reveal)(SftpExternalEditRevealRequest {
+            id: "edit-1".to_owned(),
+        })
+        .await
+        .err();
+        failures.push(failure);
+
+        let failure = (extra.open_file_for_edit)(SftpOpenFileForEditRequest {
+            tab_id: tab_id(),
+            connection: connection.clone(),
+            path: path(),
+        })
+        .await
+        .err();
+        failures.push(failure);
+
+        let failure = (extra.save_edited_file)(SftpSaveEditedFileRequest {
+            tab_id: tab_id(),
+            connection: connection.clone(),
+            path: path(),
+            content: "changed".to_owned(),
+            baseline: edit_baseline(),
+        })
+        .await
+        .err();
+        failures.push(failure);
+    });
+
+    assert_eq!(
+        failures.len(),
+        11,
+        "every extra operation that answers with a result was asked"
+    );
+    for failure in &failures {
+        assert_eq!(failure.as_deref(), Some(SFTP_OPERATIONS_UNAVAILABLE));
+    }
+}
+
+#[test]
+fn the_unavailable_extra_operations_list_no_open_files() {
+    let runtime = runtime();
+    let extra = SftpExtraOperations::unavailable();
+
+    let edits = runtime.block_on((extra.external_edit_list)(SftpExternalEditListRequest {
+        tab_id: "gpui-extra".to_owned(),
+    }));
+    assert!(
+        edits.is_empty(),
+        "a drawer that never reaches a server has no files open elsewhere"
     );
 }

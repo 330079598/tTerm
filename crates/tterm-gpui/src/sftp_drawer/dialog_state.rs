@@ -9,9 +9,14 @@
 
 use tterm_core::sftp::conflict::ConflictPolicy;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
+use tterm_core::sftp::internal::api::archive::ArchiveFormat;
 use tterm_core::sftp::internal::api::conflict::{ConflictReport, TransferConflict};
 use tterm_core::sftp::internal::api::delete::DeletePreviewResult;
+use tterm_core::sftp::view::archive::with_archive_extension;
 use tterm_core::sftp::view::sort::{format_octal_mode, parse_octal_mode};
+
+use super::edit_state::RemoteFileEditState;
+use super::external_state::{ExternalEditConfirmKind, OpenWithDialogState};
 
 /// The setuid, setgid and sticky bits a permissions edit must not drop.
 pub const PERMISSION_SPECIAL_BITS: u32 = 0o7000;
@@ -43,7 +48,7 @@ pub enum SftpConflictDirection {
 }
 
 /// The dialog the drawer shows, with the input it holds while open.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub enum SftpDialogState {
     /// No dialog.
     #[default]
@@ -117,6 +122,83 @@ pub enum SftpDialogState {
         /// The policy the user has highlighted.
         policy: ConflictPolicy,
     },
+    /// The prompt that names a new archive of `entries` in `directory`.
+    ArchiveCompress {
+        /// The rows the archive would pack.
+        entries: Vec<SftpDirectoryEntry>,
+        /// The folder holding them, where the archive is made.
+        directory: String,
+        /// The archive's name, as the user may edit it.
+        name: String,
+        /// The format the archive is made in.
+        format: ArchiveFormat,
+        /// Whether the compress request is in flight.
+        submitting: bool,
+        /// The last failure, shown under the field.
+        error: Option<String>,
+    },
+    /// The prompt that unpacks one archive into a folder.
+    ArchiveExtract {
+        /// The archive to unpack.
+        entry: SftpDirectoryEntry,
+        /// The folder it unpacks into.
+        destination: String,
+        /// Whether existing files are replaced.
+        overwrite: bool,
+        /// Whether the extract request is in flight.
+        submitting: bool,
+        /// The last failure, shown under the field.
+        error: Option<String>,
+    },
+    /// The list of programs that could open one file.
+    OpenWith(OpenWithDialogState),
+    /// The question raised before a file is opened elsewhere or a copy is
+    /// uploaded or dropped.
+    ExternalEditConfirm {
+        /// What the user is being asked.
+        kind: ExternalEditConfirmKind,
+        /// Whether the request the answer allows is in flight.
+        submitting: bool,
+        /// The last failure, shown in the dialog.
+        error: Option<String>,
+    },
+    /// The built-in editor for one remote file.
+    RemoteFileEdit(RemoteFileEditState),
+}
+
+impl std::fmt::Debug for SftpDialogState {
+    /// Prints a dialog by name.
+    ///
+    /// The remote editor keeps the file's text and has no `Debug` of its own,
+    /// so this impl summarizes it and every other dialog by its variant.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RemoteFileEdit(edit) => formatter
+                .debug_struct("RemoteFileEdit")
+                .field("path", &edit.path)
+                .field("status", &edit.status())
+                .finish_non_exhaustive(),
+            other => formatter.write_str(dialog_name(other)),
+        }
+    }
+}
+
+/// The name of the variant `dialog` holds, for its `Debug` output.
+fn dialog_name(dialog: &SftpDialogState) -> &'static str {
+    match dialog {
+        SftpDialogState::None => "None",
+        SftpDialogState::CreateFolder { .. } => "CreateFolder",
+        SftpDialogState::Rename { .. } => "Rename",
+        SftpDialogState::Delete { .. } => "Delete",
+        SftpDialogState::CommandDelete { .. } => "CommandDelete",
+        SftpDialogState::Permissions { .. } => "Permissions",
+        SftpDialogState::Conflict { .. } => "Conflict",
+        SftpDialogState::ArchiveCompress { .. } => "ArchiveCompress",
+        SftpDialogState::ArchiveExtract { .. } => "ArchiveExtract",
+        SftpDialogState::OpenWith(_) => "OpenWith",
+        SftpDialogState::ExternalEditConfirm { .. } => "ExternalEditConfirm",
+        SftpDialogState::RemoteFileEdit(_) => "RemoteFileEdit",
+    }
 }
 
 /// Which side of a conflict was modified more recently.
@@ -217,6 +299,53 @@ impl SftpDialogState {
         }
     }
 
+    /// The compress prompt for `entries`, which all sit in `directory`.
+    pub fn compress(
+        entries: Vec<SftpDirectoryEntry>,
+        directory: String,
+        name: String,
+        format: ArchiveFormat,
+    ) -> Self {
+        Self::ArchiveCompress {
+            entries,
+            directory,
+            name,
+            format,
+            submitting: false,
+            error: None,
+        }
+    }
+
+    /// The extract prompt for `entry`, unpacking into `destination`.
+    pub fn extract(entry: SftpDirectoryEntry, destination: String) -> Self {
+        Self::ArchiveExtract {
+            entry,
+            destination,
+            overwrite: false,
+            submitting: false,
+            error: None,
+        }
+    }
+
+    /// The Open With list for `entry`, still listing its programs.
+    pub fn open_with(entry: SftpDirectoryEntry) -> Self {
+        Self::OpenWith(OpenWithDialogState::new(entry))
+    }
+
+    /// The question `kind` asks before the action it guards.
+    pub fn external_confirm(kind: ExternalEditConfirmKind) -> Self {
+        Self::ExternalEditConfirm {
+            kind,
+            submitting: false,
+            error: None,
+        }
+    }
+
+    /// The built-in editor for `state`'s file.
+    pub fn remote_file_edit(state: RemoteFileEditState) -> Self {
+        Self::RemoteFileEdit(state)
+    }
+
     /// Whether no dialog is open.
     pub fn is_none(&self) -> bool {
         matches!(self, Self::None)
@@ -227,9 +356,17 @@ impl SftpDialogState {
         match self {
             Self::Delete { entries, .. }
             | Self::CommandDelete { entries, .. }
-            | Self::Permissions { entries, .. } => entries,
-            Self::Rename { entry, .. } => std::slice::from_ref(entry),
-            Self::None | Self::CreateFolder { .. } | Self::Conflict { .. } => &[],
+            | Self::Permissions { entries, .. }
+            | Self::ArchiveCompress { entries, .. } => entries,
+            Self::Rename { entry, .. } | Self::ArchiveExtract { entry, .. } => {
+                std::slice::from_ref(entry)
+            }
+            Self::OpenWith(dialog) => std::slice::from_ref(&dialog.entry),
+            Self::None
+            | Self::CreateFolder { .. }
+            | Self::Conflict { .. }
+            | Self::ExternalEditConfirm { .. }
+            | Self::RemoteFileEdit(_) => &[],
         }
     }
 
@@ -348,7 +485,12 @@ impl SftpDialogState {
             | Self::Rename { error, .. }
             | Self::Delete { error, .. }
             | Self::CommandDelete { error, .. }
-            | Self::Permissions { error, .. } => error.as_deref(),
+            | Self::Permissions { error, .. }
+            | Self::ArchiveCompress { error, .. }
+            | Self::ArchiveExtract { error, .. }
+            | Self::ExternalEditConfirm { error, .. } => error.as_deref(),
+            Self::OpenWith(dialog) => dialog.error.as_deref(),
+            Self::RemoteFileEdit(edit) => edit.error.as_deref(),
             Self::None | Self::Conflict { .. } => None,
         }
     }
@@ -360,7 +502,15 @@ impl SftpDialogState {
             | Self::Rename { error, .. }
             | Self::Delete { error, .. }
             | Self::CommandDelete { error, .. }
-            | Self::Permissions { error, .. } => *error = message,
+            | Self::Permissions { error, .. }
+            | Self::ArchiveCompress { error, .. }
+            | Self::ArchiveExtract { error, .. }
+            | Self::ExternalEditConfirm { error, .. } => *error = message,
+            Self::OpenWith(dialog) => match message {
+                Some(message) => dialog.apply_error(message),
+                None => dialog.error = None,
+            },
+            Self::RemoteFileEdit(edit) => edit.error = message,
             Self::None | Self::Conflict { .. } => {}
         }
     }
@@ -370,9 +520,14 @@ impl SftpDialogState {
         match self {
             Self::CreateFolder { submitting, .. }
             | Self::Rename { submitting, .. }
-            | Self::CommandDelete { submitting, .. } => *submitting,
+            | Self::CommandDelete { submitting, .. }
+            | Self::ArchiveCompress { submitting, .. }
+            | Self::ArchiveExtract { submitting, .. }
+            | Self::ExternalEditConfirm { submitting, .. } => *submitting,
             Self::Delete { previewing, .. } => *previewing,
             Self::Permissions { applying, .. } => *applying,
+            Self::OpenWith(dialog) => dialog.loading,
+            Self::RemoteFileEdit(edit) => edit.loading || edit.saving,
             Self::None | Self::Conflict { .. } => false,
         }
     }
@@ -382,10 +537,13 @@ impl SftpDialogState {
         match self {
             Self::CreateFolder { submitting, .. }
             | Self::Rename { submitting, .. }
-            | Self::CommandDelete { submitting, .. } => *submitting = busy,
+            | Self::CommandDelete { submitting, .. }
+            | Self::ArchiveCompress { submitting, .. }
+            | Self::ArchiveExtract { submitting, .. }
+            | Self::ExternalEditConfirm { submitting, .. } => *submitting = busy,
             Self::Delete { previewing, .. } => *previewing = busy,
             Self::Permissions { applying, .. } => *applying = busy,
-            Self::None | Self::Conflict { .. } => {}
+            Self::None | Self::Conflict { .. } | Self::OpenWith(_) | Self::RemoteFileEdit(_) => {}
         }
     }
 
@@ -396,6 +554,131 @@ impl SftpDialogState {
         } = self
         {
             *held = previewing;
+        }
+    }
+
+    /// The archive name the compress prompt would make, or an empty string.
+    pub fn archive_name(&self) -> &str {
+        match self {
+            Self::ArchiveCompress { name, .. } => name,
+            _ => "",
+        }
+    }
+
+    /// Replaces the compress prompt's archive name.
+    pub fn set_archive_name(&mut self, name: &str) {
+        if let Self::ArchiveCompress { name: held, .. } = self {
+            *held = name.to_owned();
+        }
+    }
+
+    /// The format the compress prompt would make the archive in.
+    pub fn archive_format(&self) -> Option<ArchiveFormat> {
+        match self {
+            Self::ArchiveCompress { format, .. } => Some(*format),
+            _ => None,
+        }
+    }
+
+    /// Switches the compress prompt to `format`, renaming the archive when its
+    /// name still carries the previous format's suffix.
+    pub fn set_archive_format(&mut self, format: ArchiveFormat) {
+        if let Self::ArchiveCompress {
+            name, format: held, ..
+        } = self
+        {
+            *name = with_archive_extension(name, *held, format);
+            *held = format;
+        }
+    }
+
+    /// The folder the extract prompt would unpack into, or an empty string.
+    pub fn extract_destination(&self) -> &str {
+        match self {
+            Self::ArchiveExtract { destination, .. } => destination,
+            _ => "",
+        }
+    }
+
+    /// Replaces the extract prompt's destination folder.
+    pub fn set_extract_destination(&mut self, destination: &str) {
+        if let Self::ArchiveExtract {
+            destination: held, ..
+        } = self
+        {
+            *held = destination.to_owned();
+        }
+    }
+
+    /// Whether the extract prompt would replace existing files.
+    pub fn extract_overwrite(&self) -> bool {
+        match self {
+            Self::ArchiveExtract { overwrite, .. } => *overwrite,
+            _ => false,
+        }
+    }
+
+    /// Sets or clears the extract prompt's replace rule.
+    pub fn set_extract_overwrite(&mut self, overwrite: bool) {
+        if let Self::ArchiveExtract {
+            overwrite: held, ..
+        } = self
+        {
+            *held = overwrite;
+        }
+    }
+
+    /// The Open With list on screen, if that is the dialog.
+    pub fn open_with_state(&self) -> Option<&OpenWithDialogState> {
+        match self {
+            Self::OpenWith(dialog) => Some(dialog),
+            _ => None,
+        }
+    }
+
+    /// Whether the Open With list would remember the chosen program as the
+    /// external editor.
+    pub fn open_with_use_as_editor(&self) -> bool {
+        self.open_with_state()
+            .is_some_and(|dialog| dialog.use_as_editor)
+    }
+
+    /// Sets or clears the Open With list's editor choice.
+    pub fn set_open_with_use_as_editor(&mut self, use_as_editor: bool) {
+        if let Self::OpenWith(dialog) = self {
+            dialog.use_as_editor = use_as_editor;
+        }
+    }
+
+    /// The question the external-edit confirmation asks, if that is the
+    /// dialog.
+    pub fn external_confirm_kind(&self) -> Option<&ExternalEditConfirmKind> {
+        match self {
+            Self::ExternalEditConfirm { kind, .. } => Some(kind),
+            _ => None,
+        }
+    }
+
+    /// The built-in editor's state, if that is the dialog.
+    pub fn remote_edit(&self) -> Option<&RemoteFileEditState> {
+        match self {
+            Self::RemoteFileEdit(edit) => Some(edit),
+            _ => None,
+        }
+    }
+
+    /// The built-in editor's state for changes, if that is the dialog.
+    pub fn remote_edit_mut(&mut self) -> Option<&mut RemoteFileEditState> {
+        match self {
+            Self::RemoteFileEdit(edit) => Some(edit),
+            _ => None,
+        }
+    }
+
+    /// Replaces the built-in editor's text, as typing does.
+    pub fn set_remote_edit_content(&mut self, content: String) {
+        if let Self::RemoteFileEdit(edit) = self {
+            edit.set_content(content);
         }
     }
 }

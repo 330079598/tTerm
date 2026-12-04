@@ -1,15 +1,17 @@
-//! The SFTP drawer's place in the window: its title-bar button, the docked
-//! row it shares with the panes, and the keys that drive it.
+//! The SFTP drawer's place in the window: its title-bar button, the keys that
+//! drive it, and the strip of terminal that stays visible above it.
 //!
-//! The panes are rendered exactly as before. The drawer is only appended to
-//! their row, so opening or closing it never rebuilds a terminal view or
-//! changes a split.
+//! The panes are rendered exactly as before. The drawer is an overlay inside
+//! the active SSH pane, so opening or closing it never rebuilds a terminal
+//! view or changes a split.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, KeyDownEvent, Stateful, Window, div};
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, KeyDownEvent, Stateful, Window, div, relative,
+};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::i18n::keys;
@@ -21,12 +23,17 @@ use tterm_ui::tokens::theme::Theme;
 
 use crate::app_window::chrome::actions::action_button;
 use crate::locale::Locale;
-use crate::sftp_drawer::panel::{CloseHook, SftpDrawerView};
+use crate::sftp_drawer::panel::{CdHook, CloseHook, SftpDrawerView};
+use crate::terminal_demo::binding::terminal_cd_command;
 
 use super::Prototype;
 
 /// The title-bar button that toggles the active SSH tab's drawer.
 pub const TOGGLE_BUTTON_ID: &str = "sftp-toggle-button";
+/// The transparent strip of terminal left above an open drawer.
+pub const PEEK_BACKDROP_ID: &str = "sftp-peek-backdrop";
+/// The box the open drawer fills, below that strip.
+pub const DRAWER_OVERLAY_ID: &str = "sftp-drawer-overlay";
 
 impl Prototype {
     /// The title-bar entry beside Port Forwarding. It is dimmed on a tab that
@@ -41,12 +48,35 @@ impl Prototype {
     }
 
     /// Points the drawer at the active tab before the row is drawn.
+    ///
+    /// The shell's newest directory report is forwarded on every render, so
+    /// follow mode moves the drawer as soon as the terminal changes
+    /// directory. The drawer stores it and repaints only when it changed.
     pub(super) fn sync_sftp_active_tab(&mut self, cx: &mut Context<Self>) {
         let Some(drawer) = self.ui.sftp_drawer.clone() else {
             return;
         };
         let target = self.sftp_target();
-        drawer.update(cx, |drawer, cx| drawer.sync_tab(target, cx));
+        let cwd = self
+            .tabs
+            .active()
+            .binding
+            .as_ref()
+            .and_then(|binding| binding.remote_cwd());
+        // The row menu names the configured editor, so the drawer follows the
+        // settings on every render rather than only when a tab changes.
+        let editor = self
+            .factory
+            .config
+            .read(cx)
+            .config()
+            .sftp_external_editor
+            .clone();
+        drawer.update(cx, |drawer, cx| {
+            drawer.sync_tab(target, cx);
+            drawer.sync_terminal_cwd(cwd, cx);
+            drawer.set_external_editor(&editor, cx);
+        });
     }
 
     /// Opens or closes the active SSH tab's drawer. Closing returns the
@@ -75,29 +105,80 @@ impl Prototype {
         cx.notify();
     }
 
-    /// Draws the panes beside the drawer while the active tab has one open.
+    /// Closes the active tab's drawer and gives the keyboard back to its
+    /// pane. A drawer that is already closed only takes the focus.
+    pub(super) fn close_active_sftp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sftp_drawer_open(cx) {
+            self.toggle_active_sftp(window, cx);
+        }
+        self.focus_active_pane(window, cx);
+    }
+
+    /// Whether the active tab's drawer is on screen.
+    pub(super) fn sftp_drawer_open(&self, cx: &App) -> bool {
+        self.ui
+            .sftp_drawer
+            .as_ref()
+            .is_some_and(|drawer| drawer.read(cx).is_open())
+    }
+
+    /// Whether `tab_id` shows the drawer. A pane that is not the active tab
+    /// never does, because the drawer follows the tab in sight.
+    pub(super) fn sftp_drawer_open_for(&self, tab_id: usize, cx: &App) -> bool {
+        self.tabs.active_id() == tab_id && self.sftp_drawer_open(cx)
+    }
+
+    /// The transparent strip of terminal above an open drawer. A click on it
+    /// closes the drawer and returns the keyboard to the terminal, which is
+    /// what the WebView's `terminal-host` mouse-down handler does.
+    pub(super) fn sftp_peek_backdrop(
+        &self,
+        tab_id: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .id(PEEK_BACKDROP_ID)
+            .debug_selector(|| PEEK_BACKDROP_ID.to_string())
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(relative(0.05))
+            // The terminal behind the strip must not see this click too: it
+            // would start a selection and take the keyboard before the handler
+            // below returns the keyboard itself.
+            .occlude()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.focus_pane(tab_id, window, cx);
+                this.close_active_sftp(window, cx);
+            }))
+    }
+
+    /// The box an open drawer fills: the pane's full width, from just below
+    /// the strip of terminal down to the bottom, as `.sftp-drawer` sits.
+    pub(super) fn sftp_drawer_overlay(&self, drawer: Entity<SftpDrawerView>) -> impl IntoElement {
+        div()
+            .debug_selector(|| DRAWER_OVERLAY_ID.to_string())
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .top(relative(0.05))
+            // The sheet covers the terminal, so a click, a wheel or a drag on
+            // it belongs to the drawer and never reaches the view below.
+            .occlude()
+            .child(drawer)
+    }
+
+    /// Draws the panes. The open drawer is an overlay inside the active pane,
+    /// so this only points the drawer at the tab in sight.
     pub(super) fn workspace_with_sftp(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         self.sync_sftp_active_tab(cx);
-        let row = div().size_full().flex().min_w_0().min_h_0().child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .h_full()
-                .child(self.workspace_panes(window, cx)),
-        );
-        let Some(drawer) = self.ui.sftp_drawer.clone() else {
-            return row;
-        };
-        if drawer.read(cx).is_open() {
-            row.child(drawer)
-        } else {
-            row
-        }
+        self.workspace_panes(window, cx)
     }
 
     /// Routes one SFTP event to the drawer. The window forwards every event the
@@ -146,6 +227,12 @@ impl Prototype {
         {
             return true;
         }
+        // A focused search field owns Escape: it closes the box instead of
+        // handing the keyboard back to the pane.
+        if event.keystroke.key == "escape" && drawer.read(cx).is_editing_search(window, cx) {
+            drawer.update(cx, |drawer, cx| drawer.close_search(window, cx));
+            return true;
+        }
         let focused = drawer.read(cx).has_focus(window);
         if event.keystroke.key == "escape" && focused {
             // The path field closes itself; Escape only leaves the drawer
@@ -184,13 +271,43 @@ impl Prototype {
         }
     }
 
+    /// Writes `cd <path>` into the active tab's shell, which is what the
+    /// drawer's open-in-terminal button asks for.
+    ///
+    /// A program holding the shell would read the line as its own input, so a
+    /// shell that has reported its directory and is not at a prompt refuses.
+    /// A shell that never reported a directory most likely runs without shell
+    /// integration, and its prompt is exactly where the line belongs, so it is
+    /// never blocked on that account.
+    fn cd_in_terminal(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        let tab = self.tabs.active();
+        let Some(binding) = tab.binding.as_ref() else {
+            return Err("The terminal is no longer open.".to_owned());
+        };
+        if binding.remote_cwd().is_some() && !binding.is_at_prompt() {
+            return Err(self.sftp_text(cx, keys::sftp::ERROR_TERMINAL_BUSY));
+        }
+        binding.write_terminal_input(&terminal_cd_command(path))?;
+        // The drawer closes itself once the line is written, so the shell that
+        // is about to change directory already holds the keyboard.
+        let focus = tab.view.read(cx).focus_handle();
+        focus.focus(window, cx);
+        Ok(())
+    }
+
     fn sftp_target(&self) -> Option<(String, PtyConnectionOptions)> {
         let binding = self.tabs.active().binding.as_ref()?;
         let connection = binding.sftp_connection()?;
         Some((binding.tab_id().to_owned(), connection))
     }
 
-    fn focus_active_pane(&self, window: &mut Window, cx: &mut App) {
+    /// Gives the keyboard to the active pane's terminal.
+    pub(super) fn focus_active_pane(&self, window: &mut Window, cx: &mut App) {
         let focus = self.tabs.active().view.read(cx).focus_handle();
         focus.focus(window, cx);
     }
@@ -219,5 +336,15 @@ pub(super) fn new_drawer(
         });
     });
     drawer.update(cx, |drawer, _| drawer.set_close_hook(hook));
+    let cd_workspace = cx.weak_entity();
+    let cd_hook: CdHook = Rc::new(move |path, window, cx| {
+        match cd_workspace.update(cx, |prototype, cx| {
+            prototype.cd_in_terminal(path, window, cx)
+        }) {
+            Ok(result) => result,
+            Err(_) => Err("The window that owns the terminal is gone.".to_owned()),
+        }
+    });
+    drawer.update(cx, |drawer, _| drawer.set_cd_hook(cd_hook));
     drawer
 }

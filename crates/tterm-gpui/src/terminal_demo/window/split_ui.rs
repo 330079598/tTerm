@@ -210,10 +210,15 @@ impl Prototype {
         let owner = cx.entity_id();
         let workspace = cx.weak_entity();
         let armed = source.is_some_and(|source| self.splits.can_split(source, tab_id));
-        let mut pane = div()
-            .debug_selector(|| format!("workspace-pane-{tab_id}"))
+        let header = self.connection_header(tab_id, cx);
+        let drawer_open = self.sftp_drawer_open_for(tab_id, cx);
+        let restore = self
+            .connection_header_restore(tab_id, cx)
+            .filter(|_| !drawer_open);
+        let mut surface = div()
+            .debug_selector(|| format!("workspace-pane-surface-{tab_id}"))
             .relative()
-            .size_full()
+            .flex_1()
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
@@ -225,6 +230,26 @@ impl Prototype {
                     .filter(|search| search.read(cx).is_open())
                     .cloned(),
             )
+            .children(restore);
+        // An open drawer covers all but the strip of terminal above it, so the
+        // strip is its own target: a click there closes the drawer and gives
+        // the keyboard back to the terminal behind it.
+        if drawer_open && let Some(drawer) = self.ui.sftp_drawer.clone() {
+            surface = surface
+                .child(self.sftp_peek_backdrop(tab_id, cx))
+                .child(self.sftp_drawer_overlay(drawer));
+        }
+        let mut pane = div()
+            .debug_selector(|| format!("workspace-pane-{tab_id}"))
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .children(header)
+            .child(surface)
             .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
                 if this.tabs.active_id() != tab_id {
                     if this

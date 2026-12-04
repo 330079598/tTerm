@@ -13,7 +13,7 @@ use tterm_ui::tokens::gpui::hsla;
 
 use super::super::dialog_state::SftpDialogState;
 use super::super::panel::{DrawerSnapshot, SftpDrawerView};
-use super::shell::{ModalParts, alert, field, field_label, footer_button, modal, text_input};
+use super::shell::{ModalParts, alert, field_label, footer_button, modal};
 use super::{
     COMMAND_DELETE_DIALOG_ID, COMMAND_DELETE_INPUT_ID, CREATE_FOLDER_DIALOG_ID,
     CREATE_FOLDER_INPUT_ID, DELETE_DIALOG_ID, RENAME_DIALOG_ID, RENAME_INPUT_ID,
@@ -49,7 +49,7 @@ pub(super) fn create_folder(
         .children(
             view.dialog_input
                 .as_ref()
-                .map(|held| field(CREATE_FOLDER_INPUT_ID, text_input(theme, &held.input, busy))),
+                .and_then(|held| held.text_field(CREATE_FOLDER_INPUT_ID, theme, busy)),
         )
         .children(
             error.map(|error| alert(theme, format!("{CREATE_FOLDER_DIALOG_ID}-error"), &error)),
@@ -104,7 +104,7 @@ pub(super) fn rename(
         .children(
             view.dialog_input
                 .as_ref()
-                .map(|held| field(RENAME_INPUT_ID, text_input(theme, &held.input, busy))),
+                .and_then(|held| held.text_field(RENAME_INPUT_ID, theme, busy)),
         )
         .children(error.map(|error| alert(theme, format!("{RENAME_DIALOG_ID}-error"), &error)))
         .into_any_element();
@@ -243,12 +243,11 @@ pub(super) fn command_delete(
                 .text_color(hsla(theme.colors.muted_foreground, 1.0))
                 .child(counts),
         )
-        .children(view.dialog_input.as_ref().map(|held| {
-            field(
-                COMMAND_DELETE_INPUT_ID,
-                text_input(theme, &held.input, busy),
-            )
-        }))
+        .children(
+            view.dialog_input
+                .as_ref()
+                .and_then(|held| held.text_field(COMMAND_DELETE_INPUT_ID, theme, busy)),
+        )
         .children(
             error.map(|error| alert(theme, format!("{COMMAND_DELETE_DIALOG_ID}-error"), &error)),
         )

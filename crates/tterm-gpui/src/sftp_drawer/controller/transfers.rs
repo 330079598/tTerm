@@ -78,6 +78,7 @@ impl SftpDrawerController {
         {
             return false;
         }
+        let connection = self.connection_for(tab_id, &connection);
         let check = self.operations_snapshot().check_upload_conflicts;
         let upload = self.operations_snapshot().upload_paths;
         let loader = self.loader_snapshot();
@@ -131,6 +132,7 @@ impl SftpDrawerController {
         if remote_path.is_empty() || local_path.is_empty() {
             return false;
         }
+        let connection = self.connection_for(tab_id, &connection);
         let transfer_id = uuid::Uuid::new_v4().to_string();
         let file_name = file_name_from_remote(&remote_path);
         let registered = self
@@ -194,6 +196,7 @@ impl SftpDrawerController {
         {
             return false;
         }
+        let connection = self.connection_for(tab_id, &connection);
         let check = self.operations_snapshot().check_download_conflicts;
         let download = self.operations_snapshot().download_paths;
         let runtime = self.runtime.clone();
@@ -252,6 +255,7 @@ impl SftpDrawerController {
         let (Some(policy), Some(pending)) = (policy, pending) else {
             return false;
         };
+        let connection = self.connection_for(tab_id, &connection);
         match pending {
             PendingTransfer::Upload {
                 local_paths,
@@ -332,6 +336,13 @@ impl SftpDrawerController {
     /// always asks for a refresh, whether it succeeded or left rows behind,
     /// and so does a finished upload batch.
     pub fn handle_sftp_event(&self, event: &SftpEvent) -> SftpEventEffect {
+        if let SftpEvent::ExternalEditChanged(edit) = event {
+            let handled = self.apply_external_edit_event(edit);
+            return SftpEventEffect {
+                handled,
+                needs_refresh: false,
+            };
+        }
         let Some(tab_id) = event_tab_id(event) else {
             return SftpEventEffect::IGNORED;
         };

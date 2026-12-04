@@ -1,13 +1,18 @@
-//! The docked SFTP drawer: a view that follows the window's active tab.
+//! The SFTP drawer: a view that follows the window's active tab.
 //!
 //! The controller keeps every tab's directory, history and in-flight
 //! requests. This view only reads the active tab's state and forwards the
 //! user's actions to it, so switching tabs changes what is on screen without
-//! touching either session. The actions live in [`super::actions`], the drag
-//! in [`super::resize`], the three bands of the panel in their own modules,
-//! and the context menu and the dialogs in [`super::context_menu`] and
-//! [`super::dialogs`].
+//! touching either session. The actions live in [`super::actions`], the bands
+//! of the panel in their own modules, and the context menu and the dialogs in
+//! [`super::context_menu`] and [`super::dialogs`].
+//!
+//! The drawer is a sheet over the terminal rather than a docked sidebar: the
+//! window mounts it in a box that spans the pane's full width and starts just
+//! below the strip of terminal at the top, as `.sftp-drawer` does in the WebView.
+//! It therefore fills that box and has no width of its own to drag.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,12 +20,13 @@ use std::sync::Arc;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Subscription,
-    UniformListScrollHandle, Window, div, px,
+    AnyElement, App, Context, DragMoveEvent, Entity, ExternalPaths, FocusHandle, MouseMoveEvent,
+    Subscription, UniformListScrollHandle, Window, div, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::sftp::delete::DeleteProgressEvent;
+use tterm_core::events::sftp::external::ExternalEdit;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::services::AppServices;
 use tterm_core::sftp::view::paths::SftpBreadcrumb;
@@ -28,24 +34,24 @@ use tterm_core::sftp::view::sort::SftpViewPreferences;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
+use super::column_widths::{SFTP_COLUMN_COUNT, SftpColumnWidths};
 use super::context_menu::SftpEntryMenu;
 use super::controller::{SftpDrawerController, SftpWake};
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::dialogs::{self, DialogInput};
-use super::resize::ResizeDrag;
+use super::search_state::SftpSearchState;
 use super::state::SftpStatusNotice;
 use super::transfer_actions::external_paths;
 use super::transfers::SftpTransferItem;
 use crate::locale::Locale;
 
-/// The drawer root the window mounts beside the panes.
+/// The drawer root the window mounts inside the active pane's overlay.
 pub const DRAWER_ID: &str = "sftp-drawer";
 /// One table row's height; the virtualized list measures every row with it.
-pub const ROW_HEIGHT: f32 = 28.0;
-/// The fixed header above the path bar.
+/// It matches the `min-height: 30px` every `.sftp-row` has in the WebView.
+pub const ROW_HEIGHT: f32 = 30.0;
+/// The fixed header above the table.
 pub const HEADER_HEIGHT: f32 = 38.0;
-/// The path bar, which swaps between breadcrumbs and a text field.
-pub const PATH_BAR_HEIGHT: f32 = 34.0;
 /// The sortable column titles above the rows.
 pub const TABLE_HEADER_HEIGHT: f32 = 26.0;
 
@@ -53,12 +59,19 @@ pub const TABLE_HEADER_HEIGHT: f32 = 26.0;
 /// the terminal pane's focus, which the drawer cannot reach itself.
 pub type CloseHook = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Writes one directory into the active tab's terminal.
+///
+/// The drawer composes the line and the hook owns the session: it refuses
+/// while a command holds the shell, writes `cd` into the prompt otherwise and
+/// returns why it could not. The drawer closes itself once the hook succeeds,
+/// so the hook never updates the drawer it is called from.
+pub type CdHook = Rc<dyn Fn(&str, &mut Window, &mut App) -> Result<(), String>>;
+
 /// Everything the drawer's subviews read from the active tab's drawer.
 #[derive(Debug, Clone)]
 pub(super) struct DrawerSnapshot {
     pub(super) tab_id: String,
     pub(super) open: bool,
-    pub(super) width: f32,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
     pub(super) current_path: String,
@@ -86,6 +99,39 @@ pub(super) struct DrawerSnapshot {
     pub(super) status_notice: Option<SftpStatusNotice>,
     /// Whether the drawer has ever listed a directory.
     pub(super) has_listing: bool,
+    /// Whether the drawer works on the host as root, through sudo.
+    pub(super) sudo_mode: bool,
+    /// The folder the last failed request tried to open, which opening as
+    /// root reopens instead of the folder on screen.
+    pub(super) failed_path: Option<String>,
+    /// Whether the drawer follows the directory the terminal's shell reports.
+    pub(super) follows_terminal: bool,
+    /// The directory the terminal's shell last reported, when it reports one.
+    pub(super) terminal_cwd: Option<String>,
+    /// The header's search field, its filter and the search of subfolders.
+    pub(super) search: SftpSearchState,
+    /// The files the user keeps open in other programs.
+    pub(super) external_edits: Vec<ExternalEdit>,
+    /// Whether the files button shows its menu of open copies.
+    pub(super) external_menu_open: bool,
+    /// The file table's column weights, which its header and rows share.
+    pub(super) column_widths: SftpColumnWidths,
+}
+
+/// One drag of a column divider, measured from the press that started it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ColumnResizeDrag {
+    /// The position of the column whose right edge is dragged, which is also
+    /// the one its weight moves out of.
+    pub(super) index: usize,
+    /// Where the pointer went down, in window coordinates.
+    pub(super) start_x: f32,
+    /// The weights the drag started from, so every move is measured from the
+    /// press instead of accumulating rounding.
+    pub(super) start_weights: [f32; SFTP_COLUMN_COUNT],
+    /// How many pixels one unit of weight takes on screen, which never
+    /// changes during one drag.
+    pub(super) pixels_per_weight: f32,
 }
 
 impl DrawerSnapshot {
@@ -105,7 +151,7 @@ impl DrawerSnapshot {
     }
 }
 
-/// One window's SFTP drawer, docked beside the terminal panes.
+/// One window's SFTP drawer, a sheet over the active pane's terminal.
 pub struct SftpDrawerView {
     pub(super) controller: Arc<SftpDrawerController>,
     pub(super) locale: Entity<Locale>,
@@ -118,6 +164,11 @@ pub struct SftpDrawerView {
     /// The path field, while the bar is editing.
     pub(super) path_input: Option<Entity<InputState>>,
     pub(super) path_subscription: Option<Subscription>,
+    /// The search field, while the header's search box is open.
+    pub(super) search_input: Option<Entity<InputState>>,
+    pub(super) search_subscription: Option<Subscription>,
+    /// The directory the active terminal's shell last reported.
+    pub(super) terminal_cwd: Option<String>,
     /// The text field of the dialog on screen, while it has one.
     pub(super) dialog_input: Option<DialogInput>,
     /// Bounds the open dialog's tab cycle and receives Escape and Enter.
@@ -125,12 +176,24 @@ pub struct SftpDrawerView {
     /// The row menu, which the window draws above the drawer.
     pub(super) menu: SftpEntryMenu,
     pub(super) list_scroll: UniformListScrollHandle,
+    /// The column divider a press is dragging, until the pointer comes up.
+    pub(super) column_resize: Option<ColumnResizeDrag>,
+    /// The table's width, measured on every paint so a divider drag can turn
+    /// pixels into column weights.
+    pub(super) table_room: Rc<Cell<f32>>,
+    /// Whether local paths are being dragged over the table.
+    pub(super) drag_over: bool,
+    /// The program the settings name as the external editor, empty until one
+    /// is configured.
+    pub(super) external_editor: String,
     pub(super) focus: FocusHandle,
-    pub(super) resizing: Option<ResizeDrag>,
     /// The directory a single-file download's save dialog starts in; `None`
     /// when the drawer has no services behind it, as in a test.
     pub(super) download_dir: Option<PathBuf>,
     close_hook: Option<CloseHook>,
+    /// Writes a folder into the active tab's terminal; `None` in a test
+    /// or a preview without a window behind the drawer.
+    pub(super) cd_hook: Option<CdHook>,
 }
 
 impl SftpDrawerView {
@@ -180,14 +243,21 @@ impl SftpDrawerView {
             active_connection: None,
             path_input: None,
             path_subscription: None,
+            search_input: None,
+            search_subscription: None,
+            terminal_cwd: None,
             dialog_input: None,
             dialog_focus,
             menu: SftpEntryMenu::new(theme),
             list_scroll: UniformListScrollHandle::new(),
+            column_resize: None,
+            table_room: Rc::new(Cell::new(0.0)),
+            drag_over: false,
+            external_editor: String::new(),
             focus: cx.focus_handle(),
-            resizing: None,
             download_dir: None,
             close_hook: None,
+            cd_hook: None,
         };
         // The controller runs its loads on the core runtime; this task brings
         // each finished request back to the UI thread so the list repaints.
@@ -215,9 +285,12 @@ impl SftpDrawerView {
         let tab_id = tab.as_ref().map(|(id, _)| id.clone());
         if tab_id != self.active_tab_id {
             self.discard_path_input();
+            self.discard_search_input();
+            self.terminal_cwd = None;
             if let Some(previous) = self.active_tab_id.clone() {
                 self.controller.set_path_editing(&previous, false);
                 self.controller.close_context_menu(&previous);
+                self.controller.close_external_edits_menu(&previous);
                 self.controller.close_dialog(&previous);
             }
             self.active_tab_id = tab_id;
@@ -235,6 +308,47 @@ impl SftpDrawerView {
         self.close_hook = Some(hook);
     }
 
+    /// Records how a folder is written into the active tab's terminal.
+    pub fn set_cd_hook(&mut self, hook: CdHook) {
+        self.cd_hook = Some(hook);
+    }
+
+    /// Whether the drawer can change the terminal's directory, which needs the
+    /// window's hook.
+    pub(super) fn can_cd(&self) -> bool {
+        self.cd_hook.is_some()
+    }
+
+    /// Records the program the settings name as the external editor.
+    ///
+    /// The window forwards it on every render, so the value is compared first
+    /// and only a change repaints.
+    pub fn set_external_editor(&mut self, program: &str, cx: &mut Context<Self>) {
+        if self.external_editor == program {
+            return;
+        }
+        self.external_editor = program.to_owned();
+        cx.notify();
+    }
+
+    /// Records the directory the active terminal's shell reports and lets
+    /// following move the drawer there.
+    ///
+    /// The window forwards the report on every render, so the value is stored
+    /// first and only a change repaints; the controller decides whether the
+    /// drawer should actually follow it.
+    pub fn sync_terminal_cwd(&mut self, cwd: Option<String>, cx: &mut Context<Self>) {
+        let changed = self.terminal_cwd != cwd;
+        self.terminal_cwd = cwd;
+        if let Some((tab_id, connection)) = self.active_target() {
+            self.controller
+                .sync_terminal_cwd(&tab_id, connection, self.terminal_cwd.as_deref());
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
     /// Opens or closes the active tab's drawer and returns whether it is open.
     pub fn toggle(
         &mut self,
@@ -249,7 +363,6 @@ impl SftpDrawerView {
             self.focus.focus(window, cx);
         } else {
             self.clear_overlays(&tab_id, window, cx);
-            self.resizing = None;
         }
         cx.notify();
         open
@@ -264,7 +377,6 @@ impl SftpDrawerView {
         {
             self.controller.toggle(&tab_id, connection);
             self.clear_overlays(&tab_id, window, cx);
-            self.resizing = None;
             cx.notify();
         }
         if let Some(hook) = self.close_hook.clone() {
@@ -323,7 +435,6 @@ impl SftpDrawerView {
         self.controller.with_state(&tab_id, |state| DrawerSnapshot {
             tab_id: tab_id.clone(),
             open: state.open,
-            width: state.width,
             loading: state.loading,
             error: state.error.clone(),
             current_path: state.current_path.clone(),
@@ -346,6 +457,14 @@ impl SftpDrawerView {
             checking_conflicts: state.checking_conflicts,
             status_notice: state.status_notice.clone(),
             has_listing: state.history.index >= 0,
+            sudo_mode: state.sudo_mode,
+            failed_path: state.failed_path.clone(),
+            follows_terminal: state.follows_terminal,
+            terminal_cwd: self.terminal_cwd.clone(),
+            search: state.search.clone(),
+            external_edits: state.external.edits.clone(),
+            external_menu_open: state.external.menu_open,
+            column_widths: state.column_widths,
         })
     }
 
@@ -379,12 +498,13 @@ impl SftpDrawerView {
             })
     }
 
-    /// The window-level layer holding the open dialog or the row menu.
+    /// The window-level layer holding the open dialog, the row menu or the
+    /// menu of files open in other programs.
     ///
     /// The window calls this at its root, so a modal covers the full window
-    /// instead of being clipped to the drawer's width. It also closes an
-    /// overlay whose controller state went away, which is what a tab switch or
-    /// a closed drawer leaves behind.
+    /// and a menu opened near the drawer's edge is not clipped by it. It also
+    /// closes an overlay whose controller state went away, which is what a tab
+    /// switch or a closed drawer leaves behind.
     pub fn overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let snapshot = self.snapshot();
         let open = snapshot.as_ref().is_some_and(|snapshot| snapshot.open);
@@ -399,7 +519,10 @@ impl SftpDrawerView {
         if let Some(dialog) = dialogs::overlay(self, &snapshot, cx) {
             return Some(dialog);
         }
-        self.menu.render()
+        if let Some(menu) = self.menu.render() {
+            return Some(menu);
+        }
+        self.external_edits_menu(&snapshot, cx)
     }
 
     /// Dismisses the open dialog or menu, as Escape does. Returns whether
@@ -418,6 +541,12 @@ impl SftpDrawerView {
             }
             return true;
         }
+        // The files menu is a popover rather than a modal, so it closes before
+        // the row menu behind it.
+        if self.external_menu_open() {
+            self.close_external_edits_menu(cx);
+            return true;
+        }
         if self.menu.is_open(cx) || self.context_menu_open() {
             self.menu.dismiss(window, cx);
             self.controller.close_context_menu(&tab_id);
@@ -425,6 +554,17 @@ impl SftpDrawerView {
             return true;
         }
         false
+    }
+
+    /// Whether the files button shows its menu of open copies.
+    fn external_menu_open(&self) -> bool {
+        self.active_tab_id
+            .as_deref()
+            .and_then(|tab_id| {
+                self.controller
+                    .with_state(tab_id, |state| state.external.menu_open)
+            })
+            .unwrap_or(false)
     }
 
     /// Whether the active tab's controller still names a context menu.
@@ -438,18 +578,21 @@ impl SftpDrawerView {
             .unwrap_or(false)
     }
 
-    /// Drops the dialog and the menu a tab no longer shows.
+    /// Drops the dialog and the menus a tab no longer shows.
     fn clear_overlays(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.controller.close_dialog(tab_id);
         self.controller.close_context_menu(tab_id);
+        self.controller.close_external_edits_menu(tab_id);
         self.menu.dismiss(window, cx);
         dialogs::drop_input(self, window, cx);
+        self.drop_search_input(window, cx);
     }
 
     /// Drops the overlays whose tab is no longer the one on screen.
     fn clear_overlays_for_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu.dismiss(window, cx);
         dialogs::drop_input(self, window, cx);
+        self.drop_search_input(window, cx);
     }
 
     pub(super) fn active_target(&self) -> Option<(String, PtyConnectionOptions)> {
@@ -459,6 +602,13 @@ impl SftpDrawerView {
     pub(super) fn discard_path_input(&mut self) {
         self.path_input = None;
         self.path_subscription = None;
+    }
+
+    /// Forgets the search field without moving the keyboard, as a tab switch
+    /// leaves it.
+    pub(super) fn discard_search_input(&mut self) {
+        self.search_input = None;
+        self.search_subscription = None;
     }
 }
 
@@ -473,36 +623,53 @@ impl Render for SftpDrawerView {
         if !snapshot.path_editing {
             self.discard_path_input();
         }
+        self.sync_search_input(&snapshot, window, cx);
         let colors = self.theme.colors;
-        let width = snapshot.width;
         div()
             .id(DRAWER_ID)
             .debug_selector(|| DRAWER_ID.to_string())
             .relative()
             .flex()
             .flex_col()
-            .flex_shrink_0()
-            .h_full()
-            .w(px(width))
-            .min_w(px(width))
-            .bg(hsla(colors.card, 1.0))
+            .size_full()
+            .bg(hsla(colors.background, 1.0))
             .text_color(hsla(colors.foreground, 1.0))
-            .border_l(px(1.0))
+            .border_t(px(1.0))
             .border_color(hsla(colors.border, 1.0))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::list_key))
+            .on_drag_move::<ExternalPaths>(cx.listener(
+                |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    // The listener hears every move of a local file drag in
+                    // the window, so the hint only shows while the pointer is
+                    // over the drawer's own bounds.
+                    let over = event.bounds.contains(&event.event.position);
+                    if this.drag_over != over {
+                        this.drag_over = over;
+                        cx.notify();
+                    }
+                },
+            ))
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
                 // A file or folder dropped anywhere on the drawer lands in the
                 // directory on screen, like the WebView's drop target.
+                this.drag_over = false;
                 this.start_upload_paths(external_paths(paths), cx);
             }))
-            .child(self.header(&snapshot, cx))
-            .child(self.path_bar(&snapshot, window, cx))
+            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
+                // A drag released outside the drawer never reports a drop, so
+                // the next plain move takes the hint down again.
+                if this.drag_over && !cx.has_active_drag() {
+                    this.drag_over = false;
+                    cx.notify();
+                }
+            }))
+            .child(self.header(&snapshot, window, cx))
+            .child(self.error_alert(&snapshot, cx))
+            .child(self.search_status(&snapshot, cx))
             .child(self.table(&snapshot, cx))
             .child(self.status_notice(&snapshot, cx))
             .child(self.transfer_bar(&snapshot, cx))
-            .child(self.resize_handle(cx))
-            .child(self.resize_tracker(cx))
             .into_any_element()
     }
 }

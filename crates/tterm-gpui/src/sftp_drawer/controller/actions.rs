@@ -47,6 +47,7 @@ impl SftpDrawerController {
         let Some(current_path) = self.with_state(tab_id, |state| state.current_path.clone()) else {
             return false;
         };
+        let connection = self.connection_for(tab_id, &connection);
         let _ = self.with_state_mut(tab_id, |state| {
             state.dialog.set_busy(true);
             state.dialog.set_error(None);
@@ -83,6 +84,7 @@ impl SftpDrawerController {
             self.close_dialog(tab_id);
             return false;
         }
+        let connection = self.connection_for(tab_id, &connection);
         let _ = self.with_state_mut(tab_id, |state| {
             state.dialog.set_busy(true);
             state.dialog.set_error(None);
@@ -159,6 +161,7 @@ impl SftpDrawerController {
         if !marked {
             return false;
         }
+        let connection = self.connection_for(tab_id, &connection);
         let preview = self.operations_snapshot().preview_delete;
         let delete = self.operations_snapshot().delete_entries;
         let runtime = self.runtime.clone();
@@ -218,6 +221,7 @@ impl SftpDrawerController {
         if entries.is_empty() {
             return false;
         }
+        let connection = self.connection_for(tab_id, &connection);
         let delete = self.operations_snapshot().delete_entries;
         start_delete_request(
             &self.runtime,
@@ -256,6 +260,7 @@ impl SftpDrawerController {
         if !started {
             return false;
         }
+        let connection = self.connection_for(tab_id, &connection);
         let request = SftpSetPermissionsRequest {
             tab_id: tab_id.to_owned(),
             connection: connection.clone(),

@@ -8,6 +8,7 @@ mod agent_resume;
 mod agent_resume_notice;
 use agent_resume::controller::{AttachOptions, Controller};
 mod background;
+mod connection_header;
 mod context_menu;
 mod drag;
 mod events;
@@ -650,7 +651,8 @@ struct WindowUi {
     template_ui: Entity<TemplateUi>,
     saved_connections: Entity<SavedConnectionsUi>,
     tunnel_page: TunnelPage,
-    /// The docked SFTP drawer, installed once the services exist.
+    /// The SFTP drawer, drawn as a sheet over the active pane, installed once
+    /// the services exist.
     sftp_drawer: Option<Entity<crate::sftp_drawer::panel::SftpDrawerView>>,
 }
 

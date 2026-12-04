@@ -6,15 +6,20 @@
 //! modules; this one owns the shell, the shared pieces and the mapping from
 //! the controller's dialog state to the field and the view on screen.
 
+pub(super) mod archive_dialog;
 pub(super) mod conflict_dialog;
 pub(super) mod conflict_rows;
 pub(super) mod entry_dialogs;
+pub(super) mod external_confirm_dialog;
+pub(super) mod open_with_dialog;
 pub(super) mod permissions_dialog;
+pub(super) mod remote_edit_dialog;
 pub(super) mod shell;
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, Subscription, Window};
+use gpui_kit::{AnyElement, Context, Div, Entity, Stateful, Subscription, Window};
+use tterm_ui::tokens::theme::Theme;
 
 use super::dialog_state::SftpDialogState;
 use super::panel::{DrawerSnapshot, SftpDrawerView};
@@ -31,6 +36,17 @@ pub const COMMAND_DELETE_DIALOG_ID: &str = "sftp-command-delete-dialog";
 pub const PERMISSIONS_DIALOG_ID: &str = "sftp-permissions-dialog";
 /// The transfer conflict prompt.
 pub const CONFLICT_DIALOG_ID: &str = "sftp-conflict-dialog";
+/// The compress prompt.
+pub const COMPRESS_DIALOG_ID: &str = "sftp-compress-dialog";
+/// The extract prompt.
+pub const EXTRACT_DIALOG_ID: &str = "sftp-extract-dialog";
+/// The list of programs that could open one file.
+pub const OPEN_WITH_DIALOG_ID: &str = "sftp-open-with-dialog";
+/// The question raised before a file is opened elsewhere or a copy is
+/// uploaded or dropped.
+pub const EXTERNAL_CONFIRM_DIALOG_ID: &str = "sftp-external-confirm-dialog";
+/// The built-in remote file editor.
+pub const REMOTE_EDIT_DIALOG_ID: &str = "sftp-remote-edit-dialog";
 /// The new-folder name field.
 pub const CREATE_FOLDER_INPUT_ID: &str = "sftp-create-folder-input";
 /// The rename field.
@@ -39,6 +55,12 @@ pub const RENAME_INPUT_ID: &str = "sftp-rename-input";
 pub const COMMAND_DELETE_INPUT_ID: &str = "sftp-command-delete-input";
 /// The octal mode field.
 pub const OCTAL_INPUT_ID: &str = "sftp-permissions-octal";
+/// The archive name field.
+pub const COMPRESS_INPUT_ID: &str = "sftp-compress-name-input";
+/// The extract destination field.
+pub const EXTRACT_INPUT_ID: &str = "sftp-extract-destination-input";
+/// The remote editor's code field.
+pub const REMOTE_EDIT_EDITOR_ID: &str = "sftp-remote-edit-editor";
 
 /// Which field one dialog shows, and for which entry, when it shows one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,14 +73,61 @@ pub(super) enum DialogInputKind {
     Command,
     /// The three- or four-digit octal mode.
     Octal,
+    /// The name of the archive the compress prompt would make.
+    ArchiveName,
+    /// The folder the extract prompt would unpack into.
+    ExtractDestination,
+    /// The text of the file at `path` in the built-in editor.
+    RemoteEditor { path: String },
 }
 
-/// The text field of the dialog on screen, kept while it is open.
+/// The control one dialog edits its text in.
+pub(super) enum DialogField {
+    /// A single-line text field.
+    Text(Entity<InputState>),
+    /// A source-code editor, and the text last written into it, so a frame
+    /// that changed nothing copies nothing.
+    Code {
+        editor: Entity<EditorState>,
+        synced: String,
+    },
+}
+
+/// The field of the dialog on screen, kept while it is open.
 pub(super) struct DialogInput {
     pub(super) kind: DialogInputKind,
-    pub(super) input: Entity<InputState>,
+    pub(super) field: DialogField,
     /// Dropping the subscription stops listening for edits.
     pub(super) _subscription: Subscription,
+}
+
+impl DialogInput {
+    /// The labelled single-line field the dialog draws, when it has one.
+    pub(super) fn text_field(
+        &self,
+        id: &'static str,
+        theme: Theme,
+        disabled: bool,
+    ) -> Option<Stateful<Div>> {
+        self.text_input()
+            .map(|input| shell::field(id, shell::text_input(theme, input, disabled)))
+    }
+
+    /// The single-line field, when the dialog edits text rather than code.
+    pub(super) fn text_input(&self) -> Option<&Entity<InputState>> {
+        match &self.field {
+            DialogField::Text(input) => Some(input),
+            DialogField::Code { .. } => None,
+        }
+    }
+
+    /// The code editor, when the dialog edits a file's text.
+    pub(super) fn code_editor(&self) -> Option<&Entity<EditorState>> {
+        match &self.field {
+            DialogField::Code { editor, .. } => Some(editor),
+            DialogField::Text(_) => None,
+        }
+    }
 }
 
 /// The field a dialog shows, if any.
@@ -70,23 +139,39 @@ fn input_kind(dialog: &SftpDialogState) -> Option<DialogInputKind> {
         }),
         SftpDialogState::CommandDelete { .. } => Some(DialogInputKind::Command),
         SftpDialogState::Permissions { .. } => Some(DialogInputKind::Octal),
+        SftpDialogState::ArchiveCompress { .. } => Some(DialogInputKind::ArchiveName),
+        SftpDialogState::ArchiveExtract { .. } => Some(DialogInputKind::ExtractDestination),
+        // The editor is made once the file is read, so a load in flight owns
+        // the keyboard through the card itself.
+        SftpDialogState::RemoteFileEdit(edit) => {
+            (!edit.loading).then(|| DialogInputKind::RemoteEditor {
+                path: edit.path.clone(),
+            })
+        }
         SftpDialogState::None
         | SftpDialogState::Delete { .. }
-        | SftpDialogState::Conflict { .. } => None,
+        | SftpDialogState::Conflict { .. }
+        | SftpDialogState::OpenWith(_)
+        | SftpDialogState::ExternalEditConfirm { .. } => None,
     }
 }
 
-/// The value a freshly created field starts from.
-fn input_value(dialog: &SftpDialogState, kind: &DialogInputKind) -> String {
+/// The value a freshly created field starts from, borrowed from the dialog.
+fn input_value<'a>(dialog: &'a SftpDialogState, kind: &DialogInputKind) -> &'a str {
     match kind {
-        DialogInputKind::FolderName => dialog.folder_name().to_owned(),
-        DialogInputKind::Rename { .. } => dialog.rename_new_name().to_owned(),
-        DialogInputKind::Command => dialog.command().to_owned(),
-        DialogInputKind::Octal => dialog.octal().to_owned(),
+        DialogInputKind::FolderName => dialog.folder_name(),
+        DialogInputKind::Rename { .. } => dialog.rename_new_name(),
+        DialogInputKind::Command => dialog.command(),
+        DialogInputKind::Octal => dialog.octal(),
+        DialogInputKind::ArchiveName => dialog.archive_name(),
+        DialogInputKind::ExtractDestination => dialog.extract_destination(),
+        DialogInputKind::RemoteEditor { .. } => dialog
+            .remote_edit()
+            .map_or("", |edit| edit.content.as_str()),
     }
 }
 
-/// Keeps the dialog's text field in step with the controller's dialog.
+/// Keeps the dialog's field in step with the controller's dialog.
 ///
 /// A dialog without a field closes the previous one and takes the keyboard
 /// itself, so Delete and the conflict prompt stay operable without a field.
@@ -101,10 +186,12 @@ pub(super) fn sync_input(
     if current != desired {
         drop_input(view, window, cx);
         if let Some(kind) = desired {
-            let value = input_value(&snapshot.dialog, &kind);
+            let value = input_value(&snapshot.dialog, &kind).to_owned();
             let select_all = matches!(kind, DialogInputKind::Rename { .. });
-            create_input(view, kind, value, select_all, window, cx);
+            create_input(view, &snapshot.dialog, kind, value, select_all, window, cx);
         }
+    } else {
+        sync_value(view, &snapshot.dialog, window, cx);
     }
     if !snapshot.dialog.is_none()
         && view.dialog_input.is_none()
@@ -125,31 +212,115 @@ pub(super) fn drop_input(
     }
 }
 
+/// Pushes a value the dialog changed by itself, such as the archive name a
+/// new format rewrites, into the field the user sees.
+fn sync_value(
+    view: &mut SftpDrawerView,
+    dialog: &SftpDialogState,
+    window: &mut Window,
+    cx: &mut Context<SftpDrawerView>,
+) {
+    let Some(kind) = view.dialog_input.as_ref().map(|held| held.kind.clone()) else {
+        return;
+    };
+    let desired = input_value(dialog, &kind);
+    let stale = match view.dialog_input.as_ref().map(|held| &held.field) {
+        Some(DialogField::Text(input)) => input.read(cx).value() != desired,
+        Some(DialogField::Code { synced, .. }) => synced.as_str() != desired,
+        None => false,
+    };
+    if !stale {
+        return;
+    }
+    let value = desired.to_owned();
+    let Some(held) = view.dialog_input.as_mut() else {
+        return;
+    };
+    match &mut held.field {
+        DialogField::Text(input) => {
+            input.update(cx, |input, cx| input.set_value(value, window, cx))
+        }
+        DialogField::Code { editor, synced } => {
+            *synced = value.clone();
+            editor.update(cx, |editor, cx| editor.set_value(value, window, cx));
+        }
+    }
+}
+
 fn create_input(
     view: &mut SftpDrawerView,
+    dialog: &SftpDialogState,
     kind: DialogInputKind,
     value: String,
     select_all: bool,
     window: &mut Window,
     cx: &mut Context<SftpDrawerView>,
 ) {
-    let field = cx.new(|cx| InputState::new(window, cx));
-    field.update(cx, |field, cx| {
-        field.set_value(value, window, cx);
-        if select_all {
-            field.select_all(window, cx);
+    let (field, subscription) = match &kind {
+        DialogInputKind::RemoteEditor { .. } => {
+            let language = dialog
+                .remote_edit()
+                .map_or("", |edit| remote_edit_dialog::language_for(&edit.file_name));
+            create_editor(language, value, window, cx)
         }
-    });
-    let subscription = cx.subscribe_in(&field, window, |this, field, event, window, cx| {
-        this.dialog_input_event(field, event, window, cx);
-    });
+        _ => create_text_input(value, select_all, window, cx),
+    };
     view.dialog_input = Some(DialogInput {
         kind,
-        input: field.clone(),
+        field,
         _subscription: subscription,
     });
-    field.update(cx, |field, cx| field.focus(window, cx));
+    if let Some(input) = view.dialog_input.as_ref().and_then(DialogInput::text_input) {
+        input.update(cx, |input, cx| input.focus(window, cx));
+    }
     cx.notify();
+}
+
+/// Builds one single-line field and the listener that keeps the dialog in
+/// step with it.
+fn create_text_input(
+    value: String,
+    select_all: bool,
+    window: &mut Window,
+    cx: &mut Context<SftpDrawerView>,
+) -> (DialogField, Subscription) {
+    let input = cx.new(|cx| InputState::new(window, cx));
+    input.update(cx, |input, cx| {
+        input.set_value(value, window, cx);
+        if select_all {
+            input.select_all(window, cx);
+        }
+    });
+    let subscription = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
+        this.dialog_input_event(input, event, window, cx);
+    });
+    (DialogField::Text(input), subscription)
+}
+
+/// Builds the code editor and the listener that keeps the dialog in step with
+/// what is typed into it.
+fn create_editor(
+    language: &str,
+    value: String,
+    window: &mut Window,
+    cx: &mut Context<SftpDrawerView>,
+) -> (DialogField, Subscription) {
+    let editor = cx.new(|cx| {
+        EditorState::new(window, cx)
+            .language(language)
+            .default_value(value.clone())
+    });
+    let subscription = cx.subscribe_in(&editor, window, |this, editor, event, _, cx| {
+        this.dialog_editor_event(editor, event, cx);
+    });
+    editor.update(cx, |editor, cx| editor.focus(window, cx));
+    (
+        DialogField::Code {
+            editor,
+            synced: value,
+        },
+        subscription,
+    )
 }
 
 /// The dialog on screen, cloned out of the controller.
@@ -177,5 +348,165 @@ pub(super) fn overlay(
         }
         SftpDialogState::Permissions { .. } => Some(permissions_dialog::render(view, snapshot, cx)),
         SftpDialogState::Conflict { .. } => Some(conflict_dialog::render(view, snapshot, cx)),
+        SftpDialogState::ArchiveCompress { .. } => {
+            Some(archive_dialog::compress(view, snapshot, cx))
+        }
+        SftpDialogState::ArchiveExtract { .. } => Some(archive_dialog::extract(view, snapshot, cx)),
+        SftpDialogState::OpenWith(_) => Some(open_with_dialog::render(view, snapshot, cx)),
+        SftpDialogState::ExternalEditConfirm { .. } => {
+            Some(external_confirm_dialog::render(view, snapshot, cx))
+        }
+        SftpDialogState::RemoteFileEdit(_) => Some(remote_edit_dialog::render(view, snapshot, cx)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tterm_core::i18n::keys;
+    use tterm_core::i18n::language::Language;
+    use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
+    use tterm_core::sftp::internal::api::archive::ArchiveFormat;
+
+    use super::*;
+    use crate::sftp_drawer::edit_state::{LoadedRemoteFile, RemoteFileEditState};
+    use crate::sftp_drawer::external_state::ExternalEditConfirmKind;
+    use crate::sftp_drawer::test_support::entry;
+    use tterm_core::sftp::internal::api::external::OpenIn;
+
+    #[test]
+    fn the_compress_prompt_reads_the_name_its_format_rewrites() {
+        let mut dialog = SftpDialogState::compress(
+            Vec::new(),
+            "/home/user".to_owned(),
+            "photos.tar.gz".to_owned(),
+            ArchiveFormat::TarGz,
+        );
+        assert_eq!(input_kind(&dialog), Some(DialogInputKind::ArchiveName));
+        assert_eq!(
+            input_value(&dialog, &DialogInputKind::ArchiveName),
+            "photos.tar.gz"
+        );
+
+        dialog.set_archive_format(ArchiveFormat::Zip);
+        assert_eq!(
+            input_value(&dialog, &DialogInputKind::ArchiveName),
+            "photos.zip",
+            "the field follows the name the new format rewrote"
+        );
+    }
+
+    #[test]
+    fn the_extract_prompt_reads_its_destination() {
+        let dialog = SftpDialogState::extract(
+            entry("/home/user", "photos.tar.gz", false),
+            "/home/user/photos".to_owned(),
+        );
+        assert_eq!(
+            input_kind(&dialog),
+            Some(DialogInputKind::ExtractDestination)
+        );
+        assert_eq!(
+            input_value(&dialog, &DialogInputKind::ExtractDestination),
+            "/home/user/photos"
+        );
+    }
+
+    #[test]
+    fn the_editor_gets_a_field_only_once_its_file_is_read() {
+        let loading = SftpDialogState::remote_file_edit(RemoteFileEditState::loading(
+            "/home/user/main.rs".to_owned(),
+            "main.rs".to_owned(),
+            false,
+        ));
+        assert_eq!(
+            input_kind(&loading),
+            None,
+            "the card owns the keyboard while the file loads"
+        );
+
+        let SftpDialogState::RemoteFileEdit(mut edit) = loading else {
+            panic!("expected the remote editor");
+        };
+        edit.apply_loaded_file(LoadedRemoteFile {
+            path: "/home/user/main.rs".to_owned(),
+            file_name: "main.rs".to_owned(),
+            content: "fn main() {}\n".to_owned(),
+            modified_at: None,
+            size: 13,
+        });
+        let loaded = SftpDialogState::remote_file_edit(edit);
+        let kind = DialogInputKind::RemoteEditor {
+            path: "/home/user/main.rs".to_owned(),
+        };
+        assert_eq!(input_kind(&loaded), Some(kind.clone()));
+        assert_eq!(input_value(&loaded, &kind), "fn main() {}\n");
+    }
+
+    #[test]
+    fn the_questions_without_a_field_ask_for_none() {
+        let mut target = entry("/home/user", "big.iso", false);
+        target.size = Some(64 * 1024 * 1024);
+        let question = SftpDialogState::external_confirm(ExternalEditConfirmKind::LargeFile {
+            entry: target,
+            open_in: OpenIn::Default,
+        });
+        assert_eq!(input_kind(&question), None);
+        assert_eq!(
+            input_kind(&SftpDialogState::open_with(entry(
+                "/home/user",
+                "main.rs",
+                false
+            ))),
+            None
+        );
+    }
+
+    /// The wordings the new dialogs ask for, with the arguments they pass, so
+    /// a placeholder the catalogue does not have fails here instead of in the
+    /// window. A plain key is already covered by the catalogue's own test.
+    #[test]
+    fn the_dialog_wording_interpolates_every_argument_it_passes() {
+        let locale = crate::locale::Locale::new(Language::En);
+        let folder = ArgumentValue::Text("/home/user");
+        let name = ArgumentValue::Text("report.txt");
+        let path = ArgumentValue::Text("/home/user/report.txt");
+        let size = ArgumentValue::Text("120 MB");
+        let translate = |request: TranslationRequest<'_>| {
+            let key = request.key;
+            locale.translate(request).unwrap_or_else(|error| {
+                panic!("{}: {error}", key.as_str());
+            });
+        };
+        translate(
+            TranslationRequest::new(keys::sftp::ARCHIVE_COMPRESS_DESCRIPTION)
+                .count(2.0)
+                .arguments(&[("folder", folder)]),
+        );
+        translate(
+            TranslationRequest::new(keys::sftp::ARCHIVE_EXTRACT_TITLE).arguments(&[("name", name)]),
+        );
+        translate(
+            TranslationRequest::new(keys::sftp::OPEN_WITH_TITLE).arguments(&[("name", name)]),
+        );
+        translate(
+            TranslationRequest::new(keys::sftp::EXTERNAL_EDIT_LARGE_TITLE)
+                .arguments(&[("name", name)]),
+        );
+        translate(
+            TranslationRequest::new(keys::sftp::EXTERNAL_EDIT_LARGE_DESCRIPTION)
+                .arguments(&[("size", size)]),
+        );
+        translate(
+            TranslationRequest::new(keys::sftp::EXTERNAL_EDIT_REMOTE_CHANGED_TITLE)
+                .arguments(&[("name", name)]),
+        );
+        translate(
+            TranslationRequest::new(keys::sftp::EXTERNAL_EDIT_REMOTE_CHANGED_DESCRIPTION)
+                .arguments(&[("path", path)]),
+        );
+        translate(
+            TranslationRequest::new(keys::sftp::EXTERNAL_EDIT_STOP_TITLE)
+                .arguments(&[("name", name)]),
+        );
     }
 }

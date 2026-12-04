@@ -19,17 +19,19 @@ use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::internal::types::SftpDirectoryListing;
 use tterm_core::sftp::view::paths::{join_remote_path, parent_remote_path};
 
-use super::sftp_panel::TOGGLE_BUTTON_ID;
+use super::sftp_panel::{DRAWER_OVERLAY_ID, PEEK_BACKDROP_ID, TOGGLE_BUTTON_ID};
 use super::*;
 use crate::sftp_drawer::header::{BACK_ID, CLOSE_ID, FORWARD_ID, HIDDEN_ID, UP_ID};
 use crate::sftp_drawer::loader::{SftpDirectoryLoader, SftpListRequest};
 use crate::sftp_drawer::panel::{DRAWER_ID, SftpDrawerView};
 use crate::sftp_drawer::path_bar::{PATH_EDIT_ID, PATH_INPUT_ID, breadcrumb_id};
-use crate::sftp_drawer::resize::RESIZE_HANDLE_ID;
 use crate::sftp_drawer::state::SftpDrawerState;
 use crate::sftp_drawer::table::{ERROR_ID, LIST_ID, RETRY_ID};
 use crate::terminal_demo::binding::TabBinding;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::window::connection_header::{
+    HEADER_ID, RESTORE_ID, SFTP_BUTTON_ID, UNPIN_ID,
+};
 
 const START_DIR: &str = "/home/user";
 
@@ -768,71 +770,121 @@ fn tabs_keep_their_own_drawer_and_closing_one_forgets_it(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn the_resize_handle_drags_the_drawer_between_its_limits(cx: &mut TestAppContext) {
+fn the_ssh_header_toggles_the_drawer_and_pins_and_unpins_itself(cx: &mut TestAppContext) {
     let mock = MockSftp::new();
     mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
     let mut harness = Harness::new(cx, &mock);
+    let pane_id = harness.active_id();
+
+    // A local tab has no SSH header at all.
+    assert!(!harness.shown(HEADER_ID));
+
+    harness.mark_ssh(pane_id);
+    harness.render();
+    assert!(harness.shown(HEADER_ID));
+    assert!(harness.shown(SFTP_BUTTON_ID));
+    assert!(!harness.shown(RESTORE_ID));
+
+    assert!(harness.click(SFTP_BUTTON_ID));
+    let tab_id = harness.tab_id(pane_id);
+    harness.wait_loaded(&tab_id);
+    assert!(harness.shown(DRAWER_ID));
+    assert!(harness.drawer_focused());
+
+    // The same button closes the drawer and gives the keyboard back to the
+    // terminal.
+    assert!(harness.click(SFTP_BUTTON_ID));
+    assert!(!harness.shown(DRAWER_ID));
+    assert!(harness.pane_focused(pane_id));
+
+    // Unpinning leaves the floating chip, and the chip pins the strip again.
+    assert!(harness.click(UNPIN_ID));
+    assert!(!harness.shown(HEADER_ID));
+    assert!(harness.shown(RESTORE_ID));
+    assert_eq!(pinned(&mut harness, pane_id), Some(false));
+    assert!(harness.click(RESTORE_ID));
+    assert!(harness.shown(HEADER_ID));
+    assert!(!harness.shown(RESTORE_ID));
+    assert_eq!(pinned(&mut harness, pane_id), Some(true));
+}
+
+#[gpui_kit::test]
+fn the_open_drawer_covers_the_pane_below_the_terminal_strip(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
+    let mut harness = Harness::new(cx, &mock);
+    let pane_id = harness.active_id();
+    harness.mark_ssh(pane_id);
     let tab_id = harness.open_drawer();
-    let start_width = harness
-        .bounds(DRAWER_ID)
-        .expect("the drawer is laid out")
-        .size
-        .width;
 
-    let handle = harness
-        .bounds(RESIZE_HANDLE_ID)
-        .expect("the handle is laid out");
-    let origin = handle.center();
-    harness
-        .visual
-        .simulate_mouse_down(origin, MouseButton::Left, Default::default());
-    harness.visual.simulate_mouse_move(
-        origin - gpui_kit::point(gpui_kit::px(60.0), gpui_kit::px(0.0)),
-        Some(MouseButton::Left),
-        Default::default(),
-    );
-    harness
-        .visual
-        .simulate_mouse_up(origin, MouseButton::Left, Default::default());
-    harness.render();
+    let pane = harness
+        .bounds(&format!("workspace-pane-{pane_id}"))
+        .expect("the pane is laid out");
+    let surface = harness
+        .bounds(&format!("workspace-pane-surface-{pane_id}"))
+        .expect("the terminal surface is laid out");
+    let backdrop = harness
+        .bounds(PEEK_BACKDROP_ID)
+        .expect("the peek strip is laid out");
+    let overlay = harness
+        .bounds(DRAWER_OVERLAY_ID)
+        .expect("the drawer's box is laid out");
+    let drawer = harness.bounds(DRAWER_ID).expect("the drawer is laid out");
+    let close_to =
+        |actual: gpui_kit::Pixels, expected: f32| (f32::from(actual) - expected).abs() <= 1.0;
 
-    let widened = harness
-        .bounds(DRAWER_ID)
-        .expect("the drawer is still laid out")
-        .size
-        .width;
-    assert_eq!(
-        widened,
-        start_width + gpui_kit::px(60.0),
-        "dragging left widens the drawer"
-    );
-    assert_eq!(
-        harness.state(&tab_id, |state| state.width),
-        Some(f32::from(widened))
-    );
+    // The header takes 28px off the top of the pane; the drawer sits in the
+    // terminal surface below it.
+    assert!(close_to(pane.size.height - surface.size.height, 28.0));
+    assert_eq!(surface.origin.y, pane.origin.y + gpui_kit::px(28.0));
+    assert_eq!(surface.size.width, pane.size.width);
 
-    // The width stays inside the range the controller allows.
-    let handle = harness
-        .bounds(RESIZE_HANDLE_ID)
-        .expect("the handle is still laid out");
-    let origin = handle.center();
-    harness
-        .visual
-        .simulate_mouse_down(origin, MouseButton::Left, Default::default());
-    harness.visual.simulate_mouse_move(
-        origin + gpui_kit::point(gpui_kit::px(4000.0), gpui_kit::px(0.0)),
-        Some(MouseButton::Left),
-        Default::default(),
-    );
-    harness
-        .visual
-        .simulate_mouse_up(origin, MouseButton::Left, Default::default());
-    harness.render();
-    let narrowest = harness
-        .bounds(DRAWER_ID)
-        .expect("the drawer is still laid out")
-        .size
-        .width;
-    assert_eq!(narrowest, gpui_kit::px(280.0));
-    assert!(harness.shown(LIST_ID));
+    // The peek strip is the top 5% of the surface, and the drawer covers
+    // everything below it, at the pane's full width.
+    assert_eq!(backdrop.origin, surface.origin);
+    assert_eq!(backdrop.size.width, surface.size.width);
+    assert!(close_to(
+        backdrop.size.height,
+        f32::from(surface.size.height) * 0.05
+    ));
+    assert_eq!(overlay.size.width, surface.size.width);
+    assert!(close_to(
+        overlay.origin.y,
+        f32::from(surface.origin.y) + f32::from(surface.size.height) * 0.05
+    ));
+    assert!(close_to(
+        overlay.size.height,
+        f32::from(surface.size.height) * 0.95
+    ));
+
+    // The sheet fills its box: full width and full height, with no sidebar
+    // width of its own.
+    assert_eq!(drawer.origin, overlay.origin);
+    assert_eq!(drawer.size, overlay.size);
+    assert!(harness.drawer_open(&tab_id));
+
+    // The strip of terminal above the drawer closes it and takes the keyboard.
+    assert!(harness.click(PEEK_BACKDROP_ID));
+    assert!(!harness.shown(DRAWER_ID));
+    assert!(harness.pane_focused(pane_id));
+
+    // The strip's own background does the same, as the WebView's mouse-down
+    // handler on the connection header does.
+    assert!(harness.click(SFTP_BUTTON_ID));
+    harness.wait_loaded(&tab_id);
+    assert!(harness.shown(DRAWER_ID));
+    assert!(harness.click(HEADER_ID));
+    assert!(!harness.shown(DRAWER_ID));
+    assert!(harness.pane_focused(pane_id));
+}
+
+/// The pin choice a tab's saved record holds, as the header writes it.
+fn pinned(harness: &mut Harness<'_>, pane_id: usize) -> Option<bool> {
+    let choice = harness.read(|workspace, _| {
+        workspace
+            .tabs
+            .get(pane_id)
+            .map(|tab| tab.saved.connection_header_pinned)
+    });
+    choice.flatten()
 }

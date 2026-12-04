@@ -7,7 +7,15 @@
 //! opened. The requests that change the server's files run in `actions.rs`.
 
 mod actions;
+mod archive;
+mod edit;
+mod external;
+mod search;
+mod sudo;
 pub mod transfers;
+
+#[cfg(test)]
+mod extra_tests;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -120,7 +128,8 @@ impl SftpDrawerController {
                     .or_insert_with(|| SftpDrawerState::with_generation(preferences, seed));
                 state.open = !state.open;
                 let open = state.open;
-                let load = (open && state.history.index < 0).then(|| state.begin_load(None));
+                let load =
+                    (open && state.history.index < 0).then(|| state.begin_load_at(None, None));
                 (open, load)
             };
             if let Some(generation) = load {
@@ -129,6 +138,7 @@ impl SftpDrawerController {
             (open, load)
         };
         if let Some(generation) = load {
+            let connection = self.connection_for(tab_id, &connection);
             self.spawn_load(tab_id.to_owned(), connection, None, generation);
         }
         open
@@ -415,12 +425,24 @@ impl SftpDrawerController {
             if !state.open {
                 return false;
             }
-            let generation = state.begin_load(history_target);
+            let generation = state.begin_load_at(history_target, path.clone());
             shared.next_generation = generation;
             generation
         };
+        let connection = self.connection_for(tab_id, &connection);
         self.spawn_load(tab_id.to_owned(), connection, path, generation);
         true
+    }
+
+    /// The connection options a tab's requests carry: the ones the window
+    /// passed, with sudo when its drawer works as root.
+    fn connection_for(
+        &self,
+        tab_id: &str,
+        connection: &PtyConnectionOptions,
+    ) -> PtyConnectionOptions {
+        self.with_state(tab_id, |state| state.effective_connection(connection))
+            .unwrap_or_else(|| connection.clone())
     }
 
     /// Replaces the loader that answers directory requests, for window tests.
@@ -508,7 +530,7 @@ fn begin_refresh(shared: &mut Shared, tab_id: &str) -> Option<(u64, String)> {
         return None;
     }
     let path = state.current_path.clone();
-    let generation = state.begin_load(None);
+    let generation = state.begin_load_at(None, Some(path.clone()));
     shared.next_generation = generation;
     Some((generation, path))
 }

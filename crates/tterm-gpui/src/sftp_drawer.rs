@@ -8,11 +8,15 @@
 //! tested without a window.
 
 mod actions;
+pub mod column_widths;
 mod context_menu;
 pub mod controller;
 mod dialog_actions;
 pub mod dialog_state;
 pub mod dialogs;
+pub mod edit_state;
+pub(crate) mod external_edits_menu;
+pub mod external_state;
 pub(crate) mod header;
 pub mod loader;
 pub(crate) mod operations;
@@ -20,6 +24,9 @@ pub mod panel;
 pub(crate) mod path_bar;
 pub(crate) mod resize;
 pub(crate) mod row;
+pub(crate) mod search_bar;
+pub mod search_state;
+pub(crate) mod search_status;
 pub mod selection;
 pub mod state;
 pub(crate) mod table;
@@ -29,6 +36,8 @@ pub mod transfers;
 
 #[cfg(test)]
 mod dialog_tests;
+#[cfg(test)]
+mod extra_state_tests;
 #[cfg(test)]
 mod operations_tests;
 #[cfg(test)]
