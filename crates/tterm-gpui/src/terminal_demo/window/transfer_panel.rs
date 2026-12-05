@@ -20,7 +20,8 @@ use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::theme::Theme;
 
 use super::live_theme::WindowSurfaces;
-use super::{Prototype, sftp_panel};
+use super::{Prototype, broadcast_panel, command_tools, sftp_panel};
+use crate::config_state::ConfigState;
 use crate::locale::Locale;
 use crate::sftp_drawer::controller::transfer_retry::{TransferLifecycleEvent, TransferObserver};
 use crate::sftp_drawer::panel::SftpDrawerView;
@@ -29,25 +30,32 @@ use crate::transfer_manager::{
     CancelHook, CloseHook, RetryHook, TransferManagerHooks, TransferManagerView,
 };
 
-/// Builds the window's SFTP drawer and the transfer manager that listens on
-/// it.
+/// Builds the window's SFTP drawer, the transfer manager that listens on it,
+/// the command library and compose bar, and the broadcast manager.
 ///
-/// The manager outlives every tab, so it is installed once with the drawer and
-/// hears each transfer through the drawer's lifecycle observer.
+/// Every surface outlives the workspace tabs, so it is installed once here
+/// with weak handles back to the window.
 pub(super) fn new_surfaces(
     locale: Entity<Locale>,
     theme: Theme,
     services: Arc<AppServices>,
+    config: &Entity<ConfigState>,
     cx: &mut Context<Prototype>,
 ) -> WindowSurfaces {
-    let sftp_drawer = sftp_panel::new_drawer(locale.clone(), theme, services, cx);
+    let sftp_drawer = sftp_panel::new_drawer(locale.clone(), theme, Arc::clone(&services), cx);
     cx.observe(&sftp_drawer, |_, _, cx| cx.notify()).detach();
-    let transfer_manager = new_transfer_manager(locale, theme, &sftp_drawer, cx);
+    let transfer_manager = new_transfer_manager(locale.clone(), theme, &sftp_drawer, cx);
     cx.observe(&transfer_manager, |_, _, cx| cx.notify())
         .detach();
+    let broadcast =
+        broadcast_panel::new_surfaces(Arc::clone(&services), locale.clone(), theme, config, cx);
+    let command_tools =
+        command_tools::new_surfaces(locale, theme, services, broadcast.manager.clone(), cx);
     WindowSurfaces {
         sftp_drawer,
         transfer_manager,
+        command_tools,
+        broadcast,
     }
 }
 

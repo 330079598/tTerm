@@ -1,5 +1,7 @@
 //! Native workspace actions share one focus transition for the mouse and keymap.
 
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
@@ -15,14 +17,15 @@ use super::keyboard::tab_position;
 use super::split_state::{Edge, FOCUS_ACTIONS};
 use super::tab_card;
 use super::tab_context_menu::TabMenuTarget;
-use super::{
-    CommandSpec, KeymapRouter, Prototype, TabLaunch, TitleUpdate, WindowTab, classify_title_update,
-};
+use super::title::{TitleUpdate, classify_title_update};
+use super::{CommandSpec, KeymapRouter, Prototype, TabLaunch, WindowTab};
+use crate::terminal_demo::binding::TabBinding;
 
 pub(super) fn register_actions(router: &KeymapRouter) {
     use KeymapActionId::{
-        SettingsOpen, TabsCloseActive, TabsNext, TabsPrev, TabsSwitchToNth, TerminalFind,
-        WorkspaceNewTab, WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
+        BroadcastTogglePanel, CommandLibraryOpen, SettingsOpen, TabsCloseActive, TabsNext,
+        TabsPrev, TabsSwitchToNth, TerminalFind, TerminalToggleComposer, WorkspaceNewTab,
+        WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
         WorkspaceTogglePaneZoom,
     };
     for action in [
@@ -36,6 +39,9 @@ pub(super) fn register_actions(router: &KeymapRouter) {
         WorkspaceTogglePaneZoom,
         SettingsOpen,
         TerminalFind,
+        CommandLibraryOpen,
+        BroadcastTogglePanel,
+        TerminalToggleComposer,
     ]
     .into_iter()
     .chain(FOCUS_ACTIONS)
@@ -92,6 +98,26 @@ struct SessionCardSpec {
 impl Prototype {
     pub(super) fn visible_ids(&self) -> Vec<usize> {
         self.splits.visible_ids(self.tabs.active_id())
+    }
+
+    /// The binding of the tab whose session has `tab_id`.
+    pub(super) fn tab_binding(&self, tab_id: &str) -> Option<Rc<TabBinding>> {
+        self.tabs.ordered().find_map(|(_, tab)| {
+            tab.binding
+                .as_ref()
+                .filter(|binding| binding.tab_id() == tab_id)
+                .cloned()
+        })
+    }
+
+    /// The position of the tab whose session has `tab_id`.
+    pub(super) fn tab_index_for(&self, tab_id: &str) -> Option<usize> {
+        self.tabs.ordered().find_map(|(id, tab)| {
+            tab.binding
+                .as_ref()
+                .is_some_and(|binding| binding.tab_id() == tab_id)
+                .then_some(id)
+        })
     }
 
     /// Keeps the tab collection in the same order as the strip's cards.

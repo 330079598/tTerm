@@ -52,6 +52,13 @@ impl super::Prototype {
                 cx.notify();
             }
         }
+        // A secret prompt must not take the keystrokes that answer it into the
+        // broadcast targets, so a live source stops before the user types.
+        if let AppEvent::Ssh(SshEvent::AuthPrompt { payload, .. }) = &event
+            && payload.prompts.iter().any(|field| !field.echo)
+        {
+            self.stop_broadcast_for_secret_prompt(binding.tab_id(), cx);
+        }
         if !handle_event(binding, event, services) {
             return;
         }

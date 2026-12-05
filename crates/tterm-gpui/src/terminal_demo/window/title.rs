@@ -3,7 +3,25 @@
 use gpui_kit::{App, Window};
 use tterm_core::i18n::keys;
 
-use super::{DEFAULT_TITLE, Prototype};
+use super::DEFAULT_TITLE;
+use super::Prototype;
+
+/// A pending title update: either the parser's default marker, which resolves
+/// in the current language, or a program-supplied title kept verbatim.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum TitleUpdate {
+    Default,
+    Program(String),
+}
+
+/// Folds the title a session reported into the update the card applies.
+pub(super) fn classify_title_update(pending: Option<String>) -> Option<TitleUpdate> {
+    match pending {
+        Some(title) if title == DEFAULT_TITLE => Some(TitleUpdate::Default),
+        Some(title) => Some(TitleUpdate::Program(title)),
+        None => None,
+    }
+}
 
 impl Prototype {
     /// The window title for a tab that has not set its own.

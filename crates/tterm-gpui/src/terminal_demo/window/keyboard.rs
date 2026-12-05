@@ -36,6 +36,23 @@ impl Prototype {
         if self.handle_modal_key(event, window, cx) {
             return;
         }
+        // The command library is a modal: Escape closes its topmost dialog and
+        // every other key belongs to its own fields, never to the workspace.
+        if self.command_library_is_open(cx) {
+            if event.keystroke.key == "escape" {
+                self.dismiss_command_library_escape(window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        // The broadcast panel floats above every page, so Escape closes its
+        // confirmation first and the panel second.
+        if event.keystroke.key == "escape" && self.dismiss_broadcast_escape(window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         // The transfer panel floats above every page, so Escape closes it
         // before it reaches the workspace, the settings page or the tunnels.
         if event.keystroke.key == "escape" && self.dismiss_transfer_overlay(window, cx) {
@@ -211,21 +228,34 @@ impl Prototype {
             cx.stop_propagation();
             return;
         }
-        // A chord belongs to the workspace only while a terminal holds focus,
-        // so typing in any other field is never re-routed.
-        if !self
+        // A chord belongs to the workspace only while a terminal holds focus.
+        // The compose bar may also own the keyboard, and the three chords that
+        // open or close a window surface must still reach them from there.
+        let pane_focused = self
             .tabs
             .active()
             .view
             .read(cx)
             .focus_handle()
-            .is_focused(window)
-        {
-            return;
-        }
+            .is_focused(window);
+        let composer_focused = self
+            .ui
+            .command_tools
+            .composer
+            .read(cx)
+            .has_focus(window, cx);
         let Some(action) = self.factory.keymap.dispatch(event) else {
             return;
         };
+        let from_composer = matches!(
+            action,
+            KeymapActionId::TerminalToggleComposer
+                | KeymapActionId::CommandLibraryOpen
+                | KeymapActionId::BroadcastTogglePanel
+        );
+        if !pane_focused && !(composer_focused && from_composer) {
+            return;
+        }
         if self.run_workspace_action(action, event, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
@@ -248,6 +278,11 @@ impl Prototype {
             KeymapActionId::WorkspaceRestoreSingleGroup => self.restore_single_group(window, cx),
             KeymapActionId::WorkspaceChooseLayout => self.open_layout_templates(window, cx),
             KeymapActionId::SettingsOpen => self.open_settings(window, cx),
+            KeymapActionId::CommandLibraryOpen => self.toggle_command_library(window, cx),
+            KeymapActionId::BroadcastTogglePanel => {
+                self.toggle_broadcast_panel(window, cx);
+            }
+            KeymapActionId::TerminalToggleComposer => self.toggle_command_composer(window, cx),
             KeymapActionId::TerminalFind => self.open_search(window, cx),
             KeymapActionId::TabsCloseActive => self.close_tab(self.tabs.active_id(), window, cx),
             KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {

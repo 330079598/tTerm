@@ -413,7 +413,7 @@ impl Prototype {
     /// generation behind the view changes. The automatic retry policy stays
     /// with the core supervisor (P2-21); this is the explicit attempt the
     /// strip's Reconnect button starts.
-    fn reconnect_tab(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+    pub(super) fn reconnect_tab(&mut self, tab_id: usize, cx: &mut Context<Self>) {
         let Some(connection) = self
             .tabs
             .get(tab_id)

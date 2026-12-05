@@ -7,7 +7,13 @@ use std::sync::{Arc, Mutex};
 mod agent_resume;
 mod agent_resume_notice;
 use agent_resume::controller::{AttachOptions, Controller};
+#[cfg(all(feature = "automation", debug_assertions))]
+mod automation;
 mod background;
+mod broadcast_panel;
+#[cfg(test)]
+mod command_broadcast_tests;
+mod command_tools;
 mod connection_header;
 mod context_menu;
 mod drag;
@@ -74,11 +80,11 @@ mod tunnel_page_flow_tests;
 mod tunnel_page_tests;
 use failed_tab::{FailedTab, failed, saved_agent_resume};
 use history::{history_capacity, subscribe_history};
-use live_theme::{Subscriptions, is_dark_appearance};
+use live_theme::{Subscriptions, WindowUi, is_dark_appearance};
 use tabs::Tabs;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Rgba, Task, Window, WindowBackgroundAppearance, div, px};
+use gpui_kit::{App, Entity, Task, Window, WindowBackgroundAppearance, div, px};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::agent_status::AgentResumeSession;
 #[cfg(test)]
@@ -97,7 +103,6 @@ use tterm_terminal::terminal::Config;
 #[cfg(test)]
 use tterm_terminal::terminal::Terminal;
 use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
-use tterm_ui::tokens::theme::Theme;
 
 use self::context_menu::{PaneContextMenu, view_handler};
 use super::binding::jump_route::JumpHostRouteInfo;
@@ -218,56 +223,6 @@ impl WindowTab {
 }
 
 impl Prototype {
-    #[cfg(all(feature = "automation", debug_assertions))]
-    pub(super) fn automation_state(&self, cx: &App) -> String {
-        format!("title={}", self.logical_window_title(cx))
-    }
-
-    /// Opens the production saved-connections route for the capture.
-    #[cfg(all(feature = "automation", debug_assertions))]
-    pub(super) fn capture_open_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_saved_connections(window, cx);
-    }
-
-    /// Opens the production settings page for the capture.
-    ///
-    /// This uses the page's own open path, so the capture does not depend on
-    /// the route's private helper while the route is being split out.
-    #[cfg(all(feature = "automation", debug_assertions))]
-    pub(super) fn capture_open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ui
-            .settings_page
-            .update(cx, |page, cx| page.open(window, cx));
-        self.settings_tab_open = true;
-        self.settings_open = true;
-        cx.notify();
-    }
-
-    /// The state the visual-acceptance capture polls between actions.
-    ///
-    /// It is compiled only into the debug automation build and only reads
-    /// booleans and counts, so the capture can wait for the production views
-    /// instead of sleeping for a fixed time.
-    #[cfg(all(feature = "automation", debug_assertions))]
-    pub(super) fn capture_state(&self, cx: &App) -> String {
-        let (profiles_open, profiles_loading, profiles_count) =
-            self.ui.saved_connections.read(cx).capture_state(cx);
-        format!(
-            "settings_tab_open={}\nsettings_open={}\nsettings_fonts_loaded={}\nprofiles_open={profiles_open}\nprofiles_loading={profiles_loading}\nprofiles_count={profiles_count}\n",
-            self.settings_tab_open,
-            self.settings_open,
-            self.ui.settings_page.read(cx).capture_fonts_loaded(cx)
-        )
-    }
-
-    /// The automation endpoint's explicit fixture shutdown. Production close
-    /// entries use [`Self::handle_close_requested`]; captured fixtures keep
-    /// this direct final-save gate so they can end without a confirmation.
-    #[cfg(all(feature = "automation", debug_assertions))]
-    pub(super) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.begin_close(window, cx);
-    }
-
     fn new(
         cx: &mut Context<Self>,
         startup: PrototypeStartup,
@@ -320,7 +275,7 @@ impl Prototype {
         subscribe_history(cx, &config, &sessions).detach();
         let services = sessions.services();
         let surfaces =
-            transfer_panel::new_surfaces(locale.clone(), theme, Arc::clone(&services), cx);
+            transfer_panel::new_surfaces(locale.clone(), theme, Arc::clone(&services), &config, cx);
         let ui = WindowUi::new(
             locale.clone(),
             geometry,
@@ -375,6 +330,8 @@ impl Prototype {
         for subscription in prototype.subscribe_live_settings(cx) {
             subscription.detach();
         }
+        #[cfg(not(test))]
+        command_tools::load_recent_commands(&services, cx);
         prototype.spawn_event_loop(events, services, cx);
         prototype
     }
@@ -689,50 +646,14 @@ impl Prototype {
     }
 }
 
-struct WindowUi {
-    locale: Entity<Locale>,
-    geometry: Entity<WindowGeometry>,
-    theme: Theme,
-    /// The opaque interface background, painted by the frame when no blur is
-    /// on. The blur path tints the theme colour instead.
-    background: Rgba,
-    settings_page: Entity<SettingsPage>,
-    template_ui: Entity<TemplateUi>,
-    saved_connections: Entity<SavedConnectionsUi>,
-    tunnel_page: TunnelPage,
-    /// The tab strip's right-click menu, painted above the window frame.
-    tab_context_menu: tab_context_menu::TabContextMenu,
-    /// The SFTP drawer, drawn as a sheet over the active pane, installed once
-    /// the services exist.
-    sftp_drawer: Option<Entity<crate::sftp_drawer::panel::SftpDrawerView>>,
-    /// The window-wide transfer list, its title-bar trigger and its panel.
-    transfer_manager: Entity<crate::transfer_manager::TransferManagerView>,
-    /// The window's toasts, painted above every other surface.
-    toast_center: Entity<toast::ToastCenter>,
-}
-
-/// A pending title update: either the parser's default marker, which resolves
-/// in the current language, or a program-supplied title kept verbatim.
-#[derive(Debug, PartialEq, Eq)]
-enum TitleUpdate {
-    Default,
-    Program(String),
-}
-
-fn classify_title_update(pending: Option<String>) -> Option<TitleUpdate> {
-    match pending {
-        Some(title) if title == DEFAULT_TITLE => Some(TitleUpdate::Default),
-        Some(title) => Some(TitleUpdate::Program(title)),
-        None => None,
-    }
-}
-
 impl Render for Prototype {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_keymap_suppression(cx);
         self.sync_window_appearance(window, cx);
         self.observe_theme(window, cx);
         self.sync_layout_template_target(cx);
+        self.sync_broadcast_tabs(cx);
+        self.sync_command_tools(cx);
         let settings_open = self.settings_is_open();
         let tunnel_page_open = self.tunnel_page_is_open();
         let page_open = settings_open || tunnel_page_open;
@@ -748,6 +669,9 @@ impl Render for Prototype {
         } else if tunnel_page_open {
             self.tunnel_page(window, cx)
         } else {
+            let composer = (!page_open)
+                .then(|| self.command_composer_dock(cx))
+                .flatten();
             div()
                 .size_full()
                 .flex()
@@ -755,7 +679,13 @@ impl Render for Prototype {
                 .min_h(px(0.0))
                 .children(self.agent_resume_notice(cx))
                 .children(self.launch_dir_notice(cx))
-                .child(self.workspace_with_sftp(window, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(self.workspace_with_sftp(window, cx)),
+                )
+                .children(composer)
                 .into_any_element()
         };
         div()
@@ -778,6 +708,8 @@ impl Render for Prototype {
             .children((!page_open).then(|| self.ui.saved_connections.clone()))
             .children(self.sftp_overlay(window, cx))
             .children(self.transfer_overlay(window, cx))
+            .children(self.broadcast_overlay(window, cx))
+            .children(self.command_library_overlay(window, cx))
             .children(self.background_prompt(window, cx))
             .children(self.proxy_command_prompt(window, cx))
             .children(self.tunnel_host_key_prompt(window, cx))

@@ -22,7 +22,7 @@ use super::tab_context_menu::TabContextMenu;
 use super::template_ui::TemplateUi;
 use super::toast::ToastCenter;
 use super::tunnel_page::TunnelPage;
-use super::{Prototype, WindowUi};
+use super::{Prototype, broadcast_panel, command_tools};
 use crate::app_window::Platform;
 use crate::app_window::chrome::buttons::ControlLabels;
 use crate::app_window::chrome::shell;
@@ -196,6 +196,37 @@ pub(super) fn new_toast_center(
 pub(super) struct WindowSurfaces {
     pub(super) sftp_drawer: Entity<crate::sftp_drawer::panel::SftpDrawerView>,
     pub(super) transfer_manager: Entity<crate::transfer_manager::TransferManagerView>,
+    /// The command library, the compose bar and their shared recent list.
+    pub(super) command_tools: command_tools::CommandTools,
+    /// The broadcast panel, its trigger and the live-input relay.
+    pub(super) broadcast: broadcast_panel::BroadcastUi,
+}
+
+/// Every surface the window owns besides its session tabs.
+pub(super) struct WindowUi {
+    pub(super) locale: Entity<Locale>,
+    pub(super) geometry: Entity<WindowGeometry>,
+    pub(super) theme: Theme,
+    /// The opaque interface background, painted by the frame when no blur is
+    /// on. The blur path tints the theme colour instead.
+    pub(super) background: gpui_kit::Rgba,
+    pub(super) settings_page: Entity<SettingsPage>,
+    pub(super) template_ui: Entity<TemplateUi>,
+    pub(super) saved_connections: Entity<SavedConnectionsUi>,
+    pub(super) tunnel_page: TunnelPage,
+    /// The tab strip's right-click menu, painted above the window frame.
+    pub(super) tab_context_menu: TabContextMenu,
+    /// The SFTP drawer, drawn as a sheet over the active pane, installed once
+    /// the services exist.
+    pub(super) sftp_drawer: Option<Entity<crate::sftp_drawer::panel::SftpDrawerView>>,
+    /// The window-wide transfer list, its title-bar trigger and its panel.
+    pub(super) transfer_manager: Entity<crate::transfer_manager::TransferManagerView>,
+    /// The command library and the compose bar.
+    pub(super) command_tools: command_tools::CommandTools,
+    /// The broadcast manager and the live broadcast it installed.
+    pub(super) broadcast: broadcast_panel::BroadcastUi,
+    /// The window's toasts, painted above every other surface.
+    pub(super) toast_center: Entity<ToastCenter>,
 }
 
 impl WindowUi {
@@ -220,6 +251,8 @@ impl WindowUi {
             tab_context_menu: TabContextMenu::new(),
             sftp_drawer: Some(surfaces.sftp_drawer),
             transfer_manager: surfaces.transfer_manager,
+            command_tools: surfaces.command_tools,
+            broadcast: surfaces.broadcast,
             toast_center,
         }
     }
@@ -258,6 +291,18 @@ impl Prototype {
         self.ui.tab_context_menu.set_theme(ui_theme, cx);
         self.ui
             .transfer_manager
+            .update(cx, |manager, cx| manager.set_theme(ui_theme, cx));
+        self.ui
+            .command_tools
+            .library
+            .update(cx, |library, cx| library.set_theme(ui_theme, cx));
+        self.ui
+            .command_tools
+            .composer
+            .update(cx, |composer, cx| composer.set_theme(ui_theme, cx));
+        self.ui
+            .broadcast
+            .manager
             .update(cx, |manager, cx| manager.set_theme(ui_theme, cx));
         if let Some(drawer) = self.ui.sftp_drawer.clone() {
             drawer.update(cx, |drawer, cx| drawer.set_theme(ui_theme, cx));
@@ -433,10 +478,13 @@ impl Prototype {
         // or not a page tab is open; the tab strip carries the rest.
         let settings_button = self.settings_button(cx);
         let tunnels_button = self.tunnel_page_button(cx);
+        let command_library_button = self.command_library_button(cx);
         let tools = div()
             .flex()
             .items_center()
             .gap(px(4.0))
+            .child(command_library_button)
+            .child(self.broadcast_trigger(cx))
             // The transfer button hides itself while nothing has transferred.
             .children(self.transfer_trigger(cx))
             .child(tunnels_button)

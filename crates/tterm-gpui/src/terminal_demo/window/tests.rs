@@ -2,7 +2,8 @@ use tterm_core::config::AppConfig;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 
 use super::events::{attempt_ended, connection_state};
-use super::{DEFAULT_TITLE, TitleUpdate, classify_title_update, startup_config};
+use super::title::{TitleUpdate, classify_title_update};
+use super::{DEFAULT_TITLE, startup_config};
 use crate::terminal_demo::binding::scoped::ConnectionState;
 
 #[test]

@@ -95,6 +95,19 @@ impl Prototype {
                     .set_command_marks_enabled(changed.command_marks);
                 prototype.factory.keyboard = keyboard;
                 prototype.factory.sessions.set_default_cursor_shape(cursor);
+                // The command surfaces edit commands in the same font as the
+                // term, so a committed change reaches them too.
+                let family = saved.font_family.clone();
+                prototype
+                    .ui
+                    .command_tools
+                    .composer
+                    .update(cx, |composer, cx| {
+                        composer.set_font_family(family.clone(), cx);
+                    });
+                prototype.ui.broadcast.manager.update(cx, |manager, cx| {
+                    manager.set_font_family(family, cx);
+                });
                 for (_, tab) in prototype.tabs.ordered() {
                     tab.view.update(cx, |view, cx| {
                         view.set_keyboard_config(keyboard);

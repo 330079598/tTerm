@@ -51,8 +51,11 @@ impl Prototype {
     pub(super) fn subscribe_live_settings(&self, cx: &mut Context<Self>) -> [Subscription; 2] {
         let keymap = cx.subscribe(
             &self.factory.config,
-            |prototype, _, event: &KeymapChanged, _| {
+            |prototype, _, event: &KeymapChanged, cx| {
                 prototype.factory.keymap.set_config(&event.keymap);
+                // The broadcast trigger's tooltip names the chord that opens
+                // it, so an accepted edit reaches the bar too.
+                prototype.refresh_broadcast_shortcut(cx);
             },
         );
         let highlight = cx.subscribe(

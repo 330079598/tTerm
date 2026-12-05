@@ -313,7 +313,10 @@ impl Prototype {
                 frame.look.background_alpha,
             ));
         }
-        pane = pane.children(header).child(surface);
+        pane = pane
+            .children(header)
+            .children(self.broadcast_source_controls(tab_id, cx))
+            .child(surface);
         if frame.look.split && tab_id != frame.active && frame.look.dim_percent > 0 {
             // The veil is inert: it neither occludes nor handles the mouse, so
             // a click on the dimmed pane still focuses it. It stays below the
