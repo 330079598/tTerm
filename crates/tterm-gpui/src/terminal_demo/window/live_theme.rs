@@ -191,6 +191,13 @@ pub(super) fn new_toast_center(
     cx.new(|_| ToastCenter::new(theme, typography, max_visible, center_locale))
 }
 
+/// The window surfaces built after the pages: the SFTP drawer and the
+/// transfer manager that listens on it.
+pub(super) struct WindowSurfaces {
+    pub(super) sftp_drawer: Entity<crate::sftp_drawer::panel::SftpDrawerView>,
+    pub(super) transfer_manager: Entity<crate::transfer_manager::TransferManagerView>,
+}
+
 impl WindowUi {
     /// Builds the window UI with the theme it starts on.
     pub(super) fn new(
@@ -198,6 +205,7 @@ impl WindowUi {
         geometry: Entity<WindowGeometry>,
         theme: &ResolvedTheme,
         pages: WindowUiPages,
+        surfaces: WindowSurfaces,
         toast_center: Entity<ToastCenter>,
     ) -> Self {
         Self {
@@ -210,7 +218,8 @@ impl WindowUi {
             saved_connections: pages.saved_connections,
             tunnel_page: pages.tunnel_page,
             tab_context_menu: TabContextMenu::new(),
-            sftp_drawer: None,
+            sftp_drawer: Some(surfaces.sftp_drawer),
+            transfer_manager: surfaces.transfer_manager,
             toast_center,
         }
     }
@@ -246,6 +255,9 @@ impl Prototype {
         });
         self.ui.tunnel_page.set_theme(ui_theme, cx);
         self.ui.tab_context_menu.set_theme(ui_theme, cx);
+        self.ui
+            .transfer_manager
+            .update(cx, |manager, cx| manager.set_theme(ui_theme, cx));
         if let Some(drawer) = self.ui.sftp_drawer.clone() {
             drawer.update(cx, |drawer, cx| drawer.set_theme(ui_theme, cx));
         }
@@ -424,6 +436,8 @@ impl Prototype {
             .flex()
             .items_center()
             .gap(px(4.0))
+            // The transfer button hides itself while nothing has transferred.
+            .children(self.transfer_trigger(cx))
             .child(tunnels_button)
             .child(settings_button);
         let control_labels = ControlLabels::from_locale(self.ui.locale.read(cx));

@@ -29,8 +29,9 @@ use tterm_core::sftp::internal::api::permissions::operations::{
 };
 use tterm_core::sftp::internal::api::upload::operations::{
     SftpCancelUploadDependencies, SftpCancelUploadInput, SftpCheckUploadConflictsDependencies,
-    SftpCheckUploadConflictsInput, SftpUploadPathsDependencies, SftpUploadPathsInput,
-    sftp_cancel_upload_service, sftp_check_upload_conflicts_service, sftp_upload_paths_service,
+    SftpCheckUploadConflictsInput, SftpUploadFileDependencies, SftpUploadFileInput,
+    SftpUploadPathsDependencies, SftpUploadPathsInput, sftp_cancel_upload_service,
+    sftp_check_upload_conflicts_service, sftp_upload_file_service, sftp_upload_paths_service,
 };
 
 use super::{
@@ -39,7 +40,8 @@ use super::{
     SftpCreateDirectory, SftpCreateDirectoryRequest, SftpDeleteBatch, SftpDeleteBatchRequest,
     SftpDeletePreview, SftpDeletePreviewRequest, SftpDownloadFile, SftpDownloadFileRequest,
     SftpDownloadPaths, SftpDownloadPathsRequest, SftpRename, SftpRenameRequest, SftpSetPermissions,
-    SftpSetPermissionsRequest, SftpUploadBatchOutcome, SftpUploadPaths, SftpUploadPathsRequest,
+    SftpSetPermissionsRequest, SftpUploadBatchOutcome, SftpUploadFile, SftpUploadFileRequest,
+    SftpUploadPaths, SftpUploadPathsRequest,
 };
 
 pub(super) fn live_create_directory(services: Arc<AppServices>) -> SftpCreateDirectory {
@@ -283,6 +285,32 @@ pub(super) fn live_download_file(services: Arc<AppServices>) -> SftpDownloadFile
                     transfer_id: request.transfer_id,
                     remote_path: request.remote_path,
                     local_path: request.local_path,
+                },
+            )
+            .await
+        })
+    })
+}
+
+pub(super) fn live_upload_file(services: Arc<AppServices>) -> SftpUploadFile {
+    Arc::new(move |request: SftpUploadFileRequest| {
+        let services = Arc::clone(&services);
+        Box::pin(async move {
+            sftp_upload_file_service(
+                SftpUploadFileDependencies {
+                    context: connection_context::sftp(&services),
+                    prompts: Arc::clone(&services.shared.prompts),
+                    secrets: services.shared.secrets.clone(),
+                    pool: Arc::clone(&services.sftp.pool),
+                    cancel: services.sftp.transfer_cancel.clone(),
+                    events: Arc::clone(&services.shared.events),
+                },
+                SftpUploadFileInput {
+                    tab_id: request.tab_id,
+                    connection: Some(request.connection),
+                    local_path: request.local_path,
+                    remote_path: request.remote_path,
+                    transfer_id: request.transfer_id,
                 },
             )
             .await

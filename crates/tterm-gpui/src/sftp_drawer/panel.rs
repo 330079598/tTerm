@@ -36,6 +36,7 @@ use tterm_ui::tokens::theme::Theme;
 
 use super::column_widths::{SFTP_COLUMN_COUNT, SftpColumnWidths};
 use super::context_menu::SftpEntryMenu;
+use super::controller::transfer_retry::TransferObserver;
 use super::controller::{SftpDrawerController, SftpWake};
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::dialogs::{self, DialogInput};
@@ -221,10 +222,14 @@ impl SftpDrawerView {
         view
     }
 
-    /// The controller the window's tests read a tab's state from.
-    #[cfg(test)]
+    /// The controller the window and its tests read a tab's state from.
     pub(crate) fn controller(&self) -> Arc<SftpDrawerController> {
         Arc::clone(&self.controller)
+    }
+
+    /// Records the observer the window's transfer manager listens on.
+    pub(crate) fn set_transfer_observer(&self, observer: TransferObserver) {
+        self.controller.set_transfer_observer(observer);
     }
 
     fn create(

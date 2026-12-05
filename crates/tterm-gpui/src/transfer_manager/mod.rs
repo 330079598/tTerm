@@ -1,0 +1,343 @@
+//! The transfer manager: a title-bar button, a floating panel and the
+//! window-scoped state behind both.
+//!
+//! The store is a pure state machine over the SFTP service's transfer events;
+//! the view reads it and forwards the user's actions to the window through
+//! [`TransferManagerHooks`]. The panel is mounted as an overlay at the window
+//! root, so it is never clipped by the title bar that owns the trigger.
+
+use std::rc::Rc;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, Render, ScrollHandle, Window, div};
+use tterm_core::events::sftp::SftpEvent;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_core::sftp::view::transfer::TransferDirection;
+use tterm_ui::tokens::theme::Theme;
+
+use self::store::{DownloadBatchRegistration, TransferRetry, TransferStore, now_unix_ms};
+use crate::locale::Locale;
+
+pub mod item;
+pub mod panel;
+pub mod store;
+pub mod trigger;
+
+#[cfg(test)]
+mod tests;
+
+/// Cancels one transfer, given its id and whether it is a remote command that
+/// needs the remote-operation cancel instead of the upload cancel.
+pub type CancelHook = Rc<dyn Fn(String, bool, &mut App)>;
+/// Re-runs a failed or cancelled transfer from its recorded inputs.
+pub type RetryHook = Rc<dyn Fn(String, TransferRetry, &mut App)>;
+/// Restores the terminal's focus after the panel closes.
+pub type CloseHook = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What the window does when the panel's buttons are pressed.
+///
+/// The view never talks to the SFTP service: the window owns the tab bindings
+/// and the service calls, and hands them to the panel as these callbacks.
+#[derive(Clone)]
+pub struct TransferManagerHooks {
+    /// Cancels one transfer.
+    pub on_cancel: CancelHook,
+    /// Re-runs a failed or cancelled transfer.
+    pub on_retry: RetryHook,
+    /// Runs after the panel closes. The hook must not update the panel again.
+    pub on_close: Option<CloseHook>,
+}
+
+/// The title-bar transfer button and its floating panel.
+pub struct TransferManagerView {
+    /// The transfer rows, shared with every tab in the window.
+    pub(super) store: TransferStore,
+    /// The language every label is read in.
+    pub(super) locale: Entity<Locale>,
+    /// The palette the trigger and the panel draw with.
+    pub(super) theme: Theme,
+    /// Whether the floating panel is on screen.
+    open: bool,
+    /// What the buttons ask the window to do.
+    pub(super) hooks: TransferManagerHooks,
+    /// Keeps the panel's scroll position across renders.
+    pub(super) scroll_handle: ScrollHandle,
+}
+
+impl TransferManagerView {
+    /// Builds the view with an empty transfer list.
+    pub fn new(
+        locale: Entity<Locale>,
+        theme: Theme,
+        hooks: TransferManagerHooks,
+        _cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            store: TransferStore::new(),
+            locale,
+            theme,
+            open: false,
+            hooks,
+            scroll_handle: ScrollHandle::new(),
+        }
+    }
+
+    /// Repaints with a new palette without touching any transfer state.
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        cx.notify();
+    }
+
+    /// Whether the floating panel is on screen.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Opens or closes the panel.
+    pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open {
+            self.close(window, cx);
+            return;
+        }
+        if self.store.visible_top_level().is_empty() {
+            return;
+        }
+        self.open = true;
+        cx.notify();
+    }
+
+    /// Closes the panel and reports whether it was open.
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.open {
+            return false;
+        }
+        self.open = false;
+        cx.notify();
+        if let Some(hook) = self.hooks.on_close.clone() {
+            hook(window, cx);
+        }
+        true
+    }
+
+    /// Folds one SFTP event into the transfer list.
+    ///
+    /// Returns whether the event was a transfer event. Events for other
+    /// features, such as external edits, are left to their own handlers.
+    pub fn handle_sftp_event(&mut self, event: &SftpEvent, cx: &mut Context<Self>) -> bool {
+        if !self.store.apply_sftp_event(event) {
+            return false;
+        }
+        self.after_store_change(cx);
+        true
+    }
+
+    /// Registers a single-file download the caller is about to start.
+    pub fn register_download_file(
+        &mut self,
+        id: &str,
+        tab_id: &str,
+        file_name: &str,
+        remote_path: &str,
+        local_path: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.store.register_download_file(
+            id,
+            tab_id,
+            file_name,
+            remote_path,
+            local_path,
+            now_unix_ms(),
+        );
+        self.after_store_change(cx);
+        true
+    }
+
+    /// Registers a download batch the caller is about to start.
+    pub fn register_download_batch(
+        &mut self,
+        registration: DownloadBatchRegistration,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.store
+            .register_download_batch(registration, now_unix_ms());
+        self.after_store_change(cx);
+        true
+    }
+
+    /// Records the outcome of a download the caller started manually.
+    pub fn finish_download(
+        &mut self,
+        id: &str,
+        outcome: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.store.finish_download(id, outcome, now_unix_ms());
+        self.after_store_change(cx);
+    }
+
+    /// Registers a server command that reports no start event of its own.
+    pub fn register_remote_operation(
+        &mut self,
+        id: &str,
+        tab_id: &str,
+        direction: TransferDirection,
+        file_name: &str,
+        remote_path: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.store.register_remote_operation(
+            id,
+            tab_id,
+            direction,
+            file_name,
+            remote_path,
+            now_unix_ms(),
+        );
+        self.after_store_change(cx);
+        true
+    }
+
+    /// Records the outcome of a server command.
+    pub fn finish_remote_operation(
+        &mut self,
+        id: &str,
+        outcome: Result<bool, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.store
+            .finish_remote_operation(id, outcome, now_unix_ms());
+        self.after_store_change(cx);
+    }
+
+    /// Whether any transfer, including a batch child, is still active.
+    pub fn has_active_transfers(&self) -> bool {
+        self.store.has_active()
+    }
+
+    /// One transfer's row, for the window's end-to-end transfer tests.
+    #[cfg(test)]
+    pub(crate) fn task(&self, id: &str) -> Option<store::TransferTask> {
+        self.store.task(id).cloned()
+    }
+
+    /// The title-bar summary the trigger draws, for the window's tests.
+    #[cfg(test)]
+    pub(crate) fn summary(&self) -> tterm_core::sftp::view::transfer::TransferSummary {
+        self.store.summary()
+    }
+
+    /// Cancels one row and forwards the request to the window.
+    pub(super) fn cancel_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some((id, is_remote)) = self.store.mark_cancelled(id, now_unix_ms()) {
+            (self.hooks.on_cancel)(id, is_remote, cx);
+            self.after_store_change(cx);
+        }
+    }
+
+    /// Resets one row and asks the window to run it again.
+    pub(super) fn retry_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(target) = self.store.retry_target(id) {
+            self.store.prepare_retry(id, now_unix_ms());
+            (self.hooks.on_retry)(id.to_owned(), target, cx);
+            self.after_store_change(cx);
+        }
+    }
+
+    /// Drops one row, and its children when it is a batch.
+    pub(super) fn remove_task(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.store.remove(id) {
+            self.finish_mutation(window, cx);
+        }
+    }
+
+    /// Drops every finished row while keeping the active ones.
+    pub(super) fn clear_completed_transfers(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.store.clear_completed() {
+            self.finish_mutation(window, cx);
+        }
+    }
+
+    /// Repaints after a row is removed, closing the panel through its close
+    /// hook when the last row went with it.
+    fn finish_mutation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.store.visible_top_level().is_empty() {
+            if self.open {
+                self.close(window, cx);
+            } else {
+                cx.notify();
+            }
+            return;
+        }
+        self.after_store_change(cx);
+    }
+
+    /// Opens or closes one batch's files.
+    pub(super) fn toggle_expanded(&mut self, batch_id: &str, cx: &mut Context<Self>) {
+        self.store.toggle_batch_expanded(batch_id);
+        cx.notify();
+    }
+
+    /// Repaints after a store change, hiding the panel once it is empty.
+    fn after_store_change(&mut self, cx: &mut Context<Self>) {
+        if self.store.visible_top_level().is_empty() {
+            self.open = false;
+        }
+        cx.notify();
+    }
+
+    /// Translates one label in the window's current language.
+    pub(super) fn text(&self, cx: &App, key: TranslationKey) -> String {
+        self.locale.read(cx).text(key).unwrap_or_else(|error| {
+            eprintln!("tterm-gpui: failed to translate a transfer manager label: {error}");
+            key.as_str().to_owned()
+        })
+    }
+
+    /// Translates one plural label with its count.
+    pub(super) fn text_count(&self, cx: &App, key: TranslationKey, count: usize) -> String {
+        let request = TranslationRequest::new(key).count(count as f64);
+        self.text_with(cx, request)
+    }
+
+    /// Translates one request with interpolation arguments.
+    pub(super) fn text_with(&self, cx: &App, request: TranslationRequest<'_>) -> String {
+        let key = request.key;
+        self.locale
+            .read(cx)
+            .translate(request)
+            .unwrap_or_else(|error| {
+                eprintln!("tterm-gpui: failed to translate a transfer manager label: {error}");
+                key.as_str().to_owned()
+            })
+    }
+}
+
+impl Render for TransferManagerView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let trigger = self.trigger_element(cx);
+        let overlay = self.overlay_element(window, cx);
+        div()
+            .size_full()
+            .relative()
+            .children(trigger)
+            .children(overlay)
+    }
+}
+
+/// A trigger tooltip's percent, rounded down as the WebView's trigger does.
+pub(super) fn progress_percent(progress: Option<f64>) -> Option<f64> {
+    progress.map(|fraction| (fraction * 100.0).floor())
+}
+
+/// The interpolation argument used for a trigger's percentage.
+pub(super) fn percent_argument(percent: f64) -> (&'static str, ArgumentValue<'static>) {
+    ("percent", ArgumentValue::Number(percent))
+}

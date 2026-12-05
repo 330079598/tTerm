@@ -22,4 +22,5 @@ pub mod sftp_drawer;
 mod tab_appearance_setting;
 pub mod terminal_demo;
 mod theme_setting;
+pub mod transfer_manager;
 mod window_appearance_setting;

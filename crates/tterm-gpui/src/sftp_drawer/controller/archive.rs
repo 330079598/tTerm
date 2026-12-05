@@ -17,11 +17,13 @@ use tterm_core::sftp::view::archive::{
     archive_format_of, common_parent, default_archive_name, default_extract_destination,
 };
 use tterm_core::sftp::view::paths::{join_remote_path, parent_remote_path};
+use tterm_core::sftp::view::transfer::TransferDirection;
 
 use super::super::dialog_state::SftpDialogState;
 use super::super::operations::extra::{SftpCompressEntriesRequest, SftpExtractArchiveRequest};
 use super::super::state::SftpStatusNotice;
 use super::actions::refresh_listing;
+use super::transfer_retry::{TransferLifecycleEvent, emit};
 use super::{SftpDrawerController, Shared, begin_refresh};
 
 /// Why entries that sit in several folders cannot go into one archive.
@@ -123,16 +125,34 @@ impl SftpDrawerController {
         let shared = Arc::clone(&self.shared);
         let wake = Arc::clone(&self.wake);
         let tab = tab_id.to_owned();
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        emit(
+            &self.shared,
+            TransferLifecycleEvent::RemoteOpStarted {
+                id: operation_id.clone(),
+                tab_id: tab.clone(),
+                direction: TransferDirection::Compress,
+                file_name: name,
+                remote_path: directory,
+            },
+        );
         self.runtime.spawn(async move {
             let request = SftpCompressEntriesRequest {
                 tab_id: tab.clone(),
                 connection: connection.clone(),
-                operation_id: uuid::Uuid::new_v4().to_string(),
+                operation_id: operation_id.clone(),
                 request,
             };
             let outcome = (compress)(request)
                 .await
                 .map(|result| operation_cancelled(&result));
+            emit(
+                &shared,
+                TransferLifecycleEvent::RemoteOpFinished {
+                    id: operation_id,
+                    outcome: outcome.clone(),
+                },
+            );
             let refresh = apply_archive_outcome(&shared, &tab, outcome, success);
             if let Some((generation, path)) = refresh {
                 refresh_listing(&loader, &shared, &tab, connection, generation, path).await;
@@ -188,16 +208,34 @@ impl SftpDrawerController {
         let shared = Arc::clone(&self.shared);
         let wake = Arc::clone(&self.wake);
         let tab = tab_id.to_owned();
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        emit(
+            &self.shared,
+            TransferLifecycleEvent::RemoteOpStarted {
+                id: operation_id.clone(),
+                tab_id: tab.clone(),
+                direction: TransferDirection::Extract,
+                file_name: entry.name,
+                remote_path: destination,
+            },
+        );
         self.runtime.spawn(async move {
             let request = SftpExtractArchiveRequest {
                 tab_id: tab.clone(),
                 connection: connection.clone(),
-                operation_id: uuid::Uuid::new_v4().to_string(),
+                operation_id: operation_id.clone(),
                 request,
             };
             let outcome = (extract)(request)
                 .await
                 .map(|result| operation_cancelled(&result));
+            emit(
+                &shared,
+                TransferLifecycleEvent::RemoteOpFinished {
+                    id: operation_id,
+                    outcome: outcome.clone(),
+                },
+            );
             let refresh = apply_archive_outcome(&shared, &tab, outcome, success);
             if let Some((generation, path)) = refresh {
                 refresh_listing(&loader, &shared, &tab, connection, generation, path).await;

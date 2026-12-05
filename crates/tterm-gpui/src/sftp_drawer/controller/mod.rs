@@ -12,6 +12,7 @@ mod edit;
 mod external;
 mod search;
 mod sudo;
+pub mod transfer_retry;
 pub mod transfers;
 
 #[cfg(test)]
@@ -26,6 +27,7 @@ use tterm_core::services::AppServices;
 use tterm_core::sftp::internal::types::SftpDirectoryListing;
 use tterm_core::sftp::view::sort::{SftpSortColumn, SftpViewPreferences};
 
+use self::transfer_retry::TransferObserver;
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::loader::{SftpDirectoryLoader, SftpListRequest, live_sftp_loader, release_tab_sftp};
 use super::operations::SftpOperations;
@@ -42,6 +44,9 @@ struct Shared {
     tabs: HashMap<String, SftpDrawerState>,
     /// The newest generation handed to any tab.
     next_generation: u64,
+    /// Who hears about every transfer the drawer starts, once the window
+    /// installs its transfer manager.
+    observer: Option<TransferObserver>,
 }
 
 /// The SFTP drawers of one window.
@@ -106,6 +111,7 @@ impl SftpDrawerController {
                 preferences: tterm_core::sftp::view::sort::DEFAULT_SFTP_VIEW_PREFERENCES,
                 tabs: HashMap::new(),
                 next_generation: 0,
+                observer: None,
             })),
         }
     }

@@ -4,11 +4,11 @@
 //! cannot miss a production reference that was added to this registry. The
 //! General settings page's keys live in [`general`], the proxies page's in
 //! [`proxies`], the SFTP drawer's in [`sftp`], the Port Forwarding page's in
-//! [`tunnels`], the security settings page's in [`security`], and the window
-//! controls, the workspace pane controls and the tab context menu's in
-//! [`window`], and the Window Appearance and Pane Appearance page's in
-//! [`window_appearance`]; each has its own `ALL` that the catalogue test checks
-//! with this one.
+//! [`tunnels`], the security settings page's in [`security`], the transfer
+//! manager's in [`transfer`], and the window controls, the workspace pane
+//! controls and the tab context menu's in [`window`], and the Window Appearance
+//! and Pane Appearance page's in [`window_appearance`]; each has its own `ALL`
+//! that the catalogue test checks with this one.
 
 use super::translate::TranslationKey;
 
@@ -28,6 +28,7 @@ pub mod proxies;
 pub mod security;
 pub mod sftp;
 pub mod tab_appearance;
+pub mod transfer;
 pub mod tunnels;
 pub mod window;
 pub mod window_appearance;

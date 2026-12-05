@@ -62,6 +62,13 @@ pub struct RemoteOperationResult {
     cancelled: bool,
 }
 
+impl RemoteOperationResult {
+    /// A finished server command, and whether the user cancelled it.
+    pub fn new(cancelled: bool) -> Self {
+        Self { cancelled }
+    }
+}
+
 fn check_outcome(
     outcome: &ScriptOutcome,
     script: &ArchiveScript,

@@ -648,6 +648,18 @@ fn the_upload_buttons_open_the_native_pickers(cx: &mut TestAppContext) {
     assert_eq!(harness.ops.log.uploads()[1].local_paths, ["/local/photos"]);
 }
 
+/// An absolute local path, spelled the way the platform accepts it.
+///
+/// `Path::is_absolute` rejects a leading slash on Windows, and a pasted line
+/// only starts an upload when the platform reads it as an absolute path.
+fn pasted_path() -> String {
+    if cfg!(windows) {
+        r"C:\local\pasted.txt".to_string()
+    } else {
+        "/local/pasted.txt".to_string()
+    }
+}
+
 #[gpui_kit::test]
 fn pasting_absolute_paths_uploads_them_and_prose_does_nothing(cx: &mut TestAppContext) {
     let mock = MockSftp::new();
@@ -655,19 +667,15 @@ fn pasting_absolute_paths_uploads_them_and_prose_does_nothing(cx: &mut TestAppCo
     let mut harness = Harness::new(cx, &mock, small_preview());
     harness.open_drawer();
 
+    let pasted = pasted_path();
     harness.visual.update(|_, cx| {
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-            "/local/pasted.txt".to_owned(),
-        ));
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(pasted.clone()));
     });
     harness.press(paste_upload_chord());
     harness.wait_until("the pasted upload", |harness| {
         !harness.ops.log.uploads().is_empty()
     });
-    assert_eq!(
-        harness.ops.log.uploads()[0].local_paths,
-        ["/local/pasted.txt"]
-    );
+    assert_eq!(harness.ops.log.uploads()[0].local_paths, [pasted]);
 
     let checks = harness.ops.log.upload_checks().len();
     harness.visual.update(|_, cx| {

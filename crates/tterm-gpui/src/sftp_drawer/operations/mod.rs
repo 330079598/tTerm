@@ -144,6 +144,22 @@ pub struct SftpUploadBatchOutcome {
     pub succeeded: usize,
 }
 
+/// One single-file upload, used when a failed upload is run again.
+#[derive(Debug, Clone)]
+pub struct SftpUploadFileRequest {
+    /// The tab whose pooled SFTP connection the request uses.
+    pub tab_id: String,
+    /// The connection options the tab was opened with; only the backend reads
+    /// them.
+    pub connection: PtyConnectionOptions,
+    /// The id the file reports its progress and completion under.
+    pub transfer_id: String,
+    /// The local file to send.
+    pub local_path: String,
+    /// The remote path the bytes are written to.
+    pub remote_path: String,
+}
+
 /// One download pre-flight: which local files already exist.
 #[derive(Debug, Clone)]
 pub struct SftpCheckDownloadConflictsRequest {
@@ -275,6 +291,13 @@ pub type SftpDownloadPaths = Arc<
         + Sync,
 >;
 
+/// Sends one local file, off the UI thread.
+pub type SftpUploadFile = Arc<
+    dyn Fn(SftpUploadFileRequest) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// Fetches one remote file, off the UI thread.
 pub type SftpDownloadFile = Arc<
     dyn Fn(SftpDownloadFileRequest) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
@@ -315,6 +338,8 @@ pub struct SftpOperations {
     pub download_paths: SftpDownloadPaths,
     /// Fetches one remote file.
     pub download_file: SftpDownloadFile,
+    /// Sends one local file, as a retried upload does.
+    pub upload_file: SftpUploadFile,
     /// Stops a running transfer.
     pub cancel_transfer: SftpCancelTransfer,
     /// Searches, archives, opens files elsewhere and edits remote files.
@@ -335,6 +360,7 @@ impl SftpOperations {
             check_download_conflicts: live::live_check_download_conflicts(Arc::clone(&services)),
             download_paths: live::live_download_paths(Arc::clone(&services)),
             download_file: live::live_download_file(Arc::clone(&services)),
+            upload_file: live::live_upload_file(Arc::clone(&services)),
             cancel_transfer: live::live_cancel_transfer(Arc::clone(&services)),
             extra: SftpExtraOperations::live(services),
         }
@@ -356,6 +382,7 @@ impl SftpOperations {
             check_download_conflicts: Arc::new(|_| unavailable::<ConflictReport>()),
             download_paths: Arc::new(|_| unavailable::<()>()),
             download_file: Arc::new(|_| unavailable::<()>()),
+            upload_file: Arc::new(|_| unavailable::<()>()),
             cancel_transfer: Arc::new(|_| unavailable::<()>()),
             extra: SftpExtraOperations::unavailable(),
         }

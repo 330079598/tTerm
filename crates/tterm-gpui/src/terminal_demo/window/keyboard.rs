@@ -36,6 +36,13 @@ impl Prototype {
         if self.handle_modal_key(event, window, cx) {
             return;
         }
+        // The transfer panel floats above every page, so Escape closes it
+        // before it reaches the workspace, the settings page or the tunnels.
+        if event.keystroke.key == "escape" && self.dismiss_transfer_overlay(window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if is_system_quit(event) {
             self.handle_quit_requested(cx);
             window.prevent_default();

@@ -62,6 +62,9 @@ mod terminal_font;
 mod terminal_font_tests;
 mod title;
 pub(super) mod toast;
+#[cfg(test)]
+mod transfer_manager_tests;
+mod transfer_panel;
 /// The Port Forwarding page, its dialogs and its card actions.
 pub(super) mod tunnel_page;
 #[cfg(test)]
@@ -312,16 +315,16 @@ impl Prototype {
         cx.observe(&geometry, |_, _, cx| cx.notify()).detach();
         subscribe_history(cx, &config, &sessions).detach();
         let services = sessions.services();
-        let mut ui = WindowUi::new(
+        let surfaces =
+            transfer_panel::new_surfaces(locale.clone(), theme, Arc::clone(&services), cx);
+        let ui = WindowUi::new(
             locale.clone(),
             geometry,
             &app_theme,
             live_theme::WindowUiPages::new(page, template_ui, saved_connections, tunnel_page),
+            surfaces,
             toast_center,
         );
-        let sftp_drawer = sftp_panel::new_drawer(locale.clone(), theme, Arc::clone(&services), cx);
-        cx.observe(&sftp_drawer, |_, _, cx| cx.notify()).detach();
-        ui.sftp_drawer = Some(sftp_drawer);
         native_bridge::install_config_observer(cx, config.clone(), Arc::clone(&services));
         let factory = TabFactory {
             sessions,
@@ -667,6 +670,8 @@ struct WindowUi {
     /// The SFTP drawer, drawn as a sheet over the active pane, installed once
     /// the services exist.
     sftp_drawer: Option<Entity<crate::sftp_drawer::panel::SftpDrawerView>>,
+    /// The window-wide transfer list, its title-bar trigger and its panel.
+    transfer_manager: Entity<crate::transfer_manager::TransferManagerView>,
     /// The window's toasts, painted above every other surface.
     toast_center: Entity<toast::ToastCenter>,
 }
@@ -736,6 +741,7 @@ impl Render for Prototype {
             .children((!page_open).then(|| self.ui.template_ui.clone()))
             .children((!page_open).then(|| self.ui.saved_connections.clone()))
             .children(self.sftp_overlay(window, cx))
+            .children(self.transfer_overlay(window, cx))
             .children(self.background_prompt(window, cx))
             .children(self.proxy_command_prompt(window, cx))
             .children(self.tunnel_host_key_prompt(window, cx))

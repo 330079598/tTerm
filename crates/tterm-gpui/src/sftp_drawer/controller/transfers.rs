@@ -26,7 +26,9 @@ use super::super::transfers::{
     PendingTransfer, SftpTransferDirection, SftpTransferItem, SftpTransferStatus,
 };
 use super::actions::refresh_listing;
+use super::transfer_retry::{TransferLifecycleEvent, emit};
 use super::{SftpDrawerController, SftpWake, Shared, begin_refresh};
+use crate::transfer_manager::store::DownloadBatchRegistration;
 
 /// What one SFTP event asks the view to do afterwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,7 +143,7 @@ impl SftpDrawerController {
                 state.register_transfer(SftpTransferItem {
                     id: transfer_id.clone(),
                     direction: SftpTransferDirection::Download,
-                    file_name,
+                    file_name: file_name.clone(),
                     remote_path: remote_path.clone(),
                     transferred: 0,
                     total: 0,
@@ -153,6 +155,16 @@ impl SftpDrawerController {
         if !registered {
             return false;
         }
+        emit(
+            &self.shared,
+            TransferLifecycleEvent::DownloadFileStarted {
+                id: transfer_id.clone(),
+                tab_id: tab_id.to_owned(),
+                file_name,
+                remote_path: remote_path.clone(),
+                local_path: local_path.clone(),
+            },
+        );
         let download = self.operations_snapshot().download_file;
         let shared = Arc::clone(&self.shared);
         let wake = Arc::clone(&self.wake);
@@ -166,7 +178,14 @@ impl SftpDrawerController {
         };
         self.runtime.spawn(async move {
             let outcome = (download)(request).await;
-            finish_download(&shared, &tab, &transfer_id, outcome);
+            finish_download(&shared, &tab, &transfer_id, outcome.clone());
+            emit(
+                &shared,
+                TransferLifecycleEvent::DownloadFinished {
+                    id: transfer_id,
+                    outcome,
+                },
+            );
             (wake)();
         });
         true
@@ -411,7 +430,7 @@ fn start_download_batch(batch: DownloadBatch) -> bool {
         state.register_transfer(SftpTransferItem {
             id: transfer_id.clone(),
             direction: SftpTransferDirection::Download,
-            file_name,
+            file_name: file_name.clone(),
             remote_path: local_parent_path.clone(),
             transferred: 0,
             total: 0,
@@ -419,6 +438,17 @@ fn start_download_batch(batch: DownloadBatch) -> bool {
             error: None,
         });
     }
+    emit(
+        &shared,
+        TransferLifecycleEvent::DownloadBatchStarted(DownloadBatchRegistration {
+            id: transfer_id.clone(),
+            tab_id: tab_id.clone(),
+            display_name: file_name,
+            remote_paths: remote_paths.clone(),
+            local_parent_path: local_parent_path.clone(),
+            conflict_policy: policy,
+        }),
+    );
     let request = SftpDownloadPathsRequest {
         tab_id: tab_id.clone(),
         connection,
@@ -433,9 +463,16 @@ fn start_download_batch(batch: DownloadBatch) -> bool {
         {
             let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(state) = shared.tabs.get_mut(&tab_id) {
-                finish_download_row(state, &transfer_id, outcome);
+                finish_download_row(state, &transfer_id, outcome.clone());
             }
         }
+        emit(
+            &shared,
+            TransferLifecycleEvent::DownloadFinished {
+                id: transfer_id,
+                outcome,
+            },
+        );
         (wake)();
     });
     true

@@ -77,3 +77,11 @@ pub const TERMINAL: &[u8] = include_bytes!("../../assets/icons/terminal.svg");
 pub const HARD_DRIVE_DOWNLOAD: &[u8] = include_bytes!("../../assets/icons/hard-drive-download.svg");
 pub const GALLERY_HORIZONTAL: &[u8] = include_bytes!("../../assets/icons/gallery-horizontal.svg");
 pub const SHAPES: &[u8] = include_bytes!("../../assets/icons/shapes.svg");
+pub const ARROW_DOWN_UP: &[u8] = include_bytes!("../../assets/icons/arrow-down-up.svg");
+pub const FILE_ARCHIVE: &[u8] = include_bytes!("../../assets/icons/file-archive.svg");
+pub const PACKAGE_OPEN: &[u8] = include_bytes!("../../assets/icons/package-open.svg");
+/// Lucide's `circle-check` icon, which React callers know as `CheckCircle2`.
+pub const CHECK_CIRCLE_2: &[u8] = include_bytes!("../../assets/icons/circle-check.svg");
+pub const CLOCK: &[u8] = include_bytes!("../../assets/icons/clock.svg");
+/// Lucide's `circle-x` icon, which React callers know as `XCircle`.
+pub const X_CIRCLE: &[u8] = include_bytes!("../../assets/icons/circle-x.svg");

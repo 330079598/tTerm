@@ -164,10 +164,13 @@ impl Prototype {
         self.workspace_panes(window, cx)
     }
 
-    /// Routes one SFTP event to the drawer. The window forwards every event the
-    /// core runtime emits, so a deletion's progress and completion reach the
-    /// drawer that started it even while another tab is in sight.
+    /// Routes one SFTP event to the drawer and to the window's transfer
+    /// manager. The window forwards every event the core runtime emits, so a
+    /// deletion's progress and completion reach the drawer that started it even
+    /// while another tab is in sight, and the manager keeps the transfer when
+    /// the drawer that started it is closed.
     pub(super) fn handle_sftp_event(&mut self, event: &SftpEvent, cx: &mut Context<Self>) {
+        self.handle_transfer_sftp_event(event, cx);
         let Some(drawer) = self.ui.sftp_drawer.clone() else {
             return;
         };
@@ -295,7 +298,8 @@ impl Prototype {
         focus.focus(window, cx);
     }
 
-    fn sftp_text(&self, cx: &App, key: TranslationKey) -> String {
+    /// Translates one SFTP label in the window's current language.
+    pub(super) fn sftp_text(&self, cx: &App, key: TranslationKey) -> String {
         self.ui.locale.read(cx).text(key).unwrap_or_else(|error| {
             eprintln!("tterm-gpui: failed to translate an SFTP label: {error}");
             key.as_str().to_string()
