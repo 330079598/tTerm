@@ -10,6 +10,7 @@ use tterm_terminal::snapshot::CursorShape;
 use crate::glyphs::{GlyphFill, GlyphShape};
 
 use super::font::CellGeometry;
+use super::highlight::{VisibleHighlightSpan, VisibleHighlights, highlight_ink};
 use super::row::{PlacedGlyph, RowLayout, UnderlineSpan};
 use super::search::{
     ACTIVE_MATCH_BACKGROUND, ACTIVE_MATCH_BORDER, MATCH_BACKGROUND, MATCH_BORDER, MATCH_FOREGROUND,
@@ -59,6 +60,8 @@ pub struct PaintContext<'a> {
     pub cursor: Option<CursorPaint>,
     /// Search matches clipped to the visible rows.
     pub search: Option<&'a VisibleSearch>,
+    /// Keyword highlight spans clipped to the visible rows.
+    pub highlights: Option<&'a VisibleHighlights>,
 }
 
 impl PaintContext<'_> {
@@ -71,6 +74,9 @@ impl PaintContext<'_> {
                 cursor.row == row_index && cursor.is_filled_block() && self.show_cursor
             })
             .map(|cursor| cursor.column);
+        let row_highlights = self
+            .highlights
+            .map_or(&[][..], |highlights| highlights.row(row_index));
 
         for background in &row.backgrounds {
             self.window.paint_quad(fill(
@@ -85,6 +91,27 @@ impl PaintContext<'_> {
                     ),
                 },
                 hsla(background.color),
+            ));
+        }
+
+        // Keyword highlights are a bottom layer: above the program's own
+        // backgrounds, below the selection and the search marks.
+        for span in row_highlights {
+            let Some(background) = span.background else {
+                continue;
+            };
+            self.window.paint_quad(fill(
+                Bounds {
+                    origin: point(
+                        origin.x + px(span.start as f32 * self.metrics.cell_width),
+                        origin.y,
+                    ),
+                    size: size(
+                        px(span.len as f32 * self.metrics.cell_width),
+                        px(self.metrics.cell_height),
+                    ),
+                },
+                hsla(background),
             ));
         }
 
@@ -118,12 +145,15 @@ impl PaintContext<'_> {
             }
             let selected =
                 selection_contains(self.selection, row_index, glyph.column, self.display_offset);
-            let color = if selected {
-                selection_color.unwrap_or(glyph.color)
-            } else {
-                glyph.color
-            };
-            self.paint_glyph(origin, glyph, match_ink(matches, glyph.column, color));
+            let color = cell_ink(
+                glyph.column,
+                glyph.color,
+                selected,
+                selection_color,
+                row_highlights,
+                matches,
+            );
+            self.paint_glyph(origin, glyph, color);
         }
 
         for builtin in &row.builtins {
@@ -136,17 +166,15 @@ impl PaintContext<'_> {
                 builtin.column,
                 self.display_offset,
             );
-            let color = if selected {
-                selection_color.unwrap_or(builtin.color)
-            } else {
-                builtin.color
-            };
-            self.paint_builtin(
-                origin,
+            let color = cell_ink(
                 builtin.column,
-                &builtin.glyph,
-                match_ink(matches, builtin.column, color),
+                builtin.color,
+                selected,
+                selection_color,
+                row_highlights,
+                matches,
             );
+            self.paint_builtin(origin, builtin.column, &builtin.glyph, color);
         }
 
         for underline in &row.underlines {
@@ -495,6 +523,27 @@ fn match_ink(matches: &[VisibleSearchSpan], column: usize, otherwise: Rgba) -> R
     } else {
         otherwise
     }
+}
+
+/// Resolves one cell's ink in the view's priority order.
+///
+/// The cursor is painted over the finished rows by
+/// [`PaintContext::paint_cursor`]; for a glyph the order is a search match,
+/// then the selection, then a keyword highlight, then the cell's own color.
+pub(crate) fn cell_ink(
+    column: usize,
+    cell_color: Rgba,
+    selected: bool,
+    selection_color: Option<Rgba>,
+    highlights: &[VisibleHighlightSpan],
+    matches: &[VisibleSearchSpan],
+) -> Rgba {
+    let ink = if selected {
+        selection_color.unwrap_or(cell_color)
+    } else {
+        highlight_ink(highlights, column, cell_color)
+    };
+    match_ink(matches, column, ink)
 }
 
 fn selection_contains(

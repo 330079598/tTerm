@@ -85,3 +85,11 @@ pub const CHECK_CIRCLE_2: &[u8] = include_bytes!("../../assets/icons/circle-chec
 pub const CLOCK: &[u8] = include_bytes!("../../assets/icons/clock.svg");
 /// Lucide's `circle-x` icon, which React callers know as `XCircle`.
 pub const X_CIRCLE: &[u8] = include_bytes!("../../assets/icons/circle-x.svg");
+
+pub const KEYBOARD: &[u8] = include_bytes!("../../assets/icons/keyboard.svg");
+pub const HIGHLIGHTER: &[u8] = include_bytes!("../../assets/icons/highlighter.svg");
+pub const POWER: &[u8] = include_bytes!("../../assets/icons/power.svg");
+pub const MONITOR: &[u8] = include_bytes!("../../assets/icons/monitor.svg");
+pub const COPY: &[u8] = include_bytes!("../../assets/icons/copy.svg");
+pub const PENCIL: &[u8] = include_bytes!("../../assets/icons/pencil.svg");
+pub const BAN: &[u8] = include_bytes!("../../assets/icons/ban.svg");

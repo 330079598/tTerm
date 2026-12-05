@@ -6,9 +6,10 @@
 //! [`proxies`], the SFTP drawer's in [`sftp`], the Port Forwarding page's in
 //! [`tunnels`], the security settings page's in [`security`], the transfer
 //! manager's in [`transfer`], and the window controls, the workspace pane
-//! controls and the tab context menu's in [`window`], and the Window Appearance
-//! and Pane Appearance page's in [`window_appearance`]; each has its own `ALL`
-//! that the catalogue test checks with this one.
+//! controls and the tab context menu's in [`window`], the Window Appearance
+//! and Pane Appearance page's in [`window_appearance`], the Keyboard Shortcuts
+//! page's in [`keymap`] and the Highlighting page's in [`highlight`]; each has
+//! its own `ALL` that the catalogue test checks with this one.
 
 use super::translate::TranslationKey;
 
@@ -24,6 +25,8 @@ macro_rules! translation_keys {
 }
 
 pub mod general;
+pub mod highlight;
+pub mod keymap;
 pub mod proxies;
 pub mod security;
 pub mod sftp;

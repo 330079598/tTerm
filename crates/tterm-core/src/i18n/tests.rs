@@ -88,6 +88,8 @@ fn every_gpui_key_exists_in_both_languages() {
     for key in keys::ALL
         .iter()
         .chain(keys::general::ALL)
+        .chain(keys::highlight::ALL)
+        .chain(keys::keymap::ALL)
         .chain(keys::proxies::ALL)
         .chain(keys::security::ALL)
         .chain(keys::sftp::ALL)
@@ -108,6 +110,59 @@ fn every_gpui_key_exists_in_both_languages() {
             key.as_str()
         );
     }
+}
+
+#[test]
+fn every_keymap_action_group_and_hint_names_a_registered_key() {
+    let mut actions: Vec<_> = crate::keymap::actions::KeymapActionId::ALL
+        .iter()
+        .map(|action| keys::keymap::action_key(*action).as_str())
+        .collect();
+    let action_count = actions.len();
+    actions.sort_unstable();
+    actions.dedup();
+    assert_eq!(actions.len(), action_count, "two actions share one name");
+    for action in crate::keymap::actions::KeymapActionId::ALL {
+        assert!(
+            keys::keymap::ALL.contains(&keys::keymap::action_key(*action)),
+            "{} has no catalogue key",
+            action.as_str()
+        );
+    }
+
+    for group in crate::keymap::actions::KEYMAP_ACTION_GROUPS {
+        assert!(keys::keymap::ALL.contains(&keys::keymap::group_key(*group)));
+    }
+
+    for (_, hint) in crate::keymap::config::KNOWN_CLI_CONFLICT_HINTS {
+        let key = keys::keymap::cli_hint_key(hint).expect("a conflict hint key");
+        assert!(
+            keys::keymap::ALL.contains(&key),
+            "{hint} has no catalogue key"
+        );
+    }
+    assert_eq!(keys::keymap::cli_hint_key("futureHint"), None);
+}
+
+#[test]
+fn every_palette_color_and_pattern_error_names_a_registered_key() {
+    for name in crate::keyword_highlight::HIGHLIGHT_PALETTE_COLORS {
+        let key = keys::highlight::palette_color_key(name).expect("a palette color key");
+        assert!(
+            keys::highlight::ALL.contains(&key),
+            "{name} has no catalogue key"
+        );
+    }
+    assert_eq!(keys::highlight::palette_color_key("chartreuse"), None);
+
+    for code in ["empty", "invalid", "matchesEmpty"] {
+        let key = keys::highlight::error_key(code).expect("a pattern error key");
+        assert!(
+            keys::highlight::ALL.contains(&key),
+            "{code} has no catalogue key"
+        );
+    }
+    assert_eq!(keys::highlight::error_key("futureError"), None);
 }
 
 #[test]

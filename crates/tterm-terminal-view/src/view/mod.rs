@@ -21,6 +21,7 @@ pub mod context_menu;
 pub mod element;
 pub mod font;
 mod frame;
+pub mod highlight;
 mod ime;
 mod input_handler;
 mod keyboard;
@@ -40,6 +41,8 @@ mod wheel;
 
 #[cfg(test)]
 mod context_menu_tests;
+#[cfg(test)]
+mod highlight_tests;
 #[cfg(test)]
 mod ime_tests;
 #[cfg(test)]
@@ -142,6 +145,9 @@ pub struct TerminalViewConfig {
     pub font: TerminalFont,
     /// The theme palette.
     pub palette: TerminalPalette,
+    /// Keyword highlight rules. The default has none, so an untouched view
+    /// pays nothing for the overlay.
+    pub keyword_highlight: highlight::KeywordHighlightPolicy,
     /// Ordered byte sink shared by keyboard, clipboard and text input.
     pub input: Option<InputSink>,
     /// Alt/Option policy passed to the existing keyboard encoder.
@@ -240,6 +246,7 @@ pub struct TerminalView {
     font: TerminalFont,
     fonts: FontSet,
     palette: TerminalPalette,
+    keyword_highlight: highlight::KeywordHighlightOverlay,
     focus_handle: FocusHandle,
     input: Option<InputSink>,
     keyboard: EncoderConfig,
@@ -291,6 +298,8 @@ impl TerminalView {
         config: TerminalViewConfig,
     ) -> Self {
         let fonts = FontSet::new(&config.font);
+        let keyword_highlight =
+            highlight::KeywordHighlightOverlay::new(config.keyword_highlight, &config.palette);
         let focus_handle = cx.focus_handle();
         let primary = config
             .primary
@@ -300,6 +309,7 @@ impl TerminalView {
             font: config.font,
             fonts,
             palette: config.palette,
+            keyword_highlight,
             focus_handle,
             input: config.input,
             keyboard: config.keyboard,
@@ -497,15 +507,28 @@ impl TerminalView {
         self.right_click_paste
     }
 
-    /// Replaces the palette and drops every cached row.
+    /// Replaces the palette, every cached row and the highlight rule colors.
     pub fn set_palette(&mut self, palette: TerminalPalette, cx: &mut Context<Self>) {
         if self.palette == palette {
             return;
         }
         self.palette = palette;
+        self.keyword_highlight.recompile(&self.palette);
         self.style_epoch = self.style_epoch.wrapping_add(1);
         self.cache.clear();
         self.invalidate(cx);
+    }
+
+    /// Replaces the keyword highlight rules and redraws when they changed.
+    pub fn set_keyword_highlight(
+        &mut self,
+        policy: highlight::KeywordHighlightPolicy,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.keyword_highlight.set_policy(policy, &self.palette) {
+            return;
+        }
+        self.request_redraw(cx);
     }
 
     /// The font the view draws with.

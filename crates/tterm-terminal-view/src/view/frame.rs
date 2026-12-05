@@ -8,6 +8,7 @@ use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal::snapshot::Snapshot;
 
 use super::font::CellGeometry;
+use super::highlight::VisibleHighlights;
 use super::overview::OverviewLayout;
 use super::paint::{CursorPaint, PaintContext};
 use super::row::RowLayout;
@@ -68,6 +69,8 @@ pub enum PreparedFrame {
         overview: OverviewLayout,
         /// Search matches clipped to the visible rows.
         search: VisibleSearch,
+        /// Keyword highlight spans clipped to the visible rows.
+        highlights: Arc<VisibleHighlights>,
     },
 }
 
@@ -87,6 +90,7 @@ impl PreparedFrame {
                 scrollbar,
                 overview,
                 search,
+                highlights,
             } => {
                 // The padding shows the terminal background, not empty window color.
                 window.paint_quad(gpui_kit::fill(bounds, hsla(data.palette.background)));
@@ -102,6 +106,7 @@ impl PreparedFrame {
                         show_cursor: *show_cursor,
                         cursor: *cursor,
                         search: Some(search),
+                        highlights: Some(highlights.as_ref()),
                     };
                     for (index, row) in data.rows.iter().enumerate() {
                         context.paint_row(index, row);

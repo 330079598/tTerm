@@ -107,6 +107,7 @@ impl TerminalView {
         self.stats.search_active_spans =
             u64::try_from(search.active_span_count()).unwrap_or(u64::MAX);
         self.stats.search_matches_visited = u64::try_from(search.visited()).unwrap_or(u64::MAX);
+        let highlights = self.keyword_highlight.visible(&data.snapshot);
 
         let cursor = if self.composition.active() {
             None
@@ -164,6 +165,7 @@ impl TerminalView {
             scrollbar,
             overview,
             search,
+            highlights,
         }
     }
 
