@@ -9,9 +9,14 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{IntoElement, Render, TestAppContext, VisualTestContext};
+use tterm_core::config::bandwidth_limit::BandwidthUnit;
 use tterm_core::config::general_file::GeneralSettingsEdit;
 use tterm_ui::tokens::palette::{DARK, LIGHT};
 
+use super::transfer_limits::{
+    SFTP_DOWNLOAD_LIMIT_INPUT_ID, SFTP_DOWNLOAD_UNIT_MB_ID, SFTP_PARALLELISM_INPUT_ID,
+    SFTP_UPLOAD_LIMIT_INPUT_ID, SFTP_UPLOAD_UNIT_KB_ID, SFTP_UPLOAD_UNIT_MB_ID, TransferField,
+};
 use super::*;
 use crate::config_state::general::{GeneralSettingsWriter, LanguageChanged};
 use crate::config_state::{CloseBehaviorWriter, ConfigState};
@@ -22,8 +27,9 @@ struct Probe {
 }
 
 impl Render for Probe {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.setting.update(cx, |setting, cx| setting.section(cx))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.setting
+            .update(cx, |setting, cx| setting.section(window, cx))
     }
 }
 
@@ -88,6 +94,66 @@ fn click(visual: &mut VisualTestContext, id: &'static str) {
     visual.update(|window, cx| window.click(id, cx));
 }
 
+fn press(visual: &mut VisualTestContext, chord: &str) {
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.simulate_keystrokes(chord);
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+/// The modifier that selects a field's whole text on this platform.
+fn modifier() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    }
+}
+
+/// Replaces the focused field's whole text, the way a user does.
+fn replace_field(visual: &mut VisualTestContext, text: &str) {
+    press(visual, &format!("{}-a", modifier()));
+    visual.simulate_input(text);
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+/// One field's text, asserting the page holds the fields at all.
+fn transfer_text(
+    visual: &mut VisualTestContext,
+    setting: &Entity<GeneralSetting>,
+    field: TransferField,
+) -> String {
+    visual.update(|_, cx| {
+        setting
+            .read(cx)
+            .transfer_text(field, cx)
+            .expect("the transfer fields exist once the page rendered")
+    })
+}
+
+/// Activates the test window, so GPUI dispatches focus-in and focus-out
+/// events; an inactive test window never reports a focus path change.
+fn activate(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+/// Moves focus off the focused transfer field, the way tabbing away does.
+fn blur_field(visual: &mut VisualTestContext, setting: &Entity<GeneralSetting>) {
+    visual.update(|window, cx| {
+        let focus = setting.read(cx).sftp_start_focus.clone();
+        focus.focus(window, cx);
+    });
+}
+
+/// Waits for the write a commit started, if it started one.
+fn wait_for_save(visual: &mut VisualTestContext, setting: &Entity<GeneralSetting>) {
+    wait_until(visual, |cx| !setting.read(cx).is_saving());
+}
+
 fn wait_until(visual: &mut VisualTestContext, mut condition: impl FnMut(&App) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -123,6 +189,16 @@ fn release(latch: &WriterLatch) {
     let (lock, condvar) = &**latch;
     *lock.lock().expect("the writer latch") = true;
     condvar.notify_all();
+}
+
+/// Restores the shared SFTP bandwidth budgets when a test that saves a limit
+/// ends, so a later test in the same process never transfers throttled.
+struct UnlimitedOnDrop;
+
+impl Drop for UnlimitedOnDrop {
+    fn drop(&mut self) {
+        tterm_core::sftp::internal::api::apply_bandwidth_limits(&AppConfig::default());
+    }
 }
 
 /// Releases a blocked writer when it drops, so a failed assertion cannot hang
@@ -358,4 +434,282 @@ fn a_failed_write_shows_its_message_and_a_pending_write_keeps_the_page_open(
     });
 
     drop(release_on_drop);
+}
+
+/// The snapshot the page last published, so a commit can be read without
+/// borrowing the entity inside an assertion closure.
+fn saved_config(visual: &mut VisualTestContext, setting: &Entity<GeneralSetting>) -> AppConfig {
+    visual.update(|_, cx| setting.read(cx).config.read(cx).config().clone())
+}
+
+/// One bandwidth field's unit.
+fn saved_unit(
+    visual: &mut VisualTestContext,
+    setting: &Entity<GeneralSetting>,
+    field: TransferField,
+) -> Option<BandwidthUnit> {
+    visual.update(|_, cx| setting.read(cx).transfer_unit(field, cx))
+}
+
+#[gpui_kit::test]
+fn the_transfer_rows_show_the_saved_values(cx: &mut TestAppContext) {
+    let config = AppConfig {
+        language: "en".to_string(),
+        sftp_download_limit_kib: 2048,
+        ..AppConfig::default()
+    };
+    let (_runtime, setting) = editor(
+        cx,
+        config,
+        recording_general_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(SFTP_PARALLELISM_INPUT_ID).is_some());
+        assert!(window.try_find(SFTP_UPLOAD_LIMIT_INPUT_ID).is_some());
+        assert!(window.try_find(SFTP_DOWNLOAD_LIMIT_INPUT_ID).is_some());
+    });
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Parallelism),
+        "4",
+        "the default channel count"
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Upload),
+        "0",
+        "0 KiB/s means unlimited"
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Download),
+        "2",
+        "a whole megabyte rate reads in MB/s"
+    );
+    assert_eq!(
+        saved_unit(visual, &setting, TransferField::Upload),
+        Some(BandwidthUnit::Kb)
+    );
+    assert_eq!(
+        saved_unit(visual, &setting, TransferField::Download),
+        Some(BandwidthUnit::Mb)
+    );
+}
+
+#[gpui_kit::test]
+fn the_parallelism_field_commits_clamped_values_on_enter_and_blur(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_general_writer(Arc::clone(&writes)),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    activate(visual);
+
+    click(visual, SFTP_PARALLELISM_INPUT_ID);
+    replace_field(visual, "8");
+    press(visual, "enter");
+    wait_for_save(visual, &setting);
+    assert_eq!(saved_config(visual, &setting).sftp_transfer_parallelism, 8);
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Parallelism),
+        "8"
+    );
+
+    replace_field(visual, "0");
+    press(visual, "enter");
+    wait_for_save(visual, &setting);
+    assert_eq!(
+        saved_config(visual, &setting).sftp_transfer_parallelism,
+        1,
+        "a count below the accepted range is clamped"
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Parallelism),
+        "1"
+    );
+
+    replace_field(visual, "32");
+    press(visual, "enter");
+    wait_for_save(visual, &setting);
+    assert_eq!(
+        saved_config(visual, &setting).sftp_transfer_parallelism,
+        16,
+        "a count above the accepted range is clamped"
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Parallelism),
+        "16"
+    );
+
+    replace_field(visual, "abc");
+    press(visual, "enter");
+    visual.update(|_, cx| assert!(!setting.read(cx).is_saving()));
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Parallelism),
+        "16",
+        "text that is not a number restores the saved count"
+    );
+
+    // A draft that normalizes to the saved count starts no write.
+    replace_field(visual, "16");
+    press(visual, "enter");
+    visual.update(|_, cx| assert!(!setting.read(cx).is_saving()));
+
+    // Leaving the field commits the draft too.
+    replace_field(visual, "10");
+    blur_field(visual, &setting);
+    wait_for_save(visual, &setting);
+    assert_eq!(saved_config(visual, &setting).sftp_transfer_parallelism, 10);
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Parallelism),
+        "10"
+    );
+
+    let edits = writes.lock().expect("general writes");
+    assert_eq!(edits.len(), 4);
+    assert_eq!(edits[0].sftp_transfer_parallelism, Some(8));
+    assert_eq!(edits[1].sftp_transfer_parallelism, Some(1));
+    assert_eq!(edits[2].sftp_transfer_parallelism, Some(16));
+    assert_eq!(edits[3].sftp_transfer_parallelism, Some(10));
+}
+
+#[gpui_kit::test]
+fn the_bandwidth_fields_commit_in_both_units_and_switch_without_saving(cx: &mut TestAppContext) {
+    let _unlimited = UnlimitedOnDrop;
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let config = AppConfig {
+        language: "en".to_string(),
+        sftp_upload_limit_kib: 100,
+        ..AppConfig::default()
+    };
+    let (_runtime, setting) = editor(cx, config, recording_general_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    activate(visual);
+
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Upload),
+        "100"
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Download),
+        "0"
+    );
+
+    // Switching units keeps the rate and only changes how it reads.
+    click(visual, SFTP_UPLOAD_UNIT_MB_ID);
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Upload),
+        "0.1"
+    );
+    assert_eq!(
+        saved_unit(visual, &setting, TransferField::Upload),
+        Some(BandwidthUnit::Mb)
+    );
+    assert!(writes.lock().expect("general writes").is_empty());
+
+    // An untouched, rounded display of the saved rate must not re-save it:
+    // 100 KiB/s shown as "0.1" MB/s would otherwise become 102 KiB/s.
+    click(visual, SFTP_UPLOAD_LIMIT_INPUT_ID);
+    press(visual, "enter");
+    visual.update(|_, cx| assert!(!setting.read(cx).is_saving()));
+    click(visual, SFTP_DOWNLOAD_LIMIT_INPUT_ID);
+    visual.update(|_, cx| assert!(!setting.read(cx).is_saving()));
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Upload),
+        "0.1"
+    );
+    assert_eq!(saved_config(visual, &setting).sftp_upload_limit_kib, 100);
+    assert!(writes.lock().expect("general writes").is_empty());
+
+    // Back in KB/s, a typed rate commits on Enter.
+    click(visual, SFTP_UPLOAD_UNIT_KB_ID);
+    click(visual, SFTP_UPLOAD_LIMIT_INPUT_ID);
+    replace_field(visual, "512");
+    press(visual, "enter");
+    wait_for_save(visual, &setting);
+    assert_eq!(saved_config(visual, &setting).sftp_upload_limit_kib, 512);
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Upload),
+        "512"
+    );
+
+    // The download field commits a megabyte rate on blur.
+    click(visual, SFTP_DOWNLOAD_UNIT_MB_ID);
+    click(visual, SFTP_DOWNLOAD_LIMIT_INPUT_ID);
+    replace_field(visual, "2");
+    click(visual, SFTP_UPLOAD_LIMIT_INPUT_ID);
+    wait_for_save(visual, &setting);
+    assert_eq!(
+        saved_config(visual, &setting).sftp_download_limit_kib,
+        2048,
+        "2 MB/s stores 2048 KiB/s"
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Download),
+        "2"
+    );
+    assert_eq!(
+        saved_unit(visual, &setting, TransferField::Download),
+        Some(BandwidthUnit::Mb)
+    );
+
+    // Text that is not a number restores the saved rate without writing.
+    click(visual, SFTP_UPLOAD_LIMIT_INPUT_ID);
+    replace_field(visual, "abc");
+    click(visual, SFTP_DOWNLOAD_LIMIT_INPUT_ID);
+    visual.update(|_, cx| assert!(!setting.read(cx).is_saving()));
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::Upload),
+        "512"
+    );
+
+    let edits = writes.lock().expect("general writes");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0].sftp_upload_limit_kib, Some(512));
+    assert_eq!(edits[1].sftp_download_limit_kib, Some(2048));
+}
+
+#[gpui_kit::test]
+fn search_titles_focus_each_transfer_field(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_general_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    visual.update(|window, cx| {
+        for (field, key) in [
+            (
+                TransferField::Parallelism,
+                keys::general::SFTP_TRANSFER_PARALLELISM,
+            ),
+            (TransferField::Upload, keys::general::SFTP_UPLOAD_LIMIT),
+            (TransferField::Download, keys::general::SFTP_DOWNLOAD_LIMIT),
+        ] {
+            let title = setting.read(cx).text(cx, key);
+            assert!(
+                setting.update(cx, |setting, cx| {
+                    setting.focus_search_result(&title, window, cx)
+                }),
+                "the search title {} names a transfer field",
+                key.as_str()
+            );
+            let focus = setting
+                .read(cx)
+                .transfer_focus(field, cx)
+                .expect("the transfer fields exist once focused");
+            assert!(
+                focus.is_focused(window),
+                "{} should focus its own field",
+                key.as_str()
+            );
+        }
+    });
 }

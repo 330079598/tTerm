@@ -290,6 +290,21 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
     ),
     (
         GENERAL_PAGE_VALUE,
+        keys::general::SFTP_TRANSFER_PARALLELISM,
+        Some(keys::general::SFTP_TRANSFER_PARALLELISM_DESC),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::SFTP_UPLOAD_LIMIT,
+        Some(keys::general::SFTP_UPLOAD_LIMIT_DESC),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::SFTP_DOWNLOAD_LIMIT,
+        Some(keys::general::SFTP_DOWNLOAD_LIMIT_DESC),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
         keys::general::SFTP_EXTERNAL_UPLOAD,
         Some(keys::general::SFTP_EXTERNAL_UPLOAD_DESC),
     ),
@@ -414,6 +429,24 @@ mod tests {
                 title.as_str()
             );
         }
+    }
+
+    #[test]
+    fn the_transfer_settings_are_searchable() {
+        use tterm_core::i18n::language::Language;
+
+        let locale = Locale::new(Language::En);
+        let titles = |query: &str| {
+            results(&locale, query)
+                .into_iter()
+                .map(|result| result.title)
+                .collect::<Vec<_>>()
+        };
+
+        assert!(titles("parallel transfer").contains(&"Parallel transfer channels".to_string()));
+        let limits = titles("speed limit");
+        assert!(limits.contains(&"Upload speed limit".to_string()));
+        assert!(limits.contains(&"Download speed limit".to_string()));
     }
 
     #[test]

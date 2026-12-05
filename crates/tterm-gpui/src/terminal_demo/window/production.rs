@@ -23,6 +23,9 @@ pub(crate) fn run_window(
 ) {
     prepare_conpty();
     let app_config = load_startup_config();
+    // Running transfers draw from the shared budgets, so the configured caps
+    // apply from the first transfer on, as they do in the Tauri client.
+    tterm_core::sftp::internal::api::apply_bandwidth_limits(&app_config);
     native_bridge::apply_startup_background_config(&services, &app_config);
     if let Err(error) = Catalogue::embedded() {
         eprintln!("tterm-gpui: failed to load translations from src/i18n/locales: {error}");

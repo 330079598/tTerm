@@ -138,20 +138,20 @@ impl Toggle {
 
 impl GeneralSetting {
     /// Renders every General preference as one stack of four sections.
-    pub(crate) fn section(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let values = self.values(cx);
         let mut section = div()
             .id(SECTION_ID)
             .debug_selector(|| SECTION_ID.to_string())
             .flex()
             .flex_col()
-            .gap(px(24.0));
+            .gap(px(16.0));
         if let Some(error) = self.error.clone() {
             section = section.child(error_banner(self.theme, &error));
         }
         section
             .child(self.language_section(values.language, cx))
-            .child(self.sftp_section(values, cx))
+            .child(self.sftp_section(values, window, cx))
             .child(self.startup_section(values, cx))
             .child(self.background_section(values, cx))
     }
@@ -162,7 +162,7 @@ impl GeneralSetting {
             .debug_selector(|| LANGUAGE_SECTION_ID.to_string())
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(8.0))
             .track_focus(&self.language_focus)
             .child(self.header(
                 LANGUAGES,
@@ -257,17 +257,22 @@ impl GeneralSetting {
         card.test_support()
     }
 
-    fn sftp_section(&self, values: GeneralValues, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sftp_section(
+        &mut self,
+        values: GeneralValues,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let colors = self.theme.colors;
         let section = div()
             .id(SFTP_SECTION_ID)
             .debug_selector(|| SFTP_SECTION_ID.to_string())
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap(px(10.0))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .pt(px(24.0))
+            .pt(px(12.0))
             .child(self.header(
                 FOLDER,
                 keys::general::SFTP_TITLE,
@@ -287,6 +292,7 @@ impl GeneralSetting {
                 },
                 cx,
             ))
+            .child(self.transfer_rows(values, window, cx))
             .child(self.external_upload_row(values.sftp_external_upload_auto, cx));
         section.test_support()
     }
@@ -340,10 +346,10 @@ impl GeneralSetting {
             .debug_selector(|| STARTUP_SECTION_ID.to_string())
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap(px(10.0))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .pt(px(24.0))
+            .pt(px(12.0))
             .child(self.header(APP_WINDOW, keys::general::STARTUP_TITLE, None, cx))
             .child(self.switch_row(
                 SwitchRow {
@@ -404,10 +410,10 @@ impl GeneralSetting {
             .debug_selector(|| BACKGROUND_SECTION_ID.to_string())
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap(px(10.0))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .pt(px(24.0))
+            .pt(px(12.0))
             .child(self.header(SETTINGS, keys::general::BACKGROUND_TITLE, None, cx))
             .child(self.control_row(
                 ControlRow {
@@ -463,7 +469,11 @@ impl GeneralSetting {
     }
 
     fn control_row(&self, row: ControlRow<'_>, cx: &mut Context<Self>) -> Div {
-        let mut segments = div().flex().gap(px(8.0)).mt(px(8.0)).track_focus(row.focus);
+        let mut segments = div()
+            .flex()
+            .flex_shrink_0()
+            .gap(px(8.0))
+            .track_focus(row.focus);
         for option in row.options {
             segments = segments.child(self.segment(option, cx));
         }
@@ -471,9 +481,16 @@ impl GeneralSetting {
             .flex()
             .flex_col()
             .min_w_0()
-            .child(self.field_label(row.label))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.0))
+                    .child(self.field_label(row.label))
+                    .child(segments),
+            )
             .child(self.field_description(row.description))
-            .child(segments)
     }
 
     fn segment(&self, option: ChoiceOption, cx: &mut Context<Self>) -> impl IntoElement {
@@ -489,7 +506,7 @@ impl GeneralSetting {
             .id(id)
             .debug_selector(move || id.to_string())
             .flex()
-            .flex_1()
+            .flex_shrink_0()
             .items_center()
             .justify_center()
             .gap(px(6.0))
@@ -588,7 +605,7 @@ impl GeneralSetting {
             .child(control)
     }
 
-    fn field_label(&self, label: String) -> Div {
+    pub(super) fn field_label(&self, label: String) -> Div {
         let colors = self.theme.colors;
         div()
             .text_size(px(13.0))
@@ -598,7 +615,7 @@ impl GeneralSetting {
             .child(label)
     }
 
-    fn field_description(&self, description: String) -> Div {
+    pub(super) fn field_description(&self, description: String) -> Div {
         let colors = self.theme.colors;
         div()
             .mt(px(2.0))

@@ -1,10 +1,11 @@
 //! Configuration values both clients keep: the config directory, keymap
 //! overrides, keyword highlight sets, split pane layouts, tab icons, the
-//! update channel, the monitor bar, the General settings page's choices and
-//! the SFTP drawer's first directory.
+//! update channel, the monitor bar, the General settings page's choices, the
+//! SFTP drawer's first directory and its bandwidth limit field's units.
 
 pub mod app_config_normalize;
 pub mod atomic;
+pub mod bandwidth_limit;
 pub mod close_behavior_file;
 mod compatible_file;
 pub mod default_proxy_file;

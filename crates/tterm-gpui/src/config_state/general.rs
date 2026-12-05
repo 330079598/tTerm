@@ -92,6 +92,9 @@ impl ConfigState {
                                 "tterm-gpui: failed to apply the saved general settings: {error}"
                             );
                         }
+                        // Running transfers must adopt a new cap at once, the
+                        // way the Tauri client applies it after its save.
+                        tterm_core::sftp::internal::api::apply_bandwidth_limits(&state.config);
                         if let Some(language) = language {
                             cx.emit(LanguageChanged { language });
                         }
@@ -172,6 +175,9 @@ fn general_fields_changed(before: &AppConfig, after: &AppConfig) -> bool {
         || before.sftp_start_directory != after.sftp_start_directory
         || before.sftp_paste_upload_enabled != after.sftp_paste_upload_enabled
         || before.sftp_external_upload != after.sftp_external_upload
+        || before.sftp_transfer_parallelism != after.sftp_transfer_parallelism
+        || before.sftp_upload_limit_kib != after.sftp_upload_limit_kib
+        || before.sftp_download_limit_kib != after.sftp_download_limit_kib
 }
 
 fn general_settings_saver_stopped() -> String {
@@ -188,6 +194,7 @@ mod tests {
     use gpui_kit::{Entity, TestAppContext};
     use tterm_core::config::AppConfig;
     use tterm_core::config::general_file::GeneralSettingsEdit;
+    use tterm_core::config::limits::MAX_BANDWIDTH_LIMIT_KIB;
     use tterm_core::i18n::language::Language;
 
     use super::{ConfigState, GeneralSettingsWriter, LanguageChanged};
@@ -246,6 +253,25 @@ mod tests {
         language: Language,
     ) -> gpui_kit::Task<Result<(), String>> {
         cx.update(|cx| state.update(cx, |state, cx| state.save_language(language, cx)))
+    }
+
+    fn save_edit(
+        cx: &mut TestAppContext,
+        state: &Entity<ConfigState>,
+        edit: GeneralSettingsEdit,
+    ) -> gpui_kit::Task<Result<(), String>> {
+        cx.update(|cx| state.update(cx, |state, cx| state.save_general_settings(edit, cx)))
+    }
+
+    /// Restores the shared SFTP bandwidth budgets when a test that saves a
+    /// limit ends, so a later test in the same process never transfers
+    /// throttled.
+    struct UnlimitedOnDrop;
+
+    impl Drop for UnlimitedOnDrop {
+        fn drop(&mut self) {
+            tterm_core::sftp::internal::api::apply_bandwidth_limits(&AppConfig::default());
+        }
     }
 
     type WriterLatch = Arc<(Mutex<bool>, Condvar)>;
@@ -383,6 +409,119 @@ mod tests {
         assert_eq!(config.sftp_external_upload, "auto");
         assert_eq!(config.language, "en");
         assert!(events.lock().expect("language events").is_empty());
+    }
+
+    #[gpui_kit::test]
+    async fn saving_the_transfer_settings_updates_the_snapshot(cx: &mut TestAppContext) {
+        let _unlimited = UnlimitedOnDrop;
+        let runtime = runtime();
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let writer = recording_writer(Arc::clone(&writes));
+        let state = cx.update(|cx| {
+            cx.new(|_| {
+                ConfigState::with_general_settings_writer(
+                    config_with("en"),
+                    runtime.handle(),
+                    writer,
+                )
+            })
+        });
+        cx.executor().allow_parking();
+
+        let result = save_edit(
+            cx,
+            &state,
+            GeneralSettingsEdit {
+                sftp_transfer_parallelism: Some(8),
+                sftp_upload_limit_kib: Some(512),
+                sftp_download_limit_kib: Some(2048),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .await;
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(writes.lock().expect("general writes").len(), 1);
+        let config = cx.read(|app| state.read(app).config().clone());
+        assert_eq!(config.sftp_transfer_parallelism, 8);
+        assert_eq!(config.sftp_upload_limit_kib, 512);
+        assert_eq!(config.sftp_download_limit_kib, 2048);
+
+        // A later edit stores a new cap and keeps the other one.
+        let result = save_edit(
+            cx,
+            &state,
+            GeneralSettingsEdit {
+                sftp_upload_limit_kib: Some(0),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .await;
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            cx.read(|app| state.read(app).config().sftp_upload_limit_kib),
+            0
+        );
+        assert_eq!(
+            cx.read(|app| state.read(app).config().sftp_download_limit_kib),
+            2048
+        );
+    }
+
+    #[gpui_kit::test]
+    async fn the_transfer_settings_are_clamped_and_unchanged_values_skip_the_write(
+        cx: &mut TestAppContext,
+    ) {
+        let _unlimited = UnlimitedOnDrop;
+        let runtime = runtime();
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let writer = recording_writer(Arc::clone(&writes));
+        let state = cx.update(|cx| {
+            cx.new(|_| {
+                ConfigState::with_general_settings_writer(
+                    config_with("en"),
+                    runtime.handle(),
+                    writer,
+                )
+            })
+        });
+        cx.executor().allow_parking();
+
+        let result = save_edit(
+            cx,
+            &state,
+            GeneralSettingsEdit {
+                sftp_transfer_parallelism: Some(32),
+                sftp_upload_limit_kib: Some(MAX_BANDWIDTH_LIMIT_KIB + 1),
+                sftp_download_limit_kib: Some(0),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .await;
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(writes.lock().expect("general writes").len(), 1);
+        let config = cx.read(|app| state.read(app).config().clone());
+        assert_eq!(config.sftp_transfer_parallelism, 16);
+        assert_eq!(config.sftp_upload_limit_kib, MAX_BANDWIDTH_LIMIT_KIB);
+        assert_eq!(config.sftp_download_limit_kib, 0);
+
+        // The same values again, including the ones that were clamped, set no
+        // stored field and so write nothing.
+        let result = save_edit(
+            cx,
+            &state,
+            GeneralSettingsEdit {
+                sftp_transfer_parallelism: Some(16),
+                sftp_upload_limit_kib: Some(MAX_BANDWIDTH_LIMIT_KIB),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .await;
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(writes.lock().expect("general writes").len(), 1);
     }
 
     #[gpui_kit::test]

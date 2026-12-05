@@ -512,7 +512,9 @@ fn content(
             }
         }
         SettingsTab::General => {
-            let section = page.general.update(cx, |setting, cx| setting.section(cx));
+            let section = page
+                .general
+                .update(cx, |setting, cx| setting.section(window, cx));
             panel.child(section)
         }
     }

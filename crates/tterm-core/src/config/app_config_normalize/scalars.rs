@@ -126,7 +126,10 @@ pub(super) fn numbers(config: &mut AppConfig, input: &Value) {
         0,
         limits::TERMINAL_LOG_MAX_TOTAL_MB
     );
-    rounded!(sftp_transfer_parallelism, 1, 16);
+    ranged!(
+        sftp_transfer_parallelism,
+        limits::SFTP_TRANSFER_PARALLELISM_RANGE
+    );
     rounded!(sftp_upload_limit_kib, 0, limits::MAX_BANDWIDTH_LIMIT_KIB);
     rounded!(sftp_download_limit_kib, 0, limits::MAX_BANDWIDTH_LIMIT_KIB);
     rounded!(

@@ -19,6 +19,7 @@ use tterm_core::i18n::language::Language;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::tokens::theme::Theme;
 
+mod transfer_limits;
 mod view;
 
 #[cfg(test)]
@@ -26,6 +27,7 @@ mod tests;
 
 use crate::config_state::ConfigState;
 use crate::locale::Locale;
+use transfer_limits::TransferLimits;
 
 /// The page, its sections and the controls the route tests look up.
 pub(crate) const SECTION_ID: &str = "settings-general";
@@ -63,6 +65,12 @@ pub(crate) struct GeneralValues {
     pub(crate) sftp_paste_upload: bool,
     /// Whether saving a file opened in another program uploads it at once.
     pub(crate) sftp_external_upload_auto: bool,
+    /// The number of SFTP channels a resumable transfer may use.
+    pub(crate) sftp_transfer_parallelism: u16,
+    /// The combined upload cap in KiB/s; 0 is unlimited.
+    pub(crate) sftp_upload_limit_kib: u32,
+    /// The combined download cap in KiB/s; 0 is unlimited.
+    pub(crate) sftp_download_limit_kib: u32,
     /// Whether a restart reopens every saved connection or only active tabs.
     pub(crate) restore_all_connections: bool,
     /// Whether a restart shows each terminal tab's content from before.
@@ -81,6 +89,9 @@ impl From<&AppConfig> for GeneralValues {
                 .unwrap_or(SftpStartDirectory::Last),
             sftp_paste_upload: config.sftp_paste_upload_enabled,
             sftp_external_upload_auto: config.sftp_external_upload == "auto",
+            sftp_transfer_parallelism: config.sftp_transfer_parallelism,
+            sftp_upload_limit_kib: config.sftp_upload_limit_kib,
+            sftp_download_limit_kib: config.sftp_download_limit_kib,
             restore_all_connections: config.startup_session_restore_mode == "all",
             restore_terminal_content: config.restore_terminal_content,
             resume_agent_sessions: config.resume_agent_sessions,
@@ -105,6 +116,9 @@ pub(crate) struct GeneralSetting {
     restore_content_focus: FocusHandle,
     resume_agents_focus: FocusHandle,
     close_behavior_focus: FocusHandle,
+    /// The SFTP transfer-limit fields, created on the first render because a
+    /// text field needs a window.
+    transfer: Option<TransferLimits>,
 }
 
 impl GeneralSetting {
@@ -136,6 +150,7 @@ impl GeneralSetting {
             restore_content_focus: cx.focus_handle(),
             resume_agents_focus: cx.focus_handle(),
             close_behavior_focus: cx.focus_handle(),
+            transfer: None,
         }
     }
 
@@ -169,6 +184,7 @@ impl GeneralSetting {
         }
         self.open = false;
         self.error = None;
+        self.transfer = None;
         cx.notify();
         true
     }
@@ -231,7 +247,7 @@ impl GeneralSetting {
     /// always opens where the user can act on it. Returns whether the title
     /// named a control on this page.
     pub(crate) fn focus_search_result(
-        &self,
+        &mut self,
         title: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -267,7 +283,7 @@ impl GeneralSetting {
                 return true;
             }
         }
-        false
+        self.focus_transfer_limit(title, window, cx)
     }
 
     fn begin_save(&mut self) {

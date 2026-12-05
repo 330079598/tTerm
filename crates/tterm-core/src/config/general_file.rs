@@ -14,6 +14,7 @@ use serde_json::value::{RawValue, to_raw_value};
 
 use super::AppConfig;
 use super::atomic::atomic_write;
+use super::limits::{MAX_BANDWIDTH_LIMIT_KIB, SFTP_TRANSFER_PARALLELISM_RANGE};
 use super::paths::ensure_config_dir;
 use crate::config::sftp_start_directory::{SftpStartDirectory, normalize_sftp_start_directory};
 use crate::i18n::language::Language;
@@ -42,6 +43,15 @@ pub struct GeneralSettingsEdit {
     /// What a saved change to a file opened in another program does: `"ask"`
     /// before uploading it, or `"auto"` at once.
     pub sftp_external_upload: Option<String>,
+    /// The number of SFTP channels a resumable transfer may use, clamped to
+    /// [`SFTP_TRANSFER_PARALLELISM_RANGE`].
+    pub sftp_transfer_parallelism: Option<u16>,
+    /// The combined upload cap in KiB/s, clamped to
+    /// `0..=MAX_BANDWIDTH_LIMIT_KIB`; 0 is unlimited.
+    pub sftp_upload_limit_kib: Option<u32>,
+    /// The combined download cap in KiB/s, clamped to
+    /// `0..=MAX_BANDWIDTH_LIMIT_KIB`; 0 is unlimited.
+    pub sftp_download_limit_kib: Option<u32>,
 }
 
 impl GeneralSettingsEdit {
@@ -75,6 +85,15 @@ impl GeneralSettingsEdit {
         }
         if let Some(upload) = self.sftp_external_upload.as_deref() {
             config.sftp_external_upload = normalize_external_upload(upload).to_owned();
+        }
+        if let Some(parallelism) = self.sftp_transfer_parallelism {
+            config.sftp_transfer_parallelism = clamp_parallelism(parallelism);
+        }
+        if let Some(limit) = self.sftp_upload_limit_kib {
+            config.sftp_upload_limit_kib = clamp_bandwidth_limit(limit);
+        }
+        if let Some(limit) = self.sftp_download_limit_kib {
+            config.sftp_download_limit_kib = clamp_bandwidth_limit(limit);
         }
         Ok(())
     }
@@ -114,6 +133,27 @@ impl GeneralSettingsEdit {
                 fields,
                 "sftp_external_upload",
                 normalize_external_upload(upload),
+            )?;
+        }
+        if let Some(parallelism) = self.sftp_transfer_parallelism {
+            insert(
+                fields,
+                "sftp_transfer_parallelism",
+                &clamp_parallelism(parallelism),
+            )?;
+        }
+        if let Some(limit) = self.sftp_upload_limit_kib {
+            insert(
+                fields,
+                "sftp_upload_limit_kib",
+                &clamp_bandwidth_limit(limit),
+            )?;
+        }
+        if let Some(limit) = self.sftp_download_limit_kib {
+            insert(
+                fields,
+                "sftp_download_limit_kib",
+                &clamp_bandwidth_limit(limit),
             )?;
         }
         Ok(())
@@ -183,6 +223,20 @@ fn normalize_restore_mode(value: &str) -> &'static str {
 /// once, and anything else asks first.
 fn normalize_external_upload(value: &str) -> &'static str {
     if value == "auto" { "auto" } else { "ask" }
+}
+
+/// The transfer channel count an edit asks for, kept within the accepted
+/// range so a stored value the page cannot show never reaches the engine.
+fn clamp_parallelism(value: u16) -> u16 {
+    value.clamp(
+        *SFTP_TRANSFER_PARALLELISM_RANGE.start(),
+        *SFTP_TRANSFER_PARALLELISM_RANGE.end(),
+    )
+}
+
+/// The bandwidth cap an edit asks for, kept within the supported maximum.
+fn clamp_bandwidth_limit(value: u32) -> u32 {
+    value.min(MAX_BANDWIDTH_LIMIT_KIB)
 }
 
 /// The stored start directory for `value`, or an error naming the choices.
@@ -263,6 +317,9 @@ mod tests {
                 sftp_start_directory: Some("last".to_string()),
                 sftp_paste_upload_enabled: Some(true),
                 sftp_external_upload: Some("auto".to_string()),
+                sftp_transfer_parallelism: Some(8),
+                sftp_upload_limit_kib: Some(512),
+                sftp_download_limit_kib: Some(0),
             },
         )
         .expect("general save");
@@ -278,6 +335,9 @@ mod tests {
         assert_eq!(reloaded.sftp_start_directory, "last");
         assert!(reloaded.sftp_paste_upload_enabled);
         assert_eq!(reloaded.sftp_external_upload, "auto");
+        assert_eq!(reloaded.sftp_transfer_parallelism, 8);
+        assert_eq!(reloaded.sftp_upload_limit_kib, 512);
+        assert_eq!(reloaded.sftp_download_limit_kib, 0);
         assert_eq!(reloaded.font_size, 23);
         fs::remove_file(path).expect("remove config");
     }
@@ -396,5 +456,80 @@ mod tests {
             serde_json::to_value(&config).expect("serialize config"),
             before
         );
+    }
+
+    #[test]
+    fn the_transfer_channel_count_is_clamped() {
+        for (asked, expected) in [
+            (0_u16, 1_u16),
+            (1, 1),
+            (8, 8),
+            (16, 16),
+            (99, 16),
+            (u16::MAX, 16),
+        ] {
+            let mut config = AppConfig::default();
+            GeneralSettingsEdit {
+                sftp_transfer_parallelism: Some(asked),
+                ..GeneralSettingsEdit::default()
+            }
+            .apply_to_config(&mut config)
+            .expect("clamped edit");
+
+            assert_eq!(config.sftp_transfer_parallelism, expected, "asked {asked}");
+        }
+    }
+
+    #[test]
+    fn the_bandwidth_limits_are_clamped() {
+        let cases = [
+            (0_u32, 0_u32),
+            (512, 512),
+            (MAX_BANDWIDTH_LIMIT_KIB, MAX_BANDWIDTH_LIMIT_KIB),
+            (MAX_BANDWIDTH_LIMIT_KIB + 1, MAX_BANDWIDTH_LIMIT_KIB),
+            (u32::MAX, MAX_BANDWIDTH_LIMIT_KIB),
+        ];
+        for (asked, expected) in cases {
+            let mut config = AppConfig::default();
+            GeneralSettingsEdit {
+                sftp_upload_limit_kib: Some(asked),
+                sftp_download_limit_kib: Some(asked),
+                ..GeneralSettingsEdit::default()
+            }
+            .apply_to_config(&mut config)
+            .expect("clamped edit");
+
+            assert_eq!(config.sftp_upload_limit_kib, expected, "asked {asked}");
+            assert_eq!(config.sftp_download_limit_kib, expected, "asked {asked}");
+        }
+    }
+
+    #[test]
+    fn saving_the_transfer_settings_keeps_unknown_settings() {
+        let (path, content) = seeded(&AppConfig::default());
+        let raw = r#"{"nested":[1.2300e+05,123456789012345678901234567890]}"#;
+        let extended = content.replacen('{', &format!(r#"{{"future":{raw},"#), 1);
+        fs::write(&path, &extended).expect("extend config");
+
+        save_at(
+            &path,
+            &GeneralSettingsEdit {
+                sftp_transfer_parallelism: Some(99),
+                sftp_upload_limit_kib: Some(MAX_BANDWIDTH_LIMIT_KIB + 1),
+                sftp_download_limit_kib: Some(256),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .expect("transfer save");
+
+        let saved = fs::read_to_string(&path).expect("read config");
+        let fields: Fields = serde_json::from_str(&saved).expect("parse config fields");
+        assert_eq!(fields["future"].get(), raw);
+        assert_eq!(fields["sftp_transfer_parallelism"].get(), "16");
+        let reloaded = crate::config::load_config_at(&path).expect("reload config");
+        assert_eq!(reloaded.sftp_transfer_parallelism, 16);
+        assert_eq!(reloaded.sftp_upload_limit_kib, MAX_BANDWIDTH_LIMIT_KIB);
+        assert_eq!(reloaded.sftp_download_limit_kib, 256);
+        fs::remove_file(path).expect("remove config");
     }
 }

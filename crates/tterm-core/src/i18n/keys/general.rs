@@ -29,6 +29,14 @@ translation_keys! {
     SFTP_EXTERNAL_UPLOAD_DESC => "settings.sftpExternalUploadDesc",
     SFTP_EXTERNAL_UPLOAD_ASK => "settings.sftpExternalUploadAsk",
     SFTP_EXTERNAL_UPLOAD_AUTO => "settings.sftpExternalUploadAuto",
+    // The transfer channels and the per-direction bandwidth caps.
+    SFTP_TRANSFER_PARALLELISM => "settings.sftpTransferParallelism",
+    SFTP_TRANSFER_PARALLELISM_DESC => "settings.sftpTransferParallelismDesc",
+    SFTP_UPLOAD_LIMIT => "settings.sftpUploadLimit",
+    SFTP_UPLOAD_LIMIT_DESC => "settings.sftpUploadLimitDesc",
+    SFTP_DOWNLOAD_LIMIT => "settings.sftpDownloadLimit",
+    SFTP_DOWNLOAD_LIMIT_DESC => "settings.sftpDownloadLimitDesc",
+    SFTP_BANDWIDTH_UNIT => "settings.sftpBandwidthUnit",
     // What a restart restores.
     STARTUP_TITLE => "settings.startup",
     RESTORE_ALL_CONNECTIONS => "settings.restoreAllSessionConnections",
