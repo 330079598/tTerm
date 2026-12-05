@@ -33,19 +33,21 @@
 
 ### 2.1 GPUI 当前页面集合
 
-当前工作树里有 7 个可操作的页签，都不等于整页对齐：
+当前工作树里有 9 个可操作的页签，都不等于整页对齐：
 
-| 页面           | GPUI 状态                      | 实际内容                                                                                                                                                                                                    | 说明                                                                                                                                                       |
-| -------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| proxies        | 局部（P4-17）                  | 默认代理选择与缺失告警、已保存代理列表、SOCKS5/HTTP/Command 新增与编辑弹窗（端口自动跟随、密码保存/清除）、删除引用计数确认与默认项清理                                                                     | `default_proxy_id` 原子落盘，接入 Workspace 分组与设置搜索；跨端桌面读写与整页视觉待补                                                                     |
-| appearance     | 局部（`45284b5b`、`67a89712`） | 六套预设与共享主题库、跟随系统槽位、界面缩放与重置（80–200%）、classic/islands、窗口模糊/材质/半径/不透明度、标签宽度与标准宽度、标签图标总开关、窗格标题/非活动变暗/已保存布局列表与删除                   | 自定义主题编辑/导入/复制、标签悬停提示与按 shell 图标/颜色/Agent 指示待补；整页视觉待补                                                                    |
-| Terminal       | 局部                           | 字体与间距、光标、剪贴板行为与 OSC 52 权限、macOS Option、命令标记与本机 Shell 集成、回滚、三侧内边距及预览                                                                                                 | 16/16 个与 GPUI 相关的字段已迁移；另有 2 个 WebView 渲染器字段不适用；见[第六批证据](reports/P4-16-shell-integration.md)                                   |
-| shells         | 局部（`82b8ee12`）             | Auto、自动发现、自定义 shell 列表、新增/编辑（程序、名称、参数）、设为默认、隐藏/显示、复制、排序、删除、路径检查、显式保存、失败保留草稿、Escape/Enter 处理                                                | 双端隔离配置桌面读写、Shell 页同状态整页视觉和另一平台复验待补                                                                                             |
-| data-migration | 局部（`7abd1fb7`）             | 自动备份、导出、导入、历史、WebDAV 远程备份列表与操作、同步设置与密钥库解锁验证                                                                                                                             | 接入 Data & security 分组与设置搜索；真实旧数据升级与整页视觉待补                                                                                          |
-| security       | 局部（P4-18）                  | 存储模式直切、主密码/恢复密码、密钥库解锁/锁定/重试/重置、启动解锁开关、已保存密码 10 秒揭示与删除、统一身份验证重试、SSH 密钥 6 项行操作（含证书与 `usedBy` 删除警告）、已知主机搜索与删除、顶部操作反馈条 | 见 [P4-18 记录](status.md)；真实旧数据升级、跨端系统钥匙串与整页视觉待补                                                                                   |
-| general        | 局部（`8f310b72`）             | 语言卡片与即时切换、SFTP 起始目录/粘贴上传/外部上传 ask/auto、并行传输通道 1–16、上传/下载限速（KB/s & MB/s，0 不限，保存与启动即时应用）、启动恢复（全部会话/终端内容/AI 续接）、关闭行为 ask/tray/quit    | `config/general_file.rs` 单字段原子落盘并接入设置搜索；并行/限速保存后经 `apply_bandwidth_limits` 立即生效；ZMODEM、后台策略、系统集成、清除会话与关于待补 |
+| 页面           | GPUI 状态                      | 实际内容                                                                                                                                                                                                                                    | 说明                                                                                                                                                       |
+| -------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| proxies        | 局部（P4-17）                  | 默认代理选择与缺失告警、已保存代理列表、SOCKS5/HTTP/Command 新增与编辑弹窗（端口自动跟随、密码保存/清除）、删除引用计数确认与默认项清理                                                                                                     | `default_proxy_id` 原子落盘，接入 Workspace 分组与设置搜索；跨端桌面读写与整页视觉待补                                                                     |
+| appearance     | 局部（`45284b5b`、`67a89712`） | 六套预设与共享主题库、跟随系统槽位、界面缩放与重置（80–200%）、classic/islands、窗口模糊/材质/半径/不透明度、标签宽度与标准宽度、标签图标总开关、窗格标题/非活动变暗/已保存布局列表与删除                                                   | 自定义主题编辑/导入/复制、标签悬停提示与按 shell 图标/颜色/Agent 指示待补；整页视觉待补                                                                    |
+| Terminal       | 局部                           | 字体与间距、光标、剪贴板行为与 OSC 52 权限、macOS Option、命令标记与本机 Shell 集成、回滚、三侧内边距及预览                                                                                                                                 | 16/16 个与 GPUI 相关的字段已迁移；另有 2 个 WebView 渲染器字段不适用；见[第六批证据](reports/P4-16-shell-integration.md)                                   |
+| shells         | 局部（`82b8ee12`）             | Auto、自动发现、自定义 shell 列表、新增/编辑（程序、名称、参数）、设为默认、隐藏/显示、复制、排序、删除、路径检查、显式保存、失败保留草稿、Escape/Enter 处理                                                                                | 双端隔离配置桌面读写、Shell 页同状态整页视觉和另一平台复验待补                                                                                             |
+| highlight      | 局部（P4-19）                  | 启用/默认规则组/备用屏开关、规则组工具栏（选择、新建、重命名、复制、删除、恢复内置）、规则列表（选择、启停、上下移、删除、新增）、规则编辑（keyword/regex、区分大小写、全词、非法正则、None/16 色/hex）、使用当前终端调色板的可编辑实时预览 | `keyword_highlight_file.rs` 单字段原子落盘并保留未知键；跨端桌面读写与整页视觉待补；见 [P4-19 / P2-16](reports/P4-19-P2-16.md)                             |
+| keymap         | 局部（P4-21）                  | 6 个动作分组、逐项录制（录制时屏蔽全局分发）、Escape 取消、Backspace/Delete 解绑、冲突检测并指出占用动作、`tabs.switchToNth` 1–9 展开、CLI 冲突提示、清除/恢复单项/恢复全部                                                                 | `keymap_file.rs` 单字段原子落盘并保留未知键；写入成功后路由器原位热更新；跨端桌面与整页视觉待补；见 [P4-21](reports/P4-21.md)                              |
+| data-migration | 局部（`7abd1fb7`）             | 自动备份、导出、导入、历史、WebDAV 远程备份列表与操作、同步设置与密钥库解锁验证                                                                                                                                                             | 接入 Data & security 分组与设置搜索；真实旧数据升级与整页视觉待补                                                                                          |
+| security       | 局部（P4-18）                  | 存储模式直切、主密码/恢复密码、密钥库解锁/锁定/重试/重置、启动解锁开关、已保存密码 10 秒揭示与删除、统一身份验证重试、SSH 密钥 6 项行操作（含证书与 `usedBy` 删除警告）、已知主机搜索与删除、顶部操作反馈条                                 | 见 [P4-18 记录](status.md)；真实旧数据升级、跨端系统钥匙串与整页视觉待补                                                                                   |
+| general        | 局部（`8f310b72`）             | 语言卡片与即时切换、SFTP 起始目录/粘贴上传/外部上传 ask/auto、并行传输通道 1–16、上传/下载限速（KB/s & MB/s，0 不限，保存与启动即时应用）、启动恢复（全部会话/终端内容/AI 续接）、关闭行为 ask/tray/quit                                    | `config/general_file.rs` 单字段原子落盘并接入设置搜索；并行/限速保存后经 `apply_bandwidth_limits` 立即生效；ZMODEM、后台策略、系统集成、清除会话与关于待补 |
 
-侧栏按已接入页面分组显示（Workspace 的 `proxies`；Experience 的 `appearance`、`Terminal`、`shells`；Data & security 的 `data-migration`、`security`；Application 的 `general`）；搜索只列出已接入设置项。因此“搜索能打开某页”不能当作该页实现。
+侧栏按已接入页面分组显示（Workspace 的 `proxies`；Experience 的 `appearance`、`Terminal`、`shells`、`highlight`、`keymap`；Data & security 的 `data-migration`、`security`；Application 的 `general`）；搜索只列出已接入设置项。因此“搜索能打开某页”不能当作该页实现。
 
 ## 3. 总览
 
@@ -57,9 +59,9 @@
 | 4   | `appearance`     | [`AppearanceSettingsTab.tsx`](../../src/components/SettingsDialog/AppearanceSettingsTab.tsx)       | P4-16、P4-14        | config + SQLite             | 局部（`45284b5b`、`67a89712`） | 待补     |
 | 5   | `terminal`       | [`FontSettingsTab.tsx`](../../src/components/SettingsDialog/FontSettingsTab.tsx)                   | P4-16               | config                      | 局部                           | 局部     |
 | 6   | `shells`         | [`LocalShellSettings.tsx`](../../src/components/SettingsDialog/LocalShells/LocalShellSettings.tsx) | P4-17、P3-11        | config                      | 局部                           | 待补     |
-| 7   | `highlight`      | [`HighlightSettingsTab.tsx`](../../src/components/SettingsDialog/HighlightSettingsTab.tsx)         | P4-19               | config                      | 无                             | 待补     |
+| 7   | `highlight`      | [`HighlightSettingsTab.tsx`](../../src/components/SettingsDialog/HighlightSettingsTab.tsx)         | P4-19               | config                      | 局部（P4-19）                  | 待补     |
 | 8   | `notifications`  | [`NotificationSettingsTab.tsx`](../../src/components/SettingsDialog/NotificationSettingsTab.tsx)   | P4-20、P4-26        | config + 应用数据           | 无                             | 待补     |
-| 9   | `keymap`         | [`KeymapSettingsTab.tsx`](../../src/components/SettingsDialog/KeymapSettingsTab.tsx)               | P4-21               | config                      | 无                             | 待补     |
+| 9   | `keymap`         | [`KeymapSettingsTab.tsx`](../../src/components/SettingsDialog/KeymapSettingsTab.tsx)               | P4-21               | config                      | 局部（P4-21）                  | 待补     |
 | 10  | `logging`        | [`LoggingSettingsTab.tsx`](../../src/components/SettingsDialog/LoggingSettingsTab.tsx)             | P4-20               | config + 日志目录           | 无                             | 待补     |
 | 11  | `data-migration` | [`DataMigrationSettingsTab.tsx`](../../src/components/SettingsDialog/DataMigrationSettingsTab.tsx) | P4-22、P4-23、P4-24 | SQLite + config + WebDAV    | 局部                           | 待补     |
 | 12  | `security`       | [`SecuritySettingsTab.tsx`](../../src/components/SettingsDialog/SecuritySettingsTab.tsx)           | P4-18               | 密钥库 + SQLite + config    | 局部（P4-18）                  | 待补     |
@@ -182,9 +184,9 @@
 
 - **迁移卡**：P4-19。
 - **React**：[`HighlightSettingsTab.tsx`](../../src/components/SettingsDialog/HighlightSettingsTab.tsx)、[`HighlightSetToolbar.tsx`](../../src/components/SettingsDialog/HighlightSetToolbar.tsx)、[`HighlightRuleList.tsx`](../../src/components/SettingsDialog/HighlightRuleList.tsx)、[`HighlightRuleEditor.tsx`](../../src/components/SettingsDialog/HighlightRuleEditor.tsx)、[`HighlightColorPicker.tsx`](../../src/components/SettingsDialog/HighlightColorPicker.tsx)、[`HighlightPreview.tsx`](../../src/components/SettingsDialog/HighlightPreview.tsx)、[`useHighlightSettings.ts`](../../src/components/SettingsDialog/useHighlightSettings.ts)。
-- **GPUI 交互**：无。GPUI 不读 `keyword_highlight`。
-- **双端存储**：`config.json` 的 `keyword_highlight`：`enabled`、`default_set`、`alternate_screen`、`sets`（每套 `id/name/rules`，每条 `id/enabled/pattern/kind/case_sensitive/whole_word/foreground/background`）。
-- **视觉/证据**：待补。
+- **GPUI 交互**：局部（P4-19）。`crates/tterm-gpui/src/highlight_setting/` 与 `settings_page/highlight.rs` 已接入启用开关、默认规则组、备用屏开关、规则组工具栏（选择、新建、重命名、复制、删除、恢复内置，带确认对话框与 Escape 归还焦点）、规则列表（选择、启停、上移/下移、删除、新增；达到 `MAX_HIGHLIGHT_RULES = 100` 时禁用新增）、规则编辑（keyword/regex、区分大小写、全词匹配、非法正则提示、前景/背景的 None、16 色与 hex）以及使用当前终端调色板与字体的可编辑实时预览。每项即时保存；写入期间保留最新草稿并禁用破坏性操作，未完成的写入会阻止离开设置。
+- **双端存储**：`config.json` 的 `keyword_highlight`：`enabled`、`default_set`、`alternate_screen`、`sets`（每套 `id/name/rules`，每条 `id/enabled/pattern/kind/case_sensitive/whole_word/foreground/background`）。`config/keyword_highlight_file.rs` 先做持久化类型与运行时类型的双向转换，再在共享编辑锁内只替换该字段并保留其他设置与未知键；规则按编辑 helper 的同一套规则归一，损坏文件不覆盖。6 项文件测试覆盖互转、归一化、首份配置与未知键保留。
+- **视觉/证据**：待补。报告 [P4-19 / P2-16](reports/P4-19-P2-16.md) 记录 8 项页面、5 项写入状态、5 项两页集成与 16 项终端视图测试；没有该页 React 参照屏与 GPUI 同状态截图，整页视觉未验收。
 
 控件与动作：
 
@@ -194,7 +196,7 @@
 - 规则编辑：匹配类型 keyword/regex、区分大小写、全词匹配、前景色、背景色（含“无”和自定义色）。
 - 预览：可编辑的示例文本 + 预览区（沿用当前主题色与字体）。
 
-待补：整套 GPUI 交互、非法正则提示、上限与恢复内置的确认流程、参照屏。
+待补：真实旧配置（50 组上限、损坏规则、未知字段）与 Tauri 双端互写、跨平台桌面、整页浅色/islands/125% 视觉；持续输出开/关高亮的吞吐差异；连接编辑器的按连接规则组已实现，但真实 SSH 桌面复验待补。
 
 ### 4.8 `notifications` — 通知
 
@@ -219,9 +221,9 @@
 
 - **迁移卡**：P4-21。
 - **React**：[`KeymapSettingsTab.tsx`](../../src/components/SettingsDialog/KeymapSettingsTab.tsx)、[`src/lib/keymap/actions.ts`](../../src/lib/keymap/actions.ts)、[`src/lib/keymap/keymap.ts`](../../src/lib/keymap/keymap.ts)、[`KeymapContext.tsx`](../../src/contexts/KeymapContext.tsx)。
-- **GPUI 交互**：无。GPUI 只按 `config.keymap` 路由按键，没有编辑界面。
-- **双端存储**：`config.json` 的 `keymap.bindings`（动作 id → 组合键数组或 `null` 表示解绑）。
-- **视觉/证据**：待补。
+- **GPUI 交互**：局部（P4-21）。`crates/tterm-gpui/src/keymap_setting/` 与 `settings_page/keymap.rs` 已接入 6 个动作分组、逐项录制（录制期间 `KeymapRouter::set_suppressed` 屏蔽全局分发）、Escape 取消、Backspace/Delete 解绑、冲突检测并指出占用动作、`tabs.switchToNth` 的 1–9 展开、CLI 冲突提示，以及清除、恢复单项与恢复全部。页面没有 Save 按钮，写入期间禁用控件并阻止离开。
+- **双端存储**：`config.json` 的 `keymap.bindings`（动作 id → 组合键数组或 `null` 表示解绑）。`config/keymap_file.rs` 只替换 `keymap` 字段并保留其他设置与未知键；归一化丢弃未知动作、非法组合键与空列表，保留显式 `null`；写入成功后 `KeymapChanged` 让窗口路由器原位重建索引。5 项文件测试覆盖首份配置、未知键保留、归一化、空覆盖重置与损坏文件保护。
+- **视觉/证据**：待补。报告 [P4-21](reports/P4-21.md) 记录 42 项快捷键相关 GPUI 测试（24 路由器、5 写入状态、8 页面、5 两页集成）与 5 项 core 文件测试；没有该页 React 参照屏与 GPUI 同状态截图，整页视觉未验收。
 
 控件与动作：
 
@@ -230,7 +232,7 @@
 - 冲突检测：冲突时拒绝保存并指出占用动作；`tabs.switchToNth` 必须录 1–9，录完后一次性生成九个绑定；CLI 冲突提示（`getCliConflictHint`）。
 - 平台：macOS 与 Windows/Linux 的组合键显示与解析不同。
 
-待补：录制交互、冲突提示、平台键位显示、解绑与重置、参照屏。
+待补：真实 Tauri 双端桌面互写、macOS/Linux 物理键位与输入法、Windows 录制手感、真实 tmux/readline 的 CLI 提示复验，以及整页视觉参照屏。
 
 ### 4.10 `logging` — 日志
 
@@ -313,7 +315,7 @@
 
 平台/条件：后台策略仅 macOS；系统集成按平台与后端能力显示；关闭行为在 Linux 有额外说明。
 
-待补：并行传输通道、上传/下载限速、外部编辑器路径、ZMODEM、macOS 后台策略、系统集成、开发者工具、清除会话与关于；GPUI 该页参照屏、整页视觉与跨平台桌面。
+待补：外部编辑器路径、ZMODEM、macOS 后台策略、系统集成、开发者工具、清除会话与关于；GPUI 该页参照屏、整页视觉与跨平台桌面。
 
 ### 4.14 `updates` — 更新
 
@@ -350,7 +352,7 @@
 ## 6. 共同待补与风险
 
 1. **写整份配置会覆盖另一端的改动。** React 的 `saveConfig` 把内存中的整份 `AppConfig` 发给 `save_config`；GPUI 的回滚行数、Shell、布局模板保存则先读最新文件再只改自己负责的字段或条目。后者不会覆盖前者，但前者在旧快照上保存会覆盖 GPUI 刚写入的值。字体/终端页一次保存 18 个字段，最容易出现“改了终端回滚行数，另一端保存字体页又把它改回去”。每页验收时要包含一次跨端写入后重开的检查。
-2. **侧栏与搜索不是完整索引。** GPUI 侧栏只列已实现的 7 行（Workspace 1、Experience 3、Data & security 2、Application 1），搜索只列已实现条目；其余 7 页在 React 的搜索索引中可搜到，但 GPUI 不列。
+2. **侧栏与搜索不是完整索引。** GPUI 侧栏只列已实现的 9 行（Workspace 1、Experience 5、Data & security 2、Application 1），搜索只列已实现条目；其余 5 页在 React 的搜索索引中可搜到，但 GPUI 不列。
 3. **Shell 页只交付自定义条目子集。** 已提交 `9eb24d8b`；双客户端桌面读写与同状态整页截图仍待补。
 4. **视觉证据只有一页且只是局部。** Terminal 页的对比只覆盖标题/搜索区与回滚字段，且已知侧栏集合、字体宽度、步进器、Save 位置差异；General 只有 React 参照屏，没有 GPUI 截图；其余 12 页连参照屏也没有。每页至少需要默认态 + 空/错误/禁用态 + 平台条件态，不能只截默认页。
 5. **平台专有条件没有自动证据。** 窗口模糊与材质、后台策略、系统钥匙串与系统解锁、系统集成菜单、目录/文件选择器、更新器、通知权限，都需要在 macOS 与 Windows 上人工核对；Linux 按项目现状另记。本文不把这些列为已验。
