@@ -119,14 +119,37 @@ impl Prototype {
         cx.stop_propagation();
     }
 
-    /// Escape clears the page's search field before it leaves the page.
+    /// Escape clears the page's search field before it leaves the page, and a
+    /// chord recorder keeps every key while it listens.
     fn handle_settings_page_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A recorder owns the keyboard: the chord it captures must reach no
+        // action, so nothing below sees the keydown.
+        if self.ui.settings_page.read(cx).is_recording_keymap(cx) {
+            self.ui
+                .settings_page
+                .update(cx, |page, cx| page.handle_keymap_record_key(event, cx));
+            self.sync_keymap_suppression(cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.key == "escape" {
+            // A highlight dialog owns Escape first: it closes the dialog, not
+            // the page.
+            if self
+                .ui
+                .settings_page
+                .update(cx, |page, cx| page.dismiss_highlight_dialog(window, cx))
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             let cleared = self
                 .ui
                 .settings_page

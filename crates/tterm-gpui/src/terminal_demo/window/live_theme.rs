@@ -244,9 +244,10 @@ impl Prototype {
         self.ui.background = resolved.background();
         let ui_theme = resolved.ui;
         tterm_ui::sync_toolkit_theme(ui_theme, cx);
-        self.ui
-            .settings_page
-            .update(cx, |page, cx| page.set_theme(ui_theme, cx));
+        self.ui.settings_page.update(cx, |page, cx| {
+            page.set_theme(ui_theme, cx);
+            page.set_terminal_palette(resolved.terminal_palette(), cx);
+        });
         self.ui
             .template_ui
             .update(cx, |template_ui, cx| template_ui.set_theme(ui_theme, cx));

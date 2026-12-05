@@ -217,6 +217,8 @@ impl SettingsPage {
             .update(cx, |setting, cx| setting.open_page(cx));
         self.local_shells
             .update(cx, |setting, cx| setting.open_page(cx));
+        self.open_highlight(cx);
+        self.open_keymap(cx);
         self.general.update(cx, |setting, cx| setting.open_page(cx));
         if self.active_tab == SettingsTab::DataMigration {
             self.open_data_migration(window, cx);
@@ -260,6 +262,8 @@ impl SettingsPage {
             || !self.clipboard.read(cx).can_close()
             || !self.command_marks.read(cx).can_close()
             || !self.local_shells.read(cx).can_close()
+            || !self.highlight_can_close(cx)
+            || !self.keymap_can_close(cx)
             || !self.general.read(cx).can_close()
             || !self.proxies_can_close(cx)
             || !self.data_migration_can_close(cx)
@@ -292,6 +296,8 @@ impl SettingsPage {
         let general_closed = self
             .general
             .update(cx, |setting, cx| setting.close_page(cx));
+        let highlight_closed = self.close_highlight(cx);
+        let keymap_closed = self.close_keymap(cx);
         let proxies_closed = self.close_proxies(window, cx);
         let data_migration_closed = self.close_data_migration(window, cx);
         let security_closed = self.close_security(window, cx);
@@ -303,6 +309,8 @@ impl SettingsPage {
             || !clipboard_closed
             || !command_marks_closed
             || !local_shells_closed
+            || !highlight_closed
+            || !keymap_closed
             || !general_closed
             || !proxies_closed
             || !data_migration_closed

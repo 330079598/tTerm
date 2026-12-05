@@ -20,6 +20,10 @@ pub(super) const APPEARANCE_PAGE_VALUE: &str = "appearance";
 pub(super) const TERMINAL_PAGE_VALUE: &str = "terminal";
 /// The local-shells page.
 pub(super) const LOCAL_SHELLS_PAGE_VALUE: &str = "shells";
+/// The keyword highlighting page.
+pub(super) const HIGHLIGHT_PAGE_VALUE: &str = "highlight";
+/// The keyboard shortcuts page.
+pub(super) const KEYMAP_PAGE_VALUE: &str = "keymap";
 /// The data migration page.
 pub(super) const DATA_MIGRATION_PAGE_VALUE: &str = "data-migration";
 /// The security page.
@@ -33,6 +37,8 @@ const PAGES: &[(&str, TranslationKey)] = &[
     (APPEARANCE_PAGE_VALUE, keys::SETTINGS_APPEARANCE),
     (TERMINAL_PAGE_VALUE, keys::SETTINGS_TERMINAL),
     (LOCAL_SHELLS_PAGE_VALUE, keys::LOCAL_SHELLS_SIDEBAR),
+    (HIGHLIGHT_PAGE_VALUE, keys::highlight::SIDEBAR),
+    (KEYMAP_PAGE_VALUE, keys::keymap::SIDEBAR),
     (DATA_MIGRATION_PAGE_VALUE, keys::DATA_MIGRATION_SIDEBAR),
     (SECURITY_PAGE_VALUE, keys::security::SIDEBAR),
     (GENERAL_PAGE_VALUE, keys::general::SIDEBAR),
@@ -210,6 +216,41 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         LOCAL_SHELLS_PAGE_VALUE,
         keys::LOCAL_SHELLS_LIST_TITLE,
         Some(keys::LOCAL_SHELLS_LIST_DESCRIPTION),
+    ),
+    (
+        HIGHLIGHT_PAGE_VALUE,
+        keys::highlight::TITLE,
+        Some(keys::highlight::DESCRIPTION),
+    ),
+    (
+        HIGHLIGHT_PAGE_VALUE,
+        keys::highlight::ENABLED,
+        Some(keys::highlight::ENABLED_DESC),
+    ),
+    (
+        HIGHLIGHT_PAGE_VALUE,
+        keys::highlight::DEFAULT_SET,
+        Some(keys::highlight::DEFAULT_SET_DESC),
+    ),
+    (
+        HIGHLIGHT_PAGE_VALUE,
+        keys::highlight::ALTERNATE_SCREEN,
+        Some(keys::highlight::ALTERNATE_SCREEN_DESC),
+    ),
+    (
+        HIGHLIGHT_PAGE_VALUE,
+        keys::highlight::SETS,
+        Some(keys::highlight::SETS_DESC),
+    ),
+    (
+        HIGHLIGHT_PAGE_VALUE,
+        keys::highlight::PREVIEW,
+        Some(keys::highlight::PREVIEW_DESC),
+    ),
+    (
+        KEYMAP_PAGE_VALUE,
+        keys::keymap::TITLE,
+        Some(keys::keymap::DESCRIPTION),
     ),
     (
         DATA_MIGRATION_PAGE_VALUE,

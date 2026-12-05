@@ -30,9 +30,9 @@ use super::{
     SETTINGS_SAVE_ERROR_ID, SETTINGS_SAVE_ID, SETTINGS_SEARCH_CLEAR_ID, SETTINGS_SEARCH_COUNT_ID,
     SETTINGS_SEARCH_EMPTY_ID, SETTINGS_SEARCH_FIELD_ID, SETTINGS_SEARCH_RESULT_0_ID,
     SETTINGS_SEARCH_RESULTS_ID, SETTINGS_SIDEBAR_ID, SETTINGS_TAB_APPEARANCE_ID,
-    SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_GENERAL_ID, SETTINGS_TAB_LOCAL_SHELLS_ID,
-    SETTINGS_TAB_PROXIES_ID, SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SETTINGS_TITLE_ID,
-    SettingsPage,
+    SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_GENERAL_ID, SETTINGS_TAB_HIGHLIGHT_ID,
+    SETTINGS_TAB_KEYMAP_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_PROXIES_ID,
+    SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SETTINGS_TITLE_ID, SettingsPage,
 };
 
 const HEADER_HEIGHT: f32 = 73.0;
@@ -94,6 +94,7 @@ pub(super) fn page(
                 .child(sidebar(page, window, typography, cx))
                 .child(body),
         )
+        .children(super::highlight::highlight_overlay(page, window, cx))
         .children(super::proxies::proxies_dialog(page, window, cx))
         .children(super::security::security_dialog(page, window, cx))
         .into_any_element()
@@ -256,6 +257,16 @@ fn sidebar(
                     SETTINGS_TAB_LOCAL_SHELLS_ID,
                     SettingsTab::LocalShells,
                     keys::LOCAL_SHELLS_SIDEBAR,
+                ),
+                (
+                    SETTINGS_TAB_HIGHLIGHT_ID,
+                    SettingsTab::Highlight,
+                    keys::highlight::SIDEBAR,
+                ),
+                (
+                    SETTINGS_TAB_KEYMAP_ID,
+                    SettingsTab::Keymap,
+                    keys::keymap::SIDEBAR,
                 ),
             ],
             cx,
@@ -472,6 +483,8 @@ fn content(
                 .update(cx, |setting, cx| setting.section(cx));
             panel.child(section)
         }
+        SettingsTab::Highlight => panel.child(page.highlight_section(window, cx)),
+        SettingsTab::Keymap => panel.child(page.keymap_section(window, cx)),
         SettingsTab::Proxies => {
             if let Some(setting) = &page.proxies {
                 let section = setting.update(cx, |setting, cx| setting.render(cx));

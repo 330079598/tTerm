@@ -176,6 +176,8 @@ pub struct ConfigState {
     theme_saver: ThemeSettingsWriter,
     terminal_page_saver: TerminalPageSaver,
     jump_host_info_writer: JumpHostInfoWriter,
+    keyword_highlight_writer: keyword_highlight::KeywordHighlightWriter,
+    keymap_writer: keymap::KeymapWriter,
     general_settings_writer: general::GeneralSettingsWriter,
     tab_appearance_writer: tab_appearance::TabAppearanceWriter,
     window_appearance_writer: window_appearance::WindowAppearanceWriter,
@@ -223,6 +225,9 @@ impl ConfigState {
         );
         state.jump_host_info_writer =
             Arc::new(tterm_core::config::jump_host_info_file::save_show_jump_host_connection_info);
+        state.keyword_highlight_writer =
+            Arc::new(tterm_core::config::keyword_highlight_file::save_keyword_highlight_settings);
+        state.keymap_writer = Arc::new(tterm_core::config::keymap_file::save_keymap_settings);
         state.general_settings_writer =
             Arc::new(tterm_core::config::general_file::save_general_settings);
         state.tab_appearance_writer =
@@ -434,7 +439,9 @@ impl ConfigState {
             theme_saver: writers.theme,
             terminal_page_saver: writers.final_page,
             jump_host_info_writer: Arc::new(|_| Ok(())),
+            keyword_highlight_writer: keyword_highlight::normalized_keyword_highlight_writer(),
             // Tests and captures must never write the user's config file.
+            keymap_writer: keymap::normalized_keymap_writer(),
             general_settings_writer: Arc::new(|_| Ok(())),
             tab_appearance_writer: Arc::new(|_| Ok(())),
             window_appearance_writer: Arc::new(|_| Ok(())),
@@ -734,6 +741,8 @@ mod close_behavior;
 mod default_proxy;
 pub mod general;
 mod jump_host_info;
+pub mod keymap;
+pub mod keyword_highlight;
 mod local_shells;
 mod security;
 pub mod tab_appearance;

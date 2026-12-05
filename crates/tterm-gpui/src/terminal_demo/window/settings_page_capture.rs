@@ -100,6 +100,7 @@ pub(crate) fn capture_headlessly(output: &Path, reference: &Path) -> Result<(), 
                     SettingsPage::new(
                         locale.clone(),
                         theme,
+                        theme::default_theme().terminal_palette(),
                         scrollback,
                         local_shells,
                         None,

@@ -17,6 +17,7 @@ mod history;
 mod keyboard;
 mod launch;
 mod launch_dirs;
+mod live_settings;
 mod live_theme;
 mod motion;
 pub(super) mod native_bridge;
@@ -106,6 +107,7 @@ use super::command::{CommandSpec, TabLaunch};
 use super::conpty::log_conpty_source;
 use super::intents::DEFAULT_TITLE;
 use super::keymap::{KeymapRouter, encoder_config, route_keymap};
+use super::session::RefreshWatch;
 use crate::app_window::chrome::shell;
 use crate::app_window::state;
 use crate::app_window::state::WindowGeometry;
@@ -275,7 +277,7 @@ impl Prototype {
             command,
             workspace,
             sessions,
-            mut events,
+            events,
             keyboard,
             keymap,
             locale,
@@ -295,10 +297,12 @@ impl Prototype {
             cx.new(|cx| ScrollbackSetting::new(config.clone(), locale.clone(), theme, cx));
         let local_shells =
             cx.new(|cx| LocalShellsSetting::new(config.clone(), locale.clone(), theme, cx));
+        let terminal_palette = app_theme.terminal_palette();
         let page = cx.new(|cx| {
             SettingsPage::new(
                 locale.clone(),
                 theme,
+                terminal_palette,
                 setting.clone(),
                 local_shells,
                 Some(sessions.services()),
@@ -368,6 +372,23 @@ impl Prototype {
         };
         prototype.publish_workspace(cx);
         prototype.subscribe_shared_font(cx).detach();
+        for subscription in prototype.subscribe_live_settings(cx) {
+            subscription.detach();
+        }
+        prototype.spawn_event_loop(events, services, cx);
+        prototype
+    }
+
+    /// Dispatches the application events the window owns.
+    ///
+    /// The task owns the receiver and the services, so the loop ends with the
+    /// window instead of keeping a closed one alive.
+    fn spawn_event_loop(
+        &self,
+        mut events: UnboundedReceiver<AppEvent>,
+        services: Arc<AppServices>,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |prototype, cx| {
             while let Some(event) = events.recv().await {
                 let mut will_quit = None;
@@ -426,7 +447,6 @@ impl Prototype {
             }
         })
         .detach();
-        prototype
     }
 }
 
@@ -586,6 +606,10 @@ impl TabFactory {
         let config = TerminalViewConfig {
             font,
             palette,
+            keyword_highlight: live_settings::resolve_tab_highlight_policy(
+                &initial.keyword_highlight,
+                live_settings::tab_highlight_choice(&saved),
+            ),
             padding: self.shared_padding(cx),
             input: Some(Rc::new(attachment.input())),
             resize: Some(Rc::new(attachment.resizer())),
@@ -599,27 +623,7 @@ impl TabFactory {
             ..TerminalViewConfig::default()
         };
         let view = cx.new(|cx| TerminalView::new(cx, model, config));
-        let mut wake = attachment.subscribe();
-        let wake_title = Arc::clone(&title);
-        cx.spawn(async move |prototype, cx| {
-            while wake.changed().await {
-                wake.acknowledge();
-                let updated = prototype.update(cx, |prototype, cx| {
-                    if prototype.visible_ids().contains(&id)
-                        && let Some(tab) = prototype.tabs.get(id)
-                    {
-                        tab.view.update(cx, |view, cx| view.notify_output(cx));
-                    }
-                    if wake_title.lock().is_ok_and(|title| title.is_some()) {
-                        cx.notify();
-                    }
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        Self::spawn_output_wake(id, attachment.subscribe(), Arc::clone(&title), cx);
 
         WindowTab {
             saved_id,
@@ -639,6 +643,37 @@ impl TabFactory {
             paste_controller: Some(paste_controller),
             context_menu: Some(context_menu),
         }
+    }
+
+    /// Repaints the tab for as long as its session reports output.
+    ///
+    /// The task owns the wake subscription, so it stops with the session and
+    /// never keeps a closed tab's view alive.
+    fn spawn_output_wake(
+        id: usize,
+        mut wake: RefreshWatch,
+        wake_title: Arc<Mutex<Option<String>>>,
+        cx: &mut Context<Prototype>,
+    ) {
+        cx.spawn(async move |prototype, cx| {
+            while wake.changed().await {
+                wake.acknowledge();
+                let updated = prototype.update(cx, |prototype, cx| {
+                    if prototype.visible_ids().contains(&id)
+                        && let Some(tab) = prototype.tabs.get(id)
+                    {
+                        tab.view.update(cx, |view, cx| view.notify_output(cx));
+                    }
+                    if wake_title.lock().is_ok_and(|title| title.is_some()) {
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 }
 
@@ -694,6 +729,7 @@ fn classify_title_update(pending: Option<String>) -> Option<TitleUpdate> {
 
 impl Render for Prototype {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_keymap_suppression(cx);
         self.sync_window_appearance(window, cx);
         self.observe_theme(window, cx);
         self.sync_layout_template_target(cx);

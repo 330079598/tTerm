@@ -9,6 +9,7 @@ mod command_marks;
 mod data_migration;
 mod font;
 mod general;
+mod keymap_and_highlight;
 mod layout;
 mod local_shells;
 mod page_save;

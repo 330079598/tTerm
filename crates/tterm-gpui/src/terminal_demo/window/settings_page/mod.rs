@@ -8,6 +8,8 @@
 
 mod appearance;
 mod data_migration;
+mod highlight;
+mod keymap;
 mod proxies;
 mod route;
 mod search;
@@ -24,6 +26,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subs
 use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::i18n::keys;
 use tterm_core::settings::search::SettingsSearchResult;
+use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::tokens::theme::Theme;
 
 use std::sync::Arc;
@@ -38,6 +41,8 @@ use crate::config_state::ConfigState;
 use crate::data_migration_setting::DataMigrationSetting;
 use crate::font_setting::{FontPageSubmit, FontSetting};
 use crate::general_setting::GeneralSetting;
+use crate::highlight_setting::HighlightSetting;
+use crate::keymap_setting::KeymapSetting;
 use crate::local_shells_setting::LocalShellsSetting;
 use crate::locale::Locale;
 use crate::pane_appearance_setting::PaneAppearanceSetting;
@@ -59,6 +64,8 @@ pub(super) const SETTINGS_TAB_PROXIES_ID: &str = "settings-tab-proxies";
 pub(super) const SETTINGS_TAB_APPEARANCE_ID: &str = "settings-tab-appearance";
 pub(super) const SETTINGS_TAB_TERMINAL_ID: &str = "settings-tab-terminal";
 pub(super) const SETTINGS_TAB_LOCAL_SHELLS_ID: &str = "settings-tab-local-shells";
+pub(super) const SETTINGS_TAB_HIGHLIGHT_ID: &str = "settings-tab-highlight";
+pub(super) const SETTINGS_TAB_KEYMAP_ID: &str = "settings-tab-keymap";
 pub(super) const SETTINGS_TAB_DATA_MIGRATION_ID: &str = "settings-tab-data-migration";
 pub(super) const SETTINGS_TAB_SECURITY_ID: &str = "settings-tab-security";
 pub(super) const SETTINGS_TAB_GENERAL_ID: &str = "settings-tab-general";
@@ -98,13 +105,15 @@ pub(super) struct SettingsPage {
     clipboard: Entity<ClipboardSetting>,
     command_marks: Entity<CommandMarksSetting>,
     local_shells: Entity<LocalShellsSetting>,
+    highlight: Entity<HighlightSetting>,
+    keymap: Entity<KeymapSetting>,
     general: Entity<GeneralSetting>,
     proxies: Option<Entity<ProxySetting>>,
     data_migration: Option<Entity<DataMigrationSetting>>,
     security: Option<Entity<SecuritySetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 7],
+    tab_focus: [FocusHandle; 9],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -131,6 +140,7 @@ impl SettingsPage {
     pub(super) fn new(
         locale: Entity<Locale>,
         theme: Theme,
+        terminal_palette: TerminalPalette,
         scrollback: Entity<ScrollbackSetting>,
         local_shells: Entity<LocalShellsSetting>,
         services: Option<Arc<AppServices>>,
@@ -153,6 +163,10 @@ impl SettingsPage {
         let command_marks =
             cx.new(|cx| CommandMarksSetting::new(config.clone(), locale.clone(), theme, cx));
         let general = cx.new(|cx| GeneralSetting::new(config.clone(), locale.clone(), theme, cx));
+        let highlight = cx.new(|cx| {
+            HighlightSetting::new(config.clone(), locale.clone(), theme, terminal_palette, cx)
+        });
+        let keymap = cx.new(|cx| KeymapSetting::new(config.clone(), locale.clone(), theme, cx));
         let proxies = services.as_ref().map(|services| {
             cx.new(|cx| {
                 ProxySetting::new(
@@ -194,6 +208,8 @@ impl SettingsPage {
         }
         let content_scroll = gpui_kit::ScrollHandle::new();
         cx.observe(&local_shells, |_, _, cx| cx.notify()).detach();
+        cx.observe(&highlight, |_, _, cx| cx.notify()).detach();
+        cx.observe(&keymap, |_, _, cx| cx.notify()).detach();
         Self {
             locale,
             theme,
@@ -208,12 +224,16 @@ impl SettingsPage {
             clipboard,
             command_marks,
             local_shells,
+            highlight,
+            keymap,
             general,
             proxies,
             data_migration,
             security,
             search_input: None,
             tab_focus: [
+                cx.focus_handle(),
+                cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
@@ -602,6 +622,12 @@ impl SettingsPage {
                     self.local_shells.update(cx, |setting, cx| {
                         setting.focus_page_input(window, cx);
                     });
+                }
+                SettingsTab::Highlight => {
+                    self.focus_highlight_search_result(&result.title, window, cx);
+                }
+                SettingsTab::Keymap => {
+                    self.focus_keymap_search_result(&result.title, window, cx);
                 }
                 SettingsTab::DataMigration => {
                     self.focus_data_migration(window, cx);

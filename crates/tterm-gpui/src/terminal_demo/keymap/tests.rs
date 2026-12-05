@@ -610,15 +610,76 @@ fn an_unmounted_chord_still_names_its_action() {
         .collect(),
     };
     let router = KeymapRouter::new(&config, false);
-    let event = KeyDownEvent {
-        keystroke: key("left", None, alt()),
-        is_held: false,
-        prefer_character_input: false,
-    };
+    let event = key_down_event(key("left", None, alt()));
     assert_eq!(router.action_for(&event), Some(A::SftpBack));
     assert_eq!(
         router.dispatch(&event),
         None,
         "a chord no handler mounted keeps going to the terminal"
     );
+}
+
+fn key_down_event(keystroke: Keystroke) -> KeyDownEvent {
+    KeyDownEvent {
+        keystroke,
+        is_held: false,
+        prefer_character_input: false,
+    }
+}
+
+#[test]
+fn set_config_hot_reloads_the_bindings() {
+    let router = KeymapRouter::new(&KeymapConfig::default(), false);
+    let calls = Rc::new(Cell::new(0));
+    router.register(A::TerminalFind, accept(Rc::clone(&calls)));
+    let event = key_down_event(key("f", None, ctrl()));
+
+    assert_eq!(
+        router.action_for(&event),
+        None,
+        "Ctrl+F is not a default binding"
+    );
+    assert_eq!(router.dispatch(&event), None);
+
+    let config = KeymapConfig {
+        bindings: [(
+            A::TerminalFind.as_str().to_string(),
+            Some(vec!["ctrl+f".to_string()]),
+        )]
+        .into_iter()
+        .collect(),
+    };
+    router.set_config(&config);
+
+    assert_eq!(router.action_for(&event), Some(A::TerminalFind));
+    assert_eq!(router.dispatch(&event), Some(A::TerminalFind));
+    assert_eq!(calls.get(), 1, "the mounted handler sees the new binding");
+}
+
+#[test]
+fn suppression_blocks_dispatch_and_lookup_until_it_is_released() {
+    let config = KeymapConfig {
+        bindings: [(
+            A::SftpBack.as_str().to_string(),
+            Some(vec!["alt+arrowleft".to_string()]),
+        )]
+        .into_iter()
+        .collect(),
+    };
+    let router = KeymapRouter::new(&config, false);
+    let calls = Rc::new(Cell::new(0));
+    router.register(A::SftpBack, accept(Rc::clone(&calls)));
+    let event = key_down_event(key("left", None, alt()));
+
+    router.set_suppressed(true);
+    assert!(router.is_suppressed());
+    assert_eq!(router.action_for(&event), None);
+    assert_eq!(router.dispatch(&event), None);
+    assert_eq!(calls.get(), 0, "a suppressed router runs no handler");
+
+    router.set_suppressed(false);
+    assert!(!router.is_suppressed());
+    assert_eq!(router.action_for(&event), Some(A::SftpBack));
+    assert_eq!(router.dispatch(&event), Some(A::SftpBack));
+    assert_eq!(calls.get(), 1);
 }

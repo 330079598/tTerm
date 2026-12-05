@@ -1,6 +1,7 @@
 //! Live palette updates for the settings route and its editors.
 
 use gpui_kit::Context;
+use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::tokens::theme::Theme;
 
 use super::SettingsPage;
@@ -44,12 +45,26 @@ impl SettingsPage {
             .update(cx, |setting, cx| setting.set_theme(theme, cx));
         self.general
             .update(cx, |setting, cx| setting.set_theme(theme, cx));
+        self.set_highlight_theme(theme, cx);
+        self.set_keymap_theme(theme, cx);
         self.set_proxies_theme(theme, cx);
         self.set_security_theme(theme, cx);
         if let Some(setting) = &self.data_migration {
             setting.update(cx, |setting, cx| setting.set_theme(theme, cx));
         }
         cx.notify();
+    }
+
+    /// Keeps the Highlighting page's swatches and preview on the live palette.
+    ///
+    /// A theme switch changes what a rule's palette name means, so the page
+    /// follows the terminal the views are painting with.
+    pub(crate) fn set_terminal_palette(
+        &mut self,
+        palette: TerminalPalette,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_highlight_palette(palette, cx);
     }
 
     /// Keeps the appearance editor's draft rules in step with the window.

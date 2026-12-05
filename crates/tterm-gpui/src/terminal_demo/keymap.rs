@@ -6,7 +6,7 @@
 //! production registration point; the prototype already uses the persisted
 //! bindings so the routing priority is fixed now.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -24,22 +24,42 @@ use tterm_terminal_view::input::keyboard::EncoderConfig;
 /// The mounted keymap of one window.
 pub struct KeymapRouter {
     mac: bool,
-    index: BTreeMap<String, KeymapActionId>,
+    /// The serialized-chord lookup, rebuilt in place when a keymap edit is
+    /// accepted so every mounted handler keeps working.
+    index: RefCell<BTreeMap<String, KeymapActionId>>,
     handlers: RefCell<BTreeMap<KeymapActionId, Vec<KeymapHandler>>>,
+    /// Whether a settings recorder owns the keyboard. A suppressed router never
+    /// resolves a chord, so the recorded key reaches no action.
+    suppressed: Cell<bool>,
 }
 
 impl KeymapRouter {
     /// Builds the router from the persisted overrides and platform defaults.
     pub fn new(config: &PersistedKeymapConfig, mac: bool) -> Self {
-        let bindings = KeymapConfig {
-            bindings: config.bindings.clone(),
-        };
-        let index = build_chord_index(&resolve_effective_keymap(&bindings, mac));
+        let index = chord_index(config, mac);
         Self {
             mac,
-            index,
+            index: RefCell::new(index),
             handlers: RefCell::new(BTreeMap::new()),
+            suppressed: Cell::new(false),
         }
+    }
+
+    /// Rebuilds the lookup after the strict config file accepted a keymap
+    /// edit, so a new or cleared binding routes on the next keydown without
+    /// remounting a handler.
+    pub fn set_config(&self, config: &PersistedKeymapConfig) {
+        *self.index.borrow_mut() = chord_index(config, self.mac);
+    }
+
+    /// Pauses or resumes dispatch while a settings recorder captures a chord.
+    pub fn set_suppressed(&self, suppressed: bool) {
+        self.suppressed.set(suppressed);
+    }
+
+    /// Whether dispatch is paused for a settings recorder.
+    pub fn is_suppressed(&self) -> bool {
+        self.suppressed.get()
     }
 
     /// Mounts a handler for an action. Every mounted handler gets the event;
@@ -68,11 +88,12 @@ impl KeymapRouter {
             stopped: false,
         };
         let mut handlers = self.handlers.borrow_mut();
+        let index = self.index.borrow();
         let mut environment = DispatchEnvironment {
-            suppressed: false,
+            suppressed: self.suppressed.get(),
             layer_open: false,
             mac: self.mac,
-            index: &self.index,
+            index: &index,
             handlers: &mut handlers,
         };
         dispatch_keydown_event(&mut event, &mut environment)
@@ -84,9 +105,10 @@ impl KeymapRouter {
     /// this instead of mounting window-wide handlers that would take the
     /// chords from a terminal.
     pub fn action_for(&self, event: &KeyDownEvent) -> Option<KeymapActionId> {
-        if event.prefer_character_input {
+        if event.prefer_character_input || self.suppressed.get() {
             return None;
         }
+        let index = self.index.borrow();
         resolve_keydown_action(
             key_event_data(&event.keystroke),
             EditableTarget {
@@ -94,7 +116,7 @@ impl KeymapRouter {
                 content_editable: false,
                 editable_ancestor: false,
             },
-            &self.index,
+            &index,
             self.mac,
         )
     }
@@ -108,6 +130,14 @@ impl KeymapRouter {
 /// A keydown that the view can hand to the router.
 pub(crate) fn route_keymap(router: &Rc<KeymapRouter>, event: &KeyDownEvent) -> bool {
     router.route(event)
+}
+
+/// The serialized-chord lookup a persisted keymap resolves to on `mac`.
+fn chord_index(config: &PersistedKeymapConfig, mac: bool) -> BTreeMap<String, KeymapActionId> {
+    let bindings = KeymapConfig {
+        bindings: config.bindings.clone(),
+    };
+    build_chord_index(&resolve_effective_keymap(&bindings, mac))
 }
 
 /// Builds the encoder policy from the persisted macOS Option setting.

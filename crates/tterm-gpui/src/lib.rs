@@ -12,6 +12,8 @@ mod config_state;
 mod data_migration_setting;
 mod font_setting;
 mod general_setting;
+mod highlight_setting;
+mod keymap_setting;
 mod local_shells_setting;
 pub mod locale;
 mod pane_appearance_setting;
