@@ -93,3 +93,14 @@ pub const MONITOR: &[u8] = include_bytes!("../../assets/icons/monitor.svg");
 pub const COPY: &[u8] = include_bytes!("../../assets/icons/copy.svg");
 pub const PENCIL: &[u8] = include_bytes!("../../assets/icons/pencil.svg");
 pub const BAN: &[u8] = include_bytes!("../../assets/icons/ban.svg");
+
+pub const RADIO_TOWER: &[u8] = include_bytes!("../../assets/icons/radio-tower.svg");
+pub const SEND: &[u8] = include_bytes!("../../assets/icons/send.svg");
+pub const PLAY: &[u8] = include_bytes!("../../assets/icons/play.svg");
+pub const PAUSE: &[u8] = include_bytes!("../../assets/icons/pause.svg");
+pub const TAGS: &[u8] = include_bytes!("../../assets/icons/tags.svg");
+pub const BRACES: &[u8] = include_bytes!("../../assets/icons/braces.svg");
+/// Lucide's `file-code-2`, whose geometry still ships as `file-code-corner`.
+pub const FILE_CODE_2: &[u8] = include_bytes!("../../assets/icons/file-code-2.svg");
+pub const STAR: &[u8] = include_bytes!("../../assets/icons/star.svg");
+pub const REFRESH_CW: &[u8] = include_bytes!("../../assets/icons/refresh-cw.svg");

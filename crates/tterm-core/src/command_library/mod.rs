@@ -3,6 +3,7 @@
 
 pub mod models;
 pub mod recent;
+pub mod recent_store;
 pub mod repository;
 pub mod service;
 pub mod variables;

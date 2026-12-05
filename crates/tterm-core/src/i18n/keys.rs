@@ -8,8 +8,10 @@
 //! manager's in [`transfer`], and the window controls, the workspace pane
 //! controls and the tab context menu's in [`window`], the Window Appearance
 //! and Pane Appearance page's in [`window_appearance`], the Keyboard Shortcuts
-//! page's in [`keymap`] and the Highlighting page's in [`highlight`]; each has
-//! its own `ALL` that the catalogue test checks with this one.
+//! page's in [`keymap`], the Highlighting page's in [`highlight`], the command
+//! library's in [`command_library`], the compose bar's in [`composer`] and the
+//! broadcast panel's in [`broadcast`]; each has its own `ALL` that the
+//! catalogue test checks with this one.
 
 use super::translate::TranslationKey;
 
@@ -24,6 +26,9 @@ macro_rules! translation_keys {
     };
 }
 
+pub mod broadcast;
+pub mod command_library;
+pub mod composer;
 pub mod general;
 pub mod highlight;
 pub mod keymap;

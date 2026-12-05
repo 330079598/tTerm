@@ -11,6 +11,7 @@ pub mod binding;
 mod clipboard;
 mod command;
 mod conpty;
+pub mod injection;
 mod intents;
 pub mod keymap;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

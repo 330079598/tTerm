@@ -20,7 +20,7 @@ use tterm_ui::tokens::theme::Theme;
 
 use crate::locale::Locale;
 use crate::sftp_drawer::panel::{CdHook, CloseHook, SftpDrawerView};
-use crate::terminal_demo::binding::terminal_cd_command;
+use crate::terminal_demo::injection::{InjectionPayload, InjectionScope};
 
 use super::Prototype;
 
@@ -278,7 +278,10 @@ impl Prototype {
         if binding.remote_cwd().is_some() && !binding.is_at_prompt() {
             return Err(self.sftp_text(cx, keys::sftp::ERROR_TERMINAL_BUSY));
         }
-        binding.write_terminal_input(&terminal_cd_command(path))?;
+        binding.inject_input(
+            InjectionPayload::CdDirectory(path),
+            InjectionScope::LocalOnly,
+        )?;
         // The drawer closes itself once the line is written, so the shell that
         // is about to change directory already holds the keyboard.
         let focus = tab.view.read(cx).focus_handle();

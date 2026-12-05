@@ -1,5 +1,9 @@
 //! The services both clients build once and hand to their commands.
 
+use crate::core::batch_write::{
+    PtyWriteResult, PtyWriteStatus, PtyWriteTarget, snapshot_batch_targets, write_guarded_batch,
+};
+
 pub mod app;
 pub mod session;
 pub mod sftp;
@@ -80,6 +84,62 @@ impl AppServices {
             key,
             data,
         )
+    }
+
+    /// Writes the same input to several sessions at once.
+    ///
+    /// The guard target, when one is given, is the session the input was typed
+    /// in: it must take the bytes first, and a guard that is missing, stale,
+    /// reconnecting or refusing the write stops the batch, so the targets never
+    /// run ahead of what the source session received.
+    pub async fn write_pty_batch(
+        &self,
+        mut targets: Vec<PtyWriteTarget>,
+        guard_target: Option<PtyWriteTarget>,
+        data: Vec<u8>,
+    ) -> Vec<PtyWriteResult> {
+        if let Some(guard) = guard_target.as_ref() {
+            targets.retain(|target| target.tab_id != guard.tab_id);
+        }
+        if data.is_empty() || (targets.is_empty() && guard_target.is_none()) {
+            return Vec::new();
+        }
+        let attempted: Vec<String> = guard_target
+            .iter()
+            .map(|guard| guard.tab_id.clone())
+            .chain(targets.iter().map(|target| target.tab_id.clone()))
+            .collect();
+
+        let (guard_target, targets) = {
+            let sessions = self.session.ptys.read().await;
+            (
+                guard_target
+                    .and_then(|target| snapshot_batch_targets(&sessions, vec![target]).pop()),
+                snapshot_batch_targets(&sessions, targets),
+            )
+        };
+
+        let log = crate::connection_context::log(self);
+        crate::core::blocking::run_blocking(move || {
+            let results = write_guarded_batch(guard_target, targets, &data);
+            for result in &results {
+                if result.status == PtyWriteStatus::Written {
+                    crate::session_log::record_input(&log, &result.tab_id, &data);
+                }
+            }
+            Ok::<Vec<PtyWriteResult>, String>(results)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            attempted
+                .into_iter()
+                .map(|tab_id| PtyWriteResult {
+                    tab_id,
+                    status: PtyWriteStatus::Failed,
+                    error: Some(error.clone()),
+                })
+                .collect()
+        })
     }
 
     /// Resizes a session owned by this client.

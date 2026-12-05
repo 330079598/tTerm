@@ -87,6 +87,9 @@ fn every_gpui_key_exists_in_both_languages() {
     let catalogue = Catalogue::embedded().expect("embedded catalogue");
     for key in keys::ALL
         .iter()
+        .chain(keys::broadcast::ALL)
+        .chain(keys::command_library::ALL)
+        .chain(keys::composer::ALL)
         .chain(keys::general::ALL)
         .chain(keys::highlight::ALL)
         .chain(keys::keymap::ALL)
@@ -163,6 +166,34 @@ fn every_palette_color_and_pattern_error_names_a_registered_key() {
         );
     }
     assert_eq!(keys::highlight::error_key("futureError"), None);
+}
+
+#[test]
+fn every_broadcast_status_and_variable_error_names_a_registered_key() {
+    use crate::command_library::variables::VariableValueError;
+    use crate::core::batch_write::PtyWriteStatus;
+
+    for status in [
+        PtyWriteStatus::Written,
+        PtyWriteStatus::Stale,
+        PtyWriteStatus::Missing,
+        PtyWriteStatus::Reconnecting,
+        PtyWriteStatus::Failed,
+    ] {
+        let key = keys::broadcast::write_status_key(status);
+        assert!(
+            keys::broadcast::ALL.contains(&key),
+            "a write status has no catalogue key"
+        );
+    }
+
+    for error in [VariableValueError::Required, VariableValueError::Number] {
+        let key = keys::command_library::variable_value_error_key(error);
+        assert!(
+            keys::command_library::ALL.contains(&key),
+            "a variable value error has no catalogue key"
+        );
+    }
 }
 
 #[test]

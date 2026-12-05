@@ -5,6 +5,7 @@
 //! a view drops its attachment; the binding and the core session stay, and a
 //! replacement view subscribes to the same model and parser.
 
+mod input;
 pub mod jump_route;
 pub mod scoped;
 
@@ -411,14 +412,6 @@ impl TabBinding {
     pub fn is_at_prompt(&self) -> bool {
         self.session()
             .is_some_and(|session| session.reports().at_prompt())
-    }
-
-    /// Writes a line the client composed itself to this tab's terminal.
-    pub fn write_terminal_input(&self, data: &str) -> Result<(), String> {
-        let session = self
-            .session()
-            .ok_or_else(|| "The terminal session is no longer running".to_string())?;
-        session.write_input(data.as_bytes())
     }
 
     /// The current session, if opening it succeeded.

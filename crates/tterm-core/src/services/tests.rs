@@ -19,6 +19,7 @@ use crate::{
 };
 use std::sync::Arc;
 
+mod batch_write;
 mod session;
 #[test]
 fn app_services_arc_ptr_eq_matches_legacy_states() {
