@@ -74,13 +74,7 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> Option<usize> {
         self.tabs.next_id()?;
-        if self.tunnel_page_is_open() {
-            self.close_tunnel_page(window, cx);
-        }
-        if !self.deactivate_settings(window, cx) {
-            return None;
-        }
-        let previous = self.visible_ids();
+        let previous = self.leave_overlay_pages(cx);
         let saved_id = self.next_saved_id();
         self.tabs.push(|id| {
             self.factory.open_launch(
@@ -105,13 +99,7 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> Option<usize> {
         self.tabs.next_id()?;
-        if self.tunnel_page_is_open() {
-            self.close_tunnel_page(window, cx);
-        }
-        if !self.deactivate_settings(window, cx) {
-            return None;
-        }
-        let previous = self.visible_ids();
+        let previous = self.leave_overlay_pages(cx);
         let saved_id = self.next_saved_id();
         self.tabs.push(|id| {
             self.factory.open_launch(

@@ -313,7 +313,12 @@ impl Prototype {
             )
         });
         let theme_subscriptions = Subscriptions::install(cx, &page, &config);
-        cx.observe(&page, |_, _, cx| cx.notify()).detach();
+        cx.observe(&page, |prototype, _, cx| {
+            if prototype.settings_open {
+                cx.notify();
+            }
+        })
+        .detach();
         let template_ui = TemplateUi::for_workspace(config.clone(), locale.clone(), theme, cx);
         let saved_connections =
             SavedConnectionsUi::for_workspace(sessions.services(), locale.clone(), theme, cx);

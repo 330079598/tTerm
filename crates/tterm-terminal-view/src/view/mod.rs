@@ -735,7 +735,13 @@ impl TerminalView {
             resize(grid, cell);
         }
         self.stats.resizes = self.stats.resizes.saturating_add(1);
-        self.last_frame = None;
+        if self
+            .last_frame
+            .as_ref()
+            .is_some_and(|frame| frame.grid() != grid || frame.metrics != geometry)
+        {
+            self.last_frame = None;
+        }
     }
 
     fn request_redraw(&mut self, cx: &mut Context<Self>) {

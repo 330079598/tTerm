@@ -92,12 +92,6 @@ impl Prototype {
         let Some(entry) = self.ui.lifecycle.closed.last().cloned() else {
             return false;
         };
-        if self.tunnel_page_is_open() {
-            self.close_tunnel_page(window, cx);
-        }
-        if !self.deactivate_settings(window, cx) {
-            return false;
-        }
         let config = self.factory.config.read(cx).config().clone();
         let mut launches = Vec::with_capacity(entry.tabs.len());
         for closed in &entry.tabs {
@@ -112,7 +106,7 @@ impl Prototype {
         if launches.is_empty() {
             return false;
         }
-        let previous = self.visible_ids();
+        let previous = self.leave_overlay_pages(cx);
         let mut ids = Vec::with_capacity(launches.len());
         for launch in launches {
             self.tabs

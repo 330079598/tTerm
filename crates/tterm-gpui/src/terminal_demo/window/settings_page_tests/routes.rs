@@ -357,3 +357,127 @@ fn settings_input_does_not_leak_and_background_output_keeps_running(cx: &mut Tes
     assert!(!output(&second_model).contains("afterbackground"));
     harness.visual.update(|window, _| window.remove_window());
 }
+
+fn tab_resizes(workspace: &Prototype, id: usize, cx: &App) -> u64 {
+    workspace
+        .tabs
+        .get(id)
+        .expect("tab exists")
+        .view
+        .read(cx)
+        .stats()
+        .resizes
+}
+
+fn tab_visible(workspace: &Prototype, id: usize, cx: &App) -> bool {
+    workspace
+        .tabs
+        .get(id)
+        .expect("tab exists")
+        .view
+        .read(cx)
+        .is_visible()
+}
+
+#[gpui_kit::test]
+fn leaving_settings_for_another_tab_or_tunnels_does_not_wake_covered_panes(
+    cx: &mut TestAppContext,
+) {
+    use tterm_core::workspace::tab_attention::TabAttentionLevel;
+
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+    // Render tab 3 once so it has measured geometry, then return to tab 1
+    // before opening Settings.
+    let third = harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.tabs.push(|id| {
+                workspace
+                    .factory
+                    .open(id, test_shell(), &workspace.ui.locale, cx)
+            });
+            let id = workspace.tabs.active_id();
+            workspace.splits.open(id);
+            workspace.select_tab(id, window, cx);
+            id
+        })
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.select_tab(1, window, cx));
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    assert!(settings_page_visible(harness.visual));
+    let (resizes_before_1, resizes_before_3) = harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        tab_binding(workspace, 1).mark_attention(TabAttentionLevel::Bell);
+        (
+            tab_resizes(workspace, 1, cx),
+            tab_resizes(workspace, third, cx),
+        )
+    });
+
+    // Switch from Settings directly to tab 3: covered tab 1 must not be
+    // reactivated, resized, or lose its pending attention mark.
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.select_tab(third, window, cx));
+    });
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        assert_eq!(workspace.tabs.active_id(), third);
+        assert_eq!(tab_resizes(workspace, 1, cx), resizes_before_1);
+        assert_eq!(
+            tab_binding(workspace, 1).attention(),
+            Some(TabAttentionLevel::Bell)
+        );
+        assert!(!tab_visible(workspace, 1, cx));
+        assert_eq!(tab_resizes(workspace, third, cx), resizes_before_3 + 1);
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+
+    // Switch to Settings and directly back to tab 3: activation must run once.
+    click(harness.visual, SETTINGS_TAB_ID);
+    let resizes_before_return = harness
+        .visual
+        .update(|_, cx| tab_resizes(root.read(cx), third, cx));
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.select_tab(third, window, cx));
+    });
+    harness.visual.update(|_, cx| {
+        assert_eq!(
+            tab_resizes(root.read(cx), third, cx),
+            resizes_before_return + 1
+        );
+    });
+
+    // Switch from Settings to Port Forwarding: covered tab 3 must stay hidden
+    // until Port Forwarding itself is closed.
+    click(harness.visual, SETTINGS_TAB_ID);
+    let resizes_before_tunnel = harness
+        .visual
+        .update(|_, cx| tab_resizes(root.read(cx), third, cx));
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.open_tunnel_page(window, cx));
+    });
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        assert!(workspace.tunnel_page_is_open());
+        assert!(!tab_visible(workspace, third, cx));
+        assert_eq!(tab_resizes(workspace, third, cx), resizes_before_tunnel);
+    });
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.close_tunnel_page(window, cx));
+    });
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.tunnel_page_is_open());
+        assert!(tab_visible(workspace, third, cx));
+        assert!(pane_focus(workspace, third, cx).is_focused(window));
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}

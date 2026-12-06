@@ -68,13 +68,7 @@ impl Prototype {
         if self.tabs.next_id().is_none() {
             return;
         }
-        if self.tunnel_page_is_open() {
-            self.close_tunnel_page(window, cx);
-        }
-        if !self.deactivate_settings(window, cx) {
-            return;
-        }
-        let previous = self.visible_ids();
+        let previous = self.leave_overlay_pages(cx);
         let saved_id = self.next_saved_id();
         let config = self.factory.config.read(cx).config().clone();
         let launch = folder_launch(saved_id, directory, &config);
@@ -136,21 +130,7 @@ impl Prototype {
         }) else {
             return;
         };
-        if self.tunnel_page_is_open() {
-            self.close_tunnel_page(window, cx);
-        }
-        if !self.deactivate_settings(window, cx) {
-            return;
-        }
         self.select_tab(target, window, cx);
-        self.tabs
-            .active()
-            .view
-            .read(cx)
-            .focus_handle()
-            .focus(window, cx);
-        // The tab is in sight now, so its mark and its toast are answered.
-        self.clear_selected_tab_notifications(cx);
         cx.notify();
     }
 }

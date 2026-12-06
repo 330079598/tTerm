@@ -488,18 +488,17 @@ impl Terminal {
     /// zero-row size built from the public fields cannot reach Alacritty.
     pub fn resize(&self, grid: GridSize, cell_size: CellSize) {
         let mut state = self.state.lock();
-        state.word_drag = None;
-        state.cell_size = cell_size;
-        // Reflow changes which row holds each line; the tracker has no reflow
-        // map, so stale marks are dropped instead of pointing at another row.
-        state.command_marks.dispose_markers();
-        // Only a grid change can reflow text under a search result. A cell
-        // size change alone leaves every retained row where it was.
         let grid = grid.clamped();
         let current = GridSize::new(state.term.columns(), state.term.screen_lines());
-        if grid != current {
-            state.content_version = state.content_version.wrapping_add(1);
+        // Only a grid change can reflow rows or invalidate marks and damage.
+        if grid == current {
+            state.cell_size = cell_size;
+            return;
         }
+        state.word_drag = None;
+        state.cell_size = cell_size;
+        state.command_marks.dispose_markers();
+        state.content_version = state.content_version.wrapping_add(1);
         state.resize_viewport(grid);
         state.scroll_region = ScrollRegion::full(state.term.screen_lines());
     }

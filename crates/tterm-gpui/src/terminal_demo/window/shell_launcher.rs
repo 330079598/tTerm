@@ -162,12 +162,7 @@ impl Prototype {
         let Some(choice) = self.current_shell_choice(choice, cx) else {
             return;
         };
-        if self.tunnel_page_is_open() {
-            self.close_tunnel_page(window, cx);
-        }
-        if !self.deactivate_settings(window, cx) {
-            return;
-        }
+        let previous = self.leave_overlay_pages(cx);
         let saved_id = self.next_saved_id();
         let mut tab = Tab::new(saved_id, title.unwrap_or_default(), TabType::Terminal);
         tab.set_connection(Some(local_shell_connection(&choice, None)));
@@ -175,7 +170,6 @@ impl Prototype {
             Ok(options) => TabLaunch::selected_shell(tab, options),
             Err(reason) => TabLaunch::unsupported(tab, reason),
         };
-        let previous = self.visible_ids();
         self.tabs
             .push(|id| self.factory.open_launch(id, launch, &self.ui.locale, cx));
         self.splits.open(self.tabs.active_id());

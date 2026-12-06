@@ -196,17 +196,27 @@ impl Prototype {
         self.mark_workspace_dirty(cx);
     }
 
+    /// Hides any full-window page and returns the workspace panes that were
+    /// actually visible before the upcoming switch.
+    ///
+    /// Leaving a full-window page through this helper avoids waking, resizing
+    /// and polling the previously active tab only to tear it back down when
+    /// another tab is selected on the next line.
+    pub(super) fn leave_overlay_pages(&mut self, cx: &mut Context<Self>) -> Vec<usize> {
+        let was_tunnel = self.hide_tunnel_page(cx);
+        let was_settings = self.hide_settings_page();
+        if was_tunnel || was_settings {
+            Vec::new()
+        } else {
+            self.visible_ids()
+        }
+    }
+
     pub(super) fn select_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tunnel_page_is_open() {
-            self.close_tunnel_page(window, cx);
-        }
-        if !self.deactivate_settings(window, cx) {
-            return;
-        }
-        let previous = self.visible_ids();
         if self.tabs.get(id).is_none() {
             return;
         }
+        let previous = self.leave_overlay_pages(cx);
         let changed = self.tabs.select(id);
         self.splits.focus(id);
         self.refresh_panes(previous, window, cx);

@@ -157,14 +157,17 @@ impl Prototype {
             });
             return;
         }
-        if !self.deactivate_settings(window, cx) {
-            return;
-        }
+        let was_settings = self.hide_settings_page();
         self.picker = None;
-        // The page takes the keyboard while the panes stay mounted behind it,
-        // so a live preedit has to be cancelled before its fields take focus.
-        let visible = self.visible_ids();
-        self.cancel_pane_composition(&visible, window, cx);
+        if !was_settings {
+            // The page takes the keyboard while the panes stay mounted behind it,
+            // so visible panes leave cleanly and drop any live preedit.
+            for id in self.visible_ids() {
+                if let Some(tab) = self.tabs.get(id) {
+                    tab.leave(window, cx);
+                }
+            }
+        }
         self.ui
             .template_ui
             .update(cx, |template_ui, cx| template_ui.dismiss(cx));
@@ -187,12 +190,16 @@ impl Prototype {
         cx.notify();
     }
 
-    /// Closes the page and restores the exact pane focus it replaced.
-    pub(super) fn close_tunnel_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Hides the tunnel page without restoring workspace panes yet.
+    ///
+    /// Callers that immediately switch to another tab or page use this so the
+    /// covered panes are not woken and immediately torn down again.
+    pub(super) fn hide_tunnel_page(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.tunnel_page_is_open() {
-            return;
+            return false;
         }
         self.ui.tunnel_page.open = false;
+        self.ui.tunnel_page.restore_focus = None;
         self.ui.tunnel_page.view.update(cx, |view, cx| {
             view.set_visible(false, cx);
         });
@@ -200,14 +207,20 @@ impl Prototype {
             .tunnel_page
             .data
             .update(cx, |data, cx| data.close(cx));
-        let focus = self
-            .ui
-            .tunnel_page
-            .restore_focus
-            .take()
-            .unwrap_or_else(|| self.tabs.active().view.read(cx).focus_handle());
-        focus.focus(window, cx);
-        self.sync_server_monitor_activity(cx);
+        true
+    }
+
+    /// Closes the page and restores the exact pane focus it replaced.
+    pub(super) fn close_tunnel_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tunnel_page_is_open() {
+            return;
+        }
+        let restore = self.ui.tunnel_page.restore_focus.take();
+        self.hide_tunnel_page(cx);
+        self.refresh_panes(Vec::new(), window, cx);
+        if let Some(focus) = restore {
+            focus.focus(window, cx);
+        }
         cx.notify();
     }
 

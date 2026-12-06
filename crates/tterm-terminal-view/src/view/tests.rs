@@ -299,6 +299,24 @@ fn activating_a_view_focuses_it_and_reports_its_grid_again(cx: &mut TestAppConte
         resizes.borrow().len() > before,
         "activation reports the current grid to the session again"
     );
+
+    let (laid_out_before, damage_reuses_before) = view.read_with(cx, |view, _| {
+        let stats = view.stats();
+        (stats.rows_laid_out, stats.damage_reuses)
+    });
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("render after reactivation");
+    view.read_with(cx, |view, _| {
+        let stats = view.stats();
+        assert_eq!(
+            stats.rows_laid_out, laid_out_before,
+            "reactivating at the same grid must reuse cached rows without reshaping"
+        );
+        assert!(
+            stats.damage_reuses > damage_reuses_before,
+            "undamaged rows must reuse the previous frame after reactivation"
+        );
+    });
 }
 
 #[gpui_kit::test]

@@ -27,17 +27,17 @@ impl Prototype {
             return;
         }
         let resuming = self.settings_tab_open;
-        if self.tunnel_page_is_open() {
-            self.close_tunnel_page(window, cx);
-        }
+        let was_tunnel = self.hide_tunnel_page(cx);
         self.picker = None;
         self.ui
             .template_ui
             .update(cx, |template_ui, cx| template_ui.dismiss(cx));
-        let previous = self.visible_ids();
-        for id in previous {
-            if let Some(tab) = self.tabs.get(id) {
-                tab.leave(window, cx);
+        if !was_tunnel {
+            let previous = self.visible_ids();
+            for id in previous {
+                if let Some(tab) = self.tabs.get(id) {
+                    tab.leave(window, cx);
+                }
             }
         }
         self.ui
@@ -56,16 +56,27 @@ impl Prototype {
         cx.notify();
     }
 
+    /// Hides the settings page without re-entering workspace panes yet.
+    ///
+    /// Callers that immediately activate another tab or page use this so the
+    /// previously active pane is not woken, resized and immediately torn down.
+    pub(in super::super) fn hide_settings_page(&mut self) -> bool {
+        if !self.settings_open {
+            return false;
+        }
+        self.settings_open = false;
+        true
+    }
+
     /// Hides the settings page while keeping its tab and draft state.
     pub(in super::super) fn deactivate_settings(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.settings_open {
+        if !self.hide_settings_page() {
             return true;
         }
-        self.settings_open = false;
         self.refresh_panes(Vec::new(), window, cx);
         cx.notify();
         true

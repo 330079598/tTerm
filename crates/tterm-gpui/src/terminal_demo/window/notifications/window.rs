@@ -431,20 +431,7 @@ impl Prototype {
         let Some(id) = self.tab_index_for(tab_id) else {
             return;
         };
-        if self.tunnel_page_is_open() {
-            self.close_tunnel_page(window, cx);
-        }
-        if !self.deactivate_settings(window, cx) {
-            return;
-        }
         self.select_tab(id, window, cx);
-        self.tabs
-            .active()
-            .view
-            .read(cx)
-            .focus_handle()
-            .focus(window, cx);
-        self.clear_selected_tab_notifications(cx);
         cx.notify();
     }
 }

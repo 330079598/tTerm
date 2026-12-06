@@ -31,7 +31,9 @@ use super::pipeline::{self, BellNotifier, QueueSender, RefreshSignal, SessionSta
 
 mod input;
 pub(crate) mod reports;
+mod resize;
 use reports::Reports;
+use resize::ResizeRelay;
 
 /// What the terminal shows when a program ends by itself.
 pub(super) const EXIT_NOTICE: &[u8] = b"\r\n\x1b[33m[Process exited]\x1b[0m\r\n";
@@ -87,6 +89,7 @@ pub struct Session {
     visible: Arc<AtomicBool>,
     input_open: Arc<AtomicBool>,
     input_path: InputPath,
+    resize_relay: ResizeRelay,
     refresh: Arc<RefreshSignal>,
     clipboard: Arc<ClipboardWrites>,
 }
@@ -229,6 +232,14 @@ impl Session {
             return Err(error);
         }
 
+        let resize_relay = ResizeRelay::for_session(
+            Arc::clone(&services),
+            key.clone(),
+            Arc::clone(&alive),
+            grid_rows(grid),
+            grid_cols(grid),
+        );
+
         Ok(Self {
             services,
             key,
@@ -241,6 +252,7 @@ impl Session {
             visible,
             input_open,
             input_path,
+            resize_relay,
             refresh,
             clipboard,
         })
@@ -392,16 +404,16 @@ impl Session {
         }
     }
 
-    /// Records the latest model size and resizes the core session.
+    /// Records the latest model size and queues a non-blocking PTY resize when
+    /// the character grid dimensions actually changed.
     pub fn resizer(&self) -> impl Fn(GridSize, CellSize) + 'static {
-        let services = Arc::clone(&self.services);
-        let key = self.key.clone();
+        let relay = self.resize_relay.clone();
         let size = Arc::clone(&self.state.size);
         move |grid, cell| {
             if let Ok(mut current) = size.lock() {
                 *current = WindowSize { grid, cell };
             }
-            let _ = services.resize_pty(&key, grid_rows(grid), grid_cols(grid));
+            relay.request(grid_rows(grid), grid_cols(grid));
         }
     }
 
