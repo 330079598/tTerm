@@ -87,6 +87,7 @@ fn every_gpui_key_exists_in_both_languages() {
     let catalogue = Catalogue::embedded().expect("embedded catalogue");
     for key in keys::ALL
         .iter()
+        .chain(keys::about::ALL)
         .chain(keys::broadcast::ALL)
         .chain(keys::command_library::ALL)
         .chain(keys::composer::ALL)
@@ -95,6 +96,7 @@ fn every_gpui_key_exists_in_both_languages() {
         .chain(keys::highlight::ALL)
         .chain(keys::keymap::ALL)
         .chain(keys::notifications::ALL)
+        .chain(keys::profile_groups::ALL)
         .chain(keys::proxies::ALL)
         .chain(keys::security::ALL)
         .chain(keys::server_monitor::ALL)

@@ -134,3 +134,13 @@ pub const GRIP_VERTICAL: &[u8] = include_bytes!("../../assets/icons/grip-vertica
 /// Lucide's `key-round`, the icon of the saved-password prompts.
 pub const KEY_ROUND: &[u8] = include_bytes!("../../assets/icons/key-round.svg");
 pub const PLUG: &[u8] = include_bytes!("../../assets/icons/plug.svg");
+
+// The connection list and the About dialog read these: the serial badge, the
+// tunnel-backed profile badge, the About dialog's external links and its
+// project credits.
+pub const ARROW_UP_RIGHT: &[u8] = include_bytes!("../../assets/icons/arrow-up-right.svg");
+pub const CHECK_CHECK: &[u8] = include_bytes!("../../assets/icons/check-check.svg");
+pub const PLUG_ZAP: &[u8] = include_bytes!("../../assets/icons/plug-zap.svg");
+pub const USB: &[u8] = include_bytes!("../../assets/icons/usb.svg");
+pub const WRENCH: &[u8] = include_bytes!("../../assets/icons/wrench.svg");
+pub const GITHUB: &[u8] = include_bytes!("../../assets/icons/github.svg");

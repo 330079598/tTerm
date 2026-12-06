@@ -1,21 +1,15 @@
 //! Catalogue keys referenced by the GPUI client.
 //!
 //! The macro below adds every declared key to [`ALL`], so the catalogue tests
-//! cannot miss a production reference that was added to this registry. The
-//! General settings page's keys live in [`general`], the Connection settings
-//! page's and the session header's in [`connection`], the server monitor's in
-//! [`server_monitor`], the proxies page's in [`proxies`], the SFTP drawer's in
-//! [`sftp`], the Port Forwarding page's in [`tunnels`], the security settings
-//! page's in [`security`], the transfer manager's in [`transfer`], and the
-//! window controls, the workspace pane
-//! controls and the tab context menu's in [`window`], the Window Appearance
-//! and Pane Appearance page's in [`window_appearance`], the Keyboard Shortcuts
-//! page's in [`keymap`], the Highlighting page's in [`highlight`], the command
-//! library's in [`command_library`], the compose bar's in [`composer`], the
-//! broadcast panel's in [`broadcast`], the Notifications settings page's in
-//! [`notifications`] and the System integration page's in
-//! [`system_integration`]; each has its own `ALL` that the catalogue test
-//! checks with this one.
+//! cannot miss a production reference added to this registry. Each submodule
+//! also declares its own `ALL`, which the catalogue test checks with this one.
+//!
+//! [`general`], [`connection`], [`server_monitor`], [`proxies`], [`sftp`],
+//! [`tunnels`], [`security`], [`transfer`], [`window`], [`window_appearance`],
+//! [`tab_appearance`], [`keymap`], [`highlight`], [`command_library`],
+//! [`composer`], [`broadcast`], [`notifications`], [`system_integration`],
+//! [`profile_groups`] and [`about`] hold the keys of the pages and panels
+//! they are named after.
 
 use super::translate::TranslationKey;
 
@@ -30,6 +24,7 @@ macro_rules! translation_keys {
     };
 }
 
+pub mod about;
 pub mod broadcast;
 pub mod command_library;
 pub mod composer;
@@ -38,6 +33,7 @@ pub mod general;
 pub mod highlight;
 pub mod keymap;
 pub mod notifications;
+pub mod profile_groups;
 pub mod proxies;
 pub mod security;
 pub mod server_monitor;
