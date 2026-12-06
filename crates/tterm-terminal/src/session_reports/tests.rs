@@ -51,11 +51,26 @@ fn a_report_split_at_every_byte_is_still_one_report() {
 }
 
 #[test]
-fn prompt_marks_are_recognized_but_output_and_done_marks_are_not() {
+fn prompt_and_output_marks_are_recognized_and_done_marks_report_their_status() {
     assert_eq!(scan(b"\x1b]133;A\x07"), vec![SessionReport::Prompt]);
     assert_eq!(scan(b"\x1b]633;A;aid=1\x1b\\"), vec![SessionReport::Prompt]);
     assert_eq!(scan(b"\x1b]133;C\x07"), vec![SessionReport::CommandStarted]);
-    assert!(scan(b"\x1b]133;D;1\x07").is_empty());
+    assert_eq!(
+        scan(b"\x1b]133;D;1\x07"),
+        vec![SessionReport::CommandDone { exit_code: Some(1) }]
+    );
+    assert_eq!(
+        scan(b"\x1b]633;D;0\x1b\\"),
+        vec![SessionReport::CommandDone { exit_code: Some(0) }]
+    );
+    assert_eq!(
+        scan(b"\x1b]133;D\x07"),
+        vec![SessionReport::CommandDone { exit_code: None }]
+    );
+    assert_eq!(
+        scan(b"\x1b]133;D;notanumber\x07"),
+        vec![SessionReport::CommandDone { exit_code: None }]
+    );
 }
 
 #[test]
@@ -72,12 +87,93 @@ fn cwd_reports_keep_both_shell_integration_formats() {
         scan(b"\x1b]9;9;\"C:\\work dir\"\x07"),
         vec![SessionReport::Cwd("C:\\work dir".to_string())]
     );
-    assert!(scan(b"\x1b]9;notification\x07").is_empty());
+}
+
+#[test]
+fn osc9_reports_a_notification_unless_it_is_the_conemu_working_directory() {
+    assert_eq!(
+        scan(b"\x1b]9;Build done\x07"),
+        vec![SessionReport::OscNotification {
+            code: 9,
+            data: "Build done".to_string(),
+        }]
+    );
+    assert_eq!(
+        scan(b"\x1b]9;9;\"/work\"\x1b\\"),
+        vec![SessionReport::Cwd("/work".to_string())]
+    );
+    // A `9;` payload that is not a directory is not a message either.
+    assert!(scan(b"\x1b]9;9;\x07").is_empty());
+}
+
+#[test]
+fn osc777_reports_notifications_and_agents_and_ignores_other_programs() {
+    assert_eq!(
+        scan(b"\x1b]777;notify;Title;Body with; semicolons\x07"),
+        vec![SessionReport::OscNotification {
+            code: 777,
+            data: "notify;Title;Body with; semicolons".to_string(),
+        }]
+    );
+    assert_eq!(
+        scan(b"\x1b]777;tterm-agent;codex;done\x07"),
+        vec![SessionReport::AgentReport(
+            "tterm-agent;codex;done".to_string()
+        )]
+    );
+    assert!(scan(b"\x1b]777;tterm-os;opened\x07").is_empty());
+    assert!(scan(b"\x1b]777;other;title\x07").is_empty());
+}
+
+#[test]
+fn osc99_passes_each_kitty_chunk_through_whole() {
+    assert_eq!(
+        scan(b"\x1b]99;i=build:d=0;p=title;Building\x07"),
+        vec![SessionReport::OscNotification {
+            code: 99,
+            data: "i=build:d=0;p=title;Building".to_string(),
+        }]
+    );
+    assert_eq!(
+        scan(b"\x1b]99;i=build:p=body;done\x1b\\"),
+        vec![SessionReport::OscNotification {
+            code: 99,
+            data: "i=build:p=body;done".to_string(),
+        }]
+    );
+    // A chunk split across two writes is still one payload.
+    assert_eq!(
+        scan_in_pieces(b"\x1b]99;i=build:e=1;QnVpbHQ=\x07", &[12]),
+        vec![SessionReport::OscNotification {
+            code: 99,
+            data: "i=build:e=1;QnVpbHQ=".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn osc633_e_reports_the_unescaped_command_line() {
+    assert_eq!(
+        scan(b"\x1b]633;E;docker ps\x07"),
+        vec![SessionReport::CommandLine("docker ps".to_string())]
+    );
+    assert_eq!(
+        scan(b"\x1b]633;E;dir C:\\x5ctmp\\x0a\\x09ls \\\\x\x07"),
+        vec![SessionReport::CommandLine(
+            "dir C:\\tmp\n\tls \\x".to_string()
+        )]
+    );
+    // A C mark that carries a command is still only the start of one.
+    assert_eq!(
+        scan(b"\x1b]633;C;docker ps\x07"),
+        vec![SessionReport::CommandStarted]
+    );
+    assert!(scan(b"\x1b]633;E;   \x07").is_empty());
 }
 
 #[test]
 fn other_777_payloads_and_malformed_reports_are_ignored() {
-    assert!(scan(b"\x1b]777;notify;Title;Body\x07").is_empty());
+    assert!(scan(b"\x1b]777;\x07").is_empty());
     assert!(scan(b"\x1b]777;tterm-agent;\xff\x07").is_empty());
     assert!(scan(b"\x1b]9999;future\x07").is_empty());
 }

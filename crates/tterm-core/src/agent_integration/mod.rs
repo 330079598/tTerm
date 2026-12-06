@@ -66,6 +66,23 @@ struct AgentSpec {
 }
 
 impl Agent {
+    /// The settings key for a config directory chosen by hand, the same key
+    /// `agent_config_dirs` stores it under.
+    pub fn key(self) -> &'static str {
+        self.spec().key
+    }
+
+    /// The agent's name as the settings page shows it, which the messages
+    /// about an agent on a server interpolate as `{{agent}}`.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Agent::ClaudeCode => "Claude Code",
+            Agent::Codex => "Codex",
+            Agent::OpenCode => "OpenCode",
+            Agent::Pi => "pi",
+        }
+    }
+
     fn spec(self) -> AgentSpec {
         match self {
             Agent::ClaudeCode => AgentSpec {
@@ -152,19 +169,19 @@ pub enum IntegrationKind {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentIntegrationStatus {
-    agent: Agent,
-    kind: IntegrationKind,
-    state: IntegrationState,
+    pub agent: Agent,
+    pub kind: IntegrationKind,
+    pub state: IntegrationState,
     /// The agent's config directory exists: it has run on this computer.
-    detected: bool,
-    config_dir: String,
+    pub detected: bool,
+    pub config_dir: String,
     /// The file tTerm changes.
-    config_path: String,
-    config_source: ConfigSource,
+    pub config_path: String,
+    pub config_source: ConfigSource,
     /// What tTerm adds to that file.
-    preview: String,
+    pub preview: String,
     /// Why the file could not be read.
-    error: Option<String>,
+    pub error: Option<String>,
 }
 
 /// The directory chosen in tTerm's settings, else the agent's variable from
@@ -302,7 +319,47 @@ mod tests {
         for agent in AGENTS {
             let name = serde_json::to_value(agent).unwrap();
             assert_eq!(name.as_str(), Some(agent.spec().key));
+            assert_eq!(name.as_str(), Some(agent.key()));
         }
+    }
+
+    #[test]
+    fn every_agent_is_named_the_way_the_settings_page_names_it() {
+        assert_eq!(Agent::ClaudeCode.display_name(), "Claude Code");
+        assert_eq!(Agent::Codex.display_name(), "Codex");
+        assert_eq!(Agent::OpenCode.display_name(), "OpenCode");
+        assert_eq!(Agent::Pi.display_name(), "pi");
+    }
+
+    #[test]
+    fn the_config_directory_keys_are_the_ones_the_settings_store() {
+        assert_eq!(Agent::ClaudeCode.key(), "claudeCode");
+        assert_eq!(Agent::Codex.key(), "codex");
+        assert_eq!(Agent::OpenCode.key(), "openCode");
+        assert_eq!(Agent::Pi.key(), "pi");
+    }
+
+    #[test]
+    fn a_status_exposes_what_the_settings_page_shows() {
+        let status = status_of(
+            Agent::Codex,
+            &Agent::Codex.spec(),
+            Some(Location {
+                dir: "/home/me/.codex".to_string(),
+                path: "/home/me/.codex/config.toml".to_string(),
+                source: ConfigSource::Setting,
+            }),
+            Ok(IntegrationState::Installed),
+            true,
+        );
+        assert_eq!(status.agent, Agent::Codex);
+        assert_eq!(status.kind, IntegrationKind::Hooks);
+        assert_eq!(status.state, IntegrationState::Installed);
+        assert!(status.detected);
+        assert_eq!(status.config_dir, "/home/me/.codex");
+        assert_eq!(status.config_path, "/home/me/.codex/config.toml");
+        assert_eq!(status.config_source, ConfigSource::Setting);
+        assert!(status.error.is_none());
     }
 
     #[test]

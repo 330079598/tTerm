@@ -102,7 +102,12 @@ impl Reports {
                     events.push(ComposerPromptEvent::CommandStarted);
                 }
                 SessionReport::Cwd(directory) => inner.latest_cwd = Some(directory.clone()),
-                SessionReport::AgentReport(_) => {}
+                // The session layer announces these itself; the model keeps
+                // only what places its own rows.
+                SessionReport::AgentReport(_)
+                | SessionReport::OscNotification { .. }
+                | SessionReport::CommandDone { .. }
+                | SessionReport::CommandLine(_) => {}
             }
             inner.publish(report, &self.lost);
         }

@@ -11,9 +11,11 @@
 //! controls and the tab context menu's in [`window`], the Window Appearance
 //! and Pane Appearance page's in [`window_appearance`], the Keyboard Shortcuts
 //! page's in [`keymap`], the Highlighting page's in [`highlight`], the command
-//! library's in [`command_library`], the compose bar's in [`composer`] and the
-//! broadcast panel's in [`broadcast`]; each has its own `ALL` that the
-//! catalogue test checks with this one.
+//! library's in [`command_library`], the compose bar's in [`composer`], the
+//! broadcast panel's in [`broadcast`], the Notifications settings page's in
+//! [`notifications`] and the System integration page's in
+//! [`system_integration`]; each has its own `ALL` that the catalogue test
+//! checks with this one.
 
 use super::translate::TranslationKey;
 
@@ -35,10 +37,12 @@ pub mod connection;
 pub mod general;
 pub mod highlight;
 pub mod keymap;
+pub mod notifications;
 pub mod proxies;
 pub mod security;
 pub mod server_monitor;
 pub mod sftp;
+pub mod system_integration;
 pub mod tab_appearance;
 pub mod transfer;
 pub mod tunnels;

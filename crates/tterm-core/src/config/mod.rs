@@ -23,6 +23,7 @@ pub mod limits;
 pub mod local_shells;
 pub mod local_shells_file;
 pub mod monitor_metrics;
+pub mod notification_file;
 pub mod panes;
 pub mod panes_file;
 pub mod paths;

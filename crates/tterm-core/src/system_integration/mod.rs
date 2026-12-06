@@ -4,11 +4,15 @@ use std::sync::Arc;
 use tterm_platform::integration::SystemIntegration;
 use tterm_platform::native::integration::IntegrationContext;
 
+/// The shell command's and the folder menu's state as the settings page shows
+/// it, shaped like the Tauri command's IPC DTO.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IntegrationStatus {
-    supported: bool,
-    installed: bool,
+    /// Whether this platform supports the integration.
+    pub supported: bool,
+    /// Whether it is installed now.
+    pub installed: bool,
 }
 impl From<tterm_platform::integration::IntegrationStatus> for IntegrationStatus {
     fn from(value: tterm_platform::integration::IntegrationStatus) -> Self {
@@ -76,6 +80,19 @@ pub fn run_installer_request() -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_status_reports_both_switches_the_page_shows() {
+        let status = super::IntegrationStatus {
+            supported: true,
+            installed: false,
+        };
+        let json = serde_json::to_value(&status).expect("a status serializes");
+        assert_eq!(
+            json,
+            serde_json::json!({"supported": true, "installed": false})
+        );
+    }
+
     #[test]
     fn failed_initialization_keeps_the_app_running_and_commands_report_the_cause() {
         let state = super::initialize(Err("Failed to find your home folder".into()));

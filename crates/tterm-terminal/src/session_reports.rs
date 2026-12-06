@@ -1,18 +1,20 @@
 //! Bounded recognition of shell-integration and agent reports.
 //!
 //! The model keeps the escape sequences out of the screen, but the session
-//! needs three of them: a prompt mark, an AI agent's report, and the shell's
-//! working directory. This scanner shares the bounded control-string framing
-//! with the OSC 52 and mouse scanners, so a chunk split, an overlong payload,
-//! or an invalid code never becomes a second parser.
+//! needs more of them: a prompt mark, the command a shell reports, when one
+//! finished and how, an AI agent's report, a program's notification request,
+//! and the shell's working directory. This scanner shares the bounded
+//! control-string framing with the OSC 52 and mouse scanners, so a chunk split,
+//! an overlong payload, or an invalid code never becomes a second parser.
 
 use crate::command_mark::CommandMark;
 use crate::command_marks::parse_command_mark;
 use crate::control_strings::{CompletedControlString, ControlStringFramer};
+use crate::terminal_command_capture::parse_shell_integration_command;
 use crate::terminal_cwd::parse_cwd_report;
 
 /// The OSC codes this scanner keeps.
-const REPORT_OSC_CODES: [u16; 5] = [7, 9, 133, 633, 777];
+const REPORT_OSC_CODES: [u16; 6] = [7, 9, 99, 133, 633, 777];
 
 /// The most payload bytes kept for one report.
 ///
@@ -36,10 +38,29 @@ const COMMAND_MARK_OSC_CODES: [u16; 2] = [
 pub enum SessionReport {
     /// A complete OSC 777 payload that starts with `tterm-agent;`.
     AgentReport(String),
+    /// A program asked for a notification.
+    ///
+    /// The payload is the one that follows the code: an iTerm2 message from
+    /// OSC 9, `notify;…` from OSC 777, or kitty's metadata and text from OSC 99,
+    /// which the core's `KittyNotificationAssembler` assembles because one
+    /// notification may arrive in chunks.
+    OscNotification {
+        /// The OSC code that carried the request: 9, 777 or 99.
+        code: u16,
+        /// Everything between the code and the terminator.
+        data: String,
+    },
     /// An OSC 133 or OSC 633 prompt mark.
     Prompt,
     /// An OSC 133 or OSC 633 output mark; the shell is no longer at its prompt.
     CommandStarted,
+    /// An OSC 133 or OSC 633 done mark, which ends the command that ran.
+    CommandDone {
+        /// The status the shell reported, when it reported one.
+        exit_code: Option<i64>,
+    },
+    /// The command line an OSC 633 E mark reports, unescaped.
+    CommandLine(String),
     /// A working-directory report from OSC 7 or OSC 9;9.
     Cwd(String),
 }
@@ -137,23 +158,26 @@ impl SessionReportScanner {
         let mut report = None;
         let mut mark = None;
         match code {
-            7 | 9 => {
-                if let Some(cwd) = parse_cwd_report(i64::from(code), data) {
-                    report = Some(SessionReport::Cwd(cwd));
-                }
+            7 => report = parse_cwd_report(7, data).map(SessionReport::Cwd),
+            9 => report = osc9_report(data),
+            99 => {
+                report = Some(SessionReport::OscNotification {
+                    code: 99,
+                    data: data.to_owned(),
+                });
             }
             133 | 633 => {
                 mark = parse_command_mark(data);
-                match mark {
-                    Some(CommandMark::Prompt) => report = Some(SessionReport::Prompt),
-                    Some(CommandMark::Output) => report = Some(SessionReport::CommandStarted),
-                    Some(CommandMark::Done { .. }) | None => {}
-                }
+                report = match mark {
+                    Some(CommandMark::Prompt) => Some(SessionReport::Prompt),
+                    Some(CommandMark::Output) => Some(SessionReport::CommandStarted),
+                    Some(CommandMark::Done { exit_code }) => {
+                        Some(SessionReport::CommandDone { exit_code })
+                    }
+                    None => command_line_report(data).map(SessionReport::CommandLine),
+                };
             }
-            777 if data.starts_with("tterm-agent;") => {
-                report = Some(SessionReport::AgentReport(data.to_owned()));
-            }
-            777 => {}
+            777 => report = osc777_report(data),
             _ => {}
         }
         if report.is_some() || mark.is_some() {
@@ -163,6 +187,45 @@ impl SessionReportScanner {
                 mark,
             });
         }
+    }
+}
+
+/// The report an OSC 9 payload carries: a working directory for ConEmu's
+/// `9;9;…`, which `tTerm`'s scripts send, or an iTerm2 notification for
+/// anything else, such as `ESC ] 9 ; Build done`.
+fn osc9_report(data: &str) -> Option<SessionReport> {
+    if !data.starts_with("9;") {
+        return Some(osc_notification(9, data));
+    }
+    parse_cwd_report(9, data).map(SessionReport::Cwd)
+}
+
+/// The report an OSC 777 payload carries: `tterm-agent;…` is an agent's
+/// state, `notify;…` a notification, and anything else belongs to another
+/// program.
+fn osc777_report(data: &str) -> Option<SessionReport> {
+    if data.starts_with("tterm-agent;") {
+        Some(SessionReport::AgentReport(data.to_owned()))
+    } else if data.starts_with("notify;") {
+        Some(osc_notification(777, data))
+    } else {
+        None
+    }
+}
+
+/// The command line an OSC 633 E mark carries, unescaped as VS Code's shell
+/// integration spec sends it.
+fn command_line_report(data: &str) -> Option<String> {
+    if !data.starts_with("E;") {
+        return None;
+    }
+    parse_shell_integration_command(data)
+}
+
+fn osc_notification(code: u16, data: &str) -> SessionReport {
+    SessionReport::OscNotification {
+        code,
+        data: data.to_owned(),
     }
 }
 

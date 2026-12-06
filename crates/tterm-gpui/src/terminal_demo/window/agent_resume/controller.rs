@@ -256,6 +256,11 @@ impl Core {
             SessionReport::CommandStarted => {
                 self.state.borrow_mut().restore.command_started();
             }
+            // Notifications, finished commands and their command lines belong
+            // to the session's announcement layer, not to the resume capture.
+            SessionReport::OscNotification { .. }
+            | SessionReport::CommandDone { .. }
+            | SessionReport::CommandLine(_) => {}
         }
         self.notify(cx);
     }

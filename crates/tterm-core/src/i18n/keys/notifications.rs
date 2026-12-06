@@ -1,0 +1,125 @@
+//! Catalogue keys for the Notifications settings page: what is announced,
+//! the sound, the toasts, the bell and the AI agent hooks.
+//!
+//! These keys sit in their own module because the registry in [`super`] is at
+//! its size limit; the catalogue test checks both lists.
+//!
+//! The keys that name a count are plural keys registered by their base name,
+//! as `SELECTION_COUNT` in [`super::sftp`] is.
+
+use super::super::translate::TranslationKey;
+
+translation_keys! {
+    // The category heading and the page's sidebar entry.
+    SIDEBAR => "notifications.sidebar",
+    TITLE => "notifications.title",
+    DESCRIPTION => "notifications.description",
+    // The master switch.
+    ENABLED => "notifications.enabled",
+    ENABLED_DESC => "notifications.enabledDesc",
+    // The sound of a system notification.
+    SOUND => "notifications.sound",
+    SOUND_DESC => "notifications.soundDesc",
+    SOUND_NAME => "notifications.soundName",
+    SOUNDS_SYSTEM => "notifications.sounds.system",
+    SOUNDS_CHIME => "notifications.sounds.chime",
+    SOUNDS_DING => "notifications.sounds.ding",
+    SOUNDS_POP => "notifications.sounds.pop",
+    SOUNDS_RISE => "notifications.sounds.rise",
+    SOUNDS_CUSTOM => "notifications.sounds.custom",
+    SOUND_PREVIEW => "notifications.soundPreview",
+    SOUND_FILES => "notifications.soundFiles",
+    SOUND_FILE_NONE => "notifications.soundFileNone",
+    SOUND_FILE_COPIED => "notifications.soundFileCopied",
+    SOUND_FILE_BROWSE => "notifications.soundFileBrowse",
+    SOUND_FILE_FAILED => "notifications.soundFileFailed",
+    // The in-app toasts.
+    TOAST_MAX_VISIBLE => "notifications.toastMaxVisible",
+    TOAST_MAX_VISIBLE_DESC => "notifications.toastMaxVisibleDesc",
+    TOAST_COUNT => "notifications.toastCount",
+    // The test notification.
+    TEST => "notifications.test",
+    TEST_DESC => "notifications.testDesc",
+    TEST_DESC_FALLBACK => "notifications.testDescFallback",
+    TEST_BUTTON => "notifications.testButton",
+    TEST_TITLE => "notifications.testTitle",
+    TEST_BODY => "notifications.testBody",
+    TEST_FAILED => "notifications.testFailed",
+    // Why nothing shows up: permission, the badge, the taskbar.
+    DENIED_TITLE => "notifications.deniedTitle",
+    DENIED_DESC => "notifications.deniedDesc",
+    BADGE_OFF_TITLE => "notifications.badgeOffTitle",
+    BADGE_OFF_DESC => "notifications.badgeOffDesc",
+    TASKBAR_BADGES_OFF_TITLE => "notifications.taskbarBadgesOffTitle",
+    TASKBAR_BADGES_OFF_DESC => "notifications.taskbarBadgesOffDesc",
+    // Finished commands.
+    EVENTS => "notifications.events",
+    EVENTS_DESC => "notifications.eventsDesc",
+    COMMAND_FINISHED_SETTING => "notifications.commandFinishedSetting",
+    COMMAND_FINISHED_SETTING_DESC => "notifications.commandFinishedSettingDesc",
+    COMMAND_MIN_SECS => "notifications.commandMinSecs",
+    COMMAND_MIN_SECS_RANGE => "notifications.commandMinSecsRange",
+    LOCAL_SHELLS_UNMARKED => "notifications.localShellsUnmarked",
+    LOCAL_SHELLS_UNMARKED_WINDOWS => "notifications.localShellsUnmarkedWindows",
+    OPEN_TERMINAL_SETTINGS => "notifications.openTerminalSettings",
+    // Notifications programs ask for with OSC 9, OSC 777 or OSC 99.
+    TERMINAL_REQUESTS => "notifications.terminalRequests",
+    TERMINAL_REQUESTS_DESC => "notifications.terminalRequestsDesc",
+    // The bell.
+    BELL_SECTION => "notifications.bellSection",
+    BELL_STYLE => "notifications.bellStyle",
+    BELL_STYLE_DESC => "notifications.bellStyleDesc",
+    BELL_STYLES_VISUAL => "notifications.bellStyles.visual",
+    BELL_STYLES_SOUND => "notifications.bellStyles.sound",
+    BELL_STYLES_NONE => "notifications.bellStyles.none",
+    BELL_NOTIFY => "notifications.bellNotify",
+    BELL_NOTIFY_DESC => "notifications.bellNotifyDesc",
+    BELL => "notifications.bell",
+    // The text of a system notification.
+    A_COMMAND => "notifications.aCommand",
+    COMMAND_SUCCEEDED => "notifications.commandSucceeded",
+    COMMAND_FAILED => "notifications.commandFailed",
+    COMMAND_FINISHED => "notifications.commandFinished",
+    SHOW_TAB => "notifications.showTab",
+    // The mark on a tab.
+    ATTENTION_ACTIVITY => "notifications.attention.activity",
+    ATTENTION_BELL => "notifications.attention.bell",
+    ATTENTION_NOTIFICATION => "notifications.attention.notification",
+    // What an AI agent announced.
+    AGENT_WAITING => "notifications.agent.waiting",
+    AGENT_DONE => "notifications.agent.done",
+    AGENT_ERROR => "notifications.agent.error",
+    AGENT_ACTIVITY_PROCESSING => "notifications.agentActivity.processing",
+    AGENT_ACTIVITY_WAITING => "notifications.agentActivity.waiting",
+    // The hooks and plugins installed into each agent.
+    AGENTS_TITLE => "notifications.agents.title",
+    AGENTS_DESCRIPTION => "notifications.agents.description",
+    AGENTS_STATES_INSTALLED => "notifications.agents.states.installed",
+    AGENTS_STATES_OUTDATED => "notifications.agents.states.outdated",
+    AGENTS_INSTALL => "notifications.agents.install",
+    AGENTS_UPDATE => "notifications.agents.update",
+    AGENTS_UNINSTALL => "notifications.agents.uninstall",
+    AGENTS_NOT_INSTALLED_DESC => "notifications.agents.notInstalledDesc",
+    AGENTS_NOT_INSTALLED_PLUGIN_DESC => "notifications.agents.notInstalledPluginDesc",
+    AGENTS_NOT_DETECTED_DESC => "notifications.agents.notDetectedDesc",
+    AGENTS_INSTALLED_DESC => "notifications.agents.installedDesc",
+    AGENTS_OUTDATED_DESC => "notifications.agents.outdatedDesc",
+    AGENTS_READ_FAILED => "notifications.agents.readFailed",
+    AGENTS_INSTALL_FAILED => "notifications.agents.installFailed",
+    AGENTS_UNINSTALL_FAILED => "notifications.agents.uninstallFailed",
+    AGENTS_CONFIG_SOURCES_SETTING => "notifications.agents.configSources.setting",
+    AGENTS_CONFIG_SOURCES_ENVIRONMENT => "notifications.agents.configSources.environment",
+    AGENTS_CONFIG_SOURCES_DEFAULT => "notifications.agents.configSources.default",
+    AGENTS_CHOOSE_CONFIG_DIR => "notifications.agents.chooseConfigDir",
+    AGENTS_RESET_CONFIG_DIR => "notifications.agents.resetConfigDir",
+    AGENTS_SHOW_CHANGES => "notifications.agents.showChanges",
+    AGENTS_HIDE_CHANGES => "notifications.agents.hideChanges",
+    AGENTS_CHANGES_DESC => "notifications.agents.changesDesc",
+    AGENTS_CHANGES_PLUGIN_DESC => "notifications.agents.changesPluginDesc",
+    AGENTS_NOTIFY_WAITING => "notifications.agents.notifyWaiting",
+    AGENTS_NOTIFY_WAITING_DESC => "notifications.agents.notifyWaitingDesc",
+    AGENTS_NOTIFY_DONE => "notifications.agents.notifyDone",
+    AGENTS_NOTIFY_DONE_DESC => "notifications.agents.notifyDoneDesc",
+    AGENTS_NOTES_CODEX => "notifications.agents.notes.codex",
+    AGENTS_NOTES_OPEN_CODE => "notifications.agents.notes.openCode",
+}
