@@ -1,0 +1,256 @@
+//! The delete confirmation the groups page shows over its content.
+
+use gpui_kit::base::FocusTrapElement;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, Div, FontWeight, KeyDownEvent, Window, div, px};
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
+use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::tokens::gpui::hsla;
+
+use super::state::{PendingDelete, PendingGroupDelete, PendingProfileDelete, summarize_names};
+use super::{
+    DELETE_CANCEL_ID, DELETE_CONFIRM_ID, DELETE_DIALOG_ID, DELETE_TRAP_ID, ProfileGroupsSetting,
+};
+
+const CARD_WIDTH: f32 = 512.0;
+
+pub(super) fn render(
+    page: &mut ProfileGroupsSetting,
+    cx: &mut Context<ProfileGroupsSetting>,
+) -> AnyElement {
+    let theme = page.theme;
+    let colors = theme.colors;
+    let title = title(page, cx);
+    let description = description(page, cx);
+    let footer = footer(page, cx);
+    let card = div()
+        .id(DELETE_DIALOG_ID)
+        .debug_selector(|| DELETE_DIALOG_ID.to_string())
+        .relative()
+        .w(px(CARD_WIDTH))
+        .max_h(px(560.0))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .rounded(px(8.0))
+        .border(px(1.0))
+        .border_color(hsla(colors.border, 1.0))
+        .bg(hsla(colors.background, 1.0))
+        .text_color(hsla(colors.foreground, 1.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .px(px(20.0))
+                .py(px(16.0))
+                .border_b(px(1.0))
+                .border_color(hsla(colors.border, 1.0))
+                .child(
+                    div()
+                        .text_size(px(16.0))
+                        .line_height(px(20.0))
+                        .font_weight(FontWeight(600.0))
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(18.0))
+                        .text_color(hsla(colors.muted_foreground, 1.0))
+                        .child(description),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.0))
+                .px(px(20.0))
+                .py(px(12.0))
+                .border_t(px(1.0))
+                .border_color(hsla(colors.border, 1.0))
+                .child(footer),
+        );
+    let focus = page.focus.clone();
+    let trapped = card.focus_trap(DELETE_TRAP_ID, &focus);
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+        .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            this.delete_key(event, window, cx);
+        }))
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(trapped),
+        )
+        .into_any_element()
+}
+
+impl ProfileGroupsSetting {
+    /// Escape keeps everything, Enter confirms the delete.
+    fn delete_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                window.prevent_default();
+                cx.stop_propagation();
+                self.cancel_delete(window, cx);
+            }
+            "enter" => {
+                window.prevent_default();
+                cx.stop_propagation();
+                self.confirm_delete(window, cx);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn title(page: &ProfileGroupsSetting, cx: &App) -> String {
+    match page.state.pending_delete.as_ref() {
+        Some(PendingDelete::Group(_)) => page.text(cx, keys::profile_groups::DELETE),
+        Some(PendingDelete::Profiles(pending)) if pending.single() => {
+            page.text(cx, keys::profile_groups::DELETE_PROFILE)
+        }
+        Some(PendingDelete::Profiles(_)) => page.text(cx, keys::profile_groups::DELETE_SELECTED),
+        None => String::new(),
+    }
+}
+
+fn confirm_label(page: &ProfileGroupsSetting, cx: &App) -> String {
+    match page.state.pending_delete.as_ref() {
+        Some(PendingDelete::Group(_)) => page.text(cx, keys::profile_groups::DELETE),
+        Some(PendingDelete::Profiles(pending)) if pending.single() => {
+            page.text(cx, keys::profile_groups::DELETE_PROFILE)
+        }
+        Some(PendingDelete::Profiles(_)) => page.text(cx, keys::profile_groups::DELETE_SELECTED),
+        None => page.text(cx, keys::COMMON_DELETE),
+    }
+}
+
+pub(super) fn description(page: &ProfileGroupsSetting, cx: &App) -> String {
+    match page.state.pending_delete.as_ref() {
+        Some(PendingDelete::Group(pending)) => group_description(page, pending, cx),
+        Some(PendingDelete::Profiles(pending)) => profile_description(page, pending, cx),
+        None => String::new(),
+    }
+}
+
+fn group_description(
+    page: &ProfileGroupsSetting,
+    pending: &PendingGroupDelete,
+    cx: &App,
+) -> String {
+    if let Some(parent) = &pending.parent_path {
+        let arguments = [
+            ("name", ArgumentValue::Text(pending.name.as_str())),
+            ("parent", ArgumentValue::Text(parent.as_str())),
+        ];
+        return page.translated(
+            cx,
+            TranslationRequest::new(keys::profile_groups::DELETE_CONFIRM_NESTED)
+                .count(pending.count as f64)
+                .arguments(&arguments),
+        );
+    }
+    let arguments = [("name", ArgumentValue::Text(pending.name.as_str()))];
+    page.translated(
+        cx,
+        TranslationRequest::new(keys::profile_groups::DELETE_CONFIRM)
+            .count(pending.count as f64)
+            .arguments(&arguments),
+    )
+}
+
+fn profile_description(
+    page: &ProfileGroupsSetting,
+    pending: &PendingProfileDelete,
+    cx: &App,
+) -> String {
+    let note = tunnel_note(page, pending, cx);
+    if pending.single() {
+        let confirm = page.text(cx, keys::profile_groups::DELETE_PROFILE_CONFIRM);
+        let name = pending.names.first().cloned().unwrap_or_default();
+        return format!("{confirm}\n\n{name}{note}");
+    }
+    let confirm = page.translated(
+        cx,
+        TranslationRequest::new(keys::profile_groups::DELETE_SELECTED_CONFIRM)
+            .count(pending.ids.len() as f64),
+    );
+    format!("{confirm}{note}")
+}
+
+/// The paragraph that warns about the tunnels a delete would stop.
+fn tunnel_note(page: &ProfileGroupsSetting, pending: &PendingProfileDelete, cx: &App) -> String {
+    if pending.tunnel_count == 0 {
+        return String::new();
+    }
+    let names = summarize_names(&pending.tunnel_names);
+    let arguments = [("names", ArgumentValue::Text(names.as_str()))];
+    let note = page.translated(
+        cx,
+        TranslationRequest::new(keys::profile_groups::TUNNEL_PROFILE_IN_USE)
+            .count(pending.tunnel_count as f64)
+            .arguments(&arguments),
+    );
+    format!("\n\n{note}")
+}
+
+fn footer(page: &mut ProfileGroupsSetting, cx: &mut Context<ProfileGroupsSetting>) -> Div {
+    let theme = page.theme;
+    let cancel = page.text(cx, keys::COMMON_CANCEL);
+    let confirm = confirm_label(page, cx);
+    let mut footer = div().flex().gap(px(8.0)).child(
+        button(
+            DELETE_CANCEL_ID,
+            cancel.clone(),
+            Variant::Outline,
+            ButtonSize::Sm,
+            ButtonState::default(),
+            theme,
+        )
+        .debug_selector(|| DELETE_CANCEL_ID.to_string())
+        .aria_label(cancel)
+        .on_click(cx.listener(|this, _, window, cx| this.cancel_delete(window, cx))),
+    );
+    if page.state.group_busy || page.state.selection_busy {
+        return footer.child(
+            button(
+                DELETE_CONFIRM_ID,
+                confirm.clone(),
+                Variant::Destructive,
+                ButtonSize::Sm,
+                ButtonState {
+                    disabled: true,
+                    ..ButtonState::default()
+                },
+                theme,
+            )
+            .debug_selector(|| DELETE_CONFIRM_ID.to_string())
+            .aria_label(confirm),
+        );
+    }
+    footer = footer.child(
+        button(
+            DELETE_CONFIRM_ID,
+            confirm.clone(),
+            Variant::Destructive,
+            ButtonSize::Sm,
+            ButtonState::default(),
+            theme,
+        )
+        .debug_selector(|| DELETE_CONFIRM_ID.to_string())
+        .aria_label(confirm)
+        .on_click(cx.listener(|this, _, window, cx| this.confirm_delete(window, cx))),
+    );
+    footer
+}

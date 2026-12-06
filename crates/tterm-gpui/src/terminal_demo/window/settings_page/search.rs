@@ -12,6 +12,8 @@ use tterm_core::settings::search_index::entries_for_page;
 
 use crate::locale::Locale;
 
+/// The profile groups page, the first page in the sidebar.
+pub(super) const PROFILE_GROUPS_PAGE_VALUE: &str = "profile-groups";
 /// The connection page.
 pub(super) const CONNECTION_PAGE_VALUE: &str = "connection";
 /// The proxies page.
@@ -37,6 +39,7 @@ pub(super) const GENERAL_PAGE_VALUE: &str = "general";
 
 /// Pages this client implements, in sidebar order.
 const PAGES: &[(&str, TranslationKey)] = &[
+    (PROFILE_GROUPS_PAGE_VALUE, keys::profile_groups::SIDEBAR),
     (CONNECTION_PAGE_VALUE, keys::connection::SETTINGS_CONNECTION),
     (PROXIES_PAGE_VALUE, keys::proxies::SIDEBAR),
     (APPEARANCE_PAGE_VALUE, keys::SETTINGS_APPEARANCE),
@@ -55,6 +58,11 @@ const PAGES: &[(&str, TranslationKey)] = &[
 /// Each key must also appear in the shared index; the test below keeps the
 /// lists from drifting apart.
 const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
+    (
+        PROFILE_GROUPS_PAGE_VALUE,
+        keys::profile_groups::TITLE,
+        Some(keys::profile_groups::PAGE_DESCRIPTION),
+    ),
     (
         CONNECTION_PAGE_VALUE,
         keys::CONNECTION_RECONNECT,

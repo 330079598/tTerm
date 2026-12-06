@@ -20,7 +20,8 @@ use super::{
     SETTINGS_SIDEBAR_ID, SETTINGS_TAB_APPEARANCE_ID, SETTINGS_TAB_CONNECTION_ID,
     SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_GENERAL_ID, SETTINGS_TAB_HIGHLIGHT_ID,
     SETTINGS_TAB_KEYMAP_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_NOTIFICATIONS_ID,
-    SETTINGS_TAB_PROXIES_ID, SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SettingsPage,
+    SETTINGS_TAB_PROFILE_GROUPS_ID, SETTINGS_TAB_PROXIES_ID, SETTINGS_TAB_SECURITY_ID,
+    SETTINGS_TAB_TERMINAL_ID, SettingsPage,
 };
 
 /// The sidebar width, its padding and the space its scrollbar takes.
@@ -40,13 +41,21 @@ pub(super) fn sidebar(
     cx: &mut Context<SettingsPage>,
 ) -> Stateful<Div> {
     let colors = page.theme.colors;
-    // The Workspace group lists the Connection page first and the proxy page
-    // after it, and omits the proxy page when this window has none.
-    let mut workspace = vec![(
+    // The Workspace group lists the Groups page first, then Connection and the
+    // proxy page, and omits the pages this window has no services for.
+    let mut workspace = Vec::new();
+    if page.profile_groups.is_some() {
+        workspace.push((
+            SETTINGS_TAB_PROFILE_GROUPS_ID,
+            SettingsTab::ProfileGroups,
+            keys::profile_groups::SIDEBAR,
+        ));
+    }
+    workspace.push((
         SETTINGS_TAB_CONNECTION_ID,
         SettingsTab::Connection,
         keys::connection::SETTINGS_CONNECTION,
-    )];
+    ));
     if page.proxies.is_some() {
         workspace.push((
             SETTINGS_TAB_PROXIES_ID,

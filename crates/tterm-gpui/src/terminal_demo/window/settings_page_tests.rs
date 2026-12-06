@@ -15,6 +15,7 @@ mod layout;
 mod local_shells;
 mod notifications;
 mod page_save;
+mod profile_groups;
 mod proxies;
 mod routes;
 mod scrollback;

@@ -33,6 +33,7 @@ mod local_shells_setting;
 pub mod locale;
 pub mod notification_setting;
 mod pane_appearance_setting;
+mod profile_groups_setting;
 mod proxy_setting;
 mod scrollback_setting;
 pub mod security_setting;

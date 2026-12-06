@@ -31,11 +31,11 @@ fn assert_static_layout(visual: &mut VisualTestContext) {
         192.0,
         527.0,
     );
-    // The Workspace group sits above Experience and lists Connection first,
-    // the order the reference sidebar uses.
+    // The Workspace group sits above Experience and lists Groups first, then
+    // Connection and Proxies, the order the reference sidebar uses.
     assert_page_box(
         visual,
-        super::settings_page::SETTINGS_TAB_CONNECTION_ID,
+        super::settings_page::SETTINGS_TAB_PROFILE_GROUPS_ID,
         12.0,
         139.0,
         159.0,
@@ -43,7 +43,7 @@ fn assert_static_layout(visual: &mut VisualTestContext) {
     );
     assert_page_box(
         visual,
-        super::settings_page::SETTINGS_TAB_PROXIES_ID,
+        super::settings_page::SETTINGS_TAB_CONNECTION_ID,
         12.0,
         173.0,
         159.0,
@@ -51,15 +51,15 @@ fn assert_static_layout(visual: &mut VisualTestContext) {
     );
     assert_page_box(
         visual,
-        super::settings_page::SETTINGS_TAB_APPEARANCE_ID,
+        super::settings_page::SETTINGS_TAB_PROXIES_ID,
         12.0,
-        239.0,
+        207.0,
         159.0,
         32.0,
     );
     assert_page_box(
         visual,
-        super::settings_page::SETTINGS_TAB_TERMINAL_ID,
+        super::settings_page::SETTINGS_TAB_APPEARANCE_ID,
         12.0,
         273.0,
         159.0,
@@ -67,13 +67,21 @@ fn assert_static_layout(visual: &mut VisualTestContext) {
     );
     assert_page_box(
         visual,
-        super::settings_page::SETTINGS_TAB_NOTIFICATIONS_ID,
+        super::settings_page::SETTINGS_TAB_TERMINAL_ID,
         12.0,
-        375.0,
+        307.0,
         159.0,
         32.0,
     );
-    // The Experience group lists all eleven pages in the reference order, so
+    assert_page_box(
+        visual,
+        super::settings_page::SETTINGS_TAB_NOTIFICATIONS_ID,
+        12.0,
+        409.0,
+        159.0,
+        32.0,
+    );
+    // The Experience group lists all twelve pages in the reference order, so
     // Notifications sits between Highlighting and Shortcuts.
     let highlight = page_bounds(visual, super::settings_page::SETTINGS_TAB_HIGHLIGHT_ID);
     let notifications = page_bounds(visual, super::settings_page::SETTINGS_TAB_NOTIFICATIONS_ID);

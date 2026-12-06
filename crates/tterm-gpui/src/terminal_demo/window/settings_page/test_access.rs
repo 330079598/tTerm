@@ -5,6 +5,7 @@ use super::*;
 use crate::clipboard_setting::ClipboardDraft;
 use crate::command_marks_setting::CommandMarksDraft;
 use crate::notification_setting::NotificationSetting;
+use crate::profile_groups_setting::ProfileGroupsSetting;
 use crate::proxy_setting::ProxySetting;
 use crate::security_setting::SecuritySetting;
 use tterm_core::config::theme_file::ThemeSettings;
@@ -33,6 +34,11 @@ impl SettingsPage {
     #[cfg(test)]
     pub(crate) fn data_migration(&self) -> Option<&Entity<DataMigrationSetting>> {
         self.data_migration.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn profile_groups(&self) -> Option<&Entity<ProfileGroupsSetting>> {
+        self.profile_groups.as_ref()
     }
 
     #[cfg(test)]

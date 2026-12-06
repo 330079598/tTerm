@@ -225,6 +225,9 @@ impl SettingsPage {
         self.open_keymap(cx);
         self.general.update(cx, |setting, cx| setting.open_page(cx));
         self.open_connection(cx);
+        if self.active_tab == SettingsTab::ProfileGroups {
+            self.open_profile_groups(window, cx);
+        }
         if self.active_tab == SettingsTab::DataMigration {
             self.open_data_migration(window, cx);
         }
@@ -272,6 +275,7 @@ impl SettingsPage {
             || !self.keymap_can_close(cx)
             || !self.general.read(cx).can_close(cx)
             || !self.connection_can_close(cx)
+            || !self.profile_groups_can_close(cx)
             || !self.proxies_can_close(cx)
             || !self.data_migration_can_close(cx)
             || !self.security_can_close(cx)
@@ -307,6 +311,7 @@ impl SettingsPage {
         let highlight_closed = self.close_highlight(cx);
         let notifications_closed = self.close_notifications(cx);
         let keymap_closed = self.close_keymap(cx);
+        let profile_groups_closed = self.close_profile_groups(window, cx);
         let proxies_closed = self.close_proxies(window, cx);
         let data_migration_closed = self.close_data_migration(window, cx);
         let security_closed = self.close_security(window, cx);
@@ -323,6 +328,7 @@ impl SettingsPage {
             || !notifications_closed
             || !keymap_closed
             || !general_closed
+            || !profile_groups_closed
             || !proxies_closed
             || !data_migration_closed
             || !security_closed

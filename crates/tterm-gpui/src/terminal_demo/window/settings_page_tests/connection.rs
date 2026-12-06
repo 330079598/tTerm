@@ -58,6 +58,10 @@ fn the_sidebar_lists_connection_before_proxies(cx: &mut TestAppContext) {
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     harness.visual.update(|window, cx| window.render_frame(cx));
 
+    let groups = harness
+        .visual
+        .debug_bounds(settings_page::SETTINGS_TAB_PROFILE_GROUPS_ID)
+        .expect("the Groups tab is listed");
     let connection = harness
         .visual
         .debug_bounds(settings_page::SETTINGS_TAB_CONNECTION_ID)
@@ -67,10 +71,11 @@ fn the_sidebar_lists_connection_before_proxies(cx: &mut TestAppContext) {
         .debug_bounds(settings_page::SETTINGS_TAB_PROXIES_ID)
         .expect("the Proxies tab is listed");
     assert!(
-        connection.origin.y < proxies.origin.y,
-        "the Workspace group lists Connection above Proxies"
+        groups.origin.y < connection.origin.y && connection.origin.y < proxies.origin.y,
+        "the Workspace group lists Groups above Connection above Proxies"
     );
     for id in [
+        settings_page::SETTINGS_TAB_PROFILE_GROUPS_ID,
         settings_page::SETTINGS_TAB_CONNECTION_ID,
         settings_page::SETTINGS_TAB_PROXIES_ID,
         settings_page::SETTINGS_TAB_APPEARANCE_ID,
@@ -92,7 +97,7 @@ fn the_sidebar_lists_connection_before_proxies(cx: &mut TestAppContext) {
     harness.visual.update(|_, cx| {
         let page = root.read(cx).ui.settings_page.read(cx);
         let first = page.first_tab();
-        assert_eq!(first, SettingsTab::Connection);
+        assert_eq!(first, SettingsTab::ProfileGroups);
         let mut tab = first;
         let mut count = 0;
         loop {
@@ -102,7 +107,7 @@ fn the_sidebar_lists_connection_before_proxies(cx: &mut TestAppContext) {
                 break;
             }
         }
-        assert_eq!(count, 11, "the sidebar lists all eleven pages once");
+        assert_eq!(count, 12, "the sidebar lists all twelve pages once");
     });
 
     harness.visual.update(|window, _| window.remove_window());

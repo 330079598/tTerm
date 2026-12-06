@@ -12,7 +12,9 @@ mod data_migration;
 mod highlight;
 mod keymap;
 mod notifications;
+mod profile_groups;
 mod proxies;
+mod results;
 mod route;
 mod search;
 mod security;
@@ -36,7 +38,7 @@ use std::sync::Arc;
 
 use tterm_core::services::AppServices;
 
-use self::tabs::{SettingsSection, SettingsTab};
+use self::tabs::SettingsTab;
 use crate::appearance_setting::{AppearancePageSubmit, AppearanceSetting};
 use crate::clipboard_setting::ClipboardSetting;
 use crate::command_marks_setting::CommandMarksSetting;
@@ -51,6 +53,7 @@ use crate::local_shells_setting::LocalShellsSetting;
 use crate::locale::Locale;
 use crate::notification_setting::NotificationSetting;
 use crate::pane_appearance_setting::PaneAppearanceSetting;
+use crate::profile_groups_setting::ProfileGroupsSetting;
 use crate::proxy_setting::ProxySetting;
 use crate::scrollback_setting::{ScrollbackPageSubmit, ScrollbackSetting};
 use crate::security_setting::SecuritySetting;
@@ -65,6 +68,7 @@ pub(super) const SETTINGS_CLOSE_BUTTON_ID: &str = "settings-page-close";
 pub(super) const SETTINGS_HEADER_ID: &str = "settings-header";
 pub(super) const SETTINGS_TITLE_ID: &str = "settings-title";
 pub(super) const SETTINGS_SIDEBAR_ID: &str = "settings-sidebar";
+pub(super) const SETTINGS_TAB_PROFILE_GROUPS_ID: &str = "settings-tab-profile-groups";
 pub(super) const SETTINGS_TAB_CONNECTION_ID: &str = "settings-tab-connection";
 pub(super) const SETTINGS_TAB_PROXIES_ID: &str = "settings-tab-proxies";
 pub(super) const SETTINGS_TAB_APPEARANCE_ID: &str = "settings-tab-appearance";
@@ -117,12 +121,13 @@ pub(super) struct SettingsPage {
     keymap: Entity<KeymapSetting>,
     general: Entity<GeneralSetting>,
     connection: Entity<ConnectionSetting>,
+    profile_groups: Option<Entity<ProfileGroupsSetting>>,
     proxies: Option<Entity<ProxySetting>>,
     data_migration: Option<Entity<DataMigrationSetting>>,
     security: Option<Entity<SecuritySetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 11],
+    tab_focus: [FocusHandle; 12],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -183,6 +188,9 @@ impl SettingsPage {
         let notification = cx.new(|cx| {
             NotificationSetting::new(config.clone(), locale.clone(), theme, services.clone(), cx)
         });
+        let profile_groups = services.as_ref().map(|services| {
+            cx.new(|cx| ProfileGroupsSetting::live(Arc::clone(services), locale.clone(), theme, cx))
+        });
         let proxies = services.as_ref().map(|services| {
             cx.new(|cx| {
                 ProxySetting::new(
@@ -214,6 +222,9 @@ impl SettingsPage {
         cx.observe(&command_marks, |_, _, cx| cx.notify()).detach();
         cx.observe(&general, |_, _, cx| cx.notify()).detach();
         cx.observe(&connection, |_, _, cx| cx.notify()).detach();
+        if let Some(profile_groups) = &profile_groups {
+            cx.observe(profile_groups, |_, _, cx| cx.notify()).detach();
+        }
         if let Some(proxies) = &proxies {
             cx.observe(proxies, |_, _, cx| cx.notify()).detach();
         }
@@ -247,11 +258,13 @@ impl SettingsPage {
             keymap,
             general,
             connection,
+            profile_groups,
             proxies,
             data_migration,
             security,
             search_input: None,
             tab_focus: [
+                cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
@@ -292,6 +305,9 @@ impl SettingsPage {
     /// page. Returns whether it changed anything.
     pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.query.is_empty() {
+            if self.dismiss_profile_groups_dialog(window, cx) {
+                return true;
+            }
             if self.dismiss_security_dialog(window, cx) {
                 return true;
             }
@@ -507,7 +523,7 @@ impl SettingsPage {
         field
     }
 
-    fn results(&self, cx: &App) -> Vec<SettingsSearchResult> {
+    pub(super) fn results(&self, cx: &App) -> Vec<SettingsSearchResult> {
         search::results(self.locale.read(cx), &self.query)
     }
 
@@ -527,163 +543,16 @@ impl SettingsPage {
         };
     }
 
-    fn open_active_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(result) = self.results(cx).get(self.active_index).cloned() else {
-            return;
-        };
-        self.open_result(result, window, cx);
-    }
-
-    /// Opens one search result: the query ends, its page is shown, and a
-    /// setting row gives the page's editor focus while a page row keeps focus
-    /// in the search field.
-    fn open_result(
+    pub(super) fn activate_tab(
         &mut self,
-        result: SettingsSearchResult,
+        tab: SettingsTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = SettingsTab::from_value(&result.tab) else {
-            return;
-        };
-        self.activate_tab(tab, window, cx);
-        self.content_scroll.set_offset(Default::default());
-        self.query.clear();
-        self.active_index = 0;
-        if let Some(field) = &self.search_input {
-            field.update(cx, |state, cx| state.set_value("", window, cx));
-            if result.is_page {
-                field.update(cx, |state, cx| state.focus(window, cx));
-            }
-        }
-        if !result.is_page {
-            match tab {
-                SettingsTab::Connection => {
-                    let section = self.focus_connection_search_result(&result.title, window, cx);
-                    if let Some(index) = section {
-                        self.content_scroll.scroll_to_top_of_item(index);
-                    }
-                }
-                SettingsTab::Proxies => {}
-                SettingsTab::Appearance => {
-                    let focused = self.tab_appearance.update(cx, |setting, cx| {
-                        setting.focus_search_result(&result.title, window, cx)
-                    });
-                    if !focused {
-                        if result.title
-                            == search::text(self.locale.read(cx), keys::THEME_FOLLOW_SYSTEM)
-                        {
-                            self.theme_setting.update(cx, |setting, cx| {
-                                setting.focus_follow(window, cx);
-                            });
-                        } else {
-                            self.theme_setting.update(cx, |setting, cx| {
-                                setting.focus_theme(window, cx);
-                            });
-                        }
-                    }
-                }
-                SettingsTab::Terminal => {
-                    if result.title
-                        == search::text(self.locale.read(cx), keys::FONT_SETTINGS_FONT_SIZE)
-                    {
-                        self.font.update(cx, |setting, cx| {
-                            setting.focus_size(window, cx);
-                        });
-                    } else if result.title
-                        == search::text(self.locale.read(cx), keys::FONT_SETTINGS_LINE_HEIGHT)
-                    {
-                        self.font.update(cx, |setting, cx| {
-                            setting.focus_line_height(window, cx);
-                        });
-                    } else if result.title
-                        == search::text(self.locale.read(cx), keys::FONT_SETTINGS_LETTER_SPACING)
-                    {
-                        self.font.update(cx, |setting, cx| {
-                            setting.focus_letter_spacing(window, cx);
-                        });
-                    } else if result.title
-                        == search::text(self.locale.read(cx), keys::FONT_SETTINGS_FONT_FAMILY)
-                        || result.title
-                            == search::text(
-                                self.locale.read(cx),
-                                keys::FONT_SETTINGS_TEXT_RENDERING,
-                            )
-                    {
-                        self.font.update(cx, |setting, cx| {
-                            setting.focus_family(window, cx);
-                        });
-                    } else if result.title
-                        == search::text(self.locale.read(cx), keys::FONT_SETTINGS_CURSOR_STYLE)
-                    {
-                        self.appearance.update(cx, |setting, cx| {
-                            setting.focus_cursor(window, cx);
-                        });
-                        self.scroll_to_section(SettingsSection::Cursor);
-                    } else if self.command_marks.update(cx, |setting, cx| {
-                        setting.focus_search_result(&result.title, window, cx)
-                    }) {
-                        self.scroll_to_section(SettingsSection::CommandMarks);
-                    } else if self.clipboard.update(cx, |editor, cx| {
-                        editor.focus_search_result(&result.title, window, cx)
-                    }) {
-                        self.scroll_to_section(SettingsSection::Clipboard);
-                    } else if result.title
-                        == search::text(self.locale.read(cx), keys::FONT_SETTINGS_TERMINAL_PADDING)
-                    {
-                        self.appearance.update(cx, |setting, cx| {
-                            setting.focus_padding_left(window, cx);
-                        });
-                        self.scroll_to_section(SettingsSection::Padding);
-                    } else if result.title
-                        == search::text(self.locale.read(cx), keys::FONT_SETTINGS_PREVIEW)
-                    {
-                        self.scroll_to_section(SettingsSection::Preview);
-                    } else {
-                        self.scroll_to_section(SettingsSection::Scrollback);
-                        self.scrollback.update(cx, |setting, cx| {
-                            setting.focus_page_input(window, cx);
-                        });
-                    }
-                }
-                SettingsTab::LocalShells => {
-                    self.local_shells.update(cx, |setting, cx| {
-                        setting.focus_page_input(window, cx);
-                    });
-                }
-                SettingsTab::Highlight => {
-                    self.focus_highlight_search_result(&result.title, window, cx);
-                }
-                SettingsTab::Notifications => {
-                    self.focus_notifications_search_result(&result.title, window, cx);
-                }
-                SettingsTab::Keymap => {
-                    self.focus_keymap_search_result(&result.title, window, cx);
-                }
-                SettingsTab::DataMigration => {
-                    self.focus_data_migration(window, cx);
-                }
-                SettingsTab::Security => {
-                    self.focus_security(window, cx);
-                }
-                SettingsTab::General => {
-                    self.general.update(cx, |setting, cx| {
-                        setting.focus_search_result(&result.title, window, cx);
-                    });
-                }
-            }
-        }
-        cx.notify();
-    }
-
-    /// Scrolls a section to the top using the shared section order, never a
-    /// literal child index.
-    fn scroll_to_section(&self, section: SettingsSection) {
-        self.content_scroll.scroll_to_top_of_item(section.index());
-    }
-
-    fn activate_tab(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         self.active_tab = tab;
+        if tab == SettingsTab::ProfileGroups {
+            self.open_profile_groups(window, cx);
+        }
         if tab == SettingsTab::Notifications {
             // The permission and the agents' configs change outside the page,
             // so every visit reads them again.
@@ -708,19 +577,32 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// The tab one step from `tab`, skipping proxies when this window has no
-    /// proxy page, so arrow keys never land on a tab the sidebar omits.
+    /// The tab one step from `tab`, skipping the optional pages this window
+    /// does not have, so arrow keys never land on a tab the sidebar omits.
     pub(super) fn next_tab(&self, tab: SettingsTab, forward: bool) -> SettingsTab {
-        let next = tab.next(forward);
-        if next == SettingsTab::Proxies && self.proxies.is_none() {
-            return next.next(forward);
+        let mut next = tab.next(forward);
+        while !self.tab_available(next) && next != tab {
+            next = next.next(forward);
         }
         next
     }
 
+    /// Whether the sidebar lists `tab` in this window.
+    fn tab_available(&self, tab: SettingsTab) -> bool {
+        match tab {
+            SettingsTab::ProfileGroups => self.profile_groups.is_some(),
+            SettingsTab::Proxies => self.proxies.is_some(),
+            _ => true,
+        }
+    }
+
     /// The first tab the sidebar actually shows.
     pub(super) fn first_tab(&self) -> SettingsTab {
-        SettingsTab::Connection
+        if self.profile_groups.is_some() {
+            SettingsTab::ProfileGroups
+        } else {
+            SettingsTab::Connection
+        }
     }
 
     /// The focus stop for one sidebar tab.

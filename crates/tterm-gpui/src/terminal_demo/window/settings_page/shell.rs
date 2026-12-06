@@ -84,6 +84,9 @@ pub(super) fn page(
                 .child(body),
         )
         .children(super::highlight::highlight_overlay(page, window, cx))
+        .children(super::profile_groups::profile_groups_dialog(
+            page, window, cx,
+        ))
         .children(super::proxies::proxies_dialog(page, window, cx))
         .children(super::security::security_dialog(page, window, cx))
         .into_any_element()
@@ -218,6 +221,19 @@ fn content(
         .p(px(CONTENT_PAD))
         .pr(px(CONTENT_PAD + CONTENT_SCROLLBAR));
     match page.active_tab {
+        SettingsTab::ProfileGroups => {
+            if let Some(setting) = &page.profile_groups {
+                let section = setting.update(cx, |setting, cx| setting.render(cx));
+                panel.child(section)
+            } else {
+                panel.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(hsla(page.theme.colors.muted_foreground, 1.0))
+                        .child("Connection groups are unavailable in this preview."),
+                )
+            }
+        }
         SettingsTab::Connection => {
             let section = page.connection_section(window, cx);
             panel.child(section)
