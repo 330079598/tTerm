@@ -33,6 +33,19 @@ pub const DEFAULT_MONITOR_VISIBLE_METRICS: [MonitorMetricId; 6] = [
 ];
 
 impl MonitorMetricId {
+    /// Every metric the monitor bar can show, in the order the settings page
+    /// lists them.
+    pub const ALL: [MonitorMetricId; 8] = [
+        MonitorMetricId::Cpu,
+        MonitorMetricId::Memory,
+        MonitorMetricId::Network,
+        MonitorMetricId::Ip,
+        MonitorMetricId::Latency,
+        MonitorMetricId::Disk,
+        MonitorMetricId::Load,
+        MonitorMetricId::Uptime,
+    ];
+
     /// The id the setting stores.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -49,18 +62,9 @@ impl MonitorMetricId {
 
     /// The metric a stored id names, or `None` for anything unknown.
     pub fn parse(value: &str) -> Option<MonitorMetricId> {
-        [
-            MonitorMetricId::Cpu,
-            MonitorMetricId::Memory,
-            MonitorMetricId::Network,
-            MonitorMetricId::Ip,
-            MonitorMetricId::Latency,
-            MonitorMetricId::Disk,
-            MonitorMetricId::Load,
-            MonitorMetricId::Uptime,
-        ]
-        .into_iter()
-        .find(|metric| metric.as_str() == value)
+        MonitorMetricId::ALL
+            .into_iter()
+            .find(|metric| metric.as_str() == value)
     }
 }
 

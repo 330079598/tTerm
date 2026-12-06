@@ -27,7 +27,9 @@ impl ConfigState {
     /// and can be retried. Saving the value the file already holds skips the
     /// write. A second edit is refused while any setting save is pending.
     /// Dropping the returned task still lets the write finish and releases
-    /// the pending state.
+    /// the pending state. A successful save also emits
+    /// [`super::connection::ConnectionSettingsChanged`], because the Connection
+    /// page's edit writes the same stored field.
     pub fn save_show_jump_host_connection_info(
         &mut self,
         show: bool,
@@ -59,6 +61,7 @@ impl ConfigState {
                     let _ = this.update(cx, |state, cx| {
                         state.pending = false;
                         state.config.show_jump_host_connection_info = show;
+                        cx.emit(super::connection::ConnectionSettingsChanged);
                         cx.notify();
                     });
                     Ok(())

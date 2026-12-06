@@ -7,6 +7,7 @@
 //! than appearing as dead entries.
 
 mod appearance;
+mod connection;
 mod data_migration;
 mod highlight;
 mod keymap;
@@ -38,6 +39,7 @@ use crate::appearance_setting::{AppearancePageSubmit, AppearanceSetting};
 use crate::clipboard_setting::ClipboardSetting;
 use crate::command_marks_setting::CommandMarksSetting;
 use crate::config_state::ConfigState;
+use crate::connection_setting::ConnectionSetting;
 use crate::data_migration_setting::DataMigrationSetting;
 use crate::font_setting::{FontPageSubmit, FontSetting};
 use crate::general_setting::GeneralSetting;
@@ -60,6 +62,7 @@ pub(super) const SETTINGS_CLOSE_BUTTON_ID: &str = "settings-page-close";
 pub(super) const SETTINGS_HEADER_ID: &str = "settings-header";
 pub(super) const SETTINGS_TITLE_ID: &str = "settings-title";
 pub(super) const SETTINGS_SIDEBAR_ID: &str = "settings-sidebar";
+pub(super) const SETTINGS_TAB_CONNECTION_ID: &str = "settings-tab-connection";
 pub(super) const SETTINGS_TAB_PROXIES_ID: &str = "settings-tab-proxies";
 pub(super) const SETTINGS_TAB_APPEARANCE_ID: &str = "settings-tab-appearance";
 pub(super) const SETTINGS_TAB_TERMINAL_ID: &str = "settings-tab-terminal";
@@ -108,12 +111,13 @@ pub(super) struct SettingsPage {
     highlight: Entity<HighlightSetting>,
     keymap: Entity<KeymapSetting>,
     general: Entity<GeneralSetting>,
+    connection: Entity<ConnectionSetting>,
     proxies: Option<Entity<ProxySetting>>,
     data_migration: Option<Entity<DataMigrationSetting>>,
     security: Option<Entity<SecuritySetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 9],
+    tab_focus: [FocusHandle; 10],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -163,6 +167,8 @@ impl SettingsPage {
         let command_marks =
             cx.new(|cx| CommandMarksSetting::new(config.clone(), locale.clone(), theme, cx));
         let general = cx.new(|cx| GeneralSetting::new(config.clone(), locale.clone(), theme, cx));
+        let connection =
+            cx.new(|cx| ConnectionSetting::new(config.clone(), locale.clone(), theme, cx));
         let highlight = cx.new(|cx| {
             HighlightSetting::new(config.clone(), locale.clone(), theme, terminal_palette, cx)
         });
@@ -197,6 +203,7 @@ impl SettingsPage {
         cx.observe(&clipboard, |_, _, cx| cx.notify()).detach();
         cx.observe(&command_marks, |_, _, cx| cx.notify()).detach();
         cx.observe(&general, |_, _, cx| cx.notify()).detach();
+        cx.observe(&connection, |_, _, cx| cx.notify()).detach();
         if let Some(proxies) = &proxies {
             cx.observe(proxies, |_, _, cx| cx.notify()).detach();
         }
@@ -227,11 +234,13 @@ impl SettingsPage {
             highlight,
             keymap,
             general,
+            connection,
             proxies,
             data_migration,
             security,
             search_input: None,
             tab_focus: [
+                cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
@@ -536,6 +545,12 @@ impl SettingsPage {
         }
         if !result.is_page {
             match tab {
+                SettingsTab::Connection => {
+                    let section = self.focus_connection_search_result(&result.title, window, cx);
+                    if let Some(index) = section {
+                        self.content_scroll.scroll_to_top_of_item(index);
+                    }
+                }
                 SettingsTab::Proxies => {}
                 SettingsTab::Appearance => {
                     let focused = self.tab_appearance.update(cx, |setting, cx| {
@@ -684,11 +699,7 @@ impl SettingsPage {
 
     /// The first tab the sidebar actually shows.
     pub(super) fn first_tab(&self) -> SettingsTab {
-        if self.proxies.is_some() {
-            SettingsTab::Proxies
-        } else {
-            SettingsTab::Appearance
-        }
+        SettingsTab::Connection
     }
 
     /// The focus stop for one sidebar tab.

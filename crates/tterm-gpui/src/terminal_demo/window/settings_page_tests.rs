@@ -6,6 +6,7 @@ mod shell_launcher_tests;
 mod appearance;
 mod clipboard;
 mod command_marks;
+mod connection;
 mod data_migration;
 mod font;
 mod general;

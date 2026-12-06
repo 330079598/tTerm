@@ -4,19 +4,20 @@
 //! so a new page or section cannot leave them disagreeing.
 
 use tterm_ui::components::icons::{
-    HARD_DRIVE_DOWNLOAD, HIGHLIGHTER, INFO, KEYBOARD, NETWORK, PALETTE, SHIELD, SQUARE_TERMINAL,
-    TERMINAL,
+    HARD_DRIVE_DOWNLOAD, HIGHLIGHTER, INFO, KEYBOARD, NETWORK, PALETTE, PLUG, SHIELD,
+    SQUARE_TERMINAL, TERMINAL,
 };
 
 use super::search::{
-    APPEARANCE_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, GENERAL_PAGE_VALUE, HIGHLIGHT_PAGE_VALUE,
-    KEYMAP_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, PROXIES_PAGE_VALUE, SECURITY_PAGE_VALUE,
-    TERMINAL_PAGE_VALUE,
+    APPEARANCE_PAGE_VALUE, CONNECTION_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, GENERAL_PAGE_VALUE,
+    HIGHLIGHT_PAGE_VALUE, KEYMAP_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, PROXIES_PAGE_VALUE,
+    SECURITY_PAGE_VALUE, TERMINAL_PAGE_VALUE,
 };
 
 /// The page the settings route shows below its header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsTab {
+    Connection,
     Proxies,
     Appearance,
     Terminal,
@@ -72,6 +73,7 @@ impl SettingsSection {
 impl SettingsTab {
     pub(super) fn value(self) -> &'static str {
         match self {
+            Self::Connection => CONNECTION_PAGE_VALUE,
             Self::Proxies => PROXIES_PAGE_VALUE,
             Self::Appearance => APPEARANCE_PAGE_VALUE,
             Self::Terminal => TERMINAL_PAGE_VALUE,
@@ -87,6 +89,7 @@ impl SettingsTab {
     /// The Lucide icon the Tauri settings sidebar gives this tab.
     pub(super) fn icon(self) -> &'static [u8] {
         match self {
+            Self::Connection => PLUG,
             Self::Proxies => NETWORK,
             Self::Appearance => PALETTE,
             Self::Terminal => SQUARE_TERMINAL,
@@ -103,15 +106,16 @@ impl SettingsTab {
     /// order arrow keys and the focus handles use.
     pub(super) fn index(self) -> usize {
         match self {
-            Self::Proxies => 0,
-            Self::Appearance => 1,
-            Self::Terminal => 2,
-            Self::LocalShells => 3,
-            Self::Highlight => 4,
-            Self::Keymap => 5,
-            Self::DataMigration => 6,
-            Self::Security => 7,
-            Self::General => 8,
+            Self::Connection => 0,
+            Self::Proxies => 1,
+            Self::Appearance => 2,
+            Self::Terminal => 3,
+            Self::LocalShells => 4,
+            Self::Highlight => 5,
+            Self::Keymap => 6,
+            Self::DataMigration => 7,
+            Self::Security => 8,
+            Self::General => 9,
         }
     }
 
@@ -133,7 +137,8 @@ impl SettingsTab {
 }
 
 /// Every tab in the order the sidebar shows them.
-const ALL: [SettingsTab; 9] = [
+const ALL: [SettingsTab; 10] = [
+    SettingsTab::Connection,
     SettingsTab::Proxies,
     SettingsTab::Appearance,
     SettingsTab::Terminal,

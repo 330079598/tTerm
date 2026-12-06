@@ -12,6 +12,8 @@ use tterm_core::settings::search_index::entries_for_page;
 
 use crate::locale::Locale;
 
+/// The connection page.
+pub(super) const CONNECTION_PAGE_VALUE: &str = "connection";
 /// The proxies page.
 pub(super) const PROXIES_PAGE_VALUE: &str = "proxies";
 /// The appearance page.
@@ -33,6 +35,7 @@ pub(super) const GENERAL_PAGE_VALUE: &str = "general";
 
 /// Pages this client implements, in sidebar order.
 const PAGES: &[(&str, TranslationKey)] = &[
+    (CONNECTION_PAGE_VALUE, keys::connection::SETTINGS_CONNECTION),
     (PROXIES_PAGE_VALUE, keys::proxies::SIDEBAR),
     (APPEARANCE_PAGE_VALUE, keys::SETTINGS_APPEARANCE),
     (TERMINAL_PAGE_VALUE, keys::SETTINGS_TERMINAL),
@@ -49,6 +52,82 @@ const PAGES: &[(&str, TranslationKey)] = &[
 /// Each key must also appear in the shared index; the test below keeps the
 /// lists from drifting apart.
 const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_RECONNECT,
+        Some(keys::CONNECTION_RECONNECT_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_AUTO_RECONNECT,
+        Some(keys::CONNECTION_AUTO_RECONNECT_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_MAX_ATTEMPTS,
+        Some(keys::CONNECTION_MAX_ATTEMPTS_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_TYPING,
+        Some(keys::CONNECTION_TYPING_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_PREDICTIVE_ECHO,
+        Some(keys::CONNECTION_PREDICTIVE_ECHO_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_PREDICTIVE_ECHO_THRESHOLD,
+        Some(keys::CONNECTION_PREDICTIVE_ECHO_THRESHOLD_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_SHELL_INTEGRATION,
+        Some(keys::CONNECTION_SHELL_INTEGRATION_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_SSH_SHELL_INTEGRATION,
+        Some(keys::CONNECTION_SSH_SHELL_INTEGRATION_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_JUMP_HOST,
+        Some(keys::CONNECTION_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_SHOW_JUMP_HOST,
+        Some(keys::CONNECTION_SHOW_JUMP_HOST_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_SUDO_AUTOFILL,
+        Some(keys::CONNECTION_SUDO_AUTOFILL_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_PASSWORD_FEEDBACK,
+        Some(keys::CONNECTION_PASSWORD_FEEDBACK_DESC),
+    ),
+    (CONNECTION_PAGE_VALUE, keys::CONNECTION_SUDO_PATTERNS, None),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_MONITOR,
+        Some(keys::CONNECTION_MONITOR_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_MONITOR_INTERVAL,
+        Some(keys::CONNECTION_MONITOR_INTERVAL_DESC),
+    ),
+    (
+        CONNECTION_PAGE_VALUE,
+        keys::CONNECTION_MONITOR_METRICS,
+        Some(keys::CONNECTION_MONITOR_METRICS_DESC),
+    ),
     (
         PROXIES_PAGE_VALUE,
         keys::proxies::TITLE,

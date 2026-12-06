@@ -12,6 +12,7 @@ pub mod command_composer;
 pub mod command_library;
 mod command_marks_setting;
 mod config_state;
+mod connection_setting;
 mod data_migration_setting;
 mod font_setting;
 mod general_setting;

@@ -238,9 +238,12 @@ fn search_finds_both_switches_and_scrolls_them_into_view(cx: &mut TestAppContext
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
 
     let titles = search_titles(&mut harness, &root, "mark commands");
+    // The Connection page's shell-integration rows describe the same marks, so
+    // they rank below the switch this test drives.
     assert_eq!(
-        titles,
-        vec!["Mark commands (shell integration)".to_string()]
+        titles.first().map(String::as_str),
+        Some("Mark commands (shell integration)"),
+        "the Terminal page's switch is the first match: {titles:?}"
     );
     press(harness.visual, "enter");
     assert!(section_in_panel(harness.visual));

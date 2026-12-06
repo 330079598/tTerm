@@ -30,9 +30,10 @@ use super::{
     SETTINGS_SAVE_ERROR_ID, SETTINGS_SAVE_ID, SETTINGS_SEARCH_CLEAR_ID, SETTINGS_SEARCH_COUNT_ID,
     SETTINGS_SEARCH_EMPTY_ID, SETTINGS_SEARCH_FIELD_ID, SETTINGS_SEARCH_RESULT_0_ID,
     SETTINGS_SEARCH_RESULTS_ID, SETTINGS_SIDEBAR_ID, SETTINGS_TAB_APPEARANCE_ID,
-    SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_GENERAL_ID, SETTINGS_TAB_HIGHLIGHT_ID,
-    SETTINGS_TAB_KEYMAP_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_PROXIES_ID,
-    SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SETTINGS_TITLE_ID, SettingsPage,
+    SETTINGS_TAB_CONNECTION_ID, SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_GENERAL_ID,
+    SETTINGS_TAB_HIGHLIGHT_ID, SETTINGS_TAB_KEYMAP_ID, SETTINGS_TAB_LOCAL_SHELLS_ID,
+    SETTINGS_TAB_PROXIES_ID, SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SETTINGS_TITLE_ID,
+    SettingsPage,
 };
 
 const HEADER_HEIGHT: f32 = 73.0;
@@ -221,21 +222,28 @@ fn sidebar(
     cx: &mut Context<SettingsPage>,
 ) -> Stateful<Div> {
     let colors = page.theme.colors;
-    let mut groups = div().flex().flex_col().gap(px(16.0));
+    // The Workspace group lists the Connection page first and the proxy page
+    // after it, and omits the proxy page when this window has none.
+    let mut workspace = vec![(
+        SETTINGS_TAB_CONNECTION_ID,
+        SettingsTab::Connection,
+        keys::connection::SETTINGS_CONNECTION,
+    )];
     if page.proxies.is_some() {
-        groups = groups.child(sidebar_group(
-            page,
-            window,
-            typography,
-            keys::SETTINGS_CATEGORIES_WORKSPACE,
-            &[(
-                SETTINGS_TAB_PROXIES_ID,
-                SettingsTab::Proxies,
-                keys::proxies::SIDEBAR,
-            )],
-            cx,
+        workspace.push((
+            SETTINGS_TAB_PROXIES_ID,
+            SettingsTab::Proxies,
+            keys::proxies::SIDEBAR,
         ));
     }
+    let mut groups = div().flex().flex_col().gap(px(16.0)).child(sidebar_group(
+        page,
+        window,
+        typography,
+        keys::SETTINGS_CATEGORIES_WORKSPACE,
+        &workspace,
+        cx,
+    ));
     groups = groups
         .child(sidebar_group(
             page,
@@ -463,6 +471,10 @@ fn content(
         .p(px(CONTENT_PAD))
         .pr(px(CONTENT_PAD + CONTENT_SCROLLBAR));
     match page.active_tab {
+        SettingsTab::Connection => {
+            let section = page.connection_section(window, cx);
+            panel.child(section)
+        }
         SettingsTab::Appearance => panel.child(super::appearance::render(page, cx)),
         SettingsTab::Terminal => {
             for (index, section) in SETTINGS_SECTIONS.iter().enumerate() {
