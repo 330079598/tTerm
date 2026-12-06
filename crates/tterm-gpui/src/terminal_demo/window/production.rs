@@ -151,6 +151,7 @@ mod macos_menu {
         tterm_gpui_menu,
         [
             OpenSettings,
+            OpenAbout,
             QuitApp,
             HideApp,
             HideOthers,
@@ -177,6 +178,12 @@ mod macos_menu {
         cx.on_action(move |_: &OpenSettings, cx| {
             with_main_window(cx, &settings_root, |prototype, window, cx| {
                 prototype.open_settings(window, cx);
+            });
+        });
+        let about_root = root.clone();
+        cx.on_action(move |_: &OpenAbout, cx| {
+            with_main_window(cx, &about_root, |prototype, window, cx| {
+                prototype.open_about_dialog(window, cx);
             });
         });
         let quit_root = root.clone();
@@ -210,6 +217,8 @@ mod macos_menu {
         cx.on_action(|_: &EditRedo, _| {});
 
         let application = Menu::new(app_name).items([
+            MenuItem::action("About tTerm", OpenAbout),
+            MenuItem::separator(),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
             MenuItem::action("Hide", HideApp),

@@ -243,6 +243,7 @@ impl SettingsPage {
         let field = self.ensure_search_input(window, cx);
         self.ensure_locale_observer(window, cx);
         self.ensure_page_submit_events(window, cx);
+        self.ensure_window_events(window, cx);
         field.update(cx, |state, cx| state.focus(window, cx));
         self.open = true;
         cx.notify();
@@ -344,6 +345,8 @@ impl SettingsPage {
         self._font_submit = None;
         self._scrollback_submit = None;
         self._appearance_submit = None;
+        self._general_events = None;
+        self._profile_groups_events = None;
         self.search_input = None;
         self.page_saving = false;
         self.page_saved = false;

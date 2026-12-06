@@ -109,6 +109,10 @@ pub(super) struct SavedConnectionsUi {
     editor_generation: u64,
     /// The id a finished save should select once the list is read again.
     select_after_load: Option<String>,
+    /// The id the next finished read should open for editing. The groups page
+    /// asks for it before the picker has read its list, so the request has to
+    /// survive the read instead of being dropped.
+    edit_after_load: Option<String>,
     #[cfg(test)]
     injected_editor_load: Option<Result<profile::ProfileDraft, String>>,
     #[cfg(test)]
@@ -176,6 +180,7 @@ impl SavedConnectionsUi {
             editor: None,
             editor_generation: 0,
             select_after_load: None,
+            edit_after_load: None,
             #[cfg(test)]
             injected_editor_load: None,
             #[cfg(test)]
@@ -269,6 +274,7 @@ impl SavedConnectionsUi {
         self.group_admin.reset();
         self.delete_confirm.reset();
         self.select_after_load = None;
+        self.edit_after_load = None;
         self.sort_touched = false;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
@@ -304,6 +310,7 @@ impl SavedConnectionsUi {
         self.group_admin.reset();
         self.delete_confirm.reset();
         self.select_after_load = None;
+        self.edit_after_load = None;
         self.generation = self.generation.wrapping_add(1);
         cx.notify();
     }
@@ -331,6 +338,7 @@ impl SavedConnectionsUi {
         self.group_admin.reset();
         self.delete_confirm.reset();
         self.select_after_load = None;
+        self.edit_after_load = None;
         self.generation = self.generation.wrapping_add(1);
         let active_focus = self.workspace.upgrade().map(|workspace| {
             workspace
@@ -352,15 +360,17 @@ impl SavedConnectionsUi {
         let generation = self.generation;
         #[cfg(test)]
         if let Some(result) = self.injected.clone() {
-            self.finish_load(generation, result, cx);
+            self.finish_load(generation, result, window, cx);
             return;
         }
         let services = Arc::clone(&self.services);
         let load = async move { profile_launch::load_saved_ssh_profiles(services.as_ref()).await };
         cx.spawn_in(window, async move |this, cx| {
             let result = load.await;
-            let _ = this.update(cx, |this, cx| {
-                this.finish_load(generation, result, cx);
+            let _ = cx.update(|window, app| {
+                let _ = this.update(app, |this, cx| {
+                    this.finish_load(generation, result, window, cx);
+                });
             });
         })
         .detach();
@@ -370,6 +380,7 @@ impl SavedConnectionsUi {
         &mut self,
         generation: u64,
         result: Result<Vec<SavedSshProfileSummary>, String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.open || generation != self.generation {
@@ -377,6 +388,7 @@ impl SavedConnectionsUi {
         }
         self.loading = false;
         let requested = self.select_after_load.take();
+        let edit_after_load = self.edit_after_load.take();
         match result {
             Ok(profiles) => {
                 self.profiles = profiles;
@@ -401,6 +413,9 @@ impl SavedConnectionsUi {
                 self.selected_id = None;
                 self.error = Some(self.text(cx, keys::SAVED_CONNECTIONS_LOAD_FAILED));
             }
+        }
+        if let Some(id) = edit_after_load {
+            self.open_edit_editor_for(id, window, cx);
         }
         cx.notify();
     }

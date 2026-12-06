@@ -272,7 +272,7 @@ impl Prototype {
     /// Routes a production close through the core's shared `close_behavior`
     /// policy. The window stays open until an answer saves and removes it.
     pub(super) fn handle_close_requested(&mut self, cx: &mut Context<Self>) -> bool {
-        let context = self.background_context();
+        let context = self.background_context(cx);
         let prevent = delegate_close(&context);
         cx.notify();
         prevent
@@ -283,25 +283,38 @@ impl Prototype {
     /// turn the quit into a minimize, while blockers still hold it for
     /// confirmation before the final save.
     pub(super) fn handle_quit_requested(&mut self, cx: &mut Context<Self>) {
-        let context = self.background_context();
+        let context = self.background_context(cx);
         background::resolve_close(&context, "quit");
         cx.notify();
     }
 
     /// Builds the core close and exit context from the live services.
-    fn background_context(&self) -> background::BackgroundContext {
+    ///
+    /// The unsaved files are every remote file the external editor still holds
+    /// plus every built-in editor with changes the server has not seen, so a
+    /// quit guard names both kinds before anything is lost.
+    fn background_context(&self, cx: &App) -> background::BackgroundContext {
         let services = self.factory.sessions.services();
         let live = tterm_core::sftp::internal::api::external::unuploaded_files(
             &services.sftp.external_edit,
         );
         #[cfg(test)]
-        let unuploaded = if self.background.test_unuploaded_files.is_empty() {
+        let mut unuploaded = if self.background.test_unuploaded_files.is_empty() {
             live
         } else {
             self.background.test_unuploaded_files.clone()
         };
         #[cfg(not(test))]
-        let unuploaded = live;
+        let mut unuploaded = live;
+        if let Some(drawer) = &self.ui.sftp_drawer {
+            // A file can be open in both editors, so a name the external list
+            // already holds is not repeated in the quit prompt.
+            for name in drawer.read(cx).unsaved_remote_edit_filenames() {
+                if !unuploaded.contains(&name) {
+                    unuploaded.push(name);
+                }
+            }
+        }
         app_context::background(&services, unuploaded)
     }
 
@@ -340,7 +353,7 @@ impl Prototype {
         let Some(resolution) = self.background.pending.take(action) else {
             return;
         };
-        let context = self.background_context();
+        let context = self.background_context(cx);
         let services = self.factory.sessions.services();
         match action {
             Action::Cancel => {

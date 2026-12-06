@@ -10,7 +10,9 @@ use gpui_kit::{
     Subscription, Window, div, px,
 };
 use std::rc::Rc;
+use std::sync::Arc;
 use tterm_core::events::session_log::SessionLogEvent;
+use tterm_core::services::AppServices;
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -24,6 +26,7 @@ use super::template_ui::TemplateUi;
 use super::toast::ToastCenter;
 use super::tunnel_page::TunnelPage;
 use super::{Prototype, broadcast_panel, command_tools};
+use crate::about_dialog::AboutDialog;
 use crate::app_window::Platform;
 use crate::app_window::chrome::buttons::ControlLabels;
 use crate::app_window::chrome::shell;
@@ -130,6 +133,12 @@ pub(super) fn subscribe_language_changes(
             .ui
             .locale
             .update(cx, |locale, cx| locale.set_language(event.language, cx));
+        // The About dialog keeps its own copy of the language, so it repaints
+        // in the new one without being reopened.
+        let language = event.language;
+        prototype.ui.about_dialog.update(cx, |dialog, cx| {
+            dialog.set_locale(Locale::new(language), cx);
+        });
         // A hovered link's hint is translated text, so it follows the switch
         // in every open pane.
         prototype.refresh_link_open_hint(cx);
@@ -159,6 +168,9 @@ pub(super) struct WindowUiPages {
     pub(super) template_ui: Entity<TemplateUi>,
     pub(super) saved_connections: Entity<SavedConnectionsUi>,
     pub(super) tunnel_page: TunnelPage,
+    /// The window's About dialog, which the menu, the General page and the
+    /// window all show from one entity.
+    pub(super) about_dialog: Entity<AboutDialog>,
 }
 
 impl WindowUiPages {
@@ -167,14 +179,39 @@ impl WindowUiPages {
         template_ui: Entity<TemplateUi>,
         saved_connections: Entity<SavedConnectionsUi>,
         tunnel_page: TunnelPage,
+        about_dialog: Entity<AboutDialog>,
     ) -> Self {
         Self {
             settings_page,
             template_ui,
             saved_connections,
             tunnel_page,
+            about_dialog,
         }
     }
+}
+
+/// Creates the window's About dialog over the shared services.
+///
+/// It reads the version the running services report, so an isolated
+/// development build shows its own identity rather than the crate's.
+pub(super) fn new_about_dialog(
+    theme: Theme,
+    locale: &Entity<Locale>,
+    services: &Arc<AppServices>,
+    cx: &mut Context<Prototype>,
+) -> Entity<AboutDialog> {
+    let version = services.shared.identity.version.clone();
+    let language = locale.read(cx).language();
+    cx.new(|cx| {
+        AboutDialog::new(
+            theme,
+            Locale::new(language),
+            version,
+            Some(Arc::clone(services)),
+            cx,
+        )
+    })
 }
 
 /// Creates the toast stack the window paints above every other surface.
@@ -233,6 +270,12 @@ pub(super) struct WindowUi {
     pub(super) broadcast: broadcast_panel::BroadcastUi,
     /// The window's toasts, painted above every other surface.
     pub(super) toast_center: Entity<ToastCenter>,
+    /// The About dialog, painted above every page and prompt.
+    pub(super) about_dialog: Entity<AboutDialog>,
+    /// The settings page's window-level requests, forwarded while the window
+    /// lives. It stays `None` until the first frame, because subscribing needs
+    /// the window the page is mounted in.
+    pub(super) settings_events: Option<Subscription>,
 }
 
 impl WindowUi {
@@ -261,6 +304,8 @@ impl WindowUi {
             command_tools: surfaces.command_tools,
             broadcast: surfaces.broadcast,
             toast_center,
+            about_dialog: pages.about_dialog,
+            settings_events: None,
         }
     }
 }
@@ -291,6 +336,9 @@ impl Prototype {
         self.ui
             .template_ui
             .update(cx, |template_ui, cx| template_ui.set_theme(ui_theme, cx));
+        self.ui
+            .about_dialog
+            .update(cx, |dialog, cx| dialog.set_theme(ui_theme, cx));
         self.ui.saved_connections.update(cx, |profiles, cx| {
             profiles.set_theme(ui_theme, cx);
         });

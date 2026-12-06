@@ -27,7 +27,9 @@ mod theme;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription, Window,
+};
 use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::i18n::keys;
 use tterm_core::settings::search::SettingsSearchResult;
@@ -46,14 +48,14 @@ use crate::config_state::ConfigState;
 use crate::connection_setting::ConnectionSetting;
 use crate::data_migration_setting::DataMigrationSetting;
 use crate::font_setting::{FontPageSubmit, FontSetting};
-use crate::general_setting::GeneralSetting;
+use crate::general_setting::{GeneralSetting, GeneralSettingEvent};
 use crate::highlight_setting::HighlightSetting;
 use crate::keymap_setting::KeymapSetting;
 use crate::local_shells_setting::LocalShellsSetting;
 use crate::locale::Locale;
 use crate::notification_setting::NotificationSetting;
 use crate::pane_appearance_setting::PaneAppearanceSetting;
-use crate::profile_groups_setting::ProfileGroupsSetting;
+use crate::profile_groups_setting::{ProfileGroupsEvent, ProfileGroupsSetting};
 use crate::proxy_setting::ProxySetting;
 use crate::scrollback_setting::{ScrollbackPageSubmit, ScrollbackSetting};
 use crate::security_setting::SecuritySetting;
@@ -97,6 +99,25 @@ pub(super) const SETTINGS_SCROLLBACK_SECTION_ID: &str = "settings-scrollback-lin
 pub(super) const SETTINGS_SCROLLBACK_INPUT_ID: &str = "settings-scrollback-input";
 #[cfg(test)]
 pub(super) const SETTINGS_SCROLLBACK_ERROR_ID: &str = "settings-scrollback-error";
+
+/// What the page asks the window that mounts it to do.
+///
+/// The page owns the editors but not the About dialog, the saved-profile picker
+/// or the workspace tabs, so it forwards those requests instead of opening
+/// them itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SettingsPageEvent {
+    /// The General page's About row asks for the window's About dialog.
+    OpenAbout,
+    /// A groups row asks to open a saved SSH profile in a new tab.
+    ConnectProfile(String),
+    /// A groups row asks to edit a saved SSH profile.
+    EditProfile(String),
+    /// A page operation wants its message shown as a window toast.
+    Toast { message: String, destructive: bool },
+}
+
+impl EventEmitter<SettingsPageEvent> for SettingsPage {}
 
 /// The settings page entity. It owns the live search and delegates each
 /// implemented page to its own setting editor.
@@ -142,6 +163,9 @@ pub(super) struct SettingsPage {
     _font_submit: Option<Subscription>,
     _scrollback_submit: Option<Subscription>,
     _appearance_submit: Option<Subscription>,
+    /// The requests the General page and the groups page raise for the window.
+    _general_events: Option<Subscription>,
+    _profile_groups_events: Option<Subscription>,
 }
 
 impl SettingsPage {
@@ -291,6 +315,8 @@ impl SettingsPage {
             _font_submit: None,
             _scrollback_submit: None,
             _appearance_submit: None,
+            _general_events: None,
+            _profile_groups_events: None,
         }
     }
 
@@ -305,6 +331,13 @@ impl SettingsPage {
     /// page. Returns whether it changed anything.
     pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.query.is_empty() {
+            // The Clear Session confirmation sits above the page, so Escape
+            // closes it before it can mean "leave settings".
+            if self.general.update(cx, |setting, cx| {
+                setting.dismiss_maintenance_dialog(window, cx)
+            }) {
+                return true;
+            }
             if self.dismiss_profile_groups_dialog(window, cx) {
                 return true;
             }
@@ -376,6 +409,49 @@ impl SettingsPage {
                 &appearance,
                 window,
                 |this, _, _: &AppearancePageSubmit, window, cx| this.submit_page(window, cx),
+            ));
+        }
+    }
+
+    /// Subscribes the page to the requests its editors raise for the window.
+    ///
+    /// The events are re-emitted with the page as their source, so the window
+    /// has one place to answer them and the editors stay unaware of it.
+    fn ensure_window_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self._general_events.is_none() {
+            let general = self.general.clone();
+            self._general_events = Some(cx.subscribe_in(
+                &general,
+                window,
+                |_page, _, _: &GeneralSettingEvent, _window, cx| {
+                    cx.emit(SettingsPageEvent::OpenAbout);
+                },
+            ));
+        }
+        let Some(profile_groups) = self.profile_groups.clone() else {
+            return;
+        };
+        if self._profile_groups_events.is_none() {
+            self._profile_groups_events = Some(cx.subscribe_in(
+                &profile_groups,
+                window,
+                |_page, _, event: &ProfileGroupsEvent, _window, cx| {
+                    cx.emit(match event {
+                        ProfileGroupsEvent::ConnectProfile(id) => {
+                            SettingsPageEvent::ConnectProfile(id.clone())
+                        }
+                        ProfileGroupsEvent::EditProfile(id) => {
+                            SettingsPageEvent::EditProfile(id.clone())
+                        }
+                        ProfileGroupsEvent::Toast {
+                            message,
+                            destructive,
+                        } => SettingsPageEvent::Toast {
+                            message: message.clone(),
+                            destructive: *destructive,
+                        },
+                    });
+                },
             ));
         }
     }

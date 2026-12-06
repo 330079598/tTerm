@@ -536,6 +536,13 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         keys::system_integration::FOLDER_MENU,
         None,
     ),
+    (GENERAL_PAGE_VALUE, keys::about::SETTINGS_MAINTENANCE, None),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::about::SETTINGS_CLEAR_SESSION,
+        Some(keys::about::SETTINGS_CLEAR_SESSION_DESC),
+    ),
+    (GENERAL_PAGE_VALUE, keys::about::SETTINGS_ABOUT, None),
 ];
 
 /// The System integration entries, which only macOS and Windows offer.

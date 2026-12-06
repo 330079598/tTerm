@@ -3,6 +3,7 @@
 #[path = "shell_launcher_tests.rs"]
 mod shell_launcher_tests;
 
+mod about_and_maintenance;
 mod appearance;
 mod clipboard;
 mod command_marks;

@@ -1,10 +1,14 @@
 //! The Connection groups page over the live settings route.
 
 use super::*;
-use crate::profile_groups_setting::{DELETE_DIALOG_ID, PAGE_ID, ProfileGroupsSetting, SECTION_ID};
+use crate::profile_groups_setting::{
+    DELETE_DIALOG_ID, PAGE_ID, ProfileGroupsEvent, ProfileGroupsSetting, SECTION_ID,
+};
 use tterm_core::profiles::groups::create_group;
 use tterm_core::profiles::storage::upsert_profile;
 use tterm_core::profiles::types::{ProfileGroup, SavedProfile};
+
+use super::super::saved_connections::EDITOR_DIALOG_ID;
 
 /// Initializes the process-wide isolated database the profile services share.
 fn ensure_storage() {
@@ -201,5 +205,134 @@ fn escape_closes_the_groups_drafts_before_the_settings_page(cx: &mut TestAppCont
         !settings_page_visible(harness.visual),
         "once the drafts are gone Escape leaves the settings page"
     );
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+/// Opens Settings on the groups page and waits for its list to load.
+fn open_groups(harness: &mut Harness<'_>) -> Entity<ProfileGroupsSetting> {
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(
+        harness.visual,
+        settings_page::SETTINGS_TAB_PROFILE_GROUPS_ID,
+    );
+    let page = groups_page(harness);
+    wait_for_groups(harness, &page);
+    page
+}
+
+#[gpui_kit::test]
+fn editing_a_group_profile_opens_its_editor_after_settings_closes(cx: &mut TestAppContext) {
+    ensure_storage();
+    let group = seed_group(&unique("groups"));
+    let profile = seed_profile(&unique("profile"), &group.id);
+    let mut harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+    let page = open_groups(&mut harness);
+
+    harness.visual.update(|_, cx| {
+        page.update(cx, |_, cx| {
+            cx.emit(ProfileGroupsEvent::EditProfile(profile.id.clone()));
+        });
+    });
+
+    wait_until("the saved connection editor", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            root.read(cx).ui.saved_connections.read(cx).is_open()
+        }) && harness.visual.debug_bounds(EDITOR_DIALOG_ID).is_some()
+    });
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !root.read(cx).settings_is_open(),
+            "the editor opens over the workspace, not under the page"
+        );
+        assert_eq!(
+            root.read(cx)
+                .ui
+                .saved_connections
+                .read(cx)
+                .editor_id_for_test(),
+            Some(profile.id.as_str()),
+            "the editor edits the exact profile the groups row named"
+        );
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn connecting_a_group_profile_closes_settings_and_reports_a_missing_profile(
+    cx: &mut TestAppContext,
+) {
+    ensure_storage();
+    let mut harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+    let page = open_groups(&mut harness);
+
+    // A profile that was deleted elsewhere makes the load fail without ever
+    // dialing, so the test proves the route and its failure report.
+    let missing = unique("missing");
+    harness.visual.update(|_, cx| {
+        page.update(cx, |_, cx| {
+            cx.emit(ProfileGroupsEvent::ConnectProfile(missing.clone()));
+        });
+    });
+
+    wait_until("the missing-profile toast", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            root.read(cx)
+                .ui
+                .toast_center
+                .read(cx)
+                .titles()
+                .iter()
+                .any(|title| title.contains("no longer exists"))
+        })
+    });
+    assert!(
+        !harness
+            .visual
+            .update(|_, cx| root.read(cx).settings_is_open()),
+        "the connect request leaves the settings page"
+    );
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn a_group_operation_toast_reaches_the_window(cx: &mut TestAppContext) {
+    ensure_storage();
+    let mut harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+    let page = open_groups(&mut harness);
+
+    let message = unique("Group saved");
+    harness.visual.update(|_, cx| {
+        page.update(cx, |_, cx| {
+            cx.emit(ProfileGroupsEvent::Toast {
+                message: message.clone(),
+                destructive: false,
+            });
+        });
+    });
+    harness.visual.run_until_parked();
+
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            root.read(cx)
+                .ui
+                .toast_center
+                .read(cx)
+                .titles()
+                .contains(&message.as_str()),
+            "the page's status message should show as a window toast"
+        );
+    });
+
     harness.visual.update(|window, _| window.remove_window());
 }

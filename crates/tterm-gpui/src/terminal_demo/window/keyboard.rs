@@ -119,6 +119,16 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // The About dialog floats above every page and prompt, so it sees the
+        // key before the surface it was opened over.
+        if self.ui.about_dialog.read(cx).is_open() {
+            self.ui.about_dialog.update(cx, |dialog, cx| {
+                dialog.handle_key_down(event, window, cx);
+            });
+            window.prevent_default();
+            cx.stop_propagation();
+            return true;
+        }
         self.tab_actions_modal_key(event, window, cx)
             || self.remote_agent_modal_key(event, window, cx)
             || self.background_modal_key(event, window, cx)

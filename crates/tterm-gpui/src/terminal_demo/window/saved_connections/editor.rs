@@ -122,6 +122,32 @@ impl SavedConnectionsUi {
         self.start_editor(Some(id), window, cx);
     }
 
+    /// Opens the picker on one saved id and loads its edit form.
+    ///
+    /// The groups page knows the id but the picker may have never read its
+    /// list, so the request waits for the read instead of being dropped. A
+    /// picker that is already open and loaded edits the row at once.
+    pub(crate) fn open_edit_profile_by_id(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.open {
+            self.open(window, cx);
+            self.edit_after_load = Some(id);
+            return;
+        }
+        if self.profiles.iter().any(|profile| profile.id == id) {
+            self.open_edit_editor_for(id, window, cx);
+            return;
+        }
+        self.edit_after_load = Some(id);
+        if !self.loading {
+            self.load(window, cx);
+        }
+    }
+
     /// Creates the form and reports whether it did. A closed, still opening
     /// or saving picker returns `false`, so a caller adding a draft never
     /// writes into a form it did not just create.
@@ -561,7 +587,7 @@ impl SavedConnectionsUi {
     }
 
     #[cfg(test)]
-    pub(super) fn editor_id_for_test(&self) -> Option<&str> {
+    pub(crate) fn editor_id_for_test(&self) -> Option<&str> {
         self.editor.as_ref().and_then(|editor| editor.id.as_deref())
     }
 

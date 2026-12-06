@@ -4,6 +4,7 @@ use super::tabs::SettingsTab;
 use super::*;
 use crate::clipboard_setting::ClipboardDraft;
 use crate::command_marks_setting::CommandMarksDraft;
+use crate::general_setting::GeneralSetting;
 use crate::notification_setting::NotificationSetting;
 use crate::profile_groups_setting::ProfileGroupsSetting;
 use crate::proxy_setting::ProxySetting;
@@ -14,6 +15,12 @@ impl SettingsPage {
     #[cfg(test)]
     pub(crate) fn active_tab(&self) -> SettingsTab {
         self.active_tab
+    }
+
+    /// The General page, for the maintenance and About route tests.
+    #[cfg(test)]
+    pub(crate) fn general_setting(&self) -> &Entity<GeneralSetting> {
+        &self.general
     }
 
     /// Replaces the Notifications page's OS and agent backends with ones that

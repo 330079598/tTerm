@@ -214,7 +214,9 @@ impl AboutDialog {
         true
     }
 
-    /// The dialog's own focus handle, which the window focuses when it opens.
+    /// The dialog's own focus handle, which a test reads to prove the keyboard
+    /// lands inside the dialog while it is open.
+    #[cfg(test)]
     pub(crate) fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }

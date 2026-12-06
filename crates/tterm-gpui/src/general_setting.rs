@@ -22,17 +22,9 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::services::AppServices;
 use tterm_ui::tokens::theme::Theme;
 
-// The Clear Session confirmation is mounted by the settings page, which lands
-// with the About dialog wiring. Until then only the tests reach it, so the
-// marker removes itself once that change lands.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the settings page mounts the Clear Session confirmation in Wave 3"
-    )
-)]
-mod maintenance;
+// The settings page mounts its confirmation and the window test looks its
+// rows up by selector, so the section is one level above `view`.
+pub(crate) mod maintenance;
 mod system_integration;
 mod transfer_limits;
 mod view;

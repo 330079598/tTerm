@@ -58,6 +58,7 @@ mod server_monitor_panel;
 #[cfg(test)]
 mod server_monitor_tests;
 mod session_workspace;
+mod settings_events;
 mod settings_page;
 #[cfg(all(debug_assertions, feature = "automation"))]
 pub(super) mod settings_page_capture;
@@ -321,13 +322,20 @@ impl Prototype {
         cx.observe(&geometry, |_, _, cx| cx.notify()).detach();
         subscribe_history(cx, &config, &sessions).detach();
         let services = sessions.services();
+        let about_dialog = live_theme::new_about_dialog(theme, &locale, &services, cx);
         let surfaces =
             transfer_panel::new_surfaces(locale.clone(), theme, Arc::clone(&services), &config, cx);
         let ui = WindowUi::new(
             locale.clone(),
             geometry,
             &app_theme,
-            live_theme::WindowUiPages::new(page, template_ui, saved_connections, tunnel_page),
+            live_theme::WindowUiPages::new(
+                page,
+                template_ui,
+                saved_connections,
+                tunnel_page,
+                about_dialog,
+            ),
             surfaces,
             toast_center,
         );
@@ -733,6 +741,7 @@ impl Render for Prototype {
         self.sync_caps_lock_notice(window, cx);
         self.sync_window_appearance(window, cx);
         self.observe_theme(window, cx);
+        self.subscribe_settings_page(window, cx);
         self.sync_layout_template_target(cx);
         self.sync_broadcast_tabs(cx);
         self.sync_command_tools(cx);

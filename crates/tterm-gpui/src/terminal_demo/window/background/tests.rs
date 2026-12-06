@@ -22,6 +22,9 @@ use crate::app_window::state::{SaveQueue, SavedWindowState, StateWriter, WindowG
 use crate::app_window::theme;
 use crate::config_state::{CloseBehaviorWriter, ConfigState};
 use crate::locale::{Locale, LocaleGlobal};
+use crate::sftp_drawer::dialog_state::SftpDialogState;
+use crate::sftp_drawer::edit_state::RemoteFileEditState;
+use crate::sftp_drawer::loader::SftpDirectoryLoader;
 use crate::terminal_demo::binding::SessionManager;
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::keymap::{KeymapRouter, encoder_config};
@@ -1185,4 +1188,47 @@ fn workbench_focus(visual: &mut VisualTestContext, view: &Entity<TerminalView>) 
     visual.update(|window, cx| {
         view.read(cx).focus_handle().focus(window, cx);
     });
+}
+
+/// The built-in editor's unsaved files are quit blockers too, so a quit guard
+/// names what the user typed in the drawer and not only what the external
+/// editor still has open.
+#[gpui_kit::test]
+fn unsaved_built_in_remote_edits_hold_the_quit(cx: &mut TestAppContext) {
+    let mut runtime = test_runtime();
+    let (root, visual) = open_window(cx, &mut runtime);
+    visual.update(|_, cx| {
+        let tab_id = root
+            .read(cx)
+            .tabs
+            .get(1)
+            .and_then(|tab| tab.binding.as_ref())
+            .map(|binding| binding.tab_id().to_string())
+            .expect("the first tab has a live session");
+        let drawer = root
+            .read(cx)
+            .ui
+            .sftp_drawer
+            .clone()
+            .expect("the drawer exists");
+        let controller = drawer.read(cx).controller();
+        let loader: SftpDirectoryLoader = Arc::new(|_| Box::pin(std::future::pending()));
+        controller.set_loader(loader);
+        controller.toggle(&tab_id, Default::default());
+        let mut edit = RemoteFileEditState::loading(
+            "/home/user/app.log".to_string(),
+            "app.log".to_string(),
+            false,
+        );
+        edit.set_content("changed".to_string());
+        controller.open_dialog(&tab_id, SftpDialogState::RemoteFileEdit(edit));
+    });
+
+    let blockers = visual.update(|_, cx| root.read(cx).background_context(cx).unuploaded_files);
+    assert!(
+        blockers.contains(&"app.log".to_string()),
+        "the built-in edit should reach the quit blockers, got {blockers:?}"
+    );
+
+    visual.update(|window, _| window.remove_window());
 }

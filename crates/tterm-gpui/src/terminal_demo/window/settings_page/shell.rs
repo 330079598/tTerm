@@ -64,6 +64,11 @@ pub(super) fn page(
         content(page, window, cx).into_any_element()
     };
     let (body_size, body_line) = typography.body();
+    // The Clear Session confirmation is owned by the General page but mounted
+    // here, above the scroll view, so it covers the whole settings content.
+    let maintenance_dialog = page
+        .general
+        .update(cx, |setting, cx| setting.maintenance_dialog(cx));
     div()
         .id(SETTINGS_PAGE_ID)
         .debug_selector(|| SETTINGS_PAGE_ID.to_string())
@@ -89,6 +94,7 @@ pub(super) fn page(
         ))
         .children(super::proxies::proxies_dialog(page, window, cx))
         .children(super::security::security_dialog(page, window, cx))
+        .children(maintenance_dialog)
         .into_any_element()
 }
 
