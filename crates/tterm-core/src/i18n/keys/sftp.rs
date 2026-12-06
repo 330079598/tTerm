@@ -261,6 +261,8 @@ translation_keys! {
     SESSION_DISCONNECTED => "sessionHeader.disconnected",
     SESSION_ERROR => "sessionHeader.error",
     SESSION_RECONNECT => "sessionHeader.reconnect",
+    SESSION_SHOW_MONITOR => "sessionHeader.showMonitor",
+    SESSION_HIDE_MONITOR => "sessionHeader.hideMonitor",
     SESSION_PIN => "sessionHeader.pin",
     SESSION_UNPIN => "sessionHeader.unpin",
     SESSION_CONNECTION_INFO => "sessionHeader.connectionInfo",

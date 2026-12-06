@@ -5,6 +5,7 @@ pub mod button;
 pub mod card;
 pub mod context_menu;
 pub mod dialog;
+pub mod distro_icons;
 pub mod icons;
 pub mod input;
 pub mod password_input;

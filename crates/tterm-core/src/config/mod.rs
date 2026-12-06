@@ -8,6 +8,7 @@ pub mod atomic;
 pub mod bandwidth_limit;
 pub mod close_behavior_file;
 mod compatible_file;
+pub mod connection_file;
 pub mod default_proxy_file;
 mod defaults;
 mod deserialize;

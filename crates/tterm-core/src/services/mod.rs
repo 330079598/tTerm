@@ -184,6 +184,77 @@ impl AppServices {
             tab_id,
         )
     }
+
+    /// The saved password a sudo prompt in this profile would be answered
+    /// with, or `None` when the profile has none to offer.
+    pub async fn get_sudo_password_source(
+        &self,
+        profile_id: Option<String>,
+        profile_name: Option<String>,
+    ) -> Result<Option<crate::core::session::SudoPasswordSource>, String> {
+        crate::core::session::sudo_password::get_sudo_password_source(
+            self.shared.secrets.clone(),
+            crate::core::arguments::GetSudoPasswordSourceInput {
+                profile_id,
+                profile_name,
+            },
+        )
+        .await
+    }
+
+    /// Types the saved sudo password into a session that still waits at
+    /// `prompt`; false when there is nothing to type or the session moved on.
+    pub async fn write_saved_password_for_sudo(
+        &self,
+        tab_id: String,
+        session_nonce: u32,
+        profile_id: Option<String>,
+        profile_name: Option<String>,
+        prompt: String,
+    ) -> Result<bool, String> {
+        crate::core::session::sudo_password::write_saved_password_for_sudo(
+            crate::connection_context::connection(self),
+            self.shared.secrets.clone(),
+            crate::core::arguments::WriteSavedPasswordForSudoInput {
+                tab_id,
+                session_nonce,
+                profile_id,
+                profile_name,
+                prompt,
+            },
+        )
+        .await
+    }
+
+    /// One sample of the host's metrics for the server monitor bar.
+    pub async fn get_server_metrics_snapshot(
+        &self,
+        input: crate::monitor::GetServerMetricsSnapshotInput,
+    ) -> Result<crate::monitor::types::ServerMetricsSnapshot, String> {
+        crate::monitor::get_server_metrics_snapshot_service(
+            crate::connection_context::connection(self),
+            self.shared.prompts.clone(),
+            self.shared.secrets.clone(),
+            self.session.monitors.clone(),
+            self.session.monitor_prompts.clone(),
+            input,
+        )
+        .await
+    }
+
+    /// Releases the monitor session a closed or hidden bar kept open.
+    pub async fn release_server_monitor_session(
+        &self,
+        input: crate::monitor::ReleaseServerMonitorSessionInput,
+    ) -> Result<(), String> {
+        crate::monitor::release_server_monitor_session_service(
+            crate::connection_context::connection(self),
+            self.session.monitors.clone(),
+            self.session.monitor_prompts.clone(),
+            input,
+        )
+        .await
+    }
 }
 
 #[cfg(test)]

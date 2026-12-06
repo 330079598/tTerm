@@ -2,10 +2,12 @@
 //!
 //! The macro below adds every declared key to [`ALL`], so the catalogue tests
 //! cannot miss a production reference that was added to this registry. The
-//! General settings page's keys live in [`general`], the proxies page's in
-//! [`proxies`], the SFTP drawer's in [`sftp`], the Port Forwarding page's in
-//! [`tunnels`], the security settings page's in [`security`], the transfer
-//! manager's in [`transfer`], and the window controls, the workspace pane
+//! General settings page's keys live in [`general`], the Connection settings
+//! page's and the session header's in [`connection`], the server monitor's in
+//! [`server_monitor`], the proxies page's in [`proxies`], the SFTP drawer's in
+//! [`sftp`], the Port Forwarding page's in [`tunnels`], the security settings
+//! page's in [`security`], the transfer manager's in [`transfer`], and the
+//! window controls, the workspace pane
 //! controls and the tab context menu's in [`window`], the Window Appearance
 //! and Pane Appearance page's in [`window_appearance`], the Keyboard Shortcuts
 //! page's in [`keymap`], the Highlighting page's in [`highlight`], the command
@@ -29,11 +31,13 @@ macro_rules! translation_keys {
 pub mod broadcast;
 pub mod command_library;
 pub mod composer;
+pub mod connection;
 pub mod general;
 pub mod highlight;
 pub mod keymap;
 pub mod proxies;
 pub mod security;
+pub mod server_monitor;
 pub mod sftp;
 pub mod tab_appearance;
 pub mod transfer;

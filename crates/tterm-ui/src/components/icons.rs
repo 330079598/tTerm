@@ -104,3 +104,20 @@ pub const BRACES: &[u8] = include_bytes!("../../assets/icons/braces.svg");
 pub const FILE_CODE_2: &[u8] = include_bytes!("../../assets/icons/file-code-2.svg");
 pub const STAR: &[u8] = include_bytes!("../../assets/icons/star.svg");
 pub const REFRESH_CW: &[u8] = include_bytes!("../../assets/icons/refresh-cw.svg");
+
+// The connection header and the server monitor bar read these: a reconnect
+// turns counter-clockwise, so it is a different icon from `REFRESH_CW`.
+pub const REFRESH_CCW: &[u8] = include_bytes!("../../assets/icons/refresh-ccw.svg");
+pub const ACTIVITY: &[u8] = include_bytes!("../../assets/icons/activity.svg");
+pub const CPU: &[u8] = include_bytes!("../../assets/icons/cpu.svg");
+pub const MEMORY_STICK: &[u8] = include_bytes!("../../assets/icons/memory-stick.svg");
+pub const GAUGE: &[u8] = include_bytes!("../../assets/icons/gauge.svg");
+pub const HARD_DRIVE: &[u8] = include_bytes!("../../assets/icons/hard-drive.svg");
+pub const DATABASE: &[u8] = include_bytes!("../../assets/icons/database.svg");
+pub const DOWNLOAD: &[u8] = include_bytes!("../../assets/icons/download.svg");
+/// Lucide's `clock-3`, whose hands point right; React callers know it as `Clock3`.
+pub const CLOCK_3: &[u8] = include_bytes!("../../assets/icons/clock-3.svg");
+pub const GRIP_VERTICAL: &[u8] = include_bytes!("../../assets/icons/grip-vertical.svg");
+/// Lucide's `key-round`, the icon of the saved-password prompts.
+pub const KEY_ROUND: &[u8] = include_bytes!("../../assets/icons/key-round.svg");
+pub const PLUG: &[u8] = include_bytes!("../../assets/icons/plug.svg");

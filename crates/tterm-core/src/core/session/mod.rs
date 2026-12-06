@@ -1,6 +1,7 @@
 pub mod operations;
 pub mod saved_hops;
 pub mod stop;
+pub mod sudo_password;
 pub mod types;
 
 use types::{

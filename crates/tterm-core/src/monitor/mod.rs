@@ -1,6 +1,8 @@
 //! System monitoring: the per-platform metric collectors, the snapshot
-//! types the clients show, and the sessions that collect them.
+//! types the clients show, the pure calculations and formatting the monitor UI
+//! shares, and the sessions that collect them.
 
+pub mod compute;
 pub mod metrics;
 pub mod prompts;
 mod session;

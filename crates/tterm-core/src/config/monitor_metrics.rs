@@ -85,14 +85,75 @@ pub fn normalize_monitor_visible_metrics(value: Option<&[String]>) -> Vec<Monito
     metrics
 }
 
+/// The metrics with `source` moved to `target`'s place, as the settings page's
+/// drag-and-drop does; the order is unchanged when either id is absent from
+/// `metrics` or they name the same metric.
+pub fn reorder_monitor_metrics(
+    metrics: &[MonitorMetricId],
+    source: MonitorMetricId,
+    target: MonitorMetricId,
+) -> Vec<MonitorMetricId> {
+    if let Some(from) = metrics.iter().position(|metric| *metric == source)
+        && let Some(to) = metrics.iter().position(|metric| *metric == target)
+    {
+        return move_monitor_metric(metrics, from, to);
+    }
+    metrics.to_vec()
+}
+
+/// The metrics with the one at `from` moved to `to`, keeping every other
+/// metric in its order; out-of-range indexes leave the list as it is.
+pub fn move_monitor_metric(
+    metrics: &[MonitorMetricId],
+    from: usize,
+    to: usize,
+) -> Vec<MonitorMetricId> {
+    if from >= metrics.len() || to >= metrics.len() || from == to {
+        return metrics.to_vec();
+    }
+    let mut moved = metrics.to_vec();
+    let metric = moved.remove(from);
+    moved.insert(to, metric);
+    moved
+}
+
+/// The metrics after the page turns one on or off; the last visible metric
+/// stays on, because the monitor bar shows nothing with none selected.
+pub fn toggle_monitor_metric(
+    metrics: &[MonitorMetricId],
+    metric: MonitorMetricId,
+) -> Vec<MonitorMetricId> {
+    let Some(index) = metrics.iter().position(|showing| *showing == metric) else {
+        let mut enabled = metrics.to_vec();
+        enabled.push(metric);
+        return enabled;
+    };
+    if metrics.len() == 1 {
+        return metrics.to_vec();
+    }
+    let mut remaining = metrics.to_vec();
+    remaining.remove(index);
+    remaining
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_MONITOR_VISIBLE_METRICS, MonitorMetricId, normalize_monitor_visible_metrics,
+        DEFAULT_MONITOR_VISIBLE_METRICS, MonitorMetricId, move_monitor_metric,
+        normalize_monitor_visible_metrics, reorder_monitor_metrics, toggle_monitor_metric,
     };
 
     fn stored(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    fn metrics() -> Vec<MonitorMetricId> {
+        vec![
+            MonitorMetricId::Cpu,
+            MonitorMetricId::Memory,
+            MonitorMetricId::Network,
+            MonitorMetricId::Disk,
+        ]
     }
 
     #[test]
@@ -112,6 +173,102 @@ mod tests {
         assert_eq!(
             normalize_monitor_visible_metrics(Some(&stored(&["bogus"]))),
             DEFAULT_MONITOR_VISIBLE_METRICS
+        );
+    }
+
+    #[test]
+    fn a_dragged_metric_moves_forward_and_backward() {
+        assert_eq!(
+            reorder_monitor_metrics(&metrics(), MonitorMetricId::Cpu, MonitorMetricId::Network),
+            vec![
+                MonitorMetricId::Memory,
+                MonitorMetricId::Network,
+                MonitorMetricId::Cpu,
+                MonitorMetricId::Disk,
+            ]
+        );
+        assert_eq!(
+            reorder_monitor_metrics(&metrics(), MonitorMetricId::Disk, MonitorMetricId::Memory),
+            vec![
+                MonitorMetricId::Cpu,
+                MonitorMetricId::Disk,
+                MonitorMetricId::Memory,
+                MonitorMetricId::Network,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_drop_that_changes_nothing_keeps_the_order() {
+        assert_eq!(
+            reorder_monitor_metrics(&metrics(), MonitorMetricId::Memory, MonitorMetricId::Memory),
+            metrics()
+        );
+        assert_eq!(
+            reorder_monitor_metrics(
+                &metrics(),
+                MonitorMetricId::Memory,
+                MonitorMetricId::Latency
+            ),
+            metrics()
+        );
+    }
+
+    #[test]
+    fn a_metric_moved_by_index_keeps_the_others_in_order() {
+        assert_eq!(
+            move_monitor_metric(&metrics(), 0, 1),
+            vec![
+                MonitorMetricId::Memory,
+                MonitorMetricId::Cpu,
+                MonitorMetricId::Network,
+                MonitorMetricId::Disk,
+            ]
+        );
+        assert_eq!(
+            move_monitor_metric(&metrics(), 3, 0),
+            vec![
+                MonitorMetricId::Disk,
+                MonitorMetricId::Cpu,
+                MonitorMetricId::Memory,
+                MonitorMetricId::Network,
+            ]
+        );
+        assert_eq!(move_monitor_metric(&metrics(), 4, 0), metrics());
+        assert_eq!(move_monitor_metric(&metrics(), 0, 4), metrics());
+    }
+
+    #[test]
+    fn toggling_adds_a_metric_at_the_end() {
+        assert_eq!(
+            toggle_monitor_metric(&metrics(), MonitorMetricId::Uptime),
+            vec![
+                MonitorMetricId::Cpu,
+                MonitorMetricId::Memory,
+                MonitorMetricId::Network,
+                MonitorMetricId::Disk,
+                MonitorMetricId::Uptime,
+            ]
+        );
+    }
+
+    #[test]
+    fn toggling_removes_a_metric_but_never_the_last_one() {
+        assert_eq!(
+            toggle_monitor_metric(&metrics(), MonitorMetricId::Memory),
+            vec![
+                MonitorMetricId::Cpu,
+                MonitorMetricId::Network,
+                MonitorMetricId::Disk,
+            ]
+        );
+        assert_eq!(
+            toggle_monitor_metric(&[MonitorMetricId::Cpu], MonitorMetricId::Cpu),
+            vec![MonitorMetricId::Cpu]
+        );
+        assert_eq!(
+            toggle_monitor_metric(&[], MonitorMetricId::Cpu),
+            vec![MonitorMetricId::Cpu]
         );
     }
 }

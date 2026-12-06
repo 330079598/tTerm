@@ -18,6 +18,7 @@ mod cache;
 mod clipboard;
 mod composition;
 pub mod context_menu;
+pub mod cursor_box;
 pub mod element;
 pub mod font;
 mod frame;

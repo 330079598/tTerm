@@ -1,12 +1,9 @@
 use std::sync::Arc;
 use tauri::{AppHandle, State};
-use tterm_core::core::arguments::GetSudoPasswordSourceInput;
 use tterm_core::core::arguments::HasSavedPasswordInput;
 use tterm_core::core::arguments::ResetPtyConsoleInput;
 use tterm_core::core::arguments::RespondSshHostKeyPromptInput;
-use tterm_core::core::arguments::SudoPasswordContext;
 use tterm_core::core::arguments::WritePtyBatchInput;
-use tterm_core::core::arguments::WriteSavedPasswordForSudoInput;
 use tterm_core::core::batch_write::AckPtyOutputInput;
 use tterm_core::core::batch_write::PtyWriteResult;
 use tterm_core::core::batch_write::PtyWriteStatus;
@@ -348,35 +345,9 @@ pub async fn get_sudo_password_source(
     profile_name: Option<String>,
     services: tauri::State<'_, std::sync::Arc<tterm_core::services::AppServices>>,
 ) -> Result<Option<tterm_core::core::session::SudoPasswordSource>, String> {
-    let secret_state = services.shared.secrets.clone();
-    get_sudo_password_source_service(
-        secret_state,
-        GetSudoPasswordSourceInput {
-            profile_id,
-            profile_name,
-        },
-    )
-    .await
-}
-async fn get_sudo_password_source_service(
-    secret_state: SecretStoreState,
-    arguments: GetSudoPasswordSourceInput,
-) -> Result<Option<tterm_core::core::session::SudoPasswordSource>, String> {
-    let GetSudoPasswordSourceInput {
-        profile_id,
-        profile_name,
-    } = arguments;
-
-    let secret_state = secret_state.clone();
-    run_blocking(move || {
-        Ok(tterm_core::core::session::load_saved_sudo_password(
-            &secret_state,
-            profile_id.as_deref(),
-            profile_name.as_deref(),
-        )?
-        .map(|(_, source)| source))
-    })
-    .await
+    services
+        .get_sudo_password_source(profile_id, profile_name)
+        .await
 }
 
 #[tauri::command]
@@ -405,10 +376,6 @@ async fn has_saved_sudo_password_service(
 /// Writes the saved sudo password to an SSH session, but only while `prompt`
 /// is still the session's last output line. Returns false when there is no
 /// saved password, the session moved on, or the prompt is no longer waiting.
-///
-/// The session map and the saved password are read on a worker thread: the
-/// locks are taken with blocking calls and the password may sit behind the
-/// credential store.
 #[tauri::command]
 pub async fn write_saved_password_for_sudo(
     tab_id: String,
@@ -418,101 +385,7 @@ pub async fn write_saved_password_for_sudo(
     prompt: String,
     services: tauri::State<'_, std::sync::Arc<tterm_core::services::AppServices>>,
 ) -> Result<bool, String> {
-    let app = tterm_core::connection_context::connection(&services);
-    let secret_state = services.shared.secrets.clone();
-    write_saved_password_for_sudo_service(
-        app,
-        secret_state,
-        WriteSavedPasswordForSudoInput {
-            tab_id,
-            session_nonce,
-            profile_id,
-            profile_name,
-            prompt,
-        },
-    )
-    .await
-}
-async fn write_saved_password_for_sudo_service(
-    app: ConnectionContext,
-    secret_state: SecretStoreState,
-    arguments: WriteSavedPasswordForSudoInput,
-) -> Result<bool, String> {
-    let WriteSavedPasswordForSudoInput {
-        tab_id,
-        session_nonce,
-        profile_id,
-        profile_name,
-        prompt,
-    } = arguments;
-
-    run_blocking(move || {
-        write_saved_password_for_sudo_blocking(
-            SudoPasswordContext {
-                app: &app,
-                secret_state: &secret_state,
-            },
-            &tab_id,
-            session_nonce,
-            profile_id.as_deref(),
-            profile_name.as_deref(),
-            &prompt,
-        )
-    })
-    .await
-}
-
-fn write_saved_password_for_sudo_blocking(
-    context: SudoPasswordContext<'_>,
-    tab_id: &str,
-    session_nonce: u32,
-    profile_id: Option<&str>,
-    profile_name: Option<&str>,
-    prompt: &str,
-) -> Result<bool, String> {
-    let SudoPasswordContext { app, secret_state } = context;
-    let state = app.ptys.upgrade().ok_or("Prompt session is closed")?;
-    let map = state.blocking_read();
-    let session = map
-        .get(tab_id)
-        .ok_or_else(|| format!("PTY session {} not found", tab_id))?;
-    if session.session_nonce != session_nonce {
-        return Ok(false);
-    }
-
-    let mut active_guard = session.active.blocking_lock();
-    let active = active_guard
-        .as_mut()
-        .ok_or_else(|| format!("PTY session {} is reconnecting", tab_id))?;
-    let ActiveSession::Ssh(ssh) = active else {
-        return Err("Saved SSH password cannot be written to a local terminal.".to_string());
-    };
-    if !ssh.output_tail.awaits_prompt(prompt) {
-        return Ok(false);
-    }
-
-    let Some((password, _)) = tterm_core::core::session::load_saved_sudo_password(
-        secret_state,
-        profile_id,
-        profile_name,
-    )?
-    else {
-        return Ok(false);
-    };
-
-    // The channel takes ownership, so only this copy can be wiped here.
-    let encoded = ssh.encoding.encode_input(password.as_bytes());
-    let mut data = zeroize::Zeroizing::new(Vec::with_capacity(encoded.len() + 1));
-    data.extend_from_slice(&encoded);
-    data.push(b'\n');
-    if let std::borrow::Cow::Owned(mut converted) = encoded {
-        zeroize::Zeroize::zeroize(&mut converted);
-    }
-
-    // Behind any paste still being sent, like the keys typed before it.
-    ssh.input
-        .send(data.to_vec())
-        .map_err(|_| format!("PTY session {} is not writable", tab_id))?;
-    tterm_core::session_log::record_credential_injection(&app.log, tab_id);
-    Ok(true)
+    services
+        .write_saved_password_for_sudo(tab_id, session_nonce, profile_id, profile_name, prompt)
+        .await
 }
