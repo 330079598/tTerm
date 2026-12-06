@@ -2,6 +2,7 @@
 
 use super::TerminalView;
 use super::layout::cell_at;
+use super::link::LinkState;
 use super::scrollbar::ScrollbarGeometry;
 use crate::input::click::{ClickCount, selection_kind};
 use crate::input::mouse::{self, ButtonAction, ButtonState};
@@ -17,6 +18,16 @@ pub(super) struct PointerState {
     selecting: bool,
     reported_press: bool,
     last_cell: Option<GridPoint>,
+}
+
+impl PointerState {
+    /// Whether a mouse button is held down.
+    ///
+    /// Link hover is frozen while a press owns the pointer, so this is how a
+    /// shared handler tells a fresh move from a drag.
+    pub(super) fn is_pressed(&self) -> bool {
+        self.held.is_some()
+    }
 }
 
 impl TerminalView {
@@ -105,6 +116,24 @@ impl TerminalView {
             return;
         };
         window.focus(&self.focus_handle, cx);
+        if button == mouse::MouseButton::Left {
+            // Resolving the hover first reuses the search a click on an
+            // already hovered link paid for, and drops a stale underline a
+            // press elsewhere would otherwise leave behind.
+            self.update_link_hover(Some(point), event.modifiers, cx);
+            if LinkState::modifier_held(event.modifiers, &self.pointer_policy)
+                && let Some(link) = self.link.hovered().cloned()
+            {
+                // A modifier click belongs to the link, not to the program
+                // or to a selection: consume the press and remember what it
+                // started on, so the release can be paired with it.
+                self.pointer.held = Some(button);
+                self.pointer.last_cell = Some(point);
+                self.link.set_pending(link);
+                cx.stop_propagation();
+                return;
+            }
+        }
         self.pointer.held = Some(button);
         self.pointer.last_cell = Some(point);
         let option_forces =
@@ -200,10 +229,20 @@ impl TerminalView {
         }
         // A release outside the native window may not be delivered. Recover
         // from the platform's button state when the pointer returns instead.
-        if event.pressed_button.is_none() && self.pointer.held.is_some() {
+        if event.pressed_button.is_none()
+            && (self.pointer.held.is_some() || self.link.has_pending())
+        {
             self.finish_pointer(event.position, event.modifiers, cx);
         }
+        // A pending link swallows every move: a program that reports the
+        // mouse must not see motion without the press it never received.
+        if self.link.has_pending() {
+            return;
+        }
         let strict = self.pointer_cell(event.position);
+        if self.pointer.held.is_none() {
+            self.update_link_hover(strict.map(|(point, _)| point), event.modifiers, cx);
+        }
         let Some((point, side)) = strict.or_else(|| self.pointer_cell_clamped(event.position))
         else {
             return;
@@ -242,7 +281,7 @@ impl TerminalView {
     pub(super) fn on_pointer_up(
         &mut self,
         event: &MouseUpEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.scrollbar_drag {
@@ -253,11 +292,59 @@ impl TerminalView {
         let Some(button) = protocol_button(event.button) else {
             return;
         };
+        if self.link.has_pending() {
+            // The release belongs to the link press, so a mouse-reporting
+            // program never receives it without the press it did not get.
+            self.finish_link_click(button, event.position, event.modifiers, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.pointer.held != Some(button) {
             return;
         }
         self.finish_pointer(event.position, event.modifiers, cx);
         cx.stop_propagation();
+    }
+
+    /// Opens the link a press started on when the release lands on it.
+    ///
+    /// The release has to resolve to the same range and URI, so a drag that
+    /// leaves the link cancels cleanly instead of opening whatever it now
+    /// covers.
+    fn finish_link_click(
+        &mut self,
+        button: mouse::MouseButton,
+        position: Point<Pixels>,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = self.link.take_pending();
+        let released = if button == mouse::MouseButton::Left {
+            self.pointer_cell(position)
+                .and_then(|(point, _)| self.link_at(point))
+        } else {
+            None
+        };
+        if let (Some(pending), Some(released)) = (pending, released)
+            && released == pending
+            && let Some(open) = self.link_open.clone()
+        {
+            open(pending.uri, window, cx);
+        }
+        self.pointer = PointerState::default();
+        self.refresh_after_pointer(position, modifiers, cx);
+    }
+
+    /// Re-resolves the hover where a finished gesture left the pointer.
+    fn refresh_after_pointer(
+        &mut self,
+        position: Point<Pixels>,
+        modifiers: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        let cell = self.pointer_cell(position).map(|(point, _)| point);
+        self.update_link_hover(cell, modifiers, cx);
     }
 
     fn finish_pointer(
@@ -266,6 +353,14 @@ impl TerminalView {
         modifiers: Modifiers,
         cx: &mut Context<Self>,
     ) {
+        if self.link.has_pending() {
+            // The release was never delivered, so the click cannot be proven
+            // to have ended on the same link; cancel instead of opening it.
+            self.link.take_pending();
+            self.pointer = PointerState::default();
+            self.refresh_after_pointer(position, modifiers, cx);
+            return;
+        }
         let Some(button) = self.pointer.held else {
             return;
         };
@@ -287,6 +382,7 @@ impl TerminalView {
             }
         }
         self.pointer = PointerState::default();
+        self.refresh_after_pointer(position, modifiers, cx);
     }
 
     pub(super) fn report_button(

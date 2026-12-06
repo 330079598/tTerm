@@ -41,16 +41,33 @@ impl TerminalView {
         if event.prefer_character_input {
             return;
         }
-        // A confirmation press can be replayed after text is committed. Keep
-        // its suppression only until that key is released, not until the next
-        // unrelated Enter after a candidate was selected with the mouse.
-        if self.composition.active() || (self.ime_confirm && event.keystroke.key == "enter") {
+        if self.composition.active() {
+            // Every key while a composition is live belongs to the IME. An
+            // Enter confirms it, so remember that press to also swallow the
+            // Enter release that follows the commit.
             self.ime_confirm = event.keystroke.key == "enter";
             window.prevent_default();
             cx.stop_propagation();
             return;
         }
-        self.ime_confirm = false;
+        if self.ime_confirm {
+            if event.keystroke.key != "enter" {
+                // The confirming Enter's release was lost or never delivered;
+                // nothing else may stay suppressed by it.
+                self.ime_confirm = false;
+            } else if event.is_held {
+                // Auto-repeat of the Enter that already confirmed the text.
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            } else {
+                // A non-repeat Enter after a commit is a new physical press,
+                // not the press that confirmed the composition. If its KeyUp
+                // went missing, this is the user's next real Enter and the
+                // shell must receive it.
+                self.ime_confirm = false;
+            }
+        }
         if self.keymap.as_ref().is_some_and(|route| route(event)) {
             self.consumed_keys.insert(event.keystroke.key.clone());
             window.prevent_default();
@@ -76,7 +93,15 @@ impl TerminalView {
             cx.stop_propagation();
             return;
         }
-        if self.composition.active() || (self.ime_confirm && event.keystroke.key == "enter") {
+        if self.composition.active() {
+            self.ime_confirm = false;
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        // The confirming Enter's release is swallowed once; a release that
+        // belongs to a later press follows the normal encoder path.
+        if self.ime_confirm && event.keystroke.key == "enter" {
             self.ime_confirm = false;
             window.prevent_default();
             cx.stop_propagation();
@@ -127,6 +152,7 @@ impl TerminalView {
             self.preedit = None;
             self.consumed_keys.clear();
             self.ime_hide_task.take();
+            self.link.clear();
             window.notify_text_input_changed(&self.focus_handle);
             self.stop_blink();
         }

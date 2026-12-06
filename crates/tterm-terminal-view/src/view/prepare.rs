@@ -141,7 +141,7 @@ impl TerminalView {
         self.input_origin = Some(origin);
         self.composition
             .refresh(&data.snapshot, cx.background_executor().now());
-        self.prepare_ime(&data, origin, window, cx);
+        self.prepare_ime(&data, content, origin, window, cx);
         let scrollbar = (data.snapshot.history_size() > 0).then(|| {
             ScrollbarGeometry::new(
                 content.size.height.as_f32(),
@@ -156,6 +156,7 @@ impl TerminalView {
                 overview::layout_for_snapshot(geometry, &data.snapshot, &self.search_marks)
             });
         self.stats.overview_marks = u64::try_from(overview.rects.len()).unwrap_or(u64::MAX);
+        let hovered_link = self.visible_link().filter(|link| !link.is_empty());
         PreparedFrame::Full {
             data,
             content,
@@ -166,6 +167,7 @@ impl TerminalView {
             overview,
             search,
             highlights,
+            hovered_link,
         }
     }
 

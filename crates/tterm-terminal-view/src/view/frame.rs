@@ -9,6 +9,7 @@ use tterm_terminal::snapshot::Snapshot;
 
 use super::font::CellGeometry;
 use super::highlight::VisibleHighlights;
+use super::link::VisibleLink;
 use super::overview::OverviewLayout;
 use super::paint::{CursorPaint, PaintContext};
 use super::row::RowLayout;
@@ -71,6 +72,8 @@ pub enum PreparedFrame {
         search: VisibleSearch,
         /// Keyword highlight spans clipped to the visible rows.
         highlights: Arc<VisibleHighlights>,
+        /// The hovered link mapped onto the visible rows, when one is hovered.
+        hovered_link: Option<VisibleLink>,
     },
 }
 
@@ -91,6 +94,7 @@ impl PreparedFrame {
                 overview,
                 search,
                 highlights,
+                hovered_link,
             } => {
                 // The padding shows the terminal background, not empty window color.
                 window.paint_quad(gpui_kit::fill(bounds, hsla(data.palette.background)));
@@ -107,6 +111,7 @@ impl PreparedFrame {
                         cursor: *cursor,
                         search: Some(search),
                         highlights: Some(highlights.as_ref()),
+                        hovered_link: hovered_link.as_ref(),
                     };
                     for (index, row) in data.rows.iter().enumerate() {
                         context.paint_row(index, row);

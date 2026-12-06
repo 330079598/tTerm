@@ -26,12 +26,14 @@ mod ime;
 mod input_handler;
 mod keyboard;
 pub mod layout;
+pub mod link;
 pub mod overview;
 mod padding;
 mod paint;
 pub mod paste;
 mod pointer;
 mod prepare;
+mod render;
 pub mod row;
 mod scroll;
 mod scrollbar;
@@ -47,6 +49,8 @@ mod highlight_tests;
 mod ime_tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod link_tests;
 #[cfg(test)]
 mod overview_tests;
 #[cfg(test)]
@@ -64,10 +68,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{
-    Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    Render, Styled, Task, Window, div,
-};
+use gpui_kit::{Bounds, Context, FocusHandle, Pixels, Point, SharedString, Task, Window};
 use tterm_terminal::grid::{CellSize, GridSize};
 use tterm_terminal::palette::TerminalPalette;
 use tterm_terminal::search::SearchPosition;
@@ -77,7 +78,6 @@ use crate::input::keyboard::EncoderConfig;
 
 use self::blink::BlinkState;
 use self::cache::RowCache;
-use self::element::TerminalElement;
 use self::font::{CellGeometry, FontSet, TerminalFont, grid_for, measure_cell};
 use self::frame::FrameData;
 use self::scroll::ScrollAccumulator;
@@ -106,6 +106,11 @@ pub struct PointerPolicy {
     pub alt_selects_block_outside_macos: bool,
     /// Linux middle-click pastes the primary selection.
     pub middle_click_pastes: bool,
+    /// The primary link modifier is Command (macOS) instead of Control.
+    ///
+    /// It is the platform default, but it stays explicit so a test can
+    /// exercise the Windows/Linux gesture on any host.
+    pub link_modifier_is_cmd: bool,
 }
 
 impl Default for PointerPolicy {
@@ -114,6 +119,7 @@ impl Default for PointerPolicy {
             macos_option_forces_selection: cfg!(target_os = "macos"),
             alt_selects_block_outside_macos: !cfg!(target_os = "macos"),
             middle_click_pastes: cfg!(target_os = "linux"),
+            link_modifier_is_cmd: cfg!(target_os = "macos"),
         }
     }
 }
@@ -163,6 +169,12 @@ pub struct TerminalViewConfig {
     pub right_click_paste: bool,
     /// Opens the host's Copy/Paste menu from a right-click gesture.
     pub context_menu: Option<context_menu::ContextMenuHandler>,
+    /// Opens a link the user pressed with the platform's primary modifier.
+    /// `None` still underlines and tooltips a hovered link but opens nothing.
+    pub link_open: Option<link::LinkOpenHandler>,
+    /// Overrides the tooltip's "⌘+Click to open" hint, so the host can
+    /// translate it. `None` uses the platform default.
+    pub link_open_hint: Option<SharedString>,
     /// Formats dropped paths for the local tab's shell. `None` ignores drops,
     /// which keeps remote sessions from receiving local paths.
     pub drop_text: Option<paste::DropText>,
@@ -262,6 +274,9 @@ pub struct TerminalView {
     input_origin: Option<Point<Pixels>>,
     pointer: pointer::PointerState,
     pointer_policy: PointerPolicy,
+    link: link::LinkState,
+    link_open: Option<link::LinkOpenHandler>,
+    link_open_hint: Option<SharedString>,
     primary: Option<PrimarySelection>,
     padding: layout::TerminalPadding,
     composition: composition::Composition,
@@ -325,6 +340,9 @@ impl TerminalView {
             input_origin: None,
             pointer: pointer::PointerState::default(),
             pointer_policy: config.pointer,
+            link: link::LinkState::default(),
+            link_open: config.link_open,
+            link_open_hint: config.link_open_hint,
             primary,
             padding: config.padding,
             composition: composition::Composition::default(),
@@ -641,6 +659,7 @@ impl TerminalView {
             self.preedit = None;
             self.consumed_keys.clear();
             self.ime_hide_task.take();
+            self.link.clear();
             self.stop_blink();
             self.blink_only = false;
         }
@@ -685,6 +704,7 @@ impl TerminalView {
         self.composition.clear();
         self.preedit = None;
         self.consumed_keys.clear();
+        self.link.clear();
         self.invalidate(cx);
     }
 
@@ -735,46 +755,5 @@ impl TerminalView {
     fn stop_blink(&mut self) {
         self.blink_task.take();
         self.blink.set_running(false);
-    }
-}
-
-impl Render for TerminalView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.observe_input_focus(window, cx);
-        div()
-            .size_full()
-            .key_context("Terminal")
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .on_key_up(cx.listener(Self::on_key_up))
-            .on_any_mouse_down(cx.listener(Self::on_pointer_down))
-            .on_mouse_move(cx.listener(Self::on_pointer_move))
-            .on_mouse_up(
-                gpui_kit::MouseButton::Left,
-                cx.listener(Self::on_pointer_up),
-            )
-            .on_mouse_up(
-                gpui_kit::MouseButton::Right,
-                cx.listener(Self::on_pointer_up),
-            )
-            .on_mouse_up(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(Self::on_pointer_up),
-            )
-            .on_mouse_up_out(
-                gpui_kit::MouseButton::Left,
-                cx.listener(Self::on_pointer_up),
-            )
-            .on_mouse_up_out(
-                gpui_kit::MouseButton::Middle,
-                cx.listener(Self::on_pointer_up),
-            )
-            .on_mouse_up_out(
-                gpui_kit::MouseButton::Right,
-                cx.listener(Self::on_pointer_up),
-            )
-            .on_scroll(cx.listener(Self::on_wheel))
-            .on_drop(cx.listener(Self::on_file_drop))
-            .child(TerminalElement::new(cx.entity()))
     }
 }

@@ -70,6 +70,8 @@ pub mod js_encoding;
 /// JavaScript string semantics over Rust's UTF-8 strings.
 pub mod js_text;
 pub mod keyword_highlight;
+/// The link under the pointer: an OSC 8 hyperlink or a URL in the text.
+pub mod link;
 pub mod mode;
 /// Mouse-reporting modes and the prompt marks that close them.
 pub mod mouse_reporting;

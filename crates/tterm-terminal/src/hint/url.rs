@@ -16,6 +16,10 @@
 //! an unmatched closing bracket ends the match, and trailing punctuation is
 //! removed. The result is a range of character indices into the joined text,
 //! which [`super::GridText`] maps back to cells.
+//!
+//! The `http`, `https` and `mailto` schemes match case-insensitively, because
+//! a program may print `HTTPS://`; `link` recognizes the same three schemes
+//! and refuses to open anything else.
 
 use std::sync::OnceLock;
 
@@ -23,11 +27,12 @@ use regex::Regex;
 
 /// The schemes Alacritty's default hint accepts.
 ///
-/// This is `alacritty/src/config/ui_config.rs`'s `URL_REGEX`. The character
-/// class after the scheme excludes control characters, angle brackets,
+/// This is `alacritty/src/config/ui_config.rs`'s `URL_REGEX`, except that
+/// `http`, `https` and `mailto` match case-insensitively. The character class
+/// after the scheme excludes control characters, angle brackets,
 /// quotes, whitespace, the `{-}` range (`{`, `|` and `}`), `^`, the Powerline
 /// angle brackets, backticks and backslashes.
-const URL_PATTERN: &str = r#"(ipfs:|ipns:|magnet:|mailto:|gemini://|gopher://|https://|http://|news:|file:|git://|ssh:|ftp://)[^\x00-\x1F\x7F-\x9F<>"\s{-}\^⟨⟩`\\]+"#;
+const URL_PATTERN: &str = r#"(ipfs:|ipns:|magnet:|(?i:mailto:)|gemini://|gopher://|(?i:https://)|(?i:http://)|news:|file:|git://|ssh:|ftp://)[^\x00-\x1F\x7F-\x9F<>"\s{-}\^⟨⟩`\\]+"#;
 
 /// The compiled expression, or `None` if it cannot be compiled.
 ///

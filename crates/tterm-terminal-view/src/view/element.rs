@@ -91,9 +91,13 @@ impl Element for TerminalElement {
         );
         let preedit = self.view.read(cx).preedit.clone();
         if let Some(preedit) = preedit {
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                preedit.paint(window, cx)
-            });
+            // The preedit may be wider than the pane or typed under a
+            // scrollbar; clip it to the terminal's content rectangle instead of the full
+            // element bounds so padding cannot show it.
+            let mask = ContentMask {
+                bounds: preedit.clip_bounds,
+            };
+            window.with_content_mask(Some(mask), |window| preedit.paint(window, cx));
         }
     }
 }

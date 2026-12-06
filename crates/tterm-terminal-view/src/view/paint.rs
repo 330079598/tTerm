@@ -11,6 +11,7 @@ use crate::glyphs::{GlyphFill, GlyphShape};
 
 use super::font::CellGeometry;
 use super::highlight::{VisibleHighlightSpan, VisibleHighlights, highlight_ink};
+use super::link::{VisibleLink, VisibleLinkSpan};
 use super::row::{PlacedGlyph, RowLayout, UnderlineSpan};
 use super::search::{
     ACTIVE_MATCH_BACKGROUND, ACTIVE_MATCH_BORDER, MATCH_BACKGROUND, MATCH_BORDER, MATCH_FOREGROUND,
@@ -62,7 +63,15 @@ pub struct PaintContext<'a> {
     pub search: Option<&'a VisibleSearch>,
     /// Keyword highlight spans clipped to the visible rows.
     pub highlights: Option<&'a VisibleHighlights>,
+    /// The hovered link mapped onto the visible rows.
+    pub hovered_link: Option<&'a VisibleLink>,
 }
+
+/// How far above the bottom of the cell the link underline is drawn.
+const LINK_UNDERLINE_OFFSET: f32 = 2.0;
+
+/// The height of the link underline, in logical pixels.
+const LINK_UNDERLINE_THICKNESS: f32 = 1.0;
 
 impl PaintContext<'_> {
     /// Paints one row's backgrounds, selection, text and decorations.
@@ -179,6 +188,11 @@ impl PaintContext<'_> {
 
         for underline in &row.underlines {
             self.paint_underline(origin, underline);
+        }
+        if let Some(link) = self.hovered_link
+            && let Some(span) = link.row(row_index)
+        {
+            self.paint_link_span(origin, span);
         }
         for strike in &row.strikes {
             self.window.paint_quad(fill(
@@ -481,6 +495,30 @@ impl PaintContext<'_> {
                 }
             }
         }
+    }
+
+    /// Paints the hover underline across one visible run of a link.
+    ///
+    /// A wrapped link is underlined once per row, so the line follows the
+    /// text instead of jumping across the viewport.
+    fn paint_link_span(&mut self, origin: Point<Pixels>, span: &VisibleLinkSpan) {
+        let columns = span
+            .end_col
+            .saturating_sub(span.start_col)
+            .saturating_add(1);
+        self.window.paint_quad(fill(
+            Bounds {
+                origin: point(
+                    origin.x + px(span.start_col as f32 * self.metrics.cell_width),
+                    origin.y + px(self.metrics.cell_height - LINK_UNDERLINE_OFFSET),
+                ),
+                size: size(
+                    px(columns as f32 * self.metrics.cell_width),
+                    px(LINK_UNDERLINE_THICKNESS),
+                ),
+            },
+            hsla(self.palette.foreground),
+        ));
     }
 
     fn row_origin(&self, row: usize) -> Point<Pixels> {

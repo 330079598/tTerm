@@ -70,12 +70,20 @@ fn shift() -> Modifiers {
     }
 }
 
+/// The request the menu received; it is not `Copy` any more, so take a clone.
+fn take_request(seen: &Seen) -> ContextMenuRequest {
+    let seen = seen.borrow();
+    seen.as_ref()
+        .expect("the menu received the gesture")
+        .clone()
+}
+
 #[gpui_kit::test]
 fn shift_right_click_opens_the_menu_while_the_program_reports_the_mouse(cx: &mut TestAppContext) {
     let (h, seen) = with_menu(cx, false);
     h.output(cx, b"\x1b[?1002h\x1b[?1006h");
     press_right(&h, cx, 2.1, 0.5, shift());
-    let request = seen.borrow().expect("the menu received the gesture");
+    let request = take_request(&seen);
     assert!(!request.has_selection);
     assert!(
         h.bytes.borrow().is_empty(),
@@ -157,7 +165,7 @@ fn the_request_reports_the_selection_that_copy_would_use(cx: &mut TestAppContext
         },
     );
     press_right(&h, cx, 2.1, 0.5, Modifiers::default());
-    let request = seen.borrow().expect("the menu received the gesture");
+    let request = take_request(&seen);
     assert!(request.has_selection, "the request saw the copied text");
     assert_eq!(h.terminal.selection_text().as_deref(), Some("hello"));
     assert!(h.bytes.borrow().is_empty());
@@ -201,4 +209,53 @@ fn a_menu_gesture_does_not_start_a_right_drag_selection(cx: &mut TestAppContext)
         "the click belongs to the menu once it is installed"
     );
     assert!(h.bytes.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_right_click_reports_the_link_under_the_pointer(cx: &mut TestAppContext) {
+    let (h, seen) = with_menu(cx, false);
+    h.output(
+        cx,
+        b"\x1b]8;;https://example.com/page\x1b\\click me\x1b]8;;\x1b\\ tail",
+    );
+    press_right(&h, cx, 2.1, 0.5, Modifiers::default());
+    let request = take_request(&seen);
+    assert_eq!(
+        request.link_uri.as_deref(),
+        Some("https://example.com/page"),
+        "a link is reported without any modifier key"
+    );
+    assert!(h.bytes.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_right_click_reports_an_auto_detected_url(cx: &mut TestAppContext) {
+    let (h, seen) = with_menu(cx, false);
+    h.output(cx, b"https://example.com/docs");
+    press_right(&h, cx, 4.1, 0.5, Modifiers::default());
+    let request = take_request(&seen);
+    assert_eq!(
+        request.link_uri.as_deref(),
+        Some("https://example.com/docs")
+    );
+}
+
+#[gpui_kit::test]
+fn a_right_click_on_plain_text_or_an_unsafe_link_reports_no_uri(cx: &mut TestAppContext) {
+    let (h, seen) = with_menu(cx, false);
+    h.output(
+        cx,
+        b"plain text\r\n\x1b]8;;javascript:alert(1)\x1b\\click me\x1b]8;;\x1b\\",
+    );
+
+    press_right(&h, cx, 2.1, 0.5, Modifiers::default());
+    assert_eq!(take_request(&seen).link_uri, None, "plain text has no link");
+
+    seen.borrow_mut().take();
+    press_right(&h, cx, 2.1, 1.5, Modifiers::default());
+    assert_eq!(
+        take_request(&seen).link_uri,
+        None,
+        "an unsafe URI is never offered to the host"
+    );
 }
