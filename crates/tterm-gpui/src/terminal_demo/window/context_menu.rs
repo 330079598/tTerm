@@ -22,6 +22,7 @@ use tterm_ui::components::context_menu::{ContextMenu, MenuAction};
 use tterm_ui::tokens::theme::Theme;
 
 use crate::locale::LocaleGlobal;
+use crate::terminal_demo::window::Prototype;
 
 #[cfg(test)]
 mod tests;
@@ -34,6 +35,8 @@ const COPY_LINK: &str = "copy-link";
 const COPY: &str = "copy";
 /// The action id of the Paste row.
 const PASTE: &str = "paste";
+/// The action id of the AI agent integration row.
+const AGENT_INTEGRATION: &str = "agent-integration";
 
 /// Opens one URI the user asked for from the menu.
 ///
@@ -41,11 +44,25 @@ const PASTE: &str = "paste";
 /// of launching a browser.
 pub(super) type LinkOpener = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
+/// Opens the remote-agent dialog for the tab whose pane was clicked.
+pub(super) type AgentIntegrationOpener = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One route the menu can run with the live window, such as the dialog's.
+pub(super) type MenuRoute = dyn Fn(&mut Window, &mut App);
+
+/// The tab an agent-integration row opens the dialog for, when it is SSH.
+struct AgentIntegration {
+    opener: AgentIntegrationOpener,
+    is_ssh: bool,
+}
+
 /// One pane's open menu and the view its rows act on.
 pub(super) struct PaneContextMenu {
     theme: Theme,
     /// The platform opener behind the Open Link row.
     open_link: LinkOpener,
+    /// The remote-agent dialog route, on a tab that may be an SSH session.
+    agent_integration: Option<AgentIntegration>,
     menu: Option<Entity<ContextMenu>>,
 }
 
@@ -55,7 +72,39 @@ impl PaneContextMenu {
         Self {
             theme,
             open_link,
+            agent_integration: None,
             menu: None,
+        }
+    }
+
+    /// Adds the row that installs tTerm's hooks on the tab's SSH host.
+    pub(super) fn with_remote_agent_dialog(
+        mut self,
+        root: WeakEntity<Prototype>,
+        tab: usize,
+        is_ssh: bool,
+    ) -> Self {
+        self.agent_integration = Some(AgentIntegration {
+            opener: Rc::new(move |window, cx| {
+                let Some(root) = root.upgrade() else {
+                    return;
+                };
+                root.update(cx, |prototype, cx| {
+                    prototype.open_remote_agent_dialog(tab, window, cx);
+                });
+            }),
+            is_ssh,
+        });
+        self
+    }
+
+    /// Follows a generation change, which may turn the tab into an SSH one or
+    /// back into a local one.
+    pub(super) fn set_agent_integration_ssh(&mut self, is_ssh: bool) {
+        if let Some(route) = &mut self.agent_integration
+            && route.is_ssh != is_ssh
+        {
+            route.is_ssh = is_ssh;
         }
     }
 
@@ -88,7 +137,14 @@ impl PaneContextMenu {
         if let Some(previous) = self.menu.take() {
             previous.update(cx, |menu, cx| menu.dismiss(window, cx));
         }
-        let actions = actions(request.has_selection, request.link_uri.as_deref(), cx);
+        let actions = actions(
+            request.has_selection,
+            request.link_uri.as_deref(),
+            self.agent_integration
+                .as_ref()
+                .is_some_and(|route| route.is_ssh),
+            cx,
+        );
         let origin = (request.position.x.as_f32(), request.position.y.as_f32());
         let theme = self.theme;
         let id = format!("terminal-context-menu-{}", target.entity_id());
@@ -98,6 +154,11 @@ impl PaneContextMenu {
         // before the menu opened, so a later pointer move cannot retarget them.
         let link_uri = request.link_uri;
         let opener = Rc::clone(&self.open_link);
+        let remote_agent = self
+            .agent_integration
+            .as_ref()
+            .filter(|route| route.is_ssh)
+            .map(|route| Rc::clone(&route.opener));
         let menu = cx.new(|cx| {
             ContextMenu::new(id, origin, actions, theme, window, cx)
                 .on_action(move |action, window, cx| {
@@ -106,6 +167,7 @@ impl PaneContextMenu {
                         &target,
                         opener.as_ref(),
                         link_uri.as_deref(),
+                        remote_agent.as_deref(),
                         window,
                         cx,
                     )
@@ -158,9 +220,16 @@ fn activate(
     target: &WeakEntity<TerminalView>,
     opener: &dyn Fn(String, &mut Window, &mut App),
     link_uri: Option<&str>,
+    remote_agent: Option<&MenuRoute>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    if action == AGENT_INTEGRATION {
+        if let Some(opener) = remote_agent {
+            opener(window, cx);
+        }
+        return;
+    }
     let Some(target) = target.upgrade() else {
         return;
     };
@@ -190,10 +259,16 @@ fn activate(
 /// Builds the rows this feature promises, in a stable order.
 ///
 /// The two link rows only appear over a link, and one divider keeps them apart
-/// from the clipboard rows. This menu draws a separator as its own row, so the
-/// divider is an extra entry rather than a flag on Copy Link.
-fn actions(has_selection: bool, link_uri: Option<&str>, cx: &App) -> Vec<MenuAction> {
-    let mut rows = Vec::with_capacity(5);
+/// from the clipboard rows. An SSH pane adds the agent-integration row last,
+/// after a divider of its own. This menu draws a separator as its own row, so
+/// a divider is an extra entry rather than a flag on another row.
+fn actions(
+    has_selection: bool,
+    link_uri: Option<&str>,
+    agent_integration: bool,
+    cx: &App,
+) -> Vec<MenuAction> {
+    let mut rows = Vec::with_capacity(7);
     if link_uri.is_some() {
         rows.push(MenuAction {
             label: translated(keys::TERMINAL_CONTEXT_OPEN_LINK, cx),
@@ -229,6 +304,20 @@ fn actions(has_selection: bool, link_uri: Option<&str>, cx: &App) -> Vec<MenuAct
         disabled: false,
         shortcut: None,
     });
+    if agent_integration {
+        rows.push(divider());
+        rows.push(MenuAction {
+            label: translated(
+                keys::system_integration::TERMINAL_CONTEXT_AGENT_INTEGRATION,
+                cx,
+            ),
+            action: AGENT_INTEGRATION.into(),
+            icon: None,
+            separator: false,
+            disabled: false,
+            shortcut: None,
+        });
+    }
     rows
 }
 

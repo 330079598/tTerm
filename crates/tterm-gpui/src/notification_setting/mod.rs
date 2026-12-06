@@ -12,7 +12,7 @@
 //! [`AgentIntegrationBackend`], so a test runs the whole page against fakes and
 //! never shows a real notification or rewrites a real agent's config.
 
-mod agent_row;
+pub(crate) mod agent_row;
 mod agent_section;
 mod backend;
 mod layout;

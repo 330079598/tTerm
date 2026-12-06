@@ -149,6 +149,8 @@ impl Prototype {
             .read(cx)
             .focus_handle()
             .focus(window, cx);
+        // The tab is in sight now, so its mark and its toast are answered.
+        self.clear_selected_tab_notifications(cx);
         cx.notify();
     }
 }

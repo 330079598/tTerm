@@ -33,6 +33,7 @@ mod live_theme;
 mod local_shell_failed_bar;
 mod motion;
 pub(super) mod native_bridge;
+mod notifications;
 mod nudge;
 mod overflow;
 mod p5_platform;
@@ -46,6 +47,7 @@ pub(super) mod production;
 mod profile_launch;
 #[cfg(test)]
 mod reconnect_tests;
+mod remote_agent_dialog;
 mod saved_connections;
 #[cfg(test)]
 mod saved_connections_tests;
@@ -191,6 +193,10 @@ pub(super) struct Prototype {
     /// frame does not reapply it.
     window_background: Option<WindowBackgroundAppearance>,
     ui: WindowUi,
+    /// What each tab wants attention for, and how it is announced.
+    notifications: notifications::NotificationController,
+    /// The agents on an SSH host, while their dialog is open.
+    remote_agent_dialog: Option<Entity<remote_agent_dialog::RemoteAgentIntegrationDialog>>,
 }
 
 struct TabFactory {
@@ -339,7 +345,9 @@ impl Prototype {
             next_saved_tab,
             missing_folders,
         } = launch_dirs::build_startup_tabs(&factory, command, restore, load, legacy, &locale, cx);
-        let prototype = Self {
+        let notifications =
+            notifications::NotificationController::new(factory.sessions.attention());
+        let mut prototype = Self {
             tabs,
             splits,
             workspace: persistence,
@@ -364,6 +372,8 @@ impl Prototype {
             theme_subscriptions,
             window_background: None,
             ui,
+            notifications,
+            remote_agent_dialog: None,
         };
         prototype.publish_workspace(cx);
         prototype.subscribe_shared_font(cx).detach();
@@ -582,6 +592,7 @@ impl TabFactory {
                 &initial,
             );
         };
+        notifications::attach_tab_notifications(&binding, cx);
         let agent_resume_controller = binding.session().and_then(|session| {
             Controller::attach(
                 cx.weak_entity(),
@@ -611,8 +622,10 @@ impl TabFactory {
             )
         });
         let paste_gate = super::clipboard::view_gate(&paste_controller, &binding, session_nonce);
-        let context_menu = cx.new(|_| {
+        let root = cx.weak_entity();
+        let context_menu = cx.new(move |_| {
             PaneContextMenu::new(self.theme.ui, link_open::menu_handler(&self.link_opener))
+                .with_remote_agent_dialog(root, id, is_ssh)
         });
         let config = TerminalViewConfig {
             font,
@@ -774,6 +787,7 @@ impl Render for Prototype {
             .children(self.proxy_command_prompt(window, cx))
             .children(self.tunnel_host_key_prompt(window, cx))
             .children(self.ssh_prompt(window, cx))
+            .children(self.remote_agent_dialog.clone())
             .child(self.ui.toast_center.clone())
     }
 }

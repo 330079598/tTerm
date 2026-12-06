@@ -28,6 +28,9 @@ const QUEUE_CAPACITY: usize = 256;
 const BACKLOG_CAPACITY: usize = 64;
 /// The most prompt events kept for a command composer that falls behind.
 const PROMPT_CHANNEL_CAPACITY: usize = 64;
+/// The most reports kept for the announcement controller, which only needs
+/// the newest ones it has not read yet.
+const ATTENTION_CHANNEL_CAPACITY: usize = 256;
 /// The most payload bytes kept for one command mark.
 const MAX_MARK_PAYLOAD_BYTES: usize = 4096;
 /// The OSC codes that carry a `D;<status>` command mark.
@@ -41,6 +44,9 @@ pub(crate) struct Reports {
     marked: AtomicBool,
     lost: Arc<AtomicBool>,
     prompts: broadcast::Sender<ComposerPromptEvent>,
+    /// Every report, for the announcement controller. A second,
+    /// non-destructive consumer beside the agent-resume receiver.
+    attention: broadcast::Sender<SessionReport>,
 }
 
 struct Inner {
@@ -62,6 +68,7 @@ impl Reports {
     /// Creates an empty mailbox.
     pub(crate) fn new() -> Self {
         let (prompts, _) = broadcast::channel(PROMPT_CHANNEL_CAPACITY);
+        let (attention, _) = broadcast::channel(ATTENTION_CHANNEL_CAPACITY);
         Self {
             inner: Mutex::new(Inner {
                 scanner: SessionReportScanner::new(),
@@ -75,6 +82,7 @@ impl Reports {
             marked: AtomicBool::new(false),
             lost: Arc::new(AtomicBool::new(false)),
             prompts,
+            attention,
         }
     }
 
@@ -109,6 +117,9 @@ impl Reports {
                 | SessionReport::CommandDone { .. }
                 | SessionReport::CommandLine(_) => {}
             }
+            // A subscriber that has not attached yet cannot exist; the
+            // controller subscribes when its tab opens.
+            let _ = self.attention.send(report.clone());
             inner.publish(report, &self.lost);
         }
         drop(inner);
@@ -140,6 +151,15 @@ impl Reports {
     /// [`Reports::prompt_state`] first.
     pub(crate) fn subscribe_prompts(&self) -> broadcast::Receiver<ComposerPromptEvent> {
         self.prompts.subscribe()
+    }
+
+    /// Subscribes to every report for the window's announcement controller.
+    ///
+    /// Like [`Reports::subscribe_prompts`], this consumer never takes the
+    /// backlog or the receiver [`Reports::attach`] hands the agent-resume
+    /// controller. Reports published before this call are not replayed.
+    pub(crate) fn subscribe_attention(&self) -> broadcast::Receiver<SessionReport> {
+        self.attention.subscribe()
     }
 
     /// Where input would go as far as the prompt and command marks tell.
@@ -492,10 +512,15 @@ mod tests {
             prompts.try_recv().expect("prompt after the command"),
             ComposerPromptEvent::Prompt { exit_code: Some(7) }
         );
-        // The agent-resume receiver sees the same marks, not fewer.
+        // The agent-resume receiver sees the same marks, not fewer: the done
+        // mark arrives before the prompt that follows it.
         assert_eq!(
             receiver.try_recv().expect("command start"),
             SessionReport::CommandStarted
+        );
+        assert_eq!(
+            receiver.try_recv().expect("command done"),
+            SessionReport::CommandDone { exit_code: Some(7) }
         );
         assert_eq!(
             receiver.try_recv().expect("next prompt"),
@@ -548,6 +573,68 @@ mod tests {
         assert!(reports.has_command_marks());
         reports.observe(b"\x1b]133;C\x07");
         assert_eq!(reports.prompt_state(), ShellPromptState::Busy);
+    }
+
+    #[test]
+    fn the_attention_subscription_hears_reports_without_taking_the_other_channels() {
+        let reports = Reports::new();
+        let (backlog, mut receiver, _signal) = reports.attach();
+        assert!(backlog.is_empty());
+        let mut prompts = reports.subscribe_prompts();
+        let mut attention = reports.subscribe_attention();
+
+        reports.observe(b"\x1b]9;Build done\x07");
+        assert_eq!(
+            attention.try_recv().expect("osc 9"),
+            SessionReport::OscNotification {
+                code: 9,
+                data: "Build done".to_string(),
+            }
+        );
+        assert_eq!(
+            receiver
+                .try_recv()
+                .expect("the primary receiver keeps osc 9"),
+            SessionReport::OscNotification {
+                code: 9,
+                data: "Build done".to_string(),
+            }
+        );
+
+        reports.observe(b"\x1b]633;E;ls -la\x07");
+        assert_eq!(
+            attention.try_recv().expect("the command line"),
+            SessionReport::CommandLine("ls -la".to_string())
+        );
+        reports.observe(b"\x1b]133;D;3\x07\x1b]133;A\x07");
+        assert_eq!(
+            attention.try_recv().expect("the done mark"),
+            SessionReport::CommandDone { exit_code: Some(3) }
+        );
+        assert_eq!(
+            attention.try_recv().expect("the prompt"),
+            SessionReport::Prompt
+        );
+        // The composer still hears the prompt, with the status the done mark
+        // carried, and the agent-resume receiver keeps both marks.
+        assert_eq!(
+            prompts.try_recv().expect("composer prompt"),
+            ComposerPromptEvent::Prompt { exit_code: Some(3) }
+        );
+        assert_eq!(
+            receiver.try_recv().expect("the command line"),
+            SessionReport::CommandLine("ls -la".to_string())
+        );
+        assert_eq!(
+            receiver.try_recv().expect("the done mark"),
+            SessionReport::CommandDone { exit_code: Some(3) }
+        );
+        assert_eq!(
+            receiver.try_recv().expect("the prompt"),
+            SessionReport::Prompt
+        );
+        assert!(attention.try_recv().is_err());
+        assert!(receiver.try_recv().is_err());
     }
 
     fn same_signal(first: &ReportsSignal, second: &ReportsSignal) -> bool {

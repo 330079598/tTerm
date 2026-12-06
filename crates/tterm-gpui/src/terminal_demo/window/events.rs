@@ -68,6 +68,26 @@ impl super::Prototype {
         {
             self.stop_broadcast_for_secret_prompt(binding.tab_id(), cx);
         }
+        // A bell is announced and marks its tab through the notification
+        // controller, which reads the style, the focus and the attention store.
+        if let AppEvent::Terminal(TerminalEvent::Bell {
+            tab_id,
+            session_nonce: bell_nonce,
+        }) = &event
+            && tab_id == binding.tab_id()
+            && binding
+                .session()
+                .is_some_and(|session| session.session_nonce() == *bell_nonce)
+        {
+            // A bell parsed before the user entered this tab must not leave a
+            // mark on the tab now in sight. The mark is the tab's own, so it
+            // stays whatever the saved bell style says.
+            if !binding.is_active() {
+                binding.mark_attention(TabAttentionLevel::Bell);
+            }
+            self.record_bell(binding.tab_id(), cx);
+            return true;
+        }
         let locale = self.ui.locale.read(cx);
         if !handle_event(binding, event, services, locale) {
             return false;
@@ -157,18 +177,6 @@ pub(super) fn handle_event(
             {
                 record_profile_use(services, profile_id);
             }
-            true
-        }
-        AppEvent::Terminal(TerminalEvent::Bell {
-            tab_id,
-            session_nonce: bell_nonce,
-        }) if tab_id == target && bell_nonce == session_nonce => {
-            // A bell parsed before the user entered this tab must not leave a
-            // mark on the tab now in sight.
-            if binding.is_active() {
-                return false;
-            }
-            binding.mark_attention(TabAttentionLevel::Bell);
             true
         }
         AppEvent::Terminal(TerminalEvent::Output {

@@ -3,8 +3,6 @@
 //! Replies are built on the parser thread in intent order and are sent through
 //! `AppServices`, so they use the same ordered path as user input.
 
-use std::sync::atomic::Ordering;
-
 use tterm_terminal::color::Rgb;
 use tterm_terminal::event::Intent;
 use tterm_terminal::palette::TerminalPalette;
@@ -49,11 +47,10 @@ pub(super) fn handle_intent(
         // The parser pipeline resolves this marker before ordinary intent
         // handling; it carries no user-visible action of its own.
         Intent::OrderedReply(_) => {}
-        Intent::Bell => {
-            if !state.visible.load(Ordering::Acquire) {
-                state.bell.ring();
-            }
-        }
+        // The window decides what a bell does: its style is `none` by
+        // default, and a visible tab only flashes or sounds, so every bell
+        // has to reach it.
+        Intent::Bell => state.bell.ring(),
         // The view reads the cursor's blinking from each snapshot.
         Intent::CursorBlinkingChanged | Intent::ClipboardRead { .. } => {}
     }
@@ -305,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn a_visible_sessions_bell_does_not_notify() {
+    fn a_visible_sessions_bell_reaches_the_window_too() {
         let rings = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&rings);
         let (model, state) = state_with_bell(
@@ -318,6 +315,10 @@ mod tests {
         model.write(b"\x07");
 
         assert!(answer_intents(&model, &state).is_empty());
-        assert_eq!(rings.load(Ordering::Acquire), 0);
+        assert_eq!(
+            rings.load(Ordering::Acquire),
+            1,
+            "a visible tab's bell still flashes or sounds"
+        );
     }
 }

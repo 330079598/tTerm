@@ -338,6 +338,9 @@ impl Prototype {
     /// that happened before the first frame.
     pub(super) fn observe_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.theme_subscriptions.install_appearance(window, cx);
+        // The window learns once whether it starts in front, then follows
+        // activation, so an announcement knows where it belongs.
+        self.install_notification_window(window, cx);
         let system_dark = is_dark_appearance(window.appearance());
         if system_dark != self.system_dark {
             self.system_dark = system_dark;

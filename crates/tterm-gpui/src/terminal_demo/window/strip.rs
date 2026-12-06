@@ -205,6 +205,7 @@ impl Prototype {
         let changed = self.tabs.select(id);
         self.splits.focus(id);
         self.refresh_panes(previous, window, cx);
+        self.clear_selected_tab_notifications(cx);
         if changed {
             self.mark_workspace_dirty(cx);
         }
@@ -705,9 +706,14 @@ impl Prototype {
 
     fn attention_dot(&self, tab: &WindowTab) -> Option<Div> {
         let binding = tab.binding.as_ref()?;
-        if binding.attention() != Some(TabAttentionLevel::Bell) {
-            return None;
-        }
+        let colors = self.ui.theme.colors;
+        // The stylesheet gives each level its own colour: a bell warns, a
+        // notification takes the primary colour, and new output stays muted.
+        let color = match binding.attention()? {
+            TabAttentionLevel::Bell => colors.warning,
+            TabAttentionLevel::Notification => colors.primary,
+            TabAttentionLevel::Activity => colors.muted_foreground,
+        };
         let tab_id = binding.tab_id().to_string();
         Some(
             div()
@@ -716,7 +722,7 @@ impl Prototype {
                 .w(px(6.))
                 .h(px(6.))
                 .rounded_full()
-                .bg(hsla(self.ui.theme.colors.warning, 1.)),
+                .bg(hsla(color, 1.)),
         )
     }
 

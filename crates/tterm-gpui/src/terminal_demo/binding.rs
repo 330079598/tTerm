@@ -55,6 +55,12 @@ impl SessionManager {
         }
     }
 
+    /// The attention store every tab shares, for the announcement
+    /// controller.
+    pub fn attention(&self) -> Rc<RefCell<TabAttentionStore>> {
+        Rc::clone(&self.attention)
+    }
+
     /// Sets the model options inherited by each new session.
     pub fn with_terminal_config(mut self, config: Config) -> Self {
         *self.terminal_config.get_mut() = config;

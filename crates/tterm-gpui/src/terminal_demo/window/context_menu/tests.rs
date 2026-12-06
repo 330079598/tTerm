@@ -422,7 +422,7 @@ fn labels_follow_the_shared_language_and_copy_disables_without_a_selection(
         LocaleGlobal::set(cx, locale);
     });
     let english = cx.update(|cx| {
-        let actions = actions(true, None, cx);
+        let actions = actions(true, None, false, cx);
         (
             actions[0].label.to_string(),
             actions[1].label.to_string(),
@@ -437,7 +437,7 @@ fn labels_follow_the_shared_language_and_copy_disables_without_a_selection(
         LocaleGlobal::set(cx, locale);
     });
     let chinese = cx.update(|cx| {
-        let actions = actions(false, None, cx);
+        let actions = actions(false, None, false, cx);
         (
             actions[0].label.to_string(),
             actions[1].label.to_string(),
@@ -456,7 +456,7 @@ fn a_link_adds_open_and_copy_rows_ahead_of_the_clipboard_ones(cx: &mut TestAppCo
         LocaleGlobal::set(cx, locale);
     });
     cx.update(|cx| {
-        let plain = actions(true, None, cx);
+        let plain = actions(true, None, false, cx);
         assert_eq!(
             plain
                 .iter()
@@ -466,7 +466,7 @@ fn a_link_adds_open_and_copy_rows_ahead_of_the_clipboard_ones(cx: &mut TestAppCo
             "plain text only offers the clipboard rows"
         );
 
-        let linked = actions(false, Some(LINK_URI), cx);
+        let linked = actions(false, Some(LINK_URI), false, cx);
         assert_eq!(
             linked
                 .iter()
@@ -592,4 +592,38 @@ fn pair_cell(selector: &'static str, pane: &PairPane) -> impl IntoElement {
         .h_full()
         .child(pane.view.clone())
         .child(pane.menu.clone())
+}
+
+#[gpui_kit::test]
+fn an_ssh_pane_offers_the_agent_integration_row_and_a_local_one_does_not(cx: &mut TestAppContext) {
+    init(cx);
+    cx.update(|cx| {
+        let locale = cx.new(|_| Locale::new(Language::En));
+        LocaleGlobal::set(cx, locale);
+    });
+    cx.update(|cx| {
+        let ssh = actions(true, None, true, cx);
+        assert_eq!(
+            ssh.iter()
+                .map(|row| (row.action.to_string(), row.separator))
+                .collect::<Vec<_>>(),
+            [
+                ("copy".to_string(), false),
+                ("paste".to_string(), false),
+                (String::new(), true),
+                ("agent-integration".to_string(), false),
+            ],
+            "an SSH pane adds the row after its own divider"
+        );
+        assert_eq!(
+            ssh.last().map(|row| row.label.to_string()),
+            Some("AI agent integration on this server…".to_string())
+        );
+
+        let local = actions(true, None, false, cx);
+        assert!(
+            local.iter().all(|row| row.action != "agent-integration"),
+            "a local pane has no host to install hooks on"
+        );
+    });
 }

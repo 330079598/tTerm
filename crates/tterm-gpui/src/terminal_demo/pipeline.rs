@@ -298,7 +298,8 @@ pub(super) fn line_feed_counter() -> AtomicU64 {
     AtomicU64::new(0)
 }
 
-/// Tells the window that a bell rang in a session it was not showing.
+/// Tells the window that a bell rang, so its style can flash, sound or ignore
+/// it.
 ///
 /// The callback only sends an existing event; it never reaches back into the
 /// attention store from the parser thread.

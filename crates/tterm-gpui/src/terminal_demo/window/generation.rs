@@ -95,6 +95,10 @@ impl Prototype {
         tab.title = Arc::clone(&title);
         tab.program_title = Default::default();
         tab.binding = Some(Rc::clone(&binding));
+        if let Some(menu) = &tab.context_menu {
+            menu.update(cx, |menu, _| menu.set_agent_integration_ssh(ssh));
+        }
+        super::notifications::attach_tab_notifications(&binding, cx);
         tab.agent_resume_controller =
             attach_agent(cx, &self.factory.config, tab_id, &binding, tab, kind);
         tab.password_prompt = super::password_prompt::attach_password_prompt(

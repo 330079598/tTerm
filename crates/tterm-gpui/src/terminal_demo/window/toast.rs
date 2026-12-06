@@ -1,10 +1,11 @@
 //! The window's toast stack, drawn above every other surface.
 //!
-//! The owner of the stack (the window) decides what to announce; this entity
-//! keeps the newest toasts first, applies the visible limit and removes each
-//! one when its five-second timer elapses or its close button is pressed. The
-//! drawing itself comes from `tterm_ui::components::toast`, matching the React
-//! viewport.
+//! The owner of the stack (the window) decides what to announce; the stack
+//! itself comes from `tterm_ui::components::toast`, so a notification a tab raises
+//! can replace that tab's earlier one and offer the `Show tab` action the
+//! React client mounts. This entity only applies the visible limit and removes
+//! each toast when its five-second timer elapses or its close button is
+//! pressed.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -14,7 +15,11 @@ use gpui_kit::{
     div, px,
 };
 use tterm_core::i18n::keys;
-use tterm_ui::components::toast::{ToastItem, ToastVariant, toast_viewport};
+#[cfg(test)]
+use tterm_ui::components::toast::ToastEntry;
+use tterm_ui::components::toast::{
+    ToastAction, ToastCenter as ToastStack, ToastVariant, toast_entries_viewport,
+};
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -23,24 +28,19 @@ use crate::locale::Locale;
 
 /// How long one toast stays up unless it is dismissed first.
 const AUTO_DISMISS: Duration = Duration::from_secs(5);
-/// The most toasts the stack can show, matching `toast_max_visible`'s range.
-const MAX_VISIBLE_CEILING: usize = 5;
 /// The selector of the stack's container, which the tests read back.
 const TOAST_CENTER: &str = "toast-center";
 
 /// The window's toasts and their auto-dismiss timers.
 pub(crate) struct ToastCenter {
-    /// Newest first, so `push` grows the stack from the top.
-    items: Vec<ToastItem>,
-    next_id: u64,
-    /// The saved limit before it is clamped to the stack's range.
-    max_visible: usize,
+    /// The newest-first stack the shared viewport draws.
+    stack: ToastStack,
     theme: Theme,
     typography: UiTypography,
     locale: Entity<Locale>,
     /// One timer per visible toast. A manual dismiss cancels its timer; an
-    /// expired toast leaves its finished task here until the next push prunes
-    /// it, so the timer never has to cancel the task it runs in.
+    /// expired toast leaves its finished task here until the next change
+    /// prunes it, so the timer never has to cancel the task it runs in.
     timers: HashMap<u64, Task<()>>,
 }
 
@@ -52,9 +52,7 @@ impl ToastCenter {
         locale: Entity<Locale>,
     ) -> Self {
         Self {
-            items: Vec::new(),
-            next_id: 0,
-            max_visible,
+            stack: ToastStack::with_max_visible(max_visible),
             theme,
             typography,
             locale,
@@ -71,29 +69,46 @@ impl ToastCenter {
         description: Option<String>,
         cx: &mut Context<Self>,
     ) -> u64 {
-        self.next_id = self.next_id.saturating_add(1);
-        let id = self.next_id;
-        self.items.insert(
-            0,
-            ToastItem {
-                id,
-                variant,
-                title,
-                description,
-            },
-        );
-        self.trim();
-        self.schedule_dismiss(id, cx);
-        cx.notify();
+        let id = self.stack.push(variant, title, description);
+        self.schedule(id, cx);
+        id
+    }
+
+    /// Adds a toast for one tab, replacing that tab's earlier toast. The
+    /// action button jumps to the tab, so a burst of news does not flood the
+    /// stack with one card per event.
+    pub(crate) fn push_for_tab(
+        &mut self,
+        tab_id: String,
+        variant: ToastVariant,
+        title: String,
+        description: Option<String>,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self
+            .stack
+            .push_for_tab(tab_id, variant, title, description, action);
+        self.schedule(id, cx);
         id
     }
 
     /// Removes one toast and cancels its timer.
     pub(crate) fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
         self.timers.remove(&id);
-        if self.remove(id) {
+        if self.stack.dismiss(id) {
             cx.notify();
         }
+    }
+
+    /// Removes the toast `tab_id` raised, which the window calls once the
+    /// user looks at that tab.
+    pub(crate) fn dismiss_for_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        if !self.stack.dismiss_for_tab(tab_id) {
+            return;
+        }
+        self.prune_timers();
+        cx.notify();
     }
 
     /// Repaints the stack in `theme`. A theme change is rare, so it only
@@ -118,54 +133,61 @@ impl ToastCenter {
 
     /// Applies the saved visible limit, trimming the stack when it shrank.
     pub(crate) fn set_max_visible(&mut self, max_visible: usize, cx: &mut Context<Self>) {
-        if max_visible == self.max_visible {
+        if max_visible == self.stack.max_visible() {
             return;
         }
-        self.max_visible = max_visible;
-        self.trim();
+        self.stack.set_max_visible(max_visible);
+        self.prune_timers();
         cx.notify();
-    }
-
-    /// The limit the stack actually applies, clamped to the settings range.
-    fn limit(&self) -> usize {
-        self.max_visible.clamp(1, MAX_VISIBLE_CEILING)
     }
 
     /// The titles currently shown, newest first, for the window's tests.
     #[cfg(test)]
     pub(crate) fn titles(&self) -> Vec<&str> {
-        self.items.iter().map(|item| item.title.as_str()).collect()
+        self.stack
+            .entries()
+            .iter()
+            .map(|entry| entry.item.title.as_str())
+            .collect()
     }
 
-    /// Drops the oldest toasts past the limit, newest first kept.
-    fn trim(&mut self) {
-        let limit = self.limit();
-        while self.items.len() > limit {
-            if let Some(dropped) = self.items.pop() {
-                self.timers.remove(&dropped.id);
-            }
-        }
+    /// The limit the stack applies, for the live-settings tests.
+    #[cfg(test)]
+    pub(crate) fn max_visible(&self) -> usize {
+        self.stack.max_visible()
     }
 
-    /// Removes one item, reporting whether it was still visible.
-    fn remove(&mut self, id: u64) -> bool {
-        let before = self.items.len();
-        self.items.retain(|item| item.id != id);
-        self.items.len() != before
+    /// The stack the tests inspect, so they can name a toast's selector.
+    #[cfg(test)]
+    pub(crate) fn entries(&self) -> &[ToastEntry] {
+        self.stack.entries()
     }
 
-    /// Starts the five-second timer that closes one toast.
-    fn schedule_dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.timers.retain(|_, timer| !timer.is_ready());
+    /// Starts the five-second timer that closes one toast, keeping the timers
+    /// that still have work to do.
+    fn schedule(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.prune_timers();
         let timer = cx.spawn(async move |center, cx| {
             cx.background_executor().timer(AUTO_DISMISS).await;
             let _ = center.update(cx, |center, cx| {
-                if center.remove(id) {
+                if center.stack.dismiss(id) {
                     cx.notify();
                 }
             });
         });
         self.timers.insert(id, timer);
+    }
+
+    /// Drops the timers of toasts that are gone or already dismissed.
+    fn prune_timers(&mut self) {
+        let visible: Vec<u64> = self
+            .stack
+            .entries()
+            .iter()
+            .map(|entry| entry.item.id)
+            .collect();
+        self.timers
+            .retain(|id, timer| visible.contains(id) && !timer.is_ready());
     }
 }
 
@@ -187,8 +209,8 @@ impl Render for ToastCenter {
             .left(px(0.0))
             .right(px(0.0))
             .bottom(px(0.0))
-            .children(toast_viewport(
-                &self.items,
+            .children(toast_entries_viewport(
+                self.stack.entries(),
                 self.theme,
                 self.typography,
                 close_label,
@@ -220,9 +242,9 @@ mod tests {
         cx.read(|cx| {
             center
                 .read(cx)
-                .items
+                .entries()
                 .iter()
-                .map(|item| item.title.clone())
+                .map(|entry| entry.item.title.clone())
                 .collect()
         })
     }
@@ -243,12 +265,12 @@ mod tests {
                 (first, second)
             })
         });
-        let items = cx.read(|cx| center.read(cx).items.clone());
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].id, ids.1);
-        assert_eq!(items[0].title, "two");
-        assert_eq!(items[0].description.as_deref(), Some("details"));
-        assert_eq!(items[1].id, ids.0);
+        let entries = cx.read(|cx| center.read(cx).entries().to_vec());
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].item.id, ids.1);
+        assert_eq!(entries[0].item.title, "two");
+        assert_eq!(entries[0].item.description.as_deref(), Some("details"));
+        assert_eq!(entries[1].item.id, ids.0);
     }
 
     #[gpui_kit::test]
@@ -277,10 +299,10 @@ mod tests {
                 (kept, dropped)
             })
         });
-        let items = cx.read(|cx| center.read(cx).items.clone());
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].id, kept);
-        assert_ne!(items[0].id, dropped);
+        let entries = cx.read(|cx| center.read(cx).entries().to_vec());
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].item.id, kept);
+        assert_ne!(entries[0].item.id, dropped);
     }
 
     #[gpui_kit::test]
@@ -311,5 +333,70 @@ mod tests {
             });
         });
         assert_eq!(titles(&center, cx), ["three"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_tabs_newer_toast_replaces_its_earlier_one(cx: &mut TestAppContext) {
+        let center = center(cx, 4);
+        cx.update(|cx| {
+            center.update(cx, |center, cx| {
+                center.push_for_tab(
+                    "gpui-1".into(),
+                    ToastVariant::Default,
+                    "first".into(),
+                    None,
+                    None,
+                    cx,
+                );
+                center.push(ToastVariant::Default, "elsewhere".into(), None, cx);
+                center.push_for_tab(
+                    "gpui-1".into(),
+                    ToastVariant::Destructive,
+                    "second".into(),
+                    None,
+                    None,
+                    cx,
+                );
+            });
+        });
+        assert_eq!(titles(&center, cx), ["second", "elsewhere"]);
+        let tab_ids: Vec<Option<String>> = cx.read(|cx| {
+            center
+                .read(cx)
+                .entries()
+                .iter()
+                .map(|entry| entry.tab_id.clone())
+                .collect()
+        });
+        assert_eq!(tab_ids, [Some("gpui-1".to_string()), None]);
+    }
+
+    #[gpui_kit::test]
+    fn dismissing_one_tabs_toast_leaves_the_others(cx: &mut TestAppContext) {
+        let center = center(cx, 4);
+        cx.update(|cx| {
+            center.update(cx, |center, cx| {
+                center.push_for_tab(
+                    "gpui-1".into(),
+                    ToastVariant::Default,
+                    "one".into(),
+                    None,
+                    None,
+                    cx,
+                );
+                center.push_for_tab(
+                    "gpui-2".into(),
+                    ToastVariant::Default,
+                    "two".into(),
+                    None,
+                    None,
+                    cx,
+                );
+                center.dismiss_for_tab("gpui-1", cx);
+                // A tab without a toast changes nothing.
+                center.dismiss_for_tab("gpui-1", cx);
+            });
+        });
+        assert_eq!(titles(&center, cx), ["two"]);
     }
 }

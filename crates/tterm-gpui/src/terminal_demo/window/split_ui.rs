@@ -13,7 +13,7 @@ use tterm_core::workspace::{
 };
 use tterm_ui::tokens::gpui::hsla;
 
-use super::{Prototype, drag::TabDrag, split_state::Edge};
+use super::{Prototype, drag::TabDrag, notifications, split_state::Edge};
 use crate::app_window::chrome::shell;
 mod sash;
 
@@ -291,6 +291,15 @@ impl Prototype {
             .children(self.local_shell_failed_bar(tab_id, cx))
             .children(self.password_feedback_overlay(tab_id, cx))
             .children(self.saved_password_prompt_bar(tab_id, cx));
+        // A visual bell paints a brief veil over the pane it rang in, below
+        // the drawer and the drop surface so neither is tinted.
+        if let Some(binding) = &tab.binding
+            && self
+                .notifications
+                .bell_flash_active(binding.tab_id(), notifications::now_ms())
+        {
+            surface = surface.child(notifications::bell_flash_overlay(tab_id, self.ui.theme));
+        }
         // An open drawer covers all but the strip of terminal above it, so the
         // strip is its own target: a click there closes the drawer and gives
         // the keyboard back to the terminal behind it.

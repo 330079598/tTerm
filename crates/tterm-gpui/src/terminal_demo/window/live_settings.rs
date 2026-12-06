@@ -22,6 +22,7 @@ use super::Prototype;
 use crate::config_state::connection::ConnectionSettingsChanged;
 use crate::config_state::keymap::KeymapChanged;
 use crate::config_state::keyword_highlight::KeywordHighlightChanged;
+use crate::config_state::notifications::NotificationSettingsChanged;
 
 /// The highlight rules one tab draws with.
 ///
@@ -54,7 +55,15 @@ impl Prototype {
     ///
     /// The window owns the subscriptions, so they stop with it instead of
     /// keeping a closed window's entities alive.
-    pub(super) fn subscribe_live_settings(&self, cx: &mut Context<Self>) -> [Subscription; 3] {
+    pub(super) fn subscribe_live_settings(&mut self, cx: &mut Context<Self>) -> [Subscription; 4] {
+        self.sync_notification_preferences(cx);
+        let notifications = cx.subscribe(
+            &self.factory.config,
+            |prototype, _, _: &NotificationSettingsChanged, cx| {
+                prototype.sync_notification_preferences(cx);
+                cx.notify();
+            },
+        );
         let keymap = cx.subscribe(
             &self.factory.config,
             |prototype, _, event: &KeymapChanged, cx| {
@@ -101,7 +110,7 @@ impl Prototype {
                 cx.notify();
             },
         );
-        [keymap, highlight, connection]
+        [keymap, highlight, connection, notifications]
     }
 
     /// Pauses the keymap router while Settings is recording a shortcut, so the
