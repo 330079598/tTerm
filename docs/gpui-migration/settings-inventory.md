@@ -33,28 +33,29 @@
 
 ### 2.1 GPUI 当前页面集合
 
-当前工作树里有 9 个可操作的页签，都不等于整页对齐：
+当前工作树里有 10 个可操作的页签，都不等于整页对齐：
 
-| 页面           | GPUI 状态                      | 实际内容                                                                                                                                                                                                                                    | 说明                                                                                                                                                       |
-| -------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| proxies        | 局部（P4-17）                  | 默认代理选择与缺失告警、已保存代理列表、SOCKS5/HTTP/Command 新增与编辑弹窗（端口自动跟随、密码保存/清除）、删除引用计数确认与默认项清理                                                                                                     | `default_proxy_id` 原子落盘，接入 Workspace 分组与设置搜索；跨端桌面读写与整页视觉待补                                                                     |
-| appearance     | 局部（`45284b5b`、`67a89712`） | 六套预设与共享主题库、跟随系统槽位、界面缩放与重置（80–200%）、classic/islands、窗口模糊/材质/半径/不透明度、标签宽度与标准宽度、标签图标总开关、窗格标题/非活动变暗/已保存布局列表与删除                                                   | 自定义主题编辑/导入/复制、标签悬停提示与按 shell 图标/颜色/Agent 指示待补；整页视觉待补                                                                    |
-| Terminal       | 局部                           | 字体与间距、光标、剪贴板行为与 OSC 52 权限、macOS Option、命令标记与本机 Shell 集成、回滚、三侧内边距及预览                                                                                                                                 | 16/16 个与 GPUI 相关的字段已迁移；另有 2 个 WebView 渲染器字段不适用；见[第六批证据](reports/P4-16-shell-integration.md)                                   |
-| shells         | 局部（`82b8ee12`）             | Auto、自动发现、自定义 shell 列表、新增/编辑（程序、名称、参数）、设为默认、隐藏/显示、复制、排序、删除、路径检查、显式保存、失败保留草稿、Escape/Enter 处理                                                                                | 双端隔离配置桌面读写、Shell 页同状态整页视觉和另一平台复验待补                                                                                             |
-| highlight      | 局部（P4-19）                  | 启用/默认规则组/备用屏开关、规则组工具栏（选择、新建、重命名、复制、删除、恢复内置）、规则列表（选择、启停、上下移、删除、新增）、规则编辑（keyword/regex、区分大小写、全词、非法正则、None/16 色/hex）、使用当前终端调色板的可编辑实时预览 | `keyword_highlight_file.rs` 单字段原子落盘并保留未知键；跨端桌面读写与整页视觉待补；见 [P4-19 / P2-16](reports/P4-19-P2-16.md)                             |
-| keymap         | 局部（P4-21）                  | 6 个动作分组、逐项录制（录制时屏蔽全局分发）、Escape 取消、Backspace/Delete 解绑、冲突检测并指出占用动作、`tabs.switchToNth` 1–9 展开、CLI 冲突提示、清除/恢复单项/恢复全部                                                                 | `keymap_file.rs` 单字段原子落盘并保留未知键；写入成功后路由器原位热更新；跨端桌面与整页视觉待补；见 [P4-21](reports/P4-21.md)                              |
-| data-migration | 局部（`7abd1fb7`）             | 自动备份、导出、导入、历史、WebDAV 远程备份列表与操作、同步设置与密钥库解锁验证                                                                                                                                                             | 接入 Data & security 分组与设置搜索；真实旧数据升级与整页视觉待补                                                                                          |
-| security       | 局部（P4-18）                  | 存储模式直切、主密码/恢复密码、密钥库解锁/锁定/重试/重置、启动解锁开关、已保存密码 10 秒揭示与删除、统一身份验证重试、SSH 密钥 6 项行操作（含证书与 `usedBy` 删除警告）、已知主机搜索与删除、顶部操作反馈条                                 | 见 [P4-18 记录](status.md)；真实旧数据升级、跨端系统钥匙串与整页视觉待补                                                                                   |
-| general        | 局部（`8f310b72`）             | 语言卡片与即时切换、SFTP 起始目录/粘贴上传/外部上传 ask/auto、并行传输通道 1–16、上传/下载限速（KB/s & MB/s，0 不限，保存与启动即时应用）、启动恢复（全部会话/终端内容/AI 续接）、关闭行为 ask/tray/quit                                    | `config/general_file.rs` 单字段原子落盘并接入设置搜索；并行/限速保存后经 `apply_bandwidth_limits` 立即生效；ZMODEM、后台策略、系统集成、清除会话与关于待补 |
+| 页面           | GPUI 状态                      | 实际内容                                                                                                                                                                                                                                    | 说明                                                                                                                                                                                                     |
+| -------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| connection     | 局部（P4-17，`1abe26ec`）      | 自动重连开关与尝试上限 1–99、预测回显模式与阈值 10–2000 ms、SSH Shell 集成、跳板连接信息、Sudo 密码反馈与可折叠正则校验编辑器、监控刷新间隔 1–60 s 与状态栏指标多选（≥1）/排序/恢复默认                                                     | `config/connection_file.rs` 10 字段原子落盘并保留未知键，接入 Workspace 分组首位与全部 16 条设置搜索；跨端桌面互写与整页视觉待补；见 [P4-17 / P2-21 / P2-14 / P4-09](reports/P4-17-P2-21-P2-14-P4-09.md) |
+| proxies        | 局部（P4-17）                  | 默认代理选择与缺失告警、已保存代理列表、SOCKS5/HTTP/Command 新增与编辑弹窗（端口自动跟随、密码保存/清除）、删除引用计数确认与默认项清理                                                                                                     | `default_proxy_id` 原子落盘，接入 Workspace 分组与设置搜索；跨端桌面读写与整页视觉待补                                                                                                                   |
+| appearance     | 局部（`45284b5b`、`67a89712`） | 六套预设与共享主题库、跟随系统槽位、界面缩放与重置（80–200%）、classic/islands、窗口模糊/材质/半径/不透明度、标签宽度与标准宽度、标签图标总开关、窗格标题/非活动变暗/已保存布局列表与删除                                                   | 自定义主题编辑/导入/复制、标签悬停提示与按 shell 图标/颜色/Agent 指示待补；整页视觉待补                                                                                                                  |
+| Terminal       | 局部                           | 字体与间距、光标、剪贴板行为与 OSC 52 权限、macOS Option、命令标记与本机 Shell 集成、回滚、三侧内边距及预览                                                                                                                                 | 16/16 个与 GPUI 相关的字段已迁移；另有 2 个 WebView 渲染器字段不适用；见[第六批证据](reports/P4-16-shell-integration.md)                                                                                 |
+| shells         | 局部（`82b8ee12`）             | Auto、自动发现、自定义 shell 列表、新增/编辑（程序、名称、参数）、设为默认、隐藏/显示、复制、排序、删除、路径检查、显式保存、失败保留草稿、Escape/Enter 处理                                                                                | 双端隔离配置桌面读写、Shell 页同状态整页视觉和另一平台复验待补                                                                                                                                           |
+| highlight      | 局部（P4-19）                  | 启用/默认规则组/备用屏开关、规则组工具栏（选择、新建、重命名、复制、删除、恢复内置）、规则列表（选择、启停、上下移、删除、新增）、规则编辑（keyword/regex、区分大小写、全词、非法正则、None/16 色/hex）、使用当前终端调色板的可编辑实时预览 | `keyword_highlight_file.rs` 单字段原子落盘并保留未知键；跨端桌面读写与整页视觉待补；见 [P4-19 / P2-16](reports/P4-19-P2-16.md)                                                                           |
+| keymap         | 局部（P4-21）                  | 6 个动作分组、逐项录制（录制时屏蔽全局分发）、Escape 取消、Backspace/Delete 解绑、冲突检测并指出占用动作、`tabs.switchToNth` 1–9 展开、CLI 冲突提示、清除/恢复单项/恢复全部                                                                 | `keymap_file.rs` 单字段原子落盘并保留未知键；写入成功后路由器原位热更新；跨端桌面与整页视觉待补；见 [P4-21](reports/P4-21.md)                                                                            |
+| data-migration | 局部（`7abd1fb7`）             | 自动备份、导出、导入、历史、WebDAV 远程备份列表与操作、同步设置与密钥库解锁验证                                                                                                                                                             | 接入 Data & security 分组与设置搜索；真实旧数据升级与整页视觉待补                                                                                                                                        |
+| security       | 局部（P4-18）                  | 存储模式直切、主密码/恢复密码、密钥库解锁/锁定/重试/重置、启动解锁开关、已保存密码 10 秒揭示与删除、统一身份验证重试、SSH 密钥 6 项行操作（含证书与 `usedBy` 删除警告）、已知主机搜索与删除、顶部操作反馈条                                 | 见 [P4-18 记录](status.md)；真实旧数据升级、跨端系统钥匙串与整页视觉待补                                                                                                                                 |
+| general        | 局部（`8f310b72`）             | 语言卡片与即时切换、SFTP 起始目录/粘贴上传/外部上传 ask/auto、并行传输通道 1–16、上传/下载限速（KB/s & MB/s，0 不限，保存与启动即时应用）、启动恢复（全部会话/终端内容/AI 续接）、关闭行为 ask/tray/quit                                    | `config/general_file.rs` 单字段原子落盘并接入设置搜索；并行/限速保存后经 `apply_bandwidth_limits` 立即生效；ZMODEM、后台策略、系统集成、清除会话与关于待补                                               |
 
-侧栏按已接入页面分组显示（Workspace 的 `proxies`；Experience 的 `appearance`、`Terminal`、`shells`、`highlight`、`keymap`；Data & security 的 `data-migration`、`security`；Application 的 `general`）；搜索只列出已接入设置项。因此“搜索能打开某页”不能当作该页实现。
+侧栏按已接入页面分组显示（Workspace 的 `connection`、`proxies`；Experience 的 `appearance`、`Terminal`、`shells`、`highlight`、`keymap`；Data & security 的 `data-migration`、`security`；Application 的 `general`）；搜索只列出已接入设置项。因此“搜索能打开某页”不能当作该页实现。
 
 ## 3. 总览
 
 | #   | 页面（value）    | React 页面组件                                                                                     | 迁移卡              | 存储概览                    | GPUI 交互                      | 视觉证据 |
 | --- | ---------------- | -------------------------------------------------------------------------------------------------- | ------------------- | --------------------------- | ------------------------------ | -------- |
 | 1   | `profile-groups` | [`ProfileGroupsSettingsTab.tsx`](../../src/components/SettingsDialog/ProfileGroupsSettingsTab.tsx) | P4-01、P4-15        | SQLite                      | 无                             | 待补     |
-| 2   | `connection`     | [`ConnectionSettingsTab.tsx`](../../src/components/SettingsDialog/ConnectionSettingsTab.tsx)       | P4-17               | config                      | 无                             | 待补     |
+| 2   | `connection`     | [`ConnectionSettingsTab.tsx`](../../src/components/SettingsDialog/ConnectionSettingsTab.tsx)       | P4-17               | config                      | 局部（`1abe26ec`）             | 待补     |
 | 3   | `proxies`        | [`ProxySettingsTab.tsx`](../../src/components/SettingsDialog/ProxySettingsTab.tsx)                 | P4-17               | config + SQLite + 密钥库    | 局部                           | 待补     |
 | 4   | `appearance`     | [`AppearanceSettingsTab.tsx`](../../src/components/SettingsDialog/AppearanceSettingsTab.tsx)       | P4-16、P4-14        | config + SQLite             | 局部（`45284b5b`、`67a89712`） | 待补     |
 | 5   | `terminal`       | [`FontSettingsTab.tsx`](../../src/components/SettingsDialog/FontSettingsTab.tsx)                   | P4-16               | config                      | 局部                           | 局部     |
@@ -91,9 +92,9 @@
 
 - **迁移卡**：P4-17。
 - **React**：[`ConnectionSettingsTab.tsx`](../../src/components/SettingsDialog/ConnectionSettingsTab.tsx)、[`PredictiveEchoSection.tsx`](../../src/components/SettingsDialog/PredictiveEchoSection.tsx)、[`ShellIntegrationSection.tsx`](../../src/components/SettingsDialog/ShellIntegrationSection.tsx)、[`SudoPromptPatternsSetting.tsx`](../../src/components/SettingsDialog/SudoPromptPatternsSetting.tsx)、[`MonitorMetricRow.tsx`](../../src/components/SettingsDialog/MonitorMetricRow.tsx)、[`monitorMetricOrder.ts`](../../src/components/SettingsDialog/monitorMetricOrder.ts)。
-- **GPUI 交互**：无。相关字段在 GPUI 一个都没有读取。
-- **双端存储**：全部在 `config.json`：`reconnect_enabled`、`reconnect_max_attempts`、`predictive_echo`、`predictive_echo_threshold_ms`、`ssh_shell_integration`、`show_jump_host_connection_info`、`password_feedback`、`sudo_prompt_patterns`、`monitor_refresh_interval_secs`、`monitor_visible_metrics`。
-- **视觉/证据**：待补。
+- **GPUI 交互**：局部（`1abe26ec`）。`crates/tterm-gpui/src/connection_setting/` 与 `settings_page/connection.rs` 已接入 6 张卡片与全部 10 个字段（自动重连与上限、预测回显模式与阈值、SSH Shell 集成、跳板连接信息、sudo 密码反馈与可折叠逐行正则校验编辑器、监控间隔与指标启停/排序/恢复默认），接入侧栏 Workspace 首位与全部 16 条设置搜索。
+- **双端存储**：全部在 `config.json`：`reconnect_enabled`、`reconnect_max_attempts`、`predictive_echo`、`predictive_echo_threshold_ms`、`ssh_shell_integration`、`show_jump_host_connection_info`、`password_feedback`、`sudo_prompt_patterns`、`monitor_refresh_interval_secs`、`monitor_visible_metrics`；通过 `crates/tterm-core/src/config/connection_file.rs` 原子部分写入，保留未知键与无关字段。
+- **视觉/证据**：待补。报告 [P4-17 / P2-21 / P2-14 / P4-09](reports/P4-17-P2-21-P2-14-P4-09.md) 记录 12 项核心写入、9 项配置状态、13 项页面与 142 项设置窗口测试；尚无该页 React 参照屏与同状态 GPUI 整页截图。
 
 控件与动作：
 
@@ -104,7 +105,7 @@
 - Sudo：密码反馈开关 `[config: password_feedback]`；额外提示正则（默认折叠，摘要显示已有条数，多行编辑，逐行校验，失焦保存）。
 - 监控：刷新间隔 1–60 s `[config: monitor_refresh_interval_secs]`；状态栏指标多选（至少保留 1 个）与拖拽排序 `[config: monitor_visible_metrics]`，另有“恢复默认”。
 
-待补：GPUI 交互与存储接线、该页参照屏。
+待补：跨端桌面互写、该页 React 参照屏与同状态 GPUI 整页视觉对照。
 
 ### 4.3 `proxies` — 代理
 
