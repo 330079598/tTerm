@@ -4,10 +4,36 @@
 use gpui_kit::{App, Context, KeyDownEvent, Window};
 use tterm_core::keymap::actions::KeymapActionId;
 
+use super::super::binding::scoped::ConnectionState;
 use super::Prototype;
 use super::picker::TabPicker;
 use super::split_state::{Edge, FOCUS_ACTIONS};
 use super::terminal_font::FONT_ZOOM_STEP;
+
+/// Whether a key press is the one that reconnects a closed SSH tab.
+///
+/// A pure modifier only prepares a chord, so it never counts as the press; an
+/// empty key is a platform event without a key. Everything else is a real
+/// press the dead shell must not swallow.
+pub(super) fn reconnects_on_key(key: &str) -> bool {
+    !key.is_empty()
+        && !matches!(
+            key,
+            "shift"
+                | "control"
+                | "ctrl"
+                | "alt"
+                | "option"
+                | "platform"
+                | "cmd"
+                | "command"
+                | "super"
+                | "meta"
+                | "function"
+                | "fn"
+                | "windows"
+        )
+}
 
 /// The 1-based tab position a switch-to-nth chord names, taken from the key
 /// that matched its binding.
@@ -265,6 +291,12 @@ impl Prototype {
             .read(cx)
             .has_focus(window, cx);
         let Some(action) = self.factory.keymap.dispatch(event, composing) else {
+            // No shortcut owns the key, so a waiting SSH tab takes it as the
+            // press that reconnects it. A pure modifier is not a press.
+            if pane_focused && self.reconnect_waiting_tab(&event.keystroke.key, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
             return;
         };
         let from_composer = matches!(
@@ -280,6 +312,28 @@ impl Prototype {
             window.prevent_default();
             cx.stop_propagation();
         }
+    }
+
+    /// Reconnects the focused SSH tab when a key is pressed while it waits.
+    ///
+    /// The tab's session ended and its pane says so; the next real press opens
+    /// a fresh generation instead of reaching the dead shell's input path.
+    fn reconnect_waiting_tab(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !reconnects_on_key(key) {
+            return false;
+        }
+        let tab_id = self.tabs.active_id();
+        let Some(binding) = self.tabs.active().binding.clone() else {
+            return false;
+        };
+        let scoped = binding.scoped_state();
+        if !binding.is_ssh() || !scoped.waiting_for_reconnect() {
+            return false;
+        }
+        binding.set_waiting_for_reconnect(scoped.session_nonce(), false);
+        binding.set_connection_state(scoped.session_nonce(), ConnectionState::Connecting);
+        self.reconnect_tab(tab_id, cx);
+        true
     }
 
     /// Runs one workspace chord and reports whether it consumed the key.

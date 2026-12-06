@@ -287,7 +287,8 @@ impl Prototype {
                     .filter(|search| search.read(cx).is_open())
                     .cloned(),
             )
-            .children(restore);
+            .children(restore)
+            .children(self.local_shell_failed_bar(tab_id, cx));
         // An open drawer covers all but the strip of terminal above it, so the
         // strip is its own target: a click there closes the drawer and gives
         // the keyboard back to the terminal behind it.

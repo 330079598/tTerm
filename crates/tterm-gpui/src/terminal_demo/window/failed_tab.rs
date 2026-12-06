@@ -43,6 +43,12 @@ pub(super) fn failed(
     palette: TerminalPalette,
 ) -> WindowTab {
     eprintln!("tterm-gpui: {error}");
+    // The pane's alert reads the failure from the generation that could not
+    // start, so the tab can be retried or replaced without losing its slot.
+    if let Some(binding) = tab.binding.as_ref() {
+        let session_nonce = binding.scoped_state().session_nonce();
+        binding.set_start_error(session_nonce, Some(error.clone()));
+    }
     let terminal = Arc::new(Terminal::new(Config::default(), INITIAL_GRID, INITIAL_CELL));
     terminal.write(format!("\x1b[31m[{error}]\x1b[0m\r\n").as_bytes());
     let view = cx.new(|cx| {

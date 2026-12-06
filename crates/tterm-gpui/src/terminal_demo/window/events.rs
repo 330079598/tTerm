@@ -5,31 +5,36 @@ use tterm_core::connections::quick_connect::QuickConnection;
 use tterm_core::connections::quick_connect_recents::{
     RecentQuickConnectTarget, record_recent_quick_connect_target,
 };
+use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::AppEvent;
 use tterm_core::events::ssh::{SshConnectionProgressPayload, SshEvent};
 use tterm_core::events::terminal::TerminalEvent;
+use tterm_core::i18n::keys;
 use tterm_core::services::AppServices;
 use tterm_core::ssh::store::now_unix_ms;
 use tterm_core::workspace::tab_attention::TabAttentionLevel;
 
+use crate::locale::Locale;
 use crate::terminal_demo::binding::TabBinding;
 use crate::terminal_demo::binding::scoped::ConnectionState;
+use crate::terminal_demo::session::Session;
 use gpui_kit::Context;
 use std::rc::Rc;
 
 impl super::Prototype {
+    /// Routes one tab-scoped event and reports whether a handler took it.
     pub(super) fn dispatch_tab_event(
         &mut self,
         binding: &Rc<TabBinding>,
         event: AppEvent,
         services: &AppServices,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let previous = binding.attention();
         if let Some(session_nonce) = binding.session().map(|session| session.session_nonce()) {
             // Only a ready phase can earn the jump-host notice, so the hot
             // output path does not read the configuration for every chunk.
-            let jump_changed = if matches!(
+            let notice = if matches!(
                 &event,
                 AppEvent::Ssh(SshEvent::ConnectionProgress { payload, .. })
                     if payload.phase == "ready"
@@ -39,15 +44,19 @@ impl super::Prototype {
                     .config
                     .read(cx)
                     .show_jump_host_connection_info();
-                self.ssh_prompts
-                    .record_jump_info(binding, session_nonce, &event, enabled)
+                let jump_prompt =
+                    self.ssh_prompts
+                        .record_jump_info(binding, session_nonce, &event, enabled);
+                let toast =
+                    self.record_connection_notices(binding, session_nonce, &event, enabled, cx);
+                jump_prompt || toast
             } else {
                 false
             };
             if self
                 .ssh_prompts
                 .record_scoped(binding.tab_id(), session_nonce, &event)
-                || jump_changed
+                || notice
             {
                 cx.notify();
             }
@@ -59,30 +68,39 @@ impl super::Prototype {
         {
             self.stop_broadcast_for_secret_prompt(binding.tab_id(), cx);
         }
-        if !handle_event(binding, event, services) {
-            return;
+        let locale = self.ui.locale.read(cx);
+        if !handle_event(binding, event, services, locale) {
+            return false;
         }
-        if binding.is_active() {
-            if let Some(tab) = self
-                .visible_ids()
-                .into_iter()
-                .filter_map(|id| self.tabs.get(id))
-                .find(|tab| {
-                    tab.binding
-                        .as_ref()
-                        .is_some_and(|other| Rc::ptr_eq(other, binding))
-                })
-            {
-                tab.view.update(cx, |view, cx| view.notify_output(cx));
-            }
+        // Every visible pane draws the tab's connection state in its header,
+        // so a split pane behind the focused one must repaint too.
+        let visible = self.visible_ids().into_iter().find_map(|id| {
+            let tab = self.tabs.get(id)?;
+            tab.binding
+                .as_ref()
+                .is_some_and(|other| Rc::ptr_eq(other, binding))
+                .then_some(tab)
+        });
+        if let Some(tab) = visible {
+            tab.view.update(cx, |view, cx| view.notify_output(cx));
             cx.notify();
         } else if binding.attention() != previous {
             cx.notify();
         }
+        true
     }
 }
 
-pub(super) fn handle_event(binding: &TabBinding, event: AppEvent, services: &AppServices) -> bool {
+/// Applies one tab-scoped event to the binding and its session.
+///
+/// `locale` renders the lines the window writes itself: the re-established
+/// banner, the give-up line and the SSH closed banner.
+pub(super) fn handle_event(
+    binding: &TabBinding,
+    event: AppEvent,
+    services: &AppServices,
+    locale: &Locale,
+) -> bool {
     let Some(session) = binding.session() else {
         return false;
     };
@@ -112,8 +130,12 @@ pub(super) fn handle_event(binding: &TabBinding, event: AppEvent, services: &App
             let state = connection_state(&payload);
             let ready = payload.phase == "ready";
             let ended = attempt_ended(&payload.phase);
+            let banner = progress_banner(binding, session_nonce, locale, &payload);
             binding.set_connection_progress(session_nonce, Some(payload));
             let changed = binding.set_connection_state(session_nonce, state);
+            if let Some(banner) = banner {
+                write_display(&session, session_nonce, &banner);
+            }
             // Only a real ready phase counts, and taking the target claims the
             // one transition that may record it. A failure, an automatic
             // retry, an ended session, a restored tab, a saved profile and a
@@ -150,9 +172,23 @@ pub(super) fn handle_event(binding: &TabBinding, event: AppEvent, services: &App
             tab_id,
             session_nonce: output_nonce,
             text,
-        }) if tab_id == target => session.accept_output(output_nonce, text.as_bytes()),
-        AppEvent::Terminal(TerminalEvent::Exit { tab_id, .. }) if tab_id == target => {
-            binding.set_connection_state(session_nonce, ConnectionState::Disconnected);
+        }) if tab_id == target => {
+            let applied = session.accept_output(output_nonce, text.as_bytes());
+            // The progress events can lag the stream, so the model's own
+            // output decides the state too, as `ptySession.ts` does.
+            let scanned = binding.record_output(output_nonce, &text);
+            applied || scanned
+        }
+        AppEvent::Terminal(TerminalEvent::Exit { tab_id, reason }) if tab_id == target => {
+            // An SSH session is a connection: its pane says which one closed
+            // and how to open it again, and the next key reconnects it. A
+            // local session already showed the generic exit notice.
+            if binding.is_ssh() {
+                let banner = closed_banner(locale, binding.sftp_connection().as_ref());
+                write_display(&session, session_nonce, &banner);
+                binding.set_waiting_for_reconnect(session_nonce, true);
+            }
+            binding.set_connection_state(session_nonce, exited_state(reason.as_deref()));
             // A session that ended cannot deliver its first ready afterwards.
             // Closing the tab instead drops the binding, which the manager has
             // already forgotten, so no later event can reach its claim.
@@ -161,6 +197,89 @@ pub(super) fn handle_event(binding: &TabBinding, event: AppEvent, services: &App
         }
         _ => false,
     }
+}
+
+/// The banner one progress phase writes into the terminal's own display.
+///
+/// Only the phases the WebView prints a line for do so: a retry that came back
+/// shows the re-established banner, and a spent retry budget shows the
+/// localized give-up line. The write is client-side only: `accept_output`
+/// parses it into the model without sending a byte to the transport.
+fn progress_banner(
+    binding: &TabBinding,
+    session_nonce: u32,
+    locale: &Locale,
+    payload: &SshConnectionProgressPayload,
+) -> Option<String> {
+    match payload.phase.as_str() {
+        "retrying" => {
+            binding.set_saw_retrying_phase(session_nonce, true);
+            // The session is not gone yet, so a pending reconnect wait ends.
+            binding.set_waiting_for_reconnect(session_nonce, false);
+            None
+        }
+        "ready" => {
+            binding.set_waiting_for_reconnect(session_nonce, false);
+            if !binding.scoped_state().saw_retrying_phase() {
+                return None;
+            }
+            binding.set_saw_retrying_phase(session_nonce, false);
+            Some(status_banner("32", &restored_text(locale)))
+        }
+        "retry_exhausted" => {
+            binding.set_saw_retrying_phase(session_nonce, false);
+            Some(status_banner(
+                "31",
+                &super::connection_progress::progress_label(locale, payload),
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// The localized line that marks a re-established connection.
+fn restored_text(locale: &Locale) -> String {
+    locale
+        .text(keys::connection::SESSION_RECONNECT_RESTORED)
+        .unwrap_or_else(|error| {
+            eprintln!("tterm-gpui: failed to translate the reconnect banner: {error}");
+            keys::connection::SESSION_RECONNECT_RESTORED
+                .as_str()
+                .to_string()
+        })
+}
+
+/// A status line the window writes itself, coloured like the WebView's.
+fn status_banner(color: &str, text: &str) -> String {
+    format!("\r\n\x1b[{color}m[{text}]\x1b[0m\r\n")
+}
+
+/// The line an SSH pane shows when its connection closed, matching
+/// `ptySession.ts`.
+pub(super) fn closed_banner(locale: &Locale, connection: Option<&PtyConnectionOptions>) -> String {
+    let address = match connection {
+        Some(connection) => super::connection_progress::connection_display(locale, connection),
+        None => locale
+            .text(keys::connection::SESSION_UNKNOWN_HOST)
+            .unwrap_or_else(|_| keys::connection::SESSION_UNKNOWN_HOST.as_str().to_string()),
+    };
+    format!(
+        "\r\n\x1b[33m{address}: session closed\x1b[0m\r\n\x1b[36mPress any key to reconnect\x1b[0m\r\n"
+    )
+}
+
+/// The status a closed session leaves behind: a reason means it failed.
+pub(super) fn exited_state(reason: Option<&str>) -> ConnectionState {
+    if reason.is_some() {
+        ConnectionState::Error
+    } else {
+        ConnectionState::Disconnected
+    }
+}
+
+/// Writes client-generated text into the terminal display only.
+fn write_display(session: &Session, session_nonce: u32, text: &str) {
+    session.accept_output(session_nonce, text.as_bytes());
 }
 
 pub(super) fn connection_state(payload: &SshConnectionProgressPayload) -> ConnectionState {

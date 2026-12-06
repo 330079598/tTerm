@@ -7,16 +7,14 @@
 //! keyboard to the terminal, `useSftpDrawerToggle.ts` does the same, and an
 //! unpinned strip leaves a floating chip at the pane's top right.
 
-use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, FontWeight, Hsla, Role, SharedString, Stateful, div, px};
 use tterm_core::core::session::types::PtyConnectionOptions;
+use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 use tterm_ui::components::icons::{GLOBE, PIN, PIN_OFF, ROTATE_CCW, ROUTE, icon};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
@@ -24,11 +22,8 @@ use tterm_ui::tokens::palette::Colors;
 
 use super::super::binding::TabBinding;
 use super::super::binding::scoped::ConnectionState;
-use super::super::clipboard::{PasteController, view_gate};
-use super::super::keymap::route_keymap;
-use super::agent_resume::controller::{AttachOptions, Controller};
-use super::context_menu::view_handler;
-use super::link_open;
+use super::connection_progress::progress_label;
+use super::generation::GenerationKind;
 use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab};
 
 /// The pinned strip's root, whose background closes an open drawer.
@@ -43,6 +38,10 @@ pub(super) const UNPIN_ID: &str = "connection-header-unpin";
 pub(super) const ROUTE_ID: &str = "connection-header-route";
 /// The chip an unpinned strip leaves at the pane's top right.
 pub(super) const RESTORE_ID: &str = "connection-header-restore";
+/// The progress label the strip shows while a connection opens.
+pub(super) const PROGRESS_ID: &str = "connection-header-progress";
+/// One static detail of a settled connection.
+pub(super) const DETAIL_ID: &str = "connection-header-detail";
 
 /// The strip's height, which React sets with `min-height: 28px`.
 const HEADER_HEIGHT: f32 = 28.0;
@@ -136,10 +135,12 @@ impl Prototype {
     ) -> Stateful<Div> {
         let colors = self.ui.theme.colors;
         let scoped = binding.scoped_state();
-        let state = scoped.connection_state();
-        let latency = scoped
-            .connection_progress()
-            .and_then(|progress| progress.network_latency_ms);
+        let summary = ConnectionSummary {
+            tab_id,
+            connection,
+            state: scoped.connection_state(),
+            progress: scoped.connection_progress(),
+        };
         div()
             .id(HEADER_ID)
             .debug_selector(|| HEADER_ID.to_string())
@@ -159,23 +160,24 @@ impl Prototype {
                 this.focus_pane(tab_id, window, cx);
                 this.close_active_sftp(window, cx);
             }))
-            .child(self.connection_summary(connection, state, latency, cx))
+            .child(self.connection_summary(summary, cx))
             .child(self.connection_actions(tab_id, connection, cx))
     }
 
     /// The state dot, the protocol label, the connection's name, its state and
-    /// its details.
-    fn connection_summary(
-        &self,
-        connection: &PtyConnectionOptions,
-        state: ConnectionState,
-        latency: Option<u64>,
-        cx: &App,
-    ) -> Div {
+    /// its details, or the progress label while the connection opens.
+    fn connection_summary(&self, summary: ConnectionSummary<'_>, cx: &App) -> Div {
+        let ConnectionSummary {
+            tab_id,
+            connection,
+            state,
+            progress,
+        } = summary;
         let colors = self.ui.theme.colors;
         let state_color = hsla(connection_state_color(state, colors), 1.0);
         let muted = hsla(colors.muted_foreground, 1.0);
         let state_label: SharedString = self.header_text(cx, connection_state_key(state)).into();
+        let latency = progress.and_then(|progress| progress.network_latency_ms);
         let host = connection
             .host
             .as_deref()
@@ -229,18 +231,37 @@ impl Prototype {
                     .text_color(state_color)
                     .child(state_label),
             );
-        for (index, detail) in self
-            .connection_details(connection, latency, cx)
-            .into_iter()
-            .enumerate()
-        {
+        // The WebView replaces the details with the progress label while a
+        // connection opens, because the phase is the only news then.
+        let progress_text = progress
+            .filter(|_| {
+                matches!(
+                    state,
+                    ConnectionState::Connecting | ConnectionState::Reconnecting
+                )
+            })
+            .map(|progress| progress_label(self.ui.locale.read(cx), progress));
+        let details = match &progress_text {
+            Some(label) => vec![label.clone()],
+            None => self.connection_details(connection, latency, cx),
+        };
+        for (index, detail) in details.into_iter().enumerate() {
             if index > 0 {
                 // React draws a 3px dot before every detail after the first
                 // one with the neighbouring item's `::before`.
                 row = row.child(div().flex_none().size(px(3.0)).rounded_full().bg(muted));
             }
+            let selector = if progress_text.is_some() {
+                format!("{PROGRESS_ID}-{tab_id}")
+            } else {
+                format!("{DETAIL_ID}-{tab_id}-{index}")
+            };
+            let label = detail.clone();
             row = row.child(
                 div()
+                    .id(selector.clone())
+                    .debug_selector(move || selector.clone())
+                    .aria_label(label)
                     .flex_none()
                     .max_w(px(160.0))
                     .truncate()
@@ -411,9 +432,11 @@ impl Prototype {
     /// view onto it.
     ///
     /// The tab keeps its saved record, its card and its drawer; only the
-    /// generation behind the view changes. The automatic retry policy stays
-    /// with the core supervisor (P2-21); this is the explicit attempt the
-    /// strip's Reconnect button starts.
+    /// generation behind the view changes. Opening the new generation closes
+    /// the old one, which ends whatever the supervisor was waiting out, so a
+    /// Reconnect pressed while the session is backing off starts at once. The
+    /// automatic retry policy stays with the core supervisor (P2-21); this is
+    /// the explicit attempt the strip's Reconnect button starts.
     pub(super) fn reconnect_tab(&mut self, tab_id: usize, cx: &mut Context<Self>) {
         let Some(connection) = self
             .tabs
@@ -435,96 +458,12 @@ impl Prototype {
             connection,
             INITIAL_GRID,
             INITIAL_CELL,
-            palette.clone(),
+            palette,
             None,
         );
-        let Some(attachment) = binding.attach() else {
-            // The new generation could not start. The pane keeps the view it
-            // had, and the strip's state shows why the attempt failed.
-            cx.notify();
-            return;
-        };
-        let font = self.factory.shared_font(cx);
-        let padding = self.factory.shared_padding(cx);
-        let initial = self.factory.config.read(cx).config().clone();
-        let session_nonce = attachment.session_nonce();
-        let paste_controller = cx.new(|cx| {
-            PasteController::new(
-                cx,
-                self.ui.locale.clone(),
-                &initial,
-                Rc::clone(&binding),
-                session_nonce,
-            )
-        });
-        let keymap_route = Rc::clone(&self.factory.keymap);
-        let gate = view_gate(&paste_controller, &binding, session_nonce);
-        let model = attachment.model();
-        let title = attachment.title();
-        let Some(tab) = self.tabs.get_mut(tab_id) else {
-            return;
-        };
-        let context_menu = tab.context_menu.clone();
-        let config = TerminalViewConfig {
-            font,
-            palette,
-            padding,
-            input: Some(Rc::new(attachment.input())),
-            resize: Some(Rc::new(attachment.resizer())),
-            keyboard: self.factory.keyboard,
-            keymap: Some(Rc::new(move |event| route_keymap(&keymap_route, event))),
-            paste_gate: Some(gate),
-            copy_on_select: initial.copy_on_select,
-            right_click_paste: initial.right_click_paste,
-            context_menu: context_menu.as_ref().map(|menu| view_handler(menu.clone())),
-            link_open: Some(link_open::view_handler(&self.factory.link_opener)),
-            link_open_hint: Some(link_open::hint(self.ui.locale.read(cx))),
-            ..TerminalViewConfig::default()
-        };
-        let view = cx.new(|cx| TerminalView::new(cx, model, config));
-        tab.view = view;
-        tab.paste_controller = Some(paste_controller);
-        tab.title = Arc::clone(&title);
-        tab.program_title = RefCell::default();
-        tab.binding = Some(Rc::clone(&binding));
-        tab.agent_resume_controller = binding.session().and_then(|session| {
-            Controller::attach(
-                cx.weak_entity(),
-                AttachOptions {
-                    tab: tab_id,
-                    binding: Rc::clone(&binding),
-                    session,
-                    restored: tab.agent_resume.clone(),
-                    may_resume: tab.may_resume_agent,
-                    is_ssh: true,
-                    local_shell: None,
-                    local_custom_path: None,
-                    config: self.factory.config.clone(),
-                },
-                cx,
-            )
-        });
-        let mut wake = attachment.subscribe();
-        cx.spawn(async move |prototype, cx| {
-            while wake.changed().await {
-                wake.acknowledge();
-                let updated = prototype.update(cx, |prototype, cx| {
-                    if prototype.visible_ids().contains(&tab_id)
-                        && let Some(tab) = prototype.tabs.get(tab_id)
-                    {
-                        tab.view.update(cx, |view, cx| view.notify_output(cx));
-                    }
-                    if title.lock().is_ok_and(|title| title.is_some()) {
-                        cx.notify();
-                    }
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.notify();
+        // A generation that could not start leaves the pane on the view it
+        // had, and the strip's state shows why the attempt failed.
+        self.install_generation(tab_id, binding, GenerationKind::Ssh, cx);
     }
 
     /// Translates one label of the strip, falling back to its catalogue key.
@@ -556,6 +495,19 @@ impl Prototype {
                 key.as_str().to_string()
             })
     }
+}
+
+/// The connection facts one strip draws, taken from the tab's session.
+struct ConnectionSummary<'a> {
+    /// The window's own key for the pane, which names its test selectors.
+    tab_id: usize,
+    /// The connection the pane's session was opened with.
+    connection: &'a PtyConnectionOptions,
+    /// The status the dot and the label show.
+    state: ConnectionState,
+    /// The latest SSH phase, which the secondary line renders while a
+    /// connection opens.
+    progress: Option<&'a SshConnectionProgressPayload>,
 }
 
 /// Pins or unpins the strip of `tab_id` on its saved record.

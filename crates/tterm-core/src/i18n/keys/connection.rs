@@ -33,6 +33,8 @@ translation_keys! {
     SESSION_RECONNECT_RETRY_STATUS => "sessionHeader.reconnectRetryStatus",
     SESSION_RECONNECT_EXHAUSTED => "sessionHeader.reconnectExhausted",
     SESSION_RECONNECT_RESTORED => "sessionHeader.reconnectRestored",
+    // A serial port that dropped and is expected back.
+    SERIAL_CONTROLS_WAITING => "serialControls.waiting",
     // The route a session through jump hosts takes while it connects.
     SESSION_JUMP_HOST_INDEXED => "sessionHeader.jumpHostIndexed",
     SESSION_JUMP_HOST_FALLBACK => "sessionHeader.jumpHostFallback",

@@ -560,6 +560,47 @@ impl TabBinding {
         changed
     }
 
+    /// Sets or clears the press-any-key-to-reconnect wait for `session_nonce`.
+    pub fn set_waiting_for_reconnect(&self, session_nonce: u32, waiting: bool) -> bool {
+        let changed = self
+            .scoped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_waiting_for_reconnect(session_nonce, waiting);
+        if changed {
+            self.notify_scoped();
+        }
+        changed
+    }
+
+    /// Marks whether a `retrying` phase still waits for its `ready`.
+    pub fn set_saw_retrying_phase(&self, session_nonce: u32, saw: bool) -> bool {
+        let changed = self
+            .scoped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_saw_retrying_phase(session_nonce, saw);
+        if changed {
+            self.notify_scoped();
+        }
+        changed
+    }
+
+    /// Applies one output chunk to the `[Connecting` fallback scan.
+    ///
+    /// Returns whether the fallback changed the connection status.
+    pub fn record_output(&self, session_nonce: u32, text: &str) -> bool {
+        let changed = self
+            .scoped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .record_output(session_nonce, text, self.is_ssh());
+        if changed {
+            self.notify_scoped();
+        }
+        changed
+    }
+
     /// Applies a capacity change to this tab's current generation.
     fn set_scrollback(&self, lines: usize) {
         if let Some(session) = self.session() {

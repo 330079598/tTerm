@@ -131,6 +131,12 @@ impl ToastCenter {
         self.max_visible.clamp(1, MAX_VISIBLE_CEILING)
     }
 
+    /// The titles currently shown, newest first, for the window's tests.
+    #[cfg(test)]
+    pub(crate) fn titles(&self) -> Vec<&str> {
+        self.items.iter().map(|item| item.title.as_str()).collect()
+    }
+
     /// Drops the oldest toasts past the limit, newest first kept.
     fn trim(&mut self) {
         let limit = self.limit();

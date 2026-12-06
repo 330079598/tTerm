@@ -201,6 +201,10 @@ impl Session {
             output: output.clone(),
             queue: pipeline.queue.clone(),
             input_open: Arc::clone(&input_open),
+            // An SSH session's exit is a disconnect the window draws itself,
+            // with the localized closed banner and the reconnect hint, so the
+            // raw notice must not land under it.
+            announces_exit: connection.connection_type.as_deref() != Some("ssh"),
         });
 
         if let Err(error) = services.create_pty_blocking(
@@ -448,6 +452,9 @@ struct GpuiSessionSink {
     output: TerminalOutput,
     queue: QueueSender,
     input_open: Arc<AtomicBool>,
+    /// Whether the session writes the generic exit notice when it ends. An
+    /// SSH session's exit is drawn by the window instead.
+    announces_exit: bool,
 }
 
 impl EventSink for GpuiSessionSink {
@@ -469,7 +476,7 @@ impl SessionSink for GpuiSessionSink {
     }
 
     fn exited(&self, reason: Option<String>) -> Result<(), String> {
-        if self.input_open.swap(false, Ordering::AcqRel) {
+        if self.input_open.swap(false, Ordering::AcqRel) && self.announces_exit {
             let _ = self.queue.send_synthetic(EXIT_NOTICE.to_vec());
         }
         self.emit(AppEvent::Terminal(TerminalEvent::Exit {
@@ -614,6 +621,7 @@ mod tests {
             output,
             queue: pipeline.queue.clone(),
             input_open: Arc::new(AtomicBool::new(true)),
+            announces_exit: true,
         };
 
         sink.exited(None).expect("emit exit");

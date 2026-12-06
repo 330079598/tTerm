@@ -1818,6 +1818,7 @@ fn send_progress(
             .sessions
             .tab(tab_id)
             .expect("the quick tab has a binding");
+        let locale = root.read(cx).ui.locale.clone();
         super::super::events::handle_event(
             &binding,
             AppEvent::Ssh(SshEvent::ConnectionProgress {
@@ -1825,6 +1826,7 @@ fn send_progress(
                 payload,
             }),
             services,
+            locale.read(cx),
         )
     });
     assert!(handled, "the window handled the progress for {tab_id}");
@@ -1861,6 +1863,7 @@ fn send_exit(
             .sessions
             .tab(tab_id)
             .expect("the quick tab has a binding");
+        let locale = root.read(cx).ui.locale.clone();
         super::super::events::handle_event(
             &binding,
             AppEvent::Terminal(TerminalEvent::Exit {
@@ -1868,6 +1871,7 @@ fn send_exit(
                 reason: Some("exited".to_string()),
             }),
             services,
+            locale.read(cx),
         )
     });
     assert!(handled, "the window handled the exit for {tab_id}");

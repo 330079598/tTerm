@@ -1,0 +1,162 @@
+//! Moving a pane's view onto the session generation its tab now holds.
+//!
+//! A reconnect, a retried local shell and a fallback shell all replace the
+//! generation behind a tab while keeping the tab, its card and its split slot.
+//! The old view, paste controller and agent-resume controller belong to the
+//! generation that ended, so they are rebuilt against the new attachment here.
+
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use gpui_kit::{Context, prelude::*};
+use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
+
+use super::Prototype;
+use super::agent_resume::controller::{AttachOptions, Controller};
+use super::context_menu::view_handler;
+use crate::terminal_demo::binding::{SessionAttachment, TabBinding};
+use crate::terminal_demo::clipboard::{PasteController, view_gate};
+use crate::terminal_demo::keymap::route_keymap;
+
+/// What the new generation resumes, and how.
+pub(super) enum GenerationKind {
+    /// An SSH generation, whose remote shell may resume an agent.
+    Ssh,
+    /// A local generation restarted after its shell failed to start.
+    Local {
+        shell: Option<String>,
+        custom_path: Option<String>,
+    },
+}
+
+impl Prototype {
+    /// Draws `binding`'s current session in `tab_id`'s pane.
+    ///
+    /// Returns whether the pane now shows the new generation; a generation
+    /// that could not start leaves the previous view in place and its failure
+    /// in the tab's scoped state.
+    pub(super) fn install_generation(
+        &mut self,
+        tab_id: usize,
+        binding: Rc<TabBinding>,
+        kind: GenerationKind,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(attachment) = binding.attach() else {
+            cx.notify();
+            return false;
+        };
+        let font = self.factory.shared_font(cx);
+        let padding = self.factory.shared_padding(cx);
+        let initial = self.factory.config.read(cx).config().clone();
+        let palette = match self.tabs.get(tab_id) {
+            Some(tab) => self.factory.theme.palette_for_tab(&tab.saved),
+            None => return false,
+        };
+        let session_nonce = attachment.session_nonce();
+        let paste_controller = cx.new(|cx| {
+            PasteController::new(
+                cx,
+                self.ui.locale.clone(),
+                &initial,
+                Rc::clone(&binding),
+                session_nonce,
+            )
+        });
+        let keymap_route = Rc::clone(&self.factory.keymap);
+        let gate = view_gate(&paste_controller, &binding, session_nonce);
+        let model = attachment.model();
+        let title = attachment.title();
+        let Some(tab) = self.tabs.get_mut(tab_id) else {
+            return false;
+        };
+        let context_menu = tab.context_menu.clone();
+        let config = TerminalViewConfig {
+            font,
+            palette,
+            padding,
+            input: Some(Rc::new(attachment.input())),
+            resize: Some(Rc::new(attachment.resizer())),
+            keyboard: self.factory.keyboard,
+            keymap: Some(Rc::new(move |event| route_keymap(&keymap_route, event))),
+            paste_gate: Some(gate),
+            copy_on_select: initial.copy_on_select,
+            right_click_paste: initial.right_click_paste,
+            context_menu: context_menu.as_ref().map(|menu| view_handler(menu.clone())),
+            link_open: Some(super::link_open::view_handler(&self.factory.link_opener)),
+            link_open_hint: Some(super::link_open::hint(self.ui.locale.read(cx))),
+            ..TerminalViewConfig::default()
+        };
+        let view = cx.new(|cx| TerminalView::new(cx, model, config));
+        tab.view = view;
+        tab.paste_controller = Some(paste_controller);
+        tab.title = Arc::clone(&title);
+        tab.program_title = Default::default();
+        tab.binding = Some(Rc::clone(&binding));
+        tab.agent_resume_controller =
+            attach_agent(cx, &self.factory.config, tab_id, &binding, tab, kind);
+        spawn_output_wake(tab_id, attachment, title, cx);
+        cx.notify();
+        true
+    }
+}
+
+/// Attaches the agent-resume controller the new generation needs.
+fn attach_agent(
+    cx: &mut Context<Prototype>,
+    config: &gpui_kit::Entity<crate::config_state::ConfigState>,
+    tab_id: usize,
+    binding: &Rc<TabBinding>,
+    tab: &mut super::WindowTab,
+    kind: GenerationKind,
+) -> Option<Controller> {
+    let session = binding.session()?;
+    let (is_ssh, local_shell, local_custom_path) = match kind {
+        GenerationKind::Ssh => (true, None, None),
+        GenerationKind::Local { shell, custom_path } => (false, shell, custom_path),
+    };
+    Controller::attach(
+        cx.weak_entity(),
+        AttachOptions {
+            tab: tab_id,
+            binding: Rc::clone(binding),
+            session,
+            restored: tab.agent_resume.clone(),
+            may_resume: tab.may_resume_agent,
+            is_ssh,
+            local_shell,
+            local_custom_path,
+            config: config.clone(),
+        },
+        cx,
+    )
+}
+
+/// Repaints the pane for as long as the new generation reports output.
+fn spawn_output_wake(
+    tab_id: usize,
+    attachment: SessionAttachment,
+    title: Arc<Mutex<Option<String>>>,
+    cx: &mut Context<Prototype>,
+) {
+    let mut wake = attachment.subscribe();
+    cx.spawn(async move |prototype, cx| {
+        while wake.changed().await {
+            wake.acknowledge();
+            let updated = prototype.update(cx, |prototype, cx| {
+                if prototype.visible_ids().contains(&tab_id)
+                    && let Some(tab) = prototype.tabs.get(tab_id)
+                {
+                    tab.view.update(cx, |view, cx| view.notify_output(cx));
+                }
+                if title.lock().is_ok_and(|title| title.is_some()) {
+                    cx.notify();
+                }
+            });
+            if updated.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}

@@ -15,10 +15,13 @@ mod broadcast_panel;
 mod command_broadcast_tests;
 mod command_tools;
 mod connection_header;
+mod connection_notices;
+mod connection_progress;
 mod context_menu;
 mod drag;
 mod events;
 mod failed_tab;
+mod generation;
 mod history;
 mod ime_guard;
 mod keyboard;
@@ -27,6 +30,7 @@ mod launch_dirs;
 mod link_open;
 mod live_settings;
 mod live_theme;
+mod local_shell_failed_bar;
 mod motion;
 pub(super) mod native_bridge;
 mod nudge;
@@ -36,6 +40,8 @@ mod pane_host_tests;
 mod picker;
 pub(super) mod production;
 mod profile_launch;
+#[cfg(test)]
+mod reconnect_tests;
 mod saved_connections;
 #[cfg(test)]
 mod saved_connections_tests;
@@ -166,6 +172,8 @@ pub(super) struct Prototype {
     background: background::BackgroundState,
     /// Proxy, host-key and authentication questions waiting for an answer.
     ssh_prompts: ssh_prompts::SshPromptState,
+    /// The connection notices each tab's generation already announced.
+    connection_notices: connection_notices::ConnectionNotices,
     pending_profile_opens: std::collections::HashSet<String>,
     factory: TabFactory,
     current_title: String,
@@ -328,6 +336,7 @@ impl Prototype {
             settings_open: false,
             background: background::BackgroundState::new(cx),
             ssh_prompts: ssh_prompts::SshPromptState::new(Arc::clone(&services.shared.prompts), cx),
+            connection_notices: Default::default(),
             pending_profile_opens: Default::default(),
             picker: None,
             overflow: Default::default(),
