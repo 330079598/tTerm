@@ -1,19 +1,25 @@
-//! Live propagation of saved keymap and keyword-highlight edits.
+//! Live propagation of saved keymap, highlight and Connection edits.
 //!
-//! Both settings are saved one edit at a time, so the window follows the
+//! Each setting is saved one edit at a time, so the window follows the
 //! accepted event instead of reopening a page: the keymap router rebuilds its
 //! chord index and every open terminal view recompiles its highlight rules in
 //! place, keeping its session, scrollback and draft. The recorder's state is
 //! mirrored into the router so a chord being recorded reaches no action.
+//!
+//! The Connection page's password feedback and sudo prompt patterns reach the
+//! open password-prompt controllers the same way, so a tab never has to
+//! restart its session to pick up the edit.
 
 use gpui_kit::{App, Context, Subscription};
 use tterm_core::config::keyword_highlight::KeywordHighlightConfig as ConfigHighlightConfig;
 use tterm_core::config::keyword_highlight_file::to_runtime_highlight_config;
 use tterm_core::keyword_highlight::resolve_highlight_set;
 use tterm_core::workspace::tab::Tab;
+use tterm_terminal::sudo_prompt::compile_prompt_patterns;
 use tterm_terminal_view::view::highlight::KeywordHighlightPolicy;
 
 use super::Prototype;
+use crate::config_state::connection::ConnectionSettingsChanged;
 use crate::config_state::keymap::KeymapChanged;
 use crate::config_state::keyword_highlight::KeywordHighlightChanged;
 
@@ -44,11 +50,11 @@ pub(super) fn tab_highlight_choice(tab: &Tab) -> Option<&str> {
 }
 
 impl Prototype {
-    /// Subscribes the window to accepted keymap and highlight edits.
+    /// Subscribes the window to accepted keymap, highlight and Connection edits.
     ///
     /// The window owns the subscriptions, so they stop with it instead of
     /// keeping a closed window's entities alive.
-    pub(super) fn subscribe_live_settings(&self, cx: &mut Context<Self>) -> [Subscription; 2] {
+    pub(super) fn subscribe_live_settings(&self, cx: &mut Context<Self>) -> [Subscription; 3] {
         let keymap = cx.subscribe(
             &self.factory.config,
             |prototype, _, event: &KeymapChanged, cx| {
@@ -71,7 +77,27 @@ impl Prototype {
                 }
             },
         );
-        [keymap, highlight]
+        let connection = cx.subscribe(
+            &self.factory.config,
+            |prototype, _, _: &ConnectionSettingsChanged, cx| {
+                let (password_feedback, patterns) = {
+                    let config = prototype.factory.config.read(cx).config();
+                    (
+                        config.password_feedback,
+                        compile_prompt_patterns(&config.sudo_prompt_patterns),
+                    )
+                };
+                let ids: Vec<usize> = prototype.tabs.ordered().map(|(id, _)| id).collect();
+                for id in ids {
+                    if let Some(tab) = prototype.tabs.get_mut(id) {
+                        tab.password_prompt
+                            .set_connection_settings(password_feedback, patterns.clone());
+                    }
+                }
+                cx.notify();
+            },
+        );
+        [keymap, highlight, connection]
     }
 
     /// Pauses the keymap router while Settings is recording a shortcut, so the

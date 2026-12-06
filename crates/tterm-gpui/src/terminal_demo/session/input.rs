@@ -7,7 +7,7 @@
 
 use super::Session;
 use crate::terminal_demo::injection::{
-    InjectionPayload, InjectionScope, InputInterceptor, InputObserver, encode_injection,
+    InjectionPayload, InjectionScope, InputInterceptor, InputObserver, ObserverId, encode_injection,
 };
 
 impl Session {
@@ -18,6 +18,19 @@ impl Session {
     /// sends to a program, because those go through the parser write path.
     pub(crate) fn set_input_observer(&self, observer: InputObserver) {
         self.input_path.set_observer(observer);
+    }
+
+    /// Adds an observer beside the resume controller's, keeping that one.
+    ///
+    /// The password prompt counts typed characters here; the two observations
+    /// must not replace each other.
+    pub(crate) fn add_input_observer(&self, observer: InputObserver) -> ObserverId {
+        self.input_path.add_observer(observer)
+    }
+
+    /// Stops one added observer, leaving the resume controller's in place.
+    pub(crate) fn remove_input_observer(&self, id: ObserverId) {
+        self.input_path.remove_observer(id);
     }
 
     /// Installs the interceptor that may take over interactive input.

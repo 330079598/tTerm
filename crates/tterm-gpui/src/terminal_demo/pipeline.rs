@@ -293,6 +293,11 @@ impl RefreshSignal {
     }
 }
 
+/// A fresh line-feed counter, which a [`SessionState`] starts from zero.
+pub(super) fn line_feed_counter() -> AtomicU64 {
+    AtomicU64::new(0)
+}
+
 /// Tells the window that a bell rang in a session it was not showing.
 ///
 /// The callback only sends an existing event; it never reaches back into the
@@ -345,8 +350,17 @@ pub(super) struct SessionState {
     pub visible: Arc<AtomicBool>,
     /// The coalesced frame wake-up.
     pub refresh: Arc<RefreshSignal>,
+    /// The coalesced password-prompt wake-up, which is not limited to what a
+    /// view shows: a hidden tab still has to report a prompt on its card.
+    pub prompt_refresh: Arc<RefreshSignal>,
     /// Prompt, directory and agent reports parsed from applied output.
     pub reports: Arc<Reports>,
+    /// The line feeds the parser applied, which keys a password prompt.
+    pub line_feeds: Arc<AtomicU64>,
+    /// Whether the parser counts line feeds. Only SSH sessions do: a prompt
+    /// cannot appear in a local shell, and the background throughput gate
+    /// must not pay for a scan of every applied byte.
+    pub count_line_feeds: bool,
     /// Called for a bell in a session no view shows.
     pub bell: BellNotifier,
 }
@@ -363,6 +377,13 @@ impl SessionState {
         }
         self.terminal.write(bytes);
         self.reports.observe(bytes);
+        if self.count_line_feeds {
+            let feeds = bytes.iter().filter(|byte| **byte == b'\n').count();
+            if feeds > 0 {
+                self.line_feeds.fetch_add(feeds as u64, Ordering::Relaxed);
+                self.prompt_refresh.notify();
+            }
+        }
         true
     }
 

@@ -201,7 +201,11 @@ impl SessionManager {
         if let Some(binding) = binding {
             binding.close_session();
         }
-        self.attention.borrow_mut().clear_tab_attention(tab_id);
+        {
+            let mut attention = self.attention.borrow_mut();
+            attention.clear_tab_attention(tab_id);
+            attention.set_tab_password_prompt(tab_id, false);
+        }
         self.release_sftp_pool(tab_id, ssh);
         self.services.close_tab(tab_id)
     }
@@ -212,7 +216,11 @@ impl SessionManager {
         for (tab_id, binding) in tabs {
             let ssh = binding.is_ssh();
             binding.close_session();
-            self.attention.borrow_mut().clear_tab_attention(&tab_id);
+            {
+                let mut attention = self.attention.borrow_mut();
+                attention.clear_tab_attention(&tab_id);
+                attention.set_tab_password_prompt(&tab_id, false);
+            }
             self.release_sftp_pool(&tab_id, ssh);
             let _ = self.services.close_tab(&tab_id);
         }
@@ -456,6 +464,23 @@ impl TabBinding {
     /// The mark on this tab, if any.
     pub fn attention(&self) -> Option<TabAttentionLevel> {
         self.attention.borrow().get_tab_attention(&self.tab_id)
+    }
+
+    /// Records whether this tab waits at a password prompt.
+    ///
+    /// The strip shows a key on the card, and the workspace asks the store
+    /// rather than each tab, so the flag lives with the marks.
+    pub fn set_password_prompt(&self, waiting: bool) -> bool {
+        self.attention
+            .borrow_mut()
+            .set_tab_password_prompt(&self.tab_id, waiting)
+    }
+
+    /// Whether this tab waits at a password prompt.
+    pub fn password_prompt(&self) -> bool {
+        self.attention
+            .borrow()
+            .tab_password_prompt(std::slice::from_ref(&self.tab_id))
     }
 
     /// Enters the tab's view: clears what the tab wanted attention for.

@@ -65,6 +65,7 @@ impl Prototype {
         });
         let keymap_route = Rc::clone(&self.factory.keymap);
         let gate = view_gate(&paste_controller, &binding, session_nonce);
+        let services = self.factory.sessions.services();
         let model = attachment.model();
         let title = attachment.title();
         let Some(tab) = self.tabs.get_mut(tab_id) else {
@@ -95,6 +96,17 @@ impl Prototype {
         tab.binding = Some(Rc::clone(&binding));
         tab.agent_resume_controller =
             attach_agent(cx, &self.factory.config, tab_id, &binding, tab, kind);
+        tab.password_prompt = super::password_prompt::attach_password_prompt(
+            super::password_prompt::AttachOptions {
+                tab: tab_id,
+                binding: &binding,
+                connection: None,
+                session_nonce,
+                config: &initial,
+            },
+            services,
+            cx,
+        );
         spawn_output_wake(tab_id, attachment, title, cx);
         cx.notify();
         true

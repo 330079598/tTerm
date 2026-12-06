@@ -256,6 +256,9 @@ impl Prototype {
         if event.prefer_character_input || composing {
             return;
         }
+        // Caps Lock can be turned on between two prompts; a key press is the
+        // event that reveals it.
+        self.sync_caps_lock_notice(window, cx);
         if self.handle_sftp_key(event, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
@@ -358,6 +361,15 @@ impl Prototype {
             }
             KeymapActionId::TerminalToggleComposer => self.toggle_command_composer(window, cx),
             KeymapActionId::TerminalFind => self.open_search(window, cx),
+            // Only a waiting offer owns the chord; without one the key keeps
+            // going to the term, which is what a shell bound to the same keys
+            // expects.
+            KeymapActionId::TerminalFillSavedPassword => {
+                let active = self.tabs.active_id();
+                if !self.fill_saved_password(active, cx) {
+                    return false;
+                }
+            }
             KeymapActionId::TerminalZoomIn => self.zoom_font(FONT_ZOOM_STEP, cx),
             KeymapActionId::TerminalZoomOut => self.zoom_font(-FONT_ZOOM_STEP, cx),
             KeymapActionId::TerminalZoomReset => self.reset_font_zoom(cx),

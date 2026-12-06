@@ -76,6 +76,9 @@ tterm-ui = { path = "../tterm-ui" }
 chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The sudo prompt patterns are compiled once per tab and kept in step with the
+# Connection settings page, which validates them with the same engine.
+regress = { version = "=0.12.0", features = ["utf16"] }
 rusqlite = { version = "=0.40.2", features = ["bundled"] }
 zeroize = "=1.9.0"
 tterm-terminal-view = { path = "../tterm-terminal-view" }

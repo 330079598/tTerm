@@ -151,6 +151,9 @@ mod tests {
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             refresh: Arc::new(crate::terminal_demo::pipeline::RefreshSignal::new()),
             reports: Arc::new(crate::terminal_demo::session::reports::Reports::new()),
+            prompt_refresh: Arc::new(crate::terminal_demo::pipeline::RefreshSignal::new()),
+            line_feeds: Arc::new(crate::terminal_demo::pipeline::line_feed_counter()),
+            count_line_feeds: false,
             bell: crate::terminal_demo::pipeline::BellNotifier::disabled(),
         };
         (model, state)

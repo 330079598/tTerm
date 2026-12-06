@@ -52,6 +52,18 @@ impl KeymapRouter {
         *self.index.borrow_mut() = chord_index(config, self.mac);
     }
 
+    /// The serialized chord currently bound to `action`, if any.
+    ///
+    /// The lookup is keyed by chord, so a caller that shows the binding of an
+    /// action, such as a shortcut badge, needs this reverse direction.
+    pub fn chord_for(&self, action: KeymapActionId) -> Option<String> {
+        self.index
+            .borrow()
+            .iter()
+            .find(|(_, bound)| **bound == action)
+            .map(|(chord, _)| chord.clone())
+    }
+
     /// Pauses or resumes dispatch while a settings recorder captures a chord.
     pub fn set_suppressed(&self, suppressed: bool) {
         self.suppressed.set(suppressed);

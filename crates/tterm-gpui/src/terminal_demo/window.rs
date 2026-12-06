@@ -37,6 +37,7 @@ mod nudge;
 mod overflow;
 #[cfg(test)]
 mod pane_host_tests;
+mod password_prompt;
 mod picker;
 pub(super) mod production;
 mod profile_launch;
@@ -148,6 +149,7 @@ const INITIAL_CELL: CellSize = CellSize {
 use launch::PrototypeStartup;
 #[cfg(test)]
 use launch::startup_config;
+use password_prompt::controller::PasswordPromptController;
 
 /// The root owns the session manager even when the initial tab fails to open.
 pub(super) struct Prototype {
@@ -215,6 +217,8 @@ struct WindowTab {
     program_title: RefCell<Option<String>>,
     paste_controller: Option<Entity<PasteController>>,
     context_menu: Option<Entity<PaneContextMenu>>,
+    /// The tab's saved-password offers, feedback and Caps Lock notice.
+    password_prompt: PasswordPromptController,
 }
 
 impl WindowTab {
@@ -508,6 +512,8 @@ impl TabFactory {
         let local_custom_path = launch.local_custom_path().map(str::to_owned);
         let agent_resume = saved_agent_resume(&saved);
         let drop_text = connection.as_ref().ok().and_then(local_drop_text);
+        let initial = self.config.read(cx).config().clone();
+        let services = self.sessions.services();
         let (binding, open_error) = self.open_binding(id, connection, &mut launch, &palette);
         let font = self.shared_font(cx);
         let attachment = binding.as_ref().and_then(|binding| binding.attach());
@@ -529,6 +535,8 @@ impl TabFactory {
                 error,
                 font,
                 palette.clone(),
+                Arc::clone(&services),
+                &initial,
             );
         };
         log_conpty_source();
@@ -552,6 +560,8 @@ impl TabFactory {
                 "The terminal tab was not registered".to_string(),
                 font,
                 palette,
+                services,
+                &initial,
             );
         };
         let agent_resume_controller = binding.session().and_then(|session| {
@@ -572,7 +582,6 @@ impl TabFactory {
             )
         });
         let keymap_route = Rc::clone(&self.keymap);
-        let initial = self.config.read(cx).config().clone();
         let paste_controller = cx.new(|cx| {
             PasteController::new(
                 cx,
@@ -609,7 +618,6 @@ impl TabFactory {
         };
         let view = cx.new(|cx| TerminalView::new(cx, model, config));
         Self::spawn_output_wake(id, attachment.subscribe(), Arc::clone(&title), cx);
-
         WindowTab {
             saved_id,
             saved,
@@ -622,6 +630,8 @@ impl TabFactory {
             fallback_key,
             view,
             search_bar: None,
+            // Built before the binding moves into the tab.
+            password_prompt: self.password_prompt(id, &binding, session_nonce, &initial, cx),
             binding: Some(binding),
             title,
             program_title: RefCell::default(),
@@ -677,6 +687,7 @@ impl Prototype {
 impl Render for Prototype {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_keymap_suppression(cx);
+        self.sync_caps_lock_notice(window, cx);
         self.sync_window_appearance(window, cx);
         self.observe_theme(window, cx);
         self.sync_layout_template_target(cx);
@@ -718,6 +729,7 @@ impl Render for Prototype {
         };
         div()
             .capture_key_down(cx.listener(Self::workspace_key))
+            .on_modifiers_changed(cx.listener(Self::password_prompt_modifiers_changed))
             .size_full()
             .relative()
             .child(shell::styled_frame(titlebar, content, surface))

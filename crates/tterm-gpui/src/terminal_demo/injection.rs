@@ -30,6 +30,21 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 /// Bytes the user typed, pasted or injected, before they reach the session.
 pub(crate) type InputObserver = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
+/// Identifies one extra observer, so it can stop observing its session.
+pub(crate) type ObserverId = u64;
+
+/// Every observer one session notifies before it writes anything.
+///
+/// The first slot belongs to the one owner that replaces its observer, Agent
+/// Resume; the rest are extra observers that register beside it and leave
+/// again, such as the password prompt's typed-character counter.
+#[derive(Default)]
+struct Observers {
+    primary: Option<InputObserver>,
+    extra: Vec<(ObserverId, InputObserver)>,
+    next_id: ObserverId,
+}
+
 /// Decides whether injected input still goes to the local session.
 ///
 /// Live broadcast installs one so every target, including the source, is
@@ -205,7 +220,7 @@ fn floor_marker_boundary(bytes: &[u8], start: usize, end: usize) -> usize {
 pub(crate) struct InputPath {
     alive: Arc<AtomicBool>,
     input_open: Arc<AtomicBool>,
-    observer: Arc<Mutex<Option<InputObserver>>>,
+    observers: Arc<Mutex<Observers>>,
     interceptor: Arc<Mutex<Option<InputInterceptor>>>,
     write: InputWriter,
 }
@@ -220,15 +235,45 @@ impl InputPath {
         Self {
             alive,
             input_open,
-            observer: Arc::new(Mutex::new(None)),
+            observers: Arc::new(Mutex::new(Observers::default())),
             interceptor: Arc::new(Mutex::new(None)),
             write,
         }
     }
 
     /// Calls `observer` for the bytes about to be written.
+    ///
+    /// This replaces the one observer that owns the slot, which is how Agent
+    /// Resume installs its own; a caller that must keep another observer
+    /// working registers with [`InputPath::add_observer`] instead.
     pub(crate) fn set_observer(&self, observer: InputObserver) {
-        *self.observer.lock().unwrap_or_else(PoisonError::into_inner) = Some(observer);
+        self.observers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .primary = Some(observer);
+    }
+
+    /// Adds an observer beside the one that already owns the slot.
+    ///
+    /// Returns the identifier [`InputPath::remove_observer`] stops it with.
+    pub(crate) fn add_observer(&self, observer: InputObserver) -> ObserverId {
+        let mut observers = self
+            .observers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let id = observers.next_id;
+        observers.next_id = observers.next_id.saturating_add(1);
+        observers.extra.push((id, observer));
+        id
+    }
+
+    /// Stops one added observer. The slot owner is left in place.
+    pub(crate) fn remove_observer(&self, id: ObserverId) {
+        self.observers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extra
+            .retain(|(observer_id, _)| *observer_id != id);
     }
 
     /// Installs the interceptor that may take over interactive input.
@@ -270,13 +315,19 @@ impl InputPath {
         self.alive.load(Ordering::Acquire) && self.input_open.load(Ordering::Acquire)
     }
 
+    /// Calls every observer outside the lock, so an observer may deliver again.
     fn notify(&self, bytes: &[u8]) {
-        let observer = self
-            .observer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(observer) = observer {
+        let (primary, extra) = {
+            let observers = self
+                .observers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            (observers.primary.clone(), observers.extra.clone())
+        };
+        if let Some(observer) = primary {
+            observer(bytes);
+        }
+        for (_, observer) in extra {
             observer(bytes);
         }
     }

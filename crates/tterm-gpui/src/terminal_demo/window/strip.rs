@@ -24,9 +24,10 @@ use crate::terminal_demo::binding::TabBinding;
 pub(super) fn register_actions(router: &KeymapRouter) {
     use KeymapActionId::{
         BroadcastTogglePanel, CommandLibraryOpen, SettingsOpen, TabsCloseActive, TabsNext,
-        TabsPrev, TabsSwitchToNth, TerminalFind, TerminalToggleComposer, TerminalZoomIn,
-        TerminalZoomOut, TerminalZoomReset, WorkspaceNewTab, WorkspaceRestoreSingleGroup,
-        WorkspaceSplitBelow, WorkspaceSplitRight, WorkspaceTogglePaneZoom,
+        TabsPrev, TabsSwitchToNth, TerminalFillSavedPassword, TerminalFind, TerminalToggleComposer,
+        TerminalZoomIn, TerminalZoomOut, TerminalZoomReset, WorkspaceNewTab,
+        WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
+        WorkspaceTogglePaneZoom,
     };
     for action in [
         WorkspaceNewTab,
@@ -45,6 +46,7 @@ pub(super) fn register_actions(router: &KeymapRouter) {
         CommandLibraryOpen,
         BroadcastTogglePanel,
         TerminalToggleComposer,
+        TerminalFillSavedPassword,
     ]
     .into_iter()
     .chain(FOCUS_ACTIONS)
@@ -607,6 +609,9 @@ impl Prototype {
                 ))
             })
             .when_some(self.attention_dot(tab), |item, dot| item.child(dot))
+            .when_some(self.password_prompt_badge(id, tab, cx), |item, badge| {
+                item.child(badge)
+            })
             .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
             .on_mouse_down(
                 MouseButton::Right,

@@ -11053,6 +11053,7 @@ dependencies = [
  "portable-pty",
  "rand 0.10.3",
  "raw-window-handle",
+ "regress",
  "rusqlite",
  "russh",
  "serde",

@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::prelude::*;
 use tterm_core::agent_status::AgentResumeSession;
+use tterm_core::config::AppConfig;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::services::AppServices;
 use tterm_core::workspace::tab::Tab;
 use tterm_terminal::palette::TerminalPalette;
 use tterm_terminal::terminal::{Config, Terminal};
@@ -14,6 +16,7 @@ use tterm_terminal_view::view::font::TerminalFont;
 use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 
 use super::super::binding::TabBinding;
+use super::password_prompt;
 use super::picker;
 use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab};
 
@@ -41,8 +44,20 @@ pub(super) fn failed(
     error: String,
     font: TerminalFont,
     palette: TerminalPalette,
+    services: Arc<AppServices>,
+    config: &AppConfig,
 ) -> WindowTab {
     eprintln!("tterm-gpui: {error}");
+    let (prompt_tab_id, prompt_nonce) = tab
+        .binding
+        .as_ref()
+        .map(|binding| {
+            (
+                binding.tab_id().to_string(),
+                binding.scoped_state().session_nonce(),
+            )
+        })
+        .unwrap_or_default();
     // The pane's alert reads the failure from the generation that could not
     // start, so the tab can be retried or replaced without losing its slot.
     if let Some(binding) = tab.binding.as_ref() {
@@ -79,6 +94,12 @@ pub(super) fn failed(
         program_title: RefCell::default(),
         paste_controller: None,
         context_menu: None,
+        password_prompt: password_prompt::idle_password_prompt(
+            prompt_tab_id,
+            prompt_nonce,
+            services,
+            config,
+        ),
     }
 }
 

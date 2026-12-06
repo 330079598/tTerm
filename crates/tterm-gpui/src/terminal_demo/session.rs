@@ -114,6 +114,7 @@ impl Session {
             connection.connection_type.as_deref(),
             None | Some("terminal")
         );
+        let is_ssh = connection.connection_type.as_deref() == Some("ssh");
         let key = SessionKey {
             tab_id,
             session_nonce,
@@ -144,6 +145,7 @@ impl Session {
         );
         let flow = Arc::new(OutputFlow::default());
         let refresh = Arc::new(RefreshSignal::new());
+        let prompt_refresh = Arc::new(RefreshSignal::new());
         let reports = Arc::new(Reports::new());
         let bell_services = Arc::clone(&services);
         let bell_key = key.clone();
@@ -165,8 +167,11 @@ impl Session {
             alive: Arc::clone(&alive),
             visible: Arc::clone(&visible),
             refresh: Arc::clone(&refresh),
+            prompt_refresh: Arc::clone(&prompt_refresh),
             clipboard: Arc::clone(&clipboard),
             reports: Arc::clone(&reports),
+            line_feeds: Arc::new(pipeline::line_feed_counter()),
+            count_line_feeds: is_ssh,
             bell,
         };
         let write_services = Arc::clone(&services);
@@ -186,8 +191,7 @@ impl Session {
             services.shared.runtime.clone(),
             foreground,
         ));
-        let ssh_queries =
-            (connection.connection_type.as_deref() == Some("ssh")).then(Default::default);
+        let ssh_queries = is_ssh.then(Default::default);
         let pipeline =
             pipeline::start(state.clone(), write, acknowledge, Some(guard), ssh_queries)?;
         let queue_for_output = pipeline.queue.clone();
@@ -283,9 +287,29 @@ impl Session {
         }
     }
 
+    /// The watch channel that wakes the password-prompt check for every new
+    /// line, whether or not a view shows this session.
+    ///
+    /// A tab in the background still waits at its prompt, and its card has to
+    /// say so before the user looks at it.
+    pub(crate) fn subscribe_prompts(&self) -> RefreshWatch {
+        RefreshWatch {
+            receiver: self.state.prompt_refresh.subscribe(),
+            refresh: Arc::clone(&self.state.prompt_refresh),
+        }
+    }
+
     /// Whether a view currently shows this session.
     pub fn is_visible(&self) -> bool {
         self.visible.load(Ordering::Acquire)
+    }
+
+    /// The number of line feeds the parser has applied to this generation.
+    ///
+    /// Only an SSH generation counts them; a password prompt is keyed by the
+    /// count so a repeated check of the same line changes nothing.
+    pub fn line_feeds(&self) -> u64 {
+        self.state.line_feeds.load(Ordering::Relaxed)
     }
 
     /// Whether this generation can still receive input and clipboard work.
@@ -600,6 +624,9 @@ mod tests {
             visible: Arc::new(AtomicBool::new(false)),
             refresh: Arc::new(RefreshSignal::new()),
             reports: Arc::new(super::reports::Reports::new()),
+            prompt_refresh: Arc::new(super::pipeline::RefreshSignal::new()),
+            line_feeds: Arc::new(super::pipeline::line_feed_counter()),
+            count_line_feeds: false,
             bell: super::pipeline::BellNotifier::disabled(),
         };
         let acknowledged = Arc::new(AtomicUsize::new(0));
