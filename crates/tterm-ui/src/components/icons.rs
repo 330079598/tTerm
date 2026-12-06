@@ -96,6 +96,19 @@ pub const BAN: &[u8] = include_bytes!("../../assets/icons/ban.svg");
 
 pub const RADIO_TOWER: &[u8] = include_bytes!("../../assets/icons/radio-tower.svg");
 pub const SEND: &[u8] = include_bytes!("../../assets/icons/send.svg");
+
+// The notifications settings page draws these; each name is the Lucide icon
+// the React page imports.
+pub const BELL: &[u8] = include_bytes!("../../assets/icons/bell.svg");
+pub const BELL_RING: &[u8] = include_bytes!("../../assets/icons/bell-ring.svg");
+pub const CIRCLE_ALERT: &[u8] = include_bytes!("../../assets/icons/circle-alert.svg");
+pub const LAYERS: &[u8] = include_bytes!("../../assets/icons/layers.svg");
+pub const MESSAGE_SQUARE_TEXT: &[u8] = include_bytes!("../../assets/icons/message-square-text.svg");
+pub const TIMER: &[u8] = include_bytes!("../../assets/icons/timer.svg");
+pub const VOLUME_2: &[u8] = include_bytes!("../../assets/icons/volume-2.svg");
+// The agent integration rows report each CLI's install state with these.
+pub const BOT: &[u8] = include_bytes!("../../assets/icons/bot.svg");
+pub const HOURGLASS: &[u8] = include_bytes!("../../assets/icons/hourglass.svg");
 pub const PLAY: &[u8] = include_bytes!("../../assets/icons/play.svg");
 pub const PAUSE: &[u8] = include_bytes!("../../assets/icons/pause.svg");
 pub const TAGS: &[u8] = include_bytes!("../../assets/icons/tags.svg");
