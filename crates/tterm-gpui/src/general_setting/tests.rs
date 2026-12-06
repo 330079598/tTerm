@@ -1068,3 +1068,407 @@ fn the_system_integration_titles_focus_their_switches(cx: &mut TestAppContext) {
         }
     });
 }
+
+// The Maintenance rows and the Clear Session confirmation. Every test drives
+// them through an injected backend, so nothing here deletes the database of the
+// machine that runs the suite.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::maintenance::{
+    CONFIRM_ACCEPT_ID, CONFIRM_CANCEL_ID, CONFIRM_DIALOG_ID, ERROR_ID as MAINTENANCE_ERROR_ID,
+    MaintenanceBackend, MaintenanceFuture,
+};
+
+/// A Maintenance backend a test owns: it counts the calls it received, answers
+/// with the failures it was given and can hold the delete open.
+#[derive(Default)]
+struct FakeMaintenance {
+    cleared: AtomicUsize,
+    restarted: AtomicUsize,
+    clear_error: Mutex<Option<String>>,
+    restart_error: Mutex<Option<String>>,
+    /// Kept until the delete awaits it, so the busy state stays observable.
+    gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+}
+
+impl FakeMaintenance {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// A backend whose delete waits for the returned sender.
+    fn blocked() -> (Arc<Self>, tokio::sync::oneshot::Sender<()>) {
+        let (sender, gate) = tokio::sync::oneshot::channel();
+        let fake = Self {
+            gate: Mutex::new(Some(gate)),
+            ..Self::default()
+        };
+        (Arc::new(fake), sender)
+    }
+
+    fn cleared(&self) -> usize {
+        self.cleared.load(Ordering::SeqCst)
+    }
+
+    fn restarted(&self) -> usize {
+        self.restarted.load(Ordering::SeqCst)
+    }
+}
+
+impl MaintenanceBackend for FakeMaintenance {
+    fn clear_session(&self) -> MaintenanceFuture<'_> {
+        self.cleared.fetch_add(1, Ordering::SeqCst);
+        let error = self.clear_error.lock().expect("clear error").clone();
+        let gate = self.gate.lock().ok().and_then(|mut gate| gate.take());
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            match error {
+                Some(message) => Err(message),
+                None => Ok(()),
+            }
+        })
+    }
+
+    fn restart(&self) -> Result<(), String> {
+        self.restarted.fetch_add(1, Ordering::SeqCst);
+        match self.restart_error.lock().expect("restart error").clone() {
+            Some(message) => Err(message),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A view that renders the page and the confirmation above it, the way the
+/// settings page mounts the dialog over its scroll view.
+struct MaintenanceProbe {
+    setting: Entity<GeneralSetting>,
+}
+
+impl Render for MaintenanceProbe {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let section = self
+            .setting
+            .update(cx, |setting, cx| setting.section(window, cx));
+        let dialog = self
+            .setting
+            .update(cx, |setting, cx| setting.maintenance_dialog(cx));
+        gpui_kit::div()
+            .relative()
+            .size_full()
+            .child(section)
+            .children(dialog)
+    }
+}
+
+fn maintenance_editor(
+    cx: &mut TestAppContext,
+    backend: Arc<dyn MaintenanceBackend>,
+) -> (tokio::runtime::Runtime, Entity<GeneralSetting>) {
+    cx.update(gpui_kit::init);
+    cx.executor().allow_parking();
+    let runtime = runtime();
+    let config = cx.new(|_| {
+        ConfigState::with_general_settings_writer(
+            english_config(),
+            runtime.handle(),
+            Arc::new(|_| Ok(())),
+        )
+    });
+    let locale = cx.new(|_| Locale::new(Language::En));
+    let setting =
+        cx.new(|cx| GeneralSetting::with_maintenance_backend(config, locale, DARK, backend, cx));
+    (runtime, setting)
+}
+
+fn show_maintenance(
+    cx: &mut TestAppContext,
+    setting: Entity<GeneralSetting>,
+) -> &mut VisualTestContext {
+    let (_, visual) = cx.add_window_view(|_, _| MaintenanceProbe { setting });
+    // The Maintenance section is the page's last one, so the window has to be
+    // tall enough for a click on its rows to land inside their bounds.
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(900.0), gpui_kit::px(2_400.0)));
+    visual
+}
+
+fn redraw(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+fn wait_for_maintenance(visual: &mut VisualTestContext, mut done: impl FnMut(&App) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if visual.update(|_, cx| done(cx)) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the maintenance backend"
+        );
+        visual.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[gpui_kit::test]
+fn the_maintenance_section_shows_the_clear_session_and_about_rows(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeMaintenance::new());
+    let (_runtime, setting) =
+        maintenance_editor(cx, Arc::clone(&backend) as Arc<dyn MaintenanceBackend>);
+    let visual = show_maintenance(cx, setting.clone());
+    open(visual, &setting);
+    redraw(visual);
+
+    assert!(
+        visual
+            .debug_bounds(super::maintenance::SECTION_ID)
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds(super::maintenance::CLEAR_SESSION_ROW_ID)
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds(super::maintenance::ABOUT_ROW_ID)
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds(GENERAL_CLEAR_SESSION_BUTTON_ID)
+            .is_some()
+    );
+    assert!(visual.debug_bounds(GENERAL_ABOUT_BUTTON_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn clicking_about_asks_the_window_for_the_dialog(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeMaintenance::new());
+    let (_runtime, setting) = maintenance_editor(cx, backend);
+    let events = Arc::new(AtomicUsize::new(0));
+    let recorded = Arc::clone(&events);
+    cx.update(|cx| {
+        cx.subscribe(&setting, move |_, event: &GeneralSettingEvent, _| {
+            assert_eq!(*event, GeneralSettingEvent::OpenAbout);
+            recorded.fetch_add(1, Ordering::SeqCst);
+        })
+        .detach();
+    });
+    let visual = show_maintenance(cx, setting.clone());
+    open(visual, &setting);
+
+    click(visual, GENERAL_ABOUT_BUTTON_ID);
+    assert_eq!(
+        events.load(Ordering::SeqCst),
+        1,
+        "the About row asks for the dialog"
+    );
+}
+
+#[gpui_kit::test]
+fn clearing_the_session_asks_first_and_cancel_or_escape_keeps_it(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeMaintenance::new());
+    let (_runtime, setting) =
+        maintenance_editor(cx, Arc::clone(&backend) as Arc<dyn MaintenanceBackend>);
+    let visual = show_maintenance(cx, setting.clone());
+    open(visual, &setting);
+
+    click(visual, GENERAL_CLEAR_SESSION_BUTTON_ID);
+    redraw(visual);
+    visual.update(|_, cx| assert!(setting.read(cx).confirm_open()));
+    assert!(visual.debug_bounds(CONFIRM_DIALOG_ID).is_some());
+
+    click(visual, CONFIRM_CANCEL_ID);
+    visual.update(|_, cx| {
+        assert!(!setting.read(cx).confirm_open(), "Cancel dismisses it");
+        assert_eq!(backend.cleared(), 0, "Cancel clears nothing");
+    });
+    redraw(visual);
+
+    click(visual, GENERAL_CLEAR_SESSION_BUTTON_ID);
+    redraw(visual);
+    visual.update(|_, cx| assert!(setting.read(cx).confirm_open()));
+    press(visual, "escape");
+    visual.update(|window, cx| {
+        assert!(!setting.read(cx).confirm_open(), "Escape dismisses it");
+        assert!(
+            setting.read(cx).clear_session_focus().is_focused(window),
+            "the keyboard goes back to the Clear Session button"
+        );
+        assert_eq!(backend.cleared(), 0, "Escape clears nothing");
+    });
+}
+
+#[gpui_kit::test]
+fn confirming_clears_the_session_and_restarts_once(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeMaintenance::new());
+    let (_runtime, setting) =
+        maintenance_editor(cx, Arc::clone(&backend) as Arc<dyn MaintenanceBackend>);
+    let visual = show_maintenance(cx, setting.clone());
+    open(visual, &setting);
+
+    click(visual, GENERAL_CLEAR_SESSION_BUTTON_ID);
+    redraw(visual);
+    click(visual, CONFIRM_ACCEPT_ID);
+    wait_for_maintenance(visual, |cx| {
+        !setting.read(cx).is_clearing() && !setting.read(cx).confirm_open()
+    });
+
+    assert_eq!(backend.cleared(), 1);
+    assert_eq!(backend.restarted(), 1);
+    visual.update(|_, cx| {
+        assert!(setting.read(cx).maintenance_error().is_none());
+        assert!(setting.read(cx).can_close(cx));
+    });
+}
+
+#[gpui_kit::test]
+fn a_blocked_delete_disables_the_confirmation_and_a_second_click_does_nothing(
+    cx: &mut TestAppContext,
+) {
+    let (backend, release) = FakeMaintenance::blocked();
+    let (_runtime, setting) =
+        maintenance_editor(cx, Arc::clone(&backend) as Arc<dyn MaintenanceBackend>);
+    let visual = show_maintenance(cx, setting.clone());
+    open(visual, &setting);
+
+    click(visual, GENERAL_CLEAR_SESSION_BUTTON_ID);
+    redraw(visual);
+    click(visual, CONFIRM_ACCEPT_ID);
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        assert!(setting.read(cx).is_clearing());
+        assert!(setting.read(cx).confirm_open());
+        assert!(
+            !setting.read(cx).can_close(cx),
+            "a delete in flight keeps the route open"
+        );
+    });
+
+    // A second confirm while the first is still running starts no second delete.
+    click(visual, CONFIRM_ACCEPT_ID);
+    visual.run_until_parked();
+    assert_eq!(backend.cleared(), 1);
+
+    release.send(()).expect("the delete is still waiting");
+    wait_for_maintenance(visual, |cx| {
+        !setting.read(cx).is_clearing() && !setting.read(cx).confirm_open()
+    });
+    assert_eq!(backend.cleared(), 1);
+    assert_eq!(backend.restarted(), 1);
+}
+
+#[gpui_kit::test]
+fn a_failed_delete_shows_its_message_and_enables_the_button_again(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeMaintenance::new());
+    *backend.clear_error.lock().expect("clear error") = Some("the database is locked".to_string());
+    let (_runtime, setting) =
+        maintenance_editor(cx, Arc::clone(&backend) as Arc<dyn MaintenanceBackend>);
+    let visual = show_maintenance(cx, setting.clone());
+    open(visual, &setting);
+
+    click(visual, GENERAL_CLEAR_SESSION_BUTTON_ID);
+    redraw(visual);
+    click(visual, CONFIRM_ACCEPT_ID);
+    wait_for_maintenance(visual, |cx| setting.read(cx).maintenance_error().is_some());
+    redraw(visual);
+
+    visual.update(|_, cx| {
+        assert_eq!(
+            setting.read(cx).maintenance_error(),
+            Some("the database is locked")
+        );
+        assert!(!setting.read(cx).is_clearing());
+        assert!(setting.read(cx).confirm_open(), "the dialog stays up");
+        assert_eq!(backend.restarted(), 0, "a failed delete restarts nothing");
+    });
+    assert!(
+        visual.debug_bounds(MAINTENANCE_ERROR_ID).is_some(),
+        "the failure is visible in the confirmation"
+    );
+
+    // The button works again: a second confirm asks the backend once more.
+    *backend.clear_error.lock().expect("clear error") = None;
+    click(visual, CONFIRM_ACCEPT_ID);
+    wait_for_maintenance(visual, |cx| !setting.read(cx).confirm_open());
+    assert_eq!(backend.cleared(), 2);
+    assert_eq!(backend.restarted(), 1);
+}
+
+#[gpui_kit::test]
+fn a_failed_restart_reports_its_message_after_the_delete(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeMaintenance::new());
+    *backend.restart_error.lock().expect("restart error") =
+        Some("the process manager refused".to_string());
+    let (_runtime, setting) =
+        maintenance_editor(cx, Arc::clone(&backend) as Arc<dyn MaintenanceBackend>);
+    let visual = show_maintenance(cx, setting.clone());
+    open(visual, &setting);
+
+    click(visual, GENERAL_CLEAR_SESSION_BUTTON_ID);
+    redraw(visual);
+    click(visual, CONFIRM_ACCEPT_ID);
+    wait_for_maintenance(visual, |cx| setting.read(cx).maintenance_error().is_some());
+    redraw(visual);
+
+    visual.update(|_, cx| {
+        assert_eq!(
+            setting.read(cx).maintenance_error(),
+            Some("the process manager refused")
+        );
+        assert!(!setting.read(cx).confirm_open());
+    });
+    assert!(
+        visual.debug_bounds(MAINTENANCE_ERROR_ID).is_some(),
+        "the failure is visible in the section"
+    );
+}
+
+#[gpui_kit::test]
+fn the_maintenance_titles_focus_their_buttons(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeMaintenance::new());
+    let (_runtime, setting) = maintenance_editor(cx, backend);
+    let visual = show_maintenance(cx, setting.clone());
+    open(visual, &setting);
+
+    visual.update(|window, cx| {
+        let targets = {
+            let page = setting.read(cx);
+            [
+                (
+                    keys::about::SETTINGS_MAINTENANCE,
+                    page.text(cx, keys::about::SETTINGS_MAINTENANCE),
+                    page.clear_session_focus().clone(),
+                ),
+                (
+                    keys::about::SETTINGS_CLEAR_SESSION,
+                    page.text(cx, keys::about::SETTINGS_CLEAR_SESSION),
+                    page.clear_session_focus().clone(),
+                ),
+                (
+                    keys::about::SETTINGS_ABOUT,
+                    page.text(cx, keys::about::SETTINGS_ABOUT),
+                    page.about_focus().clone(),
+                ),
+            ]
+        };
+        for (key, title, focus) in targets {
+            assert!(
+                setting.update(cx, |setting, cx| {
+                    setting.focus_search_result(&title, window, cx)
+                }),
+                "{} names a maintenance row",
+                key.as_str()
+            );
+            assert!(
+                focus.is_focused(window),
+                "{} focuses its own button",
+                key.as_str()
+            );
+        }
+    });
+}

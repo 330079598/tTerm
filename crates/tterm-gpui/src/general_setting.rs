@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FocusHandle, Task, Window};
+use gpui_kit::{App, Context, Entity, EventEmitter, FocusHandle, Task, Window};
 use tterm_core::background::CloseBehavior;
 use tterm_core::config::AppConfig;
 use tterm_core::config::general_file::GeneralSettingsEdit;
@@ -22,6 +22,17 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::services::AppServices;
 use tterm_ui::tokens::theme::Theme;
 
+// The Clear Session confirmation is mounted by the settings page, which lands
+// with the About dialog wiring. Until then only the tests reach it, so the
+// marker removes itself once that change lands.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the settings page mounts the Clear Session confirmation in Wave 3"
+    )
+)]
+mod maintenance;
 mod system_integration;
 mod transfer_limits;
 mod view;
@@ -31,6 +42,9 @@ mod tests;
 
 use crate::config_state::ConfigState;
 use crate::locale::Locale;
+#[cfg(test)]
+use maintenance::MaintenanceBackend;
+use maintenance::{Maintenance, OfflineMaintenanceBackend};
 #[cfg(test)]
 use system_integration::SystemIntegrationBackend;
 use system_integration::{OfflineSystemIntegrationBackend, SystemIntegration};
@@ -57,6 +71,17 @@ pub(crate) const BACKGROUND_SECTION_ID: &str = "settings-general-background";
 pub(crate) const CLOSE_ASK_ID: &str = "settings-general-close-ask";
 pub(crate) const CLOSE_TRAY_ID: &str = "settings-general-close-tray";
 pub(crate) const CLOSE_QUIT_ID: &str = "settings-general-close-quit";
+pub(crate) const GENERAL_CLEAR_SESSION_BUTTON_ID: &str = "settings-general-clear-session";
+pub(crate) const GENERAL_ABOUT_BUTTON_ID: &str = "settings-general-about";
+
+/// An event the page raises for the window that mounts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GeneralSettingEvent {
+    /// The Maintenance row asks for the window's About dialog.
+    OpenAbout,
+}
+
+impl EventEmitter<GeneralSettingEvent> for GeneralSetting {}
 
 /// The saved choices the page renders, read once per frame.
 ///
@@ -129,6 +154,8 @@ pub(crate) struct GeneralSetting {
     /// The `tterm` command and folder-menu rows, which reach the platform
     /// asynchronously.
     system_integration: Entity<SystemIntegration>,
+    /// The Clear Session and About rows, and their confirmation.
+    maintenance: Maintenance,
 }
 
 impl GeneralSetting {
@@ -145,6 +172,10 @@ impl GeneralSetting {
         cx: &mut Context<Self>,
     ) -> Self {
         let runtime = config.read(cx).runtime().clone();
+        let maintenance = match &services {
+            Some(services) => Maintenance::live(services, cx),
+            None => Maintenance::new(Arc::new(OfflineMaintenanceBackend), cx),
+        };
         let system_integration = cx.new(|cx| match services {
             Some(services) => {
                 SystemIntegration::live(&services, runtime, locale.clone(), theme, cx)
@@ -157,7 +188,7 @@ impl GeneralSetting {
                 cx,
             ),
         });
-        Self::with_system_integration(config, locale, theme, system_integration, cx)
+        Self::with_system_integration(config, locale, theme, system_integration, maintenance, cx)
     }
 
     /// Creates the page with a System integration backend a test supplies, so
@@ -173,7 +204,32 @@ impl GeneralSetting {
         let runtime = config.read(cx).runtime().clone();
         let system_integration =
             cx.new(|cx| SystemIntegration::new(backend, runtime, locale.clone(), theme, cx));
-        Self::with_system_integration(config, locale, theme, system_integration, cx)
+        let maintenance = Maintenance::new(Arc::new(OfflineMaintenanceBackend), cx);
+        Self::with_system_integration(config, locale, theme, system_integration, maintenance, cx)
+    }
+
+    /// Creates the page with a Maintenance backend a test supplies, so clearing
+    /// the session never reaches the database of the machine running the test.
+    #[cfg(test)]
+    pub(crate) fn with_maintenance_backend(
+        config: Entity<ConfigState>,
+        locale: Entity<Locale>,
+        theme: Theme,
+        backend: Arc<dyn MaintenanceBackend>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let runtime = config.read(cx).runtime().clone();
+        let system_integration = cx.new(|cx| {
+            SystemIntegration::new(
+                Arc::new(OfflineSystemIntegrationBackend),
+                runtime,
+                locale.clone(),
+                theme,
+                cx,
+            )
+        });
+        let maintenance = Maintenance::new(backend, cx);
+        Self::with_system_integration(config, locale, theme, system_integration, maintenance, cx)
     }
 
     fn with_system_integration(
@@ -181,6 +237,7 @@ impl GeneralSetting {
         locale: Entity<Locale>,
         theme: Theme,
         system_integration: Entity<SystemIntegration>,
+        maintenance: Maintenance,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&config, |_, _, cx| cx.notify()).detach();
@@ -204,6 +261,7 @@ impl GeneralSetting {
             close_behavior_focus: cx.focus_handle(),
             transfer: None,
             system_integration,
+            maintenance,
         }
     }
 
@@ -242,6 +300,7 @@ impl GeneralSetting {
         self.open = false;
         self.error = None;
         self.transfer = None;
+        self.maintenance.close_page();
         self.system_integration
             .update(cx, |section, cx| section.close_page(cx));
         cx.notify();
@@ -250,7 +309,7 @@ impl GeneralSetting {
 
     /// Whether the route may close without dropping a pending write.
     pub(crate) fn can_close(&self, cx: &App) -> bool {
-        !self.saving && self.system_integration.read(cx).can_close()
+        !self.saving && self.maintenance.can_close() && self.system_integration.read(cx).can_close()
     }
 
     /// Whether the page was opened for this settings visit.
@@ -335,6 +394,15 @@ impl GeneralSetting {
             ),
             (keys::general::BACKGROUND_TITLE, &self.close_behavior_focus),
             (keys::general::CLOSE_BEHAVIOR, &self.close_behavior_focus),
+            (
+                keys::about::SETTINGS_MAINTENANCE,
+                &self.maintenance.clear_focus,
+            ),
+            (
+                keys::about::SETTINGS_CLEAR_SESSION,
+                &self.maintenance.clear_focus,
+            ),
+            (keys::about::SETTINGS_ABOUT, &self.maintenance.about_focus),
         ];
         for (key, focus) in targets {
             if self.text(cx, key) == title {
@@ -435,5 +503,30 @@ impl GeneralSetting {
         cx: &App,
     ) -> gpui_kit::FocusHandle {
         self.system_integration.read(cx).focus_handle(kind)
+    }
+
+    /// The focus stop of the Clear Session button.
+    pub(crate) fn clear_session_focus(&self) -> &gpui_kit::FocusHandle {
+        &self.maintenance.clear_focus
+    }
+
+    /// The focus stop of the About button.
+    pub(crate) fn about_focus(&self) -> &gpui_kit::FocusHandle {
+        &self.maintenance.about_focus
+    }
+
+    /// Whether the Clear Session confirmation is on screen.
+    pub(crate) fn confirm_open(&self) -> bool {
+        self.maintenance.confirm_open()
+    }
+
+    /// Whether the session delete is in flight.
+    pub(crate) fn is_clearing(&self) -> bool {
+        self.maintenance.is_clearing()
+    }
+
+    /// The message a failed delete or restart reported.
+    pub(crate) fn maintenance_error(&self) -> Option<&str> {
+        self.maintenance.error()
     }
 }

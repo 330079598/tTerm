@@ -158,6 +158,7 @@ impl GeneralSetting {
             .child(self.startup_section(values, cx))
             .child(self.background_section(values, cx))
             .child(system_integration)
+            .child(self.maintenance_section(cx))
     }
 
     fn language_section(&self, language: Language, cx: &mut Context<Self>) -> impl IntoElement {

@@ -1,6 +1,17 @@
 //! The tTerm GPUI client's code, shared by the binary and the examples.
 
 pub mod app_window;
+// Nothing outside the tests mounts the dialog yet: the settings page and the
+// window that owns it gain the About menu entry and the settings row in the
+// same change. The marker removes itself once that lands.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the window mounts the About dialog with its menu entry in Wave 3"
+    )
+)]
+mod about_dialog;
 mod appearance_setting;
 pub mod broadcast;
 #[cfg(debug_assertions)]
