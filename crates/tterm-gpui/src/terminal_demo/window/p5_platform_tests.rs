@@ -1,0 +1,286 @@
+//! Window tests for the platform event routes: launch folders, notification
+//! clicks and the tray's page requests.
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext};
+use tokio::sync::mpsc::UnboundedReceiver;
+use tterm_core::config::AppConfig;
+use tterm_core::events::AppEvent;
+use tterm_core::events::background::BackgroundEvent;
+use tterm_core::events::notification::ActivatedPayload;
+use tterm_core::i18n::keys;
+use tterm_core::i18n::language::Language;
+use tterm_core::launch_dir::open_from_second_launch;
+use tterm_core::services::AppServices;
+use tterm_core::workspace::tab::TabType;
+
+use super::session_workspace;
+use super::*;
+use crate::app_window::state::{SaveQueue, WindowGeometry};
+use crate::app_window::theme;
+use crate::config_state::ConfigState;
+use crate::locale::{Locale, LocaleGlobal};
+use crate::terminal_demo::binding::SessionManager;
+use crate::terminal_demo::command::CommandSpec;
+use crate::terminal_demo::keymap::{KeymapRouter, encoder_config};
+use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::window::{Prototype, PrototypeStartup};
+
+fn test_shell() -> CommandSpec {
+    #[cfg(windows)]
+    let (program, args) = (
+        "cmd.exe",
+        vec![
+            "/d".into(),
+            "/q".into(),
+            "/k".into(),
+            "prompt".into(),
+            "P5PLATFORM".into(),
+        ],
+    );
+    #[cfg(not(windows))]
+    let (program, args) = (
+        "/usr/bin/env",
+        vec![
+            "PS1=P5PLATFORM".into(),
+            "ENV=".into(),
+            "/bin/sh".into(),
+            "-i".into(),
+        ],
+    );
+    CommandSpec::Program {
+        program: program.into(),
+        args,
+    }
+}
+
+fn make_workspace(
+    runtime: &GpuiRuntime,
+    events: UnboundedReceiver<AppEvent>,
+    cx: &mut Context<Prototype>,
+) -> Prototype {
+    let config = AppConfig::default();
+    let keymap = Rc::new(KeymapRouter::new(&config.keymap, cfg!(target_os = "macos")));
+    let locale = cx.new(|_| Locale::new(Language::En));
+    LocaleGlobal::set(cx, locale.clone());
+    let handle = runtime._runtime.handle();
+    let queue = SaveQueue::start(handle, Arc::new(|_| Ok(())));
+    let geometry = cx.new(|_| WindowGeometry::new(None, Default::default(), queue));
+    let config = cx.new(|_| ConfigState::new(config, handle));
+    Prototype::new(
+        cx,
+        PrototypeStartup {
+            command: test_shell(),
+            workspace: session_workspace::test_startup(handle),
+            sessions: Rc::new(SessionManager::new(
+                runtime.services.clone(),
+                Default::default(),
+            )),
+            events,
+            keyboard: encoder_config(cfg!(target_os = "macos"), false),
+            keymap,
+            locale,
+            config,
+            theme: theme::default_theme(),
+        },
+        geometry,
+    )
+}
+
+fn open_window<'a>(
+    cx: &'a mut TestAppContext,
+    runtime: &mut GpuiRuntime,
+) -> (Entity<Prototype>, &'a mut VisualTestContext) {
+    let core_events = std::mem::replace(
+        &mut runtime.events,
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_terminal_view::view::bind_keys(cx);
+    });
+    cx.add_window_view(|_, cx| make_workspace(runtime, core_events, cx))
+}
+
+fn pump_until(
+    visual: &mut VisualTestContext,
+    what: &str,
+    mut condition: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        visual.run_until_parked();
+        if condition(visual) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn emit(services: &Arc<AppServices>, event: AppEvent) {
+    services
+        .shared
+        .events
+        .emit(event)
+        .expect("the event loop accepts the event");
+}
+
+fn tab_count(visual: &mut VisualTestContext, root: &Entity<Prototype>) -> usize {
+    visual.update(|_, cx| root.read(cx).tabs.len())
+}
+
+#[gpui_kit::test]
+fn a_queued_existing_launch_dir_opens_a_local_tab_at_that_directory_in_launch_dir(
+    cx: &mut TestAppContext,
+) {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let directory = temp.path().to_string_lossy().into_owned();
+    let mut runtime = test_runtime();
+    let services = Arc::clone(&runtime.services);
+    let (root, visual) = open_window(cx, &mut runtime);
+    let initial = visual.update(|_, cx| root.read(cx).tabs.active_id());
+
+    open_from_second_launch(
+        &services.app.launch_dirs,
+        services.shared.events.as_ref(),
+        &["tterm".to_string(), directory.clone()],
+        &directory,
+    );
+
+    pump_until(visual, "the launch folder tab", |visual| {
+        tab_count(visual, &root) == 2
+    });
+    visual.update(|_, cx| {
+        let prototype = root.read(cx);
+        let active = prototype.tabs.active_id();
+        assert_ne!(active, initial, "the new folder tab must become active");
+        let tab = prototype.tabs.active();
+        assert_eq!(tab.saved().tab_type, TabType::Terminal);
+        assert_eq!(
+            tab.saved()
+                .connection
+                .as_ref()
+                .and_then(|connection| connection.cwd.as_deref()),
+            Some(directory.as_str()),
+            "the shell must start in the folder the launch named"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_missing_launch_dir_pushes_a_destructive_toast_and_opens_no_tab(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let missing = temp
+        .path()
+        .join("p5-platform-missing")
+        .to_string_lossy()
+        .into_owned();
+    let mut runtime = test_runtime();
+    let services = Arc::clone(&runtime.services);
+    let (root, visual) = open_window(cx, &mut runtime);
+    let initial_tabs = tab_count(visual, &root);
+
+    open_from_second_launch(
+        &services.app.launch_dirs,
+        services.shared.events.as_ref(),
+        &["tterm".to_string(), missing],
+        &temp.path().to_string_lossy(),
+    );
+
+    let title = visual.update(|_, cx| {
+        root.read(cx)
+            .ui
+            .locale
+            .read(cx)
+            .text(keys::LAUNCH_DIR_NOT_FOUND_TITLE)
+            .expect("the translated title")
+    });
+    pump_until(visual, "the missing folder toast", |visual| {
+        visual.update(|_, cx| {
+            root.read(cx)
+                .ui
+                .toast_center
+                .read(cx)
+                .titles()
+                .contains(&title.as_str())
+        })
+    });
+    assert_eq!(
+        tab_count(visual, &root),
+        initial_tabs,
+        "a missing folder must not leave a broken tab"
+    );
+}
+
+#[gpui_kit::test]
+fn a_notification_click_closes_settings_and_focuses_the_named_tab(cx: &mut TestAppContext) {
+    let mut runtime = test_runtime();
+    let services = Arc::clone(&runtime.services);
+    let (root, visual) = open_window(cx, &mut runtime);
+    let (wanted, focus, initial_active) = visual.update(|_, cx| {
+        let prototype = root.read(cx);
+        let tab = prototype.tabs.active();
+        let binding = tab.binding.as_ref().expect("the tab has a live session");
+        (
+            binding.tab_id().to_string(),
+            tab.view.clone(),
+            prototype.tabs.active_id(),
+        )
+    });
+
+    visual.update(|window, cx| {
+        root.update(cx, |prototype, cx| prototype.open_settings(window, cx));
+    });
+    assert!(visual.update(|_, cx| root.read(cx).settings_is_open()));
+
+    emit(
+        &services,
+        AppEvent::Notification(
+            tterm_core::events::notification::NotificationEvent::Activated(ActivatedPayload {
+                tab_id: Some(wanted),
+            }),
+        ),
+    );
+
+    pump_until(visual, "the notification route", |visual| {
+        !visual.update(|_, cx| root.read(cx).settings_is_open())
+    });
+    visual.update(|window, cx| {
+        assert_eq!(root.read(cx).tabs.active_id(), initial_active);
+        assert!(
+            focus.read(cx).focus_handle().is_focused(window),
+            "the notified terminal must own the keyboard"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn tray_page_requests_open_port_forwarding_and_then_settings(cx: &mut TestAppContext) {
+    let mut runtime = test_runtime();
+    let services = Arc::clone(&runtime.services);
+    let (root, visual) = open_window(cx, &mut runtime);
+
+    emit(
+        &services,
+        AppEvent::Background(BackgroundEvent::OpenTunnels),
+    );
+    pump_until(visual, "the Port Forwarding page", |visual| {
+        visual.update(|_, cx| root.read(cx).tunnel_page_is_open())
+    });
+
+    emit(
+        &services,
+        AppEvent::Background(BackgroundEvent::CheckUpdates),
+    );
+    pump_until(visual, "the Settings page", |visual| {
+        visual.update(|_, cx| {
+            let prototype = root.read(cx);
+            prototype.settings_is_open() && !prototype.tunnel_page_is_open()
+        })
+    });
+}

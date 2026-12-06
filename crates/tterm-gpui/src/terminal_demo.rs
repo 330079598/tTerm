@@ -33,7 +33,7 @@ mod automation;
 mod field;
 
 use command::CommandSpec;
-use runtime::GpuiRuntime;
+use runtime::{GpuiRuntime, Startup};
 
 /// Writes the headless production settings capture.
 ///
@@ -89,18 +89,32 @@ pub fn run() {
             std::process::exit(2);
         }
     };
+    let single_instance = command.uses_saved_workspace();
     let GpuiRuntime {
         services,
         events,
         bridge,
         _runtime,
-    } = match runtime::start() {
-        Ok(runtime) => runtime,
+        _instance,
+    } = match runtime::start(single_instance) {
+        Ok(Startup::Forwarded) => return,
+        Ok(Startup::Ready(runtime)) => *runtime,
         Err(error) => {
             eprintln!("tterm-gpui: {error}");
             std::process::exit(1);
         }
     };
+    let paths = std::sync::Arc::clone(&services.shared.paths);
     window::production::run_window(command, services, events, bridge);
     drop(_runtime);
+    // Release the single-instance lock before a relaunch tries to take it.
+    drop(_instance);
+    if runtime::exit::restart_requested() {
+        runtime::exit::clear_restart_request();
+        if let Err(error) = runtime::exit::relaunch() {
+            eprintln!("tterm-gpui: {error}");
+        }
+    } else {
+        tterm_core::launch_dir::forget_startup_dir(&paths);
+    }
 }

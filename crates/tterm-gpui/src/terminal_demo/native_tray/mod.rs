@@ -1,0 +1,385 @@
+//! The native tray icon the GPUI client installs from its application thread.
+//!
+//! The platform rules where an icon may live decide the shape of this module.
+//! macOS needs a running `NSApplication` on the main thread before an
+//! `NSStatusItem` exists, and Windows needs a running message loop; creating
+//! one earlier is what makes fullscreen apps misbehave. No caller therefore
+//! touches the native icon directly. [`TrayHandle`] can be cloned into any
+//! thread and only queues [`HostCommand`] values, while the [`TrayHost`] that
+//! owns the icon stays on the application thread, where the caller drives it
+//! with [`TrayHost::recv`] and [`TrayHost::apply`] once the event loop runs.
+//!
+//! Clicks and menu choices leave the process through the platform's own
+//! channels. tray-icon and muda allow installing those handlers once per
+//! process, so the handlers installed by [`channel`] read the newest actions
+//! queue from a process-wide slot instead of capturing one.
+
+mod icon;
+mod menu;
+#[cfg(test)]
+mod tests;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Once};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+#[cfg(not(target_os = "linux"))]
+use tray_icon::TrayIconBuilder;
+use tray_icon::menu::MenuEvent;
+use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
+use tterm_platform::tray::{Tray, TrayModel};
+
+/// The action a left click sends; it is the id the client's tray policy
+/// already handles as "bring the window back".
+const SHOW_ACTION: &str = "tray-show";
+
+/// The action the core uses to refresh the tooltip and tunnel menu when the
+/// pointer enters the icon, before the menu opens.
+pub(super) const HOVER_ACTION: &str = "tray-hover";
+
+/// One change the application thread applies to the native tray icon.
+pub enum HostCommand {
+    /// Installs the icon with this menu, or replaces the menu of the icon that
+    /// is already installed.
+    Present(TrayModel),
+    /// Removes the icon until the next [`HostCommand::Present`].
+    Remove,
+    /// Sets the tooltip on the installed icon and on every icon created later.
+    SetTooltip(String),
+    /// Switches between the base icon and the red-dot icon without recreating
+    /// the installed tray.
+    SetAttention(bool),
+    /// Runs a closure on the application thread.
+    Dispatch(Box<dyn FnOnce() + Send>),
+}
+
+/// What the handle can report without waiting for the application thread.
+#[derive(Default)]
+struct Shared {
+    /// Whether the last applied `Present` succeeded and no removal is pending.
+    present: AtomicBool,
+    /// Whether the icon should show the red attention dot.
+    attention: AtomicBool,
+    /// The last failure the application thread could not return to a caller.
+    error: Mutex<Option<String>>,
+}
+
+impl Shared {
+    fn record_error(&self, error: String) {
+        *self
+            .error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+    }
+
+    fn take_error(&self) -> Option<String> {
+        self.error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+}
+
+/// The actions queue clicks and menu choices are forwarded to. The handlers
+/// are process-wide, so the newest channel owns it.
+static ACTIONS: Mutex<Option<UnboundedSender<String>>> = Mutex::new(None);
+static FORWARDING: Once = Once::new();
+
+/// Creates the handle and the host that applies what the handle queues.
+///
+/// No native icon is created here. The caller creates the channel before the
+/// event loop starts and applies the first `Present` only after it runs.
+pub fn channel(actions: UnboundedSender<String>) -> (TrayHandle, TrayHost) {
+    let (commands, receiver) = mpsc::unbounded_channel();
+    let shared = Arc::new(Shared::default());
+    forward_events_to(actions);
+    (
+        TrayHandle {
+            commands,
+            shared: shared.clone(),
+        },
+        TrayHost {
+            commands: receiver,
+            shared,
+            icon: None,
+            tooltip: None,
+            attention: false,
+        },
+    )
+}
+
+/// The delivery end of the tray, cloneable into any thread.
+#[derive(Clone)]
+pub struct TrayHandle {
+    commands: UnboundedSender<HostCommand>,
+    shared: Arc<Shared>,
+}
+
+impl TrayHandle {
+    /// Queues the menu the application prepared.
+    ///
+    /// The handle reports presence only once the host has applied it.
+    pub fn present(&self, model: TrayModel) -> Result<(), String> {
+        Tray::present(self, model)
+    }
+
+    /// Queues the removal and stops reporting an icon as present immediately.
+    pub fn remove(&self) -> Result<(), String> {
+        Tray::remove(self)
+    }
+
+    /// Queues a tooltip for the installed icon and for every later one.
+    pub fn set_tooltip(&self, text: String) -> Result<(), String> {
+        Tray::set_tooltip(self, text)
+    }
+
+    /// Shows or hides the red dot that marks unseen notifications.
+    pub fn set_attention(&self, attention: bool) -> Result<(), String> {
+        let was = self.shared.attention.swap(attention, Ordering::SeqCst);
+        if was == attention {
+            return Ok(());
+        }
+        if let Err(error) = self.send(HostCommand::SetAttention(attention)) {
+            self.shared.attention.store(was, Ordering::SeqCst);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Whether the next applied icon shows the red attention dot.
+    pub fn attention(&self) -> bool {
+        self.shared.attention.load(Ordering::SeqCst)
+    }
+
+    /// Queues a closure the host runs on the application thread.
+    pub fn dispatch(&self, task: Box<dyn FnOnce() + Send>) -> Result<(), String> {
+        Tray::dispatch(self, task)
+    }
+
+    /// Whether the last applied `Present` succeeded, excluding a queued
+    /// removal.
+    pub fn is_present(&self) -> bool {
+        Tray::is_present(self)
+    }
+
+    /// Takes the failure the host could not return to a caller.
+    pub fn take_error(&self) -> Option<String> {
+        self.shared.take_error()
+    }
+
+    fn send(&self, command: HostCommand) -> Result<(), String> {
+        self.commands
+            .send(command)
+            .map_err(|_| "The tray host is no longer running".to_string())
+    }
+}
+
+impl Tray for TrayHandle {
+    fn dispatch(&self, task: Box<dyn FnOnce() + Send>) -> Result<(), String> {
+        self.send(HostCommand::Dispatch(task))
+    }
+
+    fn present(&self, model: TrayModel) -> Result<(), String> {
+        self.send(HostCommand::Present(model))
+    }
+
+    fn remove(&self) -> Result<(), String> {
+        // Clearing first makes the GUI minimize as soon as removal is queued,
+        // even before the host applies it.
+        self.shared.present.swap(false, Ordering::SeqCst);
+        self.send(HostCommand::Remove)
+    }
+
+    fn is_present(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            // tray-icon's Linux backend only shows an icon when a
+            // StatusNotifier watcher owns the bus name. Nothing here can
+            // prove that watcher exists, so reporting an icon as present
+            // would let the window hide with no way back. Linux therefore
+            // always follows the minimize path.
+            false
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.shared.present.load(Ordering::SeqCst)
+        }
+    }
+
+    fn set_tooltip(&self, text: String) -> Result<(), String> {
+        self.send(HostCommand::SetTooltip(text))
+    }
+}
+
+/// The native end of the tray, owned by the thread that runs the event loop.
+pub struct TrayHost {
+    commands: UnboundedReceiver<HostCommand>,
+    shared: Arc<Shared>,
+    /// The installed icon; dropping it removes it from the system tray.
+    icon: Option<TrayIcon>,
+    /// The tooltip the next icon is created with.
+    tooltip: Option<String>,
+    /// Whether the installed icon shows the red attention dot.
+    attention: bool,
+}
+
+impl TrayHost {
+    /// Waits for the next command to apply.
+    pub async fn recv(&mut self) -> Option<HostCommand> {
+        self.commands.recv().await
+    }
+
+    /// Applies one command on the calling thread, which must be the
+    /// application thread, and records every failure it cannot return.
+    pub fn apply(&mut self, command: HostCommand) {
+        match command {
+            HostCommand::Present(model) => self.present(model),
+            HostCommand::Remove => self.remove(),
+            HostCommand::SetTooltip(text) => self.set_tooltip(text),
+            HostCommand::SetAttention(attention) => self.set_attention(attention),
+            HostCommand::Dispatch(task) => task(),
+        }
+    }
+
+    fn present(&mut self, model: TrayModel) {
+        let menu = match menu::build_menu(&model.entries) {
+            Ok(menu) => menu,
+            Err(error) => return self.shared.record_error(error),
+        };
+        #[cfg(target_os = "linux")]
+        {
+            // Build the same menu so menu policy stays identical everywhere,
+            // but never create the native icon: without a proven
+            // StatusNotifier watcher it would not appear, and presence would
+            // be a lie that hides the window unreachably.
+            let _ = menu;
+            self.shared.present.store(false, Ordering::SeqCst);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            if let Some(icon) = self.icon.as_ref() {
+                // Replacing the menu keeps the installed icon, and with it the
+                // placement the user gave it.
+                icon.set_menu(Some(Box::new(menu)));
+            } else {
+                match self.create(menu) {
+                    Ok(icon) => self.icon = Some(icon),
+                    Err(error) => return self.shared.record_error(error),
+                }
+            }
+            self.shared.present.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn create(&self, menu: tray_icon::menu::Menu) -> Result<TrayIcon, String> {
+        let mut builder = TrayIconBuilder::new()
+            .with_icon(icon::icon(self.attention)?)
+            .with_menu(Box::new(menu))
+            // macOS menu bar items open their menu with the left click. On the
+            // other platforms the left click asks the application for the
+            // window and the menu opens on the right click.
+            .with_menu_on_left_click(cfg!(target_os = "macos"));
+        if let Some(tooltip) = self.tooltip.as_deref() {
+            builder = builder.with_tooltip(tooltip);
+        }
+        builder
+            .build()
+            .map_err(|error| format!("Failed to create the tray icon: {error}"))
+    }
+
+    fn remove(&mut self) {
+        // Dropping the icon is what removes it from the system tray.
+        self.icon = None;
+        self.shared.present.swap(false, Ordering::SeqCst);
+    }
+
+    fn set_tooltip(&mut self, text: String) {
+        if let Some(icon) = self.icon.as_ref()
+            && let Err(error) = icon.set_tooltip(Some(text.as_str()))
+        {
+            self.shared
+                .record_error(format!("Failed to set the tray tooltip: {error}"));
+        }
+        // The next icon is created with the tooltip even when no icon could
+        // take it now.
+        self.tooltip = Some(text);
+    }
+
+    fn set_attention(&mut self, attention: bool) {
+        self.attention = attention;
+        self.shared.attention.store(attention, Ordering::SeqCst);
+        let Some(icon) = self.icon.as_ref() else {
+            return;
+        };
+        match icon::icon(attention).and_then(|artwork| {
+            icon.set_icon(Some(artwork))
+                .map_err(|error| format!("Failed to update the tray icon: {error}"))
+        }) {
+            Ok(()) => {}
+            Err(error) => self.shared.record_error(error),
+        }
+    }
+}
+
+impl Drop for TrayHost {
+    fn drop(&mut self) {
+        // The icon lives exactly as long as the host that created it, so the
+        // drop removes it from the system tray.
+        self.icon = None;
+        self.shared.present.swap(false, Ordering::SeqCst);
+    }
+}
+
+/// Points the process-wide tray handlers at the newest host's actions queue.
+///
+/// The handlers are installed once, so the queue is read from [`ACTIONS`]
+/// rather than captured by them.
+fn forward_events_to(actions: UnboundedSender<String>) {
+    *ACTIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(actions);
+    FORWARDING.call_once(|| {
+        TrayIconEvent::set_event_handler(Some(|event| {
+            if let Some(action) = tray_action(&event) {
+                forward(action);
+            }
+        }));
+        MenuEvent::set_event_handler(Some(|event| forward(menu_action(&event))));
+    });
+}
+
+fn forward(action: String) {
+    if let Some(actions) = ACTIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+    {
+        let _ = actions.send(action);
+    }
+}
+
+/// The action one tray icon event sends, if the application handles it.
+fn tray_action(event: &TrayIconEvent) -> Option<String> {
+    match event {
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } => Some(SHOW_ACTION.to_string()),
+        // A double click is the older way to ask for the window, and some
+        // desktop environments still send it instead of a click.
+        TrayIconEvent::DoubleClick {
+            button: MouseButton::Left,
+            ..
+        } => Some(SHOW_ACTION.to_string()),
+        // Hovering comes before the tooltip and the menu; bring both up to
+        // date, including tunnels changed by a sync or an import.
+        TrayIconEvent::Enter { .. } => Some(HOVER_ACTION.to_string()),
+        _ => None,
+    }
+}
+
+/// The action one menu event sends: the id the client gave the entry.
+fn menu_action(event: &MenuEvent) -> String {
+    event.id().0.clone()
+}

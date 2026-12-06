@@ -60,11 +60,15 @@ pub(crate) fn run_window(
         Platform::current(),
     );
     let app_id = services.shared.identity.identifier.clone();
+    #[cfg(target_os = "macos")]
+    let app_name = services.shared.identity.name.clone();
     let mut bridge = bridge;
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
         tterm_ui::init(cx);
         let locale = cx.new(|_| Locale::new(language));
+        #[cfg(target_os = "macos")]
+        let menu_app_name = app_name.clone();
         let config = cx.new(|_| ConfigState::new(app_config, &services.shared.runtime));
         config.update(cx, |state, cx| state.discover_shells(cx));
         LocaleGlobal::set(cx, locale.clone());
@@ -124,6 +128,8 @@ pub(crate) fn run_window(
             if let Some(bridge) = bridge.take() {
                 native_bridge::install(cx, handle, prototype.clone(), bridge);
             }
+            #[cfg(target_os = "macos")]
+            macos_menu::install(cx, prototype.clone(), menu_app_name);
             start_auto_tunnels(cx, &prototype);
             #[cfg(all(feature = "automation", debug_assertions))]
             if crate::terminal_demo::field::is_armed() {
@@ -133,6 +139,123 @@ pub(crate) fn run_window(
             }
         }
     });
+}
+
+/// The native macOS menu bar and Dock reopen handling.
+#[cfg(target_os = "macos")]
+mod macos_menu {
+    use super::*;
+    use gpui_kit::{KeyBinding, Menu, MenuItem, OsAction};
+
+    gpui_kit::actions!(
+        tterm_gpui_menu,
+        [
+            OpenSettings,
+            QuitApp,
+            HideApp,
+            HideOthers,
+            ShowAll,
+            MinimizeWindow,
+            ZoomWindow,
+            EditCut,
+            EditCopy,
+            EditPaste,
+            EditSelectAll,
+            EditUndo,
+            EditRedo
+        ]
+    );
+
+    /// Installs the application, Edit and Window menus and the Dock reopen
+    /// handler. The Quit item and Cmd+Q both run the window's quit gate.
+    pub(super) fn install(cx: &mut App, root: Entity<Prototype>, app_name: String) {
+        cx.bind_keys([
+            KeyBinding::new("cmd-,", OpenSettings, None),
+            KeyBinding::new("cmd-q", QuitApp, None),
+        ]);
+        let settings_root = root.clone();
+        cx.on_action(move |_: &OpenSettings, cx| {
+            with_main_window(cx, &settings_root, |prototype, window, cx| {
+                prototype.open_settings(window, cx);
+            });
+        });
+        let quit_root = root.clone();
+        cx.on_action(move |_: &QuitApp, cx| {
+            with_main_window(cx, &quit_root, |prototype, _window, cx| {
+                prototype.handle_quit_requested(cx);
+            });
+        });
+        cx.on_action(|_: &HideApp, cx| cx.hide());
+        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        let minimize_root = root.clone();
+        cx.on_action(move |_: &MinimizeWindow, cx| {
+            with_main_window(cx, &minimize_root, |_prototype, window, _cx| {
+                window.minimize_window();
+            });
+        });
+        let zoom_root = root.clone();
+        cx.on_action(move |_: &ZoomWindow, cx| {
+            with_main_window(cx, &zoom_root, |_prototype, window, _cx| {
+                window.zoom_window();
+            });
+        });
+        // The edit items use AppKit's own selectors; the handlers keep the
+        // items enabled while the pane answers the selector.
+        cx.on_action(|_: &EditCut, _| {});
+        cx.on_action(|_: &EditCopy, _| {});
+        cx.on_action(|_: &EditPaste, _| {});
+        cx.on_action(|_: &EditSelectAll, _| {});
+        cx.on_action(|_: &EditUndo, _| {});
+        cx.on_action(|_: &EditRedo, _| {});
+
+        let application = Menu::new(app_name).items([
+            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::separator(),
+            MenuItem::action("Hide", HideApp),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+            MenuItem::action("Quit", QuitApp),
+        ]);
+        let edit = Menu::new("Edit").items([
+            MenuItem::os_action("Undo", EditUndo, OsAction::Undo),
+            MenuItem::os_action("Redo", EditRedo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", EditCut, OsAction::Cut),
+            MenuItem::os_action("Copy", EditCopy, OsAction::Copy),
+            MenuItem::os_action("Paste", EditPaste, OsAction::Paste),
+            MenuItem::os_action("Select All", EditSelectAll, OsAction::SelectAll),
+        ]);
+        let window = Menu::new("Window").items([
+            MenuItem::action("Minimize", MinimizeWindow),
+            MenuItem::action("Zoom", ZoomWindow),
+        ]);
+        cx.set_menus([application, edit, window]);
+
+        // Clicking the Dock icon restores the application after it was hidden
+        // to the background, as the Tauri client's Reopen event does.
+        cx.on_reopen(|cx| {
+            cx.activate(true);
+            if let Some(handle) = cx.windows().first().copied() {
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+            }
+        });
+    }
+
+    /// Runs `action` against the prototype in the first open window.
+    fn with_main_window(
+        cx: &mut App,
+        root: &Entity<Prototype>,
+        action: impl FnOnce(&mut Prototype, &mut Window, &mut Context<Prototype>),
+    ) {
+        let Some(handle) = cx.windows().first().copied() else {
+            return;
+        };
+        let _ = handle.update(cx, |_, window, cx| {
+            let _ = root.update(cx, |prototype, cx| action(prototype, window, cx));
+        });
+    }
 }
 
 /// Starts the tunnels flagged `auto_start`, once the window that shows their

@@ -23,7 +23,7 @@ use tterm_core::core::blocking::run_blocking;
 use tterm_core::services::AppServices;
 use tterm_platform::PlatformFuture;
 use tterm_platform::tray::Tray;
-use tterm_platform::window::MainWindow;
+use tterm_platform::window::{MainWindow, NativeHandles, WindowHost};
 #[cfg(windows)]
 use windows::Win32::Foundation::HWND;
 
@@ -42,6 +42,9 @@ pub(super) enum WindowCommand {
     ShowAndFocus,
     RevealForPrompt,
     SetAttention(bool),
+    /// Runs a client task with the live native window handles on the GPUI
+    /// thread, where a native dialog or drag is allowed to use them.
+    DispatchNative(Box<dyn FnOnce(Result<NativeHandles, String>) + Send>),
     SaveBeforeUpdate(oneshot::Sender<Result<(), String>>),
 }
 
@@ -55,6 +58,17 @@ impl WindowRelay {
         self.commands
             .send(command)
             .map_err(|_| "The GPUI window is no longer running".to_string())
+    }
+}
+
+// SAFETY: the relay only queues the task, and the GPUI window command task runs
+// it on the application thread with handles resolved from the live window.
+unsafe impl WindowHost for WindowRelay {
+    fn dispatch(
+        &self,
+        task: Box<dyn FnOnce(Result<NativeHandles, String>) + Send>,
+    ) -> Result<(), String> {
+        self.send(WindowCommand::DispatchNative(task))
     }
 }
 
@@ -93,6 +107,7 @@ impl MainWindow for WindowRelay {
 pub(crate) struct PlatformAdapters {
     pub(crate) tray: Arc<dyn Tray>,
     pub(crate) main_window: Arc<dyn MainWindow>,
+    pub(crate) window_host: Arc<dyn WindowHost>,
 }
 
 /// Native objects that must be driven from the GPUI application thread.
@@ -113,12 +128,15 @@ pub(crate) fn production_platform() -> (PlatformAdapters, ProductionBridge) {
     let (handle, tray_host) = native_tray::channel(actions);
     let tray = Arc::new(handle);
     let (commands, window_commands) = mpsc::unbounded_channel();
-    let main_window: Arc<dyn MainWindow> = Arc::new(WindowRelay { commands });
+    let relay = Arc::new(WindowRelay { commands });
+    let main_window: Arc<dyn MainWindow> = relay.clone();
+    let window_host: Arc<dyn WindowHost> = relay;
 
     (
         PlatformAdapters {
             tray: tray.clone(),
             main_window,
+            window_host,
         },
         ProductionBridge {
             window_commands,
@@ -166,6 +184,18 @@ pub(super) fn install(
 /// Applies a tray action through the core's shared close, quit and tunnel
 /// policy, including the unuploaded-file blockers.
 fn handle_tray_action(services: &Arc<AppServices>, action: &str) {
+    if action == native_tray::HOVER_ACTION {
+        let tooltip = tterm_core::background::tray::tooltip(
+            &services.session.ptys,
+            &services.app.tunnels,
+            &services.app.tray,
+        );
+        if let Err(error) = services.shared.platform.tray.set_tooltip(tooltip) {
+            eprintln!("tterm-gpui: failed to refresh the tray tooltip: {error}");
+        }
+        tterm_core::background::tray::refresh_tunnels(&app_context::tray(services));
+        return;
+    }
     let context = app_context::background(
         services,
         tterm_core::sftp::internal::api::external::unuploaded_files(&services.sftp.external_edit),
@@ -257,10 +287,11 @@ impl MainWindowState {
                 }
             }
             WindowCommand::SetAttention(attention) => {
-                // The native tray handle has no icon-attention operation yet.
-                // Keep the core's call accepted rather than pretending one.
-                let _ = attention;
+                if let Err(error) = tray.set_attention(attention) {
+                    eprintln!("tterm-gpui: failed to update the tray attention mark: {error}");
+                }
             }
+            WindowCommand::DispatchNative(task) => task(window_handles(window)),
             WindowCommand::SaveBeforeUpdate(reply) => {
                 let geometry = root.read(cx).ui.geometry.clone();
                 let (latest, queue) = {
@@ -457,15 +488,25 @@ fn spawn_tray_queue(
 pub(super) fn apply_startup_background_config(services: &Arc<AppServices>, config: &AppConfig) {
     apply_close_policy(&services.app.close_behavior, config);
     let runtime = services.shared.runtime.clone();
-    let services = Arc::clone(services);
-    let config = config.clone();
-    let result = runtime.block_on(run_blocking(move || {
-        apply_tray_config(&app_context::tray(&services), &config);
-        Ok(())
-    }));
-    if let Err(error) = result {
-        eprintln!("tterm-gpui: failed to apply the startup background config: {error}");
-    }
+    let tray_services = Arc::clone(services);
+    let tray_config = config.clone();
+    let integration_services = Arc::clone(services);
+    let integration_config = config.clone();
+    runtime.block_on(async move {
+        let result = run_blocking(move || {
+            apply_tray_config(&app_context::tray(&tray_services), &tray_config);
+            Ok(())
+        })
+        .await;
+        if let Err(error) = result {
+            eprintln!("tterm-gpui: failed to apply the startup background config: {error}");
+        }
+        tterm_core::system_integration::apply_config(
+            &integration_services.shared.platform.integration,
+            &integration_config,
+        )
+        .await;
+    });
 }
 
 /// Watches the live configuration for close-behavior and language changes.
@@ -475,14 +516,58 @@ pub(super) fn install_config_observer(
     services: Arc<AppServices>,
 ) {
     let queue = TrayQueue::spawn(&services);
+    let integration_services = Arc::clone(&services);
     let mut applied = AppliedBackgroundConfig::from_config(config.read(cx).config());
     cx.observe(&config, move |config, cx| {
         let snapshot = config.read(cx).config().clone();
+        let language_changed = applied.language.as_deref() != Some(snapshot.language.as_str());
         if let Some(config) = applied.take_change(&snapshot) {
-            queue.submit(config);
+            queue.submit(config.clone());
+            if language_changed {
+                let services = Arc::clone(&integration_services);
+                let runtime = services.shared.runtime.clone();
+                runtime.spawn(async move {
+                    tterm_core::system_integration::apply_config(
+                        &services.shared.platform.integration,
+                        &config,
+                    )
+                    .await;
+                });
+            }
         }
     })
     .detach();
+}
+
+/// The live native handles of a GPUI window, resolved on every use.
+///
+/// A title is not an identity: the terminal can rename this window and
+/// another window can carry the same title, while a handle kept across
+/// commands can outlive the window it named.
+#[cfg(any(windows, target_os = "macos"))]
+fn window_handles(window: &Window) -> Result<NativeHandles, String> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = <Window as HasWindowHandle>::window_handle(window)
+        .map_err(|error| format!("the GPUI window has no native handle: {error}"))?;
+    match handle.as_raw() {
+        #[cfg(windows)]
+        RawWindowHandle::Win32(handle) => Ok(NativeHandles {
+            view: 0,
+            hwnd: handle.hwnd.get(),
+        }),
+        #[cfg(target_os = "macos")]
+        RawWindowHandle::AppKit(handle) => Ok(NativeHandles {
+            view: handle.ns_view.as_ptr() as usize,
+            hwnd: 0,
+        }),
+        _ => Err("the GPUI window has no supported native handle".to_string()),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn window_handles(_window: &Window) -> Result<NativeHandles, String> {
+    Err("Native dragging is not supported on this platform.".to_string())
 }
 
 /// The live Win32 handle of a GPUI window.

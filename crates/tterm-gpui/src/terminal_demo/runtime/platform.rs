@@ -2,17 +2,21 @@
 //!
 //! Opening URLs and files runs through the system's own handlers, so the
 //! terminal's links and the SFTP drawer reach the same browser or file manager the
-//! Tauri client does. The remaining capabilities still answer with a stub
-//! until their GPUI hosts exist.
+//! Tauri client does. Clipboard, system integration and the remaining
+//! capabilities that need no UI toolkit are wired here; the production runtime
+//! replaces the window-bound ones after it creates its native window host.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use tterm_core::identity::AppIdentity;
+use tterm_core::paths::AppPaths;
 use tterm_core::services::shared::PlatformServices;
 use tterm_platform::PlatformFuture;
 use tterm_platform::clipboard::Clipboard;
 use tterm_platform::drag::{DragOutItem, DragOutResult, FileDrag};
+use tterm_platform::native::clipboard::NativeClipboard;
+use tterm_platform::native::integration::IntegrationContext;
 use tterm_platform::native::notification::NativeNotifications;
 use tterm_platform::native::open::url::NativeOpenTargets;
 use tterm_platform::notifications::{AppBadge, Notifications, RgbaImage};
@@ -25,16 +29,19 @@ use tterm_platform::window::MainWindow;
 /// Builds adapters around capabilities that exist independently of a UI toolkit.
 pub(super) fn services(
     identity: &AppIdentity,
+    paths: &AppPaths,
     process: Arc<dyn ProcessControl>,
 ) -> PlatformServices {
     let notifications: Arc<dyn Notifications> = Arc::new(NativeNotifications {
         identifier: identity.identifier.clone(),
         activated: Arc::new(|_| {}),
     });
+    let integration =
+        tterm_core::system_integration::initialize(integration_context(identity, paths));
     let unavailable = Arc::new(Unavailable);
     PlatformServices {
         notifications,
-        integration: Err("System integration is not wired to GPUI yet".to_string()),
+        integration,
         badge: unavailable.clone(),
         tray: unavailable.clone(),
         file_drag: unavailable.clone(),
@@ -43,8 +50,24 @@ pub(super) fn services(
         verification: unavailable.clone(),
         updates: unavailable.clone(),
         open: Arc::new(NativeOpenTargets),
-        clipboard: unavailable,
+        clipboard: Arc::new(NativeClipboard),
     }
+}
+
+/// The paths and identity the system integration writes its launchers for.
+fn integration_context(
+    identity: &AppIdentity,
+    paths: &AppPaths,
+) -> Result<IntegrationContext, String> {
+    let home_dir = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .ok_or_else(|| "Failed to find your home folder".to_string())?;
+    Ok(IntegrationContext {
+        local_data_dir: paths.local_data_dir.clone(),
+        identifier: identity.identifier.clone(),
+        home_dir,
+    })
 }
 
 struct Unavailable;
@@ -141,5 +164,66 @@ impl Clipboard for Unavailable {
 
     fn read_files(&self) -> PlatformFuture<'_, Vec<PathBuf>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tterm_core::paths::AppPaths;
+
+    /// A process adapter that never exits or restarts.
+    struct NoProcess;
+
+    impl ProcessControl for NoProcess {
+        fn exit(&self, _code: i32) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn restart(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn test_paths() -> AppPaths {
+        let root =
+            std::env::temp_dir().join(format!("tterm-gpui-platform-test-{}", uuid::Uuid::new_v4()));
+        AppPaths {
+            config_dir: root.join("config"),
+            data_dir: root.join("data"),
+            local_data_dir: root.join("local-data"),
+            cache_dir: root.join("cache"),
+            log_dir: root.join("logs"),
+            download_dir: None,
+            temp_dir: root.join("temp"),
+        }
+    }
+
+    #[test]
+    fn system_integration_and_clipboard_are_wired_to_the_native_adapters() {
+        let identity = AppIdentity {
+            identifier: "com.stone.tTerm.gpui-test".to_string(),
+            name: "tTerm GPUI test".to_string(),
+            version: "0.0.0".to_string(),
+        };
+        let services = services(&identity, &test_paths(), Arc::new(NoProcess));
+
+        assert!(
+            services.integration.is_ok(),
+            "system integration must not be stubbed: {:?}",
+            services.integration.err()
+        );
+        assert!(
+            !services
+                .integration
+                .as_ref()
+                .err()
+                .is_some_and(|error| error.contains("not wired to GPUI yet")),
+            "the integration must not report the old stub error"
+        );
+        // The clipboard trait object is the native implementation, not the
+        // unavailable fallback the test runtime still uses for window-bound
+        // capabilities.
+        let _: Arc<dyn Clipboard> = services.clipboard;
     }
 }

@@ -7,10 +7,15 @@
 //! application ends afterwards.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tterm_core::events::background::BackgroundEvent;
 use tterm_core::events::{AppEvent, EventSink};
 use tterm_platform::process::ProcessControl;
+
+/// Set while the user asked for a restart; the clean exit must then relaunch
+/// instead of forgetting the startup folder marker.
+static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// Turns each exit request into one quit event for the GPUI window.
 pub(super) struct GpuiProcess {
@@ -33,9 +38,44 @@ impl ProcessControl for GpuiProcess {
             .map_err(|error| format!("The GPUI window could not be asked to close: {error}"))
     }
 
+    /// Records the restart and asks the window to save and close. The new
+    /// process starts after this one releases the single-instance lock, so a
+    /// restart cannot be forwarded back to the instance that is quitting.
     fn restart(&self) -> Result<(), String> {
-        Err("Restart is not wired to GPUI yet".to_string())
+        RESTART_REQUESTED.store(true, Ordering::SeqCst);
+        self.events
+            .emit(AppEvent::Background(BackgroundEvent::WillQuit))
+            .map_err(|error| format!("The GPUI window could not be asked to restart: {error}"))
     }
+}
+
+/// Whether the clean exit path must relaunch instead of forgetting the startup
+/// folder marker.
+pub(crate) fn restart_requested() -> bool {
+    RESTART_REQUESTED.load(Ordering::SeqCst)
+}
+
+/// Relaunches this executable with the command line it was started with.
+///
+/// Called after the window closes and the single-instance lock is released,
+/// so the new process becomes the primary instance.
+pub(crate) fn relaunch() -> Result<(), String> {
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Failed to find the executable to restart: {error}"))?;
+    let mut command = std::process::Command::new(executable);
+    command.args(std::env::args_os().skip(1));
+    if let Ok(directory) = std::env::current_dir() {
+        command.current_dir(directory);
+    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Failed to restart tTerm: {error}"))
+}
+
+/// Clears the restart marker after a relaunch attempt, including a failed one.
+pub(crate) fn clear_restart_request() {
+    RESTART_REQUESTED.store(false, Ordering::SeqCst);
 }
 
 #[cfg(test)]
@@ -92,20 +132,23 @@ mod tests {
     }
 
     #[test]
-    fn restart_remains_explicitly_unsupported() {
+    fn restart_asks_the_window_to_quit_and_remembers_the_relaunch() {
         let sink = RecordingEventSink::default();
         let process = GpuiProcess::new(Arc::new(sink.clone()));
 
-        let error = process.restart().expect_err("GPUI cannot restart yet");
+        process.restart().expect("GPUI can restart now");
 
         assert!(
-            error.contains("not wired to GPUI"),
-            "unexpected error: {error}"
+            super::restart_requested(),
+            "the clean exit must relaunch instead of forgetting the folder marker"
         );
-        assert!(
-            sink.events().is_empty(),
-            "restart must not emit quit events"
+        assert_eq!(
+            sink.events(),
+            vec![AppEvent::Background(BackgroundEvent::WillQuit)],
+            "restart must run the graceful shutdown exactly once"
         );
+        super::clear_restart_request();
+        assert!(!super::restart_requested());
     }
 
     /// The runtime disables the core's own quit wait so the core cannot emit a

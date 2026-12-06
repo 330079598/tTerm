@@ -11,6 +11,13 @@ use tterm_core::services::app::AppLevelServices;
 use tterm_core::services::session::SessionServices;
 use tterm_core::services::sftp::SftpServices;
 use tterm_core::services::shared::SharedServices;
+use tterm_platform::launch::LaunchRequest;
+use tterm_platform::native::badge::NativeAppBadge;
+use tterm_platform::native::drag::NativeFileDrag;
+use tterm_platform::native::single_instance::{
+    SecondInstanceMessage, SingleInstanceGuard, SingleInstanceOutcome, acquire_single_instance,
+};
+use tterm_platform::native::verification::NativeVerification;
 use tterm_platform::open::OpenTargets;
 
 #[cfg(any(test, not(debug_assertions)))]
@@ -22,7 +29,7 @@ use crate::check_instance::isolated_paths;
 use crate::check_instance::runtime_paths;
 use crate::terminal_demo::window::native_bridge::{self, PlatformAdapters, ProductionBridge};
 
-mod exit;
+pub(super) mod exit;
 mod platform;
 
 /// Services and the runtime that keeps their background work alive.
@@ -32,6 +39,14 @@ pub(super) struct GpuiRuntime {
     /// The native tray and window queues, owned by the application thread.
     pub(super) bridge: Option<ProductionBridge>,
     pub(super) _runtime: tokio::runtime::Runtime,
+    /// The single-instance lock and listener, kept for the whole process.
+    pub(super) _instance: Option<SingleInstanceGuard>,
+}
+
+/// Whether this process owns the application or handed its launch to the owner.
+pub(super) enum Startup {
+    Forwarded,
+    Ready(Box<GpuiRuntime>),
 }
 
 /// Receives events raised by any core service.
@@ -48,13 +63,33 @@ impl EventSink for GpuiEventSink {
 }
 
 /// Initializes the same service graph as Tauri, with GPUI-native adapters.
-pub(super) fn start() -> Result<GpuiRuntime, String> {
+///
+/// A disposable `--exec` or `--ssh` run passes `false`, because forwarding it
+/// to an instance that opens neither would lose the request. Every ordinary
+/// launch claims the identifier before the database or migrations are touched.
+pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
     tterm_core::identity::install_app_version(env!("CARGO_PKG_VERSION"));
     #[cfg(debug_assertions)]
     let identifier = debug_identifier(std::env::var_os("TTERM_GPUI_CHECK_INSTANCE"))?;
     #[cfg(not(debug_assertions))]
     let identifier = IDENTIFIER.to_owned();
     let paths = Arc::new(runtime_paths(&identifier)?);
+    let (instance, second_launch) = if single_instance {
+        match acquire_single_instance(
+            &identifier,
+            &paths.cache_dir,
+            launch_arguments(),
+            launch_directory(),
+        )? {
+            SingleInstanceOutcome::Forwarded => return Ok(Startup::Forwarded),
+            SingleInstanceOutcome::Primary(mut guard) => {
+                let receiver = guard.take_receiver();
+                (Some(guard), receiver)
+            }
+        }
+    } else {
+        (None, None)
+    };
     tterm_core::config::paths::init_config_dir(&paths)?;
     tterm_core::db::init()?;
 
@@ -83,13 +118,63 @@ pub(super) fn start() -> Result<GpuiRuntime, String> {
         secrets.clone(),
     );
     secrets.initialize(identity.as_ref(), &paths.data_dir);
+    tterm_core::notification::init(services.shared.platform.notifications.as_ref());
+    if let Some(receiver) = second_launch {
+        spawn_second_instance(receiver, Arc::clone(&services));
+    }
 
-    Ok(GpuiRuntime {
+    Ok(Startup::Ready(Box::new(GpuiRuntime {
         services,
         events: event_rx,
         bridge: Some(bridge),
         _runtime: runtime,
-    })
+        _instance: instance,
+    })))
+}
+
+/// The command line forwarded to the running instance, program first.
+fn launch_arguments() -> Vec<String> {
+    std::env::args_os()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// The directory a second launch resolves its relative folders against.
+fn launch_directory() -> String {
+    std::env::current_dir()
+        .map(|directory| directory.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Forwards every later launch into the core's launch-dir queue and shows the
+/// window that owns it.
+fn spawn_second_instance(
+    mut receiver: UnboundedReceiver<SecondInstanceMessage>,
+    services: Arc<AppServices>,
+) {
+    let runtime = services.shared.runtime.clone();
+    runtime.spawn(async move {
+        while let Some(message) = receiver.recv().await {
+            tterm_core::launch::receive(
+                LaunchRequest {
+                    args: message.args,
+                    cwd: message.cwd.into(),
+                },
+                |args, cwd| {
+                    tterm_core::launch_dir::open_from_second_launch(
+                        &services.app.launch_dirs,
+                        services.shared.events.as_ref(),
+                        args,
+                        cwd,
+                    );
+                },
+            );
+            tterm_core::background::show_main_window(
+                services.shared.platform.main_window.as_ref(),
+                services.shared.platform.badge.as_ref(),
+            );
+        }
+    });
 }
 
 fn build_services(
@@ -104,10 +189,23 @@ fn build_services(
     let prompts = Arc::new(tterm_core::prompts::PromptBroker::new(Arc::clone(&events)));
     tterm_core::ssh::key_vault::install(secrets.clone());
     let process = Arc::new(exit::GpuiProcess::new(Arc::clone(&events)));
-    let mut platform = platform::services(identity.as_ref(), process);
+    let mut platform = platform::services(identity.as_ref(), &paths, process);
     if let Some(adapters) = adapters {
         platform.tray = adapters.tray;
         platform.main_window = adapters.main_window;
+        let window_host = adapters.window_host;
+        platform.verification = Arc::new(NativeVerification::new(Arc::clone(&window_host)));
+        platform.file_drag = Arc::new(NativeFileDrag(Arc::clone(&window_host)));
+        platform.badge = Arc::new(NativeAppBadge::new(
+            identity.name.clone(),
+            Some(Arc::clone(&window_host)),
+        ));
+        platform.notifications = tterm_core::notification::create(
+            identity.identifier.clone(),
+            Arc::clone(&platform.main_window),
+            Arc::clone(&platform.badge),
+            Arc::clone(&events),
+        );
     }
     if let Some(open) = open {
         platform.open = open;
@@ -224,6 +322,7 @@ fn build_test_runtime(
         events,
         bridge: None,
         _runtime: runtime,
+        _instance: None,
     }
 }
 

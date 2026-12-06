@@ -35,6 +35,9 @@ mod motion;
 pub(super) mod native_bridge;
 mod nudge;
 mod overflow;
+mod p5_platform;
+#[cfg(test)]
+mod p5_platform_tests;
 #[cfg(test)]
 mod pane_host_tests;
 mod password_prompt;
@@ -386,13 +389,19 @@ impl Prototype {
         cx.spawn(async move |prototype, cx| {
             while let Some(event) = events.recv().await {
                 let mut will_quit = None;
-                let updated = prototype.update(cx, |prototype, cx| {
+                let updated = prototype.update_in(cx, |prototype, window, cx| {
                     if prototype.ui.tunnel_page.handle_event(&event, cx) {
                         return;
                     }
                     if prototype.background.record(&event) {
                         will_quit = prototype.background.take_will_quit_for_target();
                         cx.notify();
+                        return;
+                    }
+                    // Launch folders, notification clicks and tray page
+                    // requests are not tab-scoped, so they are applied before
+                    // the tab lookup would drop them.
+                    if prototype.handle_platform_event(&event, window, cx) {
                         return;
                     }
                     // Proxy approval is global, so it is recorded before the
