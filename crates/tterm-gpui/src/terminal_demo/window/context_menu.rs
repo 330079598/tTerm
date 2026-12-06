@@ -1,16 +1,18 @@
-//! The terminal pane's Copy/Paste context menu.
+//! The terminal pane's Copy/Paste and link context menu.
 //!
-//! The view only reports a right-click. This controller owns the menu entity,
-//! its localized labels and the activated actions, so every menu acts on the
-//! pane that was clicked. Paste goes through the view's shared clipboard path
-//! and therefore through the same confirmation gate as the keyboard, while
-//! Copy refuses to replace the clipboard with an empty selection.
+//! The view only reports a right-click and the link under it. This controller
+//! owns the menu entity, its localized labels and the activated actions, so
+//! every menu acts on the pane that was clicked. Paste goes through the view's
+//! shared clipboard path and therefore through the same confirmation gate as
+//! the keyboard, while Copy refuses to replace the clipboard with an empty
+//! selection. Open Link and Copy Link only appear over a link, and opening one
+//! runs through the same platform opener as a modifier-click.
 
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    WeakEntity, Window, div,
+    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, ParentElement, Render,
+    SharedString, WeakEntity, Window, div,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
@@ -24,21 +26,37 @@ use crate::locale::LocaleGlobal;
 #[cfg(test)]
 mod tests;
 
+/// The action id of the Open Link row.
+const OPEN_LINK: &str = "open-link";
+/// The action id of the Copy Link row.
+const COPY_LINK: &str = "copy-link";
 /// The action id of the Copy row.
 const COPY: &str = "copy";
 /// The action id of the Paste row.
 const PASTE: &str = "paste";
 
+/// Opens one URI the user asked for from the menu.
+///
+/// The window supplies it, so a menu built in a test records the call instead
+/// of launching a browser.
+pub(super) type LinkOpener = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
 /// One pane's open menu and the view its rows act on.
 pub(super) struct PaneContextMenu {
     theme: Theme,
+    /// The platform opener behind the Open Link row.
+    open_link: LinkOpener,
     menu: Option<Entity<ContextMenu>>,
 }
 
 impl PaneContextMenu {
     /// Creates a closed menu for one pane.
-    pub(super) fn new(theme: Theme) -> Self {
-        Self { theme, menu: None }
+    pub(super) fn new(theme: Theme, open_link: LinkOpener) -> Self {
+        Self {
+            theme,
+            open_link,
+            menu: None,
+        }
     }
 
     /// Replaces the palette, including one menu that is already open.
@@ -70,15 +88,28 @@ impl PaneContextMenu {
         if let Some(previous) = self.menu.take() {
             previous.update(cx, |menu, cx| menu.dismiss(window, cx));
         }
-        let actions = actions(request.has_selection, cx);
+        let actions = actions(request.has_selection, request.link_uri.as_deref(), cx);
         let origin = (request.position.x.as_f32(), request.position.y.as_f32());
         let theme = self.theme;
         let id = format!("terminal-context-menu-{}", target.entity_id());
         let controller = cx.entity().downgrade();
         let target = target.downgrade();
+        // The rows act on the link the click reported, which the view resolved
+        // before the menu opened, so a later pointer move cannot retarget them.
+        let link_uri = request.link_uri;
+        let opener = Rc::clone(&self.open_link);
         let menu = cx.new(|cx| {
             ContextMenu::new(id, origin, actions, theme, window, cx)
-                .on_action(move |action, window, cx| activate(action, &target, window, cx))
+                .on_action(move |action, window, cx| {
+                    activate(
+                        action,
+                        &target,
+                        opener.as_ref(),
+                        link_uri.as_deref(),
+                        window,
+                        cx,
+                    )
+                })
                 .on_close(move |_, cx| {
                     let _ = controller.update(cx, |controller, cx| {
                         // A replacement menu may already be open; only clear
@@ -122,11 +153,28 @@ pub(super) fn view_handler(menu: Entity<PaneContextMenu>) -> ContextMenuHandler 
 }
 
 /// Runs one enabled row against the pane that opened the menu.
-fn activate(action: &str, target: &WeakEntity<TerminalView>, window: &mut Window, cx: &mut App) {
+fn activate(
+    action: &str,
+    target: &WeakEntity<TerminalView>,
+    opener: &dyn Fn(String, &mut Window, &mut App),
+    link_uri: Option<&str>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(target) = target.upgrade() else {
         return;
     };
     match action {
+        OPEN_LINK => {
+            if let Some(uri) = link_uri {
+                opener(uri.to_string(), window, cx);
+            }
+        }
+        COPY_LINK => {
+            if let Some(uri) = link_uri {
+                cx.write_to_clipboard(ClipboardItem::new_string(uri.to_string()));
+            }
+        }
         COPY => {
             target.update(cx, |view, cx| {
                 view.copy_selection(cx);
@@ -139,26 +187,61 @@ fn activate(action: &str, target: &WeakEntity<TerminalView>, window: &mut Window
     }
 }
 
-/// Builds the two rows this feature promises, in a stable order.
-fn actions(has_selection: bool, cx: &App) -> Vec<MenuAction> {
-    vec![
-        MenuAction {
-            label: translated(keys::TERMINAL_CONTEXT_COPY, cx),
-            action: COPY.into(),
-            icon: None,
-            separator: false,
-            disabled: !has_selection,
-            shortcut: None,
-        },
-        MenuAction {
-            label: translated(keys::TERMINAL_CONTEXT_PASTE, cx),
-            action: PASTE.into(),
+/// Builds the rows this feature promises, in a stable order.
+///
+/// The two link rows only appear over a link, and one divider keeps them apart
+/// from the clipboard rows. This menu draws a separator as its own row, so the
+/// divider is an extra entry rather than a flag on Copy Link.
+fn actions(has_selection: bool, link_uri: Option<&str>, cx: &App) -> Vec<MenuAction> {
+    let mut rows = Vec::with_capacity(5);
+    if link_uri.is_some() {
+        rows.push(MenuAction {
+            label: translated(keys::TERMINAL_CONTEXT_OPEN_LINK, cx),
+            action: OPEN_LINK.into(),
             icon: None,
             separator: false,
             disabled: false,
             shortcut: None,
-        },
-    ]
+        });
+        rows.push(MenuAction {
+            label: translated(keys::TERMINAL_CONTEXT_COPY_LINK, cx),
+            action: COPY_LINK.into(),
+            icon: None,
+            separator: false,
+            disabled: false,
+            shortcut: None,
+        });
+        rows.push(divider());
+    }
+    rows.push(MenuAction {
+        label: translated(keys::TERMINAL_CONTEXT_COPY, cx),
+        action: COPY.into(),
+        icon: None,
+        separator: false,
+        disabled: !has_selection,
+        shortcut: None,
+    });
+    rows.push(MenuAction {
+        label: translated(keys::TERMINAL_CONTEXT_PASTE, cx),
+        action: PASTE.into(),
+        icon: None,
+        separator: false,
+        disabled: false,
+        shortcut: None,
+    });
+    rows
+}
+
+/// The divider between the link rows and the clipboard rows.
+fn divider() -> MenuAction {
+    MenuAction {
+        label: SharedString::default(),
+        action: SharedString::default(),
+        icon: None,
+        separator: true,
+        disabled: false,
+        shortcut: None,
+    }
 }
 
 /// Reads one label in the window's language, falling back to the key name so

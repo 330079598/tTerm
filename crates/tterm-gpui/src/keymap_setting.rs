@@ -467,7 +467,7 @@ fn recorded_chord(event: &KeyDownEvent, mac: bool) -> Option<Chord> {
         return None;
     }
     event_to_chord(
-        crate::terminal_demo::keymap::key_event_data(&event.keystroke),
+        crate::terminal_demo::keymap::key_event_data(&event.keystroke, false),
         mac,
     )
 }

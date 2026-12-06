@@ -22,10 +22,11 @@ use tterm_terminal_view::view::paste::PasteRequest;
 use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 use tterm_ui::tokens::palette::DARK;
 
-use super::{PaneContextMenu, actions};
+use super::{LinkOpener, PaneContextMenu, actions};
 use crate::locale::{Locale, LocaleGlobal};
 
 type GateSlot = Rc<RefCell<Option<PasteRequest>>>;
+type Opened = Rc<RefCell<Vec<String>>>;
 
 /// One pane, its menu and the gate every paste request reaches.
 struct MenuHarness {
@@ -34,6 +35,34 @@ struct MenuHarness {
     model: Arc<Terminal>,
     bytes: Rc<RefCell<Vec<u8>>>,
     gate: GateSlot,
+    /// Every URI the Open Link row handed to the platform opener.
+    opened: Opened,
+}
+
+/// The URI every link in these tests names.
+const LINK_URI: &str = "https://example.com";
+
+/// An opener that records its URI instead of launching a browser.
+fn recording_opener(opened: &Opened) -> LinkOpener {
+    let opened = Rc::clone(opened);
+    Rc::new(move |uri, _, _| opened.borrow_mut().push(uri))
+}
+
+/// A model whose first cell belongs to `LINK_URI`.
+fn link_model() -> Arc<Terminal> {
+    let model = Arc::new(Terminal::new(
+        Config::default(),
+        GridSize::new(80, 24),
+        CellSize::new(8, 16),
+    ));
+    model.write(
+        format!(
+            "{LINK_URI}
+"
+        )
+        .as_bytes(),
+    );
+    model
 }
 
 impl MenuHarness {
@@ -99,18 +128,29 @@ fn harness(
     cx: &mut TestAppContext,
     right_click_paste: bool,
 ) -> (Entity<MenuHarness>, VisualTestContext) {
+    harness_with_model(cx, right_click_paste, model())
+}
+
+/// A harness whose pane shows `model`, so a link test can start the grid with
+/// a URI.
+fn harness_with_model(
+    cx: &mut TestAppContext,
+    right_click_paste: bool,
+    model: Arc<Terminal>,
+) -> (Entity<MenuHarness>, VisualTestContext) {
     init(cx);
-    let model = model();
     let bytes: Rc<RefCell<Vec<u8>>> = Rc::new(RefCell::new(Vec::new()));
     let gate: GateSlot = Rc::new(RefCell::new(None));
     let model_for_view = Arc::clone(&model);
     let bytes_for_view = Rc::clone(&bytes);
     let gate_for_view = Rc::clone(&gate);
+    let opened: Opened = Rc::new(RefCell::new(Vec::new()));
+    let opener = recording_opener(&opened);
     let (window, root) = cx.update(|cx| {
         gpui_kit::open_window(Default::default(), cx, |window, cx| {
             let locale = cx.new(|_| Locale::new(Language::En));
             LocaleGlobal::set(cx, locale);
-            let menu = cx.new(|_| PaneContextMenu::new(DARK));
+            let menu = cx.new(|_| PaneContextMenu::new(DARK, opener));
             let config = view_config(
                 bytes_for_view,
                 gate_for_view,
@@ -125,6 +165,7 @@ fn harness(
                 model,
                 bytes,
                 gate,
+                opened,
             })
         })
         .expect("open the context-menu test window")
@@ -143,6 +184,14 @@ fn pane_center(visual: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixe
         .center()
 }
 
+/// The middle of the pane's first cell, where a link model starts its URI.
+fn first_cell(visual: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
+    let bounds = visual
+        .debug_bounds("context-menu-harness")
+        .expect("the harness is laid out");
+    gpui_kit::point(bounds.origin.x + px(4.0), bounds.origin.y + px(8.0))
+}
+
 fn shift() -> Modifiers {
     Modifiers {
         shift: true,
@@ -150,8 +199,11 @@ fn shift() -> Modifiers {
     }
 }
 
-fn open_menu(visual: &mut VisualTestContext, modifiers: Modifiers) {
-    let position = pane_center(visual);
+fn open_menu_at(
+    visual: &mut VisualTestContext,
+    position: gpui_kit::Point<gpui_kit::Pixels>,
+    modifiers: Modifiers,
+) {
     visual.simulate_mouse_down(position, MouseButton::Right, modifiers);
     redraw(visual);
 }
@@ -171,7 +223,8 @@ fn shift_right_click_opens_the_real_menu_and_escape_restores_the_pane_focus(
     let (root, mut visual) = harness(cx, false);
     redraw(&mut visual);
     assert!(!is_open(&root, &mut visual));
-    open_menu(&mut visual, shift());
+    let position = pane_center(&mut visual);
+    open_menu_at(&mut visual, position, shift());
     assert!(is_open(&root, &mut visual), "Shift opens the menu");
     visual.update(|window, cx| {
         assert!(root.read(cx).menu.read(cx).is_open(cx));
@@ -196,7 +249,8 @@ fn shift_right_click_opens_the_real_menu_and_escape_restores_the_pane_focus(
 fn a_click_outside_dismisses_the_menu_without_losing_the_pane(cx: &mut TestAppContext) {
     let (root, mut visual) = harness(cx, false);
     redraw(&mut visual);
-    open_menu(&mut visual, shift());
+    let position = pane_center(&mut visual);
+    open_menu_at(&mut visual, position, shift());
     assert!(is_open(&root, &mut visual));
     visual.simulate_click(point(px(6.0), px(6.0)), Modifiers::default());
     redraw(&mut visual);
@@ -233,7 +287,8 @@ fn keyboard_copy_activation_copies_the_selected_text(cx: &mut TestAppContext) {
     let selected = visual.read(|cx| root.read(cx).model.selection_text());
     assert!(selected.as_ref().is_some_and(|text| !text.is_empty()));
 
-    open_menu(&mut visual, Modifiers::default());
+    let position = pane_center(&mut visual);
+    open_menu_at(&mut visual, position, Modifiers::default());
     assert!(is_open(&root, &mut visual));
     visual.simulate_keystrokes("enter");
     redraw(&mut visual);
@@ -250,7 +305,8 @@ fn keyboard_paste_activation_still_waits_for_the_gate(cx: &mut TestAppContext) {
     let (root, mut visual) = harness(cx, false);
     redraw(&mut visual);
     visual.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("lane\r\nnext".into())));
-    open_menu(&mut visual, shift());
+    let position = pane_center(&mut visual);
+    open_menu_at(&mut visual, position, shift());
     assert!(is_open(&root, &mut visual));
     // With no selection Copy is disabled, so Paste is the highlighted row.
     visual.simulate_keystrokes("enter");
@@ -342,6 +398,7 @@ fn a_stale_pane_target_does_not_open_a_menu(cx: &mut TestAppContext) {
                 ContextMenuRequest {
                     position: point(px(20.0), px(20.0)),
                     has_selection: false,
+                    link_uri: None,
                 },
                 stale,
                 window,
@@ -365,7 +422,7 @@ fn labels_follow_the_shared_language_and_copy_disables_without_a_selection(
         LocaleGlobal::set(cx, locale);
     });
     let english = cx.update(|cx| {
-        let actions = actions(true, cx);
+        let actions = actions(true, None, cx);
         (
             actions[0].label.to_string(),
             actions[1].label.to_string(),
@@ -380,7 +437,7 @@ fn labels_follow_the_shared_language_and_copy_disables_without_a_selection(
         LocaleGlobal::set(cx, locale);
     });
     let chinese = cx.update(|cx| {
-        let actions = actions(false, cx);
+        let actions = actions(false, None, cx);
         (
             actions[0].label.to_string(),
             actions[1].label.to_string(),
@@ -389,6 +446,85 @@ fn labels_follow_the_shared_language_and_copy_disables_without_a_selection(
         )
     });
     assert_eq!(chinese, ("复制".into(), "粘贴".into(), true, false));
+}
+
+#[gpui_kit::test]
+fn a_link_adds_open_and_copy_rows_ahead_of_the_clipboard_ones(cx: &mut TestAppContext) {
+    init(cx);
+    cx.update(|cx| {
+        let locale = cx.new(|_| Locale::new(Language::En));
+        LocaleGlobal::set(cx, locale);
+    });
+    cx.update(|cx| {
+        let plain = actions(true, None, cx);
+        assert_eq!(
+            plain
+                .iter()
+                .map(|row| (row.action.to_string(), row.separator))
+                .collect::<Vec<_>>(),
+            [("copy".to_string(), false), ("paste".to_string(), false)],
+            "plain text only offers the clipboard rows"
+        );
+
+        let linked = actions(false, Some(LINK_URI), cx);
+        assert_eq!(
+            linked
+                .iter()
+                .filter(|row| !row.separator)
+                .map(|row| (row.label.to_string(), row.action.to_string(), row.disabled))
+                .collect::<Vec<_>>(),
+            [
+                ("Open Link".to_string(), "open-link".to_string(), false),
+                ("Copy Link".to_string(), "copy-link".to_string(), false),
+                ("Copy".to_string(), "copy".to_string(), true),
+                ("Paste".to_string(), "paste".to_string(), false),
+            ],
+            "a link puts its two rows first and keeps Copy's selection gate"
+        );
+        assert_eq!(
+            linked.iter().map(|row| row.separator).collect::<Vec<_>>(),
+            [false, false, true, false, false],
+            "one divider splits the link rows from the clipboard rows"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn the_open_link_row_hands_the_uri_to_the_platform_opener(cx: &mut TestAppContext) {
+    let (root, mut visual) = harness_with_model(cx, false, link_model());
+    redraw(&mut visual);
+    let position = first_cell(&mut visual);
+    open_menu_at(&mut visual, position, Modifiers::default());
+    assert!(is_open(&root, &mut visual));
+
+    // Open Link is the first enabled row, so Enter activates it.
+    visual.simulate_keystrokes("enter");
+    redraw(&mut visual);
+    assert!(!is_open(&root, &mut visual), "activation closes the menu");
+    assert_eq!(
+        visual.read(|cx| root.read(cx).opened.borrow().clone()),
+        vec![LINK_URI.to_string()],
+        "the row opens exactly the link the click resolved"
+    );
+}
+
+#[gpui_kit::test]
+fn the_copy_link_row_writes_the_uri_to_the_clipboard(cx: &mut TestAppContext) {
+    let (root, mut visual) = harness_with_model(cx, false, link_model());
+    redraw(&mut visual);
+    let position = first_cell(&mut visual);
+    open_menu_at(&mut visual, position, Modifiers::default());
+    assert!(is_open(&root, &mut visual));
+
+    // Copy Link sits one row below Open Link.
+    visual.simulate_keystrokes("down enter");
+    redraw(&mut visual);
+    assert!(!is_open(&root, &mut visual), "activation closes the menu");
+    assert_eq!(clip(&mut visual), Some(LINK_URI.to_string()));
+    assert!(
+        visual.read(|cx| root.read(cx).opened.borrow().is_empty()),
+        "Copy Link never launches the link"
+    );
 }
 
 /// One side of the two-pane target test.
@@ -401,7 +537,7 @@ struct PairPane {
 fn pair_pane(cx: &mut gpui_kit::App, side: &str) -> PairPane {
     let bytes: Rc<RefCell<Vec<u8>>> = Rc::new(RefCell::new(Vec::new()));
     let gate: GateSlot = Rc::new(RefCell::new(None));
-    let menu = cx.new(|_| PaneContextMenu::new(DARK));
+    let menu = cx.new(|_| PaneContextMenu::new(DARK, recording_opener(&Opened::default())));
     let handler = super::view_handler(menu.clone());
     let gate_for_view = Rc::clone(&gate);
     let model = Arc::new(Terminal::new(

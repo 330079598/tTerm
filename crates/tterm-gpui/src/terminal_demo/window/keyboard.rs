@@ -1,12 +1,13 @@
 //! The window's key handler: an open prompt takes the key first, then the
 //! singleton pages, then the workspace and the active terminal.
 
-use gpui_kit::{Context, KeyDownEvent, Window};
+use gpui_kit::{App, Context, KeyDownEvent, Window};
 use tterm_core::keymap::actions::KeymapActionId;
 
 use super::Prototype;
 use super::picker::TabPicker;
 use super::split_state::{Edge, FOCUS_ACTIONS};
+use super::terminal_font::FONT_ZOOM_STEP;
 
 /// The 1-based tab position a switch-to-nth chord names, taken from the key
 /// that matched its binding.
@@ -60,6 +61,8 @@ impl Prototype {
             cx.stop_propagation();
             return;
         }
+        // An Escape that closed neither overlay falls through to the pane,
+        // which keeps it while an IME composition is live.
         if is_system_quit(event) {
             self.handle_quit_requested(cx);
             window.prevent_default();
@@ -106,7 +109,7 @@ impl Prototype {
     ) {
         // The router only looks its bindings up, so one dispatch serves both
         // the close chord and the actions the page leaves to the workspace.
-        let action = self.factory.keymap.dispatch(event);
+        let action = self.factory.keymap.dispatch(event, false);
         if event.keystroke.key == "escape" || action == Some(KeymapActionId::TabsCloseActive) {
             // A dialog owns Escape first: it closes the dialog, not the page.
             if !self.ui.tunnel_page.dismiss_dialog(window, cx) {
@@ -177,7 +180,7 @@ impl Prototype {
             }
             return;
         }
-        let Some(action) = self.factory.keymap.dispatch(event) else {
+        let Some(action) = self.factory.keymap.dispatch(event, false) else {
             return;
         };
         match action {
@@ -203,6 +206,15 @@ impl Prototype {
         cx.stop_propagation();
     }
 
+    /// Whether the focused terminal pane owns a live IME composition.
+    ///
+    /// A composing pane sees every key so the platform can commit or cancel
+    /// the preedit; a workspace chord must never take one of those keys first.
+    fn active_terminal_is_composing(&self, window: &Window, cx: &App) -> bool {
+        let view = self.tabs.active().view.read(cx);
+        view.is_composing() && view.focus_handle().is_focused(window)
+    }
+
     /// The workspace's own keys, once no prompt or page owns the window.
     fn handle_terminal_key(
         &mut self,
@@ -210,6 +222,14 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Character input and a live composition belong to the platform's
+        // input method. Letting them through untouched is what puts the
+        // preedit, its candidate window and the committed text in this pane
+        // instead of in a workspace action.
+        let composing = self.active_terminal_is_composing(window, cx);
+        if event.prefer_character_input || composing {
+            return;
+        }
         if self.handle_sftp_key(event, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
@@ -244,7 +264,7 @@ impl Prototype {
             .composer
             .read(cx)
             .has_focus(window, cx);
-        let Some(action) = self.factory.keymap.dispatch(event) else {
+        let Some(action) = self.factory.keymap.dispatch(event, composing) else {
             return;
         };
         let from_composer = matches!(
@@ -284,6 +304,9 @@ impl Prototype {
             }
             KeymapActionId::TerminalToggleComposer => self.toggle_command_composer(window, cx),
             KeymapActionId::TerminalFind => self.open_search(window, cx),
+            KeymapActionId::TerminalZoomIn => self.zoom_font(FONT_ZOOM_STEP, cx),
+            KeymapActionId::TerminalZoomOut => self.zoom_font(-FONT_ZOOM_STEP, cx),
+            KeymapActionId::TerminalZoomReset => self.reset_font_zoom(cx),
             KeymapActionId::TabsCloseActive => self.close_tab(self.tabs.active_id(), window, cx),
             KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
                 // A single card, or no card at all, leaves focus where it is;

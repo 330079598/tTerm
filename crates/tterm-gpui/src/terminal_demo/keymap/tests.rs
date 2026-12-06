@@ -613,7 +613,7 @@ fn an_unmounted_chord_still_names_its_action() {
     let event = key_down_event(key("left", None, alt()));
     assert_eq!(router.action_for(&event), Some(A::SftpBack));
     assert_eq!(
-        router.dispatch(&event),
+        router.dispatch(&event, false),
         None,
         "a chord no handler mounted keeps going to the terminal"
     );
@@ -639,7 +639,7 @@ fn set_config_hot_reloads_the_bindings() {
         None,
         "Ctrl+F is not a default binding"
     );
-    assert_eq!(router.dispatch(&event), None);
+    assert_eq!(router.dispatch(&event, false), None);
 
     let config = KeymapConfig {
         bindings: [(
@@ -652,7 +652,7 @@ fn set_config_hot_reloads_the_bindings() {
     router.set_config(&config);
 
     assert_eq!(router.action_for(&event), Some(A::TerminalFind));
-    assert_eq!(router.dispatch(&event), Some(A::TerminalFind));
+    assert_eq!(router.dispatch(&event, false), Some(A::TerminalFind));
     assert_eq!(calls.get(), 1, "the mounted handler sees the new binding");
 }
 
@@ -674,12 +674,37 @@ fn suppression_blocks_dispatch_and_lookup_until_it_is_released() {
     router.set_suppressed(true);
     assert!(router.is_suppressed());
     assert_eq!(router.action_for(&event), None);
-    assert_eq!(router.dispatch(&event), None);
+    assert_eq!(router.dispatch(&event, false), None);
     assert_eq!(calls.get(), 0, "a suppressed router runs no handler");
 
     router.set_suppressed(false);
     assert!(!router.is_suppressed());
     assert_eq!(router.action_for(&event), Some(A::SftpBack));
-    assert_eq!(router.dispatch(&event), Some(A::SftpBack));
+    assert_eq!(router.dispatch(&event, false), Some(A::SftpBack));
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn a_composing_keydown_names_no_chord_and_runs_no_handler() {
+    let config = KeymapConfig {
+        bindings: [(
+            A::SftpBack.as_str().to_string(),
+            Some(vec!["alt+arrowleft".to_string()]),
+        )]
+        .into_iter()
+        .collect(),
+    };
+    let router = KeymapRouter::new(&config, false);
+    let calls = Rc::new(Cell::new(0));
+    router.register(A::SftpBack, accept(Rc::clone(&calls)));
+    let event = key_down_event(key("left", None, alt()));
+
+    assert_eq!(
+        router.dispatch(&event, true),
+        None,
+        "the platform's input method owns every key while it composes"
+    );
+    assert_eq!(calls.get(), 0, "a composing key reaches no action");
+    assert_eq!(router.dispatch(&event, false), Some(A::SftpBack));
     assert_eq!(calls.get(), 1);
 }

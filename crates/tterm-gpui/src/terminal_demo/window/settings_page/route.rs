@@ -37,7 +37,7 @@ impl Prototype {
         let previous = self.visible_ids();
         for id in previous {
             if let Some(tab) = self.tabs.get(id) {
-                tab.leave(cx);
+                tab.leave(window, cx);
             }
         }
         self.ui

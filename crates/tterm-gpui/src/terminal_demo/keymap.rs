@@ -73,12 +73,16 @@ impl KeymapRouter {
     }
 
     /// Returns the action when a mounted handler accepted the keydown.
-    pub fn dispatch(&self, event: &KeyDownEvent) -> Option<KeymapActionId> {
-        if event.prefer_character_input {
+    ///
+    /// `composing` says whether an IME composition owns the keyboard. A
+    /// composing keydown never names a chord, because the platform's input
+    /// method has to commit or cancel the preedit itself.
+    pub fn dispatch(&self, event: &KeyDownEvent, composing: bool) -> Option<KeymapActionId> {
+        if event.prefer_character_input || composing {
             return None;
         }
         let mut event = DispatchEvent {
-            data: key_event_data(&event.keystroke),
+            data: key_event_data(&event.keystroke, composing),
             target: EditableTarget {
                 form_control: false,
                 content_editable: false,
@@ -110,7 +114,7 @@ impl KeymapRouter {
         }
         let index = self.index.borrow();
         resolve_keydown_action(
-            key_event_data(&event.keystroke),
+            key_event_data(&event.keystroke, false),
             EditableTarget {
                 form_control: false,
                 content_editable: false,
@@ -123,7 +127,7 @@ impl KeymapRouter {
 
     /// Whether the application keymap consumes this keydown.
     pub fn route(&self, event: &KeyDownEvent) -> bool {
-        self.dispatch(event).is_some()
+        self.dispatch(event, false).is_some()
     }
 }
 
@@ -155,7 +159,7 @@ pub(crate) const fn encoder_config(mac: bool, mac_option_is_meta: bool) -> Encod
 }
 
 /// The keydown fields the core chord mapper can use.
-pub(crate) fn key_event_data(keystroke: &Keystroke) -> KeyEventData<'_> {
+pub(crate) fn key_event_data(keystroke: &Keystroke, composing: bool) -> KeyEventData<'_> {
     KeyEventData {
         key: core_key(&keystroke.key),
         code: None,
@@ -163,7 +167,7 @@ pub(crate) fn key_event_data(keystroke: &Keystroke) -> KeyEventData<'_> {
         ctrl: keystroke.modifiers.control,
         alt: keystroke.modifiers.alt,
         shift: keystroke.modifiers.shift,
-        composing: false,
+        composing,
     }
 }
 

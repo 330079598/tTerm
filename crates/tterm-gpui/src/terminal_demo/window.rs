@@ -1,6 +1,6 @@
 //! The native workspace window and its independently owned terminal sessions.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -20,15 +20,19 @@ mod drag;
 mod events;
 mod failed_tab;
 mod history;
+mod ime_guard;
 mod keyboard;
 mod launch;
 mod launch_dirs;
+mod link_open;
 mod live_settings;
 mod live_theme;
 mod motion;
 pub(super) mod native_bridge;
 mod nudge;
 mod overflow;
+#[cfg(test)]
+mod pane_host_tests;
 mod picker;
 pub(super) mod production;
 mod profile_launch;
@@ -179,6 +183,11 @@ struct TabFactory {
     keyboard: tterm_terminal_view::input::keyboard::EncoderConfig,
     keymap: Rc<KeymapRouter>,
     theme: ResolvedTheme,
+    /// The runtime font zoom, an offset from the configured size. It lasts as
+    /// long as the window and never reaches `config.json`.
+    font_zoom: Cell<i32>,
+    /// Opens a pane's links through the platform's URL handler.
+    link_opener: link_open::Opener,
 }
 
 struct WindowTab {
@@ -286,6 +295,12 @@ impl Prototype {
         );
         native_bridge::install_config_observer(cx, config.clone(), Arc::clone(&services));
         let factory = TabFactory {
+            link_opener: link_open::opener(
+                Arc::clone(&services),
+                ui.toast_center.clone(),
+                ui.locale.clone(),
+            ),
+            font_zoom: Cell::new(0),
             sessions,
             config,
             keyboard,
@@ -559,7 +574,9 @@ impl TabFactory {
             )
         });
         let paste_gate = super::clipboard::view_gate(&paste_controller, &binding, session_nonce);
-        let context_menu = cx.new(|_| PaneContextMenu::new(self.theme.ui));
+        let context_menu = cx.new(|_| {
+            PaneContextMenu::new(self.theme.ui, link_open::menu_handler(&self.link_opener))
+        });
         let config = TerminalViewConfig {
             font,
             palette,
@@ -576,6 +593,8 @@ impl TabFactory {
             copy_on_select: initial.copy_on_select,
             right_click_paste: initial.right_click_paste,
             context_menu: Some(view_handler(context_menu.clone())),
+            link_open: Some(link_open::view_handler(&self.link_opener)),
+            link_open_hint: Some(link_open::hint(locale.read(cx))),
             drop_text,
             ..TerminalViewConfig::default()
         };

@@ -32,19 +32,34 @@ use crate::config_state::TerminalFontChanged;
 
 use super::{Prototype, TabFactory};
 
+/// One press of a zoom chord, matching `useTerminalFontZoom.ts`.
+pub(super) const FONT_ZOOM_STEP: i32 = 1;
+/// The smallest font the zoom chords reach, from `TERMINAL_FONT_SIZE_RANGE`.
+const FONT_ZOOM_MIN: i32 = 6;
+/// The largest font the zoom chords reach, from `TERMINAL_FONT_SIZE_RANGE`.
+const FONT_ZOOM_MAX: i32 = 72;
+
 impl TabFactory {
     /// The font a pane opened now starts with.
     ///
     /// The chain is the config's CSS `font-family` list; the installed family
     /// is resolved when the first frame measures the grid, so a missing font
     /// falls back down the chain instead of loading the proportional UI font.
+    /// The size carries the runtime zoom, so a tab opened after a zoom chord
+    /// matches the panes already on screen.
     pub(super) fn shared_font(&self, cx: &App) -> TerminalFont {
         let config = self.config.read(cx).config();
         TerminalFont {
             line_height: config.terminal_line_height as f32,
             letter_spacing: f32::from(config.terminal_letter_spacing),
-            ..TerminalFont::from_shared(&config.font_family, config.font_size)
+            ..TerminalFont::from_shared(&config.font_family, self.zoomed_size(config.font_size))
         }
+    }
+
+    /// The configured size plus the runtime zoom, clamped to the range the
+    /// Tauri client's `TERMINAL_FONT_SIZE_RANGE` allows.
+    fn zoomed_size(&self, configured: u16) -> u16 {
+        (i32::from(configured) + self.font_zoom.get()).clamp(FONT_ZOOM_MIN, FONT_ZOOM_MAX) as u16
     }
 
     /// The page padding a pane opened now starts with.
@@ -66,6 +81,41 @@ impl TabFactory {
 }
 
 impl Prototype {
+    /// Applies one zoom step to every open pane without saving the size.
+    ///
+    /// The step is an offset from the configured size, so a settings change
+    /// still lands while the window is zoomed. A press at either bound keeps
+    /// the clamped size and is still consumed.
+    pub(super) fn zoom_font(&mut self, step: i32, cx: &mut Context<Self>) {
+        let configured = i32::from(self.factory.config.read(cx).config().font_size);
+        let current =
+            (configured + self.factory.font_zoom.get()).clamp(FONT_ZOOM_MIN, FONT_ZOOM_MAX);
+        let next = (current + step).clamp(FONT_ZOOM_MIN, FONT_ZOOM_MAX);
+        self.set_font_zoom(next - configured, cx);
+    }
+
+    /// Returns every open pane to the configured size.
+    pub(super) fn reset_font_zoom(&mut self, cx: &mut Context<Self>) {
+        self.set_font_zoom(0, cx);
+    }
+
+    /// Re-measures every open pane at the configured size plus `delta`.
+    ///
+    /// The saved configuration is untouched: the size only lives as long as
+    /// the window. An unchanged offset is a no-op, so a press at a bound does
+    /// not re-measure the grid or resize a PTY.
+    fn set_font_zoom(&mut self, delta: i32, cx: &mut Context<Self>) {
+        if delta == self.factory.font_zoom.get() {
+            return;
+        }
+        self.factory.font_zoom.set(delta);
+        let font = self.factory.shared_font(cx);
+        for (_, tab) in self.tabs.ordered() {
+            tab.view
+                .update(cx, |view, cx| view.set_font(font.clone(), cx));
+        }
+    }
+
     /// Applies every committed terminal option change to the panes already open.
     ///
     /// The event carries the values the config file now holds, so a save that

@@ -24,9 +24,9 @@ use crate::terminal_demo::binding::TabBinding;
 pub(super) fn register_actions(router: &KeymapRouter) {
     use KeymapActionId::{
         BroadcastTogglePanel, CommandLibraryOpen, SettingsOpen, TabsCloseActive, TabsNext,
-        TabsPrev, TabsSwitchToNth, TerminalFind, TerminalToggleComposer, WorkspaceNewTab,
-        WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
-        WorkspaceTogglePaneZoom,
+        TabsPrev, TabsSwitchToNth, TerminalFind, TerminalToggleComposer, TerminalZoomIn,
+        TerminalZoomOut, TerminalZoomReset, WorkspaceNewTab, WorkspaceRestoreSingleGroup,
+        WorkspaceSplitBelow, WorkspaceSplitRight, WorkspaceTogglePaneZoom,
     };
     for action in [
         WorkspaceNewTab,
@@ -39,6 +39,9 @@ pub(super) fn register_actions(router: &KeymapRouter) {
         WorkspaceTogglePaneZoom,
         SettingsOpen,
         TerminalFind,
+        TerminalZoomIn,
+        TerminalZoomOut,
+        TerminalZoomReset,
         CommandLibraryOpen,
         BroadcastTogglePanel,
         TerminalToggleComposer,
@@ -64,13 +67,6 @@ impl WindowTab {
                 .as_ref()
                 .and_then(|binding| binding.session())
                 .is_some_and(|session| session.is_live())
-    }
-
-    pub(super) fn leave(&self, cx: &mut Context<Prototype>) {
-        self.view.update(cx, |view, cx| view.deactivate(cx));
-        if let Some(binding) = &self.binding {
-            binding.leave();
-        }
     }
 
     fn enter(&self, window: &mut Window, cx: &mut Context<Prototype>) {
@@ -132,12 +128,21 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) {
         self.close_search_in_other_panes(self.tabs.active_id(), window, cx);
+        // A pane that keeps rendering in a split still loses the keyboard when
+        // focus moves, so its preedit has to go before the new pane takes it.
+        let active = self.tabs.active_id();
+        let outgoing = previous
+            .iter()
+            .copied()
+            .filter(|id| *id != active)
+            .collect::<Vec<_>>();
+        self.cancel_pane_composition(&outgoing, window, cx);
         let visible = self.visible_ids();
         for id in &previous {
             if !visible.contains(id)
                 && let Some(tab) = self.tabs.get(*id)
             {
-                tab.leave(cx);
+                tab.leave(window, cx);
             }
         }
         for id in visible {
@@ -369,7 +374,7 @@ impl Prototype {
                 self.splits.focus(self.tabs.active_id());
             }
             if page_open {
-                self.tabs.active().leave(cx);
+                self.tabs.active().leave(window, cx);
                 cx.notify();
             } else {
                 self.refresh_panes(previous, window, cx);

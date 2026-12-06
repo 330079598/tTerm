@@ -161,6 +161,10 @@ impl Prototype {
             return;
         }
         self.picker = None;
+        // The page takes the keyboard while the panes stay mounted behind it,
+        // so a live preedit has to be cancelled before its fields take focus.
+        let visible = self.visible_ids();
+        self.cancel_pane_composition(&visible, window, cx);
         self.ui
             .template_ui
             .update(cx, |template_ui, cx| template_ui.dismiss(cx));

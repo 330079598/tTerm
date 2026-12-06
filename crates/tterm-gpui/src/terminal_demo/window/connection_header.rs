@@ -28,6 +28,7 @@ use super::super::clipboard::{PasteController, view_gate};
 use super::super::keymap::route_keymap;
 use super::agent_resume::controller::{AttachOptions, Controller};
 use super::context_menu::view_handler;
+use super::link_open;
 use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab};
 
 /// The pinned strip's root, whose background closes an open drawer.
@@ -476,6 +477,8 @@ impl Prototype {
             copy_on_select: initial.copy_on_select,
             right_click_paste: initial.right_click_paste,
             context_menu: context_menu.as_ref().map(|menu| view_handler(menu.clone())),
+            link_open: Some(link_open::view_handler(&self.factory.link_opener)),
+            link_open_hint: Some(link_open::hint(self.ui.locale.read(cx))),
             ..TerminalViewConfig::default()
         };
         let view = cx.new(|cx| TerminalView::new(cx, model, config));

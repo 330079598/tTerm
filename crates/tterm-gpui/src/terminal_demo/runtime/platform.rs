@@ -1,6 +1,10 @@
-//! Platform capabilities that the runtime prototype has not wired to GPUI yet.
+//! The platform capabilities the GPUI runtime supplies.
+//!
+//! Opening URLs and files runs through the system's own handlers, so the
+//! terminal's links and the SFTP drawer reach the same browser or file manager the
+//! Tauri client does. The remaining capabilities still answer with a stub
+//! until their GPUI hosts exist.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -10,8 +14,8 @@ use tterm_platform::PlatformFuture;
 use tterm_platform::clipboard::Clipboard;
 use tterm_platform::drag::{DragOutItem, DragOutResult, FileDrag};
 use tterm_platform::native::notification::NativeNotifications;
+use tterm_platform::native::open::url::NativeOpenTargets;
 use tterm_platform::notifications::{AppBadge, Notifications, RgbaImage};
-use tterm_platform::open::{ApplicationChoice, OpenTargets};
 use tterm_platform::process::ProcessControl;
 use tterm_platform::tray::{Tray, TrayModel};
 use tterm_platform::updates::{AvailableUpdate, Updates};
@@ -38,7 +42,7 @@ pub(super) fn services(
         process,
         verification: unavailable.clone(),
         updates: unavailable.clone(),
-        open: unavailable.clone(),
+        open: Arc::new(NativeOpenTargets),
         clipboard: unavailable,
     }
 }
@@ -137,38 +141,5 @@ impl Clipboard for Unavailable {
 
     fn read_files(&self) -> PlatformFuture<'_, Vec<PathBuf>> {
         Box::pin(async { Ok(Vec::new()) })
-    }
-}
-
-impl OpenTargets for Unavailable {
-    fn open_url(&self, _: String) -> PlatformFuture<'_, ()> {
-        Box::pin(async { Err("Opening URLs is not wired to GPUI yet".to_string()) })
-    }
-
-    fn open_file(&self, _: PathBuf) -> PlatformFuture<'_, ()> {
-        Box::pin(async { Err("Opening files is not wired to GPUI yet".to_string()) })
-    }
-
-    fn reveal(&self, _: PathBuf) -> PlatformFuture<'_, ()> {
-        Box::pin(async { Err("Revealing files is not wired to GPUI yet".to_string()) })
-    }
-
-    fn open_with(&self, _: String, _: PathBuf) -> PlatformFuture<'_, ()> {
-        Box::pin(async { Err("Opening files is not wired to GPUI yet".to_string()) })
-    }
-
-    fn choose_application(&self, _: PathBuf) -> PlatformFuture<'_, bool> {
-        Box::pin(async { Ok(false) })
-    }
-
-    fn applications_for(&self, _: String) -> PlatformFuture<'_, Vec<ApplicationChoice>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn application_icons(
-        &self,
-        _: Vec<String>,
-    ) -> PlatformFuture<'_, HashMap<String, Option<Vec<u8>>>> {
-        Box::pin(async { Ok(HashMap::new()) })
     }
 }

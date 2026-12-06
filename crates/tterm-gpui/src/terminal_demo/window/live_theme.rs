@@ -129,6 +129,9 @@ pub(super) fn subscribe_language_changes(
             .ui
             .locale
             .update(cx, |locale, cx| locale.set_language(event.language, cx));
+        // A hovered link's hint is translated text, so it follows the switch
+        // in every open pane.
+        prototype.refresh_link_open_hint(cx);
         // The toast stack translates its own close label, so it repaints too.
         prototype.ui.toast_center.update(cx, |_, cx| cx.notify());
         cx.notify();

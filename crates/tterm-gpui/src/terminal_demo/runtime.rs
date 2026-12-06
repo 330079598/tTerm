@@ -11,6 +11,7 @@ use tterm_core::services::app::AppLevelServices;
 use tterm_core::services::session::SessionServices;
 use tterm_core::services::sftp::SftpServices;
 use tterm_core::services::shared::SharedServices;
+use tterm_platform::open::OpenTargets;
 
 #[cfg(any(test, not(debug_assertions)))]
 use crate::check_instance::IDENTIFIER;
@@ -78,6 +79,7 @@ pub(super) fn start() -> Result<GpuiRuntime, String> {
         events,
         runtime.handle().clone(),
         Some(adapters),
+        None,
         secrets.clone(),
     );
     secrets.initialize(identity.as_ref(), &paths.data_dir);
@@ -96,6 +98,7 @@ fn build_services(
     events: Arc<dyn EventSink>,
     runtime: tokio::runtime::Handle,
     adapters: Option<PlatformAdapters>,
+    open: Option<Arc<dyn OpenTargets>>,
     secrets: tterm_core::ssh::secret_store::types::SecretStoreState,
 ) -> Arc<AppServices> {
     let prompts = Arc::new(tterm_core::prompts::PromptBroker::new(Arc::clone(&events)));
@@ -105,6 +108,9 @@ fn build_services(
     if let Some(adapters) = adapters {
         platform.tray = adapters.tray;
         platform.main_window = adapters.main_window;
+    }
+    if let Some(open) = open {
+        platform.open = open;
     }
 
     let services = Arc::new(AppServices {
@@ -164,6 +170,24 @@ pub(super) fn test_runtime() -> GpuiRuntime {
 pub(super) fn test_runtime_with_secrets(
     secrets: tterm_core::ssh::secret_store::types::SecretStoreState,
 ) -> GpuiRuntime {
+    build_test_runtime(secrets, None)
+}
+
+/// A test runtime whose platform URL handler is supplied by the test, so a
+/// link test can record what a pane opens instead of launching a browser.
+#[cfg(test)]
+pub(super) fn test_runtime_with_open(open: Arc<dyn OpenTargets>) -> GpuiRuntime {
+    build_test_runtime(
+        tterm_core::ssh::secret_store::types::SecretStoreState::new(),
+        Some(open),
+    )
+}
+
+#[cfg(test)]
+fn build_test_runtime(
+    secrets: tterm_core::ssh::secret_store::types::SecretStoreState,
+    open: Option<Arc<dyn OpenTargets>>,
+) -> GpuiRuntime {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT_TEST_DATA: AtomicU32 = AtomicU32::new(1);
@@ -192,6 +216,7 @@ pub(super) fn test_runtime_with_secrets(
         sink,
         runtime.handle().clone(),
         None,
+        open,
         secrets,
     );
     GpuiRuntime {
