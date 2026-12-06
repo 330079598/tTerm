@@ -67,6 +67,23 @@ fn assert_static_layout(visual: &mut VisualTestContext) {
     );
     assert_page_box(
         visual,
+        super::settings_page::SETTINGS_TAB_NOTIFICATIONS_ID,
+        12.0,
+        375.0,
+        159.0,
+        32.0,
+    );
+    // The Experience group lists all eleven pages in the reference order, so
+    // Notifications sits between Highlighting and Shortcuts.
+    let highlight = page_bounds(visual, super::settings_page::SETTINGS_TAB_HIGHLIGHT_ID);
+    let notifications = page_bounds(visual, super::settings_page::SETTINGS_TAB_NOTIFICATIONS_ID);
+    let keymap = page_bounds(visual, super::settings_page::SETTINGS_TAB_KEYMAP_ID);
+    assert!(
+        highlight.origin.y < notifications.origin.y && notifications.origin.y < keymap.origin.y,
+        "Notifications is listed between Highlighting and Shortcuts"
+    );
+    assert_page_box(
+        visual,
         super::settings_page::SETTINGS_PANEL_ID,
         192.0,
         109.0,

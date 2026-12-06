@@ -1,0 +1,424 @@
+//! One AI agent's integration row: its state, installing, updating or removing
+//! it, and what tTerm adds to the agent's config file.
+//!
+//! The row is reusable: the Notifications page mounts one per agent from
+//! [`tterm_core::agent_integration::AGENTS`], and every action goes back through
+//! [`NotificationSetting`] so the page owns the write and the busy state.
+
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, Div, FontWeight, Role, Stateful, div, px};
+use tterm_core::agent_integration::{
+    Agent, AgentIntegrationStatus, ConfigSource, IntegrationKind, IntegrationState,
+};
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
+use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::icons::{BOT, icon};
+use tterm_ui::tokens::gpui::hsla;
+
+use super::NotificationSetting;
+
+/// The debug selector of one agent's row.
+pub(crate) fn agent_row_id(agent: Agent) -> String {
+    format!("settings-notifications-agent-{}", agent.key())
+}
+
+/// The debug selector of one control inside an agent's row.
+pub(crate) fn agent_action_id(agent: Agent, action: &str) -> String {
+    format!("settings-notifications-agent-{}-{action}", agent.key())
+}
+
+/// One agent's integration row.
+pub(crate) struct AgentIntegrationRow;
+
+impl AgentIntegrationRow {
+    /// Renders the row for `status`, reading the page's busy and expanded
+    /// state so a click goes through the page's own write.
+    pub(crate) fn render(
+        page: &NotificationSetting,
+        status: &AgentIntegrationStatus,
+        cx: &mut Context<NotificationSetting>,
+    ) -> Stateful<Div> {
+        let colors = page.theme.colors;
+        let agent = status.agent;
+        let busy = page.busy_agent();
+        let agent_busy = busy.is_some_and(|key| key == agent.key());
+        // A busy agent or one whose config cannot be read cannot be changed.
+        let actions_disabled = busy.is_some() || status.error.is_some();
+        let expanded = page.expanded_agent() == Some(agent.key());
+        let mut row = div()
+            .id(agent_row_id(agent))
+            .debug_selector({
+                let id = agent_row_id(agent);
+                move || id.clone()
+            })
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .justify_between()
+                    .gap(px(16.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(8.0))
+                            .min_w_0()
+                            .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
+                                BOT,
+                                hsla(colors.muted_foreground, 1.0),
+                                16.0,
+                            )))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Self::heading(page, status, cx))
+                                    .child(page.field_description(describe(page, status, cx))),
+                            ),
+                    )
+                    .child(Self::actions(page, status, actions_disabled, cx)),
+            );
+        if let Some(note) = note_key(agent, status.state) {
+            row = row.child(
+                div()
+                    .ml(px(24.0))
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(page.text(cx, note)),
+            );
+        }
+        row = row.child(Self::links(page, status, agent_busy, expanded, cx));
+        if expanded {
+            row = row.child(Self::preview(page, status, cx));
+        }
+        row
+    }
+
+    /// The agent's name and the badge of its state.
+    fn heading(
+        page: &NotificationSetting,
+        status: &AgentIntegrationStatus,
+        cx: &mut Context<NotificationSetting>,
+    ) -> Div {
+        let colors = page.theme.colors;
+        let mut heading = div().flex().items_center().gap(px(8.0)).child(
+            div()
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .font_weight(FontWeight(500.0))
+                .text_color(hsla(colors.foreground, 1.0))
+                .child(status.agent.display_name()),
+        );
+        if let Some(key) = state_key(status.state) {
+            heading = heading.child(
+                div()
+                    .rounded(px(4.0))
+                    .px(px(6.0))
+                    .py(px(1.0))
+                    .bg(hsla(colors.muted, 1.0))
+                    .text_size(px(11.0))
+                    .line_height(px(14.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(page.text(cx, key)),
+            );
+        }
+        heading
+    }
+
+    /// The Install or Update button and the Uninstall button.
+    fn actions(
+        page: &NotificationSetting,
+        status: &AgentIntegrationStatus,
+        disabled: bool,
+        cx: &mut Context<NotificationSetting>,
+    ) -> Div {
+        let theme = page.theme;
+        let agent = status.agent;
+        let mut actions = div().flex().flex_shrink_0().items_center().gap(px(8.0));
+        if status.state != IntegrationState::Installed {
+            let label = page.text(
+                cx,
+                if status.state == IntegrationState::Outdated {
+                    keys::notifications::AGENTS_UPDATE
+                } else {
+                    keys::notifications::AGENTS_INSTALL
+                },
+            );
+            let id = agent_action_id(agent, "install");
+            actions = actions.child(
+                button(
+                    id.clone(),
+                    label,
+                    Variant::Default,
+                    ButtonSize::Sm,
+                    ButtonState {
+                        disabled,
+                        ..ButtonState::default()
+                    },
+                    theme,
+                )
+                .debug_selector(move || id.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_agent(agent, true, cx);
+                }))
+                .test_support(),
+            );
+        }
+        if status.state != IntegrationState::NotInstalled {
+            let label = page.text(cx, keys::notifications::AGENTS_UNINSTALL);
+            let id = agent_action_id(agent, "uninstall");
+            actions = actions.child(
+                button(
+                    id.clone(),
+                    label,
+                    Variant::Outline,
+                    ButtonSize::Sm,
+                    ButtonState {
+                        disabled,
+                        ..ButtonState::default()
+                    },
+                    theme,
+                )
+                .debug_selector(move || id.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_agent(agent, false, cx);
+                }))
+                .test_support(),
+            );
+        }
+        actions
+    }
+
+    /// What tTerm adds to the agent's file, shown once the row is expanded.
+    fn preview(
+        page: &NotificationSetting,
+        status: &AgentIntegrationStatus,
+        cx: &mut Context<NotificationSetting>,
+    ) -> Div {
+        let colors = page.theme.colors;
+        let id = agent_action_id(status.agent, "preview");
+        div()
+            .ml(px(24.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(changes_description(page, status, cx)),
+            )
+            .child(
+                div()
+                    .id(id.clone())
+                    .debug_selector(move || id.clone())
+                    .max_h(px(240.0))
+                    .overflow_y_scroll()
+                    .rounded(px(6.0))
+                    .bg(hsla(colors.muted, 1.0))
+                    .p(px(12.0))
+                    .font_family("monospace")
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(hsla(colors.foreground, 1.0))
+                    .child(status.preview.clone()),
+            )
+    }
+
+    /// The config-source label and the folder links, with the preview toggle.
+    fn links(
+        page: &NotificationSetting,
+        status: &AgentIntegrationStatus,
+        busy: bool,
+        expanded: bool,
+        cx: &mut Context<NotificationSetting>,
+    ) -> impl IntoElement {
+        let colors = page.theme.colors;
+        let agent = status.agent;
+        let source = page.text(cx, source_key(status.config_source));
+        let choose = page.text(cx, keys::notifications::AGENTS_CHOOSE_CONFIG_DIR);
+        let mut links = div()
+            .ml(px(24.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.0))
+            .text_size(px(12.0))
+            .line_height(px(16.0))
+            .text_color(hsla(colors.muted_foreground, 1.0))
+            .child(source)
+            .child(link(
+                page,
+                agent_action_id(agent, "choose"),
+                choose,
+                busy,
+                move |this, window, cx| this.choose_agent_dir(agent, window, cx),
+                cx,
+            ));
+        if status.config_source == ConfigSource::Setting {
+            let reset = page.text(cx, keys::notifications::AGENTS_RESET_CONFIG_DIR);
+            links = links.child(link(
+                page,
+                agent_action_id(agent, "reset"),
+                reset,
+                busy,
+                move |this, _, cx| this.reset_agent_dir(agent, cx),
+                cx,
+            ));
+        }
+        let toggle = page.text(
+            cx,
+            if expanded {
+                keys::notifications::AGENTS_HIDE_CHANGES
+            } else {
+                keys::notifications::AGENTS_SHOW_CHANGES
+            },
+        );
+        links.child(link(
+            page,
+            agent_action_id(agent, "changes"),
+            toggle,
+            false,
+            move |this, _, cx| this.toggle_agent_preview(agent, cx),
+            cx,
+        ))
+    }
+}
+
+/// An underlined link that runs one page action.
+fn link(
+    page: &NotificationSetting,
+    id: String,
+    label: String,
+    disabled: bool,
+    action: impl Fn(&mut NotificationSetting, &mut gpui_kit::Window, &mut Context<NotificationSetting>)
+    + 'static,
+    cx: &mut Context<NotificationSetting>,
+) -> impl IntoElement {
+    let colors = page.theme.colors;
+    let selector = id.clone();
+    let aria = label.clone();
+    let element = div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .role(Role::Button)
+        .aria_label(aria)
+        .opacity(if disabled { 0.5 } else { 1.0 })
+        .text_color(hsla(colors.foreground, 1.0))
+        .child(label);
+    if disabled {
+        return element.test_support();
+    }
+    element
+        .cursor_pointer()
+        .hover(|style| style.text_color(hsla(colors.foreground, 1.0)))
+        .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
+        .test_support()
+}
+
+/// The badge key of a state, or `None` for an agent without hooks.
+fn state_key(state: IntegrationState) -> Option<TranslationKey> {
+    match state {
+        IntegrationState::Installed => Some(keys::notifications::AGENTS_STATES_INSTALLED),
+        IntegrationState::Outdated => Some(keys::notifications::AGENTS_STATES_OUTDATED),
+        IntegrationState::NotInstalled => None,
+    }
+}
+
+/// The catalogue key that names where the agent's config directory came from.
+fn source_key(source: ConfigSource) -> TranslationKey {
+    match source {
+        ConfigSource::Setting => keys::notifications::AGENTS_CONFIG_SOURCES_SETTING,
+        ConfigSource::Environment => keys::notifications::AGENTS_CONFIG_SOURCES_ENVIRONMENT,
+        ConfigSource::Default => keys::notifications::AGENTS_CONFIG_SOURCES_DEFAULT,
+    }
+}
+
+/// The note the reference page adds for an agent whose hooks have caveats.
+fn note_key(agent: Agent, state: IntegrationState) -> Option<TranslationKey> {
+    if state == IntegrationState::NotInstalled {
+        return None;
+    }
+    match agent {
+        Agent::Codex => Some(keys::notifications::AGENTS_NOTES_CODEX),
+        Agent::OpenCode => Some(keys::notifications::AGENTS_NOTES_OPEN_CODE),
+        Agent::ClaudeCode | Agent::Pi => None,
+    }
+}
+
+/// What the page says one agent's integration is doing.
+fn describe(
+    page: &NotificationSetting,
+    status: &AgentIntegrationStatus,
+    cx: &mut Context<NotificationSetting>,
+) -> String {
+    let name = status.agent.display_name();
+    let path = status.config_path.as_str();
+    if let Some(error) = status.error.as_deref() {
+        return page.text_args(
+            cx,
+            keys::notifications::AGENTS_READ_FAILED,
+            &[("error", ArgumentValue::Text(error))],
+        );
+    }
+    let arguments = [
+        ("agent", ArgumentValue::Text(name)),
+        ("path", ArgumentValue::Text(path)),
+    ];
+    match status.state {
+        IntegrationState::Installed => {
+            page.text_args(cx, keys::notifications::AGENTS_INSTALLED_DESC, &arguments)
+        }
+        IntegrationState::Outdated => {
+            page.text_args(cx, keys::notifications::AGENTS_OUTDATED_DESC, &arguments)
+        }
+        IntegrationState::NotInstalled => {
+            if !status.detected {
+                page.text_args(
+                    cx,
+                    keys::notifications::AGENTS_NOT_DETECTED_DESC,
+                    &arguments,
+                )
+            } else if status.kind == IntegrationKind::Plugin {
+                page.text_args(
+                    cx,
+                    keys::notifications::AGENTS_NOT_INSTALLED_PLUGIN_DESC,
+                    &arguments,
+                )
+            } else {
+                page.text_args(
+                    cx,
+                    keys::notifications::AGENTS_NOT_INSTALLED_DESC,
+                    &arguments,
+                )
+            }
+        }
+    }
+}
+
+/// What the expanded panel says tTerm adds to the agent's file.
+fn changes_description(
+    page: &NotificationSetting,
+    status: &AgentIntegrationStatus,
+    cx: &mut Context<NotificationSetting>,
+) -> String {
+    let key = if status.kind == IntegrationKind::Plugin {
+        keys::notifications::AGENTS_CHANGES_PLUGIN_DESC
+    } else {
+        keys::notifications::AGENTS_CHANGES_DESC
+    };
+    page.text_args(
+        cx,
+        key,
+        &[("path", ArgumentValue::Text(status.config_path.as_str()))],
+    )
+}

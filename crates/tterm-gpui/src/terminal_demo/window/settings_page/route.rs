@@ -268,8 +268,9 @@ impl SettingsPage {
             || !self.command_marks.read(cx).can_close()
             || !self.local_shells.read(cx).can_close()
             || !self.highlight_can_close(cx)
+            || !self.notifications_can_close(cx)
             || !self.keymap_can_close(cx)
-            || !self.general.read(cx).can_close()
+            || !self.general.read(cx).can_close(cx)
             || !self.connection_can_close(cx)
             || !self.proxies_can_close(cx)
             || !self.data_migration_can_close(cx)
@@ -304,6 +305,7 @@ impl SettingsPage {
             .update(cx, |setting, cx| setting.close_page(cx));
         let connection_closed = self.close_connection(cx);
         let highlight_closed = self.close_highlight(cx);
+        let notifications_closed = self.close_notifications(cx);
         let keymap_closed = self.close_keymap(cx);
         let proxies_closed = self.close_proxies(window, cx);
         let data_migration_closed = self.close_data_migration(window, cx);
@@ -318,6 +320,7 @@ impl SettingsPage {
             || !local_shells_closed
             || !connection_closed
             || !highlight_closed
+            || !notifications_closed
             || !keymap_closed
             || !general_closed
             || !proxies_closed

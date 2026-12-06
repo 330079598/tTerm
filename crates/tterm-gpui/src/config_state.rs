@@ -177,6 +177,7 @@ pub struct ConfigState {
     terminal_page_saver: TerminalPageSaver,
     jump_host_info_writer: JumpHostInfoWriter,
     connection_settings_writer: connection::ConnectionSettingsWriter,
+    notification_settings_writer: notifications::NotificationSettingsWriter,
     keyword_highlight_writer: keyword_highlight::KeywordHighlightWriter,
     keymap_writer: keymap::KeymapWriter,
     general_settings_writer: general::GeneralSettingsWriter,
@@ -228,6 +229,8 @@ impl ConfigState {
             Arc::new(tterm_core::config::jump_host_info_file::save_show_jump_host_connection_info);
         state.connection_settings_writer =
             Arc::new(tterm_core::config::connection_file::save_connection_settings);
+        state.notification_settings_writer =
+            Arc::new(tterm_core::config::notification_file::save_notification_settings);
         state.keyword_highlight_writer =
             Arc::new(tterm_core::config::keyword_highlight_file::save_keyword_highlight_settings);
         state.keymap_writer = Arc::new(tterm_core::config::keymap_file::save_keymap_settings);
@@ -443,6 +446,7 @@ impl ConfigState {
             terminal_page_saver: writers.final_page,
             jump_host_info_writer: Arc::new(|_| Ok(())),
             connection_settings_writer: Arc::new(|_| Ok(AppConfig::default())),
+            notification_settings_writer: Arc::new(|_| Ok(AppConfig::default())),
             keyword_highlight_writer: keyword_highlight::normalized_keyword_highlight_writer(),
             // Tests and captures must never write the user's config file.
             keymap_writer: keymap::normalized_keymap_writer(),
@@ -749,6 +753,7 @@ mod jump_host_info;
 pub mod keymap;
 pub mod keyword_highlight;
 mod local_shells;
+pub mod notifications;
 mod security;
 pub mod tab_appearance;
 mod theme;

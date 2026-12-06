@@ -24,6 +24,8 @@ pub(super) const TERMINAL_PAGE_VALUE: &str = "terminal";
 pub(super) const LOCAL_SHELLS_PAGE_VALUE: &str = "shells";
 /// The keyword highlighting page.
 pub(super) const HIGHLIGHT_PAGE_VALUE: &str = "highlight";
+/// The notifications page.
+pub(super) const NOTIFICATIONS_PAGE_VALUE: &str = "notifications";
 /// The keyboard shortcuts page.
 pub(super) const KEYMAP_PAGE_VALUE: &str = "keymap";
 /// The data migration page.
@@ -41,6 +43,7 @@ const PAGES: &[(&str, TranslationKey)] = &[
     (TERMINAL_PAGE_VALUE, keys::SETTINGS_TERMINAL),
     (LOCAL_SHELLS_PAGE_VALUE, keys::LOCAL_SHELLS_SIDEBAR),
     (HIGHLIGHT_PAGE_VALUE, keys::highlight::SIDEBAR),
+    (NOTIFICATIONS_PAGE_VALUE, keys::notifications::SIDEBAR),
     (KEYMAP_PAGE_VALUE, keys::keymap::SIDEBAR),
     (DATA_MIGRATION_PAGE_VALUE, keys::DATA_MIGRATION_SIDEBAR),
     (SECURITY_PAGE_VALUE, keys::security::SIDEBAR),
@@ -327,6 +330,71 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         Some(keys::highlight::PREVIEW_DESC),
     ),
     (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::TITLE,
+        Some(keys::notifications::DESCRIPTION),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::ENABLED,
+        Some(keys::notifications::ENABLED_DESC),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::SOUND,
+        Some(keys::notifications::SOUND_DESC),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::TOAST_MAX_VISIBLE,
+        Some(keys::notifications::TOAST_MAX_VISIBLE_DESC),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::EVENTS,
+        Some(keys::notifications::EVENTS_DESC),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::COMMAND_FINISHED_SETTING,
+        Some(keys::notifications::COMMAND_FINISHED_SETTING_DESC),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::TERMINAL_REQUESTS,
+        Some(keys::notifications::TERMINAL_REQUESTS_DESC),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::AGENTS_TITLE,
+        Some(keys::notifications::AGENTS_DESCRIPTION),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::AGENTS_NOTIFY_WAITING,
+        Some(keys::notifications::AGENTS_NOTIFY_WAITING_DESC),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::AGENTS_NOTIFY_DONE,
+        Some(keys::notifications::AGENTS_NOTIFY_DONE_DESC),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::BELL_SECTION,
+        None,
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::BELL_STYLE,
+        Some(keys::notifications::BELL_STYLE_DESC),
+    ),
+    (
+        NOTIFICATIONS_PAGE_VALUE,
+        keys::notifications::BELL_NOTIFY,
+        Some(keys::notifications::BELL_NOTIFY_DESC),
+    ),
+    (
         KEYMAP_PAGE_VALUE,
         keys::keymap::TITLE,
         Some(keys::keymap::DESCRIPTION),
@@ -445,6 +513,28 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         keys::general::CLOSE_BEHAVIOR,
         Some(keys::general::CLOSE_BEHAVIOR_DESC),
     ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::system_integration::TITLE,
+        Some(keys::system_integration::DESCRIPTION),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::system_integration::SHELL_COMMAND,
+        None,
+    ),
+    (
+        GENERAL_PAGE_VALUE,
+        keys::system_integration::FOLDER_MENU,
+        None,
+    ),
+];
+
+/// The System integration entries, which only macOS and Windows offer.
+const SYSTEM_INTEGRATION_ENTRIES: [TranslationKey; 3] = [
+    keys::system_integration::TITLE,
+    keys::system_integration::SHELL_COMMAND,
+    keys::system_integration::FOLDER_MENU,
 ];
 
 /// The pages and settings a search may list.
@@ -475,6 +565,9 @@ fn items_on_platform(locale: &Locale, macos: bool, windows: bool) -> Vec<Setting
             continue;
         }
         if *title == keys::FONT_SETTINGS_LOCAL_SHELL_INTEGRATION && windows {
+            continue;
+        }
+        if SYSTEM_INTEGRATION_ENTRIES.contains(title) && !(macos || windows) {
             continue;
         }
         if !entries_for_page(page)

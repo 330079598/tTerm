@@ -13,6 +13,7 @@ mod general;
 mod keymap_and_highlight;
 mod layout;
 mod local_shells;
+mod notifications;
 mod page_save;
 mod proxies;
 mod routes;
@@ -410,6 +411,13 @@ fn harness_with_secrets<'a>(
             assert_eq!(workspace.splits.split_sizes(1, &[]), Some(vec![0.35, 0.65]));
             [tab_binding(workspace, 1), tab_binding(workspace, 2)]
         })
+    });
+    // Every route test drives the Notifications page against backends that
+    // touch nothing, so no test reads the machine's notifications or agent
+    // configs.
+    visual.update(|_, cx| {
+        let page = root.read(cx).ui.settings_page.clone();
+        page.update(cx, |page, cx| page.use_offline_notifications(cx));
     });
     let config = visual.update(|_, cx| root.read(cx).factory.config.clone());
     let first_model = first.session().expect("first session").model();

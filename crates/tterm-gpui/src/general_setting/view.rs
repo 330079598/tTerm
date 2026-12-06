@@ -149,11 +149,15 @@ impl GeneralSetting {
         if let Some(error) = self.error.clone() {
             section = section.child(error_banner(self.theme, &error));
         }
+        let system_integration = self
+            .system_integration
+            .update(cx, |section, cx| section.section(cx));
         section
             .child(self.language_section(values.language, cx))
             .child(self.sftp_section(values, window, cx))
             .child(self.startup_section(values, cx))
             .child(self.background_section(values, cx))
+            .child(system_integration)
     }
 
     fn language_section(&self, language: Language, cx: &mut Context<Self>) -> impl IntoElement {

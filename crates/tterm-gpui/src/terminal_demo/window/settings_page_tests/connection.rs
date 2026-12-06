@@ -77,6 +77,7 @@ fn the_sidebar_lists_connection_before_proxies(cx: &mut TestAppContext) {
         settings_page::SETTINGS_TAB_TERMINAL_ID,
         settings_page::SETTINGS_TAB_LOCAL_SHELLS_ID,
         settings_page::SETTINGS_TAB_HIGHLIGHT_ID,
+        settings_page::SETTINGS_TAB_NOTIFICATIONS_ID,
         settings_page::SETTINGS_TAB_KEYMAP_ID,
         settings_page::SETTINGS_TAB_DATA_MIGRATION_ID,
         settings_page::SETTINGS_TAB_SECURITY_ID,
@@ -101,7 +102,7 @@ fn the_sidebar_lists_connection_before_proxies(cx: &mut TestAppContext) {
                 break;
             }
         }
-        assert_eq!(count, 10, "the sidebar lists all ten pages once");
+        assert_eq!(count, 11, "the sidebar lists all eleven pages once");
     });
 
     harness.visual.update(|window, _| window.remove_window());

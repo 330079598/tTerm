@@ -47,6 +47,7 @@ impl SettingsPage {
             .update(cx, |setting, cx| setting.set_theme(theme, cx));
         self.set_connection_theme(theme, cx);
         self.set_highlight_theme(theme, cx);
+        self.set_notifications_theme(theme, cx);
         self.set_keymap_theme(theme, cx);
         self.set_proxies_theme(theme, cx);
         self.set_security_theme(theme, cx);

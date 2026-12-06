@@ -11,11 +11,13 @@ mod connection;
 mod data_migration;
 mod highlight;
 mod keymap;
+mod notifications;
 mod proxies;
 mod route;
 mod search;
 mod security;
 mod shell;
+mod sidebar;
 pub(super) mod tabs;
 #[cfg(test)]
 mod test_access;
@@ -47,6 +49,7 @@ use crate::highlight_setting::HighlightSetting;
 use crate::keymap_setting::KeymapSetting;
 use crate::local_shells_setting::LocalShellsSetting;
 use crate::locale::Locale;
+use crate::notification_setting::NotificationSetting;
 use crate::pane_appearance_setting::PaneAppearanceSetting;
 use crate::proxy_setting::ProxySetting;
 use crate::scrollback_setting::{ScrollbackPageSubmit, ScrollbackSetting};
@@ -68,6 +71,7 @@ pub(super) const SETTINGS_TAB_APPEARANCE_ID: &str = "settings-tab-appearance";
 pub(super) const SETTINGS_TAB_TERMINAL_ID: &str = "settings-tab-terminal";
 pub(super) const SETTINGS_TAB_LOCAL_SHELLS_ID: &str = "settings-tab-local-shells";
 pub(super) const SETTINGS_TAB_HIGHLIGHT_ID: &str = "settings-tab-highlight";
+pub(super) const SETTINGS_TAB_NOTIFICATIONS_ID: &str = "settings-tab-notifications";
 pub(super) const SETTINGS_TAB_KEYMAP_ID: &str = "settings-tab-keymap";
 pub(super) const SETTINGS_TAB_DATA_MIGRATION_ID: &str = "settings-tab-data-migration";
 pub(super) const SETTINGS_TAB_SECURITY_ID: &str = "settings-tab-security";
@@ -109,6 +113,7 @@ pub(super) struct SettingsPage {
     command_marks: Entity<CommandMarksSetting>,
     local_shells: Entity<LocalShellsSetting>,
     highlight: Entity<HighlightSetting>,
+    notification: Entity<NotificationSetting>,
     keymap: Entity<KeymapSetting>,
     general: Entity<GeneralSetting>,
     connection: Entity<ConnectionSetting>,
@@ -117,7 +122,7 @@ pub(super) struct SettingsPage {
     security: Option<Entity<SecuritySetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 10],
+    tab_focus: [FocusHandle; 11],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -166,13 +171,18 @@ impl SettingsPage {
             cx.new(|cx| ClipboardSetting::new(config.clone(), locale.clone(), theme, cx));
         let command_marks =
             cx.new(|cx| CommandMarksSetting::new(config.clone(), locale.clone(), theme, cx));
-        let general = cx.new(|cx| GeneralSetting::new(config.clone(), locale.clone(), theme, cx));
+        let general = cx.new(|cx| {
+            GeneralSetting::new(config.clone(), locale.clone(), theme, services.clone(), cx)
+        });
         let connection =
             cx.new(|cx| ConnectionSetting::new(config.clone(), locale.clone(), theme, cx));
         let highlight = cx.new(|cx| {
             HighlightSetting::new(config.clone(), locale.clone(), theme, terminal_palette, cx)
         });
         let keymap = cx.new(|cx| KeymapSetting::new(config.clone(), locale.clone(), theme, cx));
+        let notification = cx.new(|cx| {
+            NotificationSetting::new(config.clone(), locale.clone(), theme, services.clone(), cx)
+        });
         let proxies = services.as_ref().map(|services| {
             cx.new(|cx| {
                 ProxySetting::new(
@@ -217,6 +227,7 @@ impl SettingsPage {
         cx.observe(&local_shells, |_, _, cx| cx.notify()).detach();
         cx.observe(&highlight, |_, _, cx| cx.notify()).detach();
         cx.observe(&keymap, |_, _, cx| cx.notify()).detach();
+        cx.observe(&notification, |_, _, cx| cx.notify()).detach();
         Self {
             locale,
             theme,
@@ -232,6 +243,7 @@ impl SettingsPage {
             command_marks,
             local_shells,
             highlight,
+            notification,
             keymap,
             general,
             connection,
@@ -240,6 +252,7 @@ impl SettingsPage {
             security,
             search_input: None,
             tab_focus: [
+                cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
@@ -641,6 +654,9 @@ impl SettingsPage {
                 SettingsTab::Highlight => {
                     self.focus_highlight_search_result(&result.title, window, cx);
                 }
+                SettingsTab::Notifications => {
+                    self.focus_notifications_search_result(&result.title, window, cx);
+                }
                 SettingsTab::Keymap => {
                     self.focus_keymap_search_result(&result.title, window, cx);
                 }
@@ -668,6 +684,11 @@ impl SettingsPage {
 
     fn activate_tab(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         self.active_tab = tab;
+        if tab == SettingsTab::Notifications {
+            // The permission and the agents' configs change outside the page,
+            // so every visit reads them again.
+            self.open_notifications(cx);
+        }
         if tab == SettingsTab::DataMigration {
             self.open_data_migration(window, cx);
         }

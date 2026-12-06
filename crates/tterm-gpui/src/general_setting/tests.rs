@@ -60,7 +60,7 @@ fn editor(
     let config =
         cx.new(|_| ConfigState::with_general_settings_writer(config, runtime.handle(), writer));
     let locale = cx.new(|_| Locale::new(Language::En));
-    let setting = cx.new(|cx| GeneralSetting::new(config, locale, DARK, cx));
+    let setting = cx.new(|cx| GeneralSetting::new(config, locale, DARK, None, cx));
     (runtime, setting)
 }
 
@@ -75,7 +75,7 @@ fn close_editor(
     let config =
         cx.new(|_| ConfigState::with_close_behavior_writer(config, runtime.handle(), writer));
     let locale = cx.new(|_| Locale::new(Language::En));
-    let setting = cx.new(|cx| GeneralSetting::new(config, locale, DARK, cx));
+    let setting = cx.new(|cx| GeneralSetting::new(config, locale, DARK, None, cx));
     (runtime, setting)
 }
 
@@ -257,7 +257,7 @@ fn clicking_a_language_card_saves_it_and_announces_the_change(cx: &mut TestAppCo
         assert_eq!(setting.read(cx).config.read(cx).config().language, "zh");
         assert_eq!(*events.lock().expect("language events"), [Language::Zh]);
         assert!(setting.read(cx).error().is_none());
-        assert!(setting.read(cx).can_close());
+        assert!(setting.read(cx).can_close(cx));
     });
 
     click_and_wait(visual, &setting, LANGUAGE_EN_ID);
@@ -372,7 +372,7 @@ fn a_new_palette_repaints_the_page_without_touching_the_saved_values(cx: &mut Te
         window.render_frame(cx);
         assert!(window.try_find(LANGUAGE_SECTION_ID).is_some());
         assert_eq!(setting.read(cx).values(cx).language, Language::En);
-        assert!(setting.read(cx).can_close());
+        assert!(setting.read(cx).can_close(cx));
     });
 }
 
@@ -415,7 +415,7 @@ fn a_failed_write_shows_its_message_and_a_pending_write_keeps_the_page_open(
         .expect("the writer entered its blocking section");
     visual.update(|_, cx| {
         assert!(setting.read(cx).is_saving());
-        assert!(!setting.read(cx).can_close());
+        assert!(!setting.read(cx).can_close(cx));
         assert!(!setting.update(cx, |setting, cx| setting.close_page(cx)));
         assert!(setting.read(cx).is_open());
     });
@@ -430,7 +430,7 @@ fn a_failed_write_shows_its_message_and_a_pending_write_keeps_the_page_open(
         assert_eq!(setting.read(cx).error(), Some("disk is full"));
         assert_eq!(setting.read(cx).values(cx).language, Language::En);
         assert_eq!(setting.read(cx).config.read(cx).config().language, "en");
-        assert!(setting.read(cx).can_close());
+        assert!(setting.read(cx).can_close(cx));
     });
 
     drop(release_on_drop);
@@ -709,6 +709,361 @@ fn search_titles_focus_each_transfer_field(cx: &mut TestAppContext) {
                 focus.is_focused(window),
                 "{} should focus its own field",
                 key.as_str()
+            );
+        }
+    });
+}
+
+// The System integration rows read and change the platform's shell command and
+// folder menu. Every test drives them through an injected backend, so nothing
+// here installs anything into the machine that runs the suite.
+
+use super::system_integration::{
+    FOLDER_MENU_SWITCH_ID, IntegrationFuture, IntegrationKind, IntegrationState,
+    SECTION_ID as SYSTEM_INTEGRATION_SECTION_ID, SHELL_COMMAND_RETRY_ID, SHELL_COMMAND_SWITCH_ID,
+    SystemIntegrationBackend,
+};
+
+/// What the fake integration backend recorded and answers.
+#[derive(Default)]
+struct FakeIntegration {
+    /// The answer `load_status` gives for each kind, or the error it reports.
+    shell: Mutex<Option<Result<IntegrationState, String>>>,
+    folder: Mutex<Option<Result<IntegrationState, String>>>,
+    shell_changes: Mutex<Vec<(bool, String)>>,
+    folder_changes: Mutex<Vec<bool>>,
+    change_error: Mutex<Option<String>>,
+}
+
+impl FakeIntegration {
+    fn offered(installed: bool) -> Self {
+        let state = IntegrationState {
+            supported: true,
+            installed,
+        };
+        Self {
+            shell: Mutex::new(Some(Ok(state))),
+            folder: Mutex::new(Some(Ok(state))),
+            ..Self::default()
+        }
+    }
+
+    fn unsupported() -> Self {
+        let state = IntegrationState {
+            supported: false,
+            installed: false,
+        };
+        Self {
+            shell: Mutex::new(Some(Ok(state))),
+            folder: Mutex::new(Some(Ok(state))),
+            ..Self::default()
+        }
+    }
+
+    fn failing_reads() -> Self {
+        Self {
+            shell: Mutex::new(Some(Err("the home folder is missing".to_string()))),
+            folder: Mutex::new(Some(Err("the home folder is missing".to_string()))),
+            ..Self::default()
+        }
+    }
+
+    fn shell_changes(&self) -> Vec<(bool, String)> {
+        self.shell_changes.lock().expect("shell changes").clone()
+    }
+
+    fn folder_changes(&self) -> Vec<bool> {
+        self.folder_changes.lock().expect("folder changes").clone()
+    }
+}
+
+impl SystemIntegrationBackend for FakeIntegration {
+    fn load_status(&self, kind: IntegrationKind) -> IntegrationFuture<'_> {
+        let answer = match kind {
+            IntegrationKind::ShellCommand => self.shell.lock().expect("shell status").clone(),
+            IntegrationKind::FolderMenu => self.folder.lock().expect("folder status").clone(),
+        };
+        Box::pin(
+            async move { answer.unwrap_or_else(|| Err("the read never answered".to_string())) },
+        )
+    }
+
+    fn set_shell(&self, installed: bool, admin_prompt: String) -> IntegrationFuture<'_> {
+        self.shell_changes
+            .lock()
+            .expect("shell changes")
+            .push((installed, admin_prompt));
+        let error = self.change_error.lock().expect("change error").clone();
+        Box::pin(async move {
+            if let Some(error) = error {
+                return Err(error);
+            }
+            Ok(IntegrationState {
+                supported: true,
+                installed,
+            })
+        })
+    }
+
+    fn set_folder(&self, installed: bool) -> IntegrationFuture<'_> {
+        self.folder_changes
+            .lock()
+            .expect("folder changes")
+            .push(installed);
+        let error = self.change_error.lock().expect("change error").clone();
+        Box::pin(async move {
+            if let Some(error) = error {
+                return Err(error);
+            }
+            Ok(IntegrationState {
+                supported: true,
+                installed,
+            })
+        })
+    }
+}
+
+/// A General page whose System integration backend a test owns.
+fn integration_editor(
+    cx: &mut TestAppContext,
+    backend: Arc<FakeIntegration>,
+) -> (tokio::runtime::Runtime, Entity<GeneralSetting>) {
+    cx.update(gpui_kit::init);
+    cx.executor().allow_parking();
+    let runtime = runtime();
+    let config = cx.new(|_| {
+        ConfigState::with_general_settings_writer(
+            english_config(),
+            runtime.handle(),
+            Arc::new(|_| Ok(())),
+        )
+    });
+    let locale = cx.new(|_| Locale::new(Language::En));
+    let setting = cx.new(|cx| {
+        GeneralSetting::with_system_integration_backend(config, locale, DARK, backend, cx)
+    });
+    (runtime, setting)
+}
+
+/// Waits for one System integration row to finish reading or changing.
+fn wait_integration(
+    visual: &mut VisualTestContext,
+    setting: &Entity<GeneralSetting>,
+    kind: IntegrationKind,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if visual.update(|_, cx| {
+            let page = setting.read(cx);
+            !page.is_system_integration_busy(cx)
+                && (page.system_integration_state(kind, cx).is_some()
+                    || page.system_integration_load_error(kind, cx).is_some())
+        }) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the system integration status"
+        );
+        visual.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn row_state(
+    visual: &mut VisualTestContext,
+    setting: &Entity<GeneralSetting>,
+    kind: IntegrationKind,
+) -> Option<IntegrationState> {
+    visual.update(|_, cx| setting.read(cx).system_integration_state(kind, cx))
+}
+
+#[gpui_kit::test]
+fn the_system_integration_status_is_read_when_the_page_opens(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeIntegration::offered(false));
+    let (_runtime, setting) = integration_editor(cx, Arc::clone(&backend));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    wait_integration(visual, &setting, IntegrationKind::ShellCommand);
+    wait_integration(visual, &setting, IntegrationKind::FolderMenu);
+
+    visual.update(|window, cx| window.render_frame(cx));
+    assert_eq!(
+        row_state(visual, &setting, IntegrationKind::ShellCommand),
+        Some(IntegrationState {
+            supported: true,
+            installed: false
+        })
+    );
+    assert_eq!(
+        row_state(visual, &setting, IntegrationKind::FolderMenu),
+        Some(IntegrationState {
+            supported: true,
+            installed: false
+        })
+    );
+    assert!(visual.debug_bounds(SYSTEM_INTEGRATION_SECTION_ID).is_some());
+    assert!(visual.debug_bounds(SHELL_COMMAND_SWITCH_ID).is_some());
+    assert!(visual.debug_bounds(FOLDER_MENU_SWITCH_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn toggling_the_shell_command_installs_it(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeIntegration::offered(false));
+    let (_runtime, setting) = integration_editor(cx, Arc::clone(&backend));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    wait_integration(visual, &setting, IntegrationKind::ShellCommand);
+
+    click(visual, SHELL_COMMAND_SWITCH_ID);
+    wait_integration(visual, &setting, IntegrationKind::ShellCommand);
+    assert_eq!(
+        row_state(visual, &setting, IntegrationKind::ShellCommand),
+        Some(IntegrationState {
+            supported: true,
+            installed: true
+        })
+    );
+    let changes = backend.shell_changes();
+    assert_eq!(changes.len(), 1);
+    assert!(changes[0].0, "the switch installs the command");
+    assert!(
+        !changes[0].1.is_empty(),
+        "the change carries the administrator prompt the catalogue holds"
+    );
+}
+
+#[gpui_kit::test]
+fn toggling_the_folder_menu_installs_it(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeIntegration::offered(false));
+    let (_runtime, setting) = integration_editor(cx, Arc::clone(&backend));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    wait_integration(visual, &setting, IntegrationKind::FolderMenu);
+
+    click(visual, FOLDER_MENU_SWITCH_ID);
+    wait_integration(visual, &setting, IntegrationKind::FolderMenu);
+    assert_eq!(backend.folder_changes(), vec![true]);
+    assert_eq!(
+        row_state(visual, &setting, IntegrationKind::FolderMenu),
+        Some(IntegrationState {
+            supported: true,
+            installed: true
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_read_shows_retry_and_reads_again(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeIntegration::failing_reads());
+    let (_runtime, setting) = integration_editor(cx, Arc::clone(&backend));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    wait_integration(visual, &setting, IntegrationKind::ShellCommand);
+    visual.update(|window, cx| window.render_frame(cx));
+    assert!(visual.debug_bounds(SHELL_COMMAND_RETRY_ID).is_some());
+    assert!(visual.debug_bounds(SHELL_COMMAND_SWITCH_ID).is_none());
+
+    // The retry reads the same status again, and this time it answers.
+    *backend.shell.lock().expect("shell status") = Some(Ok(IntegrationState {
+        supported: true,
+        installed: true,
+    }));
+    click(visual, SHELL_COMMAND_RETRY_ID);
+    wait_integration(visual, &setting, IntegrationKind::ShellCommand);
+    assert_eq!(
+        row_state(visual, &setting, IntegrationKind::ShellCommand),
+        Some(IntegrationState {
+            supported: true,
+            installed: true
+        })
+    );
+    visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        visual
+            .update(|_, cx| setting
+                .read(cx)
+                .system_integration_load_error(IntegrationKind::ShellCommand, cx))
+            .is_none()
+    );
+    assert!(visual.debug_bounds(SHELL_COMMAND_SWITCH_ID).is_some());
+    assert!(visual.debug_bounds(SHELL_COMMAND_RETRY_ID).is_none());
+}
+
+#[gpui_kit::test]
+fn an_unsupported_platform_hides_the_section(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeIntegration::unsupported());
+    let (_runtime, setting) = integration_editor(cx, backend);
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    wait_integration(visual, &setting, IntegrationKind::ShellCommand);
+
+    visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        visual.debug_bounds(SYSTEM_INTEGRATION_SECTION_ID).is_none(),
+        "a platform that offers neither integration shows no section"
+    );
+    assert!(visual.debug_bounds(FOLDER_MENU_SWITCH_ID).is_none());
+}
+
+#[gpui_kit::test]
+fn a_failed_change_reports_its_message(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeIntegration::offered(false));
+    *backend.change_error.lock().expect("change error") =
+        Some("the folder menu could not be written".to_string());
+    let (_runtime, setting) = integration_editor(cx, Arc::clone(&backend));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    wait_integration(visual, &setting, IntegrationKind::FolderMenu);
+
+    click(visual, FOLDER_MENU_SWITCH_ID);
+    wait_integration(visual, &setting, IntegrationKind::FolderMenu);
+    assert!(
+        visual
+            .update(|_, cx| setting.read(cx).system_integration_error(cx))
+            .is_some_and(|error| error.contains("could not be written")),
+        "a failed change should report the writer's message"
+    );
+    visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        visual
+            .debug_bounds(super::system_integration::ERROR_ID)
+            .is_some()
+    );
+}
+
+#[gpui_kit::test]
+fn the_system_integration_titles_focus_their_switches(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeIntegration::offered(false));
+    let (_runtime, setting) = integration_editor(cx, backend);
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    wait_integration(visual, &setting, IntegrationKind::ShellCommand);
+
+    visual.update(|window, cx| {
+        for (key, kind) in [
+            (
+                keys::system_integration::SHELL_COMMAND,
+                IntegrationKind::ShellCommand,
+            ),
+            (
+                keys::system_integration::FOLDER_MENU,
+                IntegrationKind::FolderMenu,
+            ),
+        ] {
+            let title = setting.read(cx).text(cx, key);
+            assert!(
+                setting.update(cx, |setting, cx| {
+                    setting.focus_search_result(&title, window, cx)
+                }),
+                "{} names a System integration row",
+                key.as_str()
+            );
+            assert!(
+                setting
+                    .read(cx)
+                    .system_integration_focus(kind, cx)
+                    .is_focused(window)
             );
         }
     });

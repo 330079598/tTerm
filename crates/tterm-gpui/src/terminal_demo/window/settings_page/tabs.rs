@@ -4,14 +4,14 @@
 //! so a new page or section cannot leave them disagreeing.
 
 use tterm_ui::components::icons::{
-    HARD_DRIVE_DOWNLOAD, HIGHLIGHTER, INFO, KEYBOARD, NETWORK, PALETTE, PLUG, SHIELD,
+    BELL, HARD_DRIVE_DOWNLOAD, HIGHLIGHTER, INFO, KEYBOARD, NETWORK, PALETTE, PLUG, SHIELD,
     SQUARE_TERMINAL, TERMINAL,
 };
 
 use super::search::{
     APPEARANCE_PAGE_VALUE, CONNECTION_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, GENERAL_PAGE_VALUE,
-    HIGHLIGHT_PAGE_VALUE, KEYMAP_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, PROXIES_PAGE_VALUE,
-    SECURITY_PAGE_VALUE, TERMINAL_PAGE_VALUE,
+    HIGHLIGHT_PAGE_VALUE, KEYMAP_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, NOTIFICATIONS_PAGE_VALUE,
+    PROXIES_PAGE_VALUE, SECURITY_PAGE_VALUE, TERMINAL_PAGE_VALUE,
 };
 
 /// The page the settings route shows below its header.
@@ -23,6 +23,7 @@ pub(crate) enum SettingsTab {
     Terminal,
     LocalShells,
     Highlight,
+    Notifications,
     Keymap,
     DataMigration,
     Security,
@@ -79,6 +80,7 @@ impl SettingsTab {
             Self::Terminal => TERMINAL_PAGE_VALUE,
             Self::LocalShells => LOCAL_SHELLS_PAGE_VALUE,
             Self::Highlight => HIGHLIGHT_PAGE_VALUE,
+            Self::Notifications => NOTIFICATIONS_PAGE_VALUE,
             Self::Keymap => KEYMAP_PAGE_VALUE,
             Self::DataMigration => DATA_MIGRATION_PAGE_VALUE,
             Self::Security => SECURITY_PAGE_VALUE,
@@ -95,6 +97,7 @@ impl SettingsTab {
             Self::Terminal => SQUARE_TERMINAL,
             Self::LocalShells => TERMINAL,
             Self::Highlight => HIGHLIGHTER,
+            Self::Notifications => BELL,
             Self::Keymap => KEYBOARD,
             Self::DataMigration => HARD_DRIVE_DOWNLOAD,
             Self::Security => SHIELD,
@@ -112,10 +115,11 @@ impl SettingsTab {
             Self::Terminal => 3,
             Self::LocalShells => 4,
             Self::Highlight => 5,
-            Self::Keymap => 6,
-            Self::DataMigration => 7,
-            Self::Security => 8,
-            Self::General => 9,
+            Self::Notifications => 6,
+            Self::Keymap => 7,
+            Self::DataMigration => 8,
+            Self::Security => 9,
+            Self::General => 10,
         }
     }
 
@@ -137,13 +141,14 @@ impl SettingsTab {
 }
 
 /// Every tab in the order the sidebar shows them.
-const ALL: [SettingsTab; 10] = [
+const ALL: [SettingsTab; 11] = [
     SettingsTab::Connection,
     SettingsTab::Proxies,
     SettingsTab::Appearance,
     SettingsTab::Terminal,
     SettingsTab::LocalShells,
     SettingsTab::Highlight,
+    SettingsTab::Notifications,
     SettingsTab::Keymap,
     SettingsTab::DataMigration,
     SettingsTab::Security,

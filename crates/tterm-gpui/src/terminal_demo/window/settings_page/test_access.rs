@@ -4,6 +4,7 @@ use super::tabs::SettingsTab;
 use super::*;
 use crate::clipboard_setting::ClipboardDraft;
 use crate::command_marks_setting::CommandMarksDraft;
+use crate::notification_setting::NotificationSetting;
 use crate::proxy_setting::ProxySetting;
 use crate::security_setting::SecuritySetting;
 use tterm_core::config::theme_file::ThemeSettings;
@@ -12,6 +13,21 @@ impl SettingsPage {
     #[cfg(test)]
     pub(crate) fn active_tab(&self) -> SettingsTab {
         self.active_tab
+    }
+
+    /// Replaces the Notifications page's OS and agent backends with ones that
+    /// touch nothing, so a route test never reads the machine's notifications
+    /// or rewrites a real agent's config.
+    #[cfg(test)]
+    pub(crate) fn use_offline_notifications(&self, cx: &mut Context<Self>) {
+        self.notification
+            .update(cx, |setting, cx| setting.use_offline_backends(cx));
+    }
+
+    /// The Notifications page, for the route tests' own assertions.
+    #[cfg(test)]
+    pub(crate) fn notification_setting(&self) -> &Entity<NotificationSetting> {
+        &self.notification
     }
 
     #[cfg(test)]

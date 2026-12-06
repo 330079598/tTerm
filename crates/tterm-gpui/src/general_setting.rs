@@ -8,6 +8,8 @@
 //! the saved values alone, because the configuration snapshot only changes
 //! after the strict config file accepted the edit.
 
+use std::sync::Arc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, FocusHandle, Task, Window};
 use tterm_core::background::CloseBehavior;
@@ -17,8 +19,10 @@ use tterm_core::config::sftp_start_directory::SftpStartDirectory;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::language::Language;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::services::AppServices;
 use tterm_ui::tokens::theme::Theme;
 
+mod system_integration;
 mod transfer_limits;
 mod view;
 
@@ -27,6 +31,9 @@ mod tests;
 
 use crate::config_state::ConfigState;
 use crate::locale::Locale;
+#[cfg(test)]
+use system_integration::SystemIntegrationBackend;
+use system_integration::{OfflineSystemIntegrationBackend, SystemIntegration};
 use transfer_limits::TransferLimits;
 
 /// The page, its sections and the controls the route tests look up.
@@ -119,6 +126,9 @@ pub(crate) struct GeneralSetting {
     /// The SFTP transfer-limit fields, created on the first render because a
     /// text field needs a window.
     transfer: Option<TransferLimits>,
+    /// The `tterm` command and folder-menu rows, which reach the platform
+    /// asynchronously.
+    system_integration: Entity<SystemIntegration>,
 }
 
 impl GeneralSetting {
@@ -131,10 +141,52 @@ impl GeneralSetting {
         config: Entity<ConfigState>,
         locale: Entity<Locale>,
         theme: Theme,
+        services: Option<Arc<AppServices>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let runtime = config.read(cx).runtime().clone();
+        let system_integration = cx.new(|cx| match services {
+            Some(services) => {
+                SystemIntegration::live(&services, runtime, locale.clone(), theme, cx)
+            }
+            None => SystemIntegration::new(
+                Arc::new(OfflineSystemIntegrationBackend),
+                runtime,
+                locale.clone(),
+                theme,
+                cx,
+            ),
+        });
+        Self::with_system_integration(config, locale, theme, system_integration, cx)
+    }
+
+    /// Creates the page with a System integration backend a test supplies, so
+    /// the toggles never reach the machine's own shell command or folder menu.
+    #[cfg(test)]
+    pub(crate) fn with_system_integration_backend(
+        config: Entity<ConfigState>,
+        locale: Entity<Locale>,
+        theme: Theme,
+        backend: Arc<dyn SystemIntegrationBackend>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let runtime = config.read(cx).runtime().clone();
+        let system_integration =
+            cx.new(|cx| SystemIntegration::new(backend, runtime, locale.clone(), theme, cx));
+        Self::with_system_integration(config, locale, theme, system_integration, cx)
+    }
+
+    fn with_system_integration(
+        config: Entity<ConfigState>,
+        locale: Entity<Locale>,
+        theme: Theme,
+        system_integration: Entity<SystemIntegration>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&config, |_, _, cx| cx.notify()).detach();
         cx.observe(&locale, |_, _, cx| cx.notify()).detach();
+        cx.observe(&system_integration, |_, _, cx| cx.notify())
+            .detach();
         Self {
             config,
             locale,
@@ -151,6 +203,7 @@ impl GeneralSetting {
             resume_agents_focus: cx.focus_handle(),
             close_behavior_focus: cx.focus_handle(),
             transfer: None,
+            system_integration,
         }
     }
 
@@ -160,6 +213,8 @@ impl GeneralSetting {
             return;
         }
         self.theme = theme;
+        self.system_integration
+            .update(cx, |section, cx| section.set_theme(theme, cx));
         cx.notify();
     }
 
@@ -170,6 +225,8 @@ impl GeneralSetting {
         }
         self.open = true;
         self.error = None;
+        self.system_integration
+            .update(cx, |section, cx| section.open_page(cx));
         cx.notify();
     }
 
@@ -179,19 +236,21 @@ impl GeneralSetting {
         if !self.is_open() {
             return true;
         }
-        if self.saving {
+        if self.saving || !self.system_integration.read(cx).can_close() {
             return false;
         }
         self.open = false;
         self.error = None;
         self.transfer = None;
+        self.system_integration
+            .update(cx, |section, cx| section.close_page(cx));
         cx.notify();
         true
     }
 
     /// Whether the route may close without dropping a pending write.
-    pub(crate) fn can_close(&self) -> bool {
-        !self.saving
+    pub(crate) fn can_close(&self, cx: &App) -> bool {
+        !self.saving && self.system_integration.read(cx).can_close()
     }
 
     /// Whether the page was opened for this settings visit.
@@ -283,7 +342,12 @@ impl GeneralSetting {
                 return true;
             }
         }
-        self.focus_transfer_limit(title, window, cx)
+        if self.focus_transfer_limit(title, window, cx) {
+            return true;
+        }
+        self.system_integration.update(cx, |section, cx| {
+            section.focus_search_result(title, window, cx)
+        })
     }
 
     fn begin_save(&mut self) {
@@ -331,5 +395,45 @@ impl GeneralSetting {
 
     pub(crate) fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// One System integration row's state, once it has been read.
+    pub(crate) fn system_integration_state(
+        &self,
+        kind: system_integration::IntegrationKind,
+        cx: &App,
+    ) -> Option<system_integration::IntegrationState> {
+        self.system_integration.read(cx).state(kind)
+    }
+
+    /// One System integration row's read error.
+    pub(crate) fn system_integration_load_error(
+        &self,
+        kind: system_integration::IntegrationKind,
+        cx: &App,
+    ) -> Option<String> {
+        self.system_integration
+            .read(cx)
+            .load_error(kind)
+            .map(str::to_string)
+    }
+
+    /// The message a failed System integration change reported.
+    pub(crate) fn system_integration_error(&self, cx: &App) -> Option<String> {
+        self.system_integration.read(cx).error().map(str::to_string)
+    }
+
+    /// Whether a System integration read or change is in flight.
+    pub(crate) fn is_system_integration_busy(&self, cx: &App) -> bool {
+        self.system_integration.read(cx).is_busy()
+    }
+
+    /// The focus stop of one System integration switch.
+    pub(crate) fn system_integration_focus(
+        &self,
+        kind: system_integration::IntegrationKind,
+        cx: &App,
+    ) -> gpui_kit::FocusHandle {
+        self.system_integration.read(cx).focus_handle(kind)
     }
 }
