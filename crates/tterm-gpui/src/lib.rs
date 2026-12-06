@@ -23,6 +23,7 @@ mod pane_appearance_setting;
 mod proxy_setting;
 mod scrollback_setting;
 pub mod security_setting;
+pub mod server_monitor;
 pub mod sftp_drawer;
 mod tab_appearance_setting;
 pub mod terminal_demo;
