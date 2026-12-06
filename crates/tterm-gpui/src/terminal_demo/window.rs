@@ -78,8 +78,15 @@ mod split_ui;
 pub(super) mod ssh_prompts;
 pub(super) mod ssh_tui_field;
 mod strip;
+mod tab_actions;
 mod tab_card;
+mod tab_close_guard;
 mod tab_context_menu;
+mod tab_duplicate;
+#[cfg(test)]
+mod tab_lifecycle_tests;
+mod tab_rename;
+mod tab_reopen;
 mod tabs;
 mod template_actions;
 mod template_ui;
@@ -218,6 +225,8 @@ struct TabFactory {
 struct WindowTab {
     saved_id: String,
     saved: Tab,
+    /// Whether the user named this tab, so its title outranks the shell's.
+    custom_title: bool,
     restored: bool,
     default_shell: bool,
     may_resume_agent: bool,
@@ -653,6 +662,7 @@ impl TabFactory {
         WindowTab {
             saved_id,
             saved,
+            custom_title: false,
             restored,
             default_shell,
             may_resume_agent,
@@ -766,28 +776,7 @@ impl Render for Prototype {
             .size_full()
             .relative()
             .child(shell::styled_frame(titlebar, content, surface))
-            .children(self.ui.tab_context_menu.element())
-            .children(
-                (!page_open)
-                    .then(|| self.tabs.active().paste_controller.clone())
-                    .flatten(),
-            )
-            .children(
-                (!page_open)
-                    .then(|| self.picker_panel(window, cx))
-                    .flatten(),
-            )
-            .children((!page_open).then(|| self.ui.template_ui.clone()))
-            .children((!page_open).then(|| self.ui.saved_connections.clone()))
-            .children(self.sftp_overlay(window, cx))
-            .children(self.transfer_overlay(window, cx))
-            .children(self.broadcast_overlay(window, cx))
-            .children(self.command_library_overlay(window, cx))
-            .children(self.background_prompt(window, cx))
-            .children(self.proxy_command_prompt(window, cx))
-            .children(self.tunnel_host_key_prompt(window, cx))
-            .children(self.ssh_prompt(window, cx))
-            .children(self.remote_agent_dialog.clone())
+            .children(self.workspace_overlays(window, cx))
             .child(self.ui.toast_center.clone())
     }
 }

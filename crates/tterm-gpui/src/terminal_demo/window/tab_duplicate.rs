@@ -1,0 +1,112 @@
+//! Duplicating a session tab into a fresh card of the bar.
+//!
+//! The copy is a session of its own: a new local shell in the source's
+//! directory, or a new SSH connection. A tab the user named keeps its name
+//! and numbers the copy (`web-2`); a tab that follows its shell keeps
+//! following it.
+
+use gpui_kit::{App, Context, Window};
+use tterm_core::config::AppConfig;
+use tterm_core::workspace::tab::{Tab, TabType, is_page_tab};
+use tterm_core::workspace::tabs_state::get_duplicate_tab_title;
+
+use super::tab_reopen::session_launch;
+use super::{Prototype, TabLaunch};
+
+/// The title fields a duplicate starts with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DuplicateTitle {
+    /// The title the copy shows.
+    pub(super) title: String,
+    /// Whether the copy follows its own shell.
+    pub(super) auto_title: Option<bool>,
+    /// The base name the copy numbers itself from.
+    pub(super) duplicate_base_title: Option<String>,
+    /// Whether the copy keeps a name the user gave.
+    pub(super) custom: bool,
+}
+
+/// The title fields a copy of `source` carries.
+///
+/// A tab that follows its shell keeps the same title and resumes following;
+/// a named tab takes the first free `base-N`.
+pub(super) fn duplicate_title(source: &Tab, custom: bool, existing: &[String]) -> DuplicateTitle {
+    if !custom {
+        return DuplicateTitle {
+            title: source.title.clone(),
+            auto_title: source.auto_title,
+            duplicate_base_title: None,
+            custom: false,
+        };
+    }
+    let base = source
+        .duplicate_base_title
+        .clone()
+        .unwrap_or_else(|| source.title.clone());
+    DuplicateTitle {
+        title: get_duplicate_tab_title(&base, existing),
+        auto_title: None,
+        duplicate_base_title: Some(base),
+        custom: true,
+    }
+}
+
+impl Prototype {
+    /// Opens a copy of `tab` as a new card at the end of the bar.
+    ///
+    /// Returns the new pane's key, or `None` for a page tab, which has no
+    /// session to copy.
+    pub(super) fn duplicate_tab(
+        &mut self,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let source = self.tabs.get(tab)?;
+        if is_page_tab(source.saved()) || source.saved().tab_type == TabType::RemoteFileEditor {
+            return None;
+        }
+        let custom = source.has_custom_title();
+        let existing = self
+            .tabs
+            .ordered()
+            .map(|(_, entry)| entry.saved().title.clone())
+            .collect::<Vec<_>>();
+        let title = duplicate_title(source.saved(), custom, &existing);
+        let mut saved = source.saved().clone();
+        // The copy starts a session of its own: it is not the active tab yet
+        // and it never resumes the agent session the original ran.
+        saved.set_is_active(false);
+        if let Some(connection) = saved.connection.clone() {
+            let mut connection = connection;
+            connection.set_agent_resume(None);
+            saved.set_connection(Some(connection));
+        }
+        let launch = duplicate_launch(self, saved, cx);
+        self.tabs.next_id()?;
+        let previous = self.visible_ids();
+        self.tabs
+            .push(|id| self.factory.open_launch(id, launch, &self.ui.locale, cx));
+        let new_id = self.tabs.active_id();
+        if let Some(entry) = self.tabs.get_mut(new_id) {
+            entry.saved.set_title(title.title);
+            entry.saved.set_auto_title(title.auto_title);
+            entry
+                .saved
+                .set_duplicate_base_title(title.duplicate_base_title);
+            entry.custom_title = title.custom;
+        }
+        self.splits.open(new_id);
+        self.refresh_panes(previous, window, cx);
+        self.mark_workspace_dirty(cx);
+        Some(new_id)
+    }
+}
+
+/// The launch that opens a copy of `saved`.
+fn duplicate_launch(prototype: &Prototype, saved: Tab, cx: &App) -> TabLaunch {
+    let config: &AppConfig = prototype.factory.config.read(cx).config();
+    // A copy is a fresh session, not a restored one: a local copy starts the
+    // shell again instead of printing the placeholder a restore shows.
+    session_launch(saved, false, config)
+}

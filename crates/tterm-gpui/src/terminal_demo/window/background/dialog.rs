@@ -558,13 +558,29 @@ impl Prototype {
         }
     }
 
-    fn background_lines(&self, request: Request, cx: &App) -> Vec<String> {
+    /// The description lines the open prompt shows. The wider visibility lets
+    /// the window tests read them.
+    pub(in crate::terminal_demo::window) fn background_lines(
+        &self,
+        request: Request,
+        cx: &App,
+    ) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(blockers) = &self.background.pending.quit {
             lines.extend(self.quit_blocker_lines(blockers, cx));
         }
         if self.background.pending.close || request == Request::Close {
             lines.push(self.background_text(keys::CLOSE_REQUEST_DESCRIPTION, cx));
+            // Running tunnels survive the window, so the user has to know
+            // that closing it leaves them behind.
+            let tunnels = self.ui.tunnel_page.running_count(cx);
+            if tunnels > 0 {
+                lines.push(translated(
+                    self.ui.locale.read(cx),
+                    TranslationRequest::new(keys::CLOSE_REQUEST_TUNNELS_RUNNING)
+                        .count(tunnels as f64),
+                ));
+            }
         }
         lines
     }

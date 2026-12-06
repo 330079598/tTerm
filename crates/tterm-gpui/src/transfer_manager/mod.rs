@@ -218,6 +218,14 @@ impl TransferManagerView {
         self.store.has_active()
     }
 
+    /// How many active transfers the tabs `tab_ids` own.
+    ///
+    /// Closing a tab asks with this count, so the user learns the progress
+    /// they are about to hide before it disappears.
+    pub fn active_transfer_count_for_tabs(&self, tab_ids: &[String]) -> usize {
+        self.store.active_count_for_tabs(tab_ids)
+    }
+
     /// One transfer's row, for the window's end-to-end transfer tests.
     #[cfg(test)]
     pub(crate) fn task(&self, id: &str) -> Option<store::TransferTask> {

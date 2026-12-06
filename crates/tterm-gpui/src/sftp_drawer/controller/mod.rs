@@ -31,6 +31,7 @@ use self::transfer_retry::TransferObserver;
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::loader::{SftpDirectoryLoader, SftpListRequest, live_sftp_loader, release_tab_sftp};
 use super::operations::SftpOperations;
+use super::panel::SftpDrawerView;
 use super::state::{SftpDrawerState, SftpStatusNotice};
 
 /// Notifies the view that a request finished, so it repaints.
@@ -416,6 +417,36 @@ impl SftpDrawerController {
         }
     }
 
+    /// How many of `tab_ids` keep a remote file with unsaved changes open.
+    pub fn unsaved_remote_edit_count_for_tabs(&self, tab_ids: &[String]) -> usize {
+        let shared = self.shared();
+        tab_ids
+            .iter()
+            .filter(|tab_id| shared.tabs.get(*tab_id).is_some_and(unsaved_remote_edit))
+            .count()
+    }
+
+    /// The names of every remote file with unsaved changes this window holds.
+    ///
+    /// The application's quit guard names the files a quit would discard.
+    pub fn unsaved_remote_edit_filenames(&self) -> Vec<String> {
+        let shared = self.shared();
+        let mut names = shared
+            .tabs
+            .values()
+            .filter_map(|state| match &state.dialog {
+                SftpDialogState::RemoteFileEdit(edit) if edit.is_dirty() => {
+                    let name = edit.file_name.trim();
+                    (!name.is_empty()).then(|| name.to_owned())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     fn start_load(
         &self,
         tab_id: &str,
@@ -539,4 +570,23 @@ fn begin_refresh(shared: &mut Shared, tab_id: &str) -> Option<(u64, String)> {
     let generation = state.begin_load_at(None, Some(path.clone()));
     shared.next_generation = generation;
     Some((generation, path))
+}
+
+/// Whether the tab holds a built-in editor with text the server does not have.
+fn unsaved_remote_edit(state: &SftpDrawerState) -> bool {
+    matches!(&state.dialog, SftpDialogState::RemoteFileEdit(edit) if edit.is_dirty())
+}
+
+// The view's forwarding methods live beside the controller they read, so the
+// drawer's layout file stays a layout.
+impl SftpDrawerView {
+    /// How many of `tab_ids` keep a remote file with unsaved changes open.
+    pub fn unsaved_remote_edit_count_for_tabs(&self, tab_ids: &[String]) -> usize {
+        self.controller.unsaved_remote_edit_count_for_tabs(tab_ids)
+    }
+
+    /// The names of every remote file with unsaved changes this window holds.
+    pub fn unsaved_remote_edit_filenames(&self) -> Vec<String> {
+        self.controller.unsaved_remote_edit_filenames()
+    }
 }

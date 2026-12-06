@@ -11,13 +11,14 @@ use tterm_core::workspace::pane_templates::{
     LayoutShape, apply_template_to_groups, count_template_panes,
 };
 use tterm_core::workspace::tab_groups::{
-    PaneNode, SplitDirection, TabGroup, find_group_of_tab, focus_pane_in_groups,
+    PaneNode, SplitDirection, TabGroup, break_out_pane, find_group_of_tab, focus_pane_in_groups,
     get_fallback_tab_id, get_pane_ids, get_visible_pane_ids, pane_leaf, place_pane,
     remove_tabs_from_groups, resize_split, toggle_zoom, ungroup_panes,
 };
 use tterm_core::workspace::tab_groups_persistence::RestoredTabGroup;
 #[cfg(test)]
 use tterm_core::workspace::tab_navigation::get_tab_id_at_position;
+use tterm_core::workspace::tabs_state::reopen::{ClosedLayout, place_reopened_tabs};
 
 pub(super) const FOCUS_ACTIONS: [KeymapActionId; 6] = [
     KeymapActionId::WorkspaceFocusNextPane,
@@ -251,6 +252,58 @@ impl SplitState {
             &target.to_string(),
             edge.direction(),
         );
+        if next == self.groups {
+            return false;
+        }
+        self.groups = next;
+        true
+    }
+
+    /// Every card as the core's tab-group model describes it.
+    ///
+    /// Closing panes snapshots the cards before they change, so the reopen
+    /// history can put a whole card back as it was.
+    pub(super) fn groups(&self) -> &[TabGroup] {
+        &self.groups
+    }
+
+    /// Moves `tab` out of its split into a card of its own beside it.
+    ///
+    /// The panes keep their live sessions: only the card layout changes.
+    pub(super) fn break_out(&mut self, tab: usize) -> bool {
+        if !self.is_split(tab) {
+            return false;
+        }
+        let next = break_out_pane(
+            &self.groups,
+            &tab.to_string(),
+            &format!("group-{}", self.last_group.saturating_add(1)),
+            None,
+        );
+        if next == self.groups {
+            return false;
+        }
+        self.groups = next;
+        self.last_group = self.last_group.saturating_add(1);
+        true
+    }
+
+    /// Puts reopened panes back where the closing recorded them.
+    ///
+    /// A whole card returns to its place with its split; a single pane
+    /// returns into its anchor's card beside the pane it was next to.
+    /// `open` then gives a card to a pane whose anchor is gone.
+    pub(super) fn place_reopened(&mut self, layout: &ClosedLayout, new_ids: &[usize]) -> bool {
+        if new_ids.is_empty() {
+            return false;
+        }
+        let mut next_id = self.last_group;
+        let ids = new_ids.iter().map(usize::to_string).collect::<Vec<_>>();
+        let next = place_reopened_tabs(&self.groups, layout, &ids, &mut || {
+            next_id = next_id.saturating_add(1);
+            format!("group-{next_id}")
+        });
+        self.last_group = next_id;
         if next == self.groups {
             return false;
         }
@@ -621,6 +674,66 @@ mod tests {
         assert_eq!(state.visible_ids(1), vec![1]);
         assert_eq!(state.visible_ids(2), vec![2]);
         assert!(!state.is_split(2));
+    }
+
+    #[test]
+    fn breaking_a_pane_out_gives_it_a_card_right_after_its_old_one() {
+        let mut state = SplitState::new(1);
+        state.open(2);
+        state.open(3);
+        assert!(state.split(2, 1, Edge::Right));
+        assert_eq!(state.tab_order(), vec![1, 2, 3]);
+
+        assert!(state.break_out(2));
+        assert_eq!(
+            state.tab_order(),
+            vec![1, 2, 3],
+            "the broken-out pane keeps its place in the bar"
+        );
+        assert_eq!(state.card_panes(1), vec![1]);
+        assert_eq!(state.card_panes(2), vec![2]);
+        assert!(!state.is_split(1));
+        assert!(!state.is_split(2));
+        assert_eq!(state.card_active_ids(), vec![1, 2, 3]);
+
+        // A pane that is alone already has nowhere to move.
+        assert!(!state.break_out(2));
+        assert!(!state.break_out(9));
+    }
+
+    #[test]
+    fn a_reopened_card_returns_to_its_index_and_a_reopened_pane_to_its_anchor() {
+        let mut state = SplitState::new(1);
+        state.open(2);
+        state.open(3);
+        assert!(state.split(2, 1, Edge::Right));
+        let card = {
+            let group = state.group_for(1).expect("the split card exists");
+            ClosedLayout::Group {
+                shape: tterm_core::workspace::pane_templates::shape_of_tree(&group.root),
+                active_index: 1,
+                index: 2,
+            }
+        };
+        assert!(state.place_reopened(&card, &[4, 5]));
+        assert_eq!(state.card_active_ids(), vec![2, 3, 5]);
+        assert_eq!(state.card_panes(5), vec![4, 5]);
+
+        // A single pane goes back beside the pane it was next to, and the
+        // split it shared does not line up with the card as it is now.
+        let pane = ClosedLayout::Pane {
+            closed_id: "7".to_string(),
+            previous_root: split_node(SplitOrientation::Horizontal, &[1, 7], &[0.5, 0.5]),
+            anchor: Some(tterm_core::workspace::tabs_state::reopen::PaneAnchor {
+                tab_id: "1".to_string(),
+                direction: SplitDirection::Right,
+            }),
+        };
+        assert!(state.place_reopened(&pane, &[6]));
+        let panes = state.card_panes(1);
+        assert_eq!(panes[0], 1);
+        assert_eq!(panes[1], 6, "the pane returns beside its anchor");
+        assert!(panes.contains(&2));
     }
 
     #[test]

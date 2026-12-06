@@ -23,10 +23,11 @@ use crate::terminal_demo::binding::TabBinding;
 
 pub(super) fn register_actions(router: &KeymapRouter) {
     use KeymapActionId::{
-        BroadcastTogglePanel, CommandLibraryOpen, SettingsOpen, TabsCloseActive, TabsNext,
-        TabsPrev, TabsSwitchToNth, TerminalFillSavedPassword, TerminalFind, TerminalToggleComposer,
-        TerminalZoomIn, TerminalZoomOut, TerminalZoomReset, WorkspaceNewTab,
-        WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
+        BroadcastTogglePanel, CommandLibraryOpen, SettingsOpen, TabsCloseActive,
+        TabsDuplicateActive, TabsNext, TabsPrev, TabsRenameActive, TabsReopenClosed,
+        TabsSwitchToNth, TerminalFillSavedPassword, TerminalFind, TerminalToggleComposer,
+        TerminalZoomIn, TerminalZoomOut, TerminalZoomReset, WorkspaceMovePaneToNewTab,
+        WorkspaceNewTab, WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
         WorkspaceTogglePaneZoom,
     };
     for action in [
@@ -34,10 +35,14 @@ pub(super) fn register_actions(router: &KeymapRouter) {
         TabsNext,
         TabsPrev,
         TabsCloseActive,
+        TabsRenameActive,
+        TabsDuplicateActive,
+        TabsReopenClosed,
         WorkspaceSplitRight,
         WorkspaceSplitBelow,
         WorkspaceRestoreSingleGroup,
         WorkspaceTogglePaneZoom,
+        WorkspaceMovePaneToNewTab,
         SettingsOpen,
         TerminalFind,
         TerminalZoomIn,
@@ -119,7 +124,7 @@ impl Prototype {
     }
 
     /// Keeps the tab collection in the same order as the strip's cards.
-    fn sync_tab_order(&mut self) {
+    pub(super) fn sync_tab_order(&mut self) {
         self.tabs.reorder(&self.splits.tab_order());
     }
 
@@ -737,7 +742,7 @@ impl Prototype {
         tab_card::session_tab_close_button(id, active, group, label, self.ui.theme).on_click(
             cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.close_tab(id, window, cx);
+                this.close_card(id, window, cx);
             }),
         )
     }

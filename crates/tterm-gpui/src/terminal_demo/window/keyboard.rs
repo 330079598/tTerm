@@ -8,6 +8,7 @@ use super::super::binding::scoped::ConnectionState;
 use super::Prototype;
 use super::picker::TabPicker;
 use super::split_state::{Edge, FOCUS_ACTIONS};
+use super::tab_close_guard::CloseKind;
 use super::terminal_font::FONT_ZOOM_STEP;
 
 /// Whether a key press is the one that reconnects a closed SSH tab.
@@ -118,7 +119,8 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.remote_agent_modal_key(event, window, cx)
+        self.tab_actions_modal_key(event, window, cx)
+            || self.remote_agent_modal_key(event, window, cx)
             || self.background_modal_key(event, window, cx)
             || self.proxy_command_modal_key(event, window, cx)
             || self.tunnel_host_key_modal_key(event, window, cx)
@@ -374,7 +376,35 @@ impl Prototype {
             KeymapActionId::TerminalZoomIn => self.zoom_font(FONT_ZOOM_STEP, cx),
             KeymapActionId::TerminalZoomOut => self.zoom_font(-FONT_ZOOM_STEP, cx),
             KeymapActionId::TerminalZoomReset => self.reset_font_zoom(cx),
-            KeymapActionId::TabsCloseActive => self.close_tab(self.tabs.active_id(), window, cx),
+            KeymapActionId::TabsCloseActive => {
+                let active = self.tabs.active_id();
+                if !self.request_close_panes(CloseKind::SinglePane, vec![active], window, cx) {
+                    return false;
+                }
+            }
+            KeymapActionId::TabsRenameActive => {
+                let active = self.tabs.active_id();
+                if !self.open_tab_rename(active, window, cx) {
+                    return false;
+                }
+            }
+            KeymapActionId::TabsDuplicateActive => {
+                let active = self.tabs.active_id();
+                if self.duplicate_tab(active, window, cx).is_none() {
+                    return false;
+                }
+            }
+            KeymapActionId::TabsReopenClosed => {
+                if !self.reopen_closed_tab(window, cx) {
+                    return false;
+                }
+            }
+            KeymapActionId::WorkspaceMovePaneToNewTab => {
+                let active = self.tabs.active_id();
+                if !self.move_pane_to_new_tab(active, window, cx) {
+                    return false;
+                }
+            }
             KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
                 // A single card, or no card at all, leaves focus where it is;
                 // the flash still shows the chord was received.

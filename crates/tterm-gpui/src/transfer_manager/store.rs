@@ -607,6 +607,21 @@ impl TransferStore {
         self.transfers.iter().any(|task| task.status.is_active())
     }
 
+    /// How many active transfers the tabs `tab_ids` own.
+    ///
+    /// Only top-level rows count: a batch and its files share one card, so
+    /// closing the tab hides one progress entry, not each file's.
+    pub fn active_count_for_tabs(&self, tab_ids: &[String]) -> usize {
+        let owned = tab_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<&str>>();
+        self.visible_top_level()
+            .into_iter()
+            .filter(|task| task.status.is_active() && owned.contains(task.tab_id.as_str()))
+            .count()
+    }
+
     /// Whether a top-level transfer has finished.
     pub fn has_completed(&self) -> bool {
         self.visible_top_level()

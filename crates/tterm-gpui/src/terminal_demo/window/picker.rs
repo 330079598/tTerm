@@ -64,6 +64,7 @@ impl WindowTab {
         resolve_display_title(
             self.program_title.borrow().clone(),
             &self.saved.title,
+            self.has_custom_title(),
             self.restored,
             &self.saved.tab_type,
             self.fallback_key,
@@ -72,16 +73,24 @@ impl WindowTab {
     }
 }
 
-/// Chooses the label a tab shows: the running program, a known name for an
-/// SSH or restored tab, or the localized kind of session.
+/// Chooses the label a tab shows: the name the user gave it, else the running
+/// program, else a known name for an SSH or restored tab, else the localized
+/// kind of session.
 fn resolve_display_title(
     program_title: Option<String>,
     saved_title: &str,
+    custom_title: bool,
     restored: bool,
     tab_type: &TabType,
     fallback_key: TranslationKey,
     locale: &Locale,
 ) -> String {
+    if custom_title {
+        let named = saved_title.trim();
+        if !named.is_empty() {
+            return named.to_owned();
+        }
+    }
     program_title
         .or_else(|| {
             (restored || *tab_type == TabType::Ssh)
@@ -443,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn display_titles_prefer_the_program_then_a_saved_connection_name() {
+    fn display_titles_prefer_a_name_the_user_gave_the_program_then_a_saved_name() {
         let en = Locale::new(Language::En);
         let zh = Locale::new(Language::Zh);
         // An SSH tab shows its profile name before an OSC title arrives.
@@ -451,6 +460,7 @@ mod tests {
             resolve_display_title(
                 None,
                 "Nightly Jobs",
+                false,
                 false,
                 &TabType::Ssh,
                 keys::TAB_SSH,
@@ -463,6 +473,7 @@ mod tests {
             resolve_display_title(
                 None,
                 "  Work  ",
+                false,
                 true,
                 &TabType::Terminal,
                 keys::TAB_TERMINAL,
@@ -470,11 +481,12 @@ mod tests {
             ),
             "Work"
         );
-        // The running program overrides both.
+        // The running program overrides a name nobody set by hand.
         assert_eq!(
             resolve_display_title(
                 Some("vim".into()),
                 "Work",
+                false,
                 true,
                 &TabType::Terminal,
                 keys::TAB_TERMINAL,
@@ -482,15 +494,37 @@ mod tests {
             ),
             "vim"
         );
+        // A name the user gave the tab outranks the program's own title.
+        assert_eq!(
+            resolve_display_title(
+                Some("vim".into()),
+                " Work ",
+                true,
+                false,
+                &TabType::Terminal,
+                keys::TAB_TERMINAL,
+                &en,
+            ),
+            "Work"
+        );
         // A fresh local shell with no saved title still localizes.
         assert_eq!(
-            resolve_display_title(None, "", false, &TabType::Terminal, keys::TAB_TERMINAL, &en,),
+            resolve_display_title(
+                None,
+                "",
+                false,
+                false,
+                &TabType::Terminal,
+                keys::TAB_TERMINAL,
+                &en,
+            ),
             "Terminal"
         );
         assert_eq!(
             resolve_display_title(
                 None,
                 "   ",
+                false,
                 false,
                 &TabType::Terminal,
                 keys::TAB_TERMINAL,
@@ -500,7 +534,7 @@ mod tests {
         );
         // A quick SSH connection with no profile name falls back to the kind.
         assert_eq!(
-            resolve_display_title(None, "", false, &TabType::Ssh, keys::TAB_SSH, &zh),
+            resolve_display_title(None, "", false, false, &TabType::Ssh, keys::TAB_SSH, &zh),
             "SSH"
         );
     }

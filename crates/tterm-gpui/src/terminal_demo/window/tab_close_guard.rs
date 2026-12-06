@@ -1,0 +1,416 @@
+//! The confirmations standing between a tab close and the close itself.
+//!
+//! Closing a split card takes every session in it, discards unsaved remote
+//! files and hides running transfers. Each of those asks first, in the order
+//! the WebView asks: the split, then the remote files, then the transfers.
+
+use gpui_kit::base::FocusTrapElement;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, FocusHandle, KeyDownEvent, MouseButton, Role, Window, div, px,
+};
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
+use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::tokens::gpui::hsla;
+
+use super::Prototype;
+
+/// The dialog's root, which the window tests look for.
+pub(super) const CLOSE_GUARD_DIALOG_ID: &str = "tab-close-guard-dialog";
+/// The button that runs the close the dialog asked about.
+pub(super) const CLOSE_GUARD_CONFIRM_ID: &str = "tab-close-guard-confirm";
+/// The button that keeps every tab open.
+pub(super) const CLOSE_GUARD_CANCEL_ID: &str = "tab-close-guard-cancel";
+
+const TRAP_ID: &str = "tab-close-guard-focus-trap";
+const DIALOG_WIDTH: f32 = 420.0;
+const DIALOG_PADDING: f32 = 20.0;
+const DIALOG_RADIUS: f32 = 8.0;
+
+/// Which close entry point asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CloseKind {
+    /// The card's close button or its menu row: every pane of the card.
+    Card,
+    /// One pane, out of a split or from the close shortcut.
+    SinglePane,
+    /// A menu row that closes several cards at once.
+    Batch,
+}
+
+/// One question a close asks before it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CloseStage {
+    /// The card holds several sessions.
+    Split,
+    /// A pane holds a remote file with unsaved changes.
+    UnsavedEdits,
+    /// A pane owns a transfer that is still running.
+    Transfers,
+}
+
+/// A close waiting for the user's answer.
+pub(super) struct CloseGuard {
+    /// The panes the close would remove.
+    panes: Vec<usize>,
+    /// The questions to answer, in order.
+    stages: Vec<CloseStage>,
+    /// The question on screen.
+    index: usize,
+    /// The dirty remote files the close would discard.
+    unsaved_count: usize,
+    /// The active transfers the close would hide.
+    transfer_count: usize,
+    /// Bounds the dialog's focus while it is on screen.
+    focus: FocusHandle,
+    /// The button that runs the close.
+    confirm: FocusHandle,
+    /// The button that keeps everything open.
+    cancel: FocusHandle,
+    /// Where the keyboard returns when the dialog closes.
+    restore_focus: Option<FocusHandle>,
+}
+
+impl Prototype {
+    /// Closes a card of the tab bar, or its pointed pane when the card holds
+    /// every pane the window has.
+    ///
+    /// The window never closes its last tab: a card that is all the window
+    /// holds gives up one pane instead, so the close button never traps the
+    /// user with a split they cannot leave.
+    pub(super) fn close_card(
+        &mut self,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let panes = self.splits.card_panes(tab);
+        if panes.is_empty() {
+            return false;
+        }
+        if self.tabs.len() > panes.len() {
+            self.request_close_panes(CloseKind::Card, panes, window, cx)
+        } else {
+            self.request_close_panes(CloseKind::SinglePane, vec![tab], window, cx)
+        }
+    }
+
+    /// Closes `panes` after asking whatever the close would destroy.
+    ///
+    /// Returns whether the close or its first question started; a window that
+    /// would lose its last tab and a pane that is already gone report `false`
+    /// so the chord keeps going to the term.
+    pub(super) fn request_close_panes(
+        &mut self,
+        kind: CloseKind,
+        panes: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let panes = panes
+            .into_iter()
+            .filter(|id| self.tabs.get(*id).is_some())
+            .collect::<Vec<_>>();
+        if panes.is_empty() || self.tabs.len() <= 1 || self.ui.lifecycle.close.is_some() {
+            return false;
+        }
+        let (stages, unsaved_count, transfer_count) = self.close_stages(kind, &panes, cx);
+        if stages.is_empty() {
+            return self.finalize_close_panes(&panes, window, cx);
+        }
+        let restore_focus = window.focused(cx);
+        self.ui.lifecycle.close = Some(CloseGuard {
+            panes,
+            stages,
+            index: 0,
+            unsaved_count,
+            transfer_count,
+            focus: cx.focus_handle(),
+            confirm: cx.focus_handle(),
+            cancel: cx.focus_handle(),
+            restore_focus,
+        });
+        self.focus_guard_cancel(window, cx);
+        cx.notify();
+        true
+    }
+
+    /// The questions a close has to ask, and the counts they name.
+    fn close_stages(
+        &self,
+        kind: CloseKind,
+        panes: &[usize],
+        cx: &App,
+    ) -> (Vec<CloseStage>, usize, usize) {
+        let mut stages = Vec::new();
+        if kind == CloseKind::Card && panes.len() >= 2 {
+            stages.push(CloseStage::Split);
+        }
+        let ids = self.binding_ids(panes);
+        let unsaved = self.unsaved_remote_edits(&ids, cx);
+        if unsaved > 0 {
+            stages.push(CloseStage::UnsavedEdits);
+        }
+        let transfers = self.active_transfers(&ids, cx);
+        if transfers > 0 {
+            stages.push(CloseStage::Transfers);
+        }
+        (stages, unsaved, transfers)
+    }
+
+    /// The session ids of the panes, which is how the SFTP drawer and the
+    /// transfer list name their work.
+    fn binding_ids(&self, panes: &[usize]) -> Vec<String> {
+        panes
+            .iter()
+            .filter_map(|id| self.tabs.get(*id))
+            .filter_map(|tab| {
+                tab.binding
+                    .as_ref()
+                    .map(|binding| binding.tab_id().to_owned())
+            })
+            .collect()
+    }
+
+    fn unsaved_remote_edits(&self, ids: &[String], cx: &App) -> usize {
+        self.ui.sftp_drawer.as_ref().map_or(0, |drawer| {
+            drawer.read(cx).unsaved_remote_edit_count_for_tabs(ids)
+        })
+    }
+
+    fn active_transfers(&self, ids: &[String], cx: &App) -> usize {
+        self.ui
+            .transfer_manager
+            .read(cx)
+            .active_transfer_count_for_tabs(ids)
+    }
+
+    /// Answers the question on screen, closing once the last one passes.
+    pub(super) fn confirm_close_guard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(guard) = self.ui.lifecycle.close.as_mut() else {
+            return;
+        };
+        guard.index += 1;
+        if guard.index < guard.stages.len() {
+            self.focus_guard_cancel(window, cx);
+            cx.notify();
+            return;
+        }
+        let Some(guard) = self.ui.lifecycle.close.take() else {
+            return;
+        };
+        self.finalize_close_panes(&guard.panes, window, cx);
+        cx.notify();
+    }
+
+    /// Abandons the close and returns the keyboard to the pane that had it.
+    pub(super) fn cancel_close_guard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(guard) = self.ui.lifecycle.close.take() else {
+            return;
+        };
+        let restore = guard
+            .restore_focus
+            .or_else(|| Some(self.tabs.active().view.read(cx).focus_handle()));
+        if let Some(focus) = restore {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn focus_guard_cancel(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(guard) = self.ui.lifecycle.close.as_ref() {
+            guard.cancel.focus(window, cx);
+        }
+    }
+
+    /// Escape cancels the close, Enter runs it, and no other key reaches the
+    /// workspace behind the dialog.
+    pub(super) fn close_guard_modal_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.ui.lifecycle.close.is_none() {
+            return false;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" => self.cancel_close_guard(window, cx),
+            "enter" => self.confirm_close_guard(window, cx),
+            _ => {}
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        true
+    }
+
+    /// The question on screen, for the window tests.
+    #[cfg(test)]
+    pub(super) fn close_guard_stage(&self) -> Option<CloseStage> {
+        let guard = self.ui.lifecycle.close.as_ref()?;
+        guard.stages.get(guard.index).copied()
+    }
+
+    /// The question on screen, while one is open.
+    pub(super) fn close_guard_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = self.ui.theme;
+        let colors = theme.colors;
+        let (stage, count, focus, cancel_focus, confirm_focus) = {
+            let guard = self.ui.lifecycle.close.as_ref()?;
+            let stage = guard.stages.get(guard.index).copied()?;
+            let count = match stage {
+                CloseStage::Split => guard.panes.len(),
+                CloseStage::UnsavedEdits => guard.unsaved_count,
+                CloseStage::Transfers => guard.transfer_count,
+            };
+            (
+                stage,
+                count,
+                guard.focus.clone(),
+                guard.cancel.clone(),
+                guard.confirm.clone(),
+            )
+        };
+        let (title_key, description_key, confirm_key) = stage_keys(stage);
+        let title = self.close_guard_text(title_key, count, cx);
+        let description = self.close_guard_text(description_key, count, cx);
+        let confirm_label = self.close_guard_text(confirm_key, 0, cx);
+        let cancel_label = self.close_guard_text(keys::COMMON_CANCEL, 0, cx);
+
+        let cancel = button(
+            CLOSE_GUARD_CANCEL_ID,
+            cancel_label.clone(),
+            Variant::Outline,
+            ButtonSize::Default,
+            ButtonState {
+                focused: cancel_focus.is_focused(window),
+                ..ButtonState::default()
+            },
+            theme,
+        )
+        .debug_selector(|| CLOSE_GUARD_CANCEL_ID.to_string())
+        .role(Role::Button)
+        .aria_label(cancel_label)
+        .track_focus(&cancel_focus)
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.cancel_close_guard(window, cx);
+        }));
+        let confirm = button(
+            CLOSE_GUARD_CONFIRM_ID,
+            confirm_label.clone(),
+            Variant::Destructive,
+            ButtonSize::Default,
+            ButtonState {
+                focused: confirm_focus.is_focused(window),
+                ..ButtonState::default()
+            },
+            theme,
+        )
+        .debug_selector(|| CLOSE_GUARD_CONFIRM_ID.to_string())
+        .role(Role::Button)
+        .aria_label(confirm_label)
+        .track_focus(&confirm_focus)
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.confirm_close_guard(window, cx);
+        }));
+
+        let card = div()
+            .id(CLOSE_GUARD_DIALOG_ID)
+            .debug_selector(|| CLOSE_GUARD_DIALOG_ID.to_string())
+            .role(Role::AlertDialog)
+            .aria_label(title.clone())
+            .w(px(DIALOG_WIDTH))
+            .p(px(DIALOG_PADDING))
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .rounded(px(DIALOG_RADIUS))
+            .border(px(1.0))
+            .border_color(hsla(colors.destructive, 0.45))
+            .bg(hsla(colors.background, 1.0))
+            .text_color(hsla(colors.foreground, 1.0))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .text_size(px(16.0))
+                    .font_weight(gpui_kit::FontWeight(600.0))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .line_height(px(19.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(description),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(cancel)
+                    .child(confirm),
+            );
+        let trapped = card.focus_trap(TRAP_ID, &focus);
+        Some(
+            div()
+                .id("tab-close-guard-overlay")
+                .debug_selector(|| "tab-close-guard-overlay".to_string())
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.cancel_close_guard(window, cx)),
+                )
+                .child(trapped)
+                .into_any_element(),
+        )
+    }
+
+    fn close_guard_text(&self, key: TranslationKey, count: usize, cx: &App) -> String {
+        let locale = self.ui.locale.read(cx);
+        let request = TranslationRequest::new(key);
+        let request = if count > 0 {
+            request.count(count as f64)
+        } else {
+            request
+        };
+        locale.translate(request).unwrap_or_else(|error| {
+            eprintln!("tterm-gpui: failed to translate a close confirmation: {error}");
+            key.as_str().to_string()
+        })
+    }
+}
+
+/// The title, description and confirm label one question shows.
+fn stage_keys(stage: CloseStage) -> (TranslationKey, TranslationKey, TranslationKey) {
+    match stage {
+        CloseStage::Split => (
+            keys::window::WORKSPACE_CLOSE_SPLIT_TAB_TITLE,
+            keys::window::WORKSPACE_CLOSE_SPLIT_TAB_DESCRIPTION,
+            keys::window::WORKSPACE_CLOSE_SPLIT_TAB_CONFIRM,
+        ),
+        CloseStage::UnsavedEdits => (
+            keys::sftp::REMOTE_EDITOR_CLOSE_UNSAVED_TITLE,
+            keys::sftp::REMOTE_EDITOR_CLOSE_UNSAVED_DESCRIPTION,
+            keys::sftp::REMOTE_EDITOR_CLOSE_UNSAVED_CONFIRM,
+        ),
+        CloseStage::Transfers => (
+            keys::window::TABS_CLOSE_ACTIVE_TRANSFER_TITLE,
+            keys::window::TABS_CLOSE_ACTIVE_TRANSFER_DESCRIPTION,
+            keys::window::TABS_CLOSE_ACTIVE_TRANSFER_CONFIRM,
+        ),
+    }
+}

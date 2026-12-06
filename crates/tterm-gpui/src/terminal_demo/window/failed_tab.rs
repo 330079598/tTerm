@@ -80,6 +80,7 @@ pub(super) fn failed(
     WindowTab {
         saved_id: tab.saved_id,
         saved: tab.saved,
+        custom_title: false,
         restored: tab.restored,
         default_shell: tab.default_shell,
         may_resume_agent: tab.may_resume_agent,

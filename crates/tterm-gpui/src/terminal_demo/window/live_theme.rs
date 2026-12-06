@@ -18,6 +18,7 @@ use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::saved_connections::SavedConnectionsUi;
 use super::settings_page::SettingsPage;
+use super::tab_actions::TabLifecycleState;
 use super::tab_context_menu::TabContextMenu;
 use super::template_ui::TemplateUi;
 use super::toast::ToastCenter;
@@ -219,6 +220,8 @@ pub(super) struct WindowUi {
     pub(super) tunnel_page: TunnelPage,
     /// The tab strip's right-click menu, painted above the window frame.
     pub(super) tab_context_menu: TabContextMenu,
+    /// The rename dialog, the reopen history and the close confirmations.
+    pub(super) lifecycle: TabLifecycleState,
     /// The SFTP drawer, drawn as a sheet over the active pane, installed once
     /// the services exist.
     pub(super) sftp_drawer: Option<Entity<crate::sftp_drawer::panel::SftpDrawerView>>,
@@ -252,6 +255,7 @@ impl WindowUi {
             saved_connections: pages.saved_connections,
             tunnel_page: pages.tunnel_page,
             tab_context_menu: TabContextMenu::new(),
+            lifecycle: TabLifecycleState::default(),
             sftp_drawer: Some(surfaces.sftp_drawer),
             transfer_manager: surfaces.transfer_manager,
             command_tools: surfaces.command_tools,

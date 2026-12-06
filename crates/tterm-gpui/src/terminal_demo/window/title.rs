@@ -49,8 +49,11 @@ impl Prototype {
     /// Render and the automation readback both use this calculation so a
     /// selected tab's title is correct before the next frame.
     pub(super) fn logical_window_title(&self, cx: &App) -> String {
-        self.tabs
-            .active()
+        let active = self.tabs.active();
+        if active.has_custom_title() {
+            return active.saved().title.trim().to_owned();
+        }
+        active
             .program_title
             .borrow()
             .clone()
