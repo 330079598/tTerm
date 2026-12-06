@@ -72,6 +72,9 @@ impl super::Prototype {
         if !handle_event(binding, event, services, locale) {
             return false;
         }
+        // The monitor samples only a ready session, so every transition the
+        // event caused reaches it here, whichever tab is in sight.
+        self.sync_server_monitor_connection(binding, cx);
         // Every visible pane draws the tab's connection state in its header,
         // so a split pane behind the focused one must repaint too.
         let visible = self.visible_ids().into_iter().find_map(|id| {

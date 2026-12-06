@@ -94,6 +94,10 @@ impl Prototype {
                             .set_connection_settings(password_feedback, patterns.clone());
                     }
                 }
+                // The monitor bar reads the refresh interval and its metrics
+                // straight from the configuration, so an accepted edit must
+                // reach every open tab without a restart.
+                prototype.sync_server_monitor_config(cx);
                 cx.notify();
             },
         );

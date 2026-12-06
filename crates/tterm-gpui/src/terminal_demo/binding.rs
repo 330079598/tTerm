@@ -227,7 +227,8 @@ impl SessionManager {
     }
 
     /// Closes the pooled SFTP connections of a closed SSH tab, so its channels
-    /// and the side connection under them never outlive the tab.
+    /// and the side connection under them never outlive the tab, and asks the
+    /// backend to drop the monitor session the tab may have pooled.
     fn release_sftp_pool(&self, tab_id: &str, ssh: bool) {
         if !ssh {
             return;
@@ -235,7 +236,23 @@ impl SessionManager {
         let services = Arc::clone(&self.services);
         let tab_id = tab_id.to_owned();
         self.services.shared.runtime.spawn(async move {
-            crate::sftp_drawer::loader::release_tab_sftp(services, tab_id).await;
+            crate::sftp_drawer::loader::release_tab_sftp(Arc::clone(&services), tab_id.clone())
+                .await;
+            // The monitor view already released the nonce it knew; the backend
+            // also drops anything left for the tab under another generation.
+            if let Err(error) = services
+                .release_server_monitor_session(
+                    tterm_core::monitor::ReleaseServerMonitorSessionInput {
+                        tab_id,
+                        session_nonce: None,
+                    },
+                )
+                .await
+            {
+                eprintln!(
+                    "tterm-gpui: failed to release a closed tab's server monitor session: {error}"
+                );
+            }
         });
     }
 

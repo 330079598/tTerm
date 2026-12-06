@@ -159,6 +159,8 @@ impl Prototype {
             }
         }
         self.tabs.active().enter(window, cx);
+        // Every pane change can move a monitor in or out of sight.
+        self.sync_server_monitor_activity(cx);
     }
 
     pub(super) fn focus_pane(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -388,16 +390,19 @@ impl Prototype {
     }
 
     fn release_tab(&mut self, id: usize, cx: &mut Context<Self>) {
-        if let Some(closed) = self.tabs.close(id)
-            && let Some(binding) = closed.binding
-        {
-            let tab_id = binding.tab_id().to_owned();
-            if let Some(drawer) = self.ui.sftp_drawer.clone() {
-                drawer.update(cx, |drawer, cx| drawer.remove_tab(&tab_id, cx));
-            }
-            self.ssh_prompts.clear_tab(&tab_id);
-            if let Err(error) = self.factory.sessions.close_tab(&tab_id) {
-                eprintln!("Failed to close terminal tab: {error}");
+        if let Some(closed) = self.tabs.close(id) {
+            // The monitor owns a pooled SSH session and two tasks; a closed
+            // tab must not leave either behind.
+            self.shutdown_server_monitor(&closed, cx);
+            if let Some(binding) = closed.binding {
+                let tab_id = binding.tab_id().to_owned();
+                if let Some(drawer) = self.ui.sftp_drawer.clone() {
+                    drawer.update(cx, |drawer, cx| drawer.remove_tab(&tab_id, cx));
+                }
+                self.ssh_prompts.clear_tab(&tab_id);
+                if let Err(error) = self.factory.sessions.close_tab(&tab_id) {
+                    eprintln!("Failed to close terminal tab: {error}");
+                }
             }
         }
     }

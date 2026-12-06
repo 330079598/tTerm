@@ -54,6 +54,7 @@ impl Prototype {
             None => return false,
         };
         let session_nonce = attachment.session_nonce();
+        let ssh = matches!(kind, GenerationKind::Ssh);
         let paste_controller = cx.new(|cx| {
             PasteController::new(
                 cx,
@@ -108,6 +109,11 @@ impl Prototype {
             cx,
         );
         spawn_output_wake(tab_id, attachment, title, cx);
+        // The monitor follows the new generation only: the connection it
+        // sampled ended with the previous one.
+        if ssh {
+            self.rebind_server_monitor(tab_id, session_nonce, cx);
+        }
         cx.notify();
         true
     }

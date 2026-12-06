@@ -50,6 +50,9 @@ impl Prototype {
         }
         self.settings_tab_open = true;
         self.settings_open = true;
+        // The panes stay mounted behind the page, so their monitors pause
+        // without releasing their pooled sessions.
+        self.sync_server_monitor_activity(cx);
         cx.notify();
     }
 
@@ -93,6 +96,7 @@ impl Prototype {
         if was_active {
             self.refresh_panes(Vec::new(), window, cx);
         }
+        self.sync_server_monitor_activity(cx);
         cx.notify();
         true
     }

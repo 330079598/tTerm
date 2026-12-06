@@ -328,6 +328,9 @@ impl Prototype {
                 search_bar.update(cx, |bar, cx| bar.set_theme(ui_theme, cx));
             }
         }
+        // The monitor bars draw with the window palette, so a preview or an
+        // accepted theme repaints them in place too.
+        self.set_server_monitor_theme(ui_theme, cx);
         cx.notify();
     }
 

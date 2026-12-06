@@ -181,6 +181,9 @@ impl Prototype {
             .tunnel_page
             .data
             .update(cx, |data, cx| data.open(cx));
+        // The panes stay mounted behind the page, so their monitors pause
+        // without releasing their pooled sessions.
+        self.sync_server_monitor_activity(cx);
         cx.notify();
     }
 
@@ -204,6 +207,7 @@ impl Prototype {
             .take()
             .unwrap_or_else(|| self.tabs.active().view.read(cx).focus_handle());
         focus.focus(window, cx);
+        self.sync_server_monitor_activity(cx);
         cx.notify();
     }
 

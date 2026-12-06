@@ -49,6 +49,9 @@ mod saved_connections_tests;
 pub(super) mod search;
 #[cfg(test)]
 mod search_workspace_tests;
+mod server_monitor_panel;
+#[cfg(test)]
+mod server_monitor_tests;
 mod session_workspace;
 mod settings_page;
 #[cfg(all(debug_assertions, feature = "automation"))]
@@ -198,6 +201,9 @@ struct TabFactory {
     font_zoom: Cell<i32>,
     /// Opens a pane's links through the platform's URL handler.
     link_opener: link_open::Opener,
+    /// Where server monitor samples come from; tests install an in-memory
+    /// backend here instead of talking to the host.
+    monitor_backend_override: Option<Arc<dyn crate::server_monitor::MonitorBackend>>,
 }
 
 struct WindowTab {
@@ -217,6 +223,8 @@ struct WindowTab {
     program_title: RefCell<Option<String>>,
     paste_controller: Option<Entity<PasteController>>,
     context_menu: Option<Entity<PaneContextMenu>>,
+    /// The tab's SSH server monitor; `None` on a tab that has no SSH session.
+    server_monitor: Option<Entity<crate::server_monitor::ServerMonitorView>>,
     /// The tab's saved-password offers, feedback and Caps Lock notice.
     password_prompt: PasswordPromptController,
 }
@@ -313,6 +321,7 @@ impl Prototype {
                 ui.locale.clone(),
             ),
             font_zoom: Cell::new(0),
+            monitor_backend_override: None,
             sessions,
             config,
             keyboard,
@@ -581,6 +590,7 @@ impl TabFactory {
                 cx,
             )
         });
+        let server_monitor = self.server_monitor(&binding, &saved, session_nonce, &initial, cx);
         let keymap_route = Rc::clone(&self.keymap);
         let paste_controller = cx.new(|cx| {
             PasteController::new(
@@ -637,6 +647,7 @@ impl TabFactory {
             program_title: RefCell::default(),
             paste_controller: Some(paste_controller),
             context_menu: Some(context_menu),
+            server_monitor,
         }
     }
 

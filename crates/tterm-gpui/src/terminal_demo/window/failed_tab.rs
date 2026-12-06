@@ -94,6 +94,8 @@ pub(super) fn failed(
         program_title: RefCell::default(),
         paste_controller: None,
         context_menu: None,
+        // A placeholder has no session to monitor.
+        server_monitor: None,
         password_prompt: password_prompt::idle_password_prompt(
             prompt_tab_id,
             prompt_nonce,

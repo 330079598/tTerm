@@ -15,7 +15,7 @@ use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_ui::components::icons::{GLOBE, PIN, PIN_OFF, ROTATE_CCW, ROUTE, icon};
+use tterm_ui::components::icons::{ACTIVITY, GLOBE, PIN, PIN_OFF, ROTATE_CCW, ROUTE, icon};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::Colors;
@@ -30,6 +30,8 @@ use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab};
 pub(super) const HEADER_ID: &str = "connection-header";
 /// The action that toggles the pane's SFTP drawer.
 pub(super) const SFTP_BUTTON_ID: &str = "connection-header-sftp-button";
+/// The action that shows or hides the pane's server monitor.
+pub(super) const MONITOR_BUTTON_ID: &str = "connection-header-monitor-button";
 /// The action that starts a fresh session generation.
 pub(super) const RECONNECT_ID: &str = "connection-header-reconnect";
 /// The action that unpins the strip.
@@ -365,6 +367,28 @@ impl Prototype {
                     this.toggle_active_sftp(window, cx);
                 })),
         );
+        // Only a tab that owns a monitor can show it; the button is the same
+        // toggle the WebView's header offers between SFTP and Unpin.
+        if let Some(monitor_visible) = self.server_monitor_visible(tab_id, cx) {
+            let key = if monitor_visible {
+                keys::sftp::SESSION_HIDE_MONITOR
+            } else {
+                keys::sftp::SESSION_SHOW_MONITOR
+            };
+            let monitor_label = self.header_text(cx, key);
+            actions = actions.child(
+                self.connection_action(
+                    MONITOR_BUTTON_ID,
+                    &monitor_label,
+                    ACTIVITY,
+                    monitor_visible,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_server_monitor(tab_id, cx);
+                })),
+            );
+        }
         let unpin_label = self.header_text(cx, keys::sftp::SESSION_UNPIN);
         actions.child(
             self.connection_action(UNPIN_ID, &unpin_label, PIN_OFF, false)
