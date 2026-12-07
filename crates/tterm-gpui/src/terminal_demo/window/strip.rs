@@ -25,10 +25,11 @@ pub(super) fn register_actions(router: &KeymapRouter) {
     use KeymapActionId::{
         BroadcastTogglePanel, CommandLibraryOpen, SettingsOpen, TabsCloseActive,
         TabsDuplicateActive, TabsNext, TabsPrev, TabsRenameActive, TabsReopenClosed,
-        TabsSwitchToNth, TerminalFillSavedPassword, TerminalFind, TerminalToggleComposer,
-        TerminalZoomIn, TerminalZoomOut, TerminalZoomReset, WorkspaceMovePaneToNewTab,
-        WorkspaceNewTab, WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
-        WorkspaceTogglePaneZoom,
+        TabsSwitchToNth, TerminalClear, TerminalCopyLastCommandOutput, TerminalFillSavedPassword,
+        TerminalFind, TerminalNextCommand, TerminalPreviousCommand, TerminalReset,
+        TerminalSaveSelection, TerminalToggleComposer, TerminalZoomIn, TerminalZoomOut,
+        TerminalZoomReset, WorkspaceMovePaneToNewTab, WorkspaceNewTab, WorkspaceRestoreSingleGroup,
+        WorkspaceSplitBelow, WorkspaceSplitRight, WorkspaceTogglePaneZoom,
     };
     for action in [
         WorkspaceNewTab,
@@ -52,6 +53,12 @@ pub(super) fn register_actions(router: &KeymapRouter) {
         BroadcastTogglePanel,
         TerminalToggleComposer,
         TerminalFillSavedPassword,
+        TerminalClear,
+        TerminalReset,
+        TerminalSaveSelection,
+        TerminalPreviousCommand,
+        TerminalNextCommand,
+        TerminalCopyLastCommandOutput,
     ]
     .into_iter()
     .chain(FOCUS_ACTIONS)

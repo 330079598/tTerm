@@ -14,9 +14,10 @@ use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 use super::Prototype;
 use super::agent_resume::controller::{AttachOptions, Controller};
 use super::context_menu::view_handler;
-use crate::terminal_demo::binding::{SessionAttachment, TabBinding};
+use crate::terminal_demo::binding::TabBinding;
 use crate::terminal_demo::clipboard::{PasteController, view_gate};
 use crate::terminal_demo::keymap::route_keymap;
+use crate::terminal_demo::session::RefreshWatch;
 
 /// What the new generation resumes, and how.
 pub(super) enum GenerationKind {
@@ -96,7 +97,7 @@ impl Prototype {
         tab.program_title = Default::default();
         tab.binding = Some(Rc::clone(&binding));
         if let Some(menu) = &tab.context_menu {
-            menu.update(cx, |menu, _| menu.set_agent_integration_ssh(ssh));
+            menu.update(cx, |menu, _| menu.set_ssh(ssh));
         }
         super::notifications::attach_tab_notifications(&binding, cx);
         tab.agent_resume_controller =
@@ -112,7 +113,11 @@ impl Prototype {
             services,
             cx,
         );
-        spawn_output_wake(tab_id, attachment, title, cx);
+        // The previous generation's observer goes with its session, so the
+        // predicted echo follows the attachment rather than the tab.
+        tab.predictive_echo =
+            super::predictive_echo::attach_predictive_echo(tab_id, &binding, ssh, &initial, cx);
+        spawn_output_wake(tab_id, attachment.subscribe(), title, cx);
         // The monitor follows the new generation only: the connection it
         // sampled ended with the previous one.
         if ssh {
@@ -154,14 +159,18 @@ fn attach_agent(
     )
 }
 
-/// Repaints the pane for as long as the new generation reports output.
-fn spawn_output_wake(
+/// Repaints a pane, and reconciles its predicted echo, for as long as the new
+/// generation reports output.
+///
+/// This is the one wake loop both a fresh tab and a replaced generation use,
+/// so the two cannot drift apart. The task owns the wake subscription, so it
+/// stops with the session and never keeps a closed tab's view alive.
+pub(super) fn spawn_output_wake(
     tab_id: usize,
-    attachment: SessionAttachment,
+    mut wake: RefreshWatch,
     title: Arc<Mutex<Option<String>>>,
     cx: &mut Context<Prototype>,
 ) {
-    let mut wake = attachment.subscribe();
     cx.spawn(async move |prototype, cx| {
         while wake.changed().await {
             wake.acknowledge();
@@ -171,6 +180,11 @@ fn spawn_output_wake(
                 {
                     tab.view.update(cx, |view, cx| view.notify_output(cx));
                 }
+                // The echo a guess waits for arrives whether or not the pane
+                // is in sight, so the prediction is checked for a hidden tab
+                // too; a local tab and a tab with nothing waiting return at
+                // once.
+                prototype.observe_predictive_echo_output(tab_id, cx);
                 if title.lock().is_ok_and(|title| title.is_some()) {
                     cx.notify();
                 }

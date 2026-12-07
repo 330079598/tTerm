@@ -94,9 +94,17 @@ impl Session {
     ///
     /// Keyboard and paste input take the same observer, interceptor and
     /// chunked write path every injection uses, so the two cannot diverge.
+    ///
+    /// Enter is noted here first, because this is the one path typed keys and
+    /// pastes take: a shell that sends no C mark (PowerShell, cmd) starts its
+    /// command on Enter, exactly as the WebView's `handleEnter` does.
     pub fn input(&self) -> impl Fn(&[u8]) + 'static {
         let input_path = self.input_path.clone();
+        let model = self.model();
         move |bytes| {
+            if bytes.contains(&b'\r') {
+                model.note_command_enter();
+            }
             let _ = input_path.deliver(bytes, InjectionScope::Interactive);
         }
     }

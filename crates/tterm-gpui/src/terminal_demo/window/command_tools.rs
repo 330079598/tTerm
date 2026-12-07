@@ -13,7 +13,9 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Stateful, Window};
-use tterm_core::command_library::recent::{ExecutedCommand, RecentCommand, add_recent_command};
+use tterm_core::command_library::recent::{
+    ExecutedCommand, RecentCommand, add_recent_command, create_command_draft,
+};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::services::AppServices;
@@ -229,20 +231,61 @@ impl Prototype {
             self.dismiss_command_library_escape(window, cx);
             return;
         }
+        self.open_command_library_with(None, window, cx);
+    }
+
+    /// Opens the library with `query` already in its search field.
+    ///
+    /// The pane's context menu passes the selected text, so Find in Command
+    /// Library searches for the command the user was looking at.
+    pub(super) fn open_command_library_with(
+        &mut self,
+        query: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let recent = self.ui.command_tools.recent.borrow().clone();
         let profile = self.active_library_profile(cx);
         let can_insert = self
             .active_tab_binding()
             .and_then(|binding| binding.session())
             .is_some_and(|session| session.is_live());
+        let query = query.unwrap_or_default();
         self.ui.command_tools.library.update(cx, |library, cx| {
-            library.open("", profile, can_insert, recent, window, cx);
+            library.open(query, profile, can_insert, recent, window, cx);
         });
     }
 
-    /// The saved profile the library scopes a new command to, when any.
+    /// Opens the library's editor over a draft of `command`.
+    ///
+    /// Returns whether the draft held anything, so Save Selected Command only
+    /// consumes its chord when there is a command to save.
+    pub(super) fn open_command_library_save_draft(
+        &mut self,
+        command: &str,
+        profile: Option<ActiveProfile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let profile_id = profile.as_ref().map(|profile| profile.id.as_str());
+        let draft = create_command_draft(command, profile_id);
+        if draft.command_text.is_empty() {
+            return false;
+        }
+        self.ui.command_tools.library.update(cx, |library, cx| {
+            library.open_create_draft(draft, profile, window, cx);
+        });
+        true
+    }
+
+    /// The saved profile the active tab's library commands are scoped to.
     fn active_library_profile(&self, cx: &App) -> Option<ActiveProfile> {
-        let tab = self.tabs.active();
+        self.library_profile(self.tabs.active_id(), cx)
+    }
+
+    /// The saved profile `tab_id`'s library commands are scoped to.
+    pub(super) fn library_profile(&self, tab_id: usize, cx: &App) -> Option<ActiveProfile> {
+        let tab = self.tabs.get(tab_id)?;
         let binding = tab.binding.as_ref()?;
         let id = binding.saved_profile_id()?;
         Some(ActiveProfile {

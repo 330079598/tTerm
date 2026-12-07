@@ -43,6 +43,7 @@ mod p5_platform_tests;
 mod pane_host_tests;
 mod password_prompt;
 mod picker;
+mod predictive_echo;
 pub(super) mod production;
 mod profile_launch;
 #[cfg(test)]
@@ -91,6 +92,9 @@ mod tab_reopen;
 mod tabs;
 mod template_actions;
 mod template_ui;
+mod terminal_actions;
+#[cfg(test)]
+mod terminal_actions_tests;
 mod terminal_font;
 #[cfg(test)]
 mod terminal_font_tests;
@@ -108,6 +112,7 @@ mod tunnel_page_tests;
 use failed_tab::{FailedTab, failed, saved_agent_resume};
 use history::{history_capacity, subscribe_history};
 use live_theme::{Subscriptions, WindowUi, is_dark_appearance};
+use predictive_echo::{PredictiveEchoController, attach_predictive_echo};
 use tabs::Tabs;
 
 use gpui_kit::prelude::*;
@@ -139,7 +144,6 @@ use super::command::{CommandSpec, TabLaunch};
 use super::conpty::log_conpty_source;
 use super::intents::DEFAULT_TITLE;
 use super::keymap::{KeymapRouter, encoder_config, route_keymap};
-use super::session::RefreshWatch;
 use crate::app_window::chrome::shell;
 use crate::app_window::state;
 use crate::app_window::state::WindowGeometry;
@@ -246,6 +250,8 @@ struct WindowTab {
     server_monitor: Option<Entity<crate::server_monitor::ServerMonitorView>>,
     /// The tab's saved-password offers, feedback and Caps Lock notice.
     password_prompt: PasswordPromptController,
+    /// The tab's predicted echo of typing at a remote shell.
+    predictive_echo: PredictiveEchoController,
 }
 
 impl WindowTab {
@@ -566,8 +572,7 @@ impl TabFactory {
         let services = self.sessions.services();
         let (binding, open_error) = self.open_binding(id, connection, &mut launch, &palette);
         let font = self.shared_font(cx);
-        let attachment = binding.as_ref().and_then(|binding| binding.attach());
-        let Some(attachment) = attachment else {
+        let Some(attachment) = binding.as_ref().and_then(|binding| binding.attach()) else {
             let error = open_error.unwrap_or_else(|| "Failed to start terminal".to_string());
             return failed(
                 cx,
@@ -647,7 +652,7 @@ impl TabFactory {
         let root = cx.weak_entity();
         let context_menu = cx.new(move |_| {
             PaneContextMenu::new(self.theme.ui, link_open::menu_handler(&self.link_opener))
-                .with_remote_agent_dialog(root, id, is_ssh)
+                .with_workspace(root, id, is_ssh)
         });
         let config = TerminalViewConfig {
             font,
@@ -671,7 +676,7 @@ impl TabFactory {
             ..TerminalViewConfig::default()
         };
         let view = cx.new(|cx| TerminalView::new(cx, model, config));
-        Self::spawn_output_wake(id, attachment.subscribe(), Arc::clone(&title), cx);
+        generation::spawn_output_wake(id, attachment.subscribe(), Arc::clone(&title), cx);
         WindowTab {
             saved_id,
             saved,
@@ -687,6 +692,7 @@ impl TabFactory {
             search_bar: None,
             // Built before the binding moves into the tab.
             password_prompt: self.password_prompt(id, &binding, session_nonce, &initial, cx),
+            predictive_echo: attach_predictive_echo(id, &binding, is_ssh, &initial, cx),
             binding: Some(binding),
             title,
             program_title: RefCell::default(),
@@ -694,37 +700,6 @@ impl TabFactory {
             context_menu: Some(context_menu),
             server_monitor,
         }
-    }
-
-    /// Repaints the tab for as long as its session reports output.
-    ///
-    /// The task owns the wake subscription, so it stops with the session and
-    /// never keeps a closed tab's view alive.
-    fn spawn_output_wake(
-        id: usize,
-        mut wake: RefreshWatch,
-        wake_title: Arc<Mutex<Option<String>>>,
-        cx: &mut Context<Prototype>,
-    ) {
-        cx.spawn(async move |prototype, cx| {
-            while wake.changed().await {
-                wake.acknowledge();
-                let updated = prototype.update(cx, |prototype, cx| {
-                    if prototype.visible_ids().contains(&id)
-                        && let Some(tab) = prototype.tabs.get(id)
-                    {
-                        tab.view.update(cx, |view, cx| view.notify_output(cx));
-                    }
-                    if wake_title.lock().is_ok_and(|title| title.is_some()) {
-                        cx.notify();
-                    }
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 }
 

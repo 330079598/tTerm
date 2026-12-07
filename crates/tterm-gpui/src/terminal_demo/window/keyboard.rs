@@ -374,6 +374,40 @@ impl Prototype {
             }
             KeymapActionId::TerminalToggleComposer => self.toggle_command_composer(window, cx),
             KeymapActionId::TerminalFind => self.open_search(window, cx),
+            KeymapActionId::TerminalClear => {
+                let active = self.tabs.active_id();
+                self.clear_terminal_history(active, window, cx);
+            }
+            KeymapActionId::TerminalReset => {
+                let active = self.tabs.active_id();
+                self.reset_terminal(active, window, cx);
+            }
+            // The rows below consume their chord only when the pane had
+            // something to act on; otherwise the key keeps going to the shell.
+            KeymapActionId::TerminalSaveSelection => {
+                let active = self.tabs.active_id();
+                if !self.save_selected_command(active, None, window, cx) {
+                    return false;
+                }
+            }
+            KeymapActionId::TerminalPreviousCommand => {
+                let active = self.tabs.active_id();
+                if !self.scroll_to_previous_command(active, cx) {
+                    return false;
+                }
+            }
+            KeymapActionId::TerminalNextCommand => {
+                let active = self.tabs.active_id();
+                if !self.scroll_to_next_command(active, cx) {
+                    return false;
+                }
+            }
+            KeymapActionId::TerminalCopyLastCommandOutput => {
+                let active = self.tabs.active_id();
+                if !self.copy_last_command_output(active, cx) {
+                    return false;
+                }
+            }
             // Only a waiting offer owns the chord; without one the key keeps
             // going to the term, which is what a shell bound to the same keys
             // expects.

@@ -8,13 +8,15 @@
 //!
 //! The Connection page's password feedback and sudo prompt patterns reach the
 //! open password-prompt controllers the same way, so a tab never has to
-//! restart its session to pick up the edit.
+//! restart its session to pick up the edit. The predicted echo's mode and
+//! threshold reach the open predictors with no restart either.
 
 use gpui_kit::{App, Context, Subscription};
 use tterm_core::config::keyword_highlight::KeywordHighlightConfig as ConfigHighlightConfig;
 use tterm_core::config::keyword_highlight_file::to_runtime_highlight_config;
 use tterm_core::keyword_highlight::resolve_highlight_set;
 use tterm_core::workspace::tab::Tab;
+use tterm_terminal::predictive_echo::PredictiveEchoMode;
 use tterm_terminal::sudo_prompt::compile_prompt_patterns;
 use tterm_terminal_view::view::highlight::KeywordHighlightPolicy;
 
@@ -89,11 +91,13 @@ impl Prototype {
         let connection = cx.subscribe(
             &self.factory.config,
             |prototype, _, _: &ConnectionSettingsChanged, cx| {
-                let (password_feedback, patterns) = {
+                let (password_feedback, patterns, predictive_echo, threshold_ms) = {
                     let config = prototype.factory.config.read(cx).config();
                     (
                         config.password_feedback,
                         compile_prompt_patterns(&config.sudo_prompt_patterns),
+                        PredictiveEchoMode::from_config(&config.predictive_echo),
+                        f64::from(config.predictive_echo_threshold_ms),
                     )
                 };
                 let ids: Vec<usize> = prototype.tabs.ordered().map(|(id, _)| id).collect();
@@ -103,6 +107,10 @@ impl Prototype {
                             .set_connection_settings(password_feedback, patterns.clone());
                     }
                 }
+                // The predictor keeps its measurements, so an accepted mode or
+                // threshold shows or hides the guesses already waiting instead
+                // of waiting for the next keystroke and a new session.
+                prototype.sync_predictive_echo_config(predictive_echo, threshold_ms, cx);
                 // The monitor bar reads the refresh interval and its metrics
                 // straight from the configuration, so an accepted edit must
                 // reach every open tab without a restart.

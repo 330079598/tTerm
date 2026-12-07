@@ -200,7 +200,10 @@ impl PasswordPromptController {
     }
 
     /// Whether the session waits at a password prompt.
-    pub(super) fn is_at_password_prompt(&self) -> bool {
+    ///
+    /// The predicted echo reads it too, because a prompt that masks its input
+    /// would draw the typed keys where the password is.
+    pub(crate) fn is_at_password_prompt(&self) -> bool {
         self.prompts.is_at_password_prompt()
     }
 

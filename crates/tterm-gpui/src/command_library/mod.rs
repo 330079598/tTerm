@@ -365,6 +365,20 @@ impl CommandLibraryView {
         self.open
     }
 
+    /// The search text the library opened with, for the window's menu tests.
+    #[cfg(test)]
+    pub(crate) fn search_text(&self) -> &str {
+        &self.search
+    }
+
+    /// The command the open editor holds, for the window's menu tests.
+    #[cfg(test)]
+    pub(crate) fn editor_command_text(&self) -> Option<&str> {
+        self.editor
+            .as_ref()
+            .map(|editor| editor.command_value.as_str())
+    }
+
     /// Repaints with a new palette.
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         if self.theme == theme {

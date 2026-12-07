@@ -18,6 +18,7 @@ use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 use super::super::binding::TabBinding;
 use super::password_prompt;
 use super::picker;
+use super::predictive_echo;
 use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab};
 
 /// The parts of a failed launch needed to build its placeholder tab.
@@ -103,6 +104,8 @@ pub(super) fn failed(
             services,
             config,
         ),
+        // A placeholder has no session, so nothing can be predicted on it.
+        predictive_echo: predictive_echo::PredictiveEchoController::idle(config),
     }
 }
 

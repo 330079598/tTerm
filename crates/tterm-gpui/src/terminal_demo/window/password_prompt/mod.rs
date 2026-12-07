@@ -312,6 +312,12 @@ impl Prototype {
                     if let Some(binding) = self.tab_binding_of(tab_id) {
                         binding.set_password_prompt(waiting);
                     }
+                    if waiting {
+                        // A prompt that masks its input would draw the typed
+                        // keys where the password is, so nothing may stay
+                        // predicted over its row.
+                        self.clear_predictive_echo(tab_id, cx);
+                    }
                     // The prompt may also have opened while the tab is in
                     // sight, which is where the Caps Lock notice starts.
                     cx.notify();

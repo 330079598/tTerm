@@ -1,9 +1,11 @@
-//! The pane Copy/Paste menu, exercised through real right-clicks and keys.
+//! The pane context menu, exercised through real right-clicks and its rows.
 //!
 //! The menu is the production `ContextMenu` entity, so these tests cover the
 //! gesture that opens it, keyboard dismissal and focus restoration, and the
-//! two actions. Paste keeps its gate: nothing reaches the session until the
-//! gate delivers approved text.
+//! rows that act on the pane. Paste keeps its gate: nothing reaches the
+//! session until the gate delivers approved text. The row cases build the
+//! rows directly, because the order, the icons and the disabled rules are what
+//! the WebView shows and a frame would only repeat them.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,16 +16,27 @@ use gpui_kit::{
     MouseButton, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window, div,
     point, px,
 };
+use tterm_core::config::keymap::KeymapConfig as PersistedKeymapConfig;
 use tterm_core::i18n::language::Language;
+use tterm_core::keymap::actions::KeymapActionId;
+use tterm_core::keymap::chord::format_chord;
+use tterm_core::keymap::config::{default_keymap_config, resolve_effective_keymap};
 use tterm_terminal::grid::{CellSize, GridSize};
 use tterm_terminal::terminal::{Config, Terminal};
 use tterm_terminal_view::view::context_menu::{ContextMenuHandler, ContextMenuRequest};
 use tterm_terminal_view::view::paste::PasteRequest;
 use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
+use tterm_ui::components::context_menu::{MenuAction, MenuIcon};
 use tterm_ui::tokens::palette::DARK;
 
-use super::{LinkOpener, PaneContextMenu, actions};
+use super::rows::{
+    self, CLEAR_HISTORY, COPY, COPY_COMMAND_OUTPUT, COPY_LINK, FIND, MenuShortcuts, MenuState,
+    OPEN_LINK, PASTE, RESET_TERMINAL, SAVE, SAVE_CONTENTS, TOGGLE_COMPOSER,
+    TOGGLE_KEYWORD_HIGHLIGHT,
+};
+use super::{LinkOpener, PaneContextMenu};
 use crate::locale::{Locale, LocaleGlobal};
+use crate::terminal_demo::keymap::KeymapRouter;
 
 type GateSlot = Rc<RefCell<Option<PasteRequest>>>;
 type Opened = Rc<RefCell<Vec<String>>>;
@@ -216,6 +229,28 @@ fn clip(visual: &mut VisualTestContext) -> Option<String> {
     visual.read(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
 }
 
+fn english(cx: &mut TestAppContext) {
+    init(cx);
+    cx.update(|cx| {
+        let locale = cx.new(|_| Locale::new(Language::En));
+        LocaleGlobal::set(cx, locale);
+    });
+}
+
+/// The row with `action`, which every menu carries unless it is conditional.
+fn find<'a>(rows: &'a [MenuAction], action: &str) -> &'a MenuAction {
+    rows.iter()
+        .find(|row| row.action == action)
+        .expect("the menu carries the row")
+}
+
+/// Every row's action and whether it is a separator.
+fn shape(rows: &[MenuAction]) -> Vec<(String, bool)> {
+    rows.iter()
+        .map(|row| (row.action.to_string(), row.separator))
+        .collect()
+}
+
 #[gpui_kit::test]
 fn shift_right_click_opens_the_real_menu_and_escape_restores_the_pane_focus(
     cx: &mut TestAppContext,
@@ -308,7 +343,8 @@ fn keyboard_paste_activation_still_waits_for_the_gate(cx: &mut TestAppContext) {
     let position = pane_center(&mut visual);
     open_menu_at(&mut visual, position, shift());
     assert!(is_open(&root, &mut visual));
-    // With no selection Copy is disabled, so Paste is the highlighted row.
+    // With no selection and no finished command, Paste is the first enabled
+    // row after the disabled ones.
     visual.simulate_keystrokes("enter");
     redraw(&mut visual);
     let held = visual.read(|cx| root.read(cx).gate.borrow_mut().take());
@@ -416,75 +452,166 @@ fn a_stale_pane_target_does_not_open_a_menu(cx: &mut TestAppContext) {
 fn labels_follow_the_shared_language_and_copy_disables_without_a_selection(
     cx: &mut TestAppContext,
 ) {
-    init(cx);
-    cx.update(|cx| {
-        let locale = cx.new(|_| Locale::new(Language::En));
-        LocaleGlobal::set(cx, locale);
-    });
-    let english = cx.update(|cx| {
-        let actions = actions(true, None, false, cx);
+    english(cx);
+    let english_text = cx.update(|cx| {
+        let selected = MenuState {
+            selection: Some("cargo run".to_owned()),
+            ..MenuState::default()
+        };
+        let rows = rows::rows(None, &selected, cx);
         (
-            actions[0].label.to_string(),
-            actions[1].label.to_string(),
-            actions[0].disabled,
-            actions[1].disabled,
+            find(&rows, COPY).label.to_string(),
+            find(&rows, PASTE).label.to_string(),
+            find(&rows, COPY).disabled,
+            find(&rows, PASTE).disabled,
         )
     });
-    assert_eq!(english, ("Copy".into(), "Paste".into(), false, false));
+    assert_eq!(
+        english_text,
+        ("Copy".to_owned(), "Paste".to_owned(), false, false)
+    );
 
     cx.update(|cx| {
         let locale = cx.new(|_| Locale::new(Language::Zh));
         LocaleGlobal::set(cx, locale);
     });
-    let chinese = cx.update(|cx| {
-        let actions = actions(false, None, false, cx);
+    let chinese_text = cx.update(|cx| {
+        let rows = rows::rows(None, &MenuState::default(), cx);
         (
-            actions[0].label.to_string(),
-            actions[1].label.to_string(),
-            actions[0].disabled,
-            actions[1].disabled,
+            find(&rows, COPY).label.to_string(),
+            find(&rows, PASTE).label.to_string(),
+            find(&rows, COPY).disabled,
+            find(&rows, PASTE).disabled,
         )
     });
-    assert_eq!(chinese, ("复制".into(), "粘贴".into(), true, false));
+    assert_eq!(
+        chinese_text,
+        ("复制".to_owned(), "粘贴".to_owned(), true, false)
+    );
+}
+
+#[gpui_kit::test]
+fn a_plain_pane_lists_every_row_in_the_webviews_order(cx: &mut TestAppContext) {
+    english(cx);
+    let listed = cx.update(|cx| {
+        let state = MenuState {
+            selection: Some("cargo run".to_owned()),
+            has_command_output: true,
+            ..MenuState::default()
+        };
+        let rows = rows::rows(None, &state, cx);
+        let icons = [
+            COPY,
+            COPY_COMMAND_OUTPUT,
+            SAVE,
+            PASTE,
+            FIND,
+            TOGGLE_COMPOSER,
+            SAVE_CONTENTS,
+        ]
+        .iter()
+        .map(|action| find(&rows, action).icon)
+        .collect::<Vec<_>>();
+        (
+            shape(&rows),
+            icons,
+            find(&rows, RESET_TERMINAL).icon,
+            find(&rows, CLEAR_HISTORY).icon,
+        )
+    });
+    let (listed, icons, reset, clear) = listed;
+    assert_eq!(
+        listed,
+        vec![
+            (COPY.to_owned(), false),
+            (COPY_COMMAND_OUTPUT.to_owned(), false),
+            (SAVE.to_owned(), false),
+            (String::new(), true),
+            (PASTE.to_owned(), false),
+            (FIND.to_owned(), false),
+            (TOGGLE_COMPOSER.to_owned(), false),
+            (String::new(), true),
+            (SAVE_CONTENTS.to_owned(), false),
+            (RESET_TERMINAL.to_owned(), false),
+            (CLEAR_HISTORY.to_owned(), false),
+        ],
+        "a local pane without highlights lists the shared rows in order"
+    );
+    assert_eq!(
+        icons,
+        vec![
+            Some(MenuIcon::Copy),
+            Some(MenuIcon::Copy),
+            Some(MenuIcon::Star),
+            Some(MenuIcon::Paste),
+            Some(MenuIcon::Search),
+            Some(MenuIcon::Edit),
+            Some(MenuIcon::FileDown),
+        ],
+        "every row keeps the icon the WebView draws"
+    );
+    assert_eq!(reset, Some(MenuIcon::Reopen));
+    assert_eq!(clear, Some(MenuIcon::Close));
 }
 
 #[gpui_kit::test]
 fn a_link_adds_open_and_copy_rows_ahead_of_the_clipboard_ones(cx: &mut TestAppContext) {
-    init(cx);
+    english(cx);
     cx.update(|cx| {
-        let locale = cx.new(|_| Locale::new(Language::En));
-        LocaleGlobal::set(cx, locale);
-    });
-    cx.update(|cx| {
-        let plain = actions(true, None, false, cx);
+        let plain = rows::rows(None, &MenuState::default(), cx);
         assert_eq!(
             plain
                 .iter()
-                .map(|row| (row.action.to_string(), row.separator))
+                .filter(|row| !row.separator)
+                .map(|row| row.action.to_string())
                 .collect::<Vec<_>>(),
-            [("copy".to_string(), false), ("paste".to_string(), false)],
-            "plain text only offers the clipboard rows"
+            [
+                COPY.to_owned(),
+                COPY_COMMAND_OUTPUT.to_owned(),
+                SAVE.to_owned(),
+                PASTE.to_owned(),
+                FIND.to_owned(),
+                TOGGLE_COMPOSER.to_owned(),
+                SAVE_CONTENTS.to_owned(),
+                RESET_TERMINAL.to_owned(),
+                CLEAR_HISTORY.to_owned(),
+            ],
+            "plain text only offers the shared rows"
         );
 
-        let linked = actions(false, Some(LINK_URI), false, cx);
+        let linked = rows::rows(Some(LINK_URI), &MenuState::default(), cx);
         assert_eq!(
             linked
                 .iter()
-                .filter(|row| !row.separator)
-                .map(|row| (row.label.to_string(), row.action.to_string(), row.disabled))
+                .take(2)
+                .map(|row| (row.label.to_string(), row.action.to_string(), row.icon))
                 .collect::<Vec<_>>(),
             [
-                ("Open Link".to_string(), "open-link".to_string(), false),
-                ("Copy Link".to_string(), "copy-link".to_string(), false),
-                ("Copy".to_string(), "copy".to_string(), true),
-                ("Paste".to_string(), "paste".to_string(), false),
+                (
+                    "Open Link".to_owned(),
+                    OPEN_LINK.to_owned(),
+                    Some(MenuIcon::MoveOut)
+                ),
+                (
+                    "Copy Link".to_owned(),
+                    COPY_LINK.to_owned(),
+                    Some(MenuIcon::Link)
+                ),
             ],
-            "a link puts its two rows first and keeps Copy's selection gate"
+            "a link puts its two rows and their icons first"
         );
         assert_eq!(
-            linked.iter().map(|row| row.separator).collect::<Vec<_>>(),
-            [false, false, true, false, false],
+            linked
+                .iter()
+                .map(|row| row.separator)
+                .take(4)
+                .collect::<Vec<_>>(),
+            [false, false, true, false],
             "one divider splits the link rows from the clipboard rows"
+        );
+        assert!(
+            find(&linked, COPY).disabled,
+            "Copy keeps its selection gate over a link"
         );
     });
 }
@@ -524,6 +651,205 @@ fn the_copy_link_row_writes_the_uri_to_the_clipboard(cx: &mut TestAppContext) {
     assert!(
         visual.read(|cx| root.read(cx).opened.borrow().is_empty()),
         "Copy Link never launches the link"
+    );
+}
+
+#[gpui_kit::test]
+fn a_command_with_output_and_a_selection_enable_their_rows(cx: &mut TestAppContext) {
+    english(cx);
+    cx.update(|cx| {
+        let quiet = rows::rows(None, &MenuState::default(), cx);
+        assert!(find(&quiet, COPY).disabled, "Copy needs a selection");
+        assert!(
+            find(&quiet, COPY_COMMAND_OUTPUT).disabled,
+            "Copy Command Output needs a finished command"
+        );
+        assert!(find(&quiet, SAVE).disabled, "Save needs a selection");
+
+        let ready = MenuState {
+            selection: Some("cargo test".to_owned()),
+            has_command_output: true,
+            ..MenuState::default()
+        };
+        let rows = rows::rows(None, &ready, cx);
+        assert!(!find(&rows, COPY).disabled);
+        assert!(!find(&rows, COPY_COMMAND_OUTPUT).disabled);
+        assert!(!find(&rows, SAVE).disabled);
+
+        let empty = MenuState {
+            selection: Some(String::new()),
+            ..MenuState::default()
+        };
+        assert!(
+            find(&rows::rows(None, &empty, cx), COPY).disabled,
+            "an empty selection offers nothing to copy"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn an_ssh_pane_offers_the_agent_integration_row_and_a_local_one_does_not(cx: &mut TestAppContext) {
+    english(cx);
+    cx.update(|cx| {
+        let ssh = rows::rows(
+            None,
+            &MenuState {
+                is_ssh: true,
+                ..MenuState::default()
+            },
+            cx,
+        );
+        assert_eq!(
+            shape(&ssh),
+            vec![
+                (COPY.to_owned(), false),
+                (COPY_COMMAND_OUTPUT.to_owned(), false),
+                (SAVE.to_owned(), false),
+                (String::new(), true),
+                (PASTE.to_owned(), false),
+                (FIND.to_owned(), false),
+                (TOGGLE_COMPOSER.to_owned(), false),
+                (String::new(), true),
+                (SAVE_CONTENTS.to_owned(), false),
+                (super::rows::AGENT_INTEGRATION.to_owned(), false),
+                (RESET_TERMINAL.to_owned(), false),
+                (CLEAR_HISTORY.to_owned(), false),
+            ],
+            "an SSH pane adds the row after the contents row"
+        );
+        assert_eq!(
+            find(&ssh, super::rows::AGENT_INTEGRATION).label.to_string(),
+            "AI agent integration on this server…"
+        );
+        assert_eq!(
+            find(&ssh, super::rows::AGENT_INTEGRATION).icon,
+            Some(MenuIcon::Bot)
+        );
+
+        let local = rows::rows(None, &MenuState::default(), cx);
+        assert!(
+            !local
+                .iter()
+                .any(|row| row.action == super::rows::AGENT_INTEGRATION),
+            "a local pane has no host to install hooks on"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn the_highlight_and_compose_rows_follow_the_state_they_act_on(cx: &mut TestAppContext) {
+    english(cx);
+    cx.update(|cx| {
+        let paused = rows::rows(
+            None,
+            &MenuState {
+                highlight_available: true,
+                highlight_paused: true,
+                composer_open: true,
+                ..MenuState::default()
+            },
+            cx,
+        );
+        assert_eq!(
+            find(&paused, TOGGLE_KEYWORD_HIGHLIGHT).label.to_string(),
+            "Resume Keyword Highlighting"
+        );
+        assert_eq!(
+            find(&paused, TOGGLE_KEYWORD_HIGHLIGHT).icon,
+            Some(MenuIcon::Highlighter)
+        );
+        assert_eq!(
+            find(&paused, TOGGLE_COMPOSER).label.to_string(),
+            "Hide Compose Bar"
+        );
+        assert_eq!(find(&paused, TOGGLE_COMPOSER).icon, Some(MenuIcon::Edit));
+
+        let resumed = rows::rows(
+            None,
+            &MenuState {
+                highlight_available: true,
+                ..MenuState::default()
+            },
+            cx,
+        );
+        assert_eq!(
+            find(&resumed, TOGGLE_KEYWORD_HIGHLIGHT).label.to_string(),
+            "Pause Keyword Highlighting"
+        );
+        assert_eq!(
+            find(&resumed, TOGGLE_COMPOSER).label.to_string(),
+            "Show Compose Bar"
+        );
+
+        let plain = rows::rows(None, &MenuState::default(), cx);
+        assert!(
+            !plain
+                .iter()
+                .any(|row| row.action == TOGGLE_KEYWORD_HIGHLIGHT),
+            "a pane without keyword rules has nothing to pause"
+        );
+
+        let serial = rows::rows(
+            None,
+            &MenuState {
+                is_serial: true,
+                ..MenuState::default()
+            },
+            cx,
+        );
+        assert!(
+            !serial.iter().any(|row| row.action == TOGGLE_COMPOSER),
+            "a serial tab has a send bar of its own"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn every_shortcut_comes_from_the_keymap(cx: &mut TestAppContext) {
+    english(cx);
+    let mac = cfg!(target_os = "macos");
+    let shortcuts = MenuShortcuts::read(&KeymapRouter::new(&PersistedKeymapConfig::default(), mac));
+    let bindings = resolve_effective_keymap(&default_keymap_config(), mac);
+    let expected = |action: KeymapActionId| {
+        bindings[&action]
+            .as_ref()
+            .map(|chords| format_chord(&chords[0], mac))
+    };
+    assert_eq!(shortcuts.copy, expected(KeymapActionId::TerminalCopy));
+    assert_eq!(shortcuts.paste, expected(KeymapActionId::TerminalPaste));
+    assert_eq!(
+        shortcuts.copy_command_output,
+        expected(KeymapActionId::TerminalCopyLastCommandOutput)
+    );
+    assert_eq!(shortcuts.reset, expected(KeymapActionId::TerminalReset));
+    assert_eq!(
+        shortcuts.toggle_composer,
+        expected(KeymapActionId::TerminalToggleComposer)
+    );
+    // The stable defaults name the row the chord belongs to.
+    assert_eq!(
+        shortcuts.save.as_deref(),
+        Some(format_chord("mod+shift+s", mac).as_str())
+    );
+    assert_eq!(
+        shortcuts.clear.as_deref(),
+        Some(format_chord("mod+shift+k", mac).as_str())
+    );
+    assert_eq!(shortcuts.reset, None, "Reset ships unbound");
+
+    let row = cx.update(|cx| {
+        let state = MenuState {
+            shortcuts: shortcuts.clone(),
+            ..MenuState::default()
+        };
+        find(&rows::rows(None, &state, cx), CLEAR_HISTORY)
+            .shortcut
+            .clone()
+    });
+    assert_eq!(
+        row.as_ref().map(ToString::to_string),
+        Some(format_chord("mod+shift+k", mac)),
+        "the row shows the formatted chord, not the serialized one"
     );
 }
 
@@ -592,38 +918,4 @@ fn pair_cell(selector: &'static str, pane: &PairPane) -> impl IntoElement {
         .h_full()
         .child(pane.view.clone())
         .child(pane.menu.clone())
-}
-
-#[gpui_kit::test]
-fn an_ssh_pane_offers_the_agent_integration_row_and_a_local_one_does_not(cx: &mut TestAppContext) {
-    init(cx);
-    cx.update(|cx| {
-        let locale = cx.new(|_| Locale::new(Language::En));
-        LocaleGlobal::set(cx, locale);
-    });
-    cx.update(|cx| {
-        let ssh = actions(true, None, true, cx);
-        assert_eq!(
-            ssh.iter()
-                .map(|row| (row.action.to_string(), row.separator))
-                .collect::<Vec<_>>(),
-            [
-                ("copy".to_string(), false),
-                ("paste".to_string(), false),
-                (String::new(), true),
-                ("agent-integration".to_string(), false),
-            ],
-            "an SSH pane adds the row after its own divider"
-        );
-        assert_eq!(
-            ssh.last().map(|row| row.label.to_string()),
-            Some("AI agent integration on this server…".to_string())
-        );
-
-        let local = actions(true, None, false, cx);
-        assert!(
-            local.iter().all(|row| row.action != "agent-integration"),
-            "a local pane has no host to install hooks on"
-        );
-    });
 }
