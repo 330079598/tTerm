@@ -9,7 +9,6 @@ use gpui_kit::{
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
-use tterm_core::workspace::tab::TabType;
 use tterm_core::workspace::tab_icons::ResolvedTabIcon;
 use tterm_ui::components::icons::{SETTINGS, WAYPOINTS, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
@@ -17,6 +16,7 @@ use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::Colors;
 
+use super::tab_titles::tab_title;
 use super::{Locale, Prototype, WindowTab};
 
 pub(super) enum TabPicker {
@@ -65,45 +65,18 @@ fn text(locale: &Locale, key: TranslationKey) -> String {
 }
 
 impl WindowTab {
+    /// The tab's own title: what its card shows while no command runs.
+    ///
+    /// A title a program sets over OSC 0/2 is never part of it, matching the
+    /// WebView, which keeps that title away from the tab bar.
     pub(super) fn display_title(&self, locale: &Locale) -> String {
-        resolve_display_title(
-            self.program_title.borrow().clone(),
-            &self.saved.title,
+        tab_title(
+            &self.saved,
             self.has_custom_title(),
-            self.restored,
-            &self.saved.tab_type,
             self.fallback_key,
             locale,
         )
     }
-}
-
-/// Chooses the label a tab shows: the name the user gave it, else the running
-/// program, else a known name for an SSH or restored tab, else the localized
-/// kind of session.
-fn resolve_display_title(
-    program_title: Option<String>,
-    saved_title: &str,
-    custom_title: bool,
-    restored: bool,
-    tab_type: &TabType,
-    fallback_key: TranslationKey,
-    locale: &Locale,
-) -> String {
-    if custom_title {
-        let named = saved_title.trim();
-        if !named.is_empty() {
-            return named.to_owned();
-        }
-    }
-    program_title
-        .or_else(|| {
-            (restored || *tab_type == TabType::Ssh)
-                .then(|| saved_title.trim())
-                .filter(|title| !title.is_empty())
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| text(locale, fallback_key))
 }
 
 /// What activating a search result does.
@@ -486,6 +459,7 @@ impl Prototype {
 #[cfg(test)]
 mod tests {
     use tterm_core::i18n::language::Language;
+    use tterm_core::workspace::tab::{ConnectionType, Tab, TabConnection, TabType};
 
     use super::*;
 
@@ -502,91 +476,36 @@ mod tests {
     }
 
     #[test]
-    fn display_titles_prefer_a_name_the_user_gave_the_program_then_a_saved_name() {
+    fn a_tabs_title_prefers_its_name_then_its_shell_then_the_localized_kind() {
         let en = Locale::new(Language::En);
         let zh = Locale::new(Language::Zh);
-        // An SSH tab shows its profile name before an OSC title arrives.
-        assert_eq!(
-            resolve_display_title(
-                None,
-                "Nightly Jobs",
-                false,
-                false,
-                &TabType::Ssh,
-                keys::TAB_SSH,
-                &en
-            ),
-            "Nightly Jobs"
-        );
-        // A restored local tab keeps its saved title, trimmed.
-        assert_eq!(
-            resolve_display_title(
-                None,
-                "  Work  ",
-                false,
-                true,
-                &TabType::Terminal,
-                keys::TAB_TERMINAL,
-                &en,
-            ),
-            "Work"
-        );
-        // The running program overrides a name nobody set by hand.
-        assert_eq!(
-            resolve_display_title(
-                Some("vim".into()),
-                "Work",
-                false,
-                true,
-                &TabType::Terminal,
-                keys::TAB_TERMINAL,
-                &en,
-            ),
-            "vim"
-        );
-        // A name the user gave the tab outranks the program's own title.
-        assert_eq!(
-            resolve_display_title(
-                Some("vim".into()),
-                " Work ",
-                true,
-                false,
-                &TabType::Terminal,
-                keys::TAB_TERMINAL,
-                &en,
-            ),
-            "Work"
-        );
-        // A fresh local shell with no saved title still localizes.
-        assert_eq!(
-            resolve_display_title(
-                None,
-                "",
-                false,
-                false,
-                &TabType::Terminal,
-                keys::TAB_TERMINAL,
-                &en,
-            ),
-            "Terminal"
-        );
-        assert_eq!(
-            resolve_display_title(
-                None,
-                "   ",
-                false,
-                false,
-                &TabType::Terminal,
-                keys::TAB_TERMINAL,
-                &zh,
-            ),
-            "终端"
-        );
+        // An SSH tab shows its profile name.
+        let ssh = Tab::new("1", "Nightly Jobs", TabType::Ssh);
+        assert_eq!(tab_title(&ssh, false, keys::TAB_SSH, &en), "Nightly Jobs");
+        // A name the user gave the tab wins, trimmed.
+        let mut named = Tab::new("1", " Work ", TabType::Terminal);
+        named.set_auto_title(Some(false));
+        assert_eq!(tab_title(&named, true, keys::TAB_TERMINAL, &en), "Work");
+        // An automatically named local tab shows the directory it saved.
+        let mut local = Tab::new("1", "tTerm", TabType::Terminal);
+        local.set_auto_title(Some(true));
+        local.set_shell_name(Some("zsh".to_string()));
+        let mut connection = TabConnection::default();
+        connection.set_connection_type(Some(ConnectionType::Terminal));
+        connection.set_cwd(Some("/work/tTerm".to_string()));
+        local.set_connection(Some(connection));
+        assert_eq!(tab_title(&local, false, keys::TAB_TERMINAL, &en), "tTerm");
+        // Until its shell reports a directory, it shows the shell's name.
+        let mut fresh = Tab::new("1", "", TabType::Terminal);
+        fresh.set_auto_title(Some(true));
+        fresh.set_shell_name(Some("zsh".to_string()));
+        assert_eq!(tab_title(&fresh, false, keys::TAB_TERMINAL, &en), "zsh");
+        // A tab with neither a name nor a shell still localizes.
+        let empty = Tab::new("1", "", TabType::Terminal);
+        assert_eq!(tab_title(&empty, false, keys::TAB_TERMINAL, &zh), "终端");
         // A quick SSH connection with no profile name falls back to the kind.
-        assert_eq!(
-            resolve_display_title(None, "", false, false, &TabType::Ssh, keys::TAB_SSH, &zh),
-            "SSH"
-        );
+        let quick = Tab::new("1", "  ", TabType::Ssh);
+        assert_eq!(tab_title(&quick, false, keys::TAB_SSH, &zh), "SSH");
     }
 
     #[test]

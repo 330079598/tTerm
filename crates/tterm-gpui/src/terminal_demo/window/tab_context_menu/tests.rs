@@ -20,6 +20,7 @@ fn chinese() -> Locale {
 /// The chords a test window's keymap binds, so the rows can show them.
 fn shortcuts() -> TabMenuShortcuts {
     TabMenuShortcuts {
+        new_tab: Some("mod-shift-n".into()),
         rename: Some("mod-shift-r".into()),
         duplicate: Some("mod-shift-d".into()),
         reopen: Some("mod-shift-t".into()),
@@ -28,6 +29,7 @@ fn shortcuts() -> TabMenuShortcuts {
         split_right: Some("mod-d".into()),
         split_down: Some("mod-shift-d".into()),
         unsplit: Some("mod-shift-u".into()),
+        layout_templates: Some("mod-shift-l".into()),
     }
 }
 
@@ -37,8 +39,11 @@ fn middle_card() -> TabMenuState {
         is_split: false,
         live_default_shell: true,
         closable: true,
-        cards: 3,
-        index: 1,
+        ssh: false,
+        header_pinned: true,
+        close_others: true,
+        close_left: true,
+        close_right: true,
         can_reopen: true,
         shortcuts: shortcuts(),
     }
@@ -53,11 +58,27 @@ fn rows(actions: &[MenuAction]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The actions of every row, skipping separators.
+fn offered(actions: &[MenuAction]) -> Vec<String> {
+    actions
+        .iter()
+        .filter(|action| !action.separator)
+        .map(|action| action.action.to_string())
+        .collect()
+}
+
 fn row<'a>(actions: &'a [MenuAction], action: &str) -> &'a MenuAction {
     actions
         .iter()
         .find(|row| row.action == action)
         .unwrap_or_else(|| panic!("the menu has a {action} row"))
+}
+
+fn shortcut(actions: &[MenuAction], action: &str) -> Option<String> {
+    row(actions, action)
+        .shortcut
+        .as_ref()
+        .map(ToString::to_string)
 }
 
 #[test]
@@ -72,7 +93,7 @@ fn a_session_with_room_on_both_sides_offers_every_close_row() {
             ("Split Right".into(), "split-right".into()),
             ("Split Down".into(), "split-down".into()),
             ("Split Layout…".into(), "layout-templates".into()),
-            ("Rename Tab".into(), "rename".into()),
+            ("Edit Tab…".into(), "rename".into()),
             ("Close Tab".into(), "close".into()),
             ("Close Other Tabs".into(), "close-others".into()),
             ("Close Tabs to the Left".into(), "close-left".into()),
@@ -90,23 +111,39 @@ fn a_session_with_room_on_both_sides_offers_every_close_row() {
     assert_eq!(row(&actions, "rename").icon, Some(MenuIcon::Edit));
     assert_eq!(row(&actions, "duplicate").icon, Some(MenuIcon::Duplicate));
     assert_eq!(row(&actions, "reopen-closed").icon, Some(MenuIcon::Reopen));
+    assert_eq!(
+        row(&actions, "split-right").icon,
+        Some(MenuIcon::Duplicate),
+        "the split rows carry an icon too"
+    );
+    assert_eq!(row(&actions, "split-down").icon, Some(MenuIcon::Copy));
+    assert_eq!(row(&actions, "layout-templates").icon, Some(MenuIcon::Star));
+    assert_eq!(row(&actions, "close-others").icon, None);
 }
 
 #[test]
 fn every_shortcut_comes_from_the_keymap() {
     let actions = actions(&english(), TabMenuTarget::Session(2), middle_card());
-    let shortcut = |action: &str| {
-        row(&actions, action)
-            .shortcut
-            .as_ref()
-            .map(ToString::to_string)
-    };
-    assert_eq!(shortcut("rename").as_deref(), Some("mod-shift-r"));
-    assert_eq!(shortcut("duplicate").as_deref(), Some("mod-shift-d"));
-    assert_eq!(shortcut("reopen-closed").as_deref(), Some("mod-shift-t"));
-    assert_eq!(shortcut("close").as_deref(), Some("mod-w"));
-    assert_eq!(shortcut("split-right").as_deref(), Some("mod-d"));
-    assert_eq!(shortcut("split-down").as_deref(), Some("mod-shift-d"));
+    assert_eq!(shortcut(&actions, "new").as_deref(), Some("mod-shift-n"));
+    assert_eq!(shortcut(&actions, "rename").as_deref(), Some("mod-shift-r"));
+    assert_eq!(
+        shortcut(&actions, "duplicate").as_deref(),
+        Some("mod-shift-d")
+    );
+    assert_eq!(
+        shortcut(&actions, "reopen-closed").as_deref(),
+        Some("mod-shift-t")
+    );
+    assert_eq!(shortcut(&actions, "close").as_deref(), Some("mod-w"));
+    assert_eq!(shortcut(&actions, "split-right").as_deref(), Some("mod-d"));
+    assert_eq!(
+        shortcut(&actions, "split-down").as_deref(),
+        Some("mod-shift-d")
+    );
+    assert_eq!(
+        shortcut(&actions, "layout-templates").as_deref(),
+        Some("mod-shift-l")
+    );
 }
 
 #[test]
@@ -125,7 +162,7 @@ fn a_split_card_offers_unsplit_and_moving_a_pane_out() {
             ("Unsplit".into(), "unsplit".into()),
             ("Move to New Tab".into(), "move-to-new-tab".into()),
             ("Split Layout…".into(), "layout-templates".into()),
-            ("Rename Tab".into(), "rename".into()),
+            ("Edit Tab…".into(), "rename".into()),
             ("Close Tab".into(), "close".into()),
             ("Close Other Tabs".into(), "close-others".into()),
             ("Close Tabs to the Left".into(), "close-left".into()),
@@ -136,21 +173,85 @@ fn a_split_card_offers_unsplit_and_moving_a_pane_out() {
         row(&actions, "move-to-new-tab").icon,
         Some(MenuIcon::MoveOut)
     );
+    assert_eq!(row(&actions, "unsplit").icon, Some(MenuIcon::MoveOut));
     assert_eq!(
-        row(&actions, "move-to-new-tab")
-            .shortcut
-            .as_ref()
-            .map(ToString::to_string)
-            .as_deref(),
+        shortcut(&actions, "move-to-new-tab").as_deref(),
         Some("mod-shift-m")
     );
     assert_eq!(
-        row(&actions, "unsplit")
-            .shortcut
-            .as_ref()
-            .map(ToString::to_string)
-            .as_deref(),
+        shortcut(&actions, "unsplit").as_deref(),
         Some("mod-shift-u")
+    );
+    // The chord closes the pointed pane rather than the split, so a split
+    // card's Close Tab row shows no chord.
+    assert_eq!(shortcut(&actions, "close"), None);
+}
+
+#[test]
+fn an_ssh_tab_pins_and_unpins_its_connection_header() {
+    let pinned = TabMenuState {
+        ssh: true,
+        header_pinned: true,
+        ..middle_card()
+    };
+    let pinned_rows = actions(&english(), TabMenuTarget::Session(2), pinned.clone());
+    assert_eq!(
+        row(&pinned_rows, "unpin-header").label,
+        "Unpin Connection Header"
+    );
+    assert_eq!(row(&pinned_rows, "unpin-header").icon, Some(MenuIcon::Link));
+    assert_eq!(shortcut(&pinned_rows, "unpin-header"), None);
+    assert_eq!(
+        offered(&pinned_rows),
+        vec![
+            "new",
+            "reopen-closed",
+            "duplicate",
+            "split-right",
+            "split-down",
+            "layout-templates",
+            "rename",
+            "unpin-header",
+            "close",
+            "close-others",
+            "close-left",
+            "close-right",
+        ]
+    );
+
+    let unpinned = TabMenuState {
+        header_pinned: false,
+        ..pinned
+    };
+    let unpinned_rows = actions(&english(), TabMenuTarget::Session(2), unpinned);
+    assert_eq!(
+        row(&unpinned_rows, "pin-header").label,
+        "Pin Connection Header"
+    );
+    assert_eq!(row(&unpinned_rows, "pin-header").icon, Some(MenuIcon::Link));
+
+    let chinese_pin = actions(
+        &chinese(),
+        TabMenuTarget::Session(2),
+        TabMenuState {
+            ssh: true,
+            header_pinned: false,
+            ..middle_card()
+        },
+    );
+    assert_eq!(row(&chinese_pin, "pin-header").label, "固定连接信息栏");
+    let chinese_unpin = actions(
+        &chinese(),
+        TabMenuTarget::Session(2),
+        TabMenuState {
+            ssh: true,
+            header_pinned: true,
+            ..middle_card()
+        },
+    );
+    assert_eq!(
+        row(&chinese_unpin, "unpin-header").label,
+        "取消固定连接信息栏"
     );
 }
 
@@ -161,13 +262,8 @@ fn a_program_pane_offers_no_split_rows() {
         ..middle_card()
     };
     let actions = actions(&english(), TabMenuTarget::Session(2), state);
-    let offered: Vec<String> = actions
-        .iter()
-        .filter(|action| !action.separator)
-        .map(|action| action.action.to_string())
-        .collect();
     assert_eq!(
-        offered,
+        offered(&actions),
         vec![
             "new",
             "reopen-closed",
@@ -197,76 +293,21 @@ fn an_empty_history_disables_the_reopen_row() {
 fn the_last_tab_in_the_window_cannot_be_closed() {
     let state = TabMenuState {
         closable: false,
-        cards: 1,
-        index: 0,
+        close_others: false,
+        close_left: false,
+        close_right: false,
         ..middle_card()
     };
     let actions = actions(&english(), TabMenuTarget::Session(1), state);
     assert!(row(&actions, "close").disabled);
+    assert!(
+        row(&actions, "close-others").disabled,
+        "the only tab left cannot close itself as another"
+    );
+    assert!(row(&actions, "close-left").disabled);
+    assert!(row(&actions, "close-right").disabled);
     assert_eq!(
-        rows(&actions)
-            .into_iter()
-            .map(|(_, action)| action)
-            .collect::<Vec<_>>(),
-        vec![
-            "new",
-            "reopen-closed",
-            "duplicate",
-            "split-right",
-            "split-down",
-            "layout-templates",
-            "rename",
-            "close"
-        ]
-    );
-}
-
-#[test]
-fn the_first_and_last_cards_offer_only_the_closes_that_apply() {
-    let first = actions(
-        &english(),
-        TabMenuTarget::Session(1),
-        TabMenuState {
-            cards: 2,
-            index: 0,
-            ..middle_card()
-        },
-    );
-    let offered = rows(&first)
-        .into_iter()
-        .map(|(_, action)| action)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        offered,
-        vec![
-            "new",
-            "reopen-closed",
-            "duplicate",
-            "split-right",
-            "split-down",
-            "layout-templates",
-            "rename",
-            "close",
-            "close-others",
-            "close-right",
-        ]
-    );
-
-    let last = actions(
-        &english(),
-        TabMenuTarget::Session(2),
-        TabMenuState {
-            cards: 2,
-            index: 1,
-            ..middle_card()
-        },
-    );
-    let offered = rows(&last)
-        .into_iter()
-        .map(|(_, action)| action)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        offered,
+        offered(&actions),
         vec![
             "new",
             "reopen-closed",
@@ -278,8 +319,58 @@ fn the_first_and_last_cards_offer_only_the_closes_that_apply() {
             "close",
             "close-others",
             "close-left",
+            "close-right",
         ]
     );
+}
+
+#[test]
+fn the_first_and_last_cards_disable_the_closes_that_do_not_apply() {
+    let first = actions(
+        &english(),
+        TabMenuTarget::Session(1),
+        TabMenuState {
+            close_others: true,
+            close_left: false,
+            close_right: true,
+            ..middle_card()
+        },
+    );
+    assert!(row(&first, "close-left").disabled);
+    assert!(!row(&first, "close-right").disabled);
+    assert!(
+        !row(&first, "close-others").disabled,
+        "the other two cards can still close"
+    );
+    assert_eq!(
+        offered(&first),
+        vec![
+            "new",
+            "reopen-closed",
+            "duplicate",
+            "split-right",
+            "split-down",
+            "layout-templates",
+            "rename",
+            "close",
+            "close-others",
+            "close-left",
+            "close-right",
+        ]
+    );
+
+    let last = actions(
+        &english(),
+        TabMenuTarget::Session(2),
+        TabMenuState {
+            close_others: false,
+            close_left: true,
+            close_right: false,
+            ..middle_card()
+        },
+    );
+    assert!(!row(&last, "close-left").disabled);
+    assert!(row(&last, "close-right").disabled);
 }
 
 #[test]
@@ -302,7 +393,7 @@ fn every_label_comes_from_the_catalogue_in_both_languages() {
             "Split Right",
             "Split Down",
             "Split Layout…",
-            "Rename Tab",
+            "Edit Tab…",
             "Close Tab",
             "Close Other Tabs",
             "Close Tabs to the Left",
@@ -327,7 +418,7 @@ fn every_label_comes_from_the_catalogue_in_both_languages() {
             "向右分屏",
             "向下分屏",
             "分屏布局…",
-            "重命名标签页",
+            "编辑标签页…",
             "关闭标签页",
             "关闭其他标签页",
             "关闭左侧标签页",
@@ -358,9 +449,13 @@ fn every_label_comes_from_the_catalogue_in_both_languages() {
 }
 
 #[test]
-fn a_page_tab_offers_a_new_tab_a_reopen_and_its_own_close() {
+fn a_page_tab_offers_the_same_closes_as_a_session_card() {
     for target in [TabMenuTarget::Settings, TabMenuTarget::Tunnels] {
         let state = TabMenuState {
+            closable: true,
+            close_others: true,
+            close_left: true,
+            close_right: false,
             can_reopen: true,
             ..TabMenuState::default()
         };
@@ -371,15 +466,21 @@ fn a_page_tab_offers_a_new_tab_a_reopen_and_its_own_close() {
                 ("New Tab".into(), "new".into()),
                 ("Reopen Closed Tab".into(), "reopen-closed".into()),
                 ("Close Tab".into(), "close".into()),
+                ("Close Other Tabs".into(), "close-others".into()),
+                ("Close Tabs to the Left".into(), "close-left".into()),
+                ("Close Tabs to the Right".into(), "close-right".into()),
             ]
         );
-        assert_eq!(actions.len(), 4);
+        assert_eq!(actions.len(), 7);
         assert!(actions[2].separator);
         assert_eq!(actions[0].icon, Some(MenuIcon::Plus));
         assert_eq!(actions[1].icon, Some(MenuIcon::Reopen));
         assert_eq!(actions[3].icon, Some(MenuIcon::Close));
         assert!(!actions[1].disabled);
         assert!(!actions[3].disabled);
+        assert!(!row(&actions, "close-others").disabled);
+        assert!(!row(&actions, "close-left").disabled);
+        assert!(row(&actions, "close-right").disabled);
     }
 
     let page = actions(&chinese(), TabMenuTarget::Settings, TabMenuState::default());
@@ -388,10 +489,21 @@ fn a_page_tab_offers_a_new_tab_a_reopen_and_its_own_close() {
             .into_iter()
             .map(|(label, _)| label)
             .collect::<Vec<_>>(),
-        vec!["新建标签页", "重新打开关闭的标签页", "关闭标签页"]
+        vec![
+            "新建标签页",
+            "重新打开关闭的标签页",
+            "关闭标签页",
+            "关闭其他标签页",
+            "关闭左侧标签页",
+            "关闭右侧标签页",
+        ]
     );
     assert!(
         row(&page, "reopen-closed").disabled,
         "an empty history disables reopening on a page too"
+    );
+    assert!(
+        row(&page, "close-others").disabled,
+        "a default page state has no other tab to close"
     );
 }

@@ -427,64 +427,66 @@ fn switch_to_nth_focuses_the_card_that_holds_the_named_pane(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn switch_to_nth_keeps_card_positions_after_a_tab_drag(cx: &mut TestAppContext) {
-    with_workspace(
-        cx,
-        CommandSpec::Shell,
-        AppConfig::default(),
-        |root, visual| {
-            press(visual, "\\");
-            visual.update(|window, cx| {
-                root.update(cx, |workspace, cx| {
-                    workspace.new_tab(window, cx);
-                    assert!(workspace.move_card(3, 2, cx));
-                    assert_eq!(
-                        workspace
-                            .tabs
-                            .ordered()
-                            .map(|(id, _)| id)
-                            .collect::<Vec<_>>(),
-                        [3, 1, 2]
-                    );
-                })
-            });
+    // An automatic title arrives while this test runs, and a card's width
+    // follows its label in the adaptive mode; fixed cards keep the measured
+    // positions comparable.
+    let config = AppConfig {
+        tab_width_mode: "standard".to_string(),
+        ..AppConfig::default()
+    };
+    with_workspace(cx, CommandSpec::Shell, config, |root, visual| {
+        press(visual, "\\");
+        visual.update(|window, cx| {
+            root.update(cx, |workspace, cx| {
+                workspace.new_tab(window, cx);
+                assert!(workspace.move_card(3, 2, cx));
+                assert_eq!(
+                    workspace
+                        .tabs
+                        .ordered()
+                        .map(|(id, _)| id)
+                        .collect::<Vec<_>>(),
+                    [3, 1, 2]
+                );
+            })
+        });
 
-            visual.update(|window, cx| window.render_frame(cx));
-            assert!(visual.debug_bounds("session-tab-1").is_none());
-            let tab2 = visual.debug_bounds("session-tab-2").unwrap();
-            let tab3 = visual.debug_bounds("session-tab-3").unwrap();
-            assert!(tab3.origin.x < tab2.origin.x);
-            let group_x = tab2.origin.x;
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds("session-tab-1").is_none());
+        let tab2 = visual.debug_bounds("session-tab-2").unwrap();
+        let tab3 = visual.debug_bounds("session-tab-3").unwrap();
+        assert!(tab3.origin.x < tab2.origin.x);
+        let group_x = tab2.origin.x;
 
-            press_default_nth(visual, 1);
-            visual.update(|window, cx| {
-                check_visible(root.read(cx), &[3], 3, window, cx);
-            });
-            press_default_nth(visual, 2);
-            visual.update(|window, cx| {
-                check_visible(root.read(cx), &[1, 2], 2, window, cx);
-            });
+        press_default_nth(visual, 1);
+        visual.update(|window, cx| {
+            check_visible(root.read(cx), &[3], 3, window, cx);
+        });
+        press_default_nth(visual, 2);
+        visual.update(|window, cx| {
+            check_visible(root.read(cx), &[1, 2], 2, window, cx);
+        });
 
-            visual.update(|window, cx| {
-                root.update(cx, |workspace, cx| workspace.focus_pane(1, window, cx))
-            });
-            // Focusing the card's other pane renames the target, not the slot.
-            visual.update(|window, cx| window.render_frame(cx));
-            assert!(visual.debug_bounds("session-tab-2").is_none());
-            let tab1 = visual.debug_bounds("session-tab-1").unwrap();
-            assert_eq!(tab1.origin.x, group_x);
-            press_default_nth(visual, 2);
-            visual.update(|window, cx| {
-                let workspace = root.read(cx);
-                check_visible(workspace, &[1, 2], 1, window, cx);
-                assert_eq!(workspace.nudge.map(|(id, _)| id), Some(1));
-            });
+        visual.update(|window, cx| {
+            root.update(cx, |workspace, cx| workspace.focus_pane(1, window, cx))
+        });
+        // Focusing the card's other pane renames the target, not the slot.
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds("session-tab-2").is_none());
+        let tab1 = visual.debug_bounds("session-tab-1").unwrap();
+        assert_eq!(tab1.origin.x, group_x);
+        press_default_nth(visual, 2);
+        visual.update(|window, cx| {
+            let workspace = root.read(cx);
+            check_visible(workspace, &[1, 2], 1, window, cx);
+            assert_eq!(workspace.nudge.map(|(id, _)| id), Some(1));
+        });
 
-            press_default_nth(visual, 1);
-            visual.update(|window, cx| {
-                check_visible(root.read(cx), &[3], 3, window, cx);
-            });
-        },
-    );
+        press_default_nth(visual, 1);
+        visual.update(|window, cx| {
+            check_visible(root.read(cx), &[3], 3, window, cx);
+        });
+    });
 }
 
 #[gpui_kit::test]
@@ -747,9 +749,12 @@ fn restoring_single_panes_keeps_both_sessions_and_the_active_tab(cx: &mut TestAp
             });
             send_marker(visual, &original[1].model(), "secondalone");
             press(visual, "alt-\\");
+            // The flash lasts a moment, so it is read before the next update
+            // can draw a frame and let it expire.
+            let nudged = visual.read(|cx| root.read(cx).nudge);
+            assert_eq!(nudged.map(|(id, _)| id), Some(2));
             visual.update(|window, cx| {
                 root.update(cx, |workspace, cx| {
-                    assert_eq!(workspace.nudge.map(|(id, _)| id), Some(2));
                     workspace.select_tab(1, window, cx);
                     check_visible(workspace, &[1], 1, window, cx);
                 })

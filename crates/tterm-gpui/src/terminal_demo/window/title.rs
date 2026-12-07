@@ -1,4 +1,4 @@
-//! The window title: the translated product title and a program's own title.
+//! The window title: the product's own name, or the active tab's label.
 
 use gpui_kit::{App, Window};
 use tterm_core::i18n::keys;
@@ -6,25 +6,8 @@ use tterm_core::i18n::keys;
 use super::DEFAULT_TITLE;
 use super::Prototype;
 
-/// A pending title update: either the parser's default marker, which resolves
-/// in the current language, or a program-supplied title kept verbatim.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum TitleUpdate {
-    Default,
-    Program(String),
-}
-
-/// Folds the title a session reported into the update the card applies.
-pub(super) fn classify_title_update(pending: Option<String>) -> Option<TitleUpdate> {
-    match pending {
-        Some(title) if title == DEFAULT_TITLE => Some(TitleUpdate::Default),
-        Some(title) => Some(TitleUpdate::Program(title)),
-        None => None,
-    }
-}
-
 impl Prototype {
-    /// The window title for a tab that has not set its own.
+    /// The window title for a tab that has no label of its own.
     pub(super) fn default_window_title(&self, cx: &App) -> String {
         let locale = self.ui.locale.read(cx);
         let title = match locale.text(keys::APP_TITLE) {
@@ -46,18 +29,19 @@ impl Prototype {
 
     /// The title the active tab asks the platform window to show.
     ///
+    /// It is the label of the active tab's card, so the window never shows a
+    /// title the tab bar does not; a program's OSC 0/2 title is not its own
+    /// name and so never reaches the window either.
+    ///
     /// Render and the automation readback both use this calculation so a
     /// selected tab's title is correct before the next frame.
     pub(super) fn logical_window_title(&self, cx: &App) -> String {
-        let active = self.tabs.active();
-        if active.has_custom_title() {
-            return active.saved().title.trim().to_owned();
+        let label = self.tab_label(self.tabs.active(), self.ui.locale.read(cx));
+        if label.trim().is_empty() {
+            self.default_window_title(cx)
+        } else {
+            label
         }
-        active
-            .program_title
-            .borrow()
-            .clone()
-            .unwrap_or_else(|| self.default_window_title(cx))
     }
 
     /// Applies `title` to the platform window when it changed.

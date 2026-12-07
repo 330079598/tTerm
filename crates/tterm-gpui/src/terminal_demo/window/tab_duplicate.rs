@@ -96,6 +96,7 @@ impl Prototype {
                 .set_duplicate_base_title(title.duplicate_base_title);
             entry.custom_title = title.custom;
         }
+        self.refresh_local_titles(cx);
         self.splits.open(new_id);
         self.refresh_panes(previous, window, cx);
         self.mark_workspace_dirty(cx);

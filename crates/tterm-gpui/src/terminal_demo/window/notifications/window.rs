@@ -378,6 +378,11 @@ impl Prototype {
         if let SessionReport::OsReport(data) = &report {
             self.apply_session_os_report(tab_id, data, cx);
         }
+        // The directory a shell reports and the command it runs name its tab,
+        // so they are applied before the announcement reads the label.
+        if self.apply_tab_title_report(tab_id, &report, cx) {
+            cx.notify();
+        }
         let (visible, focused) = self.notification_tab_state(tab_id);
         let title = self.notification_tab_title(tab_id, cx);
         let mut hooks = self.notification_hooks(title, cx);

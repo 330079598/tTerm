@@ -200,8 +200,20 @@ impl SearchBar {
         self.open
     }
 
-    /// Opens the bar, clears the old query and focuses the input.
+    /// Opens the bar, remembering the old query when it is already showing.
+    ///
+    /// `openSearch` in `useTerminalSearch.ts` only focuses and selects the
+    /// field, so a second Find keeps what the user already typed.
     pub(super) fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open {
+            let input = self.input.clone();
+            input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            });
+            cx.notify();
+            return;
+        }
         self.open = true;
         self.drag = None;
         self.suppress_mouse_until_release = false;
@@ -558,6 +570,9 @@ impl SearchBar {
 impl Prototype {
     /// Opens the search bar for the active pane, or refocuses its input.
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The WebView's `openSearch` hides the SFTP drawer first, because the
+        // bar belongs over the term, not over the files.
+        self.close_active_sftp(window, cx);
         let id = self.tabs.active_id();
         let existing = self.tabs.get(id).and_then(|tab| tab.search_bar.clone());
         let bar = match existing {

@@ -18,6 +18,9 @@ use tterm_core::command_library::recent::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::keymap::actions::KeymapActionId;
+use tterm_core::keymap::chord::format_chord;
+use tterm_core::keymap::config::with_shortcut;
 use tterm_core::services::AppServices;
 use tterm_ui::components::icons::LIBRARY;
 use tterm_ui::components::spinner::WorkingStyle;
@@ -214,11 +217,23 @@ impl Prototype {
     /// The title-bar button that opens the command library.
     pub(super) fn command_library_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let label = self.command_tools_text(cx, keys::command_library::TITLE);
-        action_button(COMMAND_LIBRARY_BUTTON_ID, label, LIBRARY, self.ui.theme).on_click(
+        let hint = self.shortcut_hint(&label, KeymapActionId::CommandLibraryOpen);
+        action_button(COMMAND_LIBRARY_BUTTON_ID, hint, LIBRARY, self.ui.theme).on_click(
             cx.listener(|this, _, window, cx| {
                 this.toggle_command_library(window, cx);
             }),
         )
+    }
+
+    /// One label with the chord the window binds to `action`, as the
+    /// WebView's `withShortcut(...)` tooltips show it.
+    pub(super) fn shortcut_hint(&self, label: &str, action: KeymapActionId) -> String {
+        let chord = self
+            .factory
+            .keymap
+            .chord_for(action)
+            .map(|chord| format_chord(&chord, cfg!(target_os = "macos")));
+        with_shortcut(label, chord.as_deref())
     }
 
     /// Whether the command library modal is on screen.

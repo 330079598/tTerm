@@ -7,7 +7,9 @@ use tterm_core::events::AppEvent;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 
 use super::{dispatch, local_shell, mark_ssh, progress, selector, ssh_options, with_workspace};
-use crate::terminal_demo::window::connection_header::{DETAIL_ID, PROGRESS_ID};
+use crate::terminal_demo::window::connection_header::{
+    DETAIL_ID, PROGRESS_ID, RESTORE_ID, UNPIN_ID,
+};
 use crate::terminal_demo::window::split_state::Edge;
 
 fn retrying() -> AppEvent {
@@ -61,6 +63,34 @@ fn the_strip_shows_the_progress_label_while_a_connection_opens(cx: &mut TestAppC
             assert!(
                 drawn(visual, detail),
                 "the settled strip restores its details"
+            );
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn the_unpinned_strip_leaves_a_compact_chip_in_the_corner(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        local_shell(),
+        AppConfig::default(),
+        |root, visual, _services| {
+            mark_ssh(visual, &root, 1, ssh_options(None));
+            visual.update(|window, cx| window.render_frame(cx));
+            let unpin = visual
+                .debug_bounds(UNPIN_ID)
+                .expect("the pinned strip shows its unpin action");
+            visual.simulate_click(unpin.center(), gpui_kit::Modifiers::default());
+            visual.update(|window, cx| window.render_frame(cx));
+            let chip = visual
+                .debug_bounds(RESTORE_ID)
+                .expect("the unpinned strip leaves its chip");
+            let surface = visual
+                .debug_bounds(selector("workspace-pane-surface-1".to_string()))
+                .expect("the pane surface is laid out");
+            assert!(
+                chip.size.width < surface.size.width * 0.5,
+                "the chip stays compact in the pane's corner: {chip:?} against {surface:?}"
             );
         },
     );

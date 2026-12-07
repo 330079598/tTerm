@@ -535,19 +535,16 @@ impl Prototype {
                 });
             }
         });
-        // Tauri's `AppTitleBar` keeps the same two tools on the right whether
-        // or not a page tab is open; the tab strip carries the rest.
+        // Tauri's `AppTitleBar` keeps the drag space between the tab tools and
+        // the page tools; the strip carries New Tab, Profiles, the command
+        // library, the transfer trigger and the broadcast trigger, so only the
+        // page buttons and the window controls stay on the right.
         let settings_button = self.settings_button(cx);
         let tunnels_button = self.tunnel_page_button(cx);
-        let command_library_button = self.command_library_button(cx);
         let tools = div()
             .flex()
             .items_center()
             .gap(px(4.0))
-            .child(command_library_button)
-            .child(self.broadcast_trigger(cx))
-            // The transfer button hides itself while nothing has transferred.
-            .children(self.transfer_trigger(cx))
             .child(tunnels_button)
             .child(settings_button);
         let control_labels = ControlLabels::from_locale(self.ui.locale.read(cx));

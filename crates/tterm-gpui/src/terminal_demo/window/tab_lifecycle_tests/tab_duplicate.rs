@@ -19,7 +19,6 @@ fn duplicating_an_un_named_local_tab_keeps_automatic_naming(cx: &mut TestAppCont
         assert_eq!(copy.saved.title, source.saved.title);
         assert_eq!(copy.saved.duplicate_base_title, None);
         assert!(!copy.has_custom_title());
-        assert!(!copy.restored, "a copy starts a session of its own");
         assert_eq!(workspace.tabs.len(), 2);
         assert_eq!(workspace.splits.card_active_ids(), vec![1, 2]);
     });
@@ -64,7 +63,13 @@ fn duplicating_an_ssh_tab_opens_another_ssh_tab(cx: &mut TestAppContext) {
     harness.update(|workspace, _, _| {
         let copy = workspace.tabs.get(copy).expect("the copy opens");
         assert_eq!(copy.saved.tab_type, TabType::Ssh);
-        assert_eq!(copy.saved.title, "Production");
+        // A copy nobody marked automatic is numbered from its name, as Tauri
+        // numbers it.
+        assert_eq!(copy.saved.title, "Production-2");
+        assert_eq!(
+            copy.saved.duplicate_base_title.as_deref(),
+            Some("Production")
+        );
         assert_eq!(
             copy.saved
                 .connection

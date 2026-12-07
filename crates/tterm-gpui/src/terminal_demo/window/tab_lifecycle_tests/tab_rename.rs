@@ -68,11 +68,13 @@ fn renaming_a_local_tab_keeps_its_name_over_the_shells_own_title(cx: &mut TestAp
     harness.update(|workspace, window, cx| {
         let tab = workspace.tabs.get(1).expect("the tab stays");
         assert_eq!(tab.saved.title, "web");
-        assert_eq!(tab.saved.auto_title, None);
+        assert_eq!(tab.saved.auto_title, Some(false));
         assert_eq!(tab.saved.duplicate_base_title, None);
         assert!(tab.has_custom_title());
-        // The shell reporting its own title no longer replaces the name.
-        *tab.program_title.borrow_mut() = Some("vim".to_string());
+        // A title the shell reports over OSC 0/2 never replaces the name.
+        if let Ok(mut pending) = tab.title.lock() {
+            *pending = Some("vim".to_string());
+        }
         assert_eq!(tab.display_title(workspace.ui.locale.read(cx)), "web");
         assert_eq!(workspace.logical_window_title(cx), "web");
         assert!(
@@ -111,13 +113,21 @@ fn use_automatic_name_gives_a_local_tab_its_shell_title_back(cx: &mut TestAppCon
     assert!(harness.visual.debug_bounds(RENAME_DIALOG_ID).is_none());
 
     harness.update(|workspace, _, cx| {
+        let locale = workspace.ui.locale.read(cx);
         let tab = workspace.tabs.get(1).expect("the tab stays");
-        assert_eq!(tab.saved.title, "");
         assert_eq!(tab.saved.auto_title, Some(true));
         assert_eq!(tab.saved.duplicate_base_title, None);
         assert!(!tab.has_custom_title());
-        *tab.program_title.borrow_mut() = Some("vim".to_string());
-        assert_eq!(tab.display_title(workspace.ui.locale.read(cx)), "vim");
+        // The tab follows its shell again: it shows the directory it is in, or
+        // the shell's own name until one arrives.
+        let shown = tab.display_title(locale);
+        assert!(!shown.is_empty(), "an automatic title is never blank");
+        assert_ne!(shown, "web");
+        // A title the shell reports over OSC 0/2 does not name it either.
+        if let Ok(mut pending) = tab.title.lock() {
+            *pending = Some("vim".to_string());
+        }
+        assert_eq!(tab.display_title(locale), shown);
     });
 }
 
@@ -148,7 +158,9 @@ fn an_ssh_tab_offers_no_automatic_name(cx: &mut TestAppContext) {
         let tab = workspace.tabs.get(ssh).expect("the tab stays");
         assert_eq!(tab.saved.title, "Production SSH");
         assert!(tab.has_custom_title());
-        *tab.program_title.borrow_mut() = Some("deploy@example".to_string());
+        if let Ok(mut pending) = tab.title.lock() {
+            *pending = Some("deploy@example".to_string());
+        }
         assert_eq!(
             tab.display_title(workspace.ui.locale.read(cx)),
             "Production SSH"
@@ -160,6 +172,7 @@ fn an_ssh_tab_offers_no_automatic_name(cx: &mut TestAppContext) {
 fn an_empty_or_unchanged_name_leaves_the_tab_as_it_was(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
     // An empty name is refused: the tab keeps its title and no name of its own.
+    let before = harness.tab_title(1);
     harness.update(|workspace, window, cx| {
         workspace.open_tab_rename(1, window, cx);
     });
@@ -172,11 +185,12 @@ fn an_empty_or_unchanged_name_leaves_the_tab_as_it_was(cx: &mut TestAppContext) 
     );
     harness.update(|workspace, _, _| {
         let tab = workspace.tabs.get(1).expect("the tab stays");
-        assert_eq!(tab.saved.title, "");
         assert!(!tab.has_custom_title());
     });
+    assert_eq!(harness.tab_title(1), before, "the automatic title stays");
 
     // Submitting the name the dialog opened with changes nothing either.
+    let before = harness.tab_title(1);
     harness.update(|workspace, window, cx| {
         workspace.open_tab_rename(1, window, cx);
     });
@@ -185,14 +199,15 @@ fn an_empty_or_unchanged_name_leaves_the_tab_as_it_was(cx: &mut TestAppContext) 
     harness.render();
     harness.update(|workspace, _, _| {
         let tab = workspace.tabs.get(1).expect("the tab stays");
-        assert_eq!(tab.saved.title, "");
         assert!(!tab.has_custom_title());
     });
+    assert_eq!(harness.tab_title(1), before);
 }
 
 #[gpui_kit::test]
 fn escape_cancels_the_rename_and_returns_the_keyboard_to_the_pane(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
+    let before = harness.tab_title(1);
     harness.update(|workspace, window, cx| {
         assert!(workspace.open_tab_rename(1, window, cx));
     });
@@ -203,9 +218,9 @@ fn escape_cancels_the_rename_and_returns_the_keyboard_to_the_pane(cx: &mut TestA
     assert!(harness.visual.debug_bounds(RENAME_DIALOG_ID).is_none());
     harness.update(|workspace, _, _| {
         let tab = workspace.tabs.get(1).expect("the tab stays");
-        assert_eq!(tab.saved.title, "");
         assert!(!tab.has_custom_title());
     });
+    assert_eq!(harness.tab_title(1), before);
     assert!(pane_focused(&mut harness, 1));
 }
 
@@ -256,6 +271,15 @@ fn the_rename_dialog_hides_the_icon_picker_while_icons_are_off(cx: &mut TestAppC
 #[gpui_kit::test]
 fn picking_an_icon_and_confirming_writes_it_even_when_the_name_stays(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
+    let before = harness.update(|workspace, _, _| {
+        workspace
+            .tabs
+            .get(1)
+            .expect("the tab stays")
+            .saved
+            .title
+            .clone()
+    });
     harness.update(|workspace, window, cx| {
         assert!(workspace.open_tab_rename(1, window, cx));
     });
@@ -274,7 +298,7 @@ fn picking_an_icon_and_confirming_writes_it_even_when_the_name_stays(cx: &mut Te
             }),
             "the icon lands without a new name"
         );
-        assert_eq!(tab.saved.title, "", "the name is untouched");
+        assert_eq!(tab.saved.title, before, "the name is untouched");
         assert!(!tab.has_custom_title());
     });
 }

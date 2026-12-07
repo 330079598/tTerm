@@ -94,7 +94,6 @@ impl Prototype {
         tab.view = view;
         tab.paste_controller = Some(paste_controller);
         tab.title = Arc::clone(&title);
-        tab.program_title = Default::default();
         tab.binding = Some(Rc::clone(&binding));
         if let Some(menu) = &tab.context_menu {
             menu.update(cx, |menu, _| menu.set_ssh(ssh));

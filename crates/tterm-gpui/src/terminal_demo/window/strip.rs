@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
@@ -14,7 +15,6 @@ use super::keyboard::tab_position;
 use super::split_state::{Edge, FOCUS_ACTIONS};
 use super::tab_card;
 use super::tab_context_menu::TabMenuTarget;
-use super::title::{TitleUpdate, classify_title_update};
 use super::{CommandSpec, KeymapRouter, Prototype, TabLaunch, WindowTab};
 use crate::terminal_demo::binding::TabBinding;
 
@@ -347,6 +347,7 @@ impl Prototype {
         if new == original {
             return;
         }
+        self.refresh_local_titles(cx);
         self.splits.open(new);
         if self.tabs.active().live_default_shell() && self.splits.split(new, original, edge) {
             self.sync_tab_order();
@@ -410,6 +411,10 @@ impl Prototype {
 
     fn release_tab(&mut self, id: usize, cx: &mut Context<Self>) {
         if let Some(closed) = self.tabs.close(id) {
+            // The command a closed tab ran is no tab's business any more, and
+            // the tabs left may no longer need setting apart.
+            self.forget_tab_title_state(closed.saved().id.as_str());
+            self.refresh_local_titles(cx);
             // The monitor owns a pooled SSH session and two tasks; a closed
             // tab must not leave either behind.
             self.shutdown_server_monitor(&closed, cx);
@@ -495,17 +500,17 @@ impl Prototype {
         self.finish_strip(strip, &cards, width, new, cx)
     }
 
-    /// Folds the tab's pending title update into its program title and
-    /// returns the label the card shows.
+    /// Drains the OSC 0/2 title a program set and returns the label the card
+    /// shows.
+    ///
+    /// Tauri never wires a program's own title to the tab bar, so the label
+    /// follows the shell's directory and command instead. Draining the slot
+    /// stops the output wake from repainting for it over and over.
     fn card_label(&self, tab: &WindowTab, cx: &Context<Self>) -> String {
-        let pending = tab.title.lock().ok().and_then(|mut title| title.take());
-        if let Some(update) = classify_title_update(pending) {
-            *tab.program_title.borrow_mut() = match update {
-                TitleUpdate::Program(title) => Some(title),
-                TitleUpdate::Default => None,
-            };
+        if let Ok(mut pending) = tab.title.lock() {
+            drop(pending.take());
         }
-        tab.display_title(self.ui.locale.read(cx))
+        self.tab_label(tab, self.ui.locale.read(cx))
     }
 
     /// Builds one session card, or nothing when its tab is already gone.
@@ -543,6 +548,10 @@ impl Prototype {
             tab_card::pane_count_aria_label(self.ui.locale.read(cx), pane_count, zoomed);
         let theme = self.ui.theme;
         let icon_color = hsla(colors.foreground, if active { 1. } else { 0.8 });
+        let mark = self.render_tab_mark(id, &pane_ids, cx);
+        // React marks a tab out of sight that waits at a password prompt, so
+        // the key is not the only thing that has to be noticed.
+        let password_waiting = !active && self.password_prompt_waiting(&pane_ids);
         let mut item = div()
             .id(("session-tab", id))
             .debug_selector(move || format!("session-tab-{id}"))
@@ -572,6 +581,10 @@ impl Prototype {
                 },
                 1.,
             ))
+            .when(password_waiting, |item| {
+                item.bg(hsla(colors.primary, 0.22))
+                    .border_color(hsla(colors.primary, 0.55))
+            })
             .when(!active, |item| {
                 item.hover(|style| style.bg(hsla(colors.tab_hover, 1.)))
             })
@@ -621,10 +634,6 @@ impl Prototype {
                     theme,
                 ))
             })
-            .when_some(
-                self.render_tab_mark(id, &pane_ids, tab, cx),
-                |item, mark| item.child(mark),
-            )
             .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
             .on_mouse_down(
                 MouseButton::Right,
@@ -638,10 +647,22 @@ impl Prototype {
                     );
                 }),
             );
+        if let Some(tooltip) = self.card_tooltip(id, &pane_ids, cx) {
+            item = item.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
+        }
+        // A card that is the only one still draws its close button, which the
+        // close guard turns into giving up its pointed pane; only the drag
+        // reordering needs other cards to move against.
         if closable {
             item = super::drag::reorderable(item, id, label, self.ui.theme, &self.drag_layout, cx);
-            item = item.child(self.close_button(id, active, group, close_label, cx));
         }
+        let mark_present = mark.is_some();
+        let end = tab_card::tab_end_slot(
+            group.clone(),
+            mark,
+            self.close_button(id, active && !mark_present, group, close_label, cx),
+        );
+        item = item.child(end);
         Some(
             div()
                 .flex()
@@ -707,7 +728,12 @@ impl Prototype {
                             .debug_selector(|| "new-shell-menu".into())
                             .child(self.shell_launcher(new, cx)),
                     )
-                    .child(self.saved_connections_button(cx)),
+                    .child(self.saved_connections_button(cx))
+                    // The title bar keeps these next to the tabs and before
+                    // the drag space, as `TitleBarTabs.tsx` does.
+                    .child(self.command_library_button(cx))
+                    .children(self.transfer_trigger(cx))
+                    .child(self.broadcast_trigger(cx)),
             )
     }
 

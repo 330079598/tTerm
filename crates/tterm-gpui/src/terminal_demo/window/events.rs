@@ -30,6 +30,12 @@ impl super::Prototype {
         services: &AppServices,
         cx: &mut Context<Self>,
     ) -> bool {
+        // A local shell's directory names its tab, and the event carries the
+        // generation that reported it, so a stale watcher cannot rename a
+        // restarted tab.
+        if self.apply_tab_cwd_event(binding, &event, cx) {
+            return true;
+        }
         let previous = binding.attention();
         if let Some(session_nonce) = binding.session().map(|session| session.session_nonce()) {
             // Only a ready phase can earn the jump-host notice, so the hot

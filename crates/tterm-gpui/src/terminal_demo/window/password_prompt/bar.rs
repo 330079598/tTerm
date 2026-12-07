@@ -23,7 +23,6 @@ use super::Prototype;
 use super::layout::{
     PROMPT_BAR_HEIGHT, PROMPT_BAR_INSET, PROMPT_BAR_WIDTH, PromptBarPlacement, prompt_bar_placement,
 };
-use crate::terminal_demo::window::WindowTab;
 use crate::terminal_demo::window::connection_progress::connection_display;
 
 /// The bar's root, which the tests read back.
@@ -160,34 +159,65 @@ impl Prototype {
     }
 
     /// The key/attention indicator of a tab that waits for a password.
+    ///
+    /// `pane_ids` covers every pane of the card, because a split tab can wait
+    /// at a prompt in a pane that does not hold its focus.
     pub(in crate::terminal_demo::window) fn password_prompt_badge(
         &self,
-        tab_id: usize,
-        tab: &WindowTab,
+        card: usize,
+        pane_ids: &[usize],
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let binding = tab.binding.as_ref()?;
-        if !binding.is_ssh() || !binding.password_prompt() {
-            return None;
-        }
-        let key = if tab.password_prompt.caps_lock() {
+        let (pane, caps_lock) = self.waiting_password_pane(pane_ids)?;
+        let key = if caps_lock {
             keys::connection::SUDO_AUTOFILL_TAB_WAITING_CAPS_LOCK
         } else {
             keys::connection::SUDO_AUTOFILL_TAB_WAITING
         };
         let label = self.saved_password_text(cx, key);
-        let color = hsla(self.ui.theme.colors.warning, 1.0);
-        let session_tab_id = binding.tab_id().to_string();
+        let colors = self.ui.theme.colors;
+        // `TabAttentionDot.tsx` draws the key in the accent colour and turns
+        // it warning-coloured only to report that Caps Lock is on.
+        let color = hsla(
+            if caps_lock {
+                colors.warning
+            } else {
+                colors.primary
+            },
+            1.0,
+        );
+        let session_tab_id = self.tabs.get(pane)?.binding.as_ref()?.tab_id().to_string();
+        let tooltip = label.clone();
         Some(
             div()
-                .id(("tab-password-prompt-badge", tab_id))
+                .id(("tab-password-prompt-badge", card))
                 .debug_selector(move || format!("tab-password-prompt-badge-{session_tab_id}"))
                 .flex_none()
                 .flex()
                 .items_center()
                 .aria_label(label)
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
                 .child(icon(KEY_ROUND, color, 12.0)),
         )
+    }
+
+    /// Whether any pane of the card waits at a password prompt.
+    pub(in crate::terminal_demo::window) fn password_prompt_waiting(
+        &self,
+        pane_ids: &[usize],
+    ) -> bool {
+        self.waiting_password_pane(pane_ids).is_some()
+    }
+
+    /// The first pane of the card waiting at a prompt, and whether Caps Lock
+    /// is on for it. `pane_ids` lists the card's panes, its focused one first.
+    fn waiting_password_pane(&self, pane_ids: &[usize]) -> Option<(usize, bool)> {
+        pane_ids.iter().copied().find_map(|pane| {
+            let tab = self.tabs.get(pane)?;
+            let binding = tab.binding.as_ref()?;
+            (binding.is_ssh() && binding.password_prompt())
+                .then(|| (pane, tab.password_prompt.caps_lock()))
+        })
     }
 
     /// The serialized chord the fill action is bound to, formatted for the platform.

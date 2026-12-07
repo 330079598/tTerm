@@ -66,7 +66,8 @@ impl Prototype {
                 // are the ids its cards use.
                 saved.set_id(id.to_string());
                 // The title the user saw is what reopening has to restore, and
-                // for a local tab that title lives only on its display.
+                // for an automatically named local tab that title lives on the
+                // tab itself rather than in a program's OSC title.
                 saved.set_title(tab.display_title(locale));
                 saved
             })
@@ -119,6 +120,7 @@ impl Prototype {
         for id in &ids {
             self.splits.open(*id);
         }
+        self.refresh_local_titles(cx);
         self.sync_tab_order();
         let keys = ids.iter().map(usize::to_string).collect::<Vec<_>>();
         let active = reopened_active_tab_id(&entry.layout, &keys)

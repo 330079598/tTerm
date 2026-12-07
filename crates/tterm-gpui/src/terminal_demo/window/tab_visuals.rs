@@ -31,7 +31,7 @@ use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
 
-use super::{Prototype, WindowTab};
+use super::Prototype;
 
 #[cfg(test)]
 mod tests;
@@ -101,10 +101,9 @@ impl Prototype {
         &self,
         id: usize,
         pane_ids: &[usize],
-        tab: &WindowTab,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if let Some(badge) = self.password_prompt_badge(id, tab, cx) {
+        if let Some(badge) = self.password_prompt_badge(id, pane_ids, cx) {
             return Some(badge.into_any_element());
         }
         let binding_ids = self.card_binding_ids(id, pane_ids);

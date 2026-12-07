@@ -161,12 +161,17 @@ fn a_queued_existing_launch_dir_opens_a_local_tab_at_that_directory_in_launch_di
         assert_ne!(active, initial, "the new folder tab must become active");
         let tab = prototype.tabs.active();
         assert_eq!(tab.saved().tab_type, TabType::Terminal);
+        // A shell reports the path the system resolved, which spells a
+        // symlinked temporary folder differently from the argument.
+        let reported = tab
+            .saved()
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.cwd.as_deref())
+            .and_then(|cwd| std::fs::canonicalize(cwd).ok());
         assert_eq!(
-            tab.saved()
-                .connection
-                .as_ref()
-                .and_then(|connection| connection.cwd.as_deref()),
-            Some(directory.as_str()),
+            reported,
+            std::fs::canonicalize(&directory).ok(),
             "the shell must start in the folder the launch named"
         );
     });

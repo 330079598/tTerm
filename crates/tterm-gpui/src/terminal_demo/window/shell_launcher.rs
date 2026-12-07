@@ -8,6 +8,7 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Window, px};
 use tterm_core::i18n::keys;
+use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::workspace::local_shells::connections::local_shell_connection;
 use tterm_core::workspace::local_shells::default_shell::{default_shell_choice, default_shell_key};
 use tterm_core::workspace::local_shells::saved::own_shell_choice;
@@ -98,6 +99,7 @@ impl Prototype {
         let config = self.factory.config.clone();
         let locale = self.ui.locale.clone();
         let services = self.factory.sessions.services();
+        let hint = self.shortcut_hint(&label, KeymapActionId::WorkspaceNewTab);
         Button::new("new-session-tab")
             .ghost()
             .compact()
@@ -106,7 +108,7 @@ impl Prototype {
             // theme's dark text and measured larger than the reference.
             .w(px(28.))
             .h(px(28.))
-            .tooltip(label.clone())
+            .tooltip(hint)
             .accessibility_label(label)
             .child(icon(
                 PLUS,
@@ -166,12 +168,15 @@ impl Prototype {
         let saved_id = self.next_saved_id();
         let mut tab = Tab::new(saved_id, title.unwrap_or_default(), TabType::Terminal);
         tab.set_connection(Some(local_shell_connection(&choice, None)));
+        // The tab follows the directory its shell starts in, as Tauri names it.
+        tab.set_auto_title(Some(true));
         let launch = match session_workspace::launch::local_options_for_choice(&choice) {
             Ok(options) => TabLaunch::selected_shell(tab, options),
             Err(reason) => TabLaunch::unsupported(tab, reason),
         };
         self.tabs
             .push(|id| self.factory.open_launch(id, launch, &self.ui.locale, cx));
+        self.refresh_local_titles(cx);
         self.splits.open(self.tabs.active_id());
         self.refresh_panes(previous, window, cx);
         self.mark_workspace_dirty(cx);

@@ -93,6 +93,7 @@ impl Prototype {
 
         self.tabs.select(tab);
         self.splits.focus(tab);
+        self.refresh_local_titles(cx);
         self.refresh_panes(previous, window, cx);
         self.mark_workspace_dirty(cx);
         true
@@ -101,19 +102,21 @@ impl Prototype {
 
 fn close_opened(prototype: &mut Prototype, opened: &[usize], cx: &mut Context<Prototype>) {
     for id in opened.iter().rev() {
-        if let Some(closed) = prototype.tabs.close(*id)
-            && let Some(binding) = closed.binding
-        {
-            let tab_id = binding.tab_id().to_owned();
-            if let Some(drawer) = prototype.ui.sftp_drawer.clone() {
-                drawer.update(cx, |drawer, cx| drawer.remove_tab(&tab_id, cx));
-            }
-            prototype.ssh_prompts.clear_tab(&tab_id);
-            if let Err(error) = prototype.factory.sessions.close_tab(&tab_id) {
-                eprintln!("Failed to close terminal tab: {error}");
+        if let Some(closed) = prototype.tabs.close(*id) {
+            prototype.forget_tab_title_state(closed.saved().id.as_str());
+            if let Some(binding) = closed.binding {
+                let tab_id = binding.tab_id().to_owned();
+                if let Some(drawer) = prototype.ui.sftp_drawer.clone() {
+                    drawer.update(cx, |drawer, cx| drawer.remove_tab(&tab_id, cx));
+                }
+                prototype.ssh_prompts.clear_tab(&tab_id);
+                if let Err(error) = prototype.factory.sessions.close_tab(&tab_id) {
+                    eprintln!("Failed to close terminal tab: {error}");
+                }
             }
         }
     }
+    prototype.refresh_local_titles(cx);
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
 //! Search-grip event ownership across production split panes with SGR any-motion enabled.
 
+use std::cell::RefCell;
+
 use gpui_kit::{MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, point, size};
 
 use super::*;

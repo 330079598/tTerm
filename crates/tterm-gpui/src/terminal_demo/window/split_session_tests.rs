@@ -326,18 +326,14 @@ fn active_tab_title_readback_does_not_wait_for_a_render(cx: &mut TestAppContext)
             });
             let first = "first tab title".to_string();
             let second = "second tab title".to_string();
-            *workspace
-                .tabs
-                .get(1)
-                .expect("the first tab exists")
-                .program_title
-                .borrow_mut() = Some(first.clone());
-            *workspace
-                .tabs
-                .get(2)
-                .expect("the second tab exists")
-                .program_title
-                .borrow_mut() = Some(second.clone());
+            // A name the user gave the tab is what the window shows, and it is
+            // read straight from the active tab.
+            for (id, title) in [(1, &first), (2, &second)] {
+                let tab = workspace.tabs.get_mut(id).expect("the tab exists");
+                tab.saved.set_title(title.clone());
+                tab.saved.set_auto_title(Some(false));
+                tab.custom_title = true;
+            }
             // Switching reads the new active tab directly; no render occurs here.
             workspace.select_tab(1, window, cx);
             assert_eq!(workspace.logical_window_title(cx), first);

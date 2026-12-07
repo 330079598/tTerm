@@ -268,10 +268,11 @@ fn settled_outputs(models: &[&Terminal]) -> Vec<String> {
     }
 }
 
-/// The saved workspace with program-supplied tab titles blanked out. Titles
-/// follow the shell's prompt and can change between two reads for reasons the
-/// page does not control; everything else must stay byte-for-byte the same.
-fn without_program_titles(
+/// The saved workspace with the local tabs' titles blanked out. An automatic
+/// title follows the directory the shell's process is in, which can change
+/// between two reads for reasons the page does not control; everything else
+/// must stay byte-for-byte the same.
+fn without_local_titles(
     mut snapshot: Option<tterm_core::session_restore::workspace::WorkspaceSnapshot>,
 ) -> Option<tterm_core::session_restore::workspace::WorkspaceSnapshot> {
     if let Some(snapshot) = &mut snapshot {
@@ -314,8 +315,8 @@ fn titlebar_and_page_tab_open_one_route_and_close_returns_focus(cx: &mut TestApp
         assert_eq!(workspace.splits.split_sizes(1, &[]), Some(vec![0.35, 0.65]));
         assert_sessions_unchanged(workspace, &harness.first, &harness.second, 2);
         assert_eq!(
-            without_program_titles(workspace.workspace_snapshot(cx)),
-            without_program_titles(before_workspace.clone())
+            without_local_titles(workspace.workspace_snapshot(cx)),
+            without_local_titles(before_workspace.clone())
         );
     });
 
@@ -339,8 +340,8 @@ fn titlebar_and_page_tab_open_one_route_and_close_returns_focus(cx: &mut TestApp
         assert_eq!(workspace.splits.split_sizes(1, &[]), Some(vec![0.35, 0.65]));
         assert_sessions_unchanged(workspace, &harness.first, &harness.second, 2);
         assert_eq!(
-            without_program_titles(workspace.workspace_snapshot(cx)),
-            without_program_titles(before_workspace.clone())
+            without_local_titles(workspace.workspace_snapshot(cx)),
+            without_local_titles(before_workspace.clone())
         );
     });
     assert_eq!(
@@ -355,8 +356,8 @@ fn titlebar_and_page_tab_open_one_route_and_close_returns_focus(cx: &mut TestApp
         let workspace = root.read(cx);
         assert!(pane_focus(workspace, 2, cx).is_focused(window));
         assert_eq!(
-            without_program_titles(workspace.workspace_snapshot(cx)),
-            without_program_titles(before_workspace.clone())
+            without_local_titles(workspace.workspace_snapshot(cx)),
+            without_local_titles(before_workspace.clone())
         );
     });
 

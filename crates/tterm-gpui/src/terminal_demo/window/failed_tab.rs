@@ -1,6 +1,5 @@
 //! The placeholder tab a workspace opens when its session cannot start.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -25,7 +24,8 @@ use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab};
 pub(super) struct FailedTab {
     pub(super) saved_id: String,
     pub(super) saved: Tab,
-    pub(super) restored: bool,
+    /// Whether the user named this tab, so its title outranks its shell's.
+    pub(super) custom_title: bool,
     pub(super) default_shell: bool,
     pub(super) may_resume_agent: bool,
     pub(super) agent_resume: Option<AgentResumeSession>,
@@ -81,8 +81,7 @@ pub(super) fn failed(
     WindowTab {
         saved_id: tab.saved_id,
         saved: tab.saved,
-        custom_title: false,
-        restored: tab.restored,
+        custom_title: tab.custom_title,
         default_shell: tab.default_shell,
         may_resume_agent: tab.may_resume_agent,
         agent_resume: tab.agent_resume,
@@ -93,7 +92,6 @@ pub(super) fn failed(
         search_bar: None,
         binding: tab.binding,
         title: Arc::new(Mutex::new(None)),
-        program_title: RefCell::default(),
         paste_controller: None,
         context_menu: None,
         // A placeholder has no session to monitor.

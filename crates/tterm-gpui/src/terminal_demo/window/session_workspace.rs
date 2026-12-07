@@ -146,16 +146,17 @@ impl Prototype {
     /// back to the persisted ids. This runs on lifecycle changes, never from
     /// `render`, so terminal output does not clone the workspace.
     pub(super) fn workspace_snapshot(&self, cx: &App) -> Option<WorkspaceSnapshot> {
-        let locale = self.ui.locale.read(cx);
         let resume_enabled = self.factory.config.read(cx).config().resume_agent_sessions;
         let active_tab_id = Some(self.tabs.active().saved_id.clone());
         let mut tabs = Vec::with_capacity(self.tabs.len());
         let mut ids = HashMap::with_capacity(self.tabs.len());
         for (internal, tab) in self.tabs.ordered() {
             ids.insert(internal, tab.saved_id.clone());
+            // The saved tab keeps its clean title: an automatically named local
+            // tab is kept current by its directory, and neither a running
+            // command nor a program's OSC title is ever written here.
             let mut saved = tab.saved().clone();
             saved.set_id(tab.saved_id.clone());
-            saved.set_title(tab.display_title(locale));
             if tab.may_resume_agent()
                 && let Some(connection) = saved.connection.clone()
             {

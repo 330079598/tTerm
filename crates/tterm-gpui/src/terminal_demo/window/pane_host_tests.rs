@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -22,6 +23,7 @@ use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::keymap::config::{default_keymap_config, resolve_effective_keymap};
 use tterm_platform::PlatformFuture;
 use tterm_platform::open::{ApplicationChoice, OpenTargets};
+use tterm_terminal::terminal::Terminal;
 use tterm_terminal_view::view::TerminalView;
 
 use super::split_session_tests::make_workspace_with;
@@ -76,6 +78,44 @@ fn redraw(visual: &mut VisualTestContext) {
 
 fn active_view(workspace: &Prototype) -> Entity<TerminalView> {
     workspace.tabs.active().view.clone()
+}
+
+/// The text the pane shows, for waiting on the shell's own output.
+fn pane_text(model: &Arc<Terminal>) -> String {
+    model
+        .snapshot()
+        .rows()
+        .iter()
+        .flat_map(|row| row.cells())
+        .map(|cell| cell.ch)
+        .collect()
+}
+
+/// Waits until the shell's startup output arrived and stopped.
+///
+/// A test that writes into the first cell must not race the shell's first
+/// prompt: the shell prints it after a carriage return, which would wipe the
+/// cell the link sits in.
+fn wait_for_the_shell_to_settle(model: &Arc<Terminal>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = pane_text(model);
+    let mut stable_since = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(10));
+        let current = pane_text(model);
+        if current == last {
+            if !current.trim().is_empty() && stable_since.elapsed() >= Duration::from_millis(50) {
+                return;
+            }
+        } else {
+            last = current;
+            stable_since = Instant::now();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the shell never finished starting"
+        );
+    }
 }
 
 /// Starts a live composition in `view`, the way the platform's input method
@@ -287,6 +327,7 @@ fn a_modifier_click_opens_the_link_through_the_platform_adapter(cx: &mut TestApp
     let view = visual.read(|cx| active_view(root.read(cx)));
     // Clear the shell's prompt so the first cell is the link.
     let model = visual.read(|cx| view.read(cx).model());
+    wait_for_the_shell_to_settle(&model);
     model.write(format!("\x1b[2J\x1b[H{LINK_URI}").as_bytes());
     redraw(visual);
 
@@ -311,6 +352,7 @@ fn a_failed_link_open_reaches_the_user_as_a_toast(cx: &mut TestAppContext) {
     let (root, visual) = workspace(&mut runtime, cx);
     let view = visual.read(|cx| active_view(root.read(cx)));
     let model = visual.read(|cx| view.read(cx).model());
+    wait_for_the_shell_to_settle(&model);
     model.write(format!("[2J[H{LINK_URI}").as_bytes());
     redraw(visual);
 

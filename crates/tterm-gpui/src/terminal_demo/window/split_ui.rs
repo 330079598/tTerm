@@ -160,10 +160,10 @@ impl Prototype {
             look,
         };
         let Some(tree) = self.splits.root(active).cloned() else {
-            return root.child(self.render_pane(active, &frame, cx));
+            return root.child(self.render_pane(active, &frame, window, cx));
         };
         if let Some(zoomed) = self.splits.zoomed(active) {
-            return root.child(self.render_pane(zoomed, &frame, cx));
+            return root.child(self.render_pane(zoomed, &frame, window, cx));
         }
         root.child(self.render_node(&tree, &frame, window, cx))
     }
@@ -194,10 +194,10 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> Div {
         match node {
-            PaneNode::Pane { tab_id } => tab_id
-                .parse::<usize>()
-                .ok()
-                .map_or_else(|| div().size_full(), |id| self.render_pane(id, frame, cx)),
+            PaneNode::Pane { tab_id } => tab_id.parse::<usize>().ok().map_or_else(
+                || div().size_full(),
+                |id| self.render_pane(id, frame, window, cx),
+            ),
             PaneNode::Split {
                 orientation,
                 children,
@@ -259,7 +259,13 @@ impl Prototype {
         }
     }
 
-    fn render_pane(&self, tab_id: usize, frame: &PaneFrame, cx: &mut Context<Self>) -> Div {
+    fn render_pane(
+        &self,
+        tab_id: usize,
+        frame: &PaneFrame,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let Some(tab) = self.tabs.get(tab_id) else {
             return div().size_full();
         };
@@ -343,6 +349,24 @@ impl Prototype {
                     .absolute()
                     .inset_0()
                     .bg(hsla(self.ui.theme.colors.background, dim)),
+            );
+        }
+        if frame.look.split && tab_id == frame.active {
+            // `Workspace.css` marks the pane with the keyboard with a thin
+            // accent frame, so it is found at a glance. With another app in
+            // front it stays, but faintly, to show where typing will go.
+            let alpha = if window.is_window_active() {
+                0.75
+            } else {
+                0.35
+            };
+            pane = pane.child(
+                div()
+                    .debug_selector(|| format!("workspace-pane-frame-{tab_id}"))
+                    .absolute()
+                    .inset_0()
+                    .border(px(1.0))
+                    .border_color(hsla(self.ui.theme.colors.primary, alpha)),
             );
         }
         let mut pane = pane.capture_any_mouse_down(cx.listener(move |this, _, window, cx| {

@@ -7,6 +7,8 @@
 
 use super::*;
 
+use std::cell::RefCell;
+
 use crate::app_window::Platform;
 use crate::app_window::config::window_background_for;
 use crate::app_window::startup;

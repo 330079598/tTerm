@@ -1,5 +1,6 @@
 //! Painting the search bar's input, count, options and navigation.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Context, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement, Role, Stateful,
     StatefulInteractiveElement as _, Styled, Window, div, px,
@@ -19,6 +20,7 @@ impl SearchBar {
     /// Paints the grip that starts a drag. The hit target is the grip only.
     pub(super) fn render_handle(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let label = text(self.locale.read(cx), keys::TERMINAL_SEARCH_DRAG);
+        let tooltip = label.clone();
         let color = hsla(self.theme.colors.muted_foreground, 1.0);
         div()
             .id(HANDLE_SELECTOR)
@@ -34,6 +36,7 @@ impl SearchBar {
             .occlude()
             .role(Role::Button)
             .aria_label(label)
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|bar, event, window, cx| bar.start_drag(event, window, cx)),
@@ -155,7 +158,8 @@ fn option_button(
     )
     .debug_selector(move || selector.to_string())
     .role(Role::Button)
-    .aria_label(label)
+    .aria_label(label.clone())
+    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
     .child(icons::icon(icon, color, 16.0))
 }
 
@@ -175,7 +179,8 @@ fn icon_button(
     )
     .debug_selector(move || selector.to_string())
     .role(Role::Button)
-    .aria_label(label)
+    .aria_label(label.clone())
+    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
     .child(icons::icon(
         icon,
         hsla(theme.colors.muted_foreground, 1.0),

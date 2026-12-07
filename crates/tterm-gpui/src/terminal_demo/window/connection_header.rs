@@ -9,12 +9,14 @@
 
 use std::rc::Rc;
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, FontWeight, Hsla, Role, SharedString, Stateful, div, px};
+use gpui_kit::{App, Context, Div, FontWeight, Hsla, Role, SharedString, Stateful, div, px, svg};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_core::keymap::actions::KeymapActionId;
 use tterm_ui::components::icons::{ACTIVITY, GLOBE, PIN, PIN_OFF, ROTATE_CCW, ROUTE, icon};
 use tterm_ui::components::spinner::{WorkingStyle, spinner};
 use tterm_ui::tokens::color::Hsl;
@@ -23,7 +25,7 @@ use tterm_ui::tokens::palette::Colors;
 
 use super::super::binding::TabBinding;
 use super::super::binding::scoped::ConnectionState;
-use super::connection_progress::progress_label;
+use super::connection_progress::{connection_display, progress_label};
 use super::generation::GenerationKind;
 use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab};
 
@@ -111,6 +113,7 @@ impl Prototype {
                 .border_color(hsla(colors.border, 1.0))
                 .bg(hsla(colors.background, 0.88))
                 .text_size(px(12.0))
+                .font_weight(FontWeight(500.0))
                 .text_color(hsla(colors.muted_foreground, 1.0))
                 .cursor_pointer()
                 .role(Role::Button)
@@ -118,6 +121,7 @@ impl Prototype {
                 .hover(move |chip| {
                     chip.bg(hsla(colors.background, 1.0))
                         .text_color(hsla(colors.foreground, 1.0))
+                        .border_color(hsla(colors.muted_foreground, 0.45))
                 })
                 .child(icon(PIN, hsla(colors.muted_foreground, 1.0), 14.0))
                 .child(label)
@@ -138,7 +142,6 @@ impl Prototype {
         connection: &PtyConnectionOptions,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let colors = self.ui.theme.colors;
         let scoped = binding.scoped_state();
         let summary = ConnectionSummary {
             tab_id,
@@ -154,10 +157,12 @@ impl Prototype {
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            .h(px(HEADER_HEIGHT))
-            .px(px(12.0))
-            .border_b(px(1.0))
-            .border_color(hsla(colors.border, 0.5))
+            // `TerminalShell.css` gives the strip a transparent background, no
+            // bottom border and a 28 px minimum height, inset 12 px left and
+            // 10 px right.
+            .min_h(px(HEADER_HEIGHT))
+            .pl(px(12.0))
+            .pr(px(10.0))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // The actions stop their own clicks, so this is the strip's
                 // background: it closes an open drawer and gives the keyboard
@@ -169,8 +174,9 @@ impl Prototype {
             .child(self.connection_actions(tab_id, connection, cx))
     }
 
-    /// The state mark, the protocol label, the connection's name, its state
-    /// and its details, or the progress label while the connection opens.
+    /// The state mark and the connection's text: its protocol, address and
+    /// state, then its details or the progress label while the connection
+    /// opens.
     fn connection_summary(&self, summary: ConnectionSummary<'_>, cx: &App) -> Div {
         let ConnectionSummary {
             tab_id,
@@ -181,28 +187,18 @@ impl Prototype {
         let colors = self.ui.theme.colors;
         let state_color = hsla(connection_state_color(state, colors), 1.0);
         let muted = hsla(colors.muted_foreground, 1.0);
+        // React draws the separator with the neighbour's `::before` in the
+        // muted foreground at 55 %.
+        let separator = hsla(colors.muted_foreground, 0.55);
         let state_label: SharedString = self.header_text(cx, connection_state_key(state)).into();
-        let state_mark = self.connection_state_mark(tab_id, state, state_color, cx);
+        let state_mark = self.connection_state_mark(tab_id, state, state_color, &state_label, cx);
         let latency = progress.and_then(|progress| progress.network_latency_ms);
-        let host = connection
-            .host
-            .as_deref()
-            .filter(|host| !host.is_empty())
-            .unwrap_or_default();
-        let primary = match connection
-            .username
-            .as_deref()
-            .filter(|user| !user.is_empty())
-        {
-            Some(user) => format!("{user}@{host}"),
-            None => host.to_string(),
-        };
-        let mut row = div()
+        let primary: SharedString = connection_display(self.ui.locale.read(cx), connection).into();
+        let primary_row = div()
             .flex()
             .items_center()
             .min_w_0()
             .gap(px(6.0))
-            .child(state_mark)
             .child(
                 div()
                     .flex_none()
@@ -218,7 +214,7 @@ impl Prototype {
                     .text_size(px(11.0))
                     .font_weight(FontWeight(500.0))
                     .text_color(hsla(colors.foreground, 1.0))
-                    .child(SharedString::from(primary)),
+                    .child(primary),
             )
             .child(
                 div()
@@ -242,32 +238,51 @@ impl Prototype {
             Some(label) => vec![label.clone()],
             None => self.connection_details(connection, latency, cx),
         };
+        let mut secondary_row = div().flex().items_center().min_w_0().gap(px(6.0));
         for (index, detail) in details.into_iter().enumerate() {
             if index > 0 {
-                // React draws a 3px dot before every detail after the first
-                // one with the neighbouring item's `::before`.
-                row = row.child(div().flex_none().size(px(3.0)).rounded_full().bg(muted));
+                // React draws a 3 px dot before every detail after the first.
+                secondary_row = secondary_row
+                    .child(div().flex_none().size(px(3.0)).rounded_full().bg(separator));
             }
-            let selector = if progress_text.is_some() {
+            let showing_progress = progress_text.is_some();
+            let selector = if showing_progress {
                 format!("{PROGRESS_ID}-{tab_id}")
             } else {
                 format!("{DETAIL_ID}-{tab_id}-{index}")
             };
             let label = detail.clone();
-            row = row.child(
+            // A progress label may be a whole sentence, while a settled
+            // detail is a short fact.
+            let max_width = if showing_progress { 460.0 } else { 160.0 };
+            secondary_row = secondary_row.child(
                 div()
                     .id(selector.clone())
                     .debug_selector(move || selector.clone())
                     .aria_label(label)
                     .flex_none()
-                    .max_w(px(160.0))
+                    .max_w(px(max_width))
                     .truncate()
                     .text_size(px(10.0))
                     .text_color(muted)
                     .child(detail),
             );
         }
-        row
+        div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap(px(8.0))
+            .child(state_mark)
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(primary_row)
+                    .child(secondary_row),
+            )
     }
 
     /// The 7 px dot of a settled connection, or the working spinner while a
@@ -280,8 +295,9 @@ impl Prototype {
         tab_id: usize,
         state: ConnectionState,
         color: Hsla,
+        label: &str,
         cx: &App,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let working = self
             .factory
             .config
@@ -294,12 +310,15 @@ impl Prototype {
             state,
             ConnectionState::Connecting | ConnectionState::Reconnecting
         );
+        let tooltip = label.to_string();
         let mark = div()
+            .id(("connection-state-mark", tab_id))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .size(px(10.0));
+            .size(px(10.0))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
         if opening {
             return mark
                 .debug_selector(move || format!("{SPINNER_ID}-{tab_id}"))
@@ -353,7 +372,7 @@ impl Prototype {
         details
     }
 
-    /// The jump route badge and the three actions at the strip's right end.
+    /// The jump route badge and the actions at the strip's right end.
     fn connection_actions(
         &self,
         tab_id: usize,
@@ -372,6 +391,7 @@ impl Prototype {
                     &[("count", ArgumentValue::Number(jumps as f64))],
                 )
                 .into();
+            let route_tooltip = route_label.clone();
             actions = actions.child(
                 div()
                     .id(ROUTE_ID)
@@ -384,22 +404,27 @@ impl Prototype {
                     .font_weight(FontWeight(600.0))
                     .text_color(hsla(colors.muted_foreground, 1.0))
                     .aria_label(route_label)
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(route_tooltip.clone()).build(window, cx)
+                    })
                     .child(icon(ROUTE, hsla(colors.muted_foreground, 1.0), 13.0))
                     .child(format!("{jumps}")),
             );
         }
         let reconnect_label = self.header_text(cx, keys::sftp::SESSION_RECONNECT);
         actions = actions.child(
-            self.connection_action(RECONNECT_ID, &reconnect_label, ROTATE_CCW, false)
+            self.connection_action(RECONNECT_ID, &reconnect_label, None, ROTATE_CCW, false)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.reconnect_tab(tab_id, cx);
                 })),
         );
-        let sftp_open = self.sftp_drawer_open_for(tab_id, cx);
         let sftp_label = self.header_text(cx, keys::sftp::TITLE);
+        let sftp_hint = self.shortcut_hint(&sftp_label, KeymapActionId::SftpToggle);
         actions = actions.child(
-            self.connection_action(SFTP_BUTTON_ID, &sftp_label, GLOBE, sftp_open)
+            // React never marks SFTP as active: the drawer covers the pane,
+            // and Monitor is the only action that keeps a pressed look.
+            self.connection_action(SFTP_BUTTON_ID, &sftp_label, Some(sftp_hint), GLOBE, false)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.focus_pane(tab_id, window, cx);
@@ -419,6 +444,7 @@ impl Prototype {
                 self.connection_action(
                     MONITOR_BUTTON_ID,
                     &monitor_label,
+                    None,
                     ACTIVITY,
                     monitor_visible,
                 )
@@ -430,7 +456,7 @@ impl Prototype {
         }
         let unpin_label = self.header_text(cx, keys::sftp::SESSION_UNPIN);
         actions.child(
-            self.connection_action(UNPIN_ID, &unpin_label, PIN_OFF, false)
+            self.connection_action(UNPIN_ID, &unpin_label, None, PIN_OFF, false)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     set_connection_header_pinned(this, tab_id, false);
@@ -440,16 +466,20 @@ impl Prototype {
     }
 
     /// One labelled action. The caller attaches the click handler, which must
-    /// stop propagation so the strip's background does not hear it too.
+    /// stop propagation so the strip's background does not hear it too. A
+    /// `hint` replaces the label in the tooltip, which is how SFTP shows its
+    /// chord.
     fn connection_action(
         &self,
         id: &'static str,
         label: &str,
+        hint: Option<String>,
         data: &'static [u8],
         active: bool,
     ) -> Stateful<Div> {
         let colors = self.ui.theme.colors;
         let primary = hsla(colors.primary, 1.0);
+        let tooltip = hint.unwrap_or_else(|| label.to_string());
         let label: SharedString = label.to_string().into();
         let (icon_color, text_color): (Hsla, Hsla) = if active {
             (primary, primary)
@@ -462,6 +492,7 @@ impl Prototype {
         let action = div()
             .id(id)
             .debug_selector(move || id.to_string())
+            .group(id)
             .flex_none()
             .flex()
             .items_center()
@@ -473,13 +504,32 @@ impl Prototype {
             .cursor_pointer()
             .role(Role::Button)
             .aria_label(label.clone())
-            .hover(move |action| action.bg(hsla(colors.muted, 1.0)))
-            .child(icon(data, icon_color, ACTION_ICON_SIZE))
+            // `TerminalShell.css` lifts the icon, the border and the text to
+            // the foreground under the pointer.
+            .hover(move |action| {
+                action
+                    .bg(hsla(colors.muted, 1.0))
+                    .border_color(hsla(colors.border, 1.0))
+                    .text_color(hsla(colors.foreground, 1.0))
+            })
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .child(
+                svg()
+                    .data(data)
+                    .size(px(ACTION_ICON_SIZE))
+                    .text_color(icon_color)
+                    .group_hover(id, move |style| {
+                        style.text_color(hsla(colors.foreground, 1.0))
+                    }),
+            )
             .child(
                 div()
                     .text_size(px(11.0))
                     .font_weight(FontWeight(500.0))
                     .text_color(text_color)
+                    .group_hover(id, move |label| {
+                        label.text_color(hsla(colors.foreground, 1.0))
+                    })
                     .child(label),
             );
         if active {
@@ -574,7 +624,7 @@ struct ConnectionSummary<'a> {
 }
 
 /// Pins or unpins the strip of `tab_id` on its saved record.
-fn set_connection_header_pinned(prototype: &mut Prototype, tab_id: usize, pinned: bool) {
+pub(super) fn set_connection_header_pinned(prototype: &mut Prototype, tab_id: usize, pinned: bool) {
     if let Some(tab) = prototype.tabs.get_mut(tab_id) {
         tab.saved.set_connection_header_pinned(Some(pinned));
     }

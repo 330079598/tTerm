@@ -7,7 +7,8 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Div, ElementId, FontWeight, MouseButton, Role, Stateful, StatefulInteractiveElement, div, px,
+    AnyElement, Div, ElementId, FontWeight, MouseButton, Role, Stateful,
+    StatefulInteractiveElement, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationRequest;
@@ -86,6 +87,38 @@ pub(super) fn session_tab_close_button(
         },
         theme,
     )
+}
+
+/// The end of a card, where its mark and its close button share one slot.
+///
+/// React's `.tab-end` puts both in the same grid cell, so the mark stands in
+/// the close button's place and gives way to it while the card is hovered, as
+/// an unsaved file's dot does in an editor. The slot keeps its 18 px width
+/// whether or not the tab has a mark, so the title never shifts as they swap.
+pub(super) fn tab_end_slot(group: String, mark: Option<AnyElement>, close: Stateful<Div>) -> Div {
+    let slot = div()
+        .relative()
+        .size(px(18.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center();
+    let Some(mark) = mark else {
+        return slot.child(close);
+    };
+    // The close button paints last so it stays the hit target, as the button
+    // after the marks in `TabItem.tsx` does.
+    slot.child(
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .group_hover(group, |marks| marks.opacity(0.))
+            .child(mark),
+    )
+    .child(close)
 }
 
 /// The accessible name of a split card's pane-count badge.

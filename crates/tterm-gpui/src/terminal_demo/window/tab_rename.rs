@@ -20,6 +20,7 @@ use tterm_core::workspace::tab::{Tab, TabType, is_session_tab};
 use tterm_core::workspace::tab_icons::{TabIconConfig, TabIconStyle, inherited_tab_icon};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::icons::{PENCIL, X, icon};
 use tterm_ui::components::input::{InputOptions, input as text_input};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -37,6 +38,8 @@ pub(super) const RENAME_INPUT_ID: &str = "tab-rename-input";
 pub(super) const RENAME_CONFIRM_ID: &str = "tab-rename-confirm";
 /// The button that closes the dialog without renaming.
 pub(super) const RENAME_CANCEL_ID: &str = "tab-rename-cancel";
+/// The top-right cross that dismisses the dialog, as `DialogContent` draws it.
+pub(super) const RENAME_CLOSE_ID: &str = "tab-rename-close";
 /// The button that drops the name and follows the shell again.
 pub(super) const RENAME_AUTO_ID: &str = "tab-rename-auto-title";
 /// The picker's prefix, which every option's debug selector starts with.
@@ -213,7 +216,9 @@ impl Prototype {
             return;
         };
         entry.saved.set_title(name);
-        entry.saved.set_auto_title(None);
+        // A name the user gave outranks the directory and command the shell
+        // reports, so the tab stops following them.
+        entry.saved.set_auto_title(Some(false));
         entry.saved.set_duplicate_base_title(None);
         entry.custom_title = true;
         self.mark_workspace_dirty(cx);
@@ -242,6 +247,9 @@ impl Prototype {
         entry.saved.set_auto_title(Some(true));
         entry.saved.set_duplicate_base_title(None);
         entry.custom_title = false;
+        // The tab follows its shell again, starting from the directory it is
+        // already in, or from the shell's own name until one arrives.
+        self.reset_local_tab_title(tab, cx);
         self.mark_workspace_dirty(cx);
         cx.notify();
     }
@@ -312,9 +320,23 @@ impl Prototype {
         let editing = picker.is_some();
         let title = self.rename_text(rename_title_key(editing), cx);
         let label = self.rename_text(keys::window::RENAME_NEW_NAME, cx);
+        let close_label = self.rename_text(keys::window::CLOSE, cx);
         let footer = self.rename_dialog_footer(tab, &field, editing, theme, cx);
         let icon_area = picker.map(|picker| self.rename_icon_area(picker));
         let shared_hint = self.rename_icon_shared_hint(tab, cx);
+        let close = button(
+            RENAME_CLOSE_ID,
+            "",
+            Variant::Ghost,
+            ButtonSize::IconSm,
+            ButtonState::default(),
+            theme,
+        )
+        .debug_selector(|| RENAME_CLOSE_ID.to_string())
+        .role(Role::Button)
+        .aria_label(close_label)
+        .on_click(cx.listener(|this, _, window, cx| this.close_tab_rename(window, cx)))
+        .child(icon(X, hsla(colors.muted_foreground, 1.0), 16.0));
         let card = div()
             .id(RENAME_DIALOG_ID)
             .debug_selector(|| RENAME_DIALOG_ID.to_string())
@@ -333,10 +355,21 @@ impl Prototype {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
+                // `RenameDialog.tsx` heads the dialog with a pencil and its
+                // dialog content keeps a dismiss cross at the top right.
                 div()
-                    .text_size(px(16.0))
-                    .font_weight(gpui_kit::FontWeight(600.0))
-                    .child(title),
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(icon(PENCIL, hsla(colors.foreground, 1.0), 16.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(16.0))
+                            .font_weight(gpui_kit::FontWeight(600.0))
+                            .child(title),
+                    )
+                    .child(close),
             )
             .child(
                 div()
@@ -413,7 +446,7 @@ impl Prototype {
         let cancel = button(
             RENAME_CANCEL_ID,
             cancel_label.clone(),
-            Variant::Outline,
+            Variant::Ghost,
             ButtonSize::Default,
             ButtonState::default(),
             theme,

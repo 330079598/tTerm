@@ -1,6 +1,6 @@
 //! The native workspace window and its independently owned terminal sessions.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -90,6 +90,7 @@ mod tab_icons_sync;
 mod tab_lifecycle_tests;
 mod tab_rename;
 mod tab_reopen;
+mod tab_titles;
 mod tab_visuals;
 mod tabs;
 mod template_actions;
@@ -211,6 +212,12 @@ pub(super) struct Prototype {
     notifications: notifications::NotificationController,
     /// The agents on an SSH host, while their dialog is open.
     remote_agent_dialog: Option<Entity<remote_agent_dialog::RemoteAgentIntegrationDialog>>,
+    /// The user's home directory, which an automatically named local tab shows
+    /// as `~`.
+    home_directory: Option<String>,
+    /// The command each automatically named local tab runs, shown as its title
+    /// while it runs.
+    running_commands: tab_titles::RunningCommands,
 }
 
 struct TabFactory {
@@ -234,7 +241,6 @@ struct WindowTab {
     saved: Tab,
     /// Whether the user named this tab, so its title outranks the shell's.
     custom_title: bool,
-    restored: bool,
     default_shell: bool,
     may_resume_agent: bool,
     agent_resume: Option<AgentResumeSession>,
@@ -244,8 +250,8 @@ struct WindowTab {
     view: Entity<TerminalView>,
     search_bar: Option<Entity<search::SearchBar>>,
     binding: Option<Rc<TabBinding>>,
+    /// The latest OSC 0/2 title the program set. It never names the tab.
     title: Arc<Mutex<Option<String>>>,
-    program_title: RefCell<Option<String>>,
     paste_controller: Option<Entity<PasteController>>,
     context_menu: Option<Entity<PaneContextMenu>>,
     /// The tab's SSH server monitor; `None` on a tab that has no SSH session.
@@ -404,7 +410,11 @@ impl Prototype {
             ui,
             notifications,
             remote_agent_dialog: None,
+            home_directory: tab_titles::home_directory(),
+            running_commands: Default::default(),
         };
+        // A restored shell may already know its directory, which names its tab.
+        prototype.refresh_local_titles(cx);
         prototype.publish_workspace(cx);
         prototype.subscribe_shared_font(cx).detach();
         for subscription in prototype.subscribe_live_settings(cx) {
@@ -564,10 +574,12 @@ impl TabFactory {
         let connection = launch.connection_options();
         let search =
             picker::ConnectionLabel::new_parts(launch.search_kind(), connection.as_ref().ok());
-        let saved = tab_icons_sync::shell_named(launch.saved().clone(), connection.as_ref().ok());
+        let (saved, custom_title) = tab_titles::named_launch_tab(
+            tab_icons_sync::shell_named(launch.saved().clone(), connection.as_ref().ok()),
+            launch.is_restored(),
+        );
         let saved_id = launch.saved_id().to_string();
         let palette = self.theme.palette_for_tab(&saved);
-        let restored = launch.is_restored();
         let default_shell = launch.is_default_shell();
         let may_resume_agent = launch.may_resume_agent();
         let is_ssh = launch.is_ssh();
@@ -580,13 +592,12 @@ impl TabFactory {
         let (binding, open_error) = self.open_binding(id, connection, &mut launch, &palette);
         let font = self.shared_font(cx);
         let Some(attachment) = binding.as_ref().and_then(|binding| binding.attach()) else {
-            let error = open_error.unwrap_or_else(|| "Failed to start terminal".to_string());
             return failed(
                 cx,
                 FailedTab {
                     saved_id,
                     saved,
-                    restored,
+                    custom_title,
                     default_shell,
                     may_resume_agent,
                     agent_resume,
@@ -594,7 +605,7 @@ impl TabFactory {
                     fallback_key,
                     search,
                 },
-                error,
+                open_error.unwrap_or_else(|| "Failed to start terminal".to_string()),
                 font,
                 palette.clone(),
                 Arc::clone(&services),
@@ -611,7 +622,7 @@ impl TabFactory {
                 FailedTab {
                     saved_id,
                     saved,
-                    restored,
+                    custom_title,
                     default_shell,
                     may_resume_agent,
                     agent_resume,
@@ -687,8 +698,7 @@ impl TabFactory {
         WindowTab {
             saved_id,
             saved,
-            custom_title: false,
-            restored,
+            custom_title,
             default_shell,
             may_resume_agent,
             agent_resume,
@@ -702,7 +712,6 @@ impl TabFactory {
             predictive_echo: attach_predictive_echo(id, &binding, is_ssh, &initial, cx),
             binding: Some(binding),
             title,
-            program_title: RefCell::default(),
             paste_controller: Some(paste_controller),
             context_menu: Some(context_menu),
             server_monitor,

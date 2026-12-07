@@ -480,6 +480,18 @@ fn saved_cwd(tab: &WindowTab) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether a tab sits in the folder a launch named.
+///
+/// A shell reports the path the system resolved, which spells a symlinked
+/// temporary folder or a `..` differently from the argument, so both sides are
+/// resolved before they are compared.
+fn is_folder(reported: Option<String>, expected: &str) -> bool {
+    let Some(reported) = reported.and_then(|path| std::fs::canonicalize(path).ok()) else {
+        return false;
+    };
+    std::fs::canonicalize(expected).is_ok_and(|expected| expected == reported)
+}
+
 #[gpui_kit::test]
 fn folder_arguments_are_appended_after_the_restored_workspace(cx: &mut TestAppContext) {
     let (first_dir, first) = test_folder("first");
@@ -520,7 +532,8 @@ fn folder_arguments_are_appended_after_the_restored_workspace(cx: &mut TestAppCo
             .skip(1)
             .map(|(_, tab)| saved_cwd(tab))
             .collect();
-        assert_eq!(cwds, [Some(first), Some(second)]);
+        assert!(is_folder(cwds[0].clone(), &first), "{:?}", cwds[0]);
+        assert!(is_folder(cwds[1].clone(), &second), "{:?}", cwds[1]);
         window.remove_window();
     });
     let _ = std::fs::remove_dir_all(&first_dir);
@@ -542,8 +555,8 @@ fn openable_folders_alone_do_not_add_the_default_shell(cx: &mut TestAppContext) 
         assert_eq!(workspace.tabs.len(), 2);
         assert!(workspace.missing_folders.is_empty());
         let tabs: Vec<_> = workspace.tabs.ordered().map(|(_, tab)| tab).collect();
-        assert_eq!(saved_cwd(tabs[0]), Some(first));
-        assert_eq!(saved_cwd(tabs[1]), Some(second));
+        assert!(is_folder(saved_cwd(tabs[0]), &first));
+        assert!(is_folder(saved_cwd(tabs[1]), &second));
         assert_eq!(workspace.tabs.active().saved_id(), "tab-2");
         window.remove_window();
     });
@@ -574,8 +587,13 @@ fn a_missing_folder_is_reported_and_the_normal_shell_opens(cx: &mut TestAppConte
     visual.update(|_, cx| {
         let workspace = root.read(cx);
         assert_eq!(workspace.tabs.len(), 1);
+        // The normal shell opens in its own directory, never in the folder
+        // that is missing.
+        assert_ne!(
+            saved_cwd(workspace.tabs.active()).as_deref(),
+            Some(missing.as_str())
+        );
         assert_eq!(workspace.missing_folders, [missing]);
-        assert_eq!(saved_cwd(workspace.tabs.active()), None);
         assert_eq!(
             workspace
                 .tabs

@@ -23,6 +23,8 @@ translation_keys! {
     CONTEXT_CLOSE_TABS_TO_RIGHT => "contextMenu.closeTabsToRight",
     CONTEXT_RENAME_TAB => "contextMenu.renameTab",
     CONTEXT_EDIT_TAB => "contextMenu.editTab",
+    CONTEXT_PIN_CONNECTION_HEADER => "contextMenu.pinConnectionHeader",
+    CONTEXT_UNPIN_CONNECTION_HEADER => "contextMenu.unpinConnectionHeader",
     CONTEXT_DUPLICATE_TAB => "contextMenu.duplicateTab",
     CONTEXT_REOPEN_CLOSED_TAB => "contextMenu.reopenClosedTab",
     WORKSPACE_MOVE_PANE_TO_NEW_TAB => "workspace.movePaneToNewTab",

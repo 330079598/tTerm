@@ -2,8 +2,7 @@ use tterm_core::config::AppConfig;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 
 use super::events::{attempt_ended, connection_state};
-use super::title::{TitleUpdate, classify_title_update};
-use super::{DEFAULT_TITLE, startup_config};
+use super::startup_config;
 use crate::terminal_demo::binding::scoped::ConnectionState;
 
 #[test]
@@ -59,23 +58,6 @@ fn only_a_failure_or_an_automatic_retry_ends_a_quick_connect_claim() {
     assert!(
         !attempt_ended("failed"),
         "`failed` is not emitted by the core, so it cannot guard the claim"
-    );
-}
-
-#[test]
-fn default_title_marker_resolves_through_the_locale() {
-    assert_eq!(
-        classify_title_update(Some(DEFAULT_TITLE.to_string())),
-        Some(TitleUpdate::Default)
-    );
-    assert_eq!(classify_title_update(None), None);
-}
-
-#[test]
-fn a_program_title_is_preserved_verbatim() {
-    assert_eq!(
-        classify_title_update(Some("cargo test".to_string())),
-        Some(TitleUpdate::Program("cargo test".to_string()))
     );
 }
 
