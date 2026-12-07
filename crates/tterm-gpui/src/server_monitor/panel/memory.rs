@@ -10,7 +10,7 @@ use tterm_ui::components::icons::{DATABASE, MEMORY_STICK, icon};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
-use super::super::{ServerMonitorView, rounded_percent, severity_color};
+use super::super::{ServerMonitorView, rounded_percent};
 use super::{PANEL_MEMORY_ID, ServerMonitorPanel, kib_bytes};
 
 /// One memory or swap card's figures.
@@ -142,7 +142,9 @@ impl ServerMonitorPanel<'_> {
                         div()
                             .text_size(px(20.0))
                             .font_weight(FontWeight(700.0))
-                            .text_color(severity_color(severity, theme))
+                            // Only the usage bar carries the severity's shade;
+                            // the figure stays in the foreground colour.
+                            .text_color(hsla(colors.foreground, 1.0))
                             .child(percent_text),
                     ),
             )

@@ -28,6 +28,10 @@ pub const MIN_PANEL_HEIGHT: f32 = 160.0;
 pub const MAX_PANEL_HEIGHT: f32 = 420.0;
 /// The panel's debug selector.
 pub const PANEL_ID: &str = "server-monitor-panel";
+/// The header that holds the tab list and the collapse button.
+pub const PANEL_HEADER_ID: &str = "server-monitor-panel-header";
+/// The scrolling body below the header.
+pub const PANEL_BODY_ID: &str = "server-monitor-panel-body";
 /// The top drag-resize handle.
 pub const PANEL_RESIZE_ID: &str = "server-monitor-panel-resize";
 /// The header's collapse button.
@@ -139,6 +143,7 @@ impl ServerMonitorPanel<'_> {
     /// The tab list and the collapse button.
     fn header(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
         let theme = self.view.theme;
+        let colors = theme.colors;
         let geometry = tabs::style(true);
         let mut row = div().flex().items_center();
         for tab in MonitorTab::ALL {
@@ -167,6 +172,8 @@ impl ServerMonitorPanel<'_> {
         }
         let list = tabs::list(theme, geometry, row);
         div()
+            .id(PANEL_HEADER_ID)
+            .debug_selector(|| PANEL_HEADER_ID.to_string())
             .flex_none()
             .h(px(38.0))
             .flex()
@@ -174,6 +181,9 @@ impl ServerMonitorPanel<'_> {
             .justify_between()
             .px(px(8.0))
             .pt(px(5.0))
+            .border_b(px(1.0))
+            .border_color(hsla(colors.border, 0.72))
+            .bg(hsla(colors.titlebar, 1.0))
             .child(div().flex_none().size(px(28.0)))
             .child(list)
             .child(self.collapse_button(cx))
@@ -202,12 +212,20 @@ impl ServerMonitorPanel<'_> {
             .into_any_element()
     }
 
-    /// The selected tab's body.
+    /// The selected tab's body, which scrolls rather than clipping when the
+    /// panel is dragged down to its shortest height.
     fn body(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
         let Some(snapshot) = self.view.state.snapshot.as_ref() else {
             return div().into_any_element();
         };
-        let mut section = div().flex_1().min_h(px(0.0)).px(px(16.0)).py(px(14.0));
+        let mut section = div()
+            .id(PANEL_BODY_ID)
+            .debug_selector(|| PANEL_BODY_ID.to_string())
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .px(px(16.0))
+            .py(px(14.0));
         section = match self.view.active_tab {
             MonitorTab::Overview => section.child(self.overview(snapshot, cx)),
             MonitorTab::Cpu => section.child(self.cpu_body(snapshot, cx)),
@@ -367,21 +385,29 @@ impl ServerMonitorView {
 }
 
 /// One overview or network statistic.
+///
+/// `divider` draws the vertical rule the stylesheet puts between the cells of
+/// a row; the last cell of each row leaves it off.
 pub(super) fn stat_card(
     theme: Theme,
     debug_id: &'static str,
     icon_data: &'static [u8],
     label: String,
     value: String,
-) -> AnyElement {
+    divider: bool,
+) -> Div {
     let colors = theme.colors;
     div()
         .debug_selector(move || debug_id.to_string())
         .flex()
         .items_center()
         .gap(px(8.0))
-        .px(px(8.0))
-        .py(px(8.0))
+        .px(px(16.0))
+        .py(px(10.0))
+        .when(divider, |card| {
+            card.border_r(px(1.0))
+                .border_color(hsla(colors.border, 0.5))
+        })
         .child(icon(icon_data, hsla(colors.muted_foreground, 1.0), 15.0))
         .child(
             div()
@@ -404,12 +430,20 @@ pub(super) fn stat_card(
                         .child(value),
                 ),
         )
-        .into_any_element()
 }
 
 /// A rate in the panel's `2.00 MB/s` style, or a dash.
 pub(super) fn format_rate(rate: Option<f64>) -> String {
     rate.map_or_else(|| "--".to_owned(), |rate| format_bytes(rate, true))
+}
+
+/// A counter total in the panel's byte style, or a dash when the host did not
+/// report the interface at all.
+pub(super) fn format_total(bytes: Option<u64>) -> String {
+    bytes.map_or_else(
+        || "--".to_owned(),
+        |bytes| format_bytes(bytes as f64, false),
+    )
 }
 
 /// KiB as bytes, which the shared formatter prints.

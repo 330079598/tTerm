@@ -68,10 +68,14 @@ impl ServerMonitorPanel<'_> {
             .debug_selector(|| PANEL_OVERVIEW_ID.to_string())
             .grid()
             .grid_cols(3)
+            .content_center()
             .gap(px(8.0))
             .h_full();
-        for (debug_id, icon_data, label, value) in cells {
-            grid = grid.child(stat_card(theme, debug_id, icon_data, label, value));
+        for (index, (debug_id, icon_data, label, value)) in cells.into_iter().enumerate() {
+            // Every cell but the last of each three-column row carries the
+            // stylesheet's vertical rule.
+            let divider = index % 3 != 2;
+            grid = grid.child(stat_card(theme, debug_id, icon_data, label, value, divider));
         }
         grid.into_any_element()
     }

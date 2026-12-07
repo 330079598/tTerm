@@ -9,8 +9,15 @@ use tterm_ui::components::icons::{HARD_DRIVE, icon};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
-use super::super::{ServerMonitorView, rounded_percent, severity_color};
+use super::super::{ServerMonitorView, rounded_percent};
 use super::{PANEL_DISK_ID, PANEL_DISK_LIST_ID, ServerMonitorPanel, kib_bytes};
+
+/// The widest the centred card grid may grow before the cards stop filling it.
+const DISK_LIST_MAX_WIDTH: f32 = 920.0;
+/// The narrowest a filesystem card may be.
+const DISK_CARD_MIN_WIDTH: f32 = 280.0;
+/// The widest a filesystem card may be.
+const DISK_CARD_MAX_WIDTH: f32 = 300.0;
 
 impl ServerMonitorPanel<'_> {
     /// Every filesystem the host reported.
@@ -37,9 +44,11 @@ impl ServerMonitorPanel<'_> {
             .id(PANEL_DISK_LIST_ID)
             .debug_selector(|| PANEL_DISK_LIST_ID.to_string())
             .flex()
-            .flex_col()
+            .flex_wrap()
+            .justify_center()
             .gap(px(10.0))
-            .h_full()
+            .w_full()
+            .max_w(px(DISK_LIST_MAX_WIDTH))
             .overflow_y_scroll();
         for disk in disks {
             let is_primary = primary.is_some_and(|primary| primary.mount == disk.mount);
@@ -48,6 +57,8 @@ impl ServerMonitorPanel<'_> {
         div()
             .id(PANEL_DISK_ID)
             .debug_selector(|| PANEL_DISK_ID.to_string())
+            .flex()
+            .justify_center()
             .h_full()
             .child(list)
             .into_any_element()
@@ -89,7 +100,9 @@ impl ServerMonitorPanel<'_> {
                     .flex_none()
                     .text_size(px(20.0))
                     .font_weight(FontWeight(700.0))
-                    .text_color(severity_color(severity, theme))
+                    // Only the usage bar carries the severity's shade; the
+                    // figure stays in the foreground colour.
+                    .text_color(hsla(colors.foreground, 1.0))
                     .child(rounded_percent(Some(disk.used_percent))),
             );
         let values = [
@@ -124,6 +137,9 @@ impl ServerMonitorPanel<'_> {
             .flex()
             .flex_col()
             .gap(px(10.0))
+            .w(px(DISK_CARD_MIN_WIDTH))
+            .min_w(px(DISK_CARD_MIN_WIDTH))
+            .max_w(px(DISK_CARD_MAX_WIDTH))
             .p(px(12.0))
             .rounded(px(6.0))
             .border(px(1.0))

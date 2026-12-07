@@ -3,14 +3,13 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, div, px};
 use tterm_core::i18n::keys;
-use tterm_core::monitor::compute::format_bytes;
 use tterm_core::monitor::types::ServerMetricsSnapshot;
 use tterm_ui::components::icons::{DOWNLOAD, NETWORK, UPLOAD};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::{ServerMonitorView, charts};
-use super::{PANEL_NETWORK_ID, ServerMonitorPanel, format_rate, stat_card};
+use super::{PANEL_NETWORK_ID, ServerMonitorPanel, format_rate, format_total, stat_card};
 
 impl ServerMonitorPanel<'_> {
     /// Throughput, its chart and the interface's counters.
@@ -53,6 +52,7 @@ impl ServerMonitorPanel<'_> {
                 DOWNLOAD,
                 self.view.text(cx, keys::server_monitor::DOWNLOAD),
                 format_rate(rate.map(|rate| rate.received_bytes_per_second)),
+                false,
             ))
             .child(stat_card(
                 theme,
@@ -60,16 +60,23 @@ impl ServerMonitorPanel<'_> {
                 UPLOAD,
                 self.view.text(cx, keys::server_monitor::UPLOAD),
                 format_rate(rate.map(|rate| rate.transmitted_bytes_per_second)),
+                false,
             ))
-            .child(stat_card(
-                theme,
-                "server-monitor-network-interface",
-                NETWORK,
-                self.view.text(cx, keys::server_monitor::INTERFACE),
-                network
-                    .map(|network| network.interface.clone())
-                    .unwrap_or_else(|| "--".to_owned()),
-            ));
+            .child(
+                // The interface name is long more often than not, so it takes
+                // the whole row under the two rates.
+                stat_card(
+                    theme,
+                    "server-monitor-network-interface",
+                    NETWORK,
+                    self.view.text(cx, keys::server_monitor::INTERFACE),
+                    network
+                        .map(|network| network.interface.clone())
+                        .unwrap_or_else(|| "--".to_owned()),
+                    false,
+                )
+                .col_span(2),
+            );
         let legend = div()
             .flex()
             .justify_end()
@@ -96,12 +103,12 @@ impl ServerMonitorPanel<'_> {
             .child(self.value_label(
                 cx,
                 keys::server_monitor::RECEIVED,
-                format_bytes(network.map_or(0, |n| n.received_bytes) as f64, false),
+                format_total(network.map(|network| network.received_bytes)),
             ))
             .child(self.value_label(
                 cx,
                 keys::server_monitor::TRANSMITTED,
-                format_bytes(network.map_or(0, |n| n.transmitted_bytes) as f64, false),
+                format_total(network.map(|network| network.transmitted_bytes)),
             ))
             .child(self.value_label(
                 cx,

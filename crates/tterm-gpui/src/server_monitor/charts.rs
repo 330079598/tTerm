@@ -10,6 +10,7 @@ use gpui_kit::{
     quad, size,
 };
 use tterm_core::monitor::compute::MetricSeverity;
+use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -31,45 +32,39 @@ const CHART_PADDING: f32 = 2.0;
 pub fn cpu_sparkline(
     history: &[f64],
     core_history: &[Vec<(String, f64)>],
+    severity: MetricSeverity,
     theme: Theme,
 ) -> AnyElement {
+    let palette = sparkline_palette(severity, theme);
     let colors = theme.colors;
     let values: Vec<f64> = history.to_vec();
     let cores: Vec<Vec<(String, f64)>> = core_history.to_vec();
     let threshold = hsla(colors.warning, 0.42);
-    let primary = hsla(colors.primary, 1.0);
-    let area = hsla(colors.primary, 0.18);
-    let outline = hsla(colors.border, 0.58);
-    let background = hsla(colors.background, 0.34);
-    let grid = hsla(colors.border, 0.16);
     let placeholder = hsla(colors.muted_foreground, 0.32);
-    let core_colors = [
-        hsla(colors.primary, 0.48),
-        hsla(colors.foreground, 0.34),
-        hsla(colors.accent_foreground, 0.3),
-    ];
-    let muted_core = hsla(colors.muted_foreground, 0.32);
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            paint_sparkline_frame(bounds, background, outline, grid, window);
+            paint_sparkline_frame(bounds, palette, window);
             paint_threshold(bounds, threshold, window);
             let points = sparkline_points(&values, bounds);
-            if points.len() < 2 {
+            if points.len() > 1 {
+                for (index, series) in top_core_series(&cores, values.len())
+                    .into_iter()
+                    .enumerate()
+                {
+                    let core_points = sparkline_points(&series, bounds);
+                    paint_curve(&core_points, px(0.85), palette.core_line(index), window);
+                }
+                paint_sparkline_area(&points, bounds, palette.area, window);
+                paint_curve(&points, px(1.8), palette.line, window);
+            } else {
                 paint_placeholder(bounds, placeholder, window);
-                return;
             }
-            for (index, series) in top_core_series(&cores, values.len())
-                .into_iter()
-                .enumerate()
-            {
-                let core_points = sparkline_points(&series, bounds);
-                let color = core_colors.get(index).copied().unwrap_or(muted_core);
-                paint_curve(&core_points, px(0.85), color, window);
+            // The WebView keeps the newest dot visible on a lone sample, so
+            // the chart never reads as empty while the first sample lands.
+            if let Some(center) = sparkline_end_dot(&points) {
+                paint_dot(center, palette.dot, window);
             }
-            paint_sparkline_area(&points, bounds, area, window);
-            paint_curve(&points, px(1.8), primary, window);
-            paint_dot(points[points.len() - 1], primary, window);
         },
     )
     .w(px(SPARKLINE_WIDTH))
@@ -131,6 +126,88 @@ pub fn trend_chart(
     .w_full()
     .h(px(TREND_HEIGHT))
     .into_any_element()
+}
+
+/// The shades one sparkline paints for its metric's severity.
+///
+/// The bar's stylesheet recolours the chart's border, grid, fill and every
+/// line once CPU use reaches a warning, so the palette is derived here rather
+/// than inside the paint closure.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SparklinePalette {
+    /// The chart's one-pixel border.
+    pub(super) outline: Hsla,
+    /// The vertical grid lines.
+    pub(super) grid: Hsla,
+    /// The fainter horizontal midline.
+    pub(super) midline: Hsla,
+    /// The fill behind the grid.
+    pub(super) background: Hsla,
+    /// The fill under the total curve.
+    pub(super) area: Hsla,
+    /// The total curve.
+    pub(super) line: Hsla,
+    /// The newest sample's dot.
+    pub(super) dot: Hsla,
+    /// The seeded per-core shades, busiest core first.
+    pub(super) core_lines: [Hsla; 3],
+    /// The shade every further core line falls back to.
+    pub(super) core_fallback: Hsla,
+}
+
+impl SparklinePalette {
+    /// The shade of the core line at `index`, busiest core first.
+    fn core_line(&self, index: usize) -> Hsla {
+        self.core_lines
+            .get(index)
+            .copied()
+            .unwrap_or(self.core_fallback)
+    }
+}
+
+/// The sparkline palette for a metric's severity.
+pub(super) fn sparkline_palette(severity: MetricSeverity, theme: Theme) -> SparklinePalette {
+    let colors = theme.colors;
+    match severity {
+        MetricSeverity::Warning => severity_palette(colors.warning, 0.46, 0.08, 0.2),
+        MetricSeverity::Critical => severity_palette(colors.destructive, 0.48, 0.09, 0.22),
+        MetricSeverity::Muted | MetricSeverity::Normal => SparklinePalette {
+            outline: hsla(colors.border, 0.58),
+            grid: hsla(colors.border, 0.16),
+            midline: hsla(colors.border, 0.12),
+            background: hsla(colors.background, 0.34),
+            area: hsla(colors.primary, 0.18),
+            line: hsla(colors.primary, 1.0),
+            dot: hsla(colors.primary, 1.0),
+            core_lines: [
+                hsla(colors.primary, 0.48),
+                hsla(colors.foreground, 0.34),
+                hsla(colors.accent_foreground, 0.3),
+            ],
+            core_fallback: hsla(colors.muted_foreground, 0.32),
+        },
+    }
+}
+
+/// A warning or critical sparkline, whose every part takes the severity's
+/// shade at the alpha the stylesheet gives it.
+fn severity_palette(
+    color: Hsl,
+    outline_alpha: f32,
+    background_alpha: f32,
+    area_alpha: f32,
+) -> SparklinePalette {
+    SparklinePalette {
+        outline: hsla(color, outline_alpha),
+        grid: hsla(color, 0.12),
+        midline: hsla(color, 0.1),
+        background: hsla(color, background_alpha),
+        area: hsla(color, area_alpha),
+        line: hsla(color, 1.0),
+        dot: hsla(color, 1.0),
+        core_lines: [hsla(color, 0.44), hsla(color, 0.26), hsla(color, 0.26)],
+        core_fallback: hsla(color, 0.26),
+    }
 }
 
 /// A rounded progress bar: the track, then the filled part in the severity's
@@ -251,20 +328,15 @@ fn latest(series: &[f64]) -> f64 {
     series.last().copied().unwrap_or(0.0)
 }
 
-/// The sparkline's background, outline and vertical grid lines.
-fn paint_sparkline_frame(
-    bounds: Bounds<Pixels>,
-    background: Hsla,
-    outline: Hsla,
-    grid: Hsla,
-    window: &mut Window,
-) {
+/// The sparkline's background, outline, vertical grid lines and the subtle
+/// horizontal midline the stylesheet's second gradient draws.
+fn paint_sparkline_frame(bounds: Bounds<Pixels>, palette: SparklinePalette, window: &mut Window) {
     window.paint_quad(quad(
         bounds,
         px(4.0),
-        background,
+        palette.background,
         px(1.0),
-        outline,
+        palette.outline,
         BorderStyle::default(),
     ));
     let mut vertical = PathBuilder::stroke(px(1.0));
@@ -275,7 +347,14 @@ fn paint_sparkline_frame(
         x += px(17.0);
     }
     if let Ok(path) = vertical.build() {
-        window.paint_path(path, grid);
+        window.paint_path(path, palette.grid);
+    }
+    let midline = bounds.origin.y + bounds.size.height / 2.0;
+    let mut horizontal = PathBuilder::stroke(px(1.0));
+    horizontal.move_to(point(bounds.origin.x, midline));
+    horizontal.line_to(point(bounds.origin.x + bounds.size.width, midline));
+    if let Ok(path) = horizontal.build() {
+        window.paint_path(path, palette.midline);
     }
 }
 
@@ -357,6 +436,14 @@ fn paint_series(
 /// Strokes a smooth curve through `points`.
 fn paint_curve(points: &[Point<Pixels>], width: Pixels, color: Hsla, window: &mut Window) {
     paint_series(points, width, None, color, window);
+}
+
+/// The point the sparkline's newest dot sits on.
+///
+/// A lone sample still has a dot, which is what keeps the chart readable
+/// before the second sample arrives.
+pub(super) fn sparkline_end_dot(points: &[Point<Pixels>]) -> Option<Point<Pixels>> {
+    points.last().copied()
 }
 
 /// The newest sample's dot on the sparkline.

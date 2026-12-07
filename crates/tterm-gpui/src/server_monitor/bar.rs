@@ -45,6 +45,8 @@ pub const BAR_TOGGLE_ID: &str = "server-monitor-toggle";
 pub const BAR_STALE_ID: &str = "server-monitor-stale";
 /// The clickable host address, which is also the IP metric's selector.
 pub const BAR_IP_ID: &str = "server-monitor-metric-ip";
+/// The widest the disk label may grow before its mount path is truncated.
+const DISK_LABEL_MAX_WIDTH: f32 = 96.0;
 
 /// The debug selector of one metric item.
 pub fn metric_id(metric: MonitorMetricId) -> &'static str {
@@ -219,6 +221,7 @@ impl ServerMonitorBar<'_> {
             row = row.child(self.metric(metric, snapshot, cx));
         }
         if view.state.stale {
+            let label = stale_badge_label(&self.view.text(cx, keys::server_monitor::STALE));
             row = row.child(
                 div()
                     .id(BAR_STALE_ID)
@@ -230,7 +233,7 @@ impl ServerMonitorBar<'_> {
                     .text_size(px(10.0))
                     .font_weight(FontWeight(700.0))
                     .text_color(hsla(view.theme.colors.warning, 1.0))
-                    .child(self.view.text(cx, keys::server_monitor::STALE)),
+                    .child(label),
             );
         }
         row.into_any_element()
@@ -286,6 +289,7 @@ impl ServerMonitorBar<'_> {
         let sparkline = super::charts::cpu_sparkline(
             &view.state.cpu_history,
             &view.state.cpu_core_history,
+            severity,
             view.theme,
         );
         let value = div()
@@ -300,6 +304,7 @@ impl ServerMonitorBar<'_> {
             "CPU",
             value.into_any_element(),
             severity,
+            None,
         )
     }
 
@@ -325,6 +330,7 @@ impl ServerMonitorBar<'_> {
             "MEM",
             value,
             severity,
+            None,
         )
     }
 
@@ -364,6 +370,7 @@ impl ServerMonitorBar<'_> {
             "NET",
             value,
             MetricSeverity::Normal,
+            None,
         )
     }
 
@@ -408,6 +415,8 @@ impl ServerMonitorBar<'_> {
                 .cursor_pointer()
                 .role(Role::Button)
                 .aria_label(copy_label)
+                .py(px(4.0))
+                .pr(px(4.0))
                 .rounded(px(4.0))
                 .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -424,11 +433,19 @@ impl ServerMonitorBar<'_> {
             .font_weight(FontWeight(600.0))
             .child(format_latency(snapshot.network_latency_ms))
             .into_any_element();
-        self.metric_shell(MonitorMetricId::Latency, GAUGE, "RTT", value, severity)
+        self.metric_shell(
+            MonitorMetricId::Latency,
+            GAUGE,
+            "RTT",
+            value,
+            severity,
+            None,
+        )
     }
 
     /// The fullest filesystem's use.
     fn disk_metric(&self, snapshot: &ServerMetricsSnapshot) -> AnyElement {
+        let colors = self.view.theme.colors;
         let primary = select_most_used_disk(snapshot);
         let severity = percent_severity(primary.map(|disk| disk.used_percent));
         let label = primary
@@ -439,16 +456,33 @@ impl ServerMonitorBar<'_> {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(div().font_weight(FontWeight(600.0)).child(format!(
-                    "{} / {}",
-                    format_kib_as_g(disk.used_kib),
-                    format_kib_as_g(disk.total_kib)
-                )))
+                .child(
+                    div()
+                        .flex()
+                        .font_weight(FontWeight(600.0))
+                        .child(format_kib_as_g(disk.used_kib))
+                        .child(
+                            // The stylesheet keeps the join muted and lighter
+                            // than the figures it separates.
+                            div()
+                                .font_weight(FontWeight(500.0))
+                                .text_color(hsla(colors.muted_foreground, 1.0))
+                                .child(" / "),
+                        )
+                        .child(format_kib_as_g(disk.total_kib)),
+                )
                 .child(rounded_percent_element(Some(disk.used_percent)))
                 .into_any_element(),
             None => div().child("--").into_any_element(),
         };
-        self.metric_shell(MonitorMetricId::Disk, HARD_DRIVE, label, value, severity)
+        self.metric_shell(
+            MonitorMetricId::Disk,
+            HARD_DRIVE,
+            label,
+            value,
+            severity,
+            Some(DISK_LABEL_MAX_WIDTH),
+        )
     }
 
     /// The host's one-minute load average.
@@ -467,6 +501,7 @@ impl ServerMonitorBar<'_> {
             "LOAD",
             value,
             MetricSeverity::Normal,
+            None,
         )
     }
 
@@ -482,6 +517,7 @@ impl ServerMonitorBar<'_> {
             "UP",
             value,
             MetricSeverity::Normal,
+            None,
         )
     }
 
@@ -493,9 +529,17 @@ impl ServerMonitorBar<'_> {
         label: impl Into<SharedString>,
         value: AnyElement,
         severity: MetricSeverity,
+        label_max_width: Option<f32>,
     ) -> AnyElement {
         let theme = self.view.theme;
         let colors = theme.colors;
+        let mut label_element = div()
+            .text_size(px(10.0))
+            .font_weight(FontWeight(700.0))
+            .text_color(hsla(colors.muted_foreground, 1.0));
+        if let Some(max_width) = label_max_width {
+            label_element = label_element.max_w(px(max_width)).truncate();
+        }
         div()
             .id(metric_id(metric))
             .debug_selector(move || metric_id(metric).to_string())
@@ -508,13 +552,7 @@ impl ServerMonitorBar<'_> {
             .border_color(hsla(colors.border, 0.74))
             .text_color(severity_color(severity, theme))
             .child(icon(icon_data, hsla(colors.muted_foreground, 1.0), 13.0))
-            .child(
-                div()
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight(700.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(label.into()),
-            )
+            .child(label_element.child(label.into()))
             .child(div().font_weight(FontWeight(600.0)).child(value))
             .into_any_element()
     }
@@ -568,4 +606,9 @@ fn rounded_percent_element(value: Option<f64>) -> AnyElement {
         .font_weight(FontWeight(600.0))
         .child(rounded_percent(value))
         .into_any_element()
+}
+
+/// The stale badge's text, which the WebView's stylesheet uppercases.
+pub(super) fn stale_badge_label(text: &str) -> String {
+    text.to_uppercase()
 }

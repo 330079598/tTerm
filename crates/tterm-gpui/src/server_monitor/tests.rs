@@ -13,25 +13,32 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, AppContext as _, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    App, AppContext as _, Bounds, Entity, TestAppContext, VisualTestContext, point, px, size,
+};
+use tterm_core::config::monitor_metrics::MonitorMetricId;
 use tterm_core::events::ssh::LinuxDistributionInfo;
 use tterm_core::i18n::language::Language;
 use tterm_core::monitor::compute::{
-    INITIAL_FOLLOWUP_MS, MONITOR_HISTORY_LIMIT, NetworkRate, stale_after_ms,
+    INITIAL_FOLLOWUP_MS, MONITOR_HISTORY_LIMIT, NetworkRate, percent_severity, stale_after_ms,
 };
 use tterm_core::monitor::types::{
     CpuCoreTimes, CpuTimes, DiskMetrics, LoadAverageMetrics, MemoryMetrics, NetworkMetrics,
     ServerMetricsSnapshot,
 };
 use tterm_core::workspace::tab::{ConnectionType, TabConnection, TerminalShellType};
+use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::DARK;
 
 use super::bar::{
-    BAR_ERROR_ID, BAR_ID, BAR_IP_ID, BAR_RETRY_ID, BAR_TOGGLE_ID, BAR_UNSUPPORTED_ID, metric_id,
+    BAR_ERROR_ID, BAR_ID, BAR_IP_ID, BAR_RETRY_ID, BAR_STALE_ID, BAR_TOGGLE_ID, BAR_UNSUPPORTED_ID,
+    metric_id, stale_badge_label,
 };
+use super::charts;
 use super::panel::{
-    MAX_PANEL_HEIGHT, MIN_PANEL_HEIGHT, MonitorTab, PANEL_COLLAPSE_ID, PANEL_CPU_ID, PANEL_DISK_ID,
-    PANEL_ID, PANEL_MEMORY_ID, PANEL_NETWORK_ID, PANEL_OVERVIEW_ID,
+    MAX_PANEL_HEIGHT, MIN_PANEL_HEIGHT, MonitorTab, PANEL_BODY_ID, PANEL_COLLAPSE_ID, PANEL_CPU_ID,
+    PANEL_DISK_ID, PANEL_HEADER_ID, PANEL_ID, PANEL_MEMORY_ID, PANEL_NETWORK_ID, PANEL_OVERVIEW_ID,
+    format_total,
 };
 use super::state::{MonitorState, MonitorStatus, SampleOutcome, clamp_refresh_interval_ms};
 use super::{
@@ -921,4 +928,177 @@ fn copy_hook_for(copies: &Rc<RefCell<Vec<String>>>) -> CopyIpHook {
     Rc::new(move |address: String, _: &mut App| {
         copies.borrow_mut().push(address);
     })
+}
+
+#[test]
+fn the_sparkline_takes_every_shade_from_the_cpu_severity() {
+    let normal = charts::sparkline_palette(percent_severity(Some(20.0)), DARK);
+    assert_eq!(normal.outline, hsla(DARK.colors.border, 0.58));
+    assert_eq!(normal.area, hsla(DARK.colors.primary, 0.18));
+    assert_eq!(normal.line, hsla(DARK.colors.primary, 1.0));
+    assert_eq!(normal.dot, hsla(DARK.colors.primary, 1.0));
+    assert_eq!(normal.core_lines[0], hsla(DARK.colors.primary, 0.48));
+    assert_eq!(
+        normal.core_fallback,
+        hsla(DARK.colors.muted_foreground, 0.32)
+    );
+
+    let warning = charts::sparkline_palette(percent_severity(Some(72.0)), DARK);
+    assert_eq!(warning.outline, hsla(DARK.colors.warning, 0.46));
+    assert_eq!(warning.grid, hsla(DARK.colors.warning, 0.12));
+    assert_eq!(warning.midline, hsla(DARK.colors.warning, 0.1));
+    assert_eq!(warning.background, hsla(DARK.colors.warning, 0.08));
+    assert_eq!(warning.area, hsla(DARK.colors.warning, 0.2));
+    assert_eq!(warning.line, hsla(DARK.colors.warning, 1.0));
+    assert_eq!(warning.dot, hsla(DARK.colors.warning, 1.0));
+    assert_eq!(warning.core_lines[0], hsla(DARK.colors.warning, 0.44));
+    assert_eq!(warning.core_lines[2], hsla(DARK.colors.warning, 0.26));
+    assert_eq!(warning.core_fallback, hsla(DARK.colors.warning, 0.26));
+
+    let critical = charts::sparkline_palette(percent_severity(Some(95.0)), DARK);
+    assert_eq!(critical.outline, hsla(DARK.colors.destructive, 0.48));
+    assert_eq!(critical.background, hsla(DARK.colors.destructive, 0.09));
+    assert_eq!(critical.area, hsla(DARK.colors.destructive, 0.22));
+    assert_eq!(critical.line, hsla(DARK.colors.destructive, 1.0));
+    assert_eq!(critical.dot, hsla(DARK.colors.destructive, 1.0));
+    assert_eq!(critical.core_lines[0], hsla(DARK.colors.destructive, 0.44));
+    assert_eq!(critical.core_fallback, hsla(DARK.colors.destructive, 0.26));
+    assert_ne!(warning.line, critical.line);
+}
+
+#[test]
+fn a_lone_sample_still_gets_its_end_dot() {
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(78.0), px(16.0)));
+    assert!(charts::sparkline_end_dot(&[]).is_none());
+
+    let single = charts::sparkline_points(&[42.0], bounds);
+    assert_eq!(single.len(), 1);
+    let dot = charts::sparkline_end_dot(&single).expect("a lone sample is still marked");
+    assert!((f32::from(dot.x) - 39.0).abs() < 0.5);
+    assert!(f32::from(dot.y) > 0.0 && f32::from(dot.y) < 16.0);
+}
+
+#[test]
+fn the_stale_badge_uppercases_its_label() {
+    assert_eq!(stale_badge_label("stale"), "STALE");
+    assert_eq!(stale_badge_label("Stale"), "STALE");
+}
+
+#[test]
+fn a_missing_network_reports_dashes_instead_of_zero_bytes() {
+    assert_eq!(format_total(None), "--");
+    assert_eq!(format_total(Some(0)), "0 B");
+    assert_eq!(format_total(Some(2_048)), "2.00 KB");
+}
+
+#[gpui_kit::test]
+fn a_stale_sample_shows_the_uppercase_badge(cx: &mut TestAppContext) {
+    let backend = MockMonitor::new(vec![Ok(first_linux_snapshot())]);
+    let copies = Rc::new(RefCell::new(Vec::new()));
+    let init = view_init(
+        Arc::clone(&backend),
+        config(&["cpu"]),
+        true,
+        true,
+        true,
+        Some(copy_hook_for(&copies)),
+    );
+    let mut harness = Harness::new(cx, init, Arc::clone(&backend));
+    harness.pump();
+    assert!(!harness.shown(BAR_STALE_ID));
+
+    harness.update(|view, cx| {
+        let sampled_at = view.state.last_sample_at.expect("a sample arrived");
+        assert!(view.state.note_stale(sampled_at));
+        cx.notify();
+    });
+    harness.pump();
+    assert!(harness.shown(BAR_STALE_ID));
+}
+
+/// A snapshot whose only disk is mounted at `mount`.
+fn snapshot_with_mount(mount: &str) -> ServerMetricsSnapshot {
+    let mut snapshot = first_linux_snapshot();
+    snapshot.disk = Some(disk(mount, 47.0));
+    snapshot.disks = vec![disk(mount, 47.0)];
+    snapshot
+}
+
+#[gpui_kit::test]
+fn a_long_disk_mount_is_truncated_so_later_metrics_stay_in_view(cx: &mut TestAppContext) {
+    let long_mount = format!("/srv/{}", "very-long-segment/".repeat(20));
+    let longer_mount = format!("/srv/{}", "very-long-segment/".repeat(40));
+    let backend = MockMonitor::new(vec![
+        Ok(snapshot_with_mount(&long_mount)),
+        Ok(snapshot_with_mount(&longer_mount)),
+    ]);
+    let copies = Rc::new(RefCell::new(Vec::new()));
+    let init = view_init(
+        Arc::clone(&backend),
+        config(&["disk", "ip"]),
+        true,
+        true,
+        true,
+        Some(copy_hook_for(&copies)),
+    );
+    let mut harness = Harness::new(cx, init, Arc::clone(&backend));
+    harness.pump();
+
+    let disk_id = metric_id(MonitorMetricId::Disk);
+    let first = harness.bounds(disk_id).expect("the disk metric is drawn");
+    assert!(harness.shown(BAR_IP_ID), "the metrics after it still fit");
+
+    harness.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    let second = harness.bounds(disk_id).expect("the disk metric is drawn");
+    assert!(
+        (f32::from(first.size.width) - f32::from(second.size.width)).abs() < 0.5,
+        "a longer mount is truncated instead of widening the metric"
+    );
+    let bar = harness.bounds(BAR_ID).expect("the bar is drawn");
+    assert!(f32::from(second.size.width) < f32::from(bar.size.width) / 2.0);
+}
+
+#[gpui_kit::test]
+fn the_panel_header_sits_above_a_scrolling_body(cx: &mut TestAppContext) {
+    let backend = MockMonitor::new(vec![
+        Ok(first_linux_snapshot()),
+        Ok(second_linux_snapshot()),
+    ]);
+    let copies = Rc::new(RefCell::new(Vec::new()));
+    let init = view_init(
+        Arc::clone(&backend),
+        config(&["cpu"]),
+        true,
+        true,
+        true,
+        Some(copy_hook_for(&copies)),
+    );
+    let mut harness = Harness::new(cx, init, Arc::clone(&backend));
+    harness.pump();
+    harness.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    assert!(harness.click(BAR_TOGGLE_ID));
+    assert!(harness.shown(PANEL_ID));
+
+    let header = harness
+        .bounds(PANEL_HEADER_ID)
+        .expect("the header is drawn");
+    assert!((f32::from(header.size.height) - 38.0).abs() < 0.5);
+    let body = harness.bounds(PANEL_BODY_ID).expect("the body is drawn");
+    assert!((f32::from(body.origin.y) - (f32::from(header.origin.y) + 38.0)).abs() < 0.5);
+    let panel = harness.bounds(PANEL_ID).expect("the panel is drawn");
+    assert!(
+        f32::from(body.origin.y) + f32::from(body.size.height)
+            <= f32::from(panel.origin.y) + f32::from(panel.size.height) + 0.5
+    );
+
+    harness.update(|view, cx| view.set_panel_height(10.0, cx));
+    let panel = harness.bounds(PANEL_ID).expect("the panel is drawn");
+    assert!((f32::from(panel.size.height) - MIN_PANEL_HEIGHT).abs() < 0.5);
+    let body = harness.bounds(PANEL_BODY_ID).expect("the body is drawn");
+    assert!(f32::from(body.size.height) > 0.0);
+    assert!(
+        f32::from(body.origin.y) + f32::from(body.size.height)
+            <= f32::from(panel.origin.y) + f32::from(panel.size.height) + 0.5,
+        "the body is clipped by the panel's shortest height instead of overflowing it"
+    );
 }
