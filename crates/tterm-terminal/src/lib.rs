@@ -63,6 +63,7 @@ pub mod cursor_move_hold;
 pub mod damage;
 pub mod event;
 pub mod grid;
+mod grid_text;
 pub mod hint;
 mod history_release;
 /// The frontend's base64 and URI-component decoders.

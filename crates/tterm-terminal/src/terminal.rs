@@ -21,8 +21,7 @@ use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::Event as AnsiEvent;
 use alacritty_terminal::event::EventListener;
-use alacritty_terminal::grid::Scroll as AnsiScroll;
-use alacritty_terminal::grid::{Dimensions, GridIterator};
+use alacritty_terminal::grid::{Dimensions, GridIterator, Scroll as AnsiScroll};
 use alacritty_terminal::index::Point as AnsiPoint;
 use alacritty_terminal::selection::Selection as AnsiSelection;
 use alacritty_terminal::sync::FairMutex;
@@ -45,9 +44,11 @@ use crate::snapshot::{self, Cursor, CursorShape, Row, Snapshot, SnapshotParts};
 
 use self::marks::apply_mark_changes;
 
+mod actions;
 mod legacy_restore;
 mod marks;
 mod ordered_api;
+mod prediction;
 mod preferences;
 mod search_ops;
 mod selection_text;
@@ -232,8 +233,7 @@ impl Config {
 
 /// Receives Alacritty's events and turns them into [`Intent`]s.
 ///
-/// It holds only the intent queue: the model's own state is behind the
-/// terminal lock, which the parser already holds when an event arrives.
+/// It holds only the intent queue; the model's state is behind the same lock.
 struct Collector {
     intents: Arc<Mutex<Vec<Intent>>>,
 }
