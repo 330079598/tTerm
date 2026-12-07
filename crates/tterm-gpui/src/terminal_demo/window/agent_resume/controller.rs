@@ -256,9 +256,11 @@ impl Core {
             SessionReport::CommandStarted => {
                 self.state.borrow_mut().restore.command_started();
             }
-            // Notifications, finished commands and their command lines belong
-            // to the session's announcement layer, not to the resume capture.
-            SessionReport::OscNotification { .. }
+            // Notifications, finished commands, their command lines and the
+            // local shell's distribution belong to other layers, not to the
+            // resume capture.
+            SessionReport::OsReport(_)
+            | SessionReport::OscNotification { .. }
             | SessionReport::CommandDone { .. }
             | SessionReport::CommandLine(_) => {}
         }

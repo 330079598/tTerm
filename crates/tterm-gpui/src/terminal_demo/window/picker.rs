@@ -3,14 +3,19 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, MouseButton, Subscription, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Subscription, Window, div, px,
+};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::workspace::tab::TabType;
-use tterm_ui::components::icons::{X, icon};
+use tterm_core::workspace::tab_icons::ResolvedTabIcon;
+use tterm_ui::components::icons::{SETTINGS, WAYPOINTS, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::palette::Colors;
 
 use super::{Locale, Prototype, WindowTab};
 
@@ -119,11 +124,23 @@ struct Row {
     host: String,
     pane: bool,
     matches_card: bool,
+    /// The icon the row leads with beside its title.
+    icon: Option<RowIcon>,
+}
+
+/// The icon a picker row leads with: a session tab's resolved icon, or a
+/// singleton page's own glyph.
+enum RowIcon {
+    Tab {
+        icon: ResolvedTabIcon,
+        local_badge: bool,
+    },
+    Page(&'static [u8]),
 }
 
 impl Row {
     /// A card row for one of the singleton pages.
-    fn page(number: usize, title: String, target: RowTarget) -> Self {
+    fn page(number: usize, title: String, target: RowTarget, glyph: &'static [u8]) -> Self {
         Self {
             target,
             number: Some(number),
@@ -131,6 +148,7 @@ impl Row {
             host: String::new(),
             pane: false,
             matches_card: true,
+            icon: Some(RowIcon::Page(glyph)),
         }
     }
 
@@ -150,6 +168,22 @@ impl Row {
             RowTarget::Tunnels => format!("tab-picker-card-{number}-tunnels"),
             RowTarget::Settings => format!("tab-picker-card-{number}-settings"),
         }
+    }
+}
+
+/// One row's leading icon, at the size the strip draws its tab icons.
+fn row_icon(mark: RowIcon, fallback_color: Hsla, colors: Colors) -> AnyElement {
+    match mark {
+        RowIcon::Tab { icon, local_badge } => tab_icon_glyph(TabIconGlyphProps {
+            icon: &icon.icon,
+            color: &icon.color,
+            fallback_color,
+            size: 13.0,
+            local_badge,
+            badge_fg: hsla(colors.background, 1.0),
+            badge_bg: hsla(colors.foreground, 1.0),
+        }),
+        RowIcon::Page(glyph) => icon(glyph, fallback_color, 13.0).into_any_element(),
     }
 }
 
@@ -174,8 +208,9 @@ impl Prototype {
             let title = tab.display_title(self.ui.locale.read(cx));
             let host = tab.search.host.clone();
             let matches_card = query.is_empty() || tab.search.matches(number, &title, &query);
-            let mut panes = Vec::new();
             let pane_ids = self.splits.card_panes(active);
+            let icon = self.picker_icon(active, &pane_ids, cx);
+            let mut panes = Vec::new();
             if pane_ids.len() > 1 {
                 for pane in pane_ids {
                     let Some(pane_tab) = self.tabs.get(pane) else {
@@ -199,6 +234,7 @@ impl Prototype {
                 host,
                 pane: false,
                 matches_card,
+                icon,
             });
             for (id, title, host) in panes {
                 rows.push(Row {
@@ -208,6 +244,7 @@ impl Prototype {
                     host,
                     pane: true,
                     matches_card: false,
+                    icon: self.picker_icon(id, &[id], cx),
                 });
             }
         }
@@ -217,6 +254,7 @@ impl Prototype {
                 cards.len() + 1,
                 self.tunnel_page_title(cx),
                 RowTarget::Tunnels,
+                WAYPOINTS,
             );
             if row.matches(&query) {
                 rows.push(row);
@@ -228,12 +266,19 @@ impl Prototype {
                 number,
                 self.settings_text(cx, keys::SETTINGS_TITLE),
                 RowTarget::Settings,
+                SETTINGS,
             );
             if row.matches(&query) {
                 rows.push(row);
             }
         }
         rows
+    }
+
+    /// A session row's leading icon, when the tab shows one.
+    fn picker_icon(&self, id: usize, pane_ids: &[usize], cx: &App) -> Option<RowIcon> {
+        self.resolved_tab_icon(id, pane_ids, cx)
+            .map(|(icon, local_badge)| RowIcon::Tab { icon, local_badge })
     }
 
     /// Whether a search result is the one the window currently shows.
@@ -328,6 +373,9 @@ impl Prototype {
             let number = row.number;
             let pane = row.pane;
             let active = self.row_is_active(target);
+            let icon = row
+                .icon
+                .map(|icon| row_icon(icon, hsla(colors.popover_foreground, 1.0), colors));
             results = results.child(
                 div()
                     .id(("tab-picker-row", row_index))
@@ -347,6 +395,7 @@ impl Prototype {
                             .text_color(hsla(colors.muted_foreground, 1.))
                             .child(number.map(|number| number.to_string()).unwrap_or_default()),
                     )
+                    .when_some(icon, |row, icon| row.child(icon))
                     .child(div().flex_1().min_w_0().truncate().child(row.title))
                     .child(div().truncate().child(row.host))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -448,6 +497,7 @@ mod tests {
             host: String::new(),
             pane,
             matches_card,
+            icon: None,
         }
     }
 
@@ -559,8 +609,18 @@ mod tests {
     fn page_rows_match_by_position_and_localized_title() {
         let en = Locale::new(Language::En);
         let zh = Locale::new(Language::Zh);
-        let tunnels = Row::page(3, text(&en, keys::tunnels::TITLE), RowTarget::Tunnels);
-        let settings = Row::page(4, text(&zh, keys::SETTINGS_TITLE), RowTarget::Settings);
+        let tunnels = Row::page(
+            3,
+            text(&en, keys::tunnels::TITLE),
+            RowTarget::Tunnels,
+            WAYPOINTS,
+        );
+        let settings = Row::page(
+            4,
+            text(&zh, keys::SETTINGS_TITLE),
+            RowTarget::Settings,
+            SETTINGS,
+        );
         assert_eq!(tunnels.selector(), "tab-picker-card-3-tunnels");
         assert_eq!(settings.selector(), "tab-picker-card-4-settings");
         assert!(tunnels.matches(""));

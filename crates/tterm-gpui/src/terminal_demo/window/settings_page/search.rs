@@ -219,6 +219,31 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
     ),
     (
         APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::TAB_ICONS_AGENTS,
+        Some(keys::tab_appearance::TAB_ICONS_AGENTS_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::TAB_ICONS_BY_SHELL,
+        Some(keys::tab_appearance::TAB_ICONS_BY_SHELL_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::AGENT_INDICATOR_TITLE,
+        Some(keys::tab_appearance::AGENT_INDICATOR_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::AGENT_INDICATOR_WORKING,
+        Some(keys::tab_appearance::AGENT_INDICATOR_WORKING_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::AGENT_INDICATOR_WAITING,
+        Some(keys::tab_appearance::AGENT_INDICATOR_WAITING_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
         keys::window_appearance::PANES,
         Some(keys::window_appearance::PANES_DESC),
     ),

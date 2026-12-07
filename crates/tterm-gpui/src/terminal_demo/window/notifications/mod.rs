@@ -486,7 +486,9 @@ impl NotificationController {
                     }
                 }
                 SessionReport::CommandLine(line) => tab.timer.set_command(&line),
-                SessionReport::Cwd(_) => {}
+                // WSL tab metadata is not an announcement; the window applies
+                // an OS report to the tab's distribution before this runs.
+                SessionReport::OsReport(_) | SessionReport::Cwd(_) => {}
             }
             events.extend(tab.take_events());
             (events, tab.take_signals())

@@ -31,6 +31,7 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequ
 use tterm_core::services::AppServices;
 use tterm_core::sftp::view::paths::SftpBreadcrumb;
 use tterm_core::sftp::view::sort::SftpViewPreferences;
+use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -187,6 +188,9 @@ pub struct SftpDrawerView {
     /// The program the settings name as the external editor, empty until one
     /// is configured.
     pub(super) external_editor: String,
+    /// The animation the drawer's loading spinners draw, taken from the agent
+    /// indicator settings.
+    pub(super) working_style: WorkingStyle,
     pub(super) focus: FocusHandle,
     /// The directory a single-file download's save dialog starts in; `None`
     /// when the drawer has no services behind it, as in a test.
@@ -259,6 +263,7 @@ impl SftpDrawerView {
             table_room: Rc::new(Cell::new(0.0)),
             drag_over: false,
             external_editor: String::new(),
+            working_style: WorkingStyle::Ring,
             focus: cx.focus_handle(),
             download_dir: None,
             close_hook: None,
@@ -333,6 +338,16 @@ impl SftpDrawerView {
             return;
         }
         self.external_editor = program.to_owned();
+        cx.notify();
+    }
+
+    /// Sets the animation the drawer's loading spinners draw, taken from the
+    /// agent indicator settings.
+    pub fn set_working_style(&mut self, style: WorkingStyle, cx: &mut Context<Self>) {
+        if self.working_style == style {
+            return;
+        }
+        self.working_style = style;
         cx.notify();
     }
 

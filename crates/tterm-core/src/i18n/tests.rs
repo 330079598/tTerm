@@ -176,6 +176,45 @@ fn every_palette_color_and_pattern_error_names_a_registered_key() {
 }
 
 #[test]
+fn every_tab_icon_glyph_and_agent_style_names_a_registered_key() {
+    for id in crate::workspace::tab_icons::TAB_ICON_IDS {
+        // The locales name every glyph the picker offers except the USB one.
+        if *id == "usb" {
+            assert_eq!(keys::tab_appearance::tab_icon_glyph_key(id), None);
+            continue;
+        }
+        let key = keys::tab_appearance::tab_icon_glyph_key(id).expect("a glyph key");
+        assert!(
+            keys::tab_appearance::ALL.contains(&key),
+            "{id} has no catalogue key"
+        );
+        assert_eq!(key.as_str(), format!("tabIcons.glyphs.{id}"));
+    }
+    assert_eq!(
+        keys::tab_appearance::tab_icon_glyph_key("futureGlyph"),
+        None
+    );
+
+    for style in ["disc", "ring", "comet", "orbit", "pulse", "dots", "braille"] {
+        let key = keys::tab_appearance::working_style_key(style).expect("a working style key");
+        assert!(
+            keys::tab_appearance::ALL.contains(&key),
+            "{style} has no catalogue key"
+        );
+    }
+    assert_eq!(keys::tab_appearance::working_style_key("futureStyle"), None);
+
+    for style in ["bars", "ring", "still", "crab"] {
+        let key = keys::tab_appearance::waiting_style_key(style).expect("a waiting style key");
+        assert!(
+            keys::tab_appearance::ALL.contains(&key),
+            "{style} has no catalogue key"
+        );
+    }
+    assert_eq!(keys::tab_appearance::waiting_style_key("futureStyle"), None);
+}
+
+#[test]
 fn every_broadcast_status_and_variable_error_names_a_registered_key() {
     use crate::command_library::variables::VariableValueError;
     use crate::core::batch_write::PtyWriteStatus;

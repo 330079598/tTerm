@@ -1,21 +1,20 @@
-//! Rendering for the Tab Appearance section: the width mode, the standard
-//! width field and the tab icon switch.
+//! Rendering for the Tab Appearance sections: the width mode, the standard
+//! width field, and the stack of Tab icons and AI agent badge groups.
 //!
-//! Both groups are `SettingsSection`s and every row is the shared `SettingsRow`
+//! Every group is a `SettingsSection` and every row is the shared `SettingsRow`
 //! card, so the tab preferences look like the Interface, Window and Split pane
 //! groups beside them. The width group opens the Appearance page's tab
-//! preferences; the icon group follows it the same way.
+//! preferences; the icon and badge groups follow it the same way.
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
-use tterm_ui::components::icons::{CHECK, GALLERY_HORIZONTAL, SHAPES, TRIANGLE_ALERT, icon};
+use tterm_ui::components::icons::{CHECK, GALLERY_HORIZONTAL, TRIANGLE_ALERT, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::settings_layout::{
     SettingsRowSpec, SettingsSectionSpec, settings_row, settings_section,
 };
-use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -23,8 +22,6 @@ use super::*;
 
 /// The row that holds the width-mode choice, which starts its own group.
 const WIDTH_MODE_ROW_ID: &str = "settings-tab-width-mode-row";
-/// The row that holds the tab icon switch.
-const ICONS_ROW_ID: &str = "settings-tab-icons-row";
 
 /// The width mode choices in the order the reference page shows them.
 const WIDTH_MODE_CHOICES: [(&str, &str, TranslationKey); 2] = [
@@ -53,9 +50,11 @@ struct WidthModeOption {
 }
 
 impl TabAppearanceSetting {
-    /// Renders every Tab preference as one stack of two groups.
+    /// Renders every Tab preference as one stack of three groups.
     pub(crate) fn section(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let values = self.values(cx);
+        self.sync_shell_picker(&values, cx);
+        self.sync_agent_colors(&values, cx);
         let typography = self.typography(cx);
         let mut section = div()
             .id(SECTION_ID)
@@ -69,11 +68,7 @@ impl TabAppearanceSetting {
         section
             .child(self.width_section(&values, cx))
             .child(self.icons_section(&values, cx))
-    }
-
-    /// The interface scale the section follows, from the saved configuration.
-    fn typography(&self, cx: &App) -> UiTypography {
-        UiTypography::for_scale(self.config.read(cx).config().ui_scale_percent)
+            .child(self.agent_section(&values, cx))
     }
 
     fn width_section(
@@ -252,66 +247,6 @@ impl TabAppearanceSetting {
             description: Some(self.text(cx, keys::tab_appearance::TAB_STANDARD_WIDTH_RANGE)),
             icon: None,
             action: Some(action.into_any_element()),
-            body: None,
-            theme: self.theme,
-            typography,
-        })
-    }
-
-    fn icons_section(
-        &self,
-        values: &TabAppearanceValues,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let typography = self.typography(cx);
-        let rows = vec![
-            self.icons_switch_row(values.icons_enabled, typography, cx)
-                .into_any_element(),
-        ];
-        settings_section(
-            SettingsSectionSpec {
-                id: ICONS_SECTION_ID,
-                icon: Some(SHAPES),
-                title: self.text(cx, keys::tab_appearance::TAB_ICONS_TITLE),
-                description: Some(self.text(cx, keys::tab_appearance::TAB_ICONS_DESC)),
-                theme: self.theme,
-                typography,
-            },
-            rows,
-        )
-        .test_support()
-    }
-
-    fn icons_switch_row(
-        &self,
-        enabled: bool,
-        typography: UiTypography,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let label = self.text(cx, keys::tab_appearance::TAB_ICONS_SHOW);
-        let entity = cx.entity().downgrade();
-        let control = switch(
-            ICONS_SHOW_SWITCH_ID,
-            SwitchState {
-                checked: enabled,
-                disabled: self.saving,
-                ..SwitchState::default()
-            },
-            self.theme,
-            move |next, _, _, app| {
-                let _ = entity.update(app, |this, cx| this.set_icons_enabled(next, cx));
-            },
-        )
-        .track_focus(&self.icons_show_focus)
-        .flex_shrink_0()
-        .debug_selector(|| ICONS_SHOW_SWITCH_ID.to_string())
-        .accessibility_label(label.clone());
-        settings_row(SettingsRowSpec {
-            id: ICONS_ROW_ID,
-            title: label,
-            description: Some(self.text(cx, keys::tab_appearance::TAB_ICONS_SHOW_DESC)),
-            icon: None,
-            action: Some(control.into_any_element()),
             body: None,
             theme: self.theme,
             typography,

@@ -24,6 +24,8 @@ use super::state::SessionEditorState;
 use super::view::{field_hint, labeled_control, section_label};
 use super::{Editor, EditorField};
 
+mod tab_icon_field;
+
 pub(super) const EDITOR_SESSION_ID: &str = "saved-connections-editor-session";
 pub(super) const EDITOR_TERMINAL_THEME_ID: &str = "saved-connections-editor-terminal-theme";
 pub(super) const EDITOR_TERMINAL_THEME_DESC_ID: &str =
@@ -42,17 +44,22 @@ pub(super) const EDITOR_SFTP_START_DIRECTORY_ID: &str =
 pub(super) const EDITOR_SFTP_START_DIRECTORY_DESC_ID: &str =
     "saved-connections-editor-sftp-start-directory-desc";
 pub(super) const EDITOR_TAB_ICON_ID: &str = "saved-connections-editor-tab-icon";
+/// The hint that every tab of the connection shows the same icon.
+pub(super) const EDITOR_TAB_ICON_DESC_ID: &str = "saved-connections-editor-tab-icon-desc";
+/// The button that shows and hides the icon picker.
+pub(super) const EDITOR_TAB_ICON_TOGGLE_ID: &str = "saved-connections-editor-tab-icon-toggle";
+/// The box the expanded picker draws in.
+pub(super) const EDITOR_TAB_ICON_PICKER_ID: &str = "saved-connections-editor-tab-icon-picker";
 
 /// The chip id of the follow-the-app choice; the empty id has no selector.
 const FOLLOW_APP_CHOICE: &str = "follow";
 /// The highlight set id that turns highlighting off.
 const HIGHLIGHT_SET_OFF: &str = "off";
-/// The chip id of the choice that clears a chosen tab icon.
-const TAB_ICON_AUTO: &str = "auto";
-/// The icons a connection's tabs can show, besides the host's own.
-const TAB_ICON_PRESETS: [&str; 7] = [
-    "server", "terminal", "database", "cloud", "globe", "shield", "cpu",
-];
+/// The prefix the picker's own selectors start with, which matches
+/// [`EDITOR_TAB_ICON_ID`] so a test finds every option under the field.
+const TAB_ICON_PREFIX: &str = EDITOR_TAB_ICON_ID;
+/// The size the preview row draws the chosen icon at.
+const TAB_ICON_PREVIEW: f32 = 16.0;
 
 /// The enum-like session choices the form shows as rows of chips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,9 +199,28 @@ impl SavedConnectionsUi {
         format!("{prefix}-{choice}")
     }
 
-    /// The selector of one tab icon chip.
+    /// The selector of one icon option of the picker.
+    #[cfg(test)]
     pub(super) fn tab_icon_choice_id(icon: &str) -> String {
-        format!("saved-connections-editor-tab-icon-{icon}")
+        format!("{TAB_ICON_PREFIX}-icon-{icon}")
+    }
+
+    /// The selector of one swatch of the picker's color row.
+    #[cfg(test)]
+    pub(super) fn tab_icon_color_id(color: &str) -> String {
+        format!("{TAB_ICON_PREFIX}-color-{color}")
+    }
+
+    /// The selector of the picker's whole color section.
+    #[cfg(test)]
+    pub(super) fn tab_icon_color_section_id() -> String {
+        format!("{TAB_ICON_PREFIX}-color-section")
+    }
+
+    /// The selector of the button that drops the chosen icon.
+    #[cfg(test)]
+    pub(super) fn tab_icon_reset_id() -> String {
+        format!("{TAB_ICON_PREFIX}-reset")
     }
 
     /// The session choices below the connection options, in the left column.
@@ -407,67 +433,6 @@ impl SavedConnectionsUi {
         )
     }
 
-    /// The icon this connection's tabs show.
-    fn session_tab_icon_field(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
-        let theme = self.theme;
-        let disabled = session_controls_disabled(editor);
-        let current = editor
-            .session
-            .tab_icon
-            .as_ref()
-            .and_then(|style| style.icon.clone());
-        let automatic = self.text(cx, keys::LOCAL_SHELLS_DEFAULT);
-        let mut row = div().flex().flex_wrap().gap(px(6.0)).child(choice_chip(
-            Self::tab_icon_choice_id(TAB_ICON_AUTO),
-            automatic,
-            current.is_none(),
-            disabled,
-            theme,
-            cx.listener(|this, _, _, cx| this.set_editor_tab_icon(None, cx)),
-        ));
-        for icon in TAB_ICON_PRESETS {
-            row = row.child(choice_chip(
-                Self::tab_icon_choice_id(icon),
-                icon.to_string(),
-                current.as_deref() == Some(icon),
-                disabled,
-                theme,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_editor_tab_icon(Some(icon.to_string()), cx);
-                }),
-            ));
-        }
-        // An icon the presets no longer offer keeps its place when saving.
-        if let Some(icon) = current
-            .as_deref()
-            .filter(|icon| !TAB_ICON_PRESETS.contains(icon))
-        {
-            let keep = icon.to_string();
-            row = row.child(choice_chip(
-                Self::tab_icon_choice_id(icon),
-                keep.clone(),
-                true,
-                disabled,
-                theme,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_editor_tab_icon(Some(keep.clone()), cx);
-                }),
-            ));
-        }
-        let label = self.text(cx, keys::CONNECTION_TAB_ICON);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(section_label(theme, label))
-            .child(
-                div()
-                    .id(EDITOR_TAB_ICON_ID)
-                    .debug_selector(|| EDITOR_TAB_ICON_ID.to_string())
-                    .child(row),
-            )
-    }
-
     /// A labeled field with its chips and its description.
     fn session_field(
         &self,
@@ -550,18 +515,6 @@ impl SavedConnectionsUi {
             return;
         }
         option.apply(&mut editor.session, value);
-        cx.notify();
-    }
-
-    /// Chooses the icon this connection's tabs show; `None` keeps the host's.
-    pub(super) fn set_editor_tab_icon(&mut self, icon: Option<String>, cx: &mut Context<Self>) {
-        let Some(editor) = self.editor.as_mut() else {
-            return;
-        };
-        if session_controls_disabled(editor) {
-            return;
-        }
-        editor.session.set_tab_icon(icon.as_deref());
         cx.notify();
     }
 

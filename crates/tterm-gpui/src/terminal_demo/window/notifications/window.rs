@@ -372,6 +372,12 @@ impl Prototype {
         report: SessionReport,
         cx: &mut Context<Self>,
     ) {
+        // An operating-system report names the shell's own distribution
+        // rather than announcing anything, so the window applies it to the
+        // tab instead.
+        if let SessionReport::OsReport(data) = &report {
+            self.apply_session_os_report(tab_id, data, cx);
+        }
         let (visible, focused) = self.notification_tab_state(tab_id);
         let title = self.notification_tab_title(tab_id, cx);
         let mut hooks = self.notification_hooks(title, cx);

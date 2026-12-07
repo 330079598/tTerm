@@ -25,6 +25,7 @@ use tterm_core::sftp::view::sort::{SFTP_SORT_COLUMNS, SftpSortColumn, SftpSortDi
 use tterm_ui::components::icons::{
     ARROW_DOWN, ARROW_UP, ARROW_UP_FROM_LINE, FILE, FOLDER_PLUS, ROTATE_CCW, TRIANGLE_ALERT, icon,
 };
+use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::column_widths::{SFTP_COLUMN_COUNT, column_index, resize_column_pair};
@@ -104,7 +105,7 @@ impl SftpDrawerView {
             body = body.child(self.table_header(snapshot, cx));
         }
         if snapshot.loading && snapshot.visible_count == 0 {
-            body = body.child(self.state_message(keys::sftp::LOADING, LOADING_ID, cx));
+            body = body.child(self.loading_state(snapshot, cx));
         } else if let Some(error) = snapshot.error.clone()
             && snapshot.visible_count == 0
         {
@@ -668,19 +669,27 @@ impl SftpDrawerView {
             )
     }
 
-    fn state_message(&self, key: TranslationKey, id: &'static str, cx: &App) -> Stateful<Div> {
+    /// The spinner and label shown while a first listing arrives.
+    fn loading_state(&self, snapshot: &DrawerSnapshot, cx: &App) -> Stateful<Div> {
         let colors = self.theme.colors;
-        let text = self.text(cx, key);
+        let text = self.text(cx, keys::sftp::LOADING);
         div()
-            .id(id)
-            .debug_selector(move || id.to_string())
+            .id(LOADING_ID)
+            .debug_selector(|| LOADING_ID.to_string())
             .flex()
             .flex_1()
             .items_center()
             .justify_center()
+            .gap(px(8.0))
             .p(px(16.0))
             .text_size(px(CELL_TEXT))
             .text_color(hsla(colors.muted_foreground, 1.0))
+            .child(spinner(
+                format!("sftp-loading-spinner-{}", snapshot.tab_id),
+                self.working_style,
+                13.0,
+                hsla(colors.muted_foreground, 1.0),
+            ))
             .child(text)
     }
 

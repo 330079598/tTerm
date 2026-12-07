@@ -113,6 +113,7 @@ impl Reports {
                 // The session layer announces these itself; the model keeps
                 // only what places its own rows.
                 SessionReport::AgentReport(_)
+                | SessionReport::OsReport(_)
                 | SessionReport::OscNotification { .. }
                 | SessionReport::CommandDone { .. }
                 | SessionReport::CommandLine(_) => {}

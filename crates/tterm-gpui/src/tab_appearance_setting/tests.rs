@@ -70,6 +70,9 @@ fn editor(
 
 fn show(cx: &mut TestAppContext, setting: Entity<TabAppearanceSetting>) -> &mut VisualTestContext {
     let (_, visual) = cx.add_window_view(|_, _| Probe { setting });
+    // The three groups stack taller than the default test window, and a click
+    // must land inside the viewport rather than on a clipped row.
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
     visual
 }
 
@@ -81,6 +84,24 @@ fn open(visual: &mut VisualTestContext, setting: &Entity<TabAppearanceSetting>) 
 
 fn click(visual: &mut VisualTestContext, id: &'static str) {
     visual.update(|window, cx| window.click(id, cx));
+}
+
+/// Clicks the control a generated id names, such as one shell's picker.
+fn click_generated(visual: &mut VisualTestContext, id: &str) {
+    let id = id.to_string();
+    visual.update(|window, cx| window.click(id, cx));
+}
+
+fn render(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+/// Whether the element a generated id names is on screen.
+fn shown(visual: &mut VisualTestContext, id: &str) -> bool {
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(id.to_string()).is_some()
+    })
 }
 
 fn modifier() -> &'static str {
@@ -124,6 +145,16 @@ fn click_and_wait(
     id: &'static str,
 ) {
     click(visual, id);
+    wait_until(visual, |cx| !setting.read(cx).is_saving());
+}
+
+/// Clicks a control with a generated id and waits for its write to report back.
+fn click_generated_and_wait(
+    visual: &mut VisualTestContext,
+    setting: &Entity<TabAppearanceSetting>,
+    id: &str,
+) {
+    click_generated(visual, id);
     wait_until(visual, |cx| !setting.read(cx).is_saving());
 }
 
@@ -391,5 +422,265 @@ fn a_new_palette_repaints_the_page_without_touching_the_saved_values(cx: &mut Te
             "adaptive"
         );
         assert!(setting.read(cx).can_close());
+    });
+}
+
+#[gpui_kit::test]
+fn the_agent_logo_switch_persists_and_hides_while_icons_are_off(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    assert!(
+        shown(visual, ICONS_SHELLS_LIST_ID),
+        "the shell list belongs to the icons group"
+    );
+
+    click_and_wait(visual, &setting, ICONS_AGENTS_SWITCH_ID);
+    visual.update(|_, cx| {
+        assert!(
+            !setting.read(cx).config.read(cx).config().tab_icons.agents,
+            "the agent logo switch hides the agents' logos"
+        );
+        assert!(setting.read(cx).error().is_none());
+    });
+
+    click_and_wait(visual, &setting, ICONS_SHOW_SWITCH_ID);
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!setting.read(cx).config.read(cx).config().tab_icons.enabled);
+        assert!(
+            window.try_find(ICONS_AGENTS_SWITCH_ID).is_none(),
+            "the agent logo switch belongs to the icons group, so it hides with it"
+        );
+        assert!(
+            window.try_find(ICONS_SHELLS_LIST_ID).is_none(),
+            "the shell list hides with the switch that turns icons off"
+        );
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0].tab_icons_agents, Some(false));
+    assert_eq!(edits[1].tab_icons_enabled, Some(false));
+}
+
+#[gpui_kit::test]
+fn a_shell_picker_saves_its_choice_and_resets_it(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    let shells = visual.update(|_, cx| setting.read(cx).shell_keys(cx));
+    assert!(
+        shells.len() >= 2,
+        "the platform lists at least two shells, found {:?}",
+        shells
+    );
+    let first = shells[0].clone();
+    let second = shells[1].clone();
+    let first_picker = format!("{SHELL_PICKER_PREFIX}{first}");
+
+    click_generated(visual, &format!("{ICONS_SHELL_EDIT_PREFIX}{first}"));
+    render(visual);
+    visual.update(|_, cx| {
+        assert_eq!(setting.read(cx).editing_shell(), Some(first.as_str()));
+    });
+    assert!(
+        shown(visual, &format!("{first_picker}-icon-server")),
+        "the open shell shows its picker in place"
+    );
+
+    // The reference page keeps one editing state, so opening another shell
+    // closes the first.
+    click_generated(visual, &format!("{ICONS_SHELL_EDIT_PREFIX}{second}"));
+    render(visual);
+    visual.update(|_, cx| {
+        assert_eq!(setting.read(cx).editing_shell(), Some(second.as_str()));
+    });
+    assert!(!shown(visual, &format!("{first_picker}-icon-server")));
+
+    let second_picker = format!("{SHELL_PICKER_PREFIX}{second}");
+    click_generated_and_wait(visual, &setting, &format!("{second_picker}-icon-server"));
+    visual.update(|_, cx| {
+        let saved = setting
+            .read(cx)
+            .config
+            .read(cx)
+            .config()
+            .tab_icons
+            .shells
+            .get(&second)
+            .cloned();
+        assert_eq!(
+            saved.and_then(|style| style.icon),
+            Some("server".to_string()),
+            "picking an icon saves that shell's choice"
+        );
+    });
+
+    render(visual);
+    click_generated_and_wait(visual, &setting, &format!("{second_picker}-reset"));
+    visual.update(|_, cx| {
+        assert!(
+            !setting
+                .read(cx)
+                .config
+                .read(cx)
+                .config()
+                .tab_icons
+                .shells
+                .contains_key(&second),
+            "resetting drops the shell's choice"
+        );
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 2);
+    let picked = edits[0]
+        .tab_icons_shells
+        .as_ref()
+        .and_then(|shells| shells.get(&second).cloned().flatten());
+    assert_eq!(
+        picked.and_then(|style| style.icon),
+        Some("server".to_string())
+    );
+    let reset = edits[1]
+        .tab_icons_shells
+        .as_ref()
+        .and_then(|shells| shells.get(&second).cloned());
+    assert_eq!(reset, Some(None));
+}
+
+#[gpui_kit::test]
+fn the_agent_styles_and_colours_persist(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    click_and_wait(visual, &setting, "settings-agent-working-dots");
+    visual.update(|_, cx| {
+        assert_eq!(
+            setting
+                .read(cx)
+                .config
+                .read(cx)
+                .config()
+                .tab_agent_indicator
+                .working,
+            "dots"
+        );
+    });
+
+    // The crab keeps its own colours, so its colour row goes away.
+    click_and_wait(visual, &setting, "settings-agent-working-crab");
+    assert!(
+        !shown(visual, &format!("{AGENT_WORKING_COLOR_ID}-custom")),
+        "the working crab has no colour to pick"
+    );
+    assert!(
+        shown(visual, &format!("{AGENT_WAITING_COLOR_ID}-custom")),
+        "the waiting row keeps its colour row"
+    );
+
+    click_and_wait(visual, &setting, "settings-agent-waiting-crab");
+    assert!(!shown(visual, &format!("{AGENT_WAITING_COLOR_ID}-custom")));
+
+    click_and_wait(visual, &setting, "settings-agent-waiting-still");
+    assert!(shown(visual, &format!("{AGENT_WAITING_COLOR_ID}-custom")));
+
+    let replay = visual.update(|_, cx| setting.read(cx).waiting_replay());
+    click_generated_and_wait(
+        visual,
+        &setting,
+        &format!("{AGENT_WAITING_COLOR_ID}-#3b9ae1"),
+    );
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            setting
+                .read(cx)
+                .config
+                .read(cx)
+                .config()
+                .tab_agent_indicator
+                .waiting_color,
+            "#3b9ae1"
+        );
+        assert_eq!(setting.read(cx).waiting_row_value(cx), "#3b9ae1");
+        assert!(
+            setting.read(cx).waiting_replay() > replay,
+            "a new waiting colour replays the waiting mark"
+        );
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 5);
+    let saved = |index: usize| {
+        edits[index]
+            .tab_agent_indicator
+            .clone()
+            .expect("the edit holds the indicator")
+    };
+    assert_eq!(saved(0).working, "dots");
+    assert_eq!(saved(1).working, "crab");
+    assert_eq!(saved(2).waiting, "crab");
+    assert_eq!(saved(3).waiting, "still");
+    assert_eq!(saved(4).waiting_color, "#3b9ae1");
+}
+
+#[gpui_kit::test]
+fn search_results_focus_the_icon_and_badge_controls(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+
+    visual.update(|window, cx| {
+        setting.update(cx, |setting, cx| {
+            let cases: [(TranslationKey, FocusHandle); 5] = [
+                (
+                    keys::tab_appearance::TAB_ICONS_AGENTS,
+                    setting.icons_agents_focus.clone(),
+                ),
+                (
+                    keys::tab_appearance::TAB_ICONS_BY_SHELL,
+                    setting.icons_shells_focus.clone(),
+                ),
+                (
+                    keys::tab_appearance::AGENT_INDICATOR_TITLE,
+                    setting.agent_working_focus.clone(),
+                ),
+                (
+                    keys::tab_appearance::AGENT_INDICATOR_WORKING,
+                    setting.agent_working_focus.clone(),
+                ),
+                (
+                    keys::tab_appearance::AGENT_INDICATOR_WAITING,
+                    setting.agent_waiting_focus.clone(),
+                ),
+            ];
+            for (key, expected) in cases {
+                let title = setting.text(cx, key);
+                assert!(
+                    setting.focus_search_result(&title, window, cx),
+                    "{} must focus a control",
+                    key.as_str()
+                );
+                assert_eq!(
+                    window.focused(cx),
+                    Some(expected),
+                    "{} must focus its own control",
+                    key.as_str()
+                );
+            }
+        });
     });
 }

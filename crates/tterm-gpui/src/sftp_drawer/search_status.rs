@@ -13,7 +13,9 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_core::sftp::view::paths::is_permission_denied;
 use tterm_ui::components::icons::{FOLDER_TREE, SHIELD_ALERT, SQUARE, TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::palette::Colors;
 
 use super::panel::{DrawerSnapshot, SftpDrawerView};
 use super::search_state::{RecursiveSearchState, RecursiveSearchStatus, SearchMethod};
@@ -215,10 +217,30 @@ impl SftpDrawerView {
             .border_b(px(1.0))
             .border_color(hsla(colors.border, 1.0))
             .role(Role::Status)
-            .child(icon(FOLDER_TREE, hsla(colors.muted_foreground, 1.0), 14.0))
+            .child(self.search_status_mark(snapshot, recursive, colors))
             .child(detail)
             .child(self.search_status_button(recursive, cx))
             .into_any_element()
+    }
+
+    /// The mark before the search summary: a spinner while the server walks
+    /// the folders, and the folder glyph once it is done or has failed.
+    fn search_status_mark(
+        &self,
+        snapshot: &DrawerSnapshot,
+        recursive: &RecursiveSearchState,
+        colors: Colors,
+    ) -> AnyElement {
+        let muted = hsla(colors.muted_foreground, 1.0);
+        if recursive.status != RecursiveSearchStatus::Searching {
+            return icon(FOLDER_TREE, muted, 14.0).into_any_element();
+        }
+        spinner(
+            format!("sftp-search-spinner-{}", snapshot.tab_id),
+            self.working_style,
+            13.0,
+            muted,
+        )
     }
 
     /// One muted piece of the search strip's line, after the summary.

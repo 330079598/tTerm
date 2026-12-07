@@ -8,9 +8,6 @@ use tterm_core::i18n::keys;
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::workspace::local_shells::default_shell::default_shell_choice;
 use tterm_core::workspace::local_shells::types::ShellConfig;
-use tterm_core::workspace::tab::TabType;
-use tterm_core::workspace::tab_attention::TabAttentionLevel;
-use tterm_ui::components::icons::{SERVER, SQUARE_TERMINAL, icon};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::keyboard::tab_position;
@@ -97,7 +94,6 @@ struct SessionCardSpec {
     id: usize,
     position: usize,
     width: Option<u16>,
-    icons: bool,
     closable: bool,
     page_open: bool,
     close_label: String,
@@ -459,7 +455,6 @@ impl Prototype {
             .text_color(hsla(colors.foreground, 1.));
         let config = self.factory.config.read(cx).config();
         let width = (config.tab_width_mode == "standard").then_some(config.tab_standard_width);
-        let icons = config.tab_icons.enabled;
         let locale = self.ui.locale.read(cx);
         let new = locale.text(keys::TAB_NEW).unwrap_or_else(|_| "+".into());
         let close = locale.text(keys::TAB_CLOSE).unwrap_or_else(|_| "×".into());
@@ -480,7 +475,6 @@ impl Prototype {
                 id,
                 position,
                 width,
-                icons,
                 closable,
                 page_open,
                 close_label: close.clone(),
@@ -525,7 +519,6 @@ impl Prototype {
             id,
             position,
             width,
-            icons,
             closable,
             page_open,
             close_label,
@@ -540,7 +533,8 @@ impl Prototype {
         let group = format!("session-tab-{id}");
         let number_selector = format!("tab-card-number-{number}-{id}");
         let title_selector = format!("tab-card-title-{id}-{label}");
-        let pane_count = self.splits.card_panes(id).len();
+        let pane_ids = self.splits.card_panes(id);
+        let pane_count = pane_ids.len();
         let zoomed = self
             .splits
             .group_for(id)
@@ -548,13 +542,7 @@ impl Prototype {
         let pane_count_label =
             tab_card::pane_count_aria_label(self.ui.locale.read(cx), pane_count, zoomed);
         let theme = self.ui.theme;
-        let icon_data = if tab.saved.tab_type == TabType::Ssh
-            || tab.binding.as_ref().is_some_and(|binding| binding.is_ssh())
-        {
-            SERVER
-        } else {
-            SQUARE_TERMINAL
-        };
+        let icon_color = hsla(colors.foreground, if active { 1. } else { 0.8 });
         let mut item = div()
             .id(("session-tab", id))
             .debug_selector(move || format!("session-tab-{id}"))
@@ -610,13 +598,10 @@ impl Prototype {
                     .opacity(if active { 0.72 } else { 0.55 })
                     .child(number.to_string()),
             )
-            .when(icons, |item| {
-                item.child(icon(
-                    icon_data,
-                    hsla(colors.foreground, if active { 1. } else { 0.8 }),
-                    13.,
-                ))
-            })
+            .when_some(
+                self.render_tab_icon(id, &pane_ids, icon_color, 13., cx),
+                |item, icon| item.child(icon),
+            )
             .child(
                 div()
                     .debug_selector(move || title_selector.clone())
@@ -636,10 +621,10 @@ impl Prototype {
                     theme,
                 ))
             })
-            .when_some(self.attention_dot(tab), |item, dot| item.child(dot))
-            .when_some(self.password_prompt_badge(id, tab, cx), |item, badge| {
-                item.child(badge)
-            })
+            .when_some(
+                self.render_tab_mark(id, &pane_ids, tab, cx),
+                |item, mark| item.child(mark),
+            )
             .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
             .on_mouse_down(
                 MouseButton::Right,
@@ -724,28 +709,6 @@ impl Prototype {
                     )
                     .child(self.saved_connections_button(cx)),
             )
-    }
-
-    fn attention_dot(&self, tab: &WindowTab) -> Option<Div> {
-        let binding = tab.binding.as_ref()?;
-        let colors = self.ui.theme.colors;
-        // The stylesheet gives each level its own colour: a bell warns, a
-        // notification takes the primary colour, and new output stays muted.
-        let color = match binding.attention()? {
-            TabAttentionLevel::Bell => colors.warning,
-            TabAttentionLevel::Notification => colors.primary,
-            TabAttentionLevel::Activity => colors.muted_foreground,
-        };
-        let tab_id = binding.tab_id().to_string();
-        Some(
-            div()
-                .debug_selector(move || format!("tab-attention-dot-{tab_id}"))
-                .flex_none()
-                .w(px(6.))
-                .h(px(6.))
-                .rounded_full()
-                .bg(hsla(color, 1.)),
-        )
     }
 
     fn close_button(

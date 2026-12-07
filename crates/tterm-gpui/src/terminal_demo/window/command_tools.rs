@@ -20,6 +20,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::services::AppServices;
 use tterm_ui::components::icons::LIBRARY;
+use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::theme::Theme;
 
@@ -342,6 +343,15 @@ impl Prototype {
         let target = self.composer_target(cx);
         let count = self.ui.broadcast.manager.read(cx).broadcast_target_count();
         let font = self.factory.config.read(cx).config().font_family.clone();
+        let working = WorkingStyle::from_id(
+            &self
+                .factory
+                .config
+                .read(cx)
+                .config()
+                .tab_agent_indicator
+                .working,
+        );
         let tools = &self.ui.command_tools;
         if *tools.last_target.borrow() != target {
             let next = target.clone();
@@ -353,6 +363,7 @@ impl Prototype {
         tools.composer.update(cx, |composer, cx| {
             composer.set_broadcast_target_count(count, cx);
             composer.set_font_family(font, cx);
+            composer.set_working_style(working, cx);
         });
     }
 

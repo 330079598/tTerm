@@ -14,8 +14,8 @@ use tterm_core::composer::run::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
-use tterm_ui::tokens::theme::Theme;
 
 use super::CommandComposerView;
 use crate::terminal_demo::injection::ComposerPromptEvent as InjectionPromptEvent;
@@ -57,8 +57,7 @@ pub(super) fn render(
     cx: &mut Context<CommandComposerView>,
 ) -> Option<AnyElement> {
     let run = view.current_run()?.clone();
-    let theme = view.theme;
-    let colors = theme.colors;
+    let colors = view.theme.colors;
     let summary = summary(view, cx, &run);
     let mut strip = div()
         .id(COMMAND_COMPOSER_RUN_ID)
@@ -85,13 +84,13 @@ pub(super) fn render(
                 .child(div().flex_1())
                 .child(actions(view, cx, &run)),
         );
-    let lines = line_list(&run, theme);
+    let lines = line_list(view, &run);
     strip = strip.child(lines);
     Some(strip.into_any_element())
 }
 
-/// A one-character marker for a line's state.
-fn marker(status: RunLineStatus) -> &'static str {
+/// The one-character marker for a line's state.
+fn marker_glyph(status: RunLineStatus) -> &'static str {
     match status {
         RunLineStatus::Pending => "·",
         RunLineStatus::Running => "▸",
@@ -99,6 +98,26 @@ fn marker(status: RunLineStatus) -> &'static str {
         RunLineStatus::Failed => "✕",
         RunLineStatus::Unfinished => "–",
     }
+}
+
+/// The marker before a line: the working spinner while it runs, and a glyph
+/// otherwise.
+fn marker(view: &CommandComposerView, index: usize, status: RunLineStatus) -> AnyElement {
+    if status != RunLineStatus::Running {
+        return div().child(marker_glyph(status)).into_any_element();
+    }
+    div()
+        .debug_selector(move || format!("composer-run-spinner-{index}"))
+        .flex_none()
+        .flex()
+        .items_center()
+        .child(spinner(
+            ("composer-run-spinner", index),
+            view.working_style,
+            10.0,
+            hsla(view.theme.colors.primary, 1.0),
+        ))
+        .into_any_element()
 }
 
 /// One small action button on the strip.
@@ -383,8 +402,8 @@ fn actions(
 }
 
 /// One row per line, with its state marker.
-fn line_list(run: &ComposerRun, theme: Theme) -> Stateful<Div> {
-    let colors = theme.colors;
+fn line_list(view: &CommandComposerView, run: &ComposerRun) -> Stateful<Div> {
+    let colors = view.theme.colors;
     let mut lines = div()
         .id("command-composer-run-lines")
         .flex()
@@ -393,7 +412,7 @@ fn line_list(run: &ComposerRun, theme: Theme) -> Stateful<Div> {
         .max_h(px(80.0))
         .overflow_y_scroll()
         .font_family("monospace");
-    for line in &run.lines {
+    for (index, line) in run.lines.iter().enumerate() {
         let color = match line.status {
             RunLineStatus::Failed => hsla(colors.destructive, 1.0),
             RunLineStatus::Succeeded => hsla(colors.success, 1.0),
@@ -408,7 +427,7 @@ fn line_list(run: &ComposerRun, theme: Theme) -> Stateful<Div> {
                 .items_center()
                 .gap(px(4.0))
                 .text_color(color)
-                .child(marker(line.status))
+                .child(marker(view, index, line.status))
                 .child(
                     div()
                         .whitespace_nowrap()

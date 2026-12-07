@@ -16,6 +16,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::services::AppServices;
+use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::tokens::theme::Theme;
 
 use crate::locale::Locale;
@@ -46,19 +47,17 @@ impl Prototype {
             .binding
             .as_ref()
             .and_then(|binding| binding.remote_cwd());
-        // The row menu names the configured editor, so the drawer follows the
-        // settings on every render rather than only when a tab changes.
-        let editor = self
-            .factory
-            .config
-            .read(cx)
-            .config()
-            .sftp_external_editor
-            .clone();
+        // The row menu names the configured editor and the spinners follow the
+        // agent indicator, so the drawer follows the settings on every render
+        // rather than only when a tab changes.
+        let config = self.factory.config.read(cx).config();
+        let editor = config.sftp_external_editor.clone();
+        let working = WorkingStyle::from_id(&config.tab_agent_indicator.working);
         drawer.update(cx, |drawer, cx| {
             drawer.sync_tab(target, cx);
             drawer.sync_terminal_cwd(cwd, cx);
             drawer.set_external_editor(&editor, cx);
+            drawer.set_working_style(working, cx);
         });
     }
 

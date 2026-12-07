@@ -1,9 +1,52 @@
-//! Renaming a tab: the dialog, its title precedence and its keys.
+//! Renaming a tab: the dialog, its title precedence, its icon and its keys.
 
-use super::super::tab_rename::{RENAME_AUTO_ID, RENAME_CANCEL_ID, RENAME_DIALOG_ID};
+use tterm_core::workspace::tab_icons::TabIconStyle;
+
+use super::super::tab_rename::{
+    RENAME_AUTO_ID, RENAME_CANCEL_ID, RENAME_DIALOG_ID, RENAME_ICON_AREA_ID, RENAME_ICON_PREFIX,
+    RENAME_ICON_SHARED_ID,
+};
 use super::*;
 
 // --- Rename ---------------------------------------------------------------
+
+/// Leaks the debug selector of one icon option, which a lookup needs to be
+/// `'static`.
+fn icon_option(icon: &str) -> &'static str {
+    Box::leak(format!("{RENAME_ICON_PREFIX}-icon-{icon}").into_boxed_str())
+}
+
+/// A saved SSH tab of `profile_id`, as the workspace restores it.
+fn ssh_profile_tab(saved_id: &str, profile_id: &str) -> Tab {
+    let mut tab = Tab::new(saved_id, "Production", TabType::Ssh);
+    let mut connection = TabConnection::default();
+    connection.set_connection_type(Some(ConnectionType::Ssh));
+    connection.set_profile_id(Some(profile_id.to_string()));
+    connection.set_profile_name(Some("Production".to_string()));
+    connection.set_host(Some("example.com".to_string()));
+    connection.set_username(Some("deploy".to_string()));
+    tab.set_connection(Some(connection));
+    tab
+}
+
+/// Opens a saved SSH tab of `profile_id` without ever reaching a server.
+fn add_ssh_profile_tab(harness: &mut Harness<'_>, saved_id: &str, profile_id: &str) -> usize {
+    harness.update(|workspace, _, cx| {
+        let config = workspace.factory.config.read(cx).config().clone();
+        let launch = session_workspace::launch::launch_for_tab(
+            &ssh_profile_tab(saved_id, profile_id),
+            &config,
+        );
+        workspace.tabs.push(|id| {
+            workspace
+                .factory
+                .open_launch(id, launch, &workspace.ui.locale, cx)
+        });
+        let id = workspace.tabs.active_id();
+        workspace.splits.open(id);
+        id
+    })
+}
 
 #[gpui_kit::test]
 fn renaming_a_local_tab_keeps_its_name_over_the_shells_own_title(cx: &mut TestAppContext) {
@@ -164,4 +207,135 @@ fn escape_cancels_the_rename_and_returns_the_keyboard_to_the_pane(cx: &mut TestA
         assert!(!tab.has_custom_title());
     });
     assert!(pane_focused(&mut harness, 1));
+}
+
+// --- Icons ----------------------------------------------------------------
+
+#[gpui_kit::test]
+fn the_rename_dialog_shows_the_icon_picker_while_icons_are_on(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    harness.update(|workspace, window, cx| {
+        assert!(workspace.open_tab_rename(1, window, cx));
+    });
+    harness.render();
+    assert!(
+        harness.visual.debug_bounds(RENAME_ICON_AREA_ID).is_some(),
+        "a terminal tab with icons on offers its icon"
+    );
+    assert!(
+        harness
+            .visual
+            .debug_bounds(icon_option("database"))
+            .is_some()
+    );
+    assert!(
+        harness.visual.debug_bounds(RENAME_ICON_SHARED_ID).is_none(),
+        "a local tab shares its icon with nobody"
+    );
+}
+
+#[gpui_kit::test]
+fn the_rename_dialog_hides_the_icon_picker_while_icons_are_off(cx: &mut TestAppContext) {
+    let mut config = AppConfig::default();
+    config.tab_icons.enabled = false;
+    let mut harness = harness_with_config(cx, shell(), config);
+    harness.update(|workspace, window, cx| {
+        assert!(workspace.open_tab_rename(1, window, cx));
+    });
+    harness.render();
+    assert!(harness.visual.debug_bounds(RENAME_DIALOG_ID).is_some());
+    assert!(harness.visual.debug_bounds(RENAME_ICON_AREA_ID).is_none());
+    assert!(
+        harness
+            .visual
+            .debug_bounds(icon_option("database"))
+            .is_none()
+    );
+}
+
+#[gpui_kit::test]
+fn picking_an_icon_and_confirming_writes_it_even_when_the_name_stays(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    harness.update(|workspace, window, cx| {
+        assert!(workspace.open_tab_rename(1, window, cx));
+    });
+    harness.render();
+    harness.click(icon_option("database"));
+    harness.visual.simulate_keystrokes("enter");
+    harness.render();
+    assert!(harness.visual.debug_bounds(RENAME_DIALOG_ID).is_none());
+    harness.update(|workspace, _, _| {
+        let tab = workspace.tabs.get(1).expect("the tab stays");
+        assert_eq!(
+            tab.saved.icon_style,
+            Some(TabIconStyle {
+                icon: Some("database".to_string()),
+                color: None,
+            }),
+            "the icon lands without a new name"
+        );
+        assert_eq!(tab.saved.title, "", "the name is untouched");
+        assert!(!tab.has_custom_title());
+    });
+}
+
+#[gpui_kit::test]
+fn canceling_the_rename_keeps_the_icon_the_tab_had(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    harness.update(|workspace, window, cx| {
+        assert!(workspace.open_tab_rename(1, window, cx));
+    });
+    harness.render();
+    harness.click(icon_option("database"));
+    harness.visual.simulate_keystrokes("escape");
+    harness.render();
+    assert!(harness.visual.debug_bounds(RENAME_DIALOG_ID).is_none());
+    harness.update(|workspace, _, _| {
+        let tab = workspace.tabs.get(1).expect("the tab stays");
+        assert_eq!(
+            tab.saved.icon_style, None,
+            "a cancelled pick writes nothing"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn an_icon_picked_in_the_rename_dialog_reaches_every_tab_of_its_connection(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = harness(cx);
+    let first = add_ssh_profile_tab(&mut harness, "ssh-tab-1", "profile-1");
+    let second = add_ssh_profile_tab(&mut harness, "ssh-tab-2", "profile-1");
+    let other = add_ssh_profile_tab(&mut harness, "ssh-tab-3", "profile-2");
+    harness.update(|workspace, window, cx| {
+        assert!(workspace.open_tab_rename(first, window, cx));
+    });
+    harness.render();
+    assert!(
+        harness.visual.debug_bounds(RENAME_ICON_SHARED_ID).is_some(),
+        "a saved connection's tabs say they share the icon"
+    );
+    harness.click(icon_option("database"));
+    harness.visual.simulate_keystrokes("enter");
+    harness.render();
+    let expected = TabIconStyle {
+        icon: Some("database".to_string()),
+        color: None,
+    };
+    harness.update(|workspace, _, _| {
+        for tab in [first, second] {
+            let saved = &workspace.tabs.get(tab).expect("the tab stays").saved;
+            assert_eq!(saved.icon_style, Some(expected.clone()), "tab {tab}");
+        }
+        assert_eq!(
+            workspace
+                .tabs
+                .get(other)
+                .expect("the tab stays")
+                .saved
+                .icon_style,
+            None,
+            "another connection keeps its own icon"
+        );
+    });
 }

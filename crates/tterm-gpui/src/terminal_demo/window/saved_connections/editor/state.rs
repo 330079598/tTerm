@@ -9,9 +9,10 @@
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, Window};
-use tterm_core::config::tab_icons::TabIconStyle;
+use tterm_core::config::tab_icons::TabIconStyle as SavedTabIconStyle;
 use tterm_core::connections::profile_groups::normalize_group_path;
 use tterm_core::proxy::ProxyChoice;
+use tterm_core::workspace::tab_icons::TabIconStyle;
 
 use super::super::SavedConnectionsUi;
 use super::super::profile::{
@@ -21,6 +22,7 @@ use super::super::profile::{
 use super::jump_hosts::state::JumpHostsEditorState;
 use super::proxy::ProxyEditorState;
 use super::test_connection::ConnectionTestState;
+use crate::tab_icon_picker::TabIconPicker;
 
 /// The texts the picker translates before creating the fields.
 pub(crate) struct EditorPlaceholders {
@@ -93,7 +95,9 @@ pub(crate) struct EditorValues {
     pub(crate) ssh_shell_integration: Option<bool>,
     pub(crate) session_log: Option<String>,
     pub(crate) sftp_start_directory: Option<String>,
-    pub(crate) tab_icon: Option<TabIconStyle>,
+    /// The icon and color this connection's tabs show, as the profile stores
+    /// them.
+    pub(crate) tab_icon: Option<SavedTabIconStyle>,
     pub(crate) group_path: String,
     pub(crate) group_changed: bool,
 }
@@ -575,7 +579,7 @@ pub(crate) struct SessionEditorValues {
     pub(crate) ssh_shell_integration: Option<bool>,
     pub(crate) session_log: Option<String>,
     pub(crate) sftp_start_directory: Option<String>,
-    pub(crate) tab_icon: Option<TabIconStyle>,
+    pub(crate) tab_icon: Option<SavedTabIconStyle>,
 }
 
 /// One editor's session choices. Dropping it drops the login-script field.
@@ -597,8 +601,13 @@ pub(super) struct SessionEditorState {
     pub(super) session_log: Option<String>,
     /// `home`, `last`, `terminal` or `None` to follow the app setting.
     pub(super) sftp_start_directory: Option<String>,
-    /// The icon and tint this connection's tabs show; `None` keeps the host's.
-    pub(super) tab_icon: Option<TabIconStyle>,
+    /// The icon and tint this connection's tabs show, as the profile stores
+    /// them; `None` keeps the host's.
+    pub(super) tab_icon: Option<SavedTabIconStyle>,
+    /// Whether the icon row shows its picker.
+    pub(super) tab_icon_open: bool,
+    /// The icon and color picker, built the first time the row expands.
+    pub(super) tab_icon_picker: Option<Entity<TabIconPicker>>,
 }
 
 impl SessionEditorState {
@@ -628,6 +637,8 @@ impl SessionEditorState {
             session_log: None,
             sftp_start_directory: None,
             tab_icon: None,
+            tab_icon_open: false,
+            tab_icon_picker: None,
         }
     }
 
@@ -667,6 +678,16 @@ impl SessionEditorState {
         self.session_log = draft.session_log.clone();
         self.sftp_start_directory = draft.sftp_start_directory.clone();
         self.tab_icon = draft.tab_icon.clone();
+        self.sync_tab_icon_picker(cx);
+    }
+
+    /// Shows the loaded icon in the picker, when the row already built one.
+    fn sync_tab_icon_picker(&self, cx: &mut Context<SavedConnectionsUi>) {
+        let Some(picker) = self.tab_icon_picker.as_ref() else {
+            return;
+        };
+        let value = self.tab_icon.as_ref().map(picker_style);
+        picker.update(cx, |picker, cx| picker.set_value(value, cx));
     }
 
     /// The script the form holds: the field's text once it was edited, and the
@@ -680,13 +701,26 @@ impl SessionEditorState {
         }
     }
 
-    /// Chooses a tab icon, keeping the tint the connection already carries.
+    /// Chooses a tab icon and tint from the picker.
     ///
     /// `None` clears both, so the host's own icon shows again.
-    pub(super) fn set_tab_icon(&mut self, icon: Option<&str>) {
-        self.tab_icon = icon.map(|icon| TabIconStyle {
-            icon: Some(icon.to_string()),
-            color: self.tab_icon.as_ref().and_then(|style| style.color.clone()),
-        });
+    pub(super) fn set_tab_icon_style(&mut self, style: Option<&TabIconStyle>) {
+        self.tab_icon = style.map(saved_icon_style);
+    }
+}
+
+/// The choice the picker edits, in the shape the icon rules read.
+pub(super) fn picker_style(style: &SavedTabIconStyle) -> TabIconStyle {
+    TabIconStyle {
+        icon: style.icon.clone(),
+        color: style.color.clone(),
+    }
+}
+
+/// The same choice in the shape a saved profile stores.
+pub(super) fn saved_icon_style(style: &TabIconStyle) -> SavedTabIconStyle {
+    SavedTabIconStyle {
+        icon: style.icon.clone(),
+        color: style.color.clone(),
     }
 }

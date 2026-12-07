@@ -18,7 +18,7 @@ use super::SavedConnectionsUi;
 use super::session_view::{
     EDITOR_HIGHLIGHT_SET_ID, EDITOR_LOGIN_SCRIPT_ID, EDITOR_SESSION_ID, EDITOR_SESSION_LOG_ID,
     EDITOR_SFTP_START_DIRECTORY_ID, EDITOR_SHELL_INTEGRATION_ID, EDITOR_TAB_ICON_ID,
-    EDITOR_TERMINAL_THEME_ID, SessionOption,
+    EDITOR_TAB_ICON_PICKER_ID, EDITOR_TAB_ICON_TOGGLE_ID, EDITOR_TERMINAL_THEME_ID, SessionOption,
 };
 use super::state::{EditorField, build_draft};
 use super::test_connection::{
@@ -150,7 +150,7 @@ fn is_body_visible(harness: &mut Harness<'_>, selector: &'static str) -> bool {
 /// Scrolls until the chip is inside the body, then clicks it.
 fn click_scrolled(harness: &mut Harness<'_>, selector: &'static str) {
     let mut offset = 0.0;
-    while offset <= 3000.0 {
+    while offset <= 6000.0 {
         scroll_body(harness, offset);
         if is_body_visible(harness, selector) {
             click(harness.visual, selector);
@@ -159,6 +159,35 @@ fn click_scrolled(harness: &mut Harness<'_>, selector: &'static str) {
         offset += 40.0;
     }
     panic!("{selector} never scrolled into the editor body");
+}
+
+/// Presses a swatch of the picker's color row.
+///
+/// The row is a child entity of the picker, so its swatches carry no debug
+/// selector: the test scrolls the row into the body and presses the swatch by
+/// the id it draws with.
+fn click_swatch(harness: &mut Harness<'_>, color: &str) {
+    let mut offset = 0.0;
+    while offset <= 6000.0 {
+        scroll_body(harness, offset);
+        if is_body_visible(
+            harness,
+            selector(SavedConnectionsUi::tab_icon_color_section_id()),
+        ) {
+            break;
+        }
+        offset += 40.0;
+    }
+    assert!(
+        is_body_visible(
+            harness,
+            selector(SavedConnectionsUi::tab_icon_color_section_id())
+        ),
+        "the color row never scrolled into the editor body"
+    );
+    let id = gpui_kit::ElementId::Name(SavedConnectionsUi::tab_icon_color_id(color).into());
+    harness.visual.update(|window, cx| window.click(id, cx));
+    harness.visual.update(|window, cx| window.render_frame(cx));
 }
 
 fn focus_field(harness: &mut Harness<'_>, field: EditorField) {
@@ -295,6 +324,8 @@ fn editing_all_seven_session_fields_saves_them_exactly(cx: &mut TestAppContext) 
         editor_values(&harness).sftp_start_directory.as_deref(),
         Some("terminal")
     );
+    click_scrolled(&mut harness, EDITOR_TAB_ICON_TOGGLE_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_TAB_ICON_PICKER_ID));
     click_scrolled(
         &mut harness,
         selector(SavedConnectionsUi::tab_icon_choice_id("database")),
@@ -306,7 +337,6 @@ fn editing_all_seven_session_fields_saves_them_exactly(cx: &mut TestAppContext) 
             color: None,
         })
     );
-
     focus_field(&mut harness, EditorField::LoginScript);
     harness.visual.simulate_input("cd /srv/app");
     assert_eq!(editor_values(&harness).login_script, "cd /srv/app");
@@ -387,6 +417,16 @@ fn loading_a_profile_shows_its_session_customization(cx: &mut TestAppContext) {
     assert_eq!(values.session_log.as_deref(), Some("never"));
     assert_eq!(values.sftp_start_directory.as_deref(), Some("home"));
     assert_eq!(values.tab_icon, loaded.tab_icon);
+    // The picker the row builds carries the icon the profile loaded, which
+    // its reset button only shows while a choice is made.
+    click_scrolled(&mut harness, EDITOR_TAB_ICON_TOGGLE_ID);
+    assert!(
+        is_laid_out(
+            harness.visual,
+            selector(SavedConnectionsUi::tab_icon_reset_id())
+        ),
+        "the loaded icon reaches the picker"
+    );
     // The saved theme is not a preset, so its own chip stays selected.
     assert!(is_laid_out(
         harness.visual,
@@ -414,6 +454,90 @@ fn loading_a_profile_shows_its_session_customization(cx: &mut TestAppContext) {
             })
         );
     });
+}
+
+#[gpui_kit::test]
+fn the_connection_editor_edits_the_icon_and_its_color(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    open_blank_editor(&mut harness);
+
+    // The picker stays folded until the user asks for it, so the form keeps
+    // its height, as `ConnectionIconField.tsx` does.
+    assert!(is_laid_out(harness.visual, EDITOR_TAB_ICON_ID));
+    assert!(!is_laid_out(harness.visual, EDITOR_TAB_ICON_PICKER_ID));
+    click_scrolled(&mut harness, EDITOR_TAB_ICON_TOGGLE_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_TAB_ICON_PICKER_ID));
+
+    click_scrolled(
+        &mut harness,
+        selector(SavedConnectionsUi::tab_icon_choice_id("database")),
+    );
+    assert_eq!(
+        editor_values(&harness).tab_icon,
+        Some(TabIconStyle {
+            icon: Some("database".to_string()),
+            color: None,
+        })
+    );
+
+    click_swatch(&mut harness, "#4caf7a");
+    assert_eq!(
+        editor_values(&harness).tab_icon,
+        Some(TabIconStyle {
+            icon: Some("database".to_string()),
+            color: Some("#4caf7a".to_string()),
+        }),
+        "the color the user picked reaches the draft beside the icon"
+    );
+    assert_eq!(
+        editor_draft(&harness).tab_icon,
+        editor_values(&harness).tab_icon
+    );
+
+    // A logo carries the color it is drawn in, and the draft keeps it.
+    click_scrolled(
+        &mut harness,
+        selector(SavedConnectionsUi::tab_icon_choice_id("logo:bash")),
+    );
+    assert_eq!(
+        editor_values(&harness).tab_icon,
+        Some(TabIconStyle {
+            icon: Some("logo:bash".to_string()),
+            color: Some("#4eaa25".to_string()),
+        })
+    );
+
+    // Dropping the choice shows the host's own icon again.
+    click_scrolled(
+        &mut harness,
+        selector(SavedConnectionsUi::tab_icon_reset_id()),
+    );
+    assert_eq!(editor_values(&harness).tab_icon, None);
+}
+
+#[gpui_kit::test]
+fn the_connection_editor_hides_the_icon_row_while_icons_are_off(cx: &mut TestAppContext) {
+    let mut config = AppConfig::default();
+    config.tab_icons.enabled = false;
+    let mut harness = harness_with_config(cx, config);
+    open_blank_editor(&mut harness);
+    assert!(is_laid_out(harness.visual, EDITOR_SESSION_ID));
+    assert!(
+        !is_laid_out(harness.visual, EDITOR_TAB_ICON_ID),
+        "a connection shows no icon row while the app shows no icons"
+    );
+}
+
+/// Opens the blank new-connection form over an empty saved list.
+fn open_blank_editor(harness: &mut Harness<'_>) {
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(Vec::new()), cx);
+        });
+    });
+    open_picker(harness);
+    click(harness.visual, EMPTY_NEW_BUTTON_ID);
 }
 
 #[gpui_kit::test]
@@ -653,6 +777,29 @@ fn a_late_test_result_is_dropped_after_the_editor_closes(cx: &mut TestAppContext
         assert!(!picker.editor_testing_for_test());
     });
     assert!(!is_laid_out(harness.visual, EDITOR_TEST_SUCCESS_ID));
+}
+
+#[test]
+fn a_saved_icon_and_the_picker_icon_describe_the_same_choice() {
+    // A distribution logo with a custom tint keeps both parts through the
+    // conversion the editor and the draft use.
+    let saved = TabIconStyle {
+        icon: Some("distro:arch".to_string()),
+        color: Some("#aabbcc".to_string()),
+    };
+    let picker = super::state::picker_style(&saved);
+    assert_eq!(picker.icon.as_deref(), Some("distro:arch"));
+    assert_eq!(picker.color.as_deref(), Some("#aabbcc"));
+    assert_eq!(super::state::saved_icon_style(&picker), saved);
+
+    let logo = TabIconStyle {
+        icon: Some("logo:bash".to_string()),
+        color: None,
+    };
+    assert_eq!(
+        super::state::saved_icon_style(&super::state::picker_style(&logo)),
+        logo
+    );
 }
 
 #[test]

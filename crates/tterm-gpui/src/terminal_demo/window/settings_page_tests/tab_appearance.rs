@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::general_setting::LANGUAGE_ZH_ID;
 use crate::tab_appearance_setting::{
-    ICONS_SHOW_SWITCH_ID, SECTION_ID, STANDARD_WIDTH_INPUT_ID, WIDTH_ADAPTIVE_ID, WIDTH_STANDARD_ID,
+    AGENT_SECTION_ID, AGENT_WAITING_GROUP_ID, AGENT_WORKING_GROUP_ID, ICONS_AGENTS_SWITCH_ID,
+    ICONS_SHELLS_LIST_ID, ICONS_SHOW_SWITCH_ID, SECTION_ID, STANDARD_WIDTH_INPUT_ID,
+    WIDTH_ADAPTIVE_ID, WIDTH_STANDARD_ID,
 };
 
 /// A configuration that starts in English whatever locale the host reports.
@@ -205,6 +207,88 @@ fn search_finds_tab_appearance_settings_in_english_and_chinese(cx: &mut TestAppC
         harness.visual.debug_bounds(SECTION_ID).is_some(),
         "the Chinese result should open the tab appearance section"
     );
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn toggling_the_agent_logo_switch_persists_through_the_appearance_page(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+
+    click(harness.visual, ICONS_AGENTS_SWITCH_ID);
+    wait_for_config(&mut harness, "the hidden agent logos", |config| {
+        !config.tab_icons.agents
+    });
+
+    click(harness.visual, ICONS_AGENTS_SWITCH_ID);
+    wait_for_config(&mut harness, "the shown agent logos", |config| {
+        config.tab_icons.agents
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+/// Whether the element an id names holds the keyboard focus.
+fn element_focused(harness: &mut Harness<'_>, id: impl Into<gpui_kit::ElementId>) -> bool {
+    let id = id.into();
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        window
+            .try_find(id)
+            .and_then(|element| element.focused())
+            .unwrap_or(false)
+    })
+}
+
+#[gpui_kit::test]
+fn search_finds_the_icon_and_agent_badge_settings(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+
+    for (query, group, section) in [
+        ("Icons by shell", ICONS_SHELLS_LIST_ID, SECTION_ID),
+        ("AI agent badge", AGENT_WORKING_GROUP_ID, AGENT_SECTION_ID),
+        (
+            "While waiting for you",
+            AGENT_WAITING_GROUP_ID,
+            AGENT_SECTION_ID,
+        ),
+    ] {
+        click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
+        type_search(&mut harness, query);
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                root.read(cx)
+                    .ui
+                    .settings_page
+                    .read(cx)
+                    .result_titles(cx)
+                    .first()
+                    .map(String::as_str),
+                Some(query),
+                "{query} must be the first result"
+            );
+        });
+        press(harness.visual, "enter");
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let page = root.read(cx).ui.settings_page.read(cx);
+            assert_eq!(page.search_query(), "");
+            assert_eq!(page.active_tab(), SettingsTab::Appearance);
+        });
+        assert!(
+            harness.visual.debug_bounds(section).is_some(),
+            "{query} must open the section that holds it"
+        );
+        assert!(
+            element_focused(&mut harness, group),
+            "{query} must focus the group it names"
+        );
+    }
 
     harness.visual.update(|window, _| window.remove_window());
 }

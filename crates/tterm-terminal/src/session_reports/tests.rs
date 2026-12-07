@@ -126,6 +126,38 @@ fn osc777_reports_notifications_and_agents_and_ignores_other_programs() {
 }
 
 #[test]
+fn osc777_os_reports_the_local_wsl_distribution() {
+    assert_eq!(
+        scan(b"\x1b]777;tterm-os;ubuntu;debian;Ubuntu\x07"),
+        vec![SessionReport::OsReport(
+            "tterm-os;ubuntu;debian;Ubuntu".to_string()
+        )]
+    );
+    // An empty `ID_LIKE` is a valid report, not a missing field.
+    assert_eq!(
+        scan(b"\x1b]777;tterm-os;kali;;Kali GNU/Linux\x1b\\"),
+        vec![SessionReport::OsReport(
+            "tterm-os;kali;;Kali GNU/Linux".to_string()
+        )]
+    );
+    // A report split across two writes is still one report.
+    assert_eq!(
+        scan_in_pieces(b"\x1b]777;tterm-os;arch;;Arch Linux\x07", &[14]),
+        vec![SessionReport::OsReport(
+            "tterm-os;arch;;Arch Linux".to_string()
+        )]
+    );
+}
+
+#[test]
+fn malformed_os_reports_are_ignored() {
+    // Two segments carry no distribution, and five carry one field too many.
+    assert!(scan(b"\x1b]777;tterm-os;opened\x07").is_empty());
+    assert!(scan(b"\x1b]777;tterm-os\x07").is_empty());
+    assert!(scan(b"\x1b]777;tterm-os;a;b;c;d\x07").is_empty());
+}
+
+#[test]
 fn osc99_passes_each_kitty_chunk_through_whole() {
     assert_eq!(
         scan(b"\x1b]99;i=build:d=0;p=title;Building\x07"),

@@ -16,6 +16,7 @@ use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_ui::components::icons::{ACTIVITY, GLOBE, PIN, PIN_OFF, ROTATE_CCW, ROUTE, icon};
+use tterm_ui::components::spinner::{WorkingStyle, spinner};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::Colors;
@@ -42,6 +43,8 @@ pub(super) const ROUTE_ID: &str = "connection-header-route";
 pub(super) const RESTORE_ID: &str = "connection-header-restore";
 /// The progress label the strip shows while a connection opens.
 pub(super) const PROGRESS_ID: &str = "connection-header-progress";
+/// The spinner that stands in for the state dot while a connection opens.
+pub(super) const SPINNER_ID: &str = "connection-header-spinner";
 /// One static detail of a settled connection.
 pub(super) const DETAIL_ID: &str = "connection-header-detail";
 
@@ -166,8 +169,8 @@ impl Prototype {
             .child(self.connection_actions(tab_id, connection, cx))
     }
 
-    /// The state dot, the protocol label, the connection's name, its state and
-    /// its details, or the progress label while the connection opens.
+    /// The state mark, the protocol label, the connection's name, its state
+    /// and its details, or the progress label while the connection opens.
     fn connection_summary(&self, summary: ConnectionSummary<'_>, cx: &App) -> Div {
         let ConnectionSummary {
             tab_id,
@@ -179,6 +182,7 @@ impl Prototype {
         let state_color = hsla(connection_state_color(state, colors), 1.0);
         let muted = hsla(colors.muted_foreground, 1.0);
         let state_label: SharedString = self.header_text(cx, connection_state_key(state)).into();
+        let state_mark = self.connection_state_mark(tab_id, state, state_color, cx);
         let latency = progress.and_then(|progress| progress.network_latency_ms);
         let host = connection
             .host
@@ -198,16 +202,7 @@ impl Prototype {
             .items_center()
             .min_w_0()
             .gap(px(6.0))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(10.0))
-                    .rounded_full()
-                    .child(div().size(px(7.0)).rounded_full().bg(state_color)),
-            )
+            .child(state_mark)
             .child(
                 div()
                     .flex_none()
@@ -273,6 +268,50 @@ impl Prototype {
             );
         }
         row
+    }
+
+    /// The 7 px dot of a settled connection, or the working spinner while a
+    /// connection opens or retries.
+    ///
+    /// The spinner follows the agent indicator's animation, as the WebView's
+    /// loading spinners do, so one setting decides how work looks everywhere.
+    fn connection_state_mark(
+        &self,
+        tab_id: usize,
+        state: ConnectionState,
+        color: Hsla,
+        cx: &App,
+    ) -> Div {
+        let working = self
+            .factory
+            .config
+            .read(cx)
+            .config()
+            .tab_agent_indicator
+            .working
+            .as_str();
+        let opening = matches!(
+            state,
+            ConnectionState::Connecting | ConnectionState::Reconnecting
+        );
+        let mark = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(10.0));
+        if opening {
+            return mark
+                .debug_selector(move || format!("{SPINNER_ID}-{tab_id}"))
+                .child(spinner(
+                    (SPINNER_ID, tab_id),
+                    WorkingStyle::from_id(working),
+                    10.0,
+                    color,
+                ));
+        }
+        mark.rounded_full()
+            .child(div().size(px(7.0)).rounded_full().bg(color))
     }
 
     /// The profile name, the port, the jump count and the latency, in the

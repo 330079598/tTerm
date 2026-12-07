@@ -6,9 +6,7 @@
 //! monitor is turned off.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Div, FontWeight, Role, SharedString, Stateful, div, px, svg,
-};
+use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Role, SharedString, Stateful, div, px};
 use tterm_core::config::monitor_metrics::{MonitorMetricId, normalize_monitor_visible_metrics};
 use tterm_core::distro::detect_distro_id;
 use tterm_core::i18n::keys;
@@ -19,11 +17,11 @@ use tterm_core::monitor::compute::{
     percent_severity, select_most_used_disk, unsupported_os_name,
 };
 use tterm_core::monitor::types::ServerMetricsSnapshot;
-use tterm_ui::components::distro_icons::distro_icon_bytes;
 use tterm_ui::components::icons::{
     ACTIVITY, CHEVRON_DOWN, CHEVRON_UP, CLOCK_3, CPU, DOWNLOAD, GAUGE, HARD_DRIVE, MEMORY_STICK,
     NETWORK, REFRESH_CCW, SERVER, UPLOAD, icon,
 };
+use tterm_ui::components::tab_icons::distro_icon;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::state::MonitorStatus;
@@ -250,12 +248,9 @@ impl ServerMonitorBar<'_> {
             .items_center()
             .gap(px(5.0))
             .text_color(hsla(colors.foreground, 1.0))
-            .child(
-                svg()
-                    .data(distro_icon_bytes(distro.as_str()))
-                    .size(px(18.0))
-                    .flex_none(),
-            )
+            // The logo carries its own colors, so it is painted as an image
+            // rather than as a one-color mask.
+            .child(distro_icon(distro.as_str(), 18.0))
             .child(
                 div()
                     .max_w(px(230.0))

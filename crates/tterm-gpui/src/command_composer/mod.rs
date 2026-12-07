@@ -17,6 +17,7 @@ use tterm_core::command_library::recent::RecentCommand;
 use tterm_core::composer::run::{ComposerPromptEvent as CoreComposerPromptEvent, ComposerRun};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::tokens::theme::Theme;
 
 use crate::locale::Locale;
@@ -135,6 +136,8 @@ pub struct CommandComposerView {
     confirm_send: bool,
     sending: bool,
     font_family: Option<String>,
+    /// The animation a running line shows, taken from the agent indicator.
+    working_style: WorkingStyle,
 
     input: Option<Entity<TextareaState>>,
     input_subscription: Option<Subscription>,
@@ -172,6 +175,7 @@ impl CommandComposerView {
             confirm_send: false,
             sending: false,
             font_family: None,
+            working_style: WorkingStyle::Ring,
             input: None,
             input_subscription: None,
             key_interceptor: None,
@@ -305,6 +309,16 @@ impl CommandComposerView {
             return;
         }
         self.font_family = Some(family);
+        cx.notify();
+    }
+
+    /// Sets the animation a running line's spinner draws, taken from the
+    /// agent indicator settings.
+    pub fn set_working_style(&mut self, style: WorkingStyle, cx: &mut Context<Self>) {
+        if self.working_style == style {
+            return;
+        }
+        self.working_style = style;
         cx.notify();
     }
 

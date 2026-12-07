@@ -47,6 +47,16 @@ fn harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
 }
 
 fn harness_with<'a>(cx: &'a mut TestAppContext, command: CommandSpec) -> Harness<'a> {
+    harness_with_config(cx, command, AppConfig::default())
+}
+
+/// A harness whose configuration, such as the tab icon settings, the test
+/// chooses instead of taking the defaults.
+fn harness_with_config<'a>(
+    cx: &'a mut TestAppContext,
+    command: CommandSpec,
+    config: AppConfig,
+) -> Harness<'a> {
     let mut runtime = test_runtime();
     let events = std::mem::replace(
         &mut runtime.events,
@@ -57,9 +67,8 @@ fn harness_with<'a>(cx: &'a mut TestAppContext, command: CommandSpec) -> Harness
         gpui_kit::init(cx);
         tterm_terminal_view::view::bind_keys(cx);
     });
-    let (root, visual) = cx.add_window_view(|_, cx| {
-        make_workspace_with(&runtime, events, command, AppConfig::default(), cx)
-    });
+    let (root, visual) =
+        cx.add_window_view(|_, cx| make_workspace_with(&runtime, events, command, config, cx));
     Harness {
         _runtime: runtime,
         root,

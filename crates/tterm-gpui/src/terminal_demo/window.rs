@@ -85,10 +85,12 @@ mod tab_card;
 mod tab_close_guard;
 mod tab_context_menu;
 mod tab_duplicate;
+mod tab_icons_sync;
 #[cfg(test)]
 mod tab_lifecycle_tests;
 mod tab_rename;
 mod tab_reopen;
+mod tab_visuals;
 mod tabs;
 mod template_actions;
 mod template_ui;
@@ -465,6 +467,11 @@ impl Prototype {
                     if let AppEvent::SessionLog(event) = &event {
                         prototype.report_session_log_event(event, cx);
                     }
+                    // A host's distribution is a static event, not a
+                    // tab-scoped one, so it is applied before the lookup.
+                    if prototype.handle_tab_icon_event(&event, &services, cx) {
+                        return;
+                    }
                     let tterm_core::events::EventName::TabScoped { tab_id, .. } = event.name()
                     else {
                         return;
@@ -557,7 +564,7 @@ impl TabFactory {
         let connection = launch.connection_options();
         let search =
             picker::ConnectionLabel::new_parts(launch.search_kind(), connection.as_ref().ok());
-        let saved = launch.saved().clone();
+        let saved = tab_icons_sync::shell_named(launch.saved().clone(), connection.as_ref().ok());
         let saved_id = launch.saved_id().to_string();
         let palette = self.theme.palette_for_tab(&saved);
         let restored = launch.is_restored();

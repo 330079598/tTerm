@@ -38,6 +38,14 @@ const COMMAND_MARK_OSC_CODES: [u16; 2] = [
 pub enum SessionReport {
     /// A complete OSC 777 payload that starts with `tterm-agent;`.
     AgentReport(String),
+    /// A complete `OSC 777;tterm-os;<ID>;<ID_LIKE>;<NAME>` payload.
+    ///
+    /// The payload is kept whole, including the `tterm-os;` prefix, so the
+    /// session layer can split it the same way it splits an agent report. The
+    /// local WSL shell integration sends it, and its identifiers are the ones
+    /// `os-release` and `/etc/os-release` define: `ID` is the short name,
+    /// `ID_LIKE` the compatible families, and `NAME` the pretty name.
+    OsReport(String),
     /// A program asked for a notification.
     ///
     /// The payload is the one that follows the code: an iTerm2 message from
@@ -201,11 +209,15 @@ fn osc9_report(data: &str) -> Option<SessionReport> {
 }
 
 /// The report an OSC 777 payload carries: `tterm-agent;…` is an agent's
-/// state, `notify;…` a notification, and anything else belongs to another
-/// program.
+/// state, `tterm-os;…` the local WSL shell's distribution, `notify;…` a
+/// notification, and anything else belongs to another program.
 fn osc777_report(data: &str) -> Option<SessionReport> {
     if data.starts_with("tterm-agent;") {
         Some(SessionReport::AgentReport(data.to_owned()))
+    } else if data.starts_with("tterm-os;") && data.split(';').count() == 4 {
+        // Exactly four fields are the report; a shorter one is another
+        // program's payload, and a longer one would smuggle in extra fields.
+        Some(SessionReport::OsReport(data.to_owned()))
     } else if data.starts_with("notify;") {
         Some(osc_notification(777, data))
     } else {

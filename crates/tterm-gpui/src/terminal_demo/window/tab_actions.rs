@@ -7,10 +7,12 @@
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, FocusHandle, KeyDownEvent, Window};
+use tterm_core::workspace::tab_icons::TabIconStyle;
 use tterm_core::workspace::tabs_state::reopen::history::ClosedEntry;
 
 use super::Prototype;
 use super::tab_close_guard::CloseGuard;
+use crate::tab_icon_picker::TabIconPicker;
 
 /// The rename dialog, while it is open.
 pub(super) struct TabRenameDialog {
@@ -25,6 +27,18 @@ pub(super) struct TabRenameDialog {
     pub(super) focus: FocusHandle,
     /// Where the keyboard returns when the dialog closes.
     pub(super) restore_focus: Option<FocusHandle>,
+    /// The icon editor, while icons are on and the tab is a session tab.
+    ///
+    /// It reports every choice to `icon_draft` rather than to the tab, so the
+    /// icon changes only once, when the dialog confirms, exactly as
+    /// `RenameDialog.tsx` does.
+    pub(super) icon: Option<Entity<TabIconPicker>>,
+    /// The icon the tab showed when the dialog opened, so a choice equal to
+    /// it writes nothing.
+    pub(super) icon_original: Option<TabIconStyle>,
+    /// The choice the picker last reported, applied on confirm and dropped on
+    /// cancel.
+    pub(super) icon_draft: Option<TabIconStyle>,
 }
 
 /// The tab lifecycle state a window keeps between renders.
