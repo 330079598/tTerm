@@ -110,6 +110,15 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
     )
 }
 
+/// Converts HSL parts to lowercase `#rrggbb`, clamping each component.
+///
+/// This is the inverse of [`hex_to_hsl_parts`] for the picker sliders, which
+/// choose hue, saturation and lightness rather than typing a colour.
+pub fn hsl_to_hex(parts: HslParts) -> String {
+    let (r, g, b) = hsl_to_rgb(parts.h, parts.s, parts.l);
+    rgb_to_hex(r, g, b)
+}
+
 /// Converts RGB components to whole HSL parts, rounding like `rgbToHsl`.
 pub fn rgb_to_hsl(r: f64, g: f64, b: f64) -> HslParts {
     let red = clamp(r, 0.0, 255.0) / 255.0;

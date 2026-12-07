@@ -35,10 +35,17 @@ use crate::locale::Locale;
 
 mod browser;
 pub(crate) mod cards;
+// The editor and the importer mount the colour picker and the preview in the
+// following steps; until then only their own tests call them. The expectation
+// fails once production code uses them, which is when it must be removed.
+#[expect(dead_code, reason = "the theme editor and importer mount these next")]
+pub(crate) mod color_picker;
 pub(crate) mod dialogs;
 pub(crate) mod library;
 pub(crate) mod library_detail;
 mod library_view;
+#[expect(dead_code, reason = "the theme editor and importer mount these next")]
+pub(crate) mod live_preview;
 pub(crate) mod palette_preview;
 pub(crate) mod slot_select;
 #[cfg(test)]
