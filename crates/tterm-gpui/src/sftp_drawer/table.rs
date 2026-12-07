@@ -84,8 +84,8 @@ impl RowHighlights {
 }
 
 impl SftpDrawerView {
-    /// Builds the table: its titles, any failure banner, the rows or the
-    /// loading, failure and empty states, and the drop hint above them.
+    /// Builds the table: its titles, the rows or the loading, failure and
+    /// empty states, and the drop hint above them.
     pub(super) fn table(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Div {
         let mut body = div()
             .relative()
@@ -94,13 +94,6 @@ impl SftpDrawerView {
             .flex_1()
             .min_h(px(0.0))
             .w_full();
-        // A failure with rows still on screen keeps them and explains itself
-        // above them; one with nothing to show gets the centered state below.
-        if let Some(error) = snapshot.error.clone()
-            && snapshot.visible_count > 0
-        {
-            body = body.child(self.error_banner(error, cx));
-        }
         if shows_table_header(snapshot) {
             body = body.child(self.table_header(snapshot, cx));
         }
@@ -316,8 +309,9 @@ impl SftpDrawerView {
         if snapshot.loading || snapshot.error.is_some() || snapshot.raw_count == 0 {
             return None;
         }
-        let filtering =
-            !snapshot.search.query.trim().is_empty() && snapshot.search.recursive.is_none();
+        let filtering = !snapshot.search.query.trim().is_empty()
+            && snapshot.search.recursive.is_none()
+            && !snapshot.search.options.recursive;
         if filtering {
             return Some(self.text_with(
                 cx,
@@ -469,15 +463,37 @@ impl SftpDrawerView {
             .relative()
             .overflow_hidden()
             .on_click(cx.listener(|this, _, window, cx| {
+                // A press that swept rows ends with a click the WebView
+                // ignores, so releasing a drag keeps the selection it made.
+                if this.take_pointer_suppression() {
+                    return;
+                }
                 // A click here missed every row, so it clears what the
                 // selection holds and leaves selection mode.
                 this.clear_selection_from_blank(window, cx);
             }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    // A row started its own sweep and stopped no propagation,
+                    // so the flag is what keeps this press from also
+                    // clearing what the sweep is about to select.
+                    if this.pointer_sweep.is_some() {
+                        return;
+                    }
+                    if event.modifiers.shift || event.modifiers.platform || event.modifiers.control
+                    {
+                        return;
+                    }
+                    this.begin_blank_pointer_sweep(window, cx);
+                }),
+            )
             .child(
                 uniform_list("sftp-entry-rows", count, render)
                     .size_full()
                     .track_scroll(&self.list_scroll),
             )
+            .child(self.pointer_selection_tracker(cx))
     }
 
     /// The visible rows of one paint, cloned out of the controller's listing.
@@ -526,35 +542,6 @@ impl SftpDrawerView {
                 Self::entry_row(index, &entry, paint, cx)
             })
             .collect()
-    }
-
-    /// The failure banner above rows that are still on screen.
-    fn error_banner(&self, error: String, cx: &mut Context<Self>) -> Stateful<Div> {
-        let colors = self.theme.colors;
-        let retry = self.text(cx, keys::sftp::RETRY);
-        div()
-            .id(ERROR_ID)
-            .debug_selector(|| ERROR_ID.to_string())
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .px(px(ROW_PADDING))
-            .py(px(6.0))
-            .bg(hsla(colors.destructive, 0.15))
-            .border_b(px(1.0))
-            .border_color(hsla(colors.destructive, 0.4))
-            .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 14.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .text_size(px(CELL_TEXT))
-                    .line_height(px(15.0))
-                    .text_color(hsla(colors.foreground, 1.0))
-                    .child(error),
-            )
-            .child(self.retry_button(retry, cx))
     }
 
     /// The centered failure a listing with no rows to fall back on shows.
@@ -748,11 +735,12 @@ impl SftpDrawerView {
 
 /// Whether the column titles are on screen, as the WebView's
 /// `showTableHeader` decides: never while loading, on a failure with nothing
-/// to show, or with no rows at all.
+/// to show, or before the first listing. A filter that matches none of the
+/// rows keeps the header, so its `0 of N items` summary stays in sight.
 fn shows_table_header(snapshot: &DrawerSnapshot) -> bool {
     !snapshot.loading
-        && !(snapshot.error.is_some() && snapshot.visible_count == 0)
-        && snapshot.visible_count > 0
+        && !(snapshot.error.is_some() && snapshot.raw_count == 0)
+        && snapshot.raw_count > 0
 }
 
 /// Whether a search of subfolders is still walking them.

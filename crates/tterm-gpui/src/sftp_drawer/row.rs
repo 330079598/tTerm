@@ -14,6 +14,7 @@ use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::view::format::{format_bytes, format_timestamp};
 use tterm_core::sftp::view::sort::SftpSortColumn;
 use tterm_ui::components::icons::{CHECK, FILE, FOLDER, LINK, icon};
+use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -66,9 +67,9 @@ impl KindLabels {
 impl SftpDrawerView {
     /// The row at `index` in the visible listing.
     ///
-    /// A plain click selects the row alone and a second one opens what it
-    /// names: a folder becomes the drawer's directory and a file opens in the
-    /// built-in editor. Cmd/Ctrl-click adds the row to the selection and
+    /// A plain click moves the focus to the row alone and a second one opens
+    /// what it names: a folder becomes the drawer's directory and a file opens
+    /// in the built-in editor. Cmd/Ctrl-click adds the row to the selection and
     /// Shift-click selects the range from the anchor, and both enter selection
     /// mode the way the WebView does. In selection mode a plain click toggles
     /// the row instead of replacing the selection, and a right-click opens the
@@ -94,6 +95,7 @@ impl SftpDrawerView {
         let click_path = entry.path.clone();
         let open_path = entry.path.clone();
         let menu_path = entry.path.clone();
+        let press_path = entry.path.clone();
         let opens_folder = entry.is_dir;
         let mut row = div()
             .id(("sftp-row", index))
@@ -114,44 +116,17 @@ impl SftpDrawerView {
         let location = root
             .map(|root| location_under(root, &entry.path))
             .filter(|location| !location.is_empty());
-        let name_weight = if selected { 600.0 } else { 400.0 };
-        let mut name = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .flex_grow(widths.weight(SftpSortColumn::Name))
-            .flex_basis(px(0.0))
-            .min_w(px(0.0))
-            .px(px(4.0))
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(NAME_TEXT))
-                    .font_weight(FontWeight(name_weight))
-                    .text_color(hsla(colors.foreground, 1.0))
-                    .child(entry.name.clone()),
-            );
-        if let Some(location) = location {
-            // A search of subfolders names the folder a match sits in, so two
-            // files of the same name stay apart.
-            name = name.child(
-                div()
-                    .id(("sftp-entry-location", index))
-                    .debug_selector(|| "sftp-entry-location".to_string())
-                    .flex_shrink(1.0)
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(CELL_TEXT))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(location),
-            );
-        }
         let mut row = row
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 // The list below the rows clears the selection on a click;
                 // this row handled its own, so the event must stop here.
                 cx.stop_propagation();
+                // A press that swept across rows ends with a click the
+                // WebView ignores, so releasing a drag never collapses the
+                // selection it just made.
+                if this.take_pointer_suppression() {
+                    return;
+                }
                 let modifiers = event.modifiers();
                 if modifiers.shift {
                     this.enter_selection_mode(cx);
@@ -159,7 +134,9 @@ impl SftpDrawerView {
                     return;
                 }
                 if modifiers.platform || modifiers.control {
-                    this.enter_selection_mode(cx);
+                    // The first modifier click promotes the row the plain
+                    // click focused into the selection before it toggles the
+                    // clicked row.
                     this.toggle_row_selection(click_path.clone(), cx);
                     return;
                 }
@@ -177,52 +154,133 @@ impl SftpDrawerView {
                 }
             }))
             .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // A modifier click decides the selection when it is
+                    // released, so it starts no sweep and moves no focus.
+                    if event.modifiers.shift || event.modifiers.platform || event.modifiers.control
+                    {
+                        return;
+                    }
+                    // The press highlights the row before the click decides
+                    // the selection, as the WebView's `onMouseDown` does.
+                    this.activate_row(press_path.clone(), cx);
+                    this.begin_row_pointer_sweep(press_path.clone(), cx);
+                    this.focus.focus(window, cx);
+                }),
+            )
+            .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     // The drawer transfers focus to itself on every mouse
                     // down inside it. The menu took the keyboard when it
                     // opened, so that transfer must not run afterwards.
                     window.prevent_default();
+                    // A menu opened on a row makes it the focused row, so the
+                    // keyboard that returns after the menu acts on it too.
+                    this.activate_row(menu_path.clone(), cx);
                     this.open_context_menu(&menu_path, event.position, window, cx);
                 }),
             );
         if selection_mode {
-            row = row.child(selection_checkbox(index, entry, selected, theme));
+            row = row.child(selection_checkbox(index, entry, selected, theme, cx));
         }
         row.child(icon(icon_data, icon_color, ICON_SIZE))
-            .child(name)
-            .child(column(
-                widths.weight(SftpSortColumn::Modified),
-                format_timestamp(entry.modified_at),
-                hsla(colors.muted_foreground, 1.0),
-                CELL_TEXT,
-            ))
-            .child(column(
-                widths.weight(SftpSortColumn::Size),
-                entry_size(entry),
-                hsla(colors.muted_foreground, 1.0),
-                CELL_TEXT,
-            ))
-            .child(column(
-                widths.weight(SftpSortColumn::Kind),
-                labels.kind(entry).to_owned(),
-                hsla(colors.muted_foreground, 1.0),
-                CELL_TEXT,
-            ))
-            .child(column(
-                widths.weight(SftpSortColumn::Permissions),
-                entry.permissions.clone().unwrap_or_else(|| "--".to_owned()),
-                hsla(colors.muted_foreground, 1.0),
-                CELL_TEXT,
-            ))
-            .child(column(
-                widths.weight(SftpSortColumn::Owner),
-                owner_label(entry),
-                hsla(colors.muted_foreground, 1.0),
-                CELL_TEXT,
-            ))
+            .child(name_cell(index, entry, location, selected, widths, theme))
+            .children(metadata_cells(entry, labels, widths, theme))
             .children(highlight_bar(active, selected, theme))
     }
+}
+
+/// The name cell, with the folder a search of subfolders found it in.
+fn name_cell(
+    index: usize,
+    entry: &SftpDirectoryEntry,
+    location: Option<String>,
+    selected: bool,
+    widths: SftpColumnWidths,
+    theme: Theme,
+) -> Div {
+    let colors = theme.colors;
+    let name_weight = if selected { 600.0 } else { 400.0 };
+    let mut name = div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .flex_grow(widths.weight(SftpSortColumn::Name))
+        .flex_basis(px(0.0))
+        .min_w(px(0.0))
+        .px(px(4.0))
+        .child(
+            div()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(NAME_TEXT))
+                .font_weight(FontWeight(name_weight))
+                .text_color(hsla(colors.foreground, 1.0))
+                .child(entry.name.clone()),
+        );
+    if let Some(location) = location {
+        // A search of subfolders names the folder a match sits in, so two
+        // files of the same name stay apart.
+        name = name.child(
+            div()
+                .id(("sftp-entry-location", index))
+                .debug_selector(|| "sftp-entry-location".to_string())
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(CELL_TEXT))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(location),
+        );
+    }
+    name
+}
+
+/// The five metadata cells, in the order the column titles sort them.
+fn metadata_cells(
+    entry: &SftpDirectoryEntry,
+    labels: &KindLabels,
+    widths: SftpColumnWidths,
+    theme: Theme,
+) -> [Div; 5] {
+    let color = hsla(theme.colors.muted_foreground, 1.0);
+    [
+        column(
+            widths.weight(SftpSortColumn::Modified),
+            format_timestamp(entry.modified_at),
+            color,
+            CELL_TEXT,
+        ),
+        column(
+            widths.weight(SftpSortColumn::Size),
+            entry_size(entry),
+            color,
+            CELL_TEXT,
+        ),
+        column(
+            widths.weight(SftpSortColumn::Kind),
+            labels.kind(entry).to_owned(),
+            color,
+            CELL_TEXT,
+        ),
+        column(
+            widths.weight(SftpSortColumn::Permissions),
+            entry
+                .permissions
+                .clone()
+                .unwrap_or_else(|| "----------".to_owned()),
+            color,
+            CELL_TEXT,
+        ),
+        column(
+            widths.weight(SftpSortColumn::Owner),
+            owner_label(entry),
+            color,
+            CELL_TEXT,
+        ),
+    ]
 }
 
 /// What one paint knows about a row before it is built.
@@ -268,12 +326,7 @@ fn apply_highlight(
 /// The bar at the row's left edge that marks the states a tint alone would
 /// not separate enough, as `.sftp-row::before` does in the WebView.
 fn highlight_bar(active: bool, selected: bool, theme: Theme) -> Option<Div> {
-    let colors = theme.colors;
-    let color = match (active, selected) {
-        (true, _) => colors.accent,
-        (false, true) => colors.primary,
-        (false, false) => return None,
-    };
+    let color = highlight_bar_color(active, selected, theme)?;
     Some(
         div()
             .absolute()
@@ -286,15 +339,34 @@ fn highlight_bar(active: bool, selected: bool, theme: Theme) -> Option<Div> {
     )
 }
 
+/// The tint of the left accent bar for one row's state.
+///
+/// A selected row takes precedence over the focused one, as
+/// `.sftp-row-selected::before` follows `.sftp-row-active::before` in the
+/// WebView's stylesheet.
+pub(super) fn highlight_bar_color(active: bool, selected: bool, theme: Theme) -> Option<Hsl> {
+    match (active, selected) {
+        (_, true) => Some(theme.colors.primary),
+        (true, false) => Some(theme.colors.accent),
+        (false, false) => None,
+    }
+}
+
 /// The checkbox a row shows in selection mode.
+///
+/// Its press stops at the box so the row below it starts no pointer sweep;
+/// its own click toggles the row and takes the keyboard, which the stopped
+/// press skips the way the WebView's checkbox does.
 fn selection_checkbox(
     index: usize,
     entry: &SftpDirectoryEntry,
     selected: bool,
     theme: Theme,
+    cx: &mut Context<SftpDrawerView>,
 ) -> Stateful<Div> {
     let colors = theme.colors;
     let label = entry.name.clone();
+    let toggle_path = entry.path.clone();
     div()
         .id(("sftp-row-check", index))
         .debug_selector(move || format!("sftp-row-check-{index}"))
@@ -317,6 +389,19 @@ fn selection_checkbox(
         .role(Role::CheckBox)
         .aria_label(label)
         .aria_selected(selected)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|_, _, _, cx| {
+                // The press stops at the box, so the row below it starts no
+                // pointer sweep; the click toggles the row itself.
+                cx.stop_propagation();
+            }),
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.focus.focus(window, cx);
+            this.toggle_row_selection(toggle_path.clone(), cx);
+        }))
         .when(selected, move |box_| {
             box_.child(icon(CHECK, hsla(colors.primary_foreground, 1.0), 10.0))
         })
@@ -347,7 +432,7 @@ fn entry_icon(entry: &SftpDirectoryEntry, theme: Theme) -> (&'static [u8], gpui_
 
 fn entry_size(entry: &SftpDirectoryEntry) -> String {
     if entry.is_dir {
-        "—".to_owned()
+        "--".to_owned()
     } else {
         format_bytes(entry.size)
     }

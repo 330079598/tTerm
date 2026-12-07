@@ -82,21 +82,27 @@ impl SftpDrawerView {
             .relative()
             .w(px(BOX_WIDTH))
             .h(px(BOX_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
             .capture_key_down(cx.listener(Self::search_key))
+            // The icon is an inline sibling of the field rather than an
+            // overlay, so it never sits on top of the placeholder or the
+            // text the user types.
             .child(
                 div()
-                    .absolute()
-                    .left(px(7.0))
-                    .top(px(0.0))
-                    .bottom(px(0.0))
+                    .flex_none()
                     .flex()
                     .items_center()
+                    .justify_center()
                     .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 12.0)),
             )
             .child(
                 div()
                     .id(SEARCH_INPUT_ID)
                     .debug_selector(|| SEARCH_INPUT_ID.to_string())
+                    .flex_1()
+                    .min_w(px(0.0))
                     .child(input(
                         &field,
                         InputOptions {
@@ -123,12 +129,7 @@ impl SftpDrawerView {
                     .when(!query.is_empty(), |controls| {
                         controls.child(self.search_clear_button(cx))
                     }),
-            )
-            .when(invalid, |box_row| {
-                box_row
-                    .border(px(1.0))
-                    .border_color(hsla(colors.destructive, 0.7))
-            });
+            );
         let error_label = self.text(cx, keys::sftp::SEARCH_INVALID_REGEX);
         let mut row = div()
             .flex_none()

@@ -289,6 +289,16 @@ impl SftpDrawerView {
         cx.notify();
     }
 
+    /// Moves the focus to `path` without changing what is selected, as the
+    /// press of a pointer sweep does before its click decides the selection.
+    pub(super) fn activate_row(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.activate_row(&tab_id, &path);
+        cx.notify();
+    }
+
     /// Adds or removes one row, as a Cmd- or Ctrl-click does.
     pub(super) fn toggle_row_selection(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(tab_id) = self.active_tab_id.clone() else {
@@ -298,12 +308,40 @@ impl SftpDrawerView {
         cx.notify();
     }
 
+    /// Toggles the focused row, as Enter and Space do in selection mode.
+    pub(super) fn toggle_active_row(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        let path = self
+            .controller
+            .with_state(&tab_id, |state| state.selection.active_path.clone())
+            .flatten();
+        if let Some(path) = path {
+            self.toggle_row_selection(path, cx);
+        }
+    }
+
     /// Selects the range from the anchor to one row, as a Shift-click does.
     pub(super) fn select_range_to_row(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(tab_id) = self.active_tab_id.clone() else {
             return;
         };
         self.controller.select_range(&tab_id, &path);
+        cx.notify();
+    }
+
+    /// Selects the range from an explicit anchor, as a pointer sweep does.
+    pub(super) fn select_range_from_anchor(
+        &mut self,
+        anchor: String,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        self.controller.select_range_from(&tab_id, &anchor, &path);
         cx.notify();
     }
 
@@ -360,6 +398,12 @@ impl SftpDrawerView {
         cx: &mut Context<Self>,
     ) {
         self.focus.focus(window, cx);
+        self.clear_blank_press_selection(cx);
+    }
+
+    /// Leaves selection mode and drops what it held, without moving the
+    /// keyboard; a blank press clears the selection on release this way.
+    pub(super) fn clear_blank_press_selection(&mut self, cx: &mut Context<Self>) {
         let Some(tab_id) = self.active_tab_id.clone() else {
             return;
         };
@@ -424,23 +468,30 @@ impl SftpDrawerView {
         cx.notify();
     }
 
-    /// Opens the highlighted row when it is a directory.
-    pub(super) fn open_selected(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Opens the focused row: a folder becomes the drawer's directory and a
+    /// file opens in the built-in editor, exactly as a double click does.
+    pub(super) fn open_active_entry(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(tab_id) = self.active_tab_id.clone() else {
             return false;
         };
-        let path = self
+        let entry = self
             .controller
-            .with_state(&tab_id, |state| {
-                state
-                    .selected_entry()
-                    .filter(|entry| entry.is_dir)
-                    .map(|entry| entry.path.clone())
-            })
+            .with_state(&tab_id, |state| state.selected_entry().cloned())
             .flatten();
-        match path {
-            Some(path) => self.navigate_to(path, cx),
-            None => false,
+        let Some(entry) = entry else {
+            return false;
+        };
+        if entry.is_dir {
+            self.navigate_to(entry.path, cx)
+        } else {
+            // The editor reads the one entry the drawer targets, which is the
+            // focused row while no context menu names another.
+            self.open_remote_file_edit(window, cx);
+            true
         }
     }
 
@@ -515,7 +566,18 @@ impl SftpDrawerView {
                 self.move_selection(1, cx);
                 true
             }
-            "enter" if !snapshot.path_editing => self.open_selected(cx),
+            "enter" if !snapshot.path_editing => {
+                if snapshot.selection_mode {
+                    self.toggle_active_row(cx);
+                    true
+                } else {
+                    self.open_active_entry(window, cx)
+                }
+            }
+            "space" if !snapshot.path_editing && snapshot.selection_mode => {
+                self.toggle_active_row(cx);
+                true
+            }
             "backspace" if !snapshot.path_editing => self.go_up(cx),
             "f2" if !snapshot.path_editing => {
                 self.open_rename_dialog(window, cx);

@@ -37,6 +37,7 @@ use crate::sftp_drawer::dialogs::{
 };
 use crate::sftp_drawer::header::{
     CLEAR_SELECTION_ID, DELETE_SELECTED_ID, DELETING_ID, NEW_FOLDER_ID, SELECTION_BAR_ID,
+    SELECTION_MODE_ID,
 };
 use crate::sftp_drawer::loader::{SftpDirectoryLoader, SftpListRequest};
 use crate::sftp_drawer::operations::{
@@ -50,6 +51,7 @@ use crate::sftp_drawer::operations::{
 };
 use crate::sftp_drawer::panel::SftpDrawerView;
 use crate::sftp_drawer::state::SftpDrawerState;
+use crate::sftp_drawer::table::{LIST_ID, SUMMARY_ID};
 use crate::terminal_demo::binding::TabBinding;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 
@@ -696,6 +698,27 @@ impl<'a> Harness<'a> {
         .flatten()
     }
 
+    /// The center of the row named `name`, in window coordinates.
+    fn row_center(
+        &mut self,
+        tab_id: &str,
+        name: &str,
+    ) -> Option<gpui_kit::Point<gpui_kit::Pixels>> {
+        let index = self.row_index(tab_id, name)?;
+        self.bounds(&format!("sftp-row-{index}"))
+            .map(|bounds| bounds.center())
+    }
+
+    /// Drags the pointer between two window positions, as a held button does.
+    fn drag_between(
+        &mut self,
+        from: gpui_kit::Point<gpui_kit::Pixels>,
+        to: gpui_kit::Point<gpui_kit::Pixels>,
+    ) {
+        self.visual.update(|window, cx| window.drag(from, to, cx));
+        self.render();
+    }
+
     fn press(&mut self, chord: &str) {
         self.render();
         self.visual.simulate_keystrokes(chord);
@@ -876,10 +899,17 @@ fn modifier_and_shift_click_build_a_multi_row_selection(cx: &mut TestAppContext)
     assert_eq!(harness.names(&tab_id), ["a.txt", "b.txt", "c.txt", "d.txt"]);
 
     assert!(harness.click_row(&tab_id, "a.txt"));
-    assert_eq!(harness.selection(&tab_id), ["/home/user/a.txt"]);
+    assert!(
+        harness.selection(&tab_id).is_empty(),
+        "a plain click only moves the focus; the header shows no count"
+    );
     assert_eq!(
         harness.active_path(&tab_id).as_deref(),
         Some("/home/user/a.txt")
+    );
+    assert!(
+        !harness.shown(SELECTION_BAR_ID),
+        "one focused row is not a selection"
     );
 
     assert!(harness.click_row_with(&tab_id, "c.txt", select_modifier()));
@@ -925,7 +955,272 @@ fn modifier_and_shift_click_build_a_multi_row_selection(cx: &mut TestAppContext)
     // click replaces the selection again.
     harness.press("escape");
     assert!(harness.click_row(&tab_id, "b.txt"));
-    assert_eq!(harness.selection(&tab_id), ["/home/user/b.txt"]);
+    assert!(
+        harness.selection(&tab_id).is_empty(),
+        "a plain click after Escape focuses the row without selecting it"
+    );
+    assert_eq!(
+        harness.active_path(&tab_id).as_deref(),
+        Some("/home/user/b.txt")
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_across_rows_selects_the_range_from_the_pressed_row(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![
+            file(START_DIR, "a.txt", 1),
+            file(START_DIR, "b.txt", 2),
+            file(START_DIR, "c.txt", 3),
+            file(START_DIR, "d.txt", 4),
+        ],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    let start = harness.row_center(&tab_id, "a.txt").expect("the first row");
+    let end = harness.row_center(&tab_id, "c.txt").expect("the third row");
+    harness.drag_between(start, end);
+
+    assert_eq!(
+        harness.selection(&tab_id),
+        ["/home/user/a.txt", "/home/user/b.txt", "/home/user/c.txt"],
+        "the sweep selects the rows between its anchor and the pointer"
+    );
+    assert_eq!(
+        harness.active_path(&tab_id).as_deref(),
+        Some("/home/user/c.txt")
+    );
+    assert_eq!(
+        harness.state(&tab_id, |state| state.selection_mode),
+        Some(true),
+        "sweeping enters selection mode without a toolbar click"
+    );
+    assert!(harness.shown(SELECTION_BAR_ID));
+}
+
+#[gpui_kit::test]
+fn dragging_up_from_below_the_rows_anchors_on_the_first_row_it_meets(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![
+            file(START_DIR, "a.txt", 1),
+            file(START_DIR, "b.txt", 2),
+            file(START_DIR, "c.txt", 3),
+        ],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    let list = harness.bounds(LIST_ID).expect("the entry list is laid out");
+    let last_row = harness.bounds("sftp-row-2").expect("the third row");
+    assert!(
+        list.bottom() > last_row.bottom(),
+        "the list keeps empty space below its rows"
+    );
+    let start = gpui_kit::point(
+        list.left() + gpui_kit::px(40.0),
+        last_row.bottom() + gpui_kit::px(4.0),
+    );
+    let end = harness.row_center(&tab_id, "a.txt").expect("the first row");
+    harness.drag_between(start, end);
+
+    assert_eq!(
+        harness.selection(&tab_id),
+        ["/home/user/a.txt", "/home/user/b.txt", "/home/user/c.txt"],
+        "a blank press anchors on the last row it crosses first and sweeps up"
+    );
+    assert!(harness.shown(SELECTION_BAR_ID));
+}
+
+#[gpui_kit::test]
+fn a_press_below_the_rows_without_a_drag_clears_the_selection(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![file(START_DIR, "a.txt", 1), file(START_DIR, "b.txt", 2)],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    harness.controller().select_all(&tab_id);
+    harness.render();
+    assert_eq!(harness.selection(&tab_id).len(), 2);
+
+    let list = harness.bounds(LIST_ID).expect("the entry list is laid out");
+    let last_row = harness.bounds("sftp-row-1").expect("the second row");
+    let blank = gpui_kit::point(
+        list.left() + gpui_kit::px(40.0),
+        last_row.bottom() + gpui_kit::px(4.0),
+    );
+    harness
+        .visual
+        .simulate_mouse_down(blank, MouseButton::Left, Default::default());
+    harness
+        .visual
+        .simulate_mouse_up(blank, MouseButton::Left, Default::default());
+    harness.render();
+
+    assert!(
+        harness.selection(&tab_id).is_empty(),
+        "a blank press that swept no row clears the selection"
+    );
+    assert_eq!(
+        harness.state(&tab_id, |state| state.selection_mode),
+        Some(false)
+    );
+}
+
+#[gpui_kit::test]
+fn clicking_a_checkbox_checks_its_row(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![file(START_DIR, "a.txt", 1), file(START_DIR, "b.txt", 2)],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    assert!(harness.click(SELECTION_MODE_ID));
+    assert!(harness.click("sftp-row-check-0"));
+
+    assert_eq!(harness.selection(&tab_id), ["/home/user/a.txt"]);
+    assert_eq!(
+        harness.active_path(&tab_id).as_deref(),
+        Some("/home/user/a.txt")
+    );
+    assert!(harness.shown(SELECTION_BAR_ID));
+}
+
+#[gpui_kit::test]
+fn a_press_on_the_checkbox_starts_no_sweep(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![file(START_DIR, "a.txt", 1), file(START_DIR, "b.txt", 2)],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    assert!(harness.click(SELECTION_MODE_ID));
+    harness.render();
+    let checkbox = harness
+        .bounds("sftp-row-check-1")
+        .expect("the second row's checkbox")
+        .center();
+    let first = harness.row_center(&tab_id, "a.txt").expect("the first row");
+    harness.drag_between(checkbox, first);
+
+    assert!(
+        harness.selection(&tab_id).is_empty(),
+        "dragging from a checkbox must not sweep the rows below it"
+    );
+    assert_eq!(
+        harness.state(&tab_id, |state| state.selection_mode),
+        Some(true),
+        "the box's own press leaves selection mode alone"
+    );
+}
+
+#[gpui_kit::test]
+fn enter_toggles_the_active_row_in_selection_mode_and_space_does_too(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![file(START_DIR, "a.txt", 1), file(START_DIR, "b.txt", 2)],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    assert!(harness.click(SELECTION_MODE_ID));
+    assert!(harness.click_row(&tab_id, "a.txt"));
+    assert!(harness.click_row(&tab_id, "b.txt"));
+    assert_eq!(
+        harness.selection(&tab_id),
+        ["/home/user/a.txt", "/home/user/b.txt"]
+    );
+
+    // Enter toggles the focused row instead of opening it while selection
+    // mode is on; Space does the same.
+    harness.press("enter");
+    assert_eq!(
+        harness.selection(&tab_id),
+        ["/home/user/a.txt"],
+        "Enter unchecked the focused b.txt"
+    );
+    harness.press("space");
+    assert_eq!(
+        harness.selection(&tab_id),
+        ["/home/user/a.txt", "/home/user/b.txt"],
+        "Space checked it again"
+    );
+    assert!(
+        harness.dialog(&tab_id).is_none(),
+        "no folder or file opened"
+    );
+}
+
+#[gpui_kit::test]
+fn enter_outside_selection_mode_opens_the_focused_file(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 7)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    assert!(harness.click_row(&tab_id, "notes.txt"));
+    harness.press("enter");
+
+    match harness.dialog(&tab_id) {
+        SftpDialogState::RemoteFileEdit(edit) => {
+            assert_eq!(edit.path, "/home/user/notes.txt");
+        }
+        other => panic!("expected the built-in editor, got {other:?}"),
+    }
+}
+
+#[gpui_kit::test]
+fn a_zero_match_filter_keeps_the_header_and_its_summary(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![file(START_DIR, "a.txt", 1), file(START_DIR, "b.txt", 2)],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    let controller = harness.controller();
+    controller.set_search_query(&tab_id, "*.nomatch".to_owned());
+    harness.render();
+
+    assert_eq!(
+        harness.names(&tab_id).len(),
+        0,
+        "the filter matches nothing"
+    );
+    assert!(
+        harness.shown("sftp-sort-name"),
+        "the column titles stay so the table never jumps"
+    );
+    assert!(
+        harness.shown(SUMMARY_ID),
+        "the last column still says 0 of 2 items"
+    );
+
+    // The option only changes what Enter searches; until the server search
+    // starts, the local filter summary is not the answer to show.
+    controller.toggle_search_recursive(&tab_id);
+    harness.render();
+    assert_eq!(
+        harness.state(&tab_id, |state| state.search.recursive.is_none()),
+        Some(true)
+    );
+    assert!(
+        harness.shown("sftp-sort-owner"),
+        "the local summary waits for the search of subfolders"
+    );
 }
 
 #[gpui_kit::test]
@@ -1051,6 +1346,25 @@ fn copying_a_full_path_writes_it_to_the_clipboard(cx: &mut TestAppContext) {
     );
     assert!(harness.click(crate::sftp_drawer::transfer_bar::STATUS_NOTICE_DISMISS_ID));
     assert!(!harness.shown(crate::sftp_drawer::transfer_bar::STATUS_NOTICE_ID));
+}
+
+#[gpui_kit::test]
+fn f2_opens_the_rename_prompt_for_a_row_that_is_only_focused(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    assert!(harness.click_row(&tab_id, "a.txt"));
+    assert!(harness.selection(&tab_id).is_empty());
+    harness.press("f2");
+
+    match harness.dialog(&tab_id) {
+        SftpDialogState::Rename { entry, .. } => {
+            assert_eq!(entry.path, "/home/user/a.txt");
+        }
+        other => panic!("expected the rename prompt, got {other:?}"),
+    }
 }
 
 #[gpui_kit::test]
@@ -1368,6 +1682,10 @@ mod transfers;
 #[cfg(test)]
 #[path = "parity_window_tests.rs"]
 mod parity;
+
+#[cfg(test)]
+#[path = "pointer_selection_window_tests.rs"]
+mod pointer_selection_window;
 
 #[gpui_kit::test]
 fn dragging_a_column_divider_moves_weight_between_its_pair(cx: &mut TestAppContext) {

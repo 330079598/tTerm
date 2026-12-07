@@ -11,6 +11,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::sftp::view::sort::PERMISSION_BITS;
 use tterm_ui::components::button::Variant;
+use tterm_ui::components::icons::{CHECK, icon};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -133,6 +134,9 @@ fn grid(
                 .children(column_labels.iter().map(|label| {
                     div()
                         .w(px(64.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_size(px(11.0))
                         .text_color(hsla(theme.colors.muted_foreground, 1.0))
                         .child(label.clone())
@@ -205,10 +209,11 @@ fn checkbox(
                 .border(px(1.0))
                 .border_color(hsla(colors.border, 1.0))
                 .when(checked, |checkbox| {
-                    checkbox
-                        .bg(hsla(colors.primary, 1.0))
-                        .text_color(hsla(colors.primary_foreground, 1.0))
-                        .child("✓")
+                    checkbox.bg(hsla(colors.primary, 1.0)).child(icon(
+                        CHECK,
+                        hsla(colors.primary_foreground, 1.0),
+                        10.0,
+                    ))
                 }),
         );
     if !busy {

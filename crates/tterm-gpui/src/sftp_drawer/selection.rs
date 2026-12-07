@@ -43,14 +43,35 @@ impl SftpSelection {
         self.selected_paths.iter().any(|selected| selected == path)
     }
 
-    /// Selects `path` alone and moves the focus and the range anchor to it.
+    /// Moves the focus and the range anchor to `path` without touching what
+    /// is selected.
     ///
-    /// A plain click and every keyboard step use this.
-    pub fn click(&mut self, path: &str) {
-        self.selected_paths.clear();
-        self.selected_paths.push(path.to_owned());
+    /// A press on a row runs this before its click decides the selection, so
+    /// pressing a row in selection mode keeps the rows already checked.
+    pub fn focus(&mut self, path: &str) {
         self.active_path = Some(path.to_owned());
         self.anchor_path = Some(path.to_owned());
+    }
+
+    /// Focuses `path` and drops every selected row, as a plain click outside
+    /// selection mode does.
+    ///
+    /// The WebView's plain click only moves `activePath`, and its selection
+    /// is empty whenever selection mode is off; clearing here keeps that
+    /// invariant even when a path outlives the mode that selected it.
+    pub fn click(&mut self, path: &str) {
+        self.selected_paths.clear();
+        self.focus(path);
+    }
+
+    /// Focuses `path` and keeps it as the only selected row.
+    ///
+    /// A Shift-click without an anchor in the listing selects the clicked
+    /// row alone, as it does in the WebView.
+    fn select_only(&mut self, path: &str) {
+        self.selected_paths.clear();
+        self.selected_paths.push(path.to_owned());
+        self.focus(path);
     }
 
     /// Adds `path` to the selection, or removes it when it is already there.
@@ -78,21 +99,20 @@ impl SftpSelection {
     /// The range follows the order of `entries`, so it works from the last
     /// row back to the first as well as forward. Without an anchor in the
     /// listing, `target_path` becomes both the anchor and the whole
-    /// selection, as a plain click would.
+    /// selection, as a Shift-click from nowhere does.
     pub fn select_range(&mut self, entries: &[SftpDirectoryEntry], target_path: &str) {
         let Some(anchor) = self.anchor_path.clone() else {
-            self.click(target_path);
+            self.select_only(target_path);
             return;
         };
         let Some(from) = entries.iter().position(|entry| entry.path == anchor) else {
-            self.click(target_path);
+            self.select_only(target_path);
             return;
         };
         let Some(to) = entries.iter().position(|entry| entry.path == target_path) else {
             // A row that is not in the listing cannot form a range; the click
             // still selects the row itself.
-            self.selected_paths.clear();
-            self.selected_paths.push(target_path.to_owned());
+            self.select_only(target_path);
             return;
         };
         let (start, end) = if from <= to { (from, to) } else { (to, from) };
@@ -102,6 +122,22 @@ impl SftpSelection {
             .collect();
         self.active_path = Some(target_path.to_owned());
         self.anchor_path = Some(anchor);
+    }
+
+    /// Selects every row from `anchor_path` to `target_path`, inclusive.
+    ///
+    /// A pointer sweep keeps its anchor in the view rather than in this
+    /// model, because a press below the rows starts with no anchor at all.
+    /// This sets the anchor before ranging so the next move still starts from
+    /// the row the sweep reached first.
+    pub fn select_range_from(
+        &mut self,
+        entries: &[SftpDirectoryEntry],
+        anchor_path: &str,
+        target_path: &str,
+    ) {
+        self.anchor_path = Some(anchor_path.to_owned());
+        self.select_range(entries, target_path);
     }
 
     /// Selects every row of `entries`.

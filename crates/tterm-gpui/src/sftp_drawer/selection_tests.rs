@@ -37,22 +37,93 @@ fn visible_paths(state: &SftpDrawerState) -> Vec<String> {
 }
 
 #[test]
-fn a_plain_click_selects_one_row_and_anchors_it() {
+fn a_plain_click_moves_the_focus_without_selecting() {
     let mut selection = SftpSelection::new();
     selection.toggle("/a");
     selection.toggle("/b");
     assert_eq!(selection.len(), 2);
 
     selection.click("/c");
-    assert_eq!(selection.selected_paths, ["/c".to_owned()]);
+    assert!(
+        selection.selected_paths.is_empty(),
+        "outside selection mode a plain click only moves the focus"
+    );
     assert_eq!(selection.active_path.as_deref(), Some("/c"));
     assert_eq!(selection.anchor_path.as_deref(), Some("/c"));
 }
 
 #[test]
+fn a_plain_click_on_a_row_keeps_the_header_quiet() {
+    let mut state = sample_state();
+    state.click_row("/home/user/keep.txt");
+
+    assert!(state.selection.is_empty(), "the header shows no count");
+    assert_eq!(state.selected_path(), Some("/home/user/keep.txt"));
+    assert!(state.selection_entries().is_empty());
+    assert_eq!(
+        state
+            .target_entries()
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect::<Vec<_>>(),
+        vec!["/home/user/keep.txt".to_owned()],
+        "Delete, F2 and the context menu still act on the focused row"
+    );
+}
+
+#[test]
+fn the_first_modifier_click_promotes_the_focused_row() {
+    let mut state = sample_state();
+    state.click_row("/home/user/sub");
+    state.toggle_row("/home/user/keep.txt");
+
+    assert_eq!(
+        state.selection.selected_paths,
+        [
+            "/home/user/sub".to_owned(),
+            "/home/user/keep.txt".to_owned()
+        ],
+        "the row highlighted before the modifier click joins the selection"
+    );
+    assert!(state.selection_mode);
+
+    state.toggle_row("/home/user/.env");
+    assert_eq!(
+        state.selection.selected_paths.len(),
+        3,
+        "later modifier clicks toggle without promoting anything again"
+    );
+}
+
+#[test]
+fn a_pointer_range_keeps_its_explicit_anchor() {
+    let state = sample_state();
+    let mut selection = SftpSelection::new();
+    let rows = &state.visible_entries;
+
+    selection.select_range_from(rows, &rows[0].path, &rows[2].path);
+    assert_eq!(
+        selection.selected_paths,
+        vec![
+            rows[0].path.clone(),
+            rows[1].path.clone(),
+            rows[2].path.clone(),
+        ]
+    );
+    assert_eq!(
+        selection.anchor_path.as_deref(),
+        Some(rows[0].path.as_str())
+    );
+    assert_eq!(
+        selection.active_path.as_deref(),
+        Some(rows[2].path.as_str())
+    );
+}
+
+#[test]
 fn toggling_adds_and_removes_rows_and_moves_the_anchor() {
     let mut selection = SftpSelection::new();
-    selection.click("/a");
+    selection.toggle("/a");
 
     selection.toggle("/b");
     assert_eq!(selection.selected_paths, ["/a".to_owned(), "/b".to_owned()]);
@@ -157,7 +228,7 @@ fn selecting_all_keeps_a_visible_focus_and_moves_an_invisible_one() {
 fn hiding_a_dotfile_prunes_it_and_clears_its_focus() {
     let mut state = sample_state();
     let dotfile = "/home/user/.env".to_owned();
-    state.selection.click(&dotfile);
+    state.selection.toggle(&dotfile);
     state.selection.toggle("/home/user/keep.txt");
     assert_eq!(state.selection.len(), 2);
 
@@ -194,7 +265,7 @@ fn a_context_menu_on_a_selected_row_acts_on_the_whole_selection() {
     let state = sample_state();
     let mut selection = SftpSelection::new();
     let rows = &state.visible_entries;
-    selection.click(&rows[0].path);
+    selection.toggle(&rows[0].path);
     selection.toggle(&rows[1].path);
 
     let targets = selection.target_entries(rows, Some(&rows[0].path));
@@ -264,7 +335,7 @@ fn deleting_a_folder_drops_its_nested_children_from_the_listing() {
 #[test]
 fn a_refresh_keeps_the_selection_and_navigating_clears_it() {
     let mut state = sample_state();
-    state.selection.click("/home/user/keep.txt");
+    state.selection.toggle("/home/user/keep.txt");
     state.selection.toggle("/home/user/.env");
 
     // A refresh answers with the same directory; the rows it dropped go.

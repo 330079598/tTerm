@@ -20,8 +20,8 @@ use std::sync::Arc;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, DragMoveEvent, Entity, ExternalPaths, FocusHandle, MouseMoveEvent,
-    Subscription, UniformListScrollHandle, Window, div, px,
+    AnyElement, App, Bounds, Context, DragMoveEvent, Entity, ExternalPaths, FocusHandle,
+    MouseMoveEvent, Pixels, Subscription, UniformListScrollHandle, Window, div, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::core::session::types::PtyConnectionOptions;
@@ -46,6 +46,21 @@ use super::state::SftpStatusNotice;
 use super::transfer_actions::external_paths;
 use super::transfers::SftpTransferItem;
 use crate::locale::Locale;
+
+#[path = "pointer_selection.rs"]
+mod pointer_selection;
+
+use self::pointer_selection::PointerSweep;
+
+#[cfg(test)]
+#[path = "context_menu_tests.rs"]
+mod context_menu_tests;
+#[cfg(test)]
+#[path = "pointer_selection_tests.rs"]
+mod pointer_selection_tests;
+#[cfg(test)]
+#[path = "row_tests.rs"]
+mod row_tests;
 
 /// The drawer root the window mounts inside the active pane's overlay.
 pub const DRAWER_ID: &str = "sftp-drawer";
@@ -178,6 +193,13 @@ pub struct SftpDrawerView {
     /// The row menu, which the window draws above the drawer.
     pub(super) menu: SftpEntryMenu,
     pub(super) list_scroll: UniformListScrollHandle,
+    /// The list's viewport, measured on every paint so a pointer sweep can
+    /// turn a window position into a row index.
+    pub(super) list_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The press a drag is sweeping rows from, until the button comes up.
+    pub(super) pointer_sweep: Option<PointerSweep>,
+    /// Set once a sweep moved, so the click that ends it does nothing.
+    pub(super) pointer_moved: bool,
     /// The column divider a press is dragging, until the pointer comes up.
     pub(super) column_resize: Option<ColumnResizeDrag>,
     /// The table's width, measured on every paint so a divider drag can turn
@@ -259,6 +281,9 @@ impl SftpDrawerView {
             dialog_focus,
             menu: SftpEntryMenu::new(theme),
             list_scroll: UniformListScrollHandle::new(),
+            list_bounds: Rc::new(Cell::new(None)),
+            pointer_sweep: None,
+            pointer_moved: false,
             column_resize: None,
             table_room: Rc::new(Cell::new(0.0)),
             drag_over: false,

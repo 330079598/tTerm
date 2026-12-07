@@ -24,7 +24,7 @@ use tterm_core::i18n::translate::ArgumentValue;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::internal::api::external::OpenIn;
 use tterm_core::sftp::view::archive::archive_format_of;
-use tterm_ui::components::context_menu::{ContextMenu, MenuAction};
+use tterm_ui::components::context_menu::{ContextMenu, MenuAction, MenuIcon};
 use tterm_ui::tokens::theme::Theme;
 
 use super::dialog_state::SftpContextMenuState;
@@ -535,14 +535,40 @@ impl SftpDrawerView {
     }
 }
 
-/// One text row: its label, the action it runs and whether it is dimmed.
+/// One text row: its label, the action it runs, the icon that action draws
+/// and whether it is dimmed.
 fn row(label: String, action: &str, disabled: bool) -> MenuAction {
     MenuAction {
         label: label.into(),
         action: action.into(),
-        icon: None,
+        icon: menu_icon(action),
         separator: false,
         disabled,
         shortcut: None,
+    }
+}
+
+/// The icon a menu row draws for `action`.
+///
+/// The WebView's menu gives every row a Lucide icon. `MenuIcon` carries the
+/// closest subset of those, so each SFTP action names the one that reads most
+/// like its label: a copy for the path, a download mark for a transfer, an
+/// edit mark for the rows that change a file.
+pub(super) fn menu_icon(action: &str) -> Option<MenuIcon> {
+    match action {
+        COPY_PATH_ACTION => Some(MenuIcon::Copy),
+        REVEAL_ACTION => Some(MenuIcon::Search),
+        CD_ACTION => Some(MenuIcon::Reopen),
+        DOWNLOAD_ACTION => Some(MenuIcon::FileDown),
+        COMPRESS_ACTION => Some(MenuIcon::Duplicate),
+        EXTRACT_ACTION => Some(MenuIcon::MoveOut),
+        EDIT_ACTION => Some(MenuIcon::Edit),
+        OPEN_EDITOR_ACTION => Some(MenuIcon::Edit),
+        OPEN_DEFAULT_ACTION => Some(MenuIcon::Link),
+        OPEN_WITH_ACTION => Some(MenuIcon::Search),
+        RENAME_ACTION => Some(MenuIcon::Edit),
+        PERMISSIONS_ACTION => Some(MenuIcon::Edit),
+        DELETE_ACTION => Some(MenuIcon::Close),
+        _ => None,
     }
 }

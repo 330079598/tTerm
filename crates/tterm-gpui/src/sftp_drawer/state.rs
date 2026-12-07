@@ -333,8 +333,9 @@ impl SftpDrawerState {
     /// Moves the highlighted row by `delta` rows, clamped to the table.
     ///
     /// Without a highlighted row, a forward step starts at the first row and
-    /// a backward step at the last. A step selects the row it lands on alone,
-    /// the way an arrow key in the WebView's table does.
+    /// a backward step at the last. A step only moves the focus, the way an
+    /// arrow key in the WebView's table does; it never changes the selected
+    /// rows.
     pub fn move_selection(&mut self, delta: isize) {
         if self.visible_entries.is_empty() {
             self.selection.clear();
@@ -355,7 +356,7 @@ impl SftpDrawerState {
             .get(next as usize)
             .map(|row| row.path.clone())
         {
-            Some(path) => self.selection.click(&path),
+            Some(path) => self.selection.focus(&path),
             None => self.selection.clear(),
         }
     }
@@ -364,8 +365,19 @@ impl SftpDrawerState {
     pub fn select(&mut self, path: Option<String>) {
         let path = path.filter(|path| self.visible_entries.iter().any(|row| &row.path == path));
         match path {
-            Some(path) => self.selection.click(&path),
+            Some(path) => self.selection.focus(&path),
             None => self.selection.clear(),
+        }
+    }
+
+    /// Moves the focus to `path` without touching the selected rows.
+    ///
+    /// A press on a row runs this before its click decides the selection, so
+    /// pressing a checked row keeps the other checked rows while it becomes
+    /// the keyboard's target.
+    pub fn activate_row(&mut self, path: &str) {
+        if self.visible_entries.iter().any(|row| row.path == path) {
+            self.selection.focus(path);
         }
     }
 
@@ -383,15 +395,36 @@ impl SftpDrawerState {
 
     /// Adds `path` to the selection or removes it, as a Cmd- or Ctrl-click
     /// does.
+    ///
+    /// Entering selection mode from a plain focus promotes that focused row
+    /// into the selection first, so the row highlighted before the modifier
+    /// click stays part of what the user is building.
     pub fn toggle_row(&mut self, path: &str) {
-        if self.visible_entries.iter().any(|row| row.path == path) {
-            self.selection.toggle(path);
+        if !self.visible_entries.iter().any(|row| row.path == path) {
+            return;
         }
+        if !self.selection_mode
+            && let Some(active) = self.selection.active_path.clone()
+            && active != path
+            && !self.selection.contains(&active)
+        {
+            self.selection.toggle(&active);
+        }
+        self.selection_mode = true;
+        self.selection.toggle(path);
+        self.context_menu = None;
     }
 
     /// Extends the selection from the anchor to `path`, as a Shift-click does.
     pub fn select_range_to(&mut self, path: &str) {
         self.selection.select_range(&self.visible_entries, path);
+    }
+
+    /// Extends the selection from an explicit `anchor`, as a pointer sweep
+    /// does; the sweep's anchor can sit outside the selection model.
+    pub fn select_range_from(&mut self, anchor: &str, path: &str) {
+        self.selection
+            .select_range_from(&self.visible_entries, anchor, path);
     }
 
     /// Selects every visible row, entering selection mode.

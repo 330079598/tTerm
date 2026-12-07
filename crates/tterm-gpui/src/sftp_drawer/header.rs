@@ -17,6 +17,7 @@ use tterm_ui::components::icons::{
     FOLDER_SYNC, FOLDER_UP, LIST_CHECKS, LIST_X, ROTATE_CCW, SHIELD, SHIELD_ALERT, SQUARE_TERMINAL,
     TRASH_2, X, icon,
 };
+use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::panel::{DrawerSnapshot, HEADER_HEIGHT, SftpDrawerView};
@@ -475,33 +476,24 @@ impl SftpDrawerView {
         } else {
             keys::sftp::SHOW_HIDDEN
         };
-        let refresh = self.header_button(
-            REFRESH_ID,
-            keys::sftp::REFRESH,
-            ROTATE_CCW,
-            !busy,
-            false,
-            cx,
-        );
-        let refresh = if busy {
-            refresh
-        } else {
-            refresh.on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
-        };
+        // A refresh spins while the directory it asked for arrives, the way
+        // the WebView swaps its icon for a spinner.
+        let refresh = self.refresh_button(snapshot, cx);
+        let new_folder_enabled = !busy && snapshot.has_listing;
         let new_folder = self.header_button(
             NEW_FOLDER_ID,
             keys::sftp::NEW_FOLDER,
             FOLDER_PLUS,
-            !busy,
+            new_folder_enabled,
             false,
             cx,
         );
-        let new_folder = if busy {
-            new_folder
-        } else {
+        let new_folder = if new_folder_enabled {
             new_folder.on_click(
                 cx.listener(|this, _, window, cx| this.open_create_folder_dialog(window, cx)),
             )
+        } else {
+            new_folder
         };
         let hidden_button = self
             .header_button(
@@ -519,7 +511,7 @@ impl SftpDrawerView {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_show_hidden(cx)));
         // An upload waits for the directory it lands in, and a running
         // conflict check already holds a transfer of its own.
-        let upload_enabled = !busy && !snapshot.checking_conflicts;
+        let upload_enabled = !busy && !snapshot.checking_conflicts && snapshot.has_listing;
         let upload_files = self.header_button(
             UPLOAD_FILES_ID,
             keys::sftp::UPLOAD_FILES,
@@ -562,6 +554,34 @@ impl SftpDrawerView {
             .child(hidden_button)
             .child(refresh)
             .child(close)
+    }
+
+    /// The refresh button: a spinner while the directory is on its way, and
+    /// the usual icon when it can be pressed again.
+    fn refresh_button(&self, snapshot: &DrawerSnapshot, cx: &mut Context<Self>) -> Stateful<Div> {
+        if snapshot.loading {
+            let colors = self.theme.colors;
+            let label = self.text(cx, keys::sftp::REFRESH);
+            return div()
+                .id(REFRESH_ID)
+                .debug_selector(|| REFRESH_ID.to_string())
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(BUTTON_SIZE))
+                .rounded(px(4.0))
+                .role(Role::Button)
+                .aria_label(label)
+                .child(spinner(
+                    format!("sftp-refresh-spinner-{}", snapshot.tab_id),
+                    self.working_style,
+                    BUTTON_ICON,
+                    hsla(colors.muted_foreground, 1.0),
+                ));
+        }
+        self.header_button(REFRESH_ID, keys::sftp::REFRESH, ROTATE_CCW, true, false, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
     }
 
     /// The one-pixel rule between two groups of header controls.

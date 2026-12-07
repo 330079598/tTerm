@@ -548,7 +548,8 @@ fn a_recursive_search_streams_matches_and_show_in_folder_reveals_one(cx: &mut Te
             .state(&tab_id, |state| {
                 !state.loading
                     && state.current_path == "/home/user/logs"
-                    && state.selection.selected_paths == ["/home/user/logs/boot.log".to_owned()]
+                    && state.selection.active_path.as_deref() == Some("/home/user/logs/boot.log")
+                    && state.selection.selected_paths.is_empty()
             })
             .unwrap_or(false)
     });

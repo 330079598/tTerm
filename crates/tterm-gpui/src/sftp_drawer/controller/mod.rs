@@ -315,6 +315,13 @@ impl SftpDrawerController {
         }
     }
 
+    /// Moves the focus to one row without changing the selected rows.
+    pub fn activate_row(&self, tab_id: &str, path: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.activate_row(path);
+        }
+    }
+
     /// Adds a row to the selection or removes it, as a Cmd- or Ctrl-click
     /// does.
     pub fn toggle_row(&self, tab_id: &str, path: &str) {
@@ -328,6 +335,14 @@ impl SftpDrawerController {
     pub fn select_range(&self, tab_id: &str, path: &str) {
         if let Some(state) = self.shared().tabs.get_mut(tab_id) {
             state.select_range_to(path);
+        }
+    }
+
+    /// Extends the selection from an explicit anchor, as a pointer sweep
+    /// does.
+    pub fn select_range_from(&self, tab_id: &str, anchor: &str, path: &str) {
+        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
+            state.select_range_from(anchor, path);
         }
     }
 
