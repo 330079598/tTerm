@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use self::custom_themes::{CustomThemeStore, FavoriteThemesWriter};
 #[cfg(test)]
 use self::isolated_writers::echo_local_shells_writer;
 #[cfg(any(test, all(debug_assertions, feature = "automation")))]
@@ -32,6 +33,7 @@ use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::config::theme_file::ThemeSettings;
 use tterm_core::core::blocking::run_blocking;
 use tterm_core::terminal::pty::TerminalShellProfile;
+use tterm_core::theme::types::CustomTheme;
 use tterm_core::workspace::local_shells::types::{DefaultShellSettings, LocalShellChoice};
 /// Writes one normalized scrollback setting through the shared core path.
 pub(crate) type ScrollbackWriter = Arc<dyn Fn(u32) -> Result<(), String> + Send + Sync>;
@@ -174,6 +176,8 @@ pub struct ConfigState {
     shell_list_writer: ShellListWriter,
     default_shell_writer: DefaultShellWriter,
     theme_saver: ThemeSettingsWriter,
+    custom_theme_store: CustomThemeStore,
+    favorite_themes_writer: FavoriteThemesWriter,
     terminal_page_saver: TerminalPageSaver,
     jump_host_info_writer: JumpHostInfoWriter,
     connection_settings_writer: connection::ConnectionSettingsWriter,
@@ -185,6 +189,10 @@ pub struct ConfigState {
     window_appearance_writer: window_appearance::WindowAppearanceWriter,
     detected_shells: Vec<TerminalShellProfile>,
     shell_discovery_started: bool,
+    /// The saved custom themes and preset overrides, in display order.
+    custom_themes: Vec<CustomTheme>,
+    /// Whether a custom-theme edit is still waiting for its store.
+    custom_themes_pending: bool,
     pending: bool,
 }
 
@@ -240,6 +248,9 @@ impl ConfigState {
             Arc::new(tterm_core::config::tab_appearance_file::save_tab_appearance);
         state.window_appearance_writer =
             Arc::new(tterm_core::config::window_appearance_file::save_window_appearance);
+        state.custom_theme_store = CustomThemeStore::persisted();
+        state.favorite_themes_writer =
+            Arc::new(|favorites| tterm_core::config::theme_file::save_favorite_themes(&favorites));
         state
     }
 
@@ -443,6 +454,8 @@ impl ConfigState {
             shell_list_writer: writers.shell_list,
             default_shell_writer: writers.default_shell,
             theme_saver: writers.theme,
+            custom_theme_store: CustomThemeStore::isolated(),
+            favorite_themes_writer: custom_themes::isolated_favorite_themes_writer(),
             terminal_page_saver: writers.final_page,
             jump_host_info_writer: Arc::new(|_| Ok(())),
             connection_settings_writer: Arc::new(|_| Ok(AppConfig::default())),
@@ -455,6 +468,8 @@ impl ConfigState {
             window_appearance_writer: Arc::new(|_| Ok(())),
             detected_shells: Vec::new(),
             shell_discovery_started: false,
+            custom_themes: Vec::new(),
+            custom_themes_pending: false,
             pending: false,
         }
     }
@@ -747,6 +762,7 @@ pub(crate) mod isolated_writers;
 
 mod close_behavior;
 pub mod connection;
+mod custom_themes;
 mod default_proxy;
 pub mod general;
 mod jump_host_info;

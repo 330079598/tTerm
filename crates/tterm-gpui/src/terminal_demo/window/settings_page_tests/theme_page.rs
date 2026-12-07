@@ -4,6 +4,11 @@ use super::*;
 use crate::theme_setting::{
     DARK_GROUP_ID, FOLLOW_SWITCH_ID, LIGHT_GROUP_ID, PRESETS, ThemeSlot, option_id,
 };
+use tterm_core::config::theme_file::ThemeSettings;
+use tterm_core::theme::definitions::get_preset_theme;
+use tterm_core::theme::utils::create_custom_theme_from_preset;
+use tterm_core::themes::service::CustomThemeUpdates;
+use tterm_ui::tokens::color::Hsl;
 
 fn bounds(
     visual: &mut VisualTestContext,
@@ -18,6 +23,24 @@ fn bounds(
 fn open_appearance(harness: &mut Harness<'_>) {
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     click(harness.visual, settings_page::SETTINGS_TAB_APPEARANCE_ID);
+}
+
+fn wait_for_custom_theme_idle(harness: &mut Harness<'_>, config: &Entity<ConfigState>) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let idle = harness
+            .visual
+            .update(|_, cx| !config.read(cx).is_custom_themes_pending());
+        if idle {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the custom theme store"
+        );
+        harness.visual.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn wait_for_theme_idle(harness: &mut Harness<'_>, root: &Entity<Prototype>) {
@@ -132,8 +155,11 @@ fn a_live_theme_change_repaints_existing_inactive_and_future_tabs(cx: &mut TestA
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         let workspace = root.read(cx);
-        let resolved =
-            crate::app_window::theme::resolve(config.read(cx).config(), workspace.system_dark);
+        let resolved = crate::app_window::theme::resolve(
+            config.read(cx).config(),
+            config.read(cx).custom_themes(),
+            workspace.system_dark,
+        );
         assert_eq!(workspace.ui.theme, resolved.ui);
         assert_eq!(workspace.ui.background, resolved.background());
         let page = workspace.ui.settings_page.read(cx);
@@ -142,7 +168,7 @@ fn a_live_theme_change_repaints_existing_inactive_and_future_tabs(cx: &mut TestA
 
         for id in [1, 2, 3] {
             let tab = workspace.tabs.get(id).expect("the tab exists");
-            let palette = resolved.palette_for_tab(tab.saved());
+            let palette = resolved.palette_for_tab(tab.saved(), config.read(cx).custom_themes());
             assert_eq!(tab.view.read(cx).palette(), &palette);
             let binding = tab.binding.as_ref().expect("the tab has a live binding");
             assert_eq!(
@@ -217,8 +243,11 @@ fn a_live_theme_change_repaints_existing_inactive_and_future_tabs(cx: &mut TestA
     });
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
-        let resolved =
-            crate::app_window::theme::resolve(config.read(cx).config(), root.read(cx).system_dark);
+        let resolved = crate::app_window::theme::resolve(
+            config.read(cx).config(),
+            config.read(cx).custom_themes(),
+            root.read(cx).system_dark,
+        );
         let workspace = root.read(cx);
         let tab = workspace.tabs.get(4).expect("future tab");
         assert_eq!(tab.view.entity_id(), future_view);
@@ -433,8 +462,11 @@ fn following_the_system_applies_both_saved_slots_live(cx: &mut TestAppContext) {
             workspace.set_system_dark_for_test(true, cx);
         });
         let workspace = root.read(cx);
-        let resolved =
-            crate::app_window::theme::resolve(synced.read(cx).config(), workspace.system_dark);
+        let resolved = crate::app_window::theme::resolve(
+            synced.read(cx).config(),
+            synced.read(cx).custom_themes(),
+            workspace.system_dark,
+        );
         assert_eq!(resolved.id, "ocean");
         assert_eq!(workspace.ui.theme.id, "ocean");
         let page = workspace.ui.settings_page.read(cx);
@@ -464,8 +496,11 @@ fn following_the_system_applies_both_saved_slots_live(cx: &mut TestAppContext) {
             workspace.set_system_dark_for_test(false, cx);
         });
         let workspace = root.read(cx);
-        let resolved =
-            crate::app_window::theme::resolve(synced.read(cx).config(), workspace.system_dark);
+        let resolved = crate::app_window::theme::resolve(
+            synced.read(cx).config(),
+            synced.read(cx).custom_themes(),
+            workspace.system_dark,
+        );
         assert_eq!(resolved.id, "forest");
         assert_eq!(workspace.ui.theme.id, "forest");
         let tab = workspace.tabs.get(1).expect("first tab");
@@ -505,10 +540,15 @@ fn a_connection_theme_still_overrides_a_live_application_theme_change(cx: &mut T
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         let workspace = root.read(cx);
-        let resolved =
-            crate::app_window::theme::resolve(config.read(cx).config(), workspace.system_dark);
-        let overridden =
-            resolved.palette_for_tab(workspace.tabs.get(1).expect("first tab").saved());
+        let resolved = crate::app_window::theme::resolve(
+            config.read(cx).config(),
+            config.read(cx).custom_themes(),
+            workspace.system_dark,
+        );
+        let overridden = resolved.palette_for_tab(
+            workspace.tabs.get(1).expect("first tab").saved(),
+            config.read(cx).custom_themes(),
+        );
         let forest = tterm_core::theme::definitions::get_preset_theme("forest")
             .expect("the forest theme exists")
             .terminal
@@ -566,6 +606,100 @@ fn toolkit_theme_caret_follows_startup_and_live_theme_switches(cx: &mut TestAppC
         let toolkit = ToolkitTheme::global(cx);
         assert_eq!(toolkit.mode, ThemeMode::Light);
         assert_eq!(toolkit.colors.caret, tterm_ui::caret_color(LIGHT));
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn a_saved_custom_theme_and_its_edits_repaint_the_window_and_every_tab(cx: &mut TestAppContext) {
+    let mut harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+    let config = harness.config.clone();
+
+    let planned = create_custom_theme_from_preset("light", "Custom light", Some("Mine"), 1);
+    harness.visual.update(|_, cx| {
+        drop(config.update(cx, |state, cx| {
+            state.create_custom_themes(vec![planned], cx)
+        }));
+    });
+    wait_for_custom_theme_idle(&mut harness, &config);
+    let custom = harness
+        .visual
+        .update(|_, cx| config.read(cx).custom_themes()[0].clone());
+
+    harness.visual.update(|_, cx| {
+        drop(config.update(cx, |state, cx| {
+            state.save_theme_settings(
+                ThemeSettings {
+                    theme: custom.id.clone(),
+                    follow_system: false,
+                    theme_light: "light".to_string(),
+                    theme_dark: "default".to_string(),
+                },
+                cx,
+            )
+        }));
+    });
+    wait_for_theme_idle(&mut harness, &root);
+
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        assert_eq!(workspace.factory.theme.id, custom.id);
+        assert_eq!(
+            workspace.ui.theme.id,
+            crate::app_window::theme::CUSTOM_UI_THEME_ID
+        );
+        assert_eq!(
+            workspace.ui.theme.colors.background,
+            Hsl::new(0.0, 0.0, 100.0)
+        );
+        assert!(
+            !workspace.ui.theme.uses_dark_variant(),
+            "a saved light theme is not painted as the dark variant"
+        );
+    });
+
+    // Editing the saved theme while it is active must repaint the window and
+    // every tab through the same accepted-change event as a preset choice.
+    let forest = get_preset_theme("forest").expect("the forest preset");
+    harness.visual.update(|_, cx| {
+        drop(config.update(cx, |state, cx| {
+            state.update_custom_theme(
+                custom.id.clone(),
+                CustomThemeUpdates {
+                    colors: Some(forest.colors.clone()),
+                    terminal: Some(forest.terminal.clone()),
+                    ..CustomThemeUpdates::default()
+                },
+                cx,
+            )
+        }));
+    });
+    wait_for_custom_theme_idle(&mut harness, &config);
+
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        let resolved = crate::app_window::theme::resolve(
+            config.read(cx).config(),
+            config.read(cx).custom_themes(),
+            workspace.system_dark,
+        );
+        assert_eq!(resolved.id, custom.id);
+        assert_eq!(workspace.ui.theme, resolved.ui);
+        assert_eq!(
+            workspace.ui.theme.colors.background,
+            Hsl::new(140.0, 25.0, 12.0)
+        );
+        assert!(workspace.ui.theme.uses_dark_variant());
+        for id in [1, 2] {
+            let tab = workspace.tabs.get(id).expect("the tab exists");
+            let palette = resolved.palette_for_tab(tab.saved(), config.read(cx).custom_themes());
+            assert_eq!(tab.view.read(cx).palette(), &palette);
+            assert_eq!(palette, resolved.terminal_palette());
+        }
     });
 
     harness.visual.update(|window, _| window.remove_window());

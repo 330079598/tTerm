@@ -10,6 +10,7 @@ pub mod sftp;
 pub mod shared;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod themes;
 
 /// Every service the commands and background tasks use. Built once in
 /// `setup()` and handed out as `Arc<AppServices>`; it holds no client types so

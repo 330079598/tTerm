@@ -579,7 +579,7 @@ impl TabFactory {
             launch.is_restored(),
         );
         let saved_id = launch.saved_id().to_string();
-        let palette = self.theme.palette_for_tab(&saved);
+        let palette = self.palette_for_tab(&saved, cx);
         let default_shell = launch.is_default_shell();
         let may_resume_agent = launch.may_resume_agent();
         let is_ssh = launch.is_ssh();

@@ -21,7 +21,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::theme::definitions;
 use tterm_core::theme::derivation;
-use tterm_core::theme::types::PRESET_THEME_IDS;
+use tterm_core::theme::types::{CustomTheme, PRESET_THEME_IDS};
 use tterm_ui::tokens::theme::Theme;
 
 use crate::config_state::ConfigState;
@@ -111,9 +111,9 @@ fn description_key(id: &str) -> TranslationKey {
 
 impl EventEmitter<ThemePreviewRequested> for ThemeSetting {}
 
-/// Whether a saved preset or library id is a dark theme.
-fn theme_is_dark(id: &str) -> bool {
-    theme::resolve_theme_id(id)
+/// Whether a saved preset, library or custom theme id is a dark theme.
+fn theme_is_dark(id: &str, custom_themes: &[CustomTheme]) -> bool {
+    theme::resolve_theme_id(id, custom_themes)
         .is_some_and(|resolved| derivation::is_dark_palette(&resolved.terminal))
 }
 
@@ -247,7 +247,7 @@ impl ThemeSetting {
         }
         self.update_system_appearance(window);
         let effective = self.effective_theme(cx);
-        self.library.open(Some(effective.id));
+        self.library.open(Some(effective.id.as_str()));
         self.ensure_library_search(window, cx);
         if let Some(field) = &self.library.search {
             field.update(cx, |state, cx| state.focus(window, cx));
@@ -435,7 +435,11 @@ impl ThemeSetting {
 
     /// Paints one library entry without writing the configuration.
     fn preview_theme_id(&mut self, theme_id: &str, cx: &mut Context<Self>) {
-        let Some(resolved) = theme::resolve_theme_id(theme_id) else {
+        let resolved = {
+            let config = self.config.read(cx);
+            theme::resolve_theme_id(theme_id, config.custom_themes())
+        };
+        let Some(resolved) = resolved else {
             return;
         };
         self.theme = resolved.ui;
@@ -452,7 +456,8 @@ impl ThemeSetting {
     }
 
     fn effective_theme(&self, cx: &App) -> ResolvedTheme {
-        theme::resolve(self.config.read(cx).config(), self.system_dark)
+        let config = self.config.read(cx);
+        theme::resolve(config.config(), config.custom_themes(), self.system_dark)
     }
 
     fn update_system_appearance_from_app(&mut self, cx: &App) {
@@ -502,8 +507,9 @@ impl ThemeSetting {
             // The theme on screen becomes the theme for its own appearance,
             // like the reference page does when Following is turned on.
             let current = self.draft.theme.clone();
-            if theme::resolve_theme_id(&current).is_some() {
-                if theme_is_dark(&current) {
+            let custom_themes = self.config.read(cx).custom_themes();
+            if theme::resolve_theme_id(&current, custom_themes).is_some() {
+                if theme_is_dark(&current, custom_themes) {
                     self.draft.theme_dark = current;
                 } else {
                     self.draft.theme_light = current;
@@ -516,7 +522,8 @@ impl ThemeSetting {
             } else {
                 self.draft.theme_light.clone()
             };
-            self.draft.theme = if theme::resolve_theme_id(&slot).is_some() {
+            let custom_themes = self.config.read(cx).custom_themes();
+            self.draft.theme = if theme::resolve_theme_id(&slot, custom_themes).is_some() {
                 slot
             } else {
                 "default".to_string()

@@ -210,7 +210,8 @@ impl ThemeSetting {
         let (title_size, title_line) = typography.sm();
         let (body_size, body_line) = typography.xs();
         let selected = self.selected_in(slot) == id;
-        let preview = crate::app_window::theme::preset_ui_theme(id);
+        let preview =
+            crate::app_window::theme::preset_ui_theme(id, self.config.read(cx).custom_themes());
         let name = self.text(cx, name_key(id));
         let description = self.text(cx, description_key(id));
         let (tone_key, tone_variant) = preset_tone(id);

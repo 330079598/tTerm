@@ -41,6 +41,7 @@ pub mod sftp;
 pub mod system_integration;
 pub mod tab_appearance;
 pub mod terminal_context;
+pub mod theme_editor;
 pub mod transfer;
 pub mod tunnels;
 pub mod window;

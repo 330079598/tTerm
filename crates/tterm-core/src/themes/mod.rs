@@ -7,6 +7,8 @@ use rusqlite::{Connection, params};
 use serde_json::Value;
 use std::collections::HashSet;
 
+pub mod service;
+
 /// Set once the themes the web view kept in localStorage were taken over.
 /// Until then the table may be missing themes, so sync leaves themes alone.
 const IMPORTED_KEY: &str = "custom_themes.imported";
@@ -102,36 +104,42 @@ fn theme_id(theme: &Value) -> Result<&str, String> {
         .ok_or_else(|| "A theme has no id.".to_string())
 }
 
+/// The saved themes, for a caller already on a blocking worker. On the first
+/// call, `legacy` (the list the web view kept in localStorage) is taken over
+/// when given.
+pub fn load_blocking(legacy: Option<Vec<Value>>) -> Result<Vec<Value>, String> {
+    crate::db::write(|transaction| {
+        if !themes_imported(transaction)? {
+            if let Some(themes) = legacy.as_deref() {
+                let valid: Vec<Value> = themes
+                    .iter()
+                    .filter(|theme| theme_id(theme).is_ok())
+                    .cloned()
+                    .collect();
+                replace_themes(transaction, &dedupe(valid))?;
+            }
+            mark_themes_imported(transaction)?;
+        }
+        list_themes(transaction)
+    })
+}
+
 /// The saved themes. On the first call, `legacy` (the list the web view
 /// kept in localStorage) is taken over when given.
 pub async fn load(legacy: Option<Vec<Value>>) -> Result<Vec<Value>, String> {
-    run_blocking(move || {
-        crate::db::write(|transaction| {
-            if !themes_imported(transaction)? {
-                if let Some(themes) = legacy.as_deref() {
-                    let valid: Vec<Value> = themes
-                        .iter()
-                        .filter(|theme| theme_id(theme).is_ok())
-                        .cloned()
-                        .collect();
-                    replace_themes(transaction, &dedupe(valid))?;
-                }
-                mark_themes_imported(transaction)?;
-            }
-            list_themes(transaction)
-        })
+    run_blocking(move || load_blocking(legacy)).await
+}
+
+/// Replaces every saved theme, for a caller already on a blocking worker.
+pub fn save_blocking(themes: Vec<Value>) -> Result<(), String> {
+    crate::db::write(|transaction| {
+        replace_themes(transaction, &themes)?;
+        mark_themes_imported(transaction)
     })
-    .await
 }
 
 pub async fn save(themes: Vec<Value>) -> Result<(), String> {
-    run_blocking(move || {
-        crate::db::write(|transaction| {
-            replace_themes(transaction, &themes)?;
-            mark_themes_imported(transaction)
-        })
-    })
-    .await
+    run_blocking(move || save_blocking(themes)).await
 }
 
 /// Keeps the last theme of each id, where the first one stood.

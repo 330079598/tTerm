@@ -91,18 +91,18 @@ fn saved_and_new_tabs_resolve_their_connection_theme() {
 
     use crate::app_window::theme::{ResolvedTheme, resolve};
 
-    let theme = resolve(&AppConfig::default(), true);
+    let theme = resolve(&AppConfig::default(), &[], true);
     let mut connection = TabConnection::default();
     connection.set_terminal_theme(Some("ocean".to_string()));
     let mut saved = Tab::new("saved", "Saved", TabType::Terminal);
     saved.set_connection(Some(connection));
 
     assert_eq!(
-        theme.palette_for_tab(&saved),
-        theme.terminal_palette_for(Some("ocean"))
+        theme.palette_for_tab(&saved, &[]),
+        theme.terminal_palette_for(Some("ocean"), &[])
     );
     assert_eq!(
-        theme.palette_for_tab(&Tab::new("new", "New", TabType::Terminal)),
+        theme.palette_for_tab(&Tab::new("new", "New", TabType::Terminal), &[]),
         theme.terminal_palette()
     );
 
@@ -110,6 +110,6 @@ fn saved_and_new_tabs_resolve_their_connection_theme() {
     missing.set_terminal_theme(Some("missing".to_string()));
     let mut saved = Tab::new("missing", "Missing", TabType::Terminal);
     saved.set_connection(Some(missing));
-    assert_eq!(theme.palette_for_tab(&saved), theme.terminal_palette());
+    assert_eq!(theme.palette_for_tab(&saved, &[]), theme.terminal_palette());
     assert_eq!(ResolvedTheme::default(), theme);
 }

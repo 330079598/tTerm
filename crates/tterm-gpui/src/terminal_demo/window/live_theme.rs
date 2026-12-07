@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use tterm_core::events::session_log::SessionLogEvent;
 use tterm_core::services::AppServices;
+use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -25,7 +26,7 @@ use super::tab_context_menu::TabContextMenu;
 use super::template_ui::TemplateUi;
 use super::toast::ToastCenter;
 use super::tunnel_page::TunnelPage;
-use super::{Prototype, broadcast_panel, command_tools};
+use super::{Prototype, TabFactory, broadcast_panel, command_tools};
 use crate::about_dialog::AboutDialog;
 use crate::app_window::Platform;
 use crate::app_window::chrome::buttons::ControlLabels;
@@ -160,6 +161,19 @@ pub(super) fn subscribe_window_appearance(
     cx.subscribe(config, |_, _, _: &WindowAppearanceChanged, cx| {
         cx.notify();
     })
+}
+
+impl TabFactory {
+    /// The ANSI palette for a tab, including the theme of the connection it
+    /// was opened from and the saved custom themes that theme may name.
+    pub(super) fn palette_for_tab(
+        &self,
+        tab: &tterm_core::workspace::tab::Tab,
+        cx: &App,
+    ) -> TerminalPalette {
+        self.theme
+            .palette_for_tab(tab, self.config.read(cx).custom_themes())
+    }
 }
 
 /// The long-lived page entities the window mounts beside its workspaces.
@@ -314,8 +328,19 @@ impl Prototype {
     /// Re-resolves the effective theme after a saved change or a system
     /// appearance change and repaints every open surface in place.
     fn refresh_theme(&mut self, cx: &mut Context<Self>) {
-        let resolved = theme::resolve(self.factory.config.read(cx).config(), self.system_dark);
+        let config = self.factory.config.read(cx);
+        let resolved = theme::resolve(config.config(), config.custom_themes(), self.system_dark);
         self.apply_resolved_theme(resolved, cx);
+    }
+
+    /// The ANSI palette for a saved tab, including the theme of the connection
+    /// it was opened from and the saved custom themes that theme may name.
+    pub(super) fn tab_palette(
+        &self,
+        tab: &tterm_core::workspace::tab::Tab,
+        cx: &App,
+    ) -> TerminalPalette {
+        self.factory.palette_for_tab(tab, cx)
     }
 
     /// Paints one resolved palette across every open surface. A transient
@@ -366,8 +391,9 @@ impl Prototype {
         // Every tab keeps its view, session and draft. A connection theme
         // still wins for its own palette and OSC replies, while the window
         // chrome follows the application theme.
+        let custom_themes = self.factory.config.read(cx).custom_themes().to_vec();
         for (_, tab) in self.tabs.ordered() {
-            let palette = resolved.palette_for_tab(&tab.saved);
+            let palette = resolved.palette_for_tab(&tab.saved, &custom_themes);
             tab.view
                 .update(cx, |view, cx| view.set_palette(palette.clone(), cx));
             if let Some(binding) = &tab.binding {

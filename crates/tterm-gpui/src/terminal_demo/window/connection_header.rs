@@ -562,7 +562,7 @@ impl Prototype {
         let Some(palette) = self
             .tabs
             .get(tab_id)
-            .map(|tab| self.factory.theme.palette_for_tab(&tab.saved))
+            .map(|tab| self.tab_palette(&tab.saved, cx))
         else {
             return;
         };

@@ -98,11 +98,11 @@ fn library_darkness_uses_the_shared_palette_rule() {
         .find(|theme| !theme.is_dark())
         .expect("a light library theme");
 
-    assert!(theme_is_dark(&dark.id));
-    assert!(!theme_is_dark(&light.id));
-    assert!(theme_is_dark("ocean"));
-    assert!(!theme_is_dark("light"));
-    assert!(!theme_is_dark("custom-from-tauri"));
+    assert!(theme_is_dark(&dark.id, &[]));
+    assert!(!theme_is_dark(&light.id, &[]));
+    assert!(theme_is_dark("ocean", &[]));
+    assert!(!theme_is_dark("light", &[]));
+    assert!(!theme_is_dark("custom-from-tauri", &[]));
 }
 
 #[test]
