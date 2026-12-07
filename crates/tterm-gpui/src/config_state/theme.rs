@@ -73,7 +73,7 @@ impl ConfigState {
         })
     }
 
-    fn apply_theme_settings(&mut self, saved: &ThemeSettings) {
+    pub(super) fn apply_theme_settings(&mut self, saved: &ThemeSettings) {
         self.config.theme = saved.theme.clone();
         self.config.theme_follow_system = saved.follow_system;
         self.config.theme_light = saved.theme_light.clone();

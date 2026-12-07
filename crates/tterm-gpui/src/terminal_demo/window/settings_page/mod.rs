@@ -60,7 +60,7 @@ use crate::proxy_setting::ProxySetting;
 use crate::scrollback_setting::{ScrollbackPageSubmit, ScrollbackSetting};
 use crate::security_setting::SecuritySetting;
 use crate::tab_appearance_setting::TabAppearanceSetting;
-use crate::theme_setting::ThemeSetting;
+use crate::theme_setting::{ThemeSetting, ThemeSettingEvent};
 use crate::window_appearance_setting::WindowAppearanceSetting;
 
 pub(super) const SETTINGS_PAGE_ID: &str = "settings-page";
@@ -114,7 +114,13 @@ pub(super) enum SettingsPageEvent {
     /// A groups row asks to edit a saved SSH profile.
     EditProfile(String),
     /// A page operation wants its message shown as a window toast.
-    Toast { message: String, destructive: bool },
+    Toast {
+        message: String,
+        description: Option<String>,
+        destructive: bool,
+    },
+    /// The Appearance page asks the system browser to open a URL.
+    OpenUrl(String),
 }
 
 impl EventEmitter<SettingsPageEvent> for SettingsPage {}
@@ -163,9 +169,11 @@ pub(super) struct SettingsPage {
     _font_submit: Option<Subscription>,
     _scrollback_submit: Option<Subscription>,
     _appearance_submit: Option<Subscription>,
-    /// The requests the General page and the groups page raise for the window.
+    /// The requests the General page, the groups page and the Appearance
+    /// page raise for the window.
     _general_events: Option<Subscription>,
     _profile_groups_events: Option<Subscription>,
+    _theme_events: Option<Subscription>,
 }
 
 impl SettingsPage {
@@ -317,6 +325,7 @@ impl SettingsPage {
             _appearance_submit: None,
             _general_events: None,
             _profile_groups_events: None,
+            _theme_events: None,
         }
     }
 
@@ -345,6 +354,9 @@ impl SettingsPage {
                 return true;
             }
             if self.dismiss_proxies_dialog(window, cx) {
+                return true;
+            }
+            if self.dismiss_theme_dialog(window, cx) {
                 return true;
             }
             if self.theme_setting.read(cx).library_open() {
@@ -428,6 +440,27 @@ impl SettingsPage {
                 },
             ));
         }
+        if self._theme_events.is_none() {
+            let theme_setting = self.theme_setting.clone();
+            self._theme_events = Some(cx.subscribe_in(
+                &theme_setting,
+                window,
+                |_page, _, event: &ThemeSettingEvent, _window, cx| {
+                    cx.emit(match event {
+                        ThemeSettingEvent::Toast {
+                            title,
+                            description,
+                            destructive,
+                        } => SettingsPageEvent::Toast {
+                            message: title.clone(),
+                            description: description.clone(),
+                            destructive: *destructive,
+                        },
+                        ThemeSettingEvent::OpenUrl(url) => SettingsPageEvent::OpenUrl(url.clone()),
+                    });
+                },
+            ));
+        }
         let Some(profile_groups) = self.profile_groups.clone() else {
             return;
         };
@@ -448,6 +481,7 @@ impl SettingsPage {
                             destructive,
                         } => SettingsPageEvent::Toast {
                             message: message.clone(),
+                            description: None,
                             destructive: *destructive,
                         },
                     });

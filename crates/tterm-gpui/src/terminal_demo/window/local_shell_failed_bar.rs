@@ -240,7 +240,7 @@ impl Prototype {
         let Some(binding) = tab.binding.clone() else {
             return;
         };
-        let palette = self.factory.theme.palette_for_tab(&tab.saved);
+        let palette = self.tab_palette(&tab.saved, cx);
         let options = match options {
             Ok(options) => options,
             Err(reason) => {

@@ -1,12 +1,28 @@
 //! Live palette updates for the settings route and its editors.
 
-use gpui_kit::Context;
+use gpui_kit::{AnyElement, Context, Window};
 use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::tokens::theme::Theme;
 
-use super::SettingsPage;
+use super::{SettingsPage, SettingsTab};
 
 impl SettingsPage {
+    /// Whether the theme page may close without losing a pending write.
+    pub(super) fn theme_can_close(&self, cx: &gpui_kit::App) -> bool {
+        self.theme_setting.read(cx).can_close(cx)
+    }
+
+    /// Offers Escape to the theme editor or a theme dialog. Returns whether
+    /// it was consumed.
+    pub(super) fn dismiss_theme_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.theme_setting.read(cx).dialog_open() {
+            return false;
+        }
+        self.theme_setting
+            .update(cx, |setting, cx| setting.dismiss_dialog(window, cx));
+        true
+    }
+
     /// The live theme editor, so the window can subscribe to its transient
     /// previews without reaching through the page's private fields.
     pub(crate) fn theme_setting_entity(
@@ -75,4 +91,30 @@ impl SettingsPage {
         self.theme_setting
             .update(cx, |setting, cx| setting.set_system_dark(system_dark, cx));
     }
+}
+
+/// The Appearance page's modal, mounted above the page only while its tab is
+/// showing, so Escape and tab switches never leave it over another page.
+pub(super) fn theme_dialog(
+    page: &mut SettingsPage,
+    window: &mut Window,
+    cx: &mut Context<SettingsPage>,
+) -> Option<AnyElement> {
+    if page.active_tab != SettingsTab::Appearance {
+        return None;
+    }
+    page.theme_setting
+        .update(cx, |setting, cx| setting.dialog(window, cx))
+}
+
+/// The theme importer's modal, mounted beside the editor for the same reason.
+pub(super) fn theme_import_dialog(
+    page: &mut SettingsPage,
+    cx: &mut Context<SettingsPage>,
+) -> Option<AnyElement> {
+    if page.active_tab != SettingsTab::Appearance {
+        return None;
+    }
+    page.theme_setting
+        .update(cx, |setting, _| setting.import_element())
 }

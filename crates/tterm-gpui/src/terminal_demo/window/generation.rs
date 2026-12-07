@@ -51,7 +51,7 @@ impl Prototype {
         let padding = self.factory.shared_padding(cx);
         let initial = self.factory.config.read(cx).config().clone();
         let palette = match self.tabs.get(tab_id) {
-            Some(tab) => self.factory.theme.palette_for_tab(&tab.saved),
+            Some(tab) => self.tab_palette(&tab.saved, cx),
             None => return false,
         };
         let session_nonce = attachment.session_nonce();

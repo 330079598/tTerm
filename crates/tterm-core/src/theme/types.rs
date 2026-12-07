@@ -243,6 +243,20 @@ impl CustomTheme {
         }
     }
 
+    /// Replaces the interface colors and drops the raw object a normalized
+    /// theme carried, so the new colors are what serializes.
+    pub(crate) fn set_colors(&mut self, colors: ThemeColors) {
+        self.colors = colors;
+        self.raw_colors = None;
+    }
+
+    /// Replaces the terminal palette and drops the raw object a normalized
+    /// theme carried, so the new palette is what serializes.
+    pub(crate) fn set_terminal(&mut self, terminal: PaletteText) {
+        self.terminal = terminal;
+        self.raw_terminal = None;
+    }
+
     /// The object a normalize pass should write back for the colors.
     pub(crate) fn raw_colors(&self) -> Option<&RawObject> {
         self.raw_colors.as_ref()

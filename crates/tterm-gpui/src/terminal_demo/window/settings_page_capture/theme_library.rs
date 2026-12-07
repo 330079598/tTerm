@@ -208,6 +208,7 @@ fn capture_gallery(
             .find(|theme| theme.name == theme_name)
             .ok_or_else(|| format!("{theme_name} is not in the bundled theme library"))?
             .id,
+        &[],
     )
     .ok_or_else(|| format!("{theme_name} does not resolve to a palette"))?;
     context

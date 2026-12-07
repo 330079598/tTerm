@@ -352,14 +352,17 @@ fn assert_workspace_theme(
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         let workspace = root.read(cx);
-        let resolved =
-            crate::app_window::theme::resolve(config.read(cx).config(), workspace.system_dark);
+        let resolved = crate::app_window::theme::resolve(
+            config.read(cx).config(),
+            config.read(cx).custom_themes(),
+            workspace.system_dark,
+        );
         assert_eq!(resolved.id, choice.id);
         assert_eq!(workspace.ui.theme.id, choice.id);
         assert_eq!(workspace.ui.theme, resolved.ui);
         for id in [1, 2] {
             let tab = workspace.tabs.get(id).expect("the tab exists");
-            let palette = resolved.palette_for_tab(tab.saved());
+            let palette = resolved.palette_for_tab(tab.saved(), config.read(cx).custom_themes());
             assert_eq!(tab.view.read(cx).palette(), &palette);
             assert_eq!(
                 tab.binding

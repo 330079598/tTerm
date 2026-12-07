@@ -13,6 +13,8 @@ pub mod custom;
 pub mod definitions;
 /// Turning terminal schemes into palettes and interface colors.
 pub mod derivation;
+/// The colour math of the theme editor, ported from `colorUtils.ts`.
+pub mod editor_colors;
 /// Reading theme files written by other terminals.
 pub mod import;
 /// Shared theme value types.

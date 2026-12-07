@@ -53,9 +53,9 @@ fn every_library_entry_is_in_exactly_one_tone_filter() {
     use tterm_core::theme::catalog::load_theme_catalog;
 
     let catalog = load_theme_catalog().expect("the bundled theme library");
-    let all = visible_themes(catalog, "", ThemeFilter::All);
-    let dark = visible_themes(catalog, "", ThemeFilter::Dark);
-    let light = visible_themes(catalog, "", ThemeFilter::Light);
+    let all = visible_themes(catalog, "", ThemeFilter::All, &[]);
+    let dark = visible_themes(catalog, "", ThemeFilter::Dark, &[]);
+    let light = visible_themes(catalog, "", ThemeFilter::Light, &[]);
 
     assert_eq!(all.len(), catalog.len());
     assert!(!dark.is_empty(), "the library has dark themes");
@@ -73,13 +73,13 @@ fn search_matches_every_word_of_a_name_case_insensitively() {
     let catalog = load_theme_catalog().expect("the bundled theme library");
     let sample = catalog.first().expect("a bundled theme");
     let word = sample.name.to_lowercase();
-    let matches = visible_themes(catalog, &word.to_uppercase(), ThemeFilter::All);
+    let matches = visible_themes(catalog, &word.to_uppercase(), ThemeFilter::All, &[]);
     assert!(
         matches.iter().any(|theme| theme.id == sample.id),
         "the name search finds its own theme"
     );
     assert!(
-        visible_themes(catalog, "no-such-theme-anywhere", ThemeFilter::All).is_empty(),
+        visible_themes(catalog, "no-such-theme-anywhere", ThemeFilter::All, &[]).is_empty(),
         "an unmatched name leaves an empty list"
     );
 }
@@ -98,11 +98,11 @@ fn library_darkness_uses_the_shared_palette_rule() {
         .find(|theme| !theme.is_dark())
         .expect("a light library theme");
 
-    assert!(theme_is_dark(&dark.id));
-    assert!(!theme_is_dark(&light.id));
-    assert!(theme_is_dark("ocean"));
-    assert!(!theme_is_dark("light"));
-    assert!(!theme_is_dark("custom-from-tauri"));
+    assert!(theme_is_dark(&dark.id, &[]));
+    assert!(!theme_is_dark(&light.id, &[]));
+    assert!(theme_is_dark("ocean", &[]));
+    assert!(!theme_is_dark("light", &[]));
+    assert!(!theme_is_dark("custom-from-tauri", &[]));
 }
 
 #[test]
@@ -110,12 +110,12 @@ fn the_neutral_presets_are_recommended_and_the_expressive_ones_are_not() {
     use tterm_ui::components::badge::BadgeVariant;
 
     for id in ["default", "light"] {
-        let (key, variant) = view::preset_tone(id);
+        let (key, variant) = cards::preset_tone(id);
         assert_eq!(key, keys::window_appearance::THEME_RECOMMENDED, "{id}");
         assert_eq!(variant, BadgeVariant::Secondary, "{id}");
     }
     for id in ["ocean", "forest", "sunset", "ubuntu"] {
-        let (key, variant) = view::preset_tone(id);
+        let (key, variant) = cards::preset_tone(id);
         assert_eq!(key, keys::window_appearance::THEME_EXPRESSIVE, "{id}");
         assert_eq!(variant, BadgeVariant::Outline, "{id}");
     }
@@ -131,4 +131,106 @@ fn every_preset_has_its_own_description() {
         assert!(!seen.contains(&key), "{id} reuses a description");
         seen.push(key);
     }
+}
+
+#[test]
+fn the_favorites_filter_matches_only_the_starred_themes() {
+    use super::library::{ThemeFilter, visible_themes};
+    use tterm_core::theme::catalog::load_theme_catalog;
+
+    let catalog = load_theme_catalog().expect("the bundled theme library");
+    let first = catalog.first().expect("a bundled theme");
+    let second = catalog.get(1).expect("a second bundled theme");
+    let favorites = vec![first.id.clone(), second.id.clone()];
+    let visible = visible_themes(catalog, "", ThemeFilter::Favorites, &favorites);
+
+    assert_eq!(visible.len(), 2);
+    assert!(visible.iter().any(|theme| theme.id == first.id));
+    assert!(visible.iter().any(|theme| theme.id == second.id));
+    assert!(
+        visible_themes(catalog, "", ThemeFilter::Favorites, &[]).is_empty(),
+        "no stars means an empty favorites list"
+    );
+    assert_eq!(
+        ThemeFilter::Favorites.selector(),
+        super::library::LIBRARY_FAVORITES_ID
+    );
+}
+
+#[test]
+fn a_save_to_the_inactive_slot_still_names_its_appearance() {
+    use super::slot_select::{SlotOption, SlotOptions, prepend_missing, selected_index, signature};
+
+    let mut options = vec![SlotOption {
+        id: "light".to_string(),
+        name: "Light".to_string(),
+    }];
+    prepend_missing(&mut options, "light", "Light".to_string());
+    assert_eq!(options.len(), 1, "the saved value is not listed twice");
+    prepend_missing(&mut options, "catalog:Dracula", "Dracula".to_string());
+    assert_eq!(options[0].id, "catalog:Dracula");
+    assert_eq!(selected_index(&options, "light"), 1);
+    assert_eq!(selected_index(&options, "missing"), 0);
+
+    let lists = SlotOptions {
+        light: options,
+        dark: Vec::new(),
+    };
+    let base = signature(&lists, 0, 0);
+    assert_eq!(base, signature(&lists, 0, 0));
+    assert_ne!(base, signature(&lists, 1, 0));
+    let mut renamed = lists.clone();
+    renamed.light[0].name = "Mine".to_string();
+    assert_ne!(base, signature(&renamed, 0, 0));
+}
+
+#[test]
+fn the_card_and_dialog_actions_have_stable_selectors() {
+    use super::cards;
+    use super::dialogs;
+
+    assert_eq!(
+        format!("{}{}", cards::CUSTOM_DELETE_PREFIX, "mine"),
+        "settings-theme-custom-delete-mine"
+    );
+    assert_eq!(
+        format!("{}{}", cards::PRESET_RESTORE_PREFIX, "ocean"),
+        "settings-theme-preset-restore-ocean"
+    );
+    assert_eq!(
+        format!("{}{}", cards::LIBRARY_STAR_PREFIX, "catalog:Dracula"),
+        "settings-theme-library-star-catalog:Dracula"
+    );
+    assert_eq!(
+        format!(
+            "{}{}",
+            super::library::LIBRARY_ROW_STAR_PREFIX,
+            "catalog:Dracula"
+        ),
+        "settings-theme-library-row-star-catalog:Dracula"
+    );
+    assert_eq!(
+        dialogs::DUPLICATE_DIALOG_ID,
+        "settings-theme-duplicate-dialog"
+    );
+    assert_eq!(dialogs::DELETE_DIALOG_ID, "settings-theme-delete-dialog");
+    assert_eq!(cards::PRESETS_TOGGLE_ID, "settings-theme-presets-toggle");
+}
+
+#[test]
+fn a_palette_colour_falls_back_when_the_value_is_missing() {
+    use super::palette_preview::{hsl_color, palette_color};
+    use tterm_ui::tokens::color::Hsl;
+
+    let fallback = Hsl::new(200.0, 50.0, 40.0);
+    assert_eq!(
+        palette_color("", fallback),
+        tterm_ui::tokens::gpui::hsla(fallback, 1.0)
+    );
+    assert_eq!(
+        palette_color("#ff0000", fallback),
+        tterm_ui::tokens::gpui::hsla(Hsl::new(0.0, 100.0, 50.0), 1.0)
+    );
+    assert_eq!(hsl_color("210 40% 20%"), Hsl::new(210.0, 40.0, 20.0));
+    assert_eq!(hsl_color("not a colour"), Hsl::new(0.0, 0.0, 0.0));
 }

@@ -41,6 +41,7 @@ pub mod sftp;
 pub mod system_integration;
 pub mod tab_appearance;
 pub mod terminal_context;
+pub mod theme_editor;
 pub mod transfer;
 pub mod tunnels;
 pub mod window;
@@ -57,6 +58,7 @@ translation_keys! {
     COMMON_LOADING => "common.loading",
     COMMON_RETRY => "common.retry",
     COMMON_DELETE => "common.delete",
+    COMMON_ERROR => "common.error",
     ERRORS_CONFIG_SAVE_FAILED => "errors.configSaveFailed",
     SECRET_STORAGE_MASTER_PASSWORD => "secretStorage.masterPassword",
     SECRET_STORAGE_UNLOCK => "secretStorage.unlock",

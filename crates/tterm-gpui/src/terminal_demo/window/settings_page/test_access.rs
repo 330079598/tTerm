@@ -278,6 +278,32 @@ impl SettingsPage {
     }
 
     #[cfg(test)]
+    pub(crate) fn theme_editor_open(&self, cx: &App) -> bool {
+        self.theme_setting.read(cx).editor_open()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn theme_import_open(&self, cx: &App) -> bool {
+        self.theme_setting.read(cx).import_open()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn theme_import(
+        &self,
+        cx: &App,
+    ) -> Option<gpui_kit::Entity<crate::theme_setting::import_dialog::ThemeImportDialog>> {
+        self.theme_setting.read(cx).import_entity()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn theme_editor(
+        &self,
+        cx: &App,
+    ) -> Option<gpui_kit::Entity<crate::theme_setting::editor::ThemeEditor>> {
+        self.theme_setting.read(cx).editor_entity()
+    }
+
+    #[cfg(test)]
     pub(crate) fn theme_error(&self, cx: &App) -> Option<String> {
         self.theme_setting.read(cx).error().map(str::to_string)
     }
@@ -323,5 +349,13 @@ impl SettingsPage {
     #[cfg(test)]
     pub(crate) fn theme_library_selected(&self, cx: &App) -> Option<String> {
         self.theme_setting.read(cx).library_selected()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn theme_dialog_error(&self, cx: &App) -> Option<String> {
+        self.theme_setting
+            .read(cx)
+            .dialog_error()
+            .map(str::to_string)
     }
 }

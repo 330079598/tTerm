@@ -62,6 +62,7 @@ impl Prototype {
             }
             SettingsPageEvent::Toast {
                 message,
+                description,
                 destructive,
             } => {
                 let variant = if destructive {
@@ -69,8 +70,9 @@ impl Prototype {
                 } else {
                     ToastVariant::Default
                 };
-                self.push_toast(variant, message, None, cx);
+                self.push_toast(variant, message, description, cx);
             }
+            SettingsPageEvent::OpenUrl(url) => (self.factory.link_opener)(url, cx),
         }
     }
 

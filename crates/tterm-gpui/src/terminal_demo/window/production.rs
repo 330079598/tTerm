@@ -83,7 +83,18 @@ pub(crate) fn run_window(
         let locale = cx.new(|_| Locale::new(language));
         #[cfg(target_os = "macos")]
         let menu_app_name = app_name.clone();
-        let config = cx.new(|_| ConfigState::new(app_config, &services.shared.runtime));
+        // The theme is part of the first frame, so the saved themes load
+        // before the window exists; a failed read keeps the built-in themes
+        // instead of delaying the launch.
+        let custom_themes = tterm_core::themes::service::load_custom_themes_blocking(None)
+            .unwrap_or_else(|error| {
+                eprintln!("tterm-gpui: failed to load custom themes, using none: {error}");
+                Vec::new()
+            });
+        let startup_custom_themes = custom_themes.clone();
+        let config = cx.new(|_| {
+            ConfigState::with_custom_themes(app_config, &services.shared.runtime, custom_themes)
+        });
         config.update(cx, |state, cx| state.discover_shells(cx));
         LocaleGlobal::set(cx, locale.clone());
         tterm_terminal_view::view::bind_keys(cx);
@@ -112,7 +123,11 @@ pub(crate) fn run_window(
                     keymap,
                     locale,
                     config,
-                    theme: theme::resolve(&theme_config, is_dark_appearance(window.appearance())),
+                    theme: theme::resolve(
+                        &theme_config,
+                        &startup_custom_themes,
+                        is_dark_appearance(window.appearance()),
+                    ),
                 };
                 cx.new(|cx| Prototype::new(cx, startup, geometry))
             },
