@@ -32,7 +32,7 @@ use tterm_ui::tokens::palette::DARK;
 use super::rows::{
     self, CLEAR_HISTORY, COPY, COPY_COMMAND_OUTPUT, COPY_LINK, FIND, MenuShortcuts, MenuState,
     OPEN_LINK, PASTE, RESET_TERMINAL, SAVE, SAVE_CONTENTS, TOGGLE_COMPOSER,
-    TOGGLE_KEYWORD_HIGHLIGHT,
+    TOGGLE_KEYWORD_HIGHLIGHT, ZMODEM_RECEIVE, ZMODEM_SEND,
 };
 use super::{LinkOpener, PaneContextMenu};
 use crate::locale::{Locale, LocaleGlobal};
@@ -507,6 +507,8 @@ fn a_plain_pane_lists_every_row_in_the_webviews_order(cx: &mut TestAppContext) {
             PASTE,
             FIND,
             TOGGLE_COMPOSER,
+            ZMODEM_SEND,
+            ZMODEM_RECEIVE,
             SAVE_CONTENTS,
         ]
         .iter()
@@ -531,6 +533,9 @@ fn a_plain_pane_lists_every_row_in_the_webviews_order(cx: &mut TestAppContext) {
             (FIND.to_owned(), false),
             (TOGGLE_COMPOSER.to_owned(), false),
             (String::new(), true),
+            (ZMODEM_SEND.to_owned(), false),
+            (ZMODEM_RECEIVE.to_owned(), false),
+            (String::new(), true),
             (SAVE_CONTENTS.to_owned(), false),
             (RESET_TERMINAL.to_owned(), false),
             (CLEAR_HISTORY.to_owned(), false),
@@ -546,6 +551,8 @@ fn a_plain_pane_lists_every_row_in_the_webviews_order(cx: &mut TestAppContext) {
             Some(MenuIcon::Paste),
             Some(MenuIcon::Search),
             Some(MenuIcon::Edit),
+            Some(MenuIcon::Upload),
+            Some(MenuIcon::Download),
             Some(MenuIcon::FileDown),
         ],
         "every row keeps the icon the WebView draws"
@@ -572,6 +579,8 @@ fn a_link_adds_open_and_copy_rows_ahead_of_the_clipboard_ones(cx: &mut TestAppCo
                 PASTE.to_owned(),
                 FIND.to_owned(),
                 TOGGLE_COMPOSER.to_owned(),
+                ZMODEM_SEND.to_owned(),
+                ZMODEM_RECEIVE.to_owned(),
                 SAVE_CONTENTS.to_owned(),
                 RESET_TERMINAL.to_owned(),
                 CLEAR_HISTORY.to_owned(),
@@ -710,6 +719,9 @@ fn an_ssh_pane_offers_the_agent_integration_row_and_a_local_one_does_not(cx: &mu
                 (FIND.to_owned(), false),
                 (TOGGLE_COMPOSER.to_owned(), false),
                 (String::new(), true),
+                (ZMODEM_SEND.to_owned(), false),
+                (ZMODEM_RECEIVE.to_owned(), false),
+                (String::new(), true),
                 (SAVE_CONTENTS.to_owned(), false),
                 (super::rows::AGENT_INTEGRATION.to_owned(), false),
                 (RESET_TERMINAL.to_owned(), false),
@@ -805,6 +817,72 @@ fn the_highlight_and_compose_rows_follow_the_state_they_act_on(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn the_zmodem_rows_sit_between_the_compose_bar_and_the_contents_row(cx: &mut TestAppContext) {
+    english(cx);
+    let mac = cfg!(target_os = "macos");
+    let mut config = PersistedKeymapConfig::default();
+    config.bindings.insert(
+        "zmodem.sendFiles".to_owned(),
+        Some(vec!["mod+shift+u".to_owned()]),
+    );
+    config.bindings.insert(
+        "zmodem.receiveFiles".to_owned(),
+        Some(vec!["mod+shift+z".to_owned()]),
+    );
+    let shortcuts = MenuShortcuts::read(&KeymapRouter::new(&config, mac));
+    let rows = cx.update(|cx| {
+        rows::rows(
+            None,
+            &MenuState {
+                shortcuts,
+                ..MenuState::default()
+            },
+            cx,
+        )
+    });
+
+    let send = find(&rows, ZMODEM_SEND);
+    assert_eq!(send.label.to_string(), "Send files with ZMODEM (rz)");
+    assert_eq!(send.icon, Some(MenuIcon::Upload));
+    assert!(!send.disabled, "a ZMODEM row works on any live session");
+    assert_eq!(
+        send.shortcut.as_ref().map(ToString::to_string),
+        Some(format_chord("mod+shift+u", mac)),
+        "the row shows the chord the keymap binds"
+    );
+    let receive = find(&rows, ZMODEM_RECEIVE);
+    assert_eq!(receive.label.to_string(), "Receive files with ZMODEM (sz)");
+    assert_eq!(receive.icon, Some(MenuIcon::Download));
+    assert!(!receive.disabled);
+    assert_eq!(
+        receive.shortcut.as_ref().map(ToString::to_string),
+        Some(format_chord("mod+shift+z", mac))
+    );
+
+    let position = rows
+        .iter()
+        .position(|row| row.action == ZMODEM_SEND)
+        .expect("the send row is listed");
+    assert_eq!(
+        rows[position - 1].action.to_string(),
+        "",
+        "a divider splits the compose row from the ZMODEM rows"
+    );
+    assert_eq!(rows[position - 2].action.to_string(), TOGGLE_COMPOSER);
+    assert_eq!(
+        rows[position + 2].action.to_string(),
+        "",
+        "a divider follows"
+    );
+    assert_eq!(rows[position + 3].action.to_string(), SAVE_CONTENTS);
+
+    // The defaults leave both actions unbound, so their rows carry no chord.
+    let unbound = cx.update(|cx| rows::rows(None, &MenuState::default(), cx));
+    assert!(find(&unbound, ZMODEM_SEND).shortcut.is_none());
+    assert!(find(&unbound, ZMODEM_RECEIVE).shortcut.is_none());
+}
+
+#[gpui_kit::test]
 fn every_shortcut_comes_from_the_keymap(cx: &mut TestAppContext) {
     english(cx);
     let mac = cfg!(target_os = "macos");
@@ -836,6 +914,11 @@ fn every_shortcut_comes_from_the_keymap(cx: &mut TestAppContext) {
         Some(format_chord("mod+shift+k", mac).as_str())
     );
     assert_eq!(shortcuts.reset, None, "Reset ships unbound");
+    assert_eq!(shortcuts.zmodem_send, None, "ZMODEM send ships unbound");
+    assert_eq!(
+        shortcuts.zmodem_receive, None,
+        "ZMODEM receive ships unbound"
+    );
 
     let row = cx.update(|cx| {
         let state = MenuState {

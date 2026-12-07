@@ -26,7 +26,8 @@ pub(super) fn register_actions(router: &KeymapRouter) {
         TerminalFind, TerminalNextCommand, TerminalPreviousCommand, TerminalReset,
         TerminalSaveSelection, TerminalToggleComposer, TerminalZoomIn, TerminalZoomOut,
         TerminalZoomReset, WorkspaceMovePaneToNewTab, WorkspaceNewTab, WorkspaceRestoreSingleGroup,
-        WorkspaceSplitBelow, WorkspaceSplitRight, WorkspaceTogglePaneZoom,
+        WorkspaceSplitBelow, WorkspaceSplitRight, WorkspaceTogglePaneZoom, ZmodemReceiveFiles,
+        ZmodemSendFiles,
     };
     for action in [
         WorkspaceNewTab,
@@ -56,6 +57,8 @@ pub(super) fn register_actions(router: &KeymapRouter) {
         TerminalPreviousCommand,
         TerminalNextCommand,
         TerminalCopyLastCommandOutput,
+        ZmodemSendFiles,
+        ZmodemReceiveFiles,
     ]
     .into_iter()
     .chain(FOCUS_ACTIONS)

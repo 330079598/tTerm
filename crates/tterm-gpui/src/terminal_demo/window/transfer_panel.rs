@@ -26,6 +26,7 @@ use crate::locale::Locale;
 use crate::sftp_drawer::controller::transfer_retry::{TransferLifecycleEvent, TransferObserver};
 use crate::sftp_drawer::panel::SftpDrawerView;
 use crate::transfer_manager::store::TransferRetry;
+use crate::transfer_manager::store::cancel::CancelTarget;
 use crate::transfer_manager::{
     CancelHook, CloseHook, RetryHook, TransferManagerHooks, TransferManagerView,
 };
@@ -74,12 +75,17 @@ fn new_transfer_manager(
     sftp_drawer.update(cx, |drawer, _| drawer.set_transfer_observer(observer));
     let controller = sftp_drawer.read(cx).controller();
     // Cancelling needs no drawer and no tab: the manager's row names the id
-    // the service registered, and the controller keeps the operations.
-    let on_cancel: CancelHook = Rc::new(move |id, is_remote, _cx| {
-        if is_remote {
-            controller.cancel_remote_operation(&id);
-        } else {
-            controller.cancel_transfer_by_id(&id);
+    // the service registered, and the controller keeps the operations. A
+    // ZMODEM row names the session it ran on instead, because that protocol
+    // is cancelled through its own service.
+    let cancelling = cx.weak_entity();
+    let on_cancel: CancelHook = Rc::new(move |id, target, cx| match target {
+        CancelTarget::Sftp => controller.cancel_transfer_by_id(&id),
+        CancelTarget::RemoteOperation => controller.cancel_remote_operation(&id),
+        CancelTarget::Zmodem { tab_id } => {
+            let _ = cancelling.update(cx, |prototype, cx| {
+                prototype.cancel_zmodem_transfer(&tab_id, cx);
+            });
         }
     });
     let retrying = cx.weak_entity();

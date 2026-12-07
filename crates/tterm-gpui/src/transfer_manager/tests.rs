@@ -19,6 +19,9 @@ use tterm_core::events::sftp::upload::{
     UploadBatchCompleteEvent, UploadBatchStartEvent, UploadItemCompleteEvent,
     UploadItemProgressEvent, UploadItemStartEvent,
 };
+use tterm_core::events::zmodem::{
+    TransferCompletePayload, TransferEvent, TransferProgressPayload, TransferStartPayload,
+};
 use tterm_core::i18n::language::Language;
 use tterm_core::sftp::conflict::ConflictPolicy;
 use tterm_core::sftp::view::transfer::{TransferDirection, TransferKind, TransferStatus};
@@ -33,6 +36,7 @@ use super::item::{
 use super::panel::{
     TRANSFER_BACKDROP_ID, TRANSFER_CLEAR_COMPLETED_ID, TRANSFER_CLOSE_ID, TRANSFER_PANEL_ID,
 };
+use super::store::cancel::CancelTarget;
 use super::store::{
     DownloadBatchRegistration, PanelRow, PanelSection, TransferRetry, TransferStore,
 };
@@ -292,6 +296,44 @@ fn batch_registration(id: &str) -> DownloadBatchRegistration {
     }
 }
 
+fn zmodem_start(
+    transfer_id: &str,
+    direction: &'static str,
+    file_size: u64,
+    size_unknown: bool,
+) -> TransferEvent {
+    TransferEvent::Start(TransferStartPayload {
+        transfer_id: transfer_id.to_owned(),
+        direction,
+        file_name: format!("{transfer_id}.bin"),
+        file_size,
+        local_path: format!("/local/{transfer_id}.bin"),
+        size_unknown,
+    })
+}
+
+fn zmodem_progress(transfer_id: &str, transferred: u64, speed: u64) -> TransferEvent {
+    TransferEvent::Progress(TransferProgressPayload {
+        transfer_id: transfer_id.to_owned(),
+        transferred,
+        speed,
+    })
+}
+
+fn zmodem_complete(
+    transfer_id: &str,
+    success: bool,
+    cancelled: bool,
+    error: Option<&str>,
+) -> TransferEvent {
+    TransferEvent::Complete(TransferCompletePayload {
+        transfer_id: transfer_id.to_owned(),
+        success,
+        cancelled,
+        error: error.map(str::to_owned),
+    })
+}
+
 #[cfg(test)]
 mod store_tests {
     use super::*;
@@ -373,7 +415,7 @@ mod store_tests {
         store.apply_sftp_event_at(&upload_child_start("tab", "cancel", "x2"), 3200);
         assert_eq!(
             store.mark_cancelled("cancel", 3300),
-            Some(("cancel".to_owned(), false))
+            Some(("cancel".to_owned(), CancelTarget::Sftp))
         );
         assert_eq!(
             store.task("cancel").map(|task| task.status),
@@ -518,11 +560,11 @@ mod store_tests {
             1000,
         );
         let task = store.task("zip").expect("the compress");
-        assert!(task.is_remote_cancel);
+        assert_eq!(task.cancel, CancelTarget::RemoteOperation);
         assert_eq!(task.status, TransferStatus::Transferring);
         assert_eq!(
             store.mark_cancelled("zip", 2000),
-            Some(("zip".to_owned(), true))
+            Some(("zip".to_owned(), CancelTarget::RemoteOperation))
         );
         assert_eq!(
             store.task("zip").map(|task| task.status),
@@ -725,11 +767,128 @@ mod store_tests {
             "100 transfers took too long"
         );
     }
+
+    #[test]
+    fn a_zmodem_transfer_starts_progresses_and_completes() {
+        let mut store = TransferStore::new();
+        store.apply_zmodem_event_at("gpui-0", &zmodem_start("z1", "upload", 1000, false), 1000);
+        let task = store.task("z1").expect("the ZMODEM upload");
+        assert_eq!(task.tab_id, "gpui-0");
+        assert_eq!(task.direction, TransferDirection::Upload);
+        assert_eq!(task.file_name, "z1.bin");
+        assert_eq!(task.remote_path, "z1.bin", "the peer reports no path");
+        assert_eq!(task.local_path, "/local/z1.bin");
+        assert_eq!(task.file_size, 1000);
+        assert_eq!(task.status, TransferStatus::Transferring);
+        assert!(!task.size_unknown);
+        assert!(task.retry.is_none(), "the peer's invite is gone");
+        assert_eq!(
+            task.cancel,
+            CancelTarget::Zmodem {
+                tab_id: "gpui-0".to_owned()
+            }
+        );
+
+        store.apply_zmodem_event_at("gpui-0", &zmodem_progress("z1", 400, 2000), 1100);
+        let task = store.task("z1").expect("the running upload");
+        assert_eq!(task.transferred, 400);
+        assert_eq!(task.speed, 2000.0, "the protocol measured the speed");
+        assert_eq!(task.status, TransferStatus::Transferring);
+
+        store.apply_zmodem_event_at("gpui-0", &zmodem_complete("z1", true, false, None), 1200);
+        let task = store.task("z1").expect("the finished upload");
+        assert_eq!(task.status, TransferStatus::Completed);
+        assert_eq!(task.transferred, 1000, "the last bytes fill the bar");
+        assert_eq!(task.speed, 0.0);
+        assert_eq!(task.end_ms, Some(1200));
+
+        store.apply_zmodem_event_at("gpui-0", &zmodem_start("z2", "download", 10, false), 1300);
+        assert_eq!(
+            store.task("z2").map(|task| task.direction),
+            Some(TransferDirection::Download)
+        );
+    }
+
+    #[test]
+    fn zmodem_progress_is_throttled_like_a_sftp_sample() {
+        let mut store = TransferStore::new();
+        store.apply_zmodem_event_at("tab", &zmodem_start("z", "download", 1000, false), 1000);
+        store.apply_zmodem_event_at("tab", &zmodem_progress("z", 100, 10), 1000);
+        store.apply_zmodem_event_at("tab", &zmodem_progress("z", 200, 20), 1020);
+        assert_eq!(store.task("z").map(|task| task.transferred), Some(100));
+        store.apply_zmodem_event_at("tab", &zmodem_progress("z", 300, 30), 1049);
+        assert_eq!(store.task("z").map(|task| task.transferred), Some(100));
+        store.apply_zmodem_event_at("tab", &zmodem_progress("z", 400, 40), 1050);
+        assert_eq!(store.task("z").map(|task| task.transferred), Some(400));
+        // The last bytes always pass, even one millisecond after the last
+        // sample, so a throttled transfer still reaches its end.
+        store.apply_zmodem_event_at("tab", &zmodem_progress("z", 1000, 50), 1051);
+        assert_eq!(store.task("z").map(|task| task.transferred), Some(1000));
+    }
+
+    #[test]
+    fn a_zmodem_sender_without_a_size_keeps_the_bytes_it_received() {
+        let mut store = TransferStore::new();
+        store.apply_zmodem_event_at("tab", &zmodem_start("x", "download", 0, true), 1000);
+        let task = store.task("x").expect("the XMODEM receive");
+        assert!(task.size_unknown);
+        assert_eq!(task.file_size, 0);
+
+        store.apply_zmodem_event_at("tab", &zmodem_progress("x", 700, 5), 1100);
+        store.apply_zmodem_event_at("tab", &zmodem_complete("x", true, false, None), 1200);
+        let task = store.task("x").expect("the finished receive");
+        assert_eq!(task.status, TransferStatus::Completed);
+        assert!(task.size_unknown, "no total was ever reported");
+        assert_eq!(task.file_size, 0);
+        assert_eq!(task.transferred, 700, "the arrived bytes stay visible");
+    }
+
+    #[test]
+    fn a_zmodem_completion_reports_cancellation_and_failure() {
+        let mut store = TransferStore::new();
+        store.apply_zmodem_event_at("tab", &zmodem_start("c", "upload", 100, false), 1000);
+        store.apply_zmodem_event_at("tab", &zmodem_complete("c", false, true, None), 1100);
+        let cancelled = store.task("c").expect("the cancelled upload");
+        assert_eq!(cancelled.status, TransferStatus::Cancelled);
+        assert!(cancelled.error.is_none());
+        assert_eq!(cancelled.end_ms, Some(1100));
+
+        store.apply_zmodem_event_at("tab", &zmodem_start("f", "download", 100, false), 1000);
+        store.apply_zmodem_event_at(
+            "tab",
+            &zmodem_complete("f", false, false, Some("the link was lost")),
+            1200,
+        );
+        let failed = store.task("f").expect("the failed download");
+        assert_eq!(failed.status, TransferStatus::Failed);
+        assert_eq!(failed.error.as_deref(), Some("the link was lost"));
+        assert_eq!(failed.speed, 0.0);
+        assert!(store.task("f").is_some_and(|task| task.retry.is_none()));
+    }
+
+    #[test]
+    fn cancelling_a_zmodem_row_names_its_session() {
+        let mut store = TransferStore::new();
+        store.apply_zmodem_event("gpui-3", &zmodem_start("z", "upload", 10, false));
+        assert_eq!(
+            store.mark_cancelled("z", 2000),
+            Some((
+                "z".to_owned(),
+                CancelTarget::Zmodem {
+                    tab_id: "gpui-3".to_owned()
+                }
+            ))
+        );
+        assert_eq!(
+            store.task("z").map(|task| task.status),
+            Some(TransferStatus::Cancelled)
+        );
+    }
 }
 
 /// The hooks a window test records calls through.
 struct HookLog {
-    cancels: Rc<RefCell<Vec<(String, bool)>>>,
+    cancels: Rc<RefCell<Vec<(String, CancelTarget)>>>,
     retries: Rc<RefCell<Vec<(String, TransferRetry)>>>,
     closes: Rc<Cell<usize>>,
 }
@@ -742,8 +901,8 @@ impl HookLog {
         let hooks = TransferManagerHooks {
             on_cancel: {
                 let cancels = Rc::clone(&cancels);
-                Rc::new(move |id: String, remote: bool, _cx: &mut App| {
-                    cancels.borrow_mut().push((id, remote));
+                Rc::new(move |id: String, target: CancelTarget, _cx: &mut App| {
+                    cancels.borrow_mut().push((id, target));
                 })
             },
             on_retry: {
@@ -849,6 +1008,16 @@ impl<'a> Harness<'a> {
         self.render();
     }
 
+    fn emit_zmodem(&mut self, tab_id: &str, event: TransferEvent) {
+        let manager = self.manager.clone();
+        self.visual.update(|_, cx| {
+            manager.update(cx, |view, cx| {
+                view.handle_zmodem_event(tab_id, &event, cx);
+            });
+        });
+        self.render();
+    }
+
     fn read<R>(&mut self, f: impl FnOnce(&TransferManagerView) -> R) -> R {
         self.manager.read_with(self.visual, |view, _| f(view))
     }
@@ -931,7 +1100,7 @@ fn cancel_and_retry_buttons_forward_the_window_hooks(cx: &mut TestAppContext) {
     assert!(harness.click(&format!("{TRANSFER_ITEM_CANCEL_PREFIX}cancel-me")));
     assert_eq!(
         harness.log.cancels.borrow().as_slice(),
-        [("cancel-me".to_owned(), false)]
+        [("cancel-me".to_owned(), CancelTarget::Sftp)]
     );
     assert_eq!(
         harness.read(|view| view.store.task("cancel-me").map(|task| task.status)),
@@ -1007,5 +1176,61 @@ fn one_hundred_active_transfers_render_inside_the_open_panel(cx: &mut TestAppCon
     assert!(
         started.elapsed().as_secs() < 5,
         "100 transfer cards took too long to render"
+    );
+}
+
+#[gpui_kit::test]
+fn zmodem_events_draw_rows_and_cancel_through_the_zmodem_hook(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.emit_zmodem("gpui-0", zmodem_start("z1", "upload", 1000, false));
+    assert!(harness.shown(TRANSFER_TRIGGER_ID));
+    harness.open();
+    assert!(harness.shown(&format!("{TRANSFER_ITEM_PREFIX}z1")));
+
+    harness.emit_zmodem("gpui-0", zmodem_progress("z1", 500, 4096));
+    assert_eq!(
+        harness.read(|view| view.store.summary().progress),
+        Some(0.5)
+    );
+    harness.emit_zmodem("gpui-0", zmodem_complete("z1", true, false, None));
+    assert_eq!(
+        harness.read(|view| view.store.task("z1").map(|task| task.status)),
+        Some(TransferStatus::Completed)
+    );
+    assert!(
+        !harness.shown(&format!("{TRANSFER_ITEM_RETRY_PREFIX}z1")),
+        "a ZMODEM transfer has no peer left to retry"
+    );
+
+    // A failed transfer keeps its remove button and its error, but still
+    // offers no retry.
+    harness.emit_zmodem("gpui-0", zmodem_start("f", "download", 10, false));
+    harness.emit_zmodem(
+        "gpui-0",
+        zmodem_complete("f", false, false, Some("the link was lost")),
+    );
+    assert_eq!(
+        harness.read(|view| view.store.task("f").and_then(|task| task.error.clone())),
+        Some("the link was lost".to_owned())
+    );
+    assert!(!harness.shown(&format!("{TRANSFER_ITEM_RETRY_PREFIX}f")));
+
+    // Cancelling a running row reports the ZMODEM target, not an SFTP one.
+    harness.emit_zmodem("gpui-0", zmodem_start("z2", "upload", 10, false));
+    let cancel = format!("{TRANSFER_ITEM_CANCEL_PREFIX}z2");
+    assert!(harness.shown(&cancel));
+    assert!(harness.click(&cancel));
+    assert_eq!(
+        harness.log.cancels.borrow().as_slice(),
+        [(
+            "z2".to_owned(),
+            CancelTarget::Zmodem {
+                tab_id: "gpui-0".to_owned()
+            }
+        )]
+    );
+    assert_eq!(
+        harness.read(|view| view.store.task("z2").map(|task| task.status)),
+        Some(TransferStatus::Cancelled)
     );
 }

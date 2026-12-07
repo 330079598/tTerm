@@ -1,9 +1,8 @@
 //! The rows of the terminal pane's context menu.
 //!
 //! The order, the icons, the chords and the rules that disable a row come from
-//! `useTerminalContextMenu.ts`. ZMODEM is left out because the GPUI client has no
-//! ZMODEM support yet, so no row here is dead. The menu draws a separator as
-//! its own row, so a divider is an extra entry rather than a flag.
+//! `useTerminalContextMenu.ts`. The menu draws a separator as its own row, so
+//! a divider is an extra entry rather than a flag.
 
 use gpui_kit::{App, SharedString};
 use tterm_core::i18n::keys;
@@ -31,6 +30,10 @@ pub(super) const PASTE: &str = "paste";
 pub(super) const FIND: &str = "find";
 /// The action id of the compose bar row, which shows or hides it.
 pub(super) const TOGGLE_COMPOSER: &str = "toggle-composer";
+/// The action id of the Send Files via ZMODEM row.
+pub(super) const ZMODEM_SEND: &str = "zmodem-send";
+/// The action id of the Receive Files via ZMODEM row.
+pub(super) const ZMODEM_RECEIVE: &str = "zmodem-receive";
 /// The action id of the Save Contents row.
 pub(super) const SAVE_CONTENTS: &str = "save-contents";
 /// The action id of the AI agent integration row.
@@ -82,6 +85,8 @@ pub(super) struct MenuShortcuts {
     pub(super) paste: Option<String>,
     pub(super) find: Option<String>,
     pub(super) toggle_composer: Option<String>,
+    pub(super) zmodem_send: Option<String>,
+    pub(super) zmodem_receive: Option<String>,
     pub(super) reset: Option<String>,
     pub(super) clear: Option<String>,
 }
@@ -96,6 +101,8 @@ impl MenuShortcuts {
             paste: chord(keymap, KeymapActionId::TerminalPaste),
             find: chord(keymap, KeymapActionId::CommandLibraryOpen),
             toggle_composer: chord(keymap, KeymapActionId::TerminalToggleComposer),
+            zmodem_send: chord(keymap, KeymapActionId::ZmodemSendFiles),
+            zmodem_receive: chord(keymap, KeymapActionId::ZmodemReceiveFiles),
             reset: chord(keymap, KeymapActionId::TerminalReset),
             clear: chord(keymap, KeymapActionId::TerminalClear),
         }
@@ -170,6 +177,19 @@ pub(super) fn rows(link_uri: Option<&str>, state: &MenuState, cx: &App) -> Vec<M
             chords.toggle_composer.as_deref(),
         ));
     }
+    rows.push(separator());
+    rows.push(row(
+        label(cx, keys::terminal_context::ZMODEM_SEND),
+        ZMODEM_SEND,
+        Some(MenuIcon::Upload),
+        chords.zmodem_send.as_deref(),
+    ));
+    rows.push(row(
+        label(cx, keys::terminal_context::ZMODEM_RECEIVE),
+        ZMODEM_RECEIVE,
+        Some(MenuIcon::Download),
+        chords.zmodem_receive.as_deref(),
+    ));
     rows.push(separator());
     rows.push(row(
         label(cx, keys::terminal_context::SAVE_CONTENTS),

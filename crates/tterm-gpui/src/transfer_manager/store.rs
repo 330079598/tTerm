@@ -10,8 +10,11 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub mod cancel;
 mod events;
+mod zmodem;
 
+use self::cancel::CancelTarget;
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::sftp::conflict::ConflictPolicy;
 use tterm_core::sftp::view::transfer::{
@@ -130,8 +133,8 @@ pub struct TransferTask {
     pub parallelism: u32,
     /// What to run again after a failure or a cancellation.
     pub retry: Option<TransferRetry>,
-    /// Whether cancelling this row invokes a remote operation cancel.
-    pub is_remote_cancel: bool,
+    /// Which service call cancelling this row makes.
+    pub cancel: CancelTarget,
 }
 
 /// The section a flattened panel row belongs to.
@@ -284,7 +287,7 @@ impl TransferStore {
                 remote_path: remote_path.to_owned(),
                 local_path: local_path.to_owned(),
             }),
-            is_remote_cancel: false,
+            cancel: CancelTarget::Sftp,
         };
         self.upsert(task);
         true
@@ -325,7 +328,7 @@ impl TransferStore {
                 local_parent_path: registration.local_parent_path,
                 conflict_policy: registration.conflict_policy,
             }),
-            is_remote_cancel: false,
+            cancel: CancelTarget::Sftp,
         };
         self.upsert(task);
         true
@@ -364,7 +367,11 @@ impl TransferStore {
             resumed_from: 0,
             parallelism: 0,
             retry: None,
-            is_remote_cancel: is_remote_operation(direction),
+            cancel: if is_remote_operation(direction) {
+                CancelTarget::RemoteOperation
+            } else {
+                CancelTarget::Sftp
+            },
         };
         self.upsert(task);
         true
@@ -441,17 +448,17 @@ impl TransferStore {
     }
 
     /// Marks an active transfer cancelled and reports what the window should
-    /// ask the service to cancel: its id and whether it is a remote command.
+    /// ask the service to cancel: its id and which service owns it.
     ///
     /// A batch marks its still-active children cancelled too, so a cancelled
     /// folder never leaves files that look like they are still moving.
-    pub fn mark_cancelled(&mut self, id: &str, now_ms: u64) -> Option<(String, bool)> {
-        let (is_remote, batch_id) = {
+    pub fn mark_cancelled(&mut self, id: &str, now_ms: u64) -> Option<(String, CancelTarget)> {
+        let (cancel, batch_id) = {
             let task = self.task(id)?;
             if !task.status.is_active() {
                 return None;
             }
-            (task.is_remote_cancel, task.batch_id.clone())
+            (task.cancel.clone(), task.batch_id.clone())
         };
         if let Some(task) = self.task_mut(id) {
             task.status = TransferStatus::Cancelled;
@@ -475,7 +482,7 @@ impl TransferStore {
         if let Some(parent_id) = batch_id {
             self.sync_batch(&parent_id, None);
         }
-        Some((id.to_owned(), is_remote))
+        Some((id.to_owned(), cancel))
     }
 
     /// Removes one transfer, and every child when it is a batch.

@@ -18,6 +18,7 @@ use tterm_core::events::sftp::upload::{
 };
 use tterm_core::sftp::view::transfer::{TransferDirection, TransferStatus};
 
+use super::cancel::CancelTarget;
 use super::{TransferRetry, TransferStore, TransferTask, measured_speed};
 
 impl TransferStore {
@@ -53,7 +54,7 @@ impl TransferStore {
                 remote_base_path: payload.remote_base_path.clone(),
                 conflict_policy: payload.conflict_policy,
             }),
-            is_remote_cancel: false,
+            cancel: CancelTarget::Sftp,
         };
         self.upsert(task);
     }
@@ -89,7 +90,7 @@ impl TransferStore {
                 local_path: payload.local_path.clone(),
                 remote_path: payload.remote_path.clone(),
             }),
-            is_remote_cancel: false,
+            cancel: CancelTarget::Sftp,
         };
         self.upsert(task);
         if let Some(batch_id) = &payload.batch_id {
@@ -198,7 +199,7 @@ impl TransferStore {
                 remote_path: payload.remote_path.clone(),
                 local_path: payload.local_path.clone(),
             }),
-            is_remote_cancel: false,
+            cancel: CancelTarget::Sftp,
         };
         self.upsert(task);
         self.sync_batch(&payload.batch_id, Some(TransferStatus::Transferring));
@@ -324,7 +325,7 @@ impl TransferStore {
             resumed_from: 0,
             parallelism: 0,
             retry: None,
-            is_remote_cancel: false,
+            cancel: CancelTarget::Sftp,
         };
         self.upsert(task);
     }

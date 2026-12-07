@@ -2164,6 +2164,7 @@
       "sendArmedDescription": "请在此终端中运行 rz，启动后会弹出文件选择框。",
       "receiveArmedTitle": "已准备好通过 ZMODEM 接收",
       "receiveArmedDescription": "请在此终端中运行 sz <文件>，文件将保存到 ZMODEM 下载目录。",
+      "noSessionDescription": "此标签页没有活动会话，请重新连接后再试。",
       "armFailedTitle": "无法启动 ZMODEM"
     }
   },

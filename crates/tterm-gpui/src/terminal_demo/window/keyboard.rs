@@ -10,6 +10,7 @@ use super::picker::TabPicker;
 use super::split_state::{Edge, FOCUS_ACTIONS};
 use super::tab_close_guard::CloseKind;
 use super::terminal_font::FONT_ZOOM_STEP;
+use super::zmodem::ZmodemManualDirection;
 
 /// Whether a key press is the one that reconnects a closed SSH tab.
 ///
@@ -374,6 +375,16 @@ impl Prototype {
             }
             KeymapActionId::TerminalToggleComposer => self.toggle_command_composer(window, cx),
             KeymapActionId::TerminalFind => self.open_search(window, cx),
+            // The ZMODEM actions arm detection for the active pane's next
+            // `rz`/`sz` invite; the backend does the rest on its own.
+            KeymapActionId::ZmodemSendFiles => {
+                let active = self.tabs.active_id();
+                self.arm_zmodem_manual_detect(active, ZmodemManualDirection::Send, cx);
+            }
+            KeymapActionId::ZmodemReceiveFiles => {
+                let active = self.tabs.active_id();
+                self.arm_zmodem_manual_detect(active, ZmodemManualDirection::Receive, cx);
+            }
             KeymapActionId::TerminalClear => {
                 let active = self.tabs.active_id();
                 self.clear_terminal_history(active, window, cx);

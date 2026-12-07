@@ -112,6 +112,7 @@ pub(super) mod tunnel_page;
 mod tunnel_page_flow_tests;
 #[cfg(test)]
 mod tunnel_page_tests;
+mod zmodem;
 use failed_tab::{FailedTab, failed, saved_agent_resume};
 use history::{history_capacity, subscribe_history};
 use live_theme::{Subscriptions, WindowUi, is_dark_appearance};
@@ -218,6 +219,8 @@ pub(super) struct Prototype {
     /// The command each automatically named local tab runs, shown as its title
     /// while it runs.
     running_commands: tab_titles::RunningCommands,
+    /// The seam every ZMODEM send and the transfer panel go through.
+    zmodem: zmodem::ZmodemController,
 }
 
 struct TabFactory {
@@ -412,6 +415,7 @@ impl Prototype {
             remote_agent_dialog: None,
             home_directory: tab_titles::home_directory(),
             running_commands: Default::default(),
+            zmodem: Default::default(),
         };
         // A restored shell may already know its directory, which names its tab.
         prototype.refresh_local_titles(cx);

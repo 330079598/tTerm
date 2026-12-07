@@ -11,10 +11,12 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Render, ScrollHandle, Window, div};
 use tterm_core::events::sftp::SftpEvent;
+use tterm_core::events::zmodem::TransferEvent;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::sftp::view::transfer::TransferDirection;
 use tterm_ui::tokens::theme::Theme;
 
+use self::store::cancel::CancelTarget;
 use self::store::{DownloadBatchRegistration, TransferRetry, TransferStore, now_unix_ms};
 use crate::locale::Locale;
 
@@ -26,9 +28,8 @@ pub mod trigger;
 #[cfg(test)]
 mod tests;
 
-/// Cancels one transfer, given its id and whether it is a remote command that
-/// needs the remote-operation cancel instead of the upload cancel.
-pub type CancelHook = Rc<dyn Fn(String, bool, &mut App)>;
+/// Cancels one transfer, given its id and the service that owns it.
+pub type CancelHook = Rc<dyn Fn(String, CancelTarget, &mut App)>;
 /// Re-runs a failed or cancelled transfer from its recorded inputs.
 pub type RetryHook = Rc<dyn Fn(String, TransferRetry, &mut App)>;
 /// Restores the terminal's focus after the panel closes.
@@ -132,6 +133,22 @@ impl TransferManagerView {
         }
         self.after_store_change(cx);
         true
+    }
+
+    /// Folds one ZMODEM transfer event into the transfer list.
+    ///
+    /// Auto-detected ZMODEM transfers start and finish on the backend, so
+    /// these events are the only registration they get; the tab is the
+    /// session the protocol ran on, and its cancel goes back to the ZMODEM
+    /// service rather than the SFTP controller.
+    pub fn handle_zmodem_event(
+        &mut self,
+        tab_id: &str,
+        event: &TransferEvent,
+        cx: &mut Context<Self>,
+    ) {
+        self.store.apply_zmodem_event(tab_id, event);
+        self.after_store_change(cx);
     }
 
     /// Registers a single-file download the caller is about to start.
@@ -240,8 +257,8 @@ impl TransferManagerView {
 
     /// Cancels one row and forwards the request to the window.
     pub(super) fn cancel_task(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some((id, is_remote)) = self.store.mark_cancelled(id, now_unix_ms()) {
-            (self.hooks.on_cancel)(id, is_remote, cx);
+        if let Some((id, target)) = self.store.mark_cancelled(id, now_unix_ms()) {
+            (self.hooks.on_cancel)(id, target, cx);
             self.after_store_change(cx);
         }
     }

@@ -16,4 +16,6 @@ translation_keys! {
     MANUAL_RECEIVE_ARMED_DESC => "zmodem.manual.receiveArmedDescription",
     // The banner shown when arming the manual transfer itself failed.
     MANUAL_ARM_FAILED_TITLE => "zmodem.manual.armFailedTitle",
+    // The description naming a tab that has no live session to arm.
+    MANUAL_ARM_NO_SESSION_DESC => "zmodem.manual.noSessionDescription",
 }

@@ -30,6 +30,12 @@ impl super::Prototype {
         services: &AppServices,
         cx: &mut Context<Self>,
     ) -> bool {
+        // ZMODEM never reaches the pane's own model: a send request opens the
+        // file picker, and every transfer update belongs to the window's
+        // transfer panel, whichever tab is in sight.
+        if let AppEvent::Zmodem(event) = &event {
+            return self.handle_zmodem_event(event, cx);
+        }
         // A local shell's directory names its tab, and the event carries the
         // generation that reported it, so a stale watcher cannot rename a
         // restarted tab.

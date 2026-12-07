@@ -14,9 +14,10 @@ use super::LinkOpener;
 use super::rows::{
     AGENT_INTEGRATION, CLEAR_HISTORY, COPY, COPY_COMMAND_OUTPUT, COPY_LINK, FIND, MenuShortcuts,
     OPEN_LINK, PASTE, RESET_TERMINAL, SAVE, SAVE_CONTENTS, TOGGLE_COMPOSER,
-    TOGGLE_KEYWORD_HIGHLIGHT,
+    TOGGLE_KEYWORD_HIGHLIGHT, ZMODEM_RECEIVE, ZMODEM_SEND,
 };
 use crate::terminal_demo::window::Prototype;
+use crate::terminal_demo::window::zmodem::ZmodemManualDirection;
 
 /// The tab a menu belongs to, when the workspace drew it.
 #[derive(Clone)]
@@ -152,6 +153,8 @@ impl MenuTargets {
             SAVE => self.save_selected_command(window, cx),
             FIND => self.find_in_command_library(window, cx),
             TOGGLE_COMPOSER => self.toggle_composer(window, cx),
+            ZMODEM_SEND => self.arm_zmodem_manual_detect(ZmodemManualDirection::Send, cx),
+            ZMODEM_RECEIVE => self.arm_zmodem_manual_detect(ZmodemManualDirection::Receive, cx),
             SAVE_CONTENTS => self.save_contents(window, cx),
             AGENT_INTEGRATION => self.open_agent_integration(window, cx),
             TOGGLE_KEYWORD_HIGHLIGHT => self.toggle_keyword_highlight(cx),
@@ -241,6 +244,19 @@ impl MenuTargets {
         };
         host.update_in(window, cx, |prototype, window, cx| {
             prototype.toggle_command_composer(window, cx);
+        });
+    }
+
+    /// Arms ZMODEM detection for this pane's next `rz`/`sz` invite.
+    ///
+    /// The window owns the session lookup and the toast, so a menu without a
+    /// workspace has nothing to arm.
+    fn arm_zmodem_manual_detect(&self, direction: ZmodemManualDirection, cx: &mut App) {
+        let Some(host) = &self.host else {
+            return;
+        };
+        host.update(cx, |prototype, cx| {
+            prototype.arm_zmodem_manual_detect(host.tab, direction, cx);
         });
     }
 

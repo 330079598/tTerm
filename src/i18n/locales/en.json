@@ -2191,6 +2191,7 @@
       "sendArmedDescription": "Run rz in this terminal; a file picker will open when it starts.",
       "receiveArmedTitle": "Ready to receive with ZMODEM",
       "receiveArmedDescription": "Run sz <file> in this terminal; files are saved to the ZMODEM download directory.",
+      "noSessionDescription": "This tab has no live session; reconnect it and try again.",
       "armFailedTitle": "Unable to start ZMODEM"
     }
   },
