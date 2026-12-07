@@ -490,7 +490,7 @@ impl Prototype {
             return false;
         }
         let active = self.tabs.active_id();
-        self.splits.root(active).is_some() && self.splits.zoomed(active).is_none()
+        self.splits.is_split(active) && self.splits.zoomed(active).is_none()
     }
 
     /// Shows one toast above every other surface.

@@ -11,6 +11,7 @@ use tterm_core::workspace::{
     pane_layout::{PaneMinimum, minimum_extent},
     tab_groups::{PaneNode, SplitOrientation, get_pane_ids},
 };
+use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{Prototype, drag::TabDrag, notifications, split_state::Edge};
@@ -353,21 +354,13 @@ impl Prototype {
         }
         if frame.look.split && tab_id == frame.active {
             // `Workspace.css` marks the pane with the keyboard with a thin
-            // accent frame, so it is found at a glance. With another app in
-            // front it stays, but faintly, to show where typing will go.
-            let alpha = if window.is_window_active() {
-                0.75
-            } else {
-                0.35
-            };
-            pane = pane.child(
-                div()
-                    .debug_selector(|| format!("workspace-pane-frame-{tab_id}"))
-                    .absolute()
-                    .inset_0()
-                    .border(px(1.0))
-                    .border_color(hsla(self.ui.theme.colors.primary, alpha)),
-            );
+            // accent frame, so it is found at a glance.
+            pane = pane.child(active_pane_frame(
+                tab_id,
+                frame.look,
+                self.ui.theme.colors.primary,
+                window.is_window_active(),
+            ));
         }
         let mut pane = pane.capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
             if this.tabs.active_id() != tab_id {
@@ -407,6 +400,24 @@ impl Prototype {
             },
         ));
         pane
+    }
+}
+
+/// The thin accent frame marking the pane with the keyboard, faint while
+/// another app is in front so the user still sees where typing will go.
+fn active_pane_frame(tab_id: usize, look: PaneLook, primary: Hsl, window_active: bool) -> Div {
+    let alpha = if window_active { 0.75 } else { 0.35 };
+    let marker = div()
+        .debug_selector(|| format!("workspace-pane-frame-{tab_id}"))
+        .absolute()
+        .inset_0()
+        .border(px(1.0))
+        .border_color(hsla(primary, alpha));
+    if look.islands {
+        // `islands.css` gives the frame the corners of the card it marks.
+        marker.rounded(px(8.0))
+    } else {
+        marker
     }
 }
 
@@ -502,6 +513,57 @@ mod dim_tests {
         let selector: &'static str =
             Box::leak(format!("workspace-pane-dim-{tab_id}").into_boxed_str());
         visual.debug_bounds(selector).is_some()
+    }
+
+    fn frame_present(visual: &mut VisualTestContext, tab_id: usize) -> bool {
+        let selector: &'static str =
+            Box::leak(format!("workspace-pane-frame-{tab_id}").into_boxed_str());
+        visual.debug_bounds(selector).is_some()
+    }
+
+    #[gpui_kit::test]
+    fn a_single_tab_is_no_split_workspace_and_paints_no_frame(cx: &mut TestAppContext) {
+        let (_runtime, root, visual) = open(cx, 0);
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            !visual.update(|_, cx| root.read(cx).is_split_workspace()),
+            "the single-leaf card of an unsplit tab is not a tiled workspace"
+        );
+        assert!(
+            !frame_present(visual, 1),
+            "a single pane paints no active pane frame"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn only_the_active_tile_of_a_split_workspace_carries_the_frame(cx: &mut TestAppContext) {
+        let (_runtime, root, visual) = open(cx, 0);
+        split_two(visual, &root);
+        assert!(
+            visual.update(|_, cx| root.read(cx).is_split_workspace()),
+            "two tiled panes make a split workspace"
+        );
+        assert!(
+            frame_present(visual, 2),
+            "the pane with the keyboard carries the frame"
+        );
+        assert!(
+            !frame_present(visual, 1),
+            "the pane without the keyboard carries no frame"
+        );
+
+        visual.update(|window, cx| {
+            root.update(cx, |workspace, cx| {
+                assert!(workspace.splits.toggle_zoom(2));
+                cx.notify();
+            });
+            window.render_frame(cx);
+        });
+        assert!(
+            !visual.update(|_, cx| root.read(cx).is_split_workspace()),
+            "a zoomed workspace shows one pane rather than tiles"
+        );
+        assert!(!frame_present(visual, 2), "a zoomed pane carries no frame");
     }
 
     #[gpui_kit::test]
