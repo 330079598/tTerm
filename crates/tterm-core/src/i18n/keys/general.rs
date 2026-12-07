@@ -51,6 +51,7 @@ translation_keys! {
     ZMODEM_DOWNLOAD_DIRECTORY => "settings.zmodemDownloadDirectory",
     ZMODEM_DOWNLOAD_DIRECTORY_DESC => "settings.zmodemDownloadDirectoryDesc",
     ZMODEM_DOWNLOAD_DIRECTORY_PLACEHOLDER => "settings.zmodemDownloadDirectoryPlaceholder",
+    ZMODEM_DOWNLOAD_DIRECTORY_CLEAR => "settings.zmodemDownloadDirectoryClear",
     // What a hidden window does to its sessions, and the restart it needs.
     BACKGROUND_THROTTLING => "settings.backgroundThrottling",
     BACKGROUND_THROTTLING_DESC => "settings.backgroundThrottlingDesc",

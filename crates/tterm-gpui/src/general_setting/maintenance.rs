@@ -155,6 +155,14 @@ impl Maintenance {
         !self.clearing
     }
 
+    /// Restarts the application through the backend this page already drives.
+    ///
+    /// The background throttling row asks for this, and the Clear Session
+    /// confirmation restarts the same way after it removed the saved data.
+    pub(super) fn restart(&self) -> Result<(), String> {
+        self.backend.restart()
+    }
+
     /// Hides the confirmation and forgets a failure left over from a previous
     /// visit.
     pub(super) fn close_page(&mut self) {

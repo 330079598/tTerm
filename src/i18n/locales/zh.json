@@ -397,6 +397,7 @@
     "zmodemDownloadDirectory": "下载目录",
     "zmodemDownloadDirectoryDesc": "自动识别的 ZMODEM 下载文件保存位置，默认使用系统下载目录。",
     "zmodemDownloadDirectoryPlaceholder": "系统下载目录",
+    "zmodemDownloadDirectoryClear": "清除下载目录",
     "background": "后台运行",
     "closeBehavior": "关闭主窗口时",
     "closeBehaviorDesc": "在后台运行时，SSH 会话和端口转发会保持连接。可通过系统托盘图标（macOS 为菜单栏图标）或再次启动 tTerm 恢复窗口。",

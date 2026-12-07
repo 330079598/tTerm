@@ -113,7 +113,7 @@ pub(crate) struct TransferLimits {
 
 impl TransferLimits {
     /// Creates every field from the saved values and subscribes to commits.
-    fn new(values: GeneralValues, window: &mut Window, cx: &mut Context<GeneralSetting>) -> Self {
+    fn new(values: &GeneralValues, window: &mut Window, cx: &mut Context<GeneralSetting>) -> Self {
         let parallelism = number_input(values.sftp_transfer_parallelism.to_string(), window, cx);
         let upload = BandwidthField::new(values.sftp_upload_limit_kib, window, cx);
         let download = BandwidthField::new(values.sftp_download_limit_kib, window, cx);
@@ -175,7 +175,7 @@ impl TransferLimits {
     /// Follows every stored value that changed since the last render.
     fn sync(
         &mut self,
-        values: GeneralValues,
+        values: &GeneralValues,
         window: &mut Window,
         cx: &mut Context<GeneralSetting>,
     ) {
@@ -224,7 +224,7 @@ impl GeneralSetting {
     /// The three transfer-limit rows, in the reference page's order.
     pub(super) fn transfer_rows(
         &mut self,
-        values: GeneralValues,
+        values: &GeneralValues,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -374,7 +374,7 @@ impl GeneralSetting {
     /// Creates the transfer-limit fields the first time the page renders.
     fn ensure_transfer_limits(
         &mut self,
-        values: GeneralValues,
+        values: &GeneralValues,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -400,7 +400,7 @@ impl GeneralSetting {
         let Some(field) = self.transfer_field(title, cx) else {
             return false;
         };
-        self.ensure_transfer_limits(self.values(cx), window, cx);
+        self.ensure_transfer_limits(&self.values(cx), window, cx);
         let Some(transfer) = self.transfer.as_ref() else {
             return false;
         };

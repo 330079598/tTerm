@@ -27,7 +27,7 @@ fn tall_harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
     let harness = harness(cx, english_config());
     harness
         .visual
-        .simulate_resize(gpui_kit::size(gpui_kit::px(800.0), gpui_kit::px(1200.0)));
+        .simulate_resize(gpui_kit::size(gpui_kit::px(800.0), gpui_kit::px(1_800.0)));
     harness
 }
 
@@ -249,6 +249,107 @@ fn search_finds_the_language_entry_in_english_and_chinese(cx: &mut TestAppContex
         harness.visual.debug_bounds(SECTION_ID).is_some(),
         "the Chinese result should open the general section"
     );
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+/// Types a query, asserts the first result and activates it.
+fn search_and_enter(
+    harness: &mut Harness<'_>,
+    root: &Entity<Prototype>,
+    query: &str,
+    expected: &str,
+) {
+    click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
+    type_search(harness, query);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(
+            page.result_titles(cx).first().map(String::as_str),
+            Some(expected),
+            "'{query}' must list '{expected}' first"
+        );
+    });
+    press(harness.visual, "enter");
+}
+
+#[gpui_kit::test]
+fn search_finds_the_zmodem_and_external_editor_rows_in_english_and_chinese(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+
+    search_and_enter(&mut harness, &root, "zmodem", "ZMODEM");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(page.search_query(), "");
+        assert_eq!(page.active_tab(), SettingsTab::General);
+        let focus = page
+            .general_setting()
+            .read(cx)
+            .zmodem_auto_detect_focus()
+            .clone();
+        assert!(
+            focus.is_focused(window),
+            "the ZMODEM result must focus its auto-detect switch"
+        );
+    });
+
+    search_and_enter(&mut harness, &root, "external editor", "External editor");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(page.search_query(), "");
+        let focus = page
+            .general_setting()
+            .read(cx)
+            .external_editor_focus()
+            .clone();
+        assert!(
+            focus.is_focused(window),
+            "the external editor result must focus its row"
+        );
+    });
+
+    click(harness.visual, LANGUAGE_ZH_ID);
+    wait_for_config(&mut harness, "the saved Chinese language", |config| {
+        config.language == "zh"
+    });
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(page.search_placeholder(cx), "搜索设置");
+    });
+
+    search_and_enter(&mut harness, &root, "ZMODEM", "ZMODEM");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(page.active_tab(), SettingsTab::General);
+        let focus = page
+            .general_setting()
+            .read(cx)
+            .zmodem_auto_detect_focus()
+            .clone();
+        assert!(focus.is_focused(window));
+    });
+
+    search_and_enter(&mut harness, &root, "外部编辑器", "外部编辑器");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(page.active_tab(), SettingsTab::General);
+        let focus = page
+            .general_setting()
+            .read(cx)
+            .external_editor_focus()
+            .clone();
+        assert!(focus.is_focused(window));
+    });
 
     harness.visual.update(|window, _| window.remove_window());
 }

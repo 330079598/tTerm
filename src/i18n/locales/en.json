@@ -406,6 +406,7 @@
     "zmodemDownloadDirectory": "Download directory",
     "zmodemDownloadDirectoryDesc": "Where auto-detected ZMODEM downloads are saved. Defaults to Downloads.",
     "zmodemDownloadDirectoryPlaceholder": "Platform Downloads folder",
+    "zmodemDownloadDirectoryClear": "Clear the download directory",
     "background": "Background",
     "closeBehavior": "When closing the main window",
     "closeBehaviorDesc": "In the background, SSH sessions and port forwarding keep running. Bring the window back from the tray icon (the menu bar on macOS) or by launching tTerm again.",

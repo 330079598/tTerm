@@ -13,10 +13,15 @@ use tterm_core::config::bandwidth_limit::BandwidthUnit;
 use tterm_core::config::general_file::GeneralSettingsEdit;
 use tterm_ui::tokens::palette::{DARK, LIGHT};
 
+use super::path_rows::{
+    PathField, SFTP_EXTERNAL_EDITOR_CHOOSE_ID, SFTP_EXTERNAL_EDITOR_CLEAR_ID,
+    ZMODEM_DOWNLOAD_CHOOSE_ID,
+};
 use super::transfer_limits::{
     SFTP_DOWNLOAD_LIMIT_INPUT_ID, SFTP_DOWNLOAD_UNIT_MB_ID, SFTP_PARALLELISM_INPUT_ID,
     SFTP_UPLOAD_LIMIT_INPUT_ID, SFTP_UPLOAD_UNIT_KB_ID, SFTP_UPLOAD_UNIT_MB_ID, TransferField,
 };
+use super::zmodem::ZMODEM_AUTO_DETECT_SWITCH_ID;
 use super::*;
 use crate::config_state::general::{GeneralSettingsWriter, LanguageChanged};
 use crate::config_state::{CloseBehaviorWriter, ConfigState};
@@ -81,6 +86,9 @@ fn close_editor(
 
 fn show(cx: &mut TestAppContext, setting: Entity<GeneralSetting>) -> &mut VisualTestContext {
     let (_, visual) = cx.add_window_view(|_, _| Probe { setting });
+    // The page gained rows since the first tests, so the window has to be tall
+    // enough for a click on a lower control to land inside its bounds.
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(900.0), gpui_kit::px(1_600.0)));
     visual
 }
 
@@ -1467,6 +1475,330 @@ fn the_maintenance_titles_focus_their_buttons(cx: &mut TestAppContext) {
             assert!(
                 focus.is_focused(window),
                 "{} focuses its own button",
+                key.as_str()
+            );
+        }
+    });
+}
+
+// The external editor and ZMODEM rows ask the platform's file dialog for a
+// path. The test harness records the prompt, so each scenario answers it
+// without opening a dialog on the machine running the suite.
+
+use std::path::PathBuf;
+
+/// An editor whose maintenance backend and General writer a test owns, so the
+/// throttling row can save and restart the page without touching the machine.
+fn restart_editor(
+    cx: &mut TestAppContext,
+    backend: Arc<dyn MaintenanceBackend>,
+    writer: GeneralSettingsWriter,
+) -> (tokio::runtime::Runtime, Entity<GeneralSetting>) {
+    cx.update(gpui_kit::init);
+    cx.executor().allow_parking();
+    let runtime = runtime();
+    let config = cx.new(|_| {
+        ConfigState::with_general_settings_writer(english_config(), runtime.handle(), writer)
+    });
+    let locale = cx.new(|_| Locale::new(Language::En));
+    let setting =
+        cx.new(|cx| GeneralSetting::with_maintenance_backend(config, locale, DARK, backend, cx));
+    (runtime, setting)
+}
+
+#[gpui_kit::test]
+fn the_external_editor_row_picks_a_program_and_clears_it(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_general_writer(Arc::clone(&writes)),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    click(visual, SFTP_EXTERNAL_EDITOR_CHOOSE_ID);
+    assert!(
+        visual.did_prompt_for_paths(),
+        "Choose must open the platform's file dialog"
+    );
+    visual.simulate_path_prompt_response(|options| {
+        assert!(options.files, "an editor is a program file");
+        assert!(!options.directories, "an editor is not a directory");
+        assert!(!options.multiple, "one editor takes one program");
+        Some(vec![PathBuf::from("/usr/bin/code")])
+    });
+    wait_until(visual, |cx| {
+        setting
+            .read(cx)
+            .path_value(PathField::SftpExternalEditor, cx)
+            == "/usr/bin/code"
+    });
+    visual.update(|_, cx| {
+        assert!(setting.read(cx).error().is_none());
+        assert!(
+            setting.read(cx).path_picker_open().is_none(),
+            "the answered dialog must release the picker"
+        );
+    });
+
+    click(visual, SFTP_EXTERNAL_EDITOR_CLEAR_ID);
+    wait_until(visual, |cx| {
+        setting
+            .read(cx)
+            .path_value(PathField::SftpExternalEditor, cx)
+            .is_empty()
+    });
+
+    let edits = writes.lock().expect("general writes");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(
+        edits[0].sftp_external_editor.as_deref(),
+        Some("/usr/bin/code")
+    );
+    assert_eq!(edits[1].sftp_external_editor.as_deref(), Some(""));
+}
+
+#[gpui_kit::test]
+fn cancelling_the_external_editor_dialog_keeps_the_saved_program(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let config = AppConfig {
+        sftp_external_editor: "code".to_string(),
+        ..english_config()
+    };
+    let (_runtime, setting) = editor(cx, config, recording_general_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    click(visual, SFTP_EXTERNAL_EDITOR_CHOOSE_ID);
+    assert!(visual.did_prompt_for_paths());
+    visual.simulate_path_prompt_response(|_options| None);
+    wait_until(visual, |cx| setting.read(cx).path_picker_open().is_none());
+
+    visual.update(|_, cx| {
+        assert_eq!(
+            setting
+                .read(cx)
+                .path_value(PathField::SftpExternalEditor, cx),
+            "code",
+            "cancelling must leave the saved program alone"
+        );
+        assert!(!setting.read(cx).is_saving());
+    });
+    assert!(writes.lock().expect("general writes").is_empty());
+}
+
+#[gpui_kit::test]
+fn the_zmodem_switch_and_download_directory_each_save(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_general_writer(Arc::clone(&writes)),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    click_and_wait(visual, &setting, ZMODEM_AUTO_DETECT_SWITCH_ID);
+    visual.update(|_, cx| {
+        assert!(!setting.read(cx).values(cx).zmodem_auto_detect_enabled);
+        assert!(
+            !setting
+                .read(cx)
+                .config
+                .read(cx)
+                .config()
+                .zmodem_auto_detect_enabled
+        );
+    });
+
+    click(visual, ZMODEM_DOWNLOAD_CHOOSE_ID);
+    assert!(visual.did_prompt_for_paths());
+    visual.simulate_path_prompt_response(|options| {
+        assert!(!options.files, "a download folder is a directory");
+        assert!(options.directories, "the row picks a folder");
+        assert!(!options.multiple);
+        Some(vec![PathBuf::from("/tmp/zmodem")])
+    });
+    wait_until(visual, |cx| {
+        setting
+            .read(cx)
+            .path_value(PathField::ZmodemDownloadDirectory, cx)
+            == "/tmp/zmodem"
+    });
+
+    // Clearing returns the row to the platform's Downloads folder.
+    click(visual, super::path_rows::ZMODEM_DOWNLOAD_CLEAR_ID);
+    wait_until(visual, |cx| {
+        setting
+            .read(cx)
+            .path_value(PathField::ZmodemDownloadDirectory, cx)
+            .is_empty()
+    });
+
+    let edits = writes.lock().expect("general writes");
+    assert_eq!(edits.len(), 3);
+    assert_eq!(edits[0].zmodem_auto_detect_enabled, Some(false));
+    assert_eq!(
+        edits[1].zmodem_download_directory.as_deref(),
+        Some("/tmp/zmodem")
+    );
+    assert_eq!(edits[2].zmodem_download_directory.as_deref(), Some(""));
+}
+
+#[gpui_kit::test]
+fn background_throttling_saves_and_asks_for_a_restart(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeMaintenance::new());
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = restart_editor(
+        cx,
+        backend.clone(),
+        recording_general_writer(Arc::clone(&writes)),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    visual.update(|_, cx| {
+        assert_eq!(
+            setting.read(cx).values(cx).background_throttling,
+            "throttle"
+        );
+        assert!(!setting.read(cx).background_throttling_needs_restart(cx));
+    });
+
+    visual.update(|_, cx| {
+        setting.update(cx, |setting, cx| {
+            setting.save_background_throttling("suspend", cx)
+        });
+    });
+    wait_for_save(visual, &setting);
+    visual.update(|_, cx| {
+        assert_eq!(
+            setting
+                .read(cx)
+                .config
+                .read(cx)
+                .config()
+                .background_throttling,
+            "suspend"
+        );
+        assert!(setting.read(cx).background_throttling_needs_restart(cx));
+        assert!(setting.read(cx).background_restart_error().is_none());
+    });
+
+    visual.update(|_, cx| {
+        setting.update(cx, |setting, cx| setting.restart_now(cx));
+    });
+    assert_eq!(backend.restarted(), 1);
+
+    // Saving the policy the page opened with retires the restart row.
+    visual.update(|_, cx| {
+        setting.update(cx, |setting, cx| {
+            setting.save_background_throttling("throttle", cx)
+        });
+    });
+    wait_for_save(visual, &setting);
+    visual.update(|_, cx| {
+        assert!(!setting.read(cx).background_throttling_needs_restart(cx));
+        assert!(setting.read(cx).error().is_none());
+    });
+
+    let edits = writes.lock().expect("general writes");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0].background_throttling.as_deref(), Some("suspend"));
+    assert_eq!(edits[1].background_throttling.as_deref(), Some("throttle"));
+}
+
+#[gpui_kit::test]
+fn a_failed_restart_shows_its_message_beside_the_restart_row(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeMaintenance::new());
+    *backend.restart_error.lock().expect("restart error") = Some("no process control".to_string());
+    let (_runtime, setting) = restart_editor(
+        cx,
+        backend.clone(),
+        recording_general_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    visual.update(|_, cx| {
+        setting.update(cx, |setting, cx| {
+            setting.save_background_throttling("disabled", cx)
+        });
+    });
+    wait_for_save(visual, &setting);
+    visual.update(|_, cx| {
+        setting.update(cx, |setting, cx| setting.restart_now(cx));
+    });
+    visual.update(|_, cx| {
+        assert_eq!(
+            setting.read(cx).background_restart_error(),
+            Some("no process control")
+        );
+        // The failure belongs to the restart row, not to the settings write.
+        assert!(setting.read(cx).error().is_none());
+        assert!(setting.read(cx).can_close(cx));
+    });
+
+    visual.update(|_, cx| {
+        setting.update(cx, |setting, cx| {
+            setting.save_background_throttling("throttle", cx)
+        });
+    });
+    wait_for_save(visual, &setting);
+    visual.update(|_, cx| {
+        assert!(setting.read(cx).background_restart_error().is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn search_titles_focus_the_editor_zmodem_and_throttling_rows(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_general_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    visual.update(|window, cx| {
+        let targets = {
+            let page = setting.read(cx);
+            [
+                (
+                    keys::general::SFTP_EXTERNAL_EDITOR,
+                    page.external_editor_focus().clone(),
+                ),
+                (
+                    keys::general::ZMODEM_TITLE,
+                    page.zmodem_auto_detect_focus().clone(),
+                ),
+                (
+                    keys::general::ZMODEM_AUTO_DETECT,
+                    page.zmodem_auto_detect_focus().clone(),
+                ),
+                (
+                    keys::general::ZMODEM_DOWNLOAD_DIRECTORY,
+                    page.zmodem_download_focus().clone(),
+                ),
+                (
+                    keys::general::BACKGROUND_THROTTLING,
+                    page.background_throttling_focus().clone(),
+                ),
+            ]
+        };
+        for (key, focus) in targets {
+            let title = setting.read(cx).text(cx, key);
+            assert!(
+                setting.update(cx, |setting, cx| {
+                    setting.focus_search_result(&title, window, cx)
+                }),
+                "{} names a row on the page",
+                key.as_str()
+            );
+            assert!(
+                focus.is_focused(window),
+                "{} focuses its own row",
                 key.as_str()
             );
         }

@@ -1,5 +1,6 @@
 //! The General settings page: the interface language, the SFTP drawer's
-//! defaults, what a restart restores and what closing the window does.
+//! defaults and external editor, the ZMODEM transfer rows, what a restart
+//! restores and what closing or hiding the window does.
 //!
 //! Every control saves as soon as it changes, the way the reference page does,
 //! so the page has no Save button and keeps no draft. A write in flight keeps
@@ -22,12 +23,16 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::services::AppServices;
 use tterm_ui::tokens::theme::Theme;
 
+mod background_throttling;
+mod choice_row;
 // The settings page mounts its confirmation and the window test looks its
 // rows up by selector, so the section is one level above `view`.
 pub(crate) mod maintenance;
+mod path_rows;
 mod system_integration;
 mod transfer_limits;
 mod view;
+mod zmodem;
 
 #[cfg(test)]
 mod tests;
@@ -79,7 +84,7 @@ impl EventEmitter<GeneralSettingEvent> for GeneralSetting {}
 ///
 /// A stored value this version does not know falls back to the choice the
 /// configuration defaults to, so the page always shows one active option.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GeneralValues {
     /// The language the interface and the catalogue run in.
     pub(crate) language: Language,
@@ -95,6 +100,16 @@ pub(crate) struct GeneralValues {
     pub(crate) sftp_upload_limit_kib: u32,
     /// The combined download cap in KiB/s; 0 is unlimited.
     pub(crate) sftp_download_limit_kib: u32,
+    /// The program that opens an SFTP file for external editing; empty means
+    /// the operating system's default.
+    pub(crate) sftp_external_editor: String,
+    /// Whether terminal output is scanned for `rz`/`sz` triggers.
+    pub(crate) zmodem_auto_detect_enabled: bool,
+    /// Where auto-detected ZMODEM downloads are saved; empty means the
+    /// platform's Downloads folder.
+    pub(crate) zmodem_download_directory: String,
+    /// What a hidden window does: `"throttle"`, `"disabled"` or `"suspend"`.
+    pub(crate) background_throttling: String,
     /// Whether a restart reopens every saved connection or only active tabs.
     pub(crate) restore_all_connections: bool,
     /// Whether a restart shows each terminal tab's content from before.
@@ -116,6 +131,13 @@ impl From<&AppConfig> for GeneralValues {
             sftp_transfer_parallelism: config.sftp_transfer_parallelism,
             sftp_upload_limit_kib: config.sftp_upload_limit_kib,
             sftp_download_limit_kib: config.sftp_download_limit_kib,
+            sftp_external_editor: config.sftp_external_editor.clone(),
+            zmodem_auto_detect_enabled: config.zmodem_auto_detect_enabled,
+            zmodem_download_directory: config.zmodem_download_directory.clone(),
+            background_throttling: background_throttling::normalize_background_throttling(
+                &config.background_throttling,
+            )
+            .to_string(),
             restore_all_connections: config.startup_session_restore_mode == "all",
             restore_terminal_content: config.restore_terminal_content,
             resume_agent_sessions: config.resume_agent_sessions,
@@ -136,10 +158,22 @@ pub(crate) struct GeneralSetting {
     sftp_start_focus: FocusHandle,
     sftp_paste_focus: FocusHandle,
     sftp_external_focus: FocusHandle,
+    sftp_external_editor_focus: FocusHandle,
+    zmodem_auto_detect_focus: FocusHandle,
+    zmodem_download_focus: FocusHandle,
     restore_all_focus: FocusHandle,
     restore_content_focus: FocusHandle,
     resume_agents_focus: FocusHandle,
     close_behavior_focus: FocusHandle,
+    background_throttling_focus: FocusHandle,
+    /// The background throttling the page opened with. The window applies the
+    /// saved policy only when it is built, so a saved value that differs asks
+    /// for a restart.
+    initial_background_throttling: String,
+    /// The message a failed restart reported, shown beside the restart row.
+    background_restart_error: Option<String>,
+    /// The one path dialog the external editor and ZMODEM rows share.
+    picker: path_rows::PathPicker,
     /// The SFTP transfer-limit fields, created on the first render because a
     /// text field needs a window.
     transfer: Option<TransferLimits>,
@@ -236,6 +270,10 @@ impl GeneralSetting {
         cx.observe(&locale, |_, _, cx| cx.notify()).detach();
         cx.observe(&system_integration, |_, _, cx| cx.notify())
             .detach();
+        let initial_background_throttling = background_throttling::normalize_background_throttling(
+            &config.read(cx).config().background_throttling,
+        )
+        .to_string();
         Self {
             config,
             locale,
@@ -247,10 +285,17 @@ impl GeneralSetting {
             sftp_start_focus: cx.focus_handle(),
             sftp_paste_focus: cx.focus_handle(),
             sftp_external_focus: cx.focus_handle(),
+            sftp_external_editor_focus: cx.focus_handle(),
+            zmodem_auto_detect_focus: cx.focus_handle(),
+            zmodem_download_focus: cx.focus_handle(),
             restore_all_focus: cx.focus_handle(),
             restore_content_focus: cx.focus_handle(),
             resume_agents_focus: cx.focus_handle(),
             close_behavior_focus: cx.focus_handle(),
+            background_throttling_focus: cx.focus_handle(),
+            initial_background_throttling,
+            background_restart_error: None,
+            picker: path_rows::PathPicker::default(),
             transfer: None,
             system_integration,
             maintenance,
@@ -292,6 +337,8 @@ impl GeneralSetting {
         self.open = false;
         self.error = None;
         self.transfer = None;
+        self.background_restart_error = None;
+        self.picker.reset();
         self.maintenance.close_page();
         self.system_integration
             .update(cx, |section, cx| section.close_page(cx));
@@ -368,8 +415,21 @@ impl GeneralSetting {
             (keys::general::SFTP_START_DIRECTORY, &self.sftp_start_focus),
             (keys::general::SFTP_PASTE_UPLOAD, &self.sftp_paste_focus),
             (
+                keys::general::SFTP_EXTERNAL_EDITOR,
+                &self.sftp_external_editor_focus,
+            ),
+            (
                 keys::general::SFTP_EXTERNAL_UPLOAD,
                 &self.sftp_external_focus,
+            ),
+            (keys::general::ZMODEM_TITLE, &self.zmodem_auto_detect_focus),
+            (
+                keys::general::ZMODEM_AUTO_DETECT,
+                &self.zmodem_auto_detect_focus,
+            ),
+            (
+                keys::general::ZMODEM_DOWNLOAD_DIRECTORY,
+                &self.zmodem_download_focus,
             ),
             (keys::general::STARTUP_TITLE, &self.restore_all_focus),
             (
@@ -386,6 +446,10 @@ impl GeneralSetting {
             ),
             (keys::general::BACKGROUND_TITLE, &self.close_behavior_focus),
             (keys::general::CLOSE_BEHAVIOR, &self.close_behavior_focus),
+            (
+                keys::general::BACKGROUND_THROTTLING,
+                &self.background_throttling_focus,
+            ),
             (
                 keys::about::SETTINGS_MAINTENANCE,
                 &self.maintenance.clear_focus,
@@ -500,6 +564,26 @@ impl GeneralSetting {
     /// The focus stop of the Clear Session button.
     pub(crate) fn clear_session_focus(&self) -> &gpui_kit::FocusHandle {
         &self.maintenance.clear_focus
+    }
+
+    /// The focus stop of the SFTP external editor row.
+    pub(crate) fn external_editor_focus(&self) -> &gpui_kit::FocusHandle {
+        &self.sftp_external_editor_focus
+    }
+
+    /// The focus stop of the ZMODEM auto-detect switch.
+    pub(crate) fn zmodem_auto_detect_focus(&self) -> &gpui_kit::FocusHandle {
+        &self.zmodem_auto_detect_focus
+    }
+
+    /// The focus stop of the ZMODEM download directory row.
+    pub(crate) fn zmodem_download_focus(&self) -> &gpui_kit::FocusHandle {
+        &self.zmodem_download_focus
+    }
+
+    /// The focus stop of the macOS background throttling row.
+    pub(crate) fn background_throttling_focus(&self) -> &gpui_kit::FocusHandle {
+        &self.background_throttling_focus
     }
 
     /// The focus stop of the About button.

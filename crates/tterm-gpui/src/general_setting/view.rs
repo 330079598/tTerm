@@ -9,6 +9,7 @@ use tterm_ui::components::icons::{
 use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
 
+use super::choice_row::{Choice, ChoiceOption, ControlRow};
 use super::*;
 
 /// The SFTP start directory choices in the order the reference page shows them.
@@ -63,49 +64,25 @@ const CLOSE_BEHAVIOR_CHOICES: [(CloseBehavior, &str, TranslationKey); 3] = [
     ),
 ];
 
-/// One button of a segmented choice row.
-struct ChoiceOption {
-    id: &'static str,
-    label: String,
-    active: bool,
-    choice: Choice,
-}
-
-/// The save a choice button performs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Choice {
-    Language(Language),
-    SftpStartDirectory(SftpStartDirectory),
-    ExternalUpload(&'static str),
-    CloseBehavior(CloseBehavior),
-}
-
-/// A labelled row whose control is one of several choice buttons.
-struct ControlRow<'a> {
-    label: String,
-    description: String,
-    focus: &'a FocusHandle,
-    options: Vec<ChoiceOption>,
-}
-
 /// A labelled row whose control is a switch.
-struct SwitchRow<'a> {
-    switch_id: &'static str,
-    label: String,
-    description: String,
-    checked: bool,
-    disabled: bool,
-    focus: &'a FocusHandle,
-    toggle: Toggle,
+pub(super) struct SwitchRow<'a> {
+    pub(super) switch_id: &'static str,
+    pub(super) label: String,
+    pub(super) description: String,
+    pub(super) checked: bool,
+    pub(super) disabled: bool,
+    pub(super) focus: &'a FocusHandle,
+    pub(super) toggle: Toggle,
 }
 
 /// The save a switch performs when its value changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Toggle {
+pub(super) enum Toggle {
     SftpPasteUpload,
     RestoreAllConnections,
     RestoreTerminalContent,
     ResumeAgentSessions,
+    ZmodemAutoDetect,
 }
 
 impl Toggle {
@@ -132,6 +109,10 @@ impl Toggle {
                 resume_agent_sessions: Some(checked),
                 ..GeneralSettingsEdit::default()
             },
+            Self::ZmodemAutoDetect => GeneralSettingsEdit {
+                zmodem_auto_detect_enabled: Some(checked),
+                ..GeneralSettingsEdit::default()
+            },
         }
     }
 }
@@ -154,9 +135,10 @@ impl GeneralSetting {
             .update(cx, |section, cx| section.section(cx));
         section
             .child(self.language_section(values.language, cx))
-            .child(self.sftp_section(values, window, cx))
-            .child(self.startup_section(values, cx))
-            .child(self.background_section(values, cx))
+            .child(self.sftp_section(&values, window, cx))
+            .child(self.zmodem_section(&values, cx))
+            .child(self.startup_section(&values, cx))
+            .child(self.background_section(&values, cx))
             .child(system_integration)
             .child(self.maintenance_section(cx))
     }
@@ -264,7 +246,7 @@ impl GeneralSetting {
 
     fn sftp_section(
         &mut self,
-        values: GeneralValues,
+        values: &GeneralValues,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -298,6 +280,7 @@ impl GeneralSetting {
                 cx,
             ))
             .child(self.transfer_rows(values, window, cx))
+            .child(self.external_editor_row(values, cx))
             .child(self.external_upload_row(values.sftp_external_upload_auto, cx));
         section.test_support()
     }
@@ -344,7 +327,7 @@ impl GeneralSetting {
         )
     }
 
-    fn startup_section(&self, values: GeneralValues, cx: &mut Context<Self>) -> impl IntoElement {
+    fn startup_section(&self, values: &GeneralValues, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = self.theme.colors;
         let section = div()
             .id(STARTUP_SECTION_ID)
@@ -397,7 +380,7 @@ impl GeneralSetting {
 
     fn background_section(
         &self,
-        values: GeneralValues,
+        values: &GeneralValues,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = self.theme.colors;
@@ -410,7 +393,7 @@ impl GeneralSetting {
                 choice: Choice::CloseBehavior(behavior),
             })
             .collect();
-        let section = div()
+        let mut section = div()
             .id(BACKGROUND_SECTION_ID)
             .debug_selector(|| BACKGROUND_SECTION_ID.to_string())
             .flex()
@@ -429,11 +412,19 @@ impl GeneralSetting {
                 },
                 cx,
             ));
+        // The throttling policy is applied when the window is built, so it is
+        // only offered, and only needs its restart row, on macOS.
+        if cfg!(target_os = "macos") {
+            section = section.child(self.background_throttling_row(values, cx));
+            if self.background_throttling_needs_restart(cx) {
+                section = section.child(self.background_restart_row(cx));
+            }
+        }
         section.test_support()
     }
 
     /// The section heading: an icon, a title and an optional description.
-    fn header(
+    pub(super) fn header(
         &self,
         glyph: &'static [u8],
         title_key: TranslationKey,
@@ -473,100 +464,7 @@ impl GeneralSetting {
             .child(column)
     }
 
-    fn control_row(&self, row: ControlRow<'_>, cx: &mut Context<Self>) -> Div {
-        let mut segments = div()
-            .flex()
-            .flex_shrink_0()
-            .gap(px(8.0))
-            .track_focus(row.focus);
-        for option in row.options {
-            segments = segments.child(self.segment(option, cx));
-        }
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.0))
-                    .child(self.field_label(row.label))
-                    .child(segments),
-            )
-            .child(self.field_description(row.description))
-    }
-
-    fn segment(&self, option: ChoiceOption, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.theme.colors;
-        let ChoiceOption {
-            id,
-            label,
-            active,
-            choice,
-        } = option;
-        let text = label.clone();
-        let mut segment = div()
-            .id(id)
-            .debug_selector(move || id.to_string())
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_center()
-            .gap(px(6.0))
-            .min_w_0()
-            .px(px(12.0))
-            .py(px(6.0))
-            .rounded(px(6.0))
-            .border(px(1.0))
-            .border_color(hsla(
-                if active {
-                    colors.primary
-                } else {
-                    colors.border
-                },
-                1.0,
-            ))
-            .bg(hsla(colors.primary, if active { 0.1 } else { 0.0 }))
-            .cursor_pointer()
-            .role(Role::Button)
-            .aria_selected(active)
-            .aria_label(label)
-            .on_click(cx.listener(move |this, _, _, cx| this.apply_choice(choice, cx)))
-            .child(
-                div()
-                    .truncate()
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
-                    .font_weight(if active {
-                        FontWeight(500.0)
-                    } else {
-                        FontWeight(400.0)
-                    })
-                    .text_color(hsla(
-                        if active {
-                            colors.primary
-                        } else {
-                            colors.foreground
-                        },
-                        1.0,
-                    ))
-                    .child(text),
-            );
-        if active {
-            segment = segment.child(div().flex_shrink_0().child(icon(
-                CHECK,
-                hsla(colors.primary, 1.0),
-                14.0,
-            )));
-        } else {
-            segment = segment.hover(|style| style.bg(hsla(colors.muted, 0.6)));
-        }
-        segment.test_support()
-    }
-
-    fn switch_row(&self, row: SwitchRow<'_>, cx: &mut Context<Self>) -> Div {
+    pub(super) fn switch_row(&self, row: SwitchRow<'_>, cx: &mut Context<Self>) -> Div {
         let SwitchRow {
             switch_id,
             label,
@@ -642,7 +540,7 @@ impl GeneralSetting {
     }
 
     /// Runs the save a choice button selects.
-    fn apply_choice(&mut self, choice: Choice, cx: &mut Context<Self>) {
+    pub(super) fn apply_choice(&mut self, choice: Choice, cx: &mut Context<Self>) {
         match choice {
             Choice::Language(language) => self.save_language(language, cx),
             Choice::SftpStartDirectory(directory) => self.save_edit(
@@ -660,6 +558,7 @@ impl GeneralSetting {
                 cx,
             ),
             Choice::CloseBehavior(behavior) => self.save_close_behavior(behavior, cx),
+            Choice::BackgroundThrottling(mode) => self.save_background_throttling(mode, cx),
         }
     }
 
