@@ -77,6 +77,9 @@ impl DataMigrationSetting {
         }
         let checked = !category.value(&self.selection);
         category.set(&mut self.selection, checked);
+        if matches!(self.confirmation, Some(PendingConfirmation::Import)) {
+            self.confirmation = None;
+        }
         self.error = None;
         cx.notify();
     }

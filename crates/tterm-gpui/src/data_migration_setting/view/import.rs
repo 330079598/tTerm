@@ -1,3 +1,4 @@
+use super::super::BusyAction;
 use super::common::*;
 use super::*;
 
@@ -5,6 +6,11 @@ impl DataMigrationSetting {
     pub(super) fn import_view(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = self.text(cx, keys::DATA_MIGRATION_IMPORT_TITLE);
         let description = self.text(cx, keys::DATA_MIGRATION_IMPORT_DESCRIPTION);
+        let choose_label = if self.busy == Some(BusyAction::Inspect) {
+            self.text(cx, keys::DATA_MIGRATION_INSPECTING)
+        } else {
+            self.text(cx, keys::DATA_MIGRATION_CHOOSE_BACKUP)
+        };
         let mut card = card(self.theme)
             .id(IMPORT_VIEW_ID)
             .debug_selector(|| IMPORT_VIEW_ID.to_string())
@@ -15,7 +21,7 @@ impl DataMigrationSetting {
             .child(action_button(
                 self.theme,
                 "settings-data-migration-choose-import",
-                self.text(cx, keys::DATA_MIGRATION_CHOOSE_BACKUP),
+                choose_label,
                 Variant::Outline,
                 self.busy.is_some(),
                 cx,
@@ -42,6 +48,11 @@ impl DataMigrationSetting {
                     .as_ref()
                     .map(|inputs| inputs.import_password.clone());
                 if let Some(password) = password {
+                    let verify_label = if self.busy == Some(BusyAction::Verify) {
+                        self.text(cx, keys::DATA_MIGRATION_VERIFYING)
+                    } else {
+                        self.text(cx, keys::DATA_MIGRATION_VERIFY)
+                    };
                     card = card.child(
                         div()
                             .flex()
@@ -55,7 +66,7 @@ impl DataMigrationSetting {
                             .child(action_button(
                                 self.theme,
                                 "settings-data-migration-verify",
-                                self.text(cx, keys::DATA_MIGRATION_VERIFY),
+                                verify_label,
                                 Variant::Outline,
                                 self.busy.is_some(),
                                 cx,
@@ -67,15 +78,22 @@ impl DataMigrationSetting {
         }
         card = card.child(self.import_categories(cx));
         card = card.child(self.conflict_strategy_row(cx));
-        card = card.child(action_button(
-            self.theme,
-            IMPORT_BUTTON_ID,
-            self.text(cx, keys::DATA_MIGRATION_IMPORT_ACTION),
-            Variant::Default,
-            self.busy.is_some() || self.inspect_result.is_none() || !self.selection_any(),
-            cx,
-            |this, window, cx| this.request_import(window, cx),
-        ));
+        let import_label = if self.busy == Some(BusyAction::Import) {
+            self.text(cx, keys::DATA_MIGRATION_IMPORTING)
+        } else {
+            self.text(cx, keys::DATA_MIGRATION_IMPORT_ACTION)
+        };
+        card = card
+            .child(action_button(
+                self.theme,
+                IMPORT_BUTTON_ID,
+                import_label,
+                Variant::Default,
+                self.busy.is_some() || self.inspect_result.is_none() || !self.selection_any(),
+                cx,
+                |this, window, cx| this.request_import(window, cx),
+            ))
+            .children(self.confirmation_card(cx));
         if let Some(result) = &self.import_result {
             let arguments = [
                 (

@@ -1,10 +1,11 @@
 use super::*;
 use crate::data_migration_setting::{
     BACKUP_VIEW_ID, BusyAction, CONFIRMATION_ID, DataMigrationSetting, HISTORY_VIEW_ID,
-    IMPORT_VIEW_ID, PendingConfirmation, REMOTE_BACKUPS_CARD_ID, REMOTE_DELETE_PREFIX,
-    REMOTE_DELETE_SELECTED_ID, REMOTE_DOWNLOAD_PREFIX, REMOTE_EMPTY_ID, REMOTE_LIST_ERROR_ID,
-    REMOTE_LOCKED_ID, REMOTE_REFRESH_ID, REMOTE_RESTORE_PREFIX, REMOTE_ROW_PREFIX,
-    REMOTE_SELECT_ALL_ID, REMOTE_SELECT_PREFIX, REMOTE_UNCONFIGURED_ID, WEBDAV_VIEW_ID,
+    IMPORT_BUTTON_ID, IMPORT_VIEW_ID, NOTICE_ID, PendingConfirmation, REMOTE_BACKUPS_CARD_ID,
+    REMOTE_DELETE_PREFIX, REMOTE_DELETE_SELECTED_ID, REMOTE_DOWNLOAD_PREFIX, REMOTE_EMPTY_ID,
+    REMOTE_LIST_ERROR_ID, REMOTE_LOCKED_ID, REMOTE_REFRESH_ID, REMOTE_RESTORE_PREFIX,
+    REMOTE_ROW_PREFIX, REMOTE_SELECT_ALL_ID, REMOTE_SELECT_PREFIX, REMOTE_UNCONFIGURED_ID,
+    WEBDAV_VIEW_ID,
 };
 use tterm_core::backup::remote::{RemoteBackupEntry, WebDavBackupSettings, WebDavBackupStatus};
 
@@ -407,5 +408,132 @@ fn a_webdav_upload_with_an_invalid_form_keeps_the_draft(cx: &mut TestAppContext)
     assert_eq!(notice, None);
     assert_eq!(values, (url, password, backup_password, "0".to_string()));
     assert!(harness.visual.debug_bounds(ERROR_ID).is_some());
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn clicking_import_selected_data_shows_confirmation_and_runs_import(cx: &mut TestAppContext) {
+    use tterm_core::backup::{BackupExportOptions, BackupSelection, service as backup_service};
+
+    super::super::saved_connections_tests::ensure_storage();
+    let mut harness = harness(cx, AppConfig::default());
+    install_vault_status_fixture(&mut harness);
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1920.0), gpui_kit::px(1400.0)));
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(
+        harness.visual,
+        settings_page::SETTINGS_TAB_DATA_MIGRATION_ID,
+    );
+    click_id(harness.visual, "settings-data-migration-view-import");
+    wait_until("the import view to render", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| window.render_frame(cx));
+        harness.visual.debug_bounds(IMPORT_VIEW_ID).is_some()
+    });
+    let root = harness.root.clone();
+    let data = harness.visual.update(|_, cx| {
+        root.read(cx)
+            .ui
+            .settings_page
+            .read(cx)
+            .data_migration()
+            .cloned()
+            .expect("the data migration page is available")
+    });
+
+    let archive_path = std::env::temp_dir().join(format!(
+        "tterm-gpui-import-confirm-test-{}.tterm-backup",
+        std::process::id()
+    ));
+    let archive_path_string = archive_path.to_string_lossy().into_owned();
+    let services = harness
+        .visual
+        .update(|_, cx| data.read(cx).services.clone());
+    let secrets = services.shared.secrets.clone();
+    let export_path = archive_path_string.clone();
+    let export_result = services.shared.runtime.block_on(async move {
+        backup_service::export_backup(
+            "0.0.0-test".to_string(),
+            export_path,
+            BackupExportOptions {
+                selection: BackupSelection {
+                    settings: false,
+                    profiles: false,
+                    session: false,
+                    known_hosts: false,
+                    sftp_directories: false,
+                    command_library: true,
+                    themes: false,
+                    logs: false,
+                    secrets: false,
+                },
+                backup_password: None,
+                frontend_state: None,
+            },
+            &secrets,
+        )
+        .await
+    });
+    assert!(
+        export_result.is_ok(),
+        "exporting test archive failed: {export_result:?}"
+    );
+
+    harness.visual.update(|window, cx| {
+        data.update(cx, |setting, cx| {
+            setting.import_path = archive_path_string.clone();
+            setting.inspect(archive_path_string, String::new(), false, None, window, cx);
+        });
+    });
+    wait_until("the archive inspection to complete", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let setting = data.read(cx);
+            setting.busy.is_none() && setting.inspect_result.is_some()
+        })
+    });
+
+    assert!(harness.visual.debug_bounds(CONFIRMATION_ID).is_none());
+    click_id(harness.visual, IMPORT_BUTTON_ID);
+    assert_eq!(
+        harness
+            .visual
+            .update(|_, cx| data.read(cx).confirmation.clone()),
+        Some(PendingConfirmation::Import)
+    );
+    assert!(
+        harness.visual.debug_bounds(CONFIRMATION_ID).is_some(),
+        "clicking Import selected data must show the confirmation card"
+    );
+
+    // Cancelling dismisses the confirmation card without importing.
+    click_id(harness.visual, "settings-data-migration-confirm-cancel");
+    assert!(harness.visual.debug_bounds(CONFIRMATION_ID).is_none());
+    assert!(
+        harness
+            .visual
+            .update(|_, cx| data.read(cx).import_result.is_none())
+    );
+
+    // Clicking again and confirming runs the import and reports completion.
+    click_id(harness.visual, IMPORT_BUTTON_ID);
+    assert!(harness.visual.debug_bounds(CONFIRMATION_ID).is_some());
+    click_id(harness.visual, "settings-data-migration-confirm-ok");
+    wait_until("the backup import to complete", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let setting = data.read(cx);
+            setting.busy.is_none() && setting.import_result.is_some()
+        })
+    });
+    assert!(harness.visual.debug_bounds(CONFIRMATION_ID).is_none());
+    assert!(harness.visual.debug_bounds(NOTICE_ID).is_some());
+    assert!(harness.visual.update(|_, cx| data.read(cx).error.is_none()));
+
+    let _ = std::fs::remove_file(&archive_path);
     harness.visual.update(|window, _| window.remove_window());
 }

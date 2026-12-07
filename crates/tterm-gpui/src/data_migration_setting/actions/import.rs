@@ -34,6 +34,7 @@ impl DataMigrationSetting {
                         return;
                     };
                     let path = path.to_string_lossy().into_owned();
+                    this.confirmation = None;
                     this.import_source = None;
                     this.import_path = path.clone();
                     this.import_result = None;
@@ -254,6 +255,9 @@ impl DataMigrationSetting {
             return;
         }
         self.conflict_strategy = strategy.to_string();
+        if matches!(self.confirmation, Some(PendingConfirmation::Import)) {
+            self.confirmation = None;
+        }
         self.error = None;
         cx.notify();
     }

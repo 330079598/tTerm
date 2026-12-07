@@ -182,6 +182,7 @@ impl DataMigrationSetting {
         cx: &mut Context<Self>,
     ) {
         self.active_view = super::super::MigrationView::Import;
+        self.confirmation = None;
         self.import_source = None;
         self.import_path = path.clone();
         self.import_result = None;

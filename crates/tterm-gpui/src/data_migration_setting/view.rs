@@ -223,49 +223,52 @@ mod webdav_remote;
 use self::common::*;
 
 impl DataMigrationSetting {
-    fn confirmation_card(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let Some(message) = self.confirmation_text(cx) else {
-            return div().id("settings-data-migration-confirmation-placeholder");
-        };
+    fn confirmation_card(&mut self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let message = self.confirmation_text(cx)?;
         let colors = self.theme.colors;
-        card(self.theme)
-            .id(CONFIRMATION_ID)
-            .debug_selector(|| CONFIRMATION_ID.to_string())
-            .border_color(hsla(colors.warning, 0.6))
-            .bg(hsla(colors.warning, 0.08))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(colors.warning_foreground, 1.0))
-                    .child(message),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(6.0))
-                    .child(action_button(
-                        self.theme,
-                        "settings-data-migration-confirm-cancel",
-                        self.text(cx, keys::COMMON_CANCEL),
-                        Variant::Outline,
-                        false,
-                        cx,
-                        |this, _, cx| this.cancel_confirmation(cx),
-                    ))
-                    .child(action_button(
-                        self.theme,
-                        "settings-data-migration-confirm-ok",
-                        self.text(cx, keys::COMMON_OK),
-                        Variant::Destructive,
-                        false,
-                        cx,
-                        |this, window, cx| this.confirm_pending(window, cx),
-                    )),
-            )
+        Some(
+            card(self.theme)
+                .id(CONFIRMATION_ID)
+                .debug_selector(|| CONFIRMATION_ID.to_string())
+                .border_color(hsla(colors.warning, 0.6))
+                .bg(hsla(colors.warning, 0.08))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .flex_1()
+                        .text_size(px(12.0))
+                        .text_color(hsla(colors.warning_foreground, 1.0))
+                        .child(message),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .gap(px(6.0))
+                        .child(action_button(
+                            self.theme,
+                            "settings-data-migration-confirm-cancel",
+                            self.text(cx, keys::COMMON_CANCEL),
+                            Variant::Outline,
+                            false,
+                            cx,
+                            |this, _, cx| this.cancel_confirmation(cx),
+                        ))
+                        .child(action_button(
+                            self.theme,
+                            "settings-data-migration-confirm-ok",
+                            self.text(cx, keys::COMMON_OK),
+                            Variant::Destructive,
+                            false,
+                            cx,
+                            |this, window, cx| this.confirm_pending(window, cx),
+                        )),
+                ),
+        )
     }
 
     fn confirmation_text(&self, cx: &App) -> Option<String> {

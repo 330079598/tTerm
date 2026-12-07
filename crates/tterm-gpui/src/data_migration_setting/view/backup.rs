@@ -9,7 +9,7 @@ impl DataMigrationSetting {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(self.confirmation_card(cx));
+            .children(self.confirmation_card(cx));
         view = view.child(self.automatic_card(cx));
         view.child(self.export_card(cx))
     }

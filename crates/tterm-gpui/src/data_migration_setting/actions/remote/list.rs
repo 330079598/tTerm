@@ -257,6 +257,7 @@ impl DataMigrationSetting {
                     match result {
                         Ok(path) => {
                             this.active_view = MigrationView::Import;
+                            this.confirmation = None;
                             this.import_path = path.clone();
                             this.import_source = this
                                 .remote_backups

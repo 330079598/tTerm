@@ -28,7 +28,7 @@ impl DataMigrationSetting {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(self.confirmation_card(cx))
+            .children(self.confirmation_card(cx))
             .child(self.webdav_server_card(cx));
         if configured {
             view = view.child(self.sync_card(cx));
