@@ -8,8 +8,8 @@
 //! [`tunnels`], [`security`], [`transfer`], [`window`], [`window_appearance`],
 //! [`tab_appearance`], [`keymap`], [`highlight`], [`command_library`],
 //! [`composer`], [`broadcast`], [`notifications`], [`system_integration`],
-//! [`profile_groups`], [`terminal_context`] and [`about`] hold the keys of
-//! the pages and panels they are named after.
+//! [`profile_groups`], [`terminal_context`], [`zmodem`] and [`about`] hold the
+//! keys of the pages and panels they are named after.
 
 use super::translate::TranslationKey;
 
@@ -45,6 +45,7 @@ pub mod transfer;
 pub mod tunnels;
 pub mod window;
 pub mod window_appearance;
+pub mod zmodem;
 
 translation_keys! {
     APP_TITLE => "app.title",

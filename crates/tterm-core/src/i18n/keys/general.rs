@@ -37,6 +37,29 @@ translation_keys! {
     SFTP_DOWNLOAD_LIMIT => "settings.sftpDownloadLimit",
     SFTP_DOWNLOAD_LIMIT_DESC => "settings.sftpDownloadLimitDesc",
     SFTP_BANDWIDTH_UNIT => "settings.sftpBandwidthUnit",
+    // The program that opens a remote file for external editing.
+    SFTP_EXTERNAL_EDITOR => "settings.sftpExternalEditor",
+    SFTP_EXTERNAL_EDITOR_DESC => "settings.sftpExternalEditorDesc",
+    SFTP_EXTERNAL_EDITOR_PLACEHOLDER => "settings.sftpExternalEditorPlaceholder",
+    SFTP_EXTERNAL_EDITOR_CHOOSE => "settings.sftpExternalEditorChoose",
+    SFTP_EXTERNAL_EDITOR_CLEAR => "settings.sftpExternalEditorClear",
+    // The ZMODEM auto-detection switch and its download directory.
+    ZMODEM_TITLE => "settings.zmodem",
+    ZMODEM_DESC => "settings.zmodemDesc",
+    ZMODEM_AUTO_DETECT => "settings.zmodemAutoDetect",
+    ZMODEM_AUTO_DETECT_DESC => "settings.zmodemAutoDetectDesc",
+    ZMODEM_DOWNLOAD_DIRECTORY => "settings.zmodemDownloadDirectory",
+    ZMODEM_DOWNLOAD_DIRECTORY_DESC => "settings.zmodemDownloadDirectoryDesc",
+    ZMODEM_DOWNLOAD_DIRECTORY_PLACEHOLDER => "settings.zmodemDownloadDirectoryPlaceholder",
+    // What a hidden window does to its sessions, and the restart it needs.
+    BACKGROUND_THROTTLING => "settings.backgroundThrottling",
+    BACKGROUND_THROTTLING_DESC => "settings.backgroundThrottlingDesc",
+    BACKGROUND_THROTTLING_THROTTLE => "settings.backgroundThrottlingThrottle",
+    BACKGROUND_THROTTLING_DISABLED => "settings.backgroundThrottlingDisabled",
+    BACKGROUND_THROTTLING_SUSPEND => "settings.backgroundThrottlingSuspend",
+    RESTART_NOW => "settings.restartNow",
+    // The button that opens the folder picker for a terminal's log directory.
+    TERMINAL_LOGGING_CHOOSE => "terminalLogging.choose",
     // What a restart restores.
     STARTUP_TITLE => "settings.startup",
     RESTORE_ALL_CONNECTIONS => "settings.restoreAllSessionConnections",

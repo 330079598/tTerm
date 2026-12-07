@@ -18,6 +18,7 @@ use super::limits::{MAX_BANDWIDTH_LIMIT_KIB, SFTP_TRANSFER_PARALLELISM_RANGE};
 use super::paths::ensure_config_dir;
 use crate::config::sftp_start_directory::{SftpStartDirectory, normalize_sftp_start_directory};
 use crate::i18n::language::Language;
+use tterm_terminal::js_text::js_trim;
 
 /// One top-level config file field, kept as raw JSON so a value this version
 /// does not own is written back byte for byte.
@@ -52,6 +53,16 @@ pub struct GeneralSettingsEdit {
     /// The combined download cap in KiB/s, clamped to
     /// `0..=MAX_BANDWIDTH_LIMIT_KIB`; 0 is unlimited.
     pub sftp_download_limit_kib: Option<u32>,
+    /// The program that opens an SFTP file for editing, trimmed; empty means
+    /// the operating system's default.
+    pub sftp_external_editor: Option<String>,
+    /// Whether terminal output is scanned for `rz`/`sz` triggers.
+    pub zmodem_auto_detect_enabled: Option<bool>,
+    /// Where auto-detected ZMODEM downloads are saved, trimmed; empty means
+    /// the platform's Downloads folder.
+    pub zmodem_download_directory: Option<String>,
+    /// What a hidden window does: `"throttle"`, `"disabled"` or `"suspend"`.
+    pub background_throttling: Option<String>,
 }
 
 impl GeneralSettingsEdit {
@@ -94,6 +105,18 @@ impl GeneralSettingsEdit {
         }
         if let Some(limit) = self.sftp_download_limit_kib {
             config.sftp_download_limit_kib = clamp_bandwidth_limit(limit);
+        }
+        if let Some(editor) = self.sftp_external_editor.as_deref() {
+            config.sftp_external_editor = js_trim(editor).to_owned();
+        }
+        if let Some(auto_detect) = self.zmodem_auto_detect_enabled {
+            config.zmodem_auto_detect_enabled = auto_detect;
+        }
+        if let Some(directory) = self.zmodem_download_directory.as_deref() {
+            config.zmodem_download_directory = js_trim(directory).to_owned();
+        }
+        if let Some(throttling) = self.background_throttling.as_deref() {
+            config.background_throttling = normalize_background_throttling(throttling).to_owned();
         }
         Ok(())
     }
@@ -156,6 +179,22 @@ impl GeneralSettingsEdit {
                 &clamp_bandwidth_limit(limit),
             )?;
         }
+        if let Some(editor) = self.sftp_external_editor.as_deref() {
+            insert(fields, "sftp_external_editor", js_trim(editor))?;
+        }
+        if let Some(auto_detect) = self.zmodem_auto_detect_enabled {
+            insert(fields, "zmodem_auto_detect_enabled", &auto_detect)?;
+        }
+        if let Some(directory) = self.zmodem_download_directory.as_deref() {
+            insert(fields, "zmodem_download_directory", js_trim(directory))?;
+        }
+        if let Some(throttling) = self.background_throttling.as_deref() {
+            insert(
+                fields,
+                "background_throttling",
+                normalize_background_throttling(throttling),
+            )?;
+        }
         Ok(())
     }
 }
@@ -211,6 +250,16 @@ where
     let raw = to_raw_value(value).map_err(|error| error.to_string())?;
     fields.insert(field.to_owned(), raw);
     Ok(())
+}
+
+/// The background throttling mode the page's choice means: only a mode this
+/// version knows is stored, and anything else throttles background tabs.
+fn normalize_background_throttling(value: &str) -> &'static str {
+    match value {
+        "disabled" => "disabled",
+        "suspend" => "suspend",
+        _ => "throttle",
+    }
 }
 
 /// The restore mode the page's choice means: only `"active"` reopens the tabs
@@ -320,6 +369,10 @@ mod tests {
                 sftp_transfer_parallelism: Some(8),
                 sftp_upload_limit_kib: Some(512),
                 sftp_download_limit_kib: Some(0),
+                sftp_external_editor: Some("  code --wait  ".to_string()),
+                zmodem_auto_detect_enabled: Some(false),
+                zmodem_download_directory: Some("  /tmp/zmodem  ".to_string()),
+                background_throttling: Some("suspend".to_string()),
             },
         )
         .expect("general save");
@@ -338,7 +391,84 @@ mod tests {
         assert_eq!(reloaded.sftp_transfer_parallelism, 8);
         assert_eq!(reloaded.sftp_upload_limit_kib, 512);
         assert_eq!(reloaded.sftp_download_limit_kib, 0);
+        assert_eq!(reloaded.sftp_external_editor, "code --wait");
+        assert!(!reloaded.zmodem_auto_detect_enabled);
+        assert_eq!(reloaded.zmodem_download_directory, "/tmp/zmodem");
+        assert_eq!(reloaded.background_throttling, "suspend");
         assert_eq!(reloaded.font_size, 23);
+        fs::remove_file(path).expect("remove config");
+    }
+
+    #[test]
+    fn the_zmodem_and_editor_settings_keep_their_text_trimmed() {
+        let mut config = AppConfig::default();
+
+        GeneralSettingsEdit {
+            sftp_external_editor: Some("  code  ".to_string()),
+            zmodem_download_directory: Some("  /tmp/zmodem  ".to_string()),
+            ..GeneralSettingsEdit::default()
+        }
+        .apply_to_config(&mut config)
+        .expect("text edit");
+
+        assert_eq!(config.sftp_external_editor, "code");
+        assert_eq!(config.zmodem_download_directory, "/tmp/zmodem");
+    }
+
+    #[test]
+    fn every_background_throttling_mode_is_stored_and_unknown_ones_throttle() {
+        for (asked, expected) in [
+            ("throttle", "throttle"),
+            ("disabled", "disabled"),
+            ("suspend", "suspend"),
+            ("never", "throttle"),
+            ("", "throttle"),
+        ] {
+            let mut config = AppConfig::default();
+            GeneralSettingsEdit {
+                background_throttling: Some(asked.to_string()),
+                ..GeneralSettingsEdit::default()
+            }
+            .apply_to_config(&mut config)
+            .expect("throttling edit");
+
+            assert_eq!(config.background_throttling, expected, "asked '{asked}'");
+        }
+    }
+
+    #[test]
+    fn saving_the_zmodem_settings_keeps_unrelated_settings() {
+        let (path, content) = seeded(&AppConfig {
+            font_size: 21,
+            ..AppConfig::default()
+        });
+        let raw = r#"[123456789012345678901234567890,1.2300e+05]"#;
+        let extended = content.replacen('{', &format!(r#"{{"future":{raw},"#), 1);
+        fs::write(&path, &extended).expect("extend config");
+
+        save_at(
+            &path,
+            &GeneralSettingsEdit {
+                zmodem_auto_detect_enabled: Some(false),
+                zmodem_download_directory: Some(" /tmp/zmodem ".to_string()),
+                background_throttling: Some("disabled".to_string()),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .expect("zmodem save");
+
+        let saved = fs::read_to_string(&path).expect("read config");
+        let fields: Fields = serde_json::from_str(&saved).expect("parse config fields");
+        assert_eq!(fields["future"].get(), raw);
+        assert_eq!(
+            fields["zmodem_download_directory"].get(),
+            r#""/tmp/zmodem""#
+        );
+        let reloaded = crate::config::load_config_at(&path).expect("reload config");
+        assert!(!reloaded.zmodem_auto_detect_enabled);
+        assert_eq!(reloaded.zmodem_download_directory, "/tmp/zmodem");
+        assert_eq!(reloaded.background_throttling, "disabled");
+        assert_eq!(reloaded.font_size, 21);
         fs::remove_file(path).expect("remove config");
     }
 

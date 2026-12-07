@@ -14,6 +14,7 @@ use crate::core::{state::ZmodemArmedSend, state::ZmodemTabHandle};
 
 pub mod detect;
 pub mod send;
+pub mod service;
 pub mod session;
 
 #[cfg(test)]

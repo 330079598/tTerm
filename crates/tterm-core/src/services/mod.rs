@@ -185,6 +185,53 @@ impl AppServices {
         )
     }
 
+    /// Cancels an in-progress or armed-but-not-started ZMODEM transfer, and
+    /// tells the peer to abort so a real `rz`/`sz` gives up immediately.
+    pub fn zmodem_cancel(&self, tab_id: &str, session_nonce: u32) -> Result<(), String> {
+        crate::zmodem::service::zmodem_cancel_service(
+            self.session.ptys.clone(),
+            self.session.zmodem.clone(),
+            self.session.zmodem_armed_send.clone(),
+            crate::zmodem::service::ZmodemCancelInput {
+                tab_id: tab_id.to_owned(),
+                session_nonce,
+            },
+        )
+    }
+
+    /// Starts the upload an `rz`-style trigger armed for this tab, sending
+    /// `local_paths` in the order the user picked them.
+    pub fn zmodem_start_send(
+        &self,
+        tab_id: &str,
+        session_nonce: u32,
+        local_paths: Vec<String>,
+    ) -> Result<(), String> {
+        crate::zmodem::service::zmodem_start_send_service(
+            self.shared.events.clone(),
+            self.session.zmodem.clone(),
+            self.session.zmodem_armed_send.clone(),
+            crate::zmodem::service::ZmodemStartSendInput {
+                tab_id: tab_id.to_owned(),
+                session_nonce,
+                local_paths,
+            },
+        )
+    }
+
+    /// Forces ZMODEM detection on for this tab's next `rz`/`sz` invite, the
+    /// fallback for a user whose auto-detection is off or missed the trigger.
+    pub fn zmodem_arm_manual_detect(&self, tab_id: &str, session_nonce: u32) -> Result<(), String> {
+        crate::zmodem::service::zmodem_arm_manual_detect_service(
+            self.session.ptys.clone(),
+            self.session.zmodem_manual_detect.clone(),
+            crate::zmodem::service::ZmodemArmManualDetectInput {
+                tab_id: tab_id.to_owned(),
+                session_nonce,
+            },
+        )
+    }
+
     /// The saved password a sudo prompt in this profile would be answered
     /// with, or `None` when the profile has none to offer.
     pub async fn get_sudo_password_source(

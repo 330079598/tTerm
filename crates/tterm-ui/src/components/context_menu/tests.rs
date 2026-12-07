@@ -484,7 +484,7 @@ fn chinese_label_wraps_and_expands_row_from_its_minimum_height(cx: &mut TestAppC
 
 /// Every variant a row can name. A new icon that lands without a glyph, or
 /// without a row that reserves space for it, fails the test below.
-const EVERY_MENU_ICON: [MenuIcon; 14] = [
+const EVERY_MENU_ICON: [MenuIcon; 16] = [
     MenuIcon::Plus,
     MenuIcon::Reopen,
     MenuIcon::Close,
@@ -499,6 +499,8 @@ const EVERY_MENU_ICON: [MenuIcon; 14] = [
     MenuIcon::Bot,
     MenuIcon::Highlighter,
     MenuIcon::Link,
+    MenuIcon::Upload,
+    MenuIcon::Download,
 ];
 
 #[gpui_kit::test]

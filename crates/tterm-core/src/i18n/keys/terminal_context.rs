@@ -28,4 +28,6 @@ translation_keys! {
     CONTENTS_SAVE_FAILED => "terminalContext.contentsSaveFailed",
     SHOW_COMPOSER => "terminalContext.showComposer",
     HIDE_COMPOSER => "terminalContext.hideComposer",
+    ZMODEM_SEND => "terminalContext.zmodemSend",
+    ZMODEM_RECEIVE => "terminalContext.zmodemReceive",
 }

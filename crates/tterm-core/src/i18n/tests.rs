@@ -108,6 +108,7 @@ fn every_gpui_key_exists_in_both_languages() {
         .chain(keys::tunnels::ALL)
         .chain(keys::window::ALL)
         .chain(keys::window_appearance::ALL)
+        .chain(keys::zmodem::ALL)
     {
         assert!(
             catalogue.contains(Language::En, *key),
