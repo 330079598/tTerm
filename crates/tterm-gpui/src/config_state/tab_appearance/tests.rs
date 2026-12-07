@@ -238,6 +238,66 @@ async fn saving_the_agent_logo_choice_updates_the_snapshot(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+async fn saving_only_the_hover_tooltip_persists_and_notifies(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let writer = recording_writer(Arc::clone(&writes));
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_tab_appearance_writer(AppConfig::default(), runtime.handle(), writer)
+        })
+    });
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&notifications);
+    let _observer = cx.update(|app| {
+        app.observe(&state, move |_, _| {
+            observed.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+    cx.executor().allow_parking();
+    assert!(
+        !cx.read(|app| state.read(app).config().tab_hover_tooltip),
+        "the default hides the tooltip"
+    );
+
+    let edit = TabAppearanceEdit {
+        tab_hover_tooltip: Some(true),
+        ..TabAppearanceEdit::default()
+    };
+    let result = save(cx, &state, edit.clone()).await;
+
+    assert_eq!(result, Ok(()));
+    assert!(
+        cx.read(|app| state.read(app).config().tab_hover_tooltip),
+        "the saved hover tooltip applies to the snapshot"
+    );
+    {
+        let writes = writes.lock().expect("tab appearance writes");
+        assert_eq!(
+            writes.len(),
+            1,
+            "the hover tooltip alone reaches the writer"
+        );
+        assert_eq!(writes[0].tab_hover_tooltip, Some(true));
+        assert_eq!(writes[0].tab_width_mode, None);
+    }
+    assert!(
+        notifications.load(Ordering::SeqCst) >= 1,
+        "an accepted edit notifies the window that draws the tab strip"
+    );
+    assert!(!save_pending(cx, &state));
+
+    let result = save(cx, &state, edit).await;
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        writes.lock().expect("tab appearance writes").len(),
+        1,
+        "saving the stored hover tooltip choice must not write"
+    );
+}
+
+#[gpui_kit::test]
 async fn saving_a_shell_icon_sets_updates_and_removes_the_entry(cx: &mut TestAppContext) {
     let runtime = runtime();
     let writes = Arc::new(Mutex::new(Vec::new()));

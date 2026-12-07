@@ -49,6 +49,9 @@ pub struct TabAppearanceEdit {
     /// The width every tab shares in standard mode, in pixels; a value outside
     /// [`TAB_STANDARD_WIDTH_RANGE`] is clamped into it.
     pub tab_standard_width: Option<u16>,
+    /// Whether a tab shows its full title and connection in a tooltip while the
+    /// pointer rests on it.
+    pub tab_hover_tooltip: Option<bool>,
     /// Whether a tab shows its shell's or host's icon in front of its title.
     pub tab_icons_enabled: Option<bool>,
     /// Whether a tab shows the logo of the AI agent running in it, in place of
@@ -85,6 +88,9 @@ impl TabAppearanceEdit {
         if let Some(width) = self.tab_standard_width {
             config.tab_standard_width = clamp_tab_standard_width(width);
         }
+        if let Some(hover_tooltip) = self.tab_hover_tooltip {
+            config.tab_hover_tooltip = hover_tooltip;
+        }
         tab_icons::apply_to_config(
             config,
             self.tab_icons_enabled,
@@ -114,6 +120,9 @@ impl TabAppearanceEdit {
                 "tab_standard_width",
                 &clamp_tab_standard_width(width),
             )?;
+        }
+        if let Some(hover_tooltip) = self.tab_hover_tooltip {
+            insert(fields, "tab_hover_tooltip", &hover_tooltip)?;
         }
         let shells = tab_icons::checked_choices(self.tab_icons_shells.as_ref())?;
         tab_icons::write_fields(fields, self, &shells)?;

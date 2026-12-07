@@ -6,7 +6,7 @@
 //! its colour row and its option grid repaint on their own.
 
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::{Context, Div, ElementId, FocusHandle, SharedString, Stateful, div, px};
+use gpui_kit::{Context, Div, ElementId, SharedString, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::workspace::tab_icons::{
     apply_tab_icon_style, built_in_shell_icon, shell_display_name,
@@ -16,28 +16,17 @@ use tterm_ui::components::icons::SHAPES;
 use tterm_ui::components::settings_layout::{
     SettingsRowSpec, SettingsSectionSpec, settings_row, settings_section,
 };
-use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
+use super::switch_row::SwitchRow;
 use super::*;
 use crate::tab_icon_picker::{TabIconChangeHandler, TabIconPickerProps};
 
 /// The size a shell's row draws its icon at, matching the reference's
 /// `size={14}`.
 const SHELL_GLYPH: f32 = 14.0;
-
-/// One row whose trailing control is a switch.
-struct SwitchRow {
-    row_id: &'static str,
-    switch_id: &'static str,
-    title: String,
-    description: String,
-    checked: bool,
-    focus: FocusHandle,
-    setter: fn(&mut TabAppearanceSetting, bool, &mut Context<TabAppearanceSetting>),
-}
 
 impl TabAppearanceSetting {
     /// The Tab icons group: whether icons show, whether an agent's logo shows,
@@ -118,51 +107,6 @@ impl TabAppearanceSetting {
             typography,
             cx,
         )
-    }
-
-    fn switch_row(
-        &self,
-        row: SwitchRow,
-        typography: UiTypography,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let SwitchRow {
-            row_id,
-            switch_id,
-            title,
-            description,
-            checked,
-            focus,
-            setter,
-        } = row;
-        let label = title.clone();
-        let entity = cx.entity().downgrade();
-        let control = switch(
-            switch_id,
-            SwitchState {
-                checked,
-                disabled: self.saving,
-                ..SwitchState::default()
-            },
-            self.theme,
-            move |next, _, _, app| {
-                let _ = entity.update(app, |this, cx| setter(this, next, cx));
-            },
-        )
-        .track_focus(&focus)
-        .flex_shrink_0()
-        .debug_selector(move || switch_id.to_string())
-        .accessibility_label(label);
-        settings_row(SettingsRowSpec {
-            id: row_id,
-            title,
-            description: Some(description),
-            icon: None,
-            action: Some(control.into_any_element()),
-            body: None,
-            theme: self.theme,
-            typography,
-        })
     }
 
     /// The row that lists every shell, each with the icon its tabs show.

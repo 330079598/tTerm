@@ -300,6 +300,85 @@ fn toggling_the_icon_switch_persists_both_values(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn toggling_the_hover_tooltip_switch_persists_both_values(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+    assert!(
+        shown(visual, TOOLTIP_SWITCH_ID),
+        "the hover tooltip switch is on the page"
+    );
+    assert!(
+        shown(visual, TOOLTIP_SECTION_ID),
+        "the hover tooltip group is on the page"
+    );
+
+    click_and_wait(visual, &setting, TOOLTIP_SWITCH_ID);
+    visual.update(|_, cx| {
+        assert!(
+            setting.read(cx).config.read(cx).config().tab_hover_tooltip,
+            "the shown tooltip reaches the snapshot"
+        );
+        assert!(setting.read(cx).error().is_none());
+    });
+
+    click_and_wait(visual, &setting, TOOLTIP_SWITCH_ID);
+    visual.update(|_, cx| {
+        assert!(
+            !setting.read(cx).config.read(cx).config().tab_hover_tooltip,
+            "the hidden tooltip reaches the snapshot"
+        );
+        assert!(setting.read(cx).can_close());
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0].tab_hover_tooltip, Some(true));
+    assert_eq!(edits[1].tab_hover_tooltip, Some(false));
+}
+
+#[gpui_kit::test]
+fn a_failed_hover_tooltip_write_shows_its_message_and_keeps_the_saved_choice(
+    cx: &mut TestAppContext,
+) {
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let latch: WriterLatch = Arc::new((Mutex::new(false), Condvar::new()));
+    let release_on_drop = ReleaseOnDrop(Arc::clone(&latch));
+    let writer = blocked_failing_writer(entered_tx, Arc::clone(&latch));
+    let (_runtime, setting) = editor(cx, english_config(), writer);
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    click(visual, TOOLTIP_SWITCH_ID);
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the writer entered its blocking section");
+    visual.update(|_, cx| {
+        assert!(setting.read(cx).is_saving());
+        assert!(!setting.read(cx).can_close());
+    });
+
+    release(&latch);
+    wait_until(visual, |cx| !setting.read(cx).is_saving());
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(ERROR_ID).is_some());
+    });
+    visual.update(|_, cx| {
+        assert_eq!(setting.read(cx).error(), Some("disk is full"));
+        assert!(
+            !setting.read(cx).config.read(cx).config().tab_hover_tooltip,
+            "a failed write leaves the saved tooltip choice alone"
+        );
+        assert!(setting.read(cx).can_close());
+    });
+
+    drop(release_on_drop);
+}
+
+#[gpui_kit::test]
 fn a_failed_width_write_shows_its_message_and_a_pending_write_keeps_the_page_open(
     cx: &mut TestAppContext,
 ) {
@@ -630,6 +709,40 @@ fn the_agent_styles_and_colours_persist(cx: &mut TestAppContext) {
     assert_eq!(saved(2).waiting, "crab");
     assert_eq!(saved(3).waiting, "still");
     assert_eq!(saved(4).waiting_color, "#3b9ae1");
+}
+
+#[gpui_kit::test]
+fn search_results_focus_the_hover_tooltip_switch(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+
+    visual.update(|window, cx| {
+        setting.update(cx, |setting, cx| {
+            for key in [
+                keys::tab_appearance::TAB_HOVER_TOOLTIP,
+                keys::tab_appearance::TAB_HOVER_TOOLTIP_SHOW,
+            ] {
+                let title = setting.text(cx, key);
+                assert!(
+                    setting.focus_search_result(&title, window, cx),
+                    "{} must focus the tooltip switch",
+                    key.as_str()
+                );
+                assert_eq!(
+                    window.focused(cx),
+                    Some(setting.tooltip_show_focus.clone()),
+                    "{} must focus the switch it names",
+                    key.as_str()
+                );
+            }
+        });
+    });
 }
 
 #[gpui_kit::test]

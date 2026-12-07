@@ -1,16 +1,19 @@
 //! Rendering for the Tab Appearance sections: the width mode, the standard
-//! width field, and the stack of Tab icons and AI agent badge groups.
+//! width field, the hover tooltip switch, and the stack of Tab icons and AI
+//! agent badge groups.
 //!
 //! Every group is a `SettingsSection` and every row is the shared `SettingsRow`
 //! card, so the tab preferences look like the Interface, Window and Split pane
 //! groups beside them. The width group opens the Appearance page's tab
-//! preferences; the icon and badge groups follow it the same way.
+//! preferences; the tooltip, icon and badge groups follow it the same way.
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
-use tterm_ui::components::icons::{CHECK, GALLERY_HORIZONTAL, TRIANGLE_ALERT, icon};
+use tterm_ui::components::icons::{
+    CHECK, GALLERY_HORIZONTAL, MESSAGE_SQUARE_TEXT, TRIANGLE_ALERT, icon,
+};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::settings_layout::{
     SettingsRowSpec, SettingsSectionSpec, settings_row, settings_section,
@@ -18,6 +21,7 @@ use tterm_ui::components::settings_layout::{
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
+use super::switch_row::SwitchRow;
 use super::*;
 
 /// The row that holds the width-mode choice, which starts its own group.
@@ -50,7 +54,7 @@ struct WidthModeOption {
 }
 
 impl TabAppearanceSetting {
-    /// Renders every Tab preference as one stack of three groups.
+    /// Renders every Tab preference as one stack of four groups.
     pub(crate) fn section(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let values = self.values(cx);
         self.sync_shell_picker(&values, cx);
@@ -67,6 +71,7 @@ impl TabAppearanceSetting {
         }
         section
             .child(self.width_section(&values, cx))
+            .child(self.tooltip_section(&values, cx))
             .child(self.icons_section(&values, cx))
             .child(self.agent_section(&values, cx))
     }
@@ -94,6 +99,41 @@ impl TabAppearanceSetting {
                 typography,
             },
             rows,
+        )
+        .test_support()
+    }
+
+    /// The hover tooltip group: whether a tab shows its full title and
+    /// connection while the pointer rests on it.
+    fn tooltip_section(
+        &self,
+        values: &TabAppearanceValues,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let typography = self.typography(cx);
+        let row = self.switch_row(
+            SwitchRow {
+                row_id: TOOLTIP_ROW_ID,
+                switch_id: TOOLTIP_SWITCH_ID,
+                title: self.text(cx, keys::tab_appearance::TAB_HOVER_TOOLTIP_SHOW),
+                description: self.text(cx, keys::tab_appearance::TAB_HOVER_TOOLTIP_SHOW_DESC),
+                checked: values.hover_tooltip,
+                focus: self.tooltip_show_focus.clone(),
+                setter: TabAppearanceSetting::set_hover_tooltip,
+            },
+            typography,
+            cx,
+        );
+        settings_section(
+            SettingsSectionSpec {
+                id: TOOLTIP_SECTION_ID,
+                icon: Some(MESSAGE_SQUARE_TEXT),
+                title: self.text(cx, keys::tab_appearance::TAB_HOVER_TOOLTIP),
+                description: Some(self.text(cx, keys::tab_appearance::TAB_HOVER_TOOLTIP_DESC)),
+                theme: self.theme,
+                typography,
+            },
+            vec![row.into_any_element()],
         )
         .test_support()
     }

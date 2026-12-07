@@ -1,5 +1,6 @@
-//! The Tab Appearance settings sections: how wide a tab is, whether tabs show
-//! icons, which icon each shell shows, and how the AI agent badge looks.
+//! The Tab Appearance settings sections: how wide a tab is, whether it shows a
+//! tooltip on hover, whether tabs show icons, which icon each shell shows, and
+//! how the AI agent badge looks.
 //!
 //! Every control saves as soon as it changes, the way the reference page does,
 //! so the sections keep no Save button and no draft except the standard-width
@@ -41,6 +42,7 @@ use tterm_ui::tokens::ui_scale::UiTypography;
 mod agent_view;
 mod icons_view;
 mod shells;
+mod switch_row;
 mod view;
 
 #[cfg(test)]
@@ -59,6 +61,9 @@ pub(crate) const WIDTH_ADAPTIVE_ID: &str = "settings-tab-width-adaptive";
 pub(crate) const WIDTH_STANDARD_ID: &str = "settings-tab-width-standard";
 pub(crate) const STANDARD_WIDTH_ROW_ID: &str = "settings-tab-standard-width";
 pub(crate) const STANDARD_WIDTH_INPUT_ID: &str = "settings-tab-standard-width-input";
+pub(crate) const TOOLTIP_SECTION_ID: &str = "settings-tab-hover-tooltip";
+pub(crate) const TOOLTIP_ROW_ID: &str = "settings-tab-hover-tooltip-row";
+pub(crate) const TOOLTIP_SWITCH_ID: &str = "settings-tab-hover-tooltip-switch";
 pub(crate) const ICONS_SECTION_ID: &str = "settings-tab-icons";
 pub(crate) const ICONS_SHOW_ROW_ID: &str = "settings-tab-icons-row";
 pub(crate) const ICONS_SHOW_SWITCH_ID: &str = "settings-tab-icons-show-switch";
@@ -100,6 +105,9 @@ struct TabAppearanceValues {
     width_mode: String,
     /// The width every tab shares in standard mode, in pixels.
     standard_width: u16,
+    /// Whether a tab shows its full title and connection in a tooltip while the
+    /// pointer rests on it.
+    hover_tooltip: bool,
     /// Whether a tab shows an icon, whether it shows an agent's logo, and the
     /// look chosen for each shell.
     icons: TabIconConfig,
@@ -112,6 +120,7 @@ impl From<&AppConfig> for TabAppearanceValues {
         Self {
             width_mode: config.tab_width_mode.clone(),
             standard_width: config.tab_standard_width,
+            hover_tooltip: config.tab_hover_tooltip,
             icons: config.tab_icons.clone(),
             agent: config.tab_agent_indicator.clone(),
         }
@@ -167,6 +176,7 @@ pub(crate) struct TabAppearanceSetting {
     _width_events: Option<Subscription>,
     _width_observer: Option<Subscription>,
     width_mode_focus: FocusHandle,
+    tooltip_show_focus: FocusHandle,
     icons_show_focus: FocusHandle,
     icons_agents_focus: FocusHandle,
     icons_shells_focus: FocusHandle,
@@ -217,6 +227,7 @@ impl TabAppearanceSetting {
             _width_events: None,
             _width_observer: None,
             width_mode_focus: cx.focus_handle(),
+            tooltip_show_focus: cx.focus_handle(),
             icons_show_focus: cx.focus_handle(),
             icons_agents_focus: cx.focus_handle(),
             icons_shells_focus: cx.focus_handle(),
@@ -330,6 +341,14 @@ impl TabAppearanceSetting {
             (keys::tab_appearance::TAB_WIDTH, &self.width_mode_focus),
             (keys::tab_appearance::TAB_WIDTH_MODE, &self.width_mode_focus),
             (
+                keys::tab_appearance::TAB_HOVER_TOOLTIP,
+                &self.tooltip_show_focus,
+            ),
+            (
+                keys::tab_appearance::TAB_HOVER_TOOLTIP_SHOW,
+                &self.tooltip_show_focus,
+            ),
+            (
                 keys::tab_appearance::TAB_ICONS_TITLE,
                 &self.icons_show_focus,
             ),
@@ -419,6 +438,20 @@ impl TabAppearanceSetting {
             });
         })
         .detach();
+    }
+
+    /// Saves whether a tab shows its full title and connection on hover.
+    pub(crate) fn set_hover_tooltip(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.save(
+            TabAppearanceEdit {
+                tab_hover_tooltip: Some(enabled),
+                ..TabAppearanceEdit::default()
+            },
+            cx,
+        );
     }
 
     /// Saves whether tabs show their shell's or host's icon.

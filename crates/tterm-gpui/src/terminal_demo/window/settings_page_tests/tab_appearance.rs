@@ -11,7 +11,7 @@ use crate::general_setting::LANGUAGE_ZH_ID;
 use crate::tab_appearance_setting::{
     AGENT_SECTION_ID, AGENT_WAITING_GROUP_ID, AGENT_WORKING_GROUP_ID, ICONS_AGENTS_SWITCH_ID,
     ICONS_SHELLS_LIST_ID, ICONS_SHOW_SWITCH_ID, SECTION_ID, STANDARD_WIDTH_INPUT_ID,
-    WIDTH_ADAPTIVE_ID, WIDTH_STANDARD_ID,
+    TOOLTIP_SECTION_ID, TOOLTIP_SWITCH_ID, WIDTH_ADAPTIVE_ID, WIDTH_STANDARD_ID,
 };
 
 /// A configuration that starts in English whatever locale the host reports.
@@ -240,6 +240,49 @@ fn element_focused(harness: &mut Harness<'_>, id: impl Into<gpui_kit::ElementId>
             .and_then(|element| element.focused())
             .unwrap_or(false)
     })
+}
+
+#[gpui_kit::test]
+fn search_finds_and_focuses_the_hover_tooltip_switch(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+
+    for query in ["Tab tooltip", "Show tooltip on hover"] {
+        click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
+        type_search(&mut harness, query);
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                root.read(cx)
+                    .ui
+                    .settings_page
+                    .read(cx)
+                    .result_titles(cx)
+                    .first()
+                    .map(String::as_str),
+                Some(query),
+                "{query} must be the first result"
+            );
+        });
+        press(harness.visual, "enter");
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let page = root.read(cx).ui.settings_page.read(cx);
+            assert_eq!(page.search_query(), "");
+            assert_eq!(page.active_tab(), SettingsTab::Appearance);
+        });
+        assert!(
+            harness.visual.debug_bounds(TOOLTIP_SECTION_ID).is_some(),
+            "{query} must open the group that holds the tooltip switch"
+        );
+        assert!(
+            element_focused(&mut harness, TOOLTIP_SWITCH_ID),
+            "{query} must focus the tooltip switch"
+        );
+    }
+
+    harness.visual.update(|window, _| window.remove_window());
 }
 
 #[gpui_kit::test]

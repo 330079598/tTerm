@@ -1,6 +1,6 @@
-//! Catalogue keys for the Tab Appearance settings: how wide a tab is, whether
-//! tabs show icons, which icon each shell and AI agent uses, and how the AI
-//! agent badge looks.
+//! Catalogue keys for the Tab Appearance settings: how wide a tab is, the
+//! tooltip it shows on hover, whether tabs show icons, which icon each shell
+//! and AI agent uses, and how the AI agent badge looks.
 //!
 //! These keys sit in their own module because the registry in [`super`] is at
 //! its size limit; the catalogue test checks both lists.
@@ -17,6 +17,11 @@ translation_keys! {
     TAB_WIDTH_STANDARD => "settings.tabWidthStandard",
     TAB_STANDARD_WIDTH => "settings.tabStandardWidth",
     TAB_STANDARD_WIDTH_RANGE => "settings.tabStandardWidthRange",
+    // The tooltip a tab shows while the pointer rests on it.
+    TAB_HOVER_TOOLTIP => "settings.tabHoverTooltip",
+    TAB_HOVER_TOOLTIP_DESC => "settings.tabHoverTooltipDesc",
+    TAB_HOVER_TOOLTIP_SHOW => "settings.tabHoverTooltipShow",
+    TAB_HOVER_TOOLTIP_SHOW_DESC => "settings.tabHoverTooltipShowDesc",
     // Tab icons.
     TAB_ICONS_TITLE => "tabIcons.title",
     TAB_ICONS_DESC => "tabIcons.description",
