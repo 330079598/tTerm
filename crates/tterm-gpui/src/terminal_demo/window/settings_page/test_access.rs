@@ -324,4 +324,12 @@ impl SettingsPage {
     pub(crate) fn theme_library_selected(&self, cx: &App) -> Option<String> {
         self.theme_setting.read(cx).library_selected()
     }
+
+    #[cfg(test)]
+    pub(crate) fn theme_dialog_error(&self, cx: &App) -> Option<String> {
+        self.theme_setting
+            .read(cx)
+            .dialog_error()
+            .map(str::to_string)
+    }
 }

@@ -1,16 +1,18 @@
 //! The theme choice and library on the Appearance settings page.
 //!
 //! This editor saves the shared `theme`, `theme_follow_system`, `theme_light`
-//! and `theme_dark` fields. The window repaints from the accepted save, so the
-//! choice does not wait for a restart. Choosing a preset keeps the follow-system
-//! mode exactly as the user left it; the page changes that mode only through
-//! its own switch.
+//! and `theme_dark` fields, and the custom themes, preset overrides and
+//! favourite library themes beside them. The window repaints from the accepted
+//! save, so the choice does not wait for a restart. Choosing a preset keeps the
+//! follow-system mode exactly as the user left it; the page changes that mode
+//! only through its own switch.
 //!
 //! The library browser is transient: highlighting an entry previews it, but
 //! only Apply writes the shared fields and Cancel or Escape restores the saved
-//! theme.
+//! theme. The editor and importer modals arrive in the following steps, so the
+//! page raises [`ThemeSettingEvent::OpenEditor`] and
+//! [`ThemeSettingEvent::ImportRequested`] for the window to answer.
 
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription, Window,
@@ -18,24 +20,37 @@ use gpui_kit::{
 };
 use tterm_core::config::theme_file::ThemeSettings;
 use tterm_core::i18n::keys;
-use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
+#[cfg(test)]
 use tterm_core::theme::definitions;
 use tterm_core::theme::derivation;
-use tterm_core::theme::types::{CustomTheme, PRESET_THEME_IDS};
+use tterm_core::theme::types::CustomTheme;
+#[cfg(test)]
+use tterm_core::theme::types::PRESET_THEME_IDS;
 use tterm_ui::tokens::theme::Theme;
 
+use crate::app_window::theme::{self, ResolvedTheme};
 use crate::config_state::ConfigState;
 use crate::locale::Locale;
 
+mod browser;
+pub(crate) mod cards;
+pub(crate) mod dialogs;
 pub(crate) mod library;
+pub(crate) mod library_detail;
 mod library_view;
+pub(crate) mod palette_preview;
+pub(crate) mod slot_select;
+#[cfg(test)]
+mod test_access;
 mod view;
 
 #[cfg(test)]
 mod tests;
 
-use self::library::{ThemeFilter, ThemeLibrary};
-use crate::app_window::theme::{self, ResolvedTheme};
+use self::dialogs::ThemeDialog;
+use self::library::ThemeLibrary;
+use self::slot_select::SlotSelects;
 
 /// A transient library preview the window should paint.
 ///
@@ -45,6 +60,24 @@ use crate::app_window::theme::{self, ResolvedTheme};
 pub(crate) struct ThemePreviewRequested {
     /// The palette to paint without saving it.
     pub(crate) resolved: ResolvedTheme,
+}
+
+/// A request the page raises for the window, which owns the modals.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ThemeSettingEvent {
+    /// A message the window's toast center should show.
+    Toast {
+        title: String,
+        description: Option<String>,
+        destructive: bool,
+    },
+    /// The theme editor should open on this theme; `create` asks for a new one
+    /// based on it rather than an edit of it.
+    OpenEditor { theme_id: String, create: bool },
+    /// The theme import dialog should open.
+    ImportRequested,
+    /// The library's attribution link should open in the system browser.
+    OpenUrl(String),
 }
 
 /// The section and the controls the route tests look up.
@@ -57,9 +90,10 @@ pub(crate) const DARK_GROUP_ID: &str = "settings-theme-dark-group";
 const OPTION_PREFIX: &str = "settings-theme-option-";
 
 /// The built-in themes in the order the reference theme library shows them.
+#[cfg(test)]
 pub(crate) const PRESETS: [&str; 6] = PRESET_THEME_IDS;
 
-/// Which saved field a preset card changes.
+/// Which saved field a theme card changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ThemeSlot {
     /// The single theme shown when the client does not follow the system.
@@ -80,13 +114,13 @@ impl ThemeSlot {
     }
 }
 
-/// The debug selector of one preset card.
+/// The debug selector of one theme card.
 pub(crate) fn option_id(slot: ThemeSlot, id: &str) -> String {
     format!("{OPTION_PREFIX}{}-{id}", slot.key())
 }
 
 /// The localized name of a built-in theme.
-fn name_key(id: &str) -> TranslationKey {
+pub(super) fn name_key(id: &str) -> TranslationKey {
     match id {
         "light" => keys::THEME_LIGHT,
         "ocean" => keys::THEME_OCEAN,
@@ -98,7 +132,7 @@ fn name_key(id: &str) -> TranslationKey {
 }
 
 /// The localized one-line description of a built-in theme.
-fn description_key(id: &str) -> TranslationKey {
+pub(super) fn description_key(id: &str) -> TranslationKey {
     match id {
         "light" => keys::window_appearance::THEME_LIGHT_DESC,
         "ocean" => keys::window_appearance::THEME_OCEAN_DESC,
@@ -110,15 +144,17 @@ fn description_key(id: &str) -> TranslationKey {
 }
 
 impl EventEmitter<ThemePreviewRequested> for ThemeSetting {}
+impl EventEmitter<ThemeSettingEvent> for ThemeSetting {}
 
 /// Whether a saved preset, library or custom theme id is a dark theme.
-fn theme_is_dark(id: &str, custom_themes: &[CustomTheme]) -> bool {
+pub(super) fn theme_is_dark(id: &str, custom_themes: &[CustomTheme]) -> bool {
     theme::resolve_theme_id(id, custom_themes)
         .is_some_and(|resolved| derivation::is_dark_palette(&resolved.terminal))
 }
 
-/// Whether a saved preset belongs in the dark slot.
-fn is_dark(id: &str) -> bool {
+/// Whether a built-in preset belongs in the dark slot.
+#[cfg(test)]
+pub(super) fn is_dark(id: &str) -> bool {
     definitions::get_preset_theme(id)
         .is_some_and(|theme| derivation::is_dark_palette(&theme.terminal))
 }
@@ -136,6 +172,10 @@ pub(crate) struct ThemeSetting {
     focus: FocusHandle,
     follow_focus: FocusHandle,
     library: ThemeLibrary,
+    slot_selects: SlotSelects,
+    /// Whether the preset list shows every built-in theme.
+    show_all_presets: bool,
+    dialog: Option<ThemeDialog>,
     open: bool,
     _config: Subscription,
     _locale: Subscription,
@@ -150,10 +190,17 @@ impl ThemeSetting {
         cx: &mut Context<Self>,
     ) -> Self {
         let draft = ThemeSettings::from(config.read(cx).config());
-        let config_observer = cx.observe(&config, |_, _, cx| cx.notify());
-        let locale_observer = cx.observe(&locale, |_, _, cx| cx.notify());
+        let config_observer = cx.observe(&config, |this, _, cx| {
+            this.sync_library_favorites(cx);
+            this.sync_slot_selects(cx);
+            cx.notify();
+        });
+        let locale_observer = cx.observe(&locale, |this, _, cx| {
+            this.sync_slot_selects(cx);
+            cx.notify();
+        });
         let library_focus = cx.focus_handle();
-        Self {
+        let mut setting = Self {
             config,
             locale,
             theme,
@@ -164,10 +211,16 @@ impl ThemeSetting {
             focus: cx.focus_handle(),
             follow_focus: cx.focus_handle(),
             library: ThemeLibrary::new(library_focus),
+            slot_selects: SlotSelects::new(),
+            show_all_presets: true,
+            dialog: None,
             open: false,
             _config: config_observer,
             _locale: locale_observer,
-        }
+        };
+        setting.sync_library_favorites(cx);
+        setting.sync_slot_selects(cx);
+        setting
     }
 
     /// Replaces the interface palette without reloading the saved draft.
@@ -179,6 +232,7 @@ impl ThemeSetting {
             return;
         }
         self.theme = theme;
+        self.sync_slot_selects(cx);
         cx.notify();
     }
 
@@ -187,12 +241,18 @@ impl ThemeSetting {
         self.library.open
     }
 
+    /// Whether a dialog is above the page.
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.dialog.is_some()
+    }
+
     /// Tracks the window appearance for the follow-system draft rules.
     pub(crate) fn set_system_dark(&mut self, system_dark: bool, cx: &mut Context<Self>) {
         if self.system_dark == system_dark {
             return;
         }
         self.system_dark = system_dark;
+        self.sync_slot_selects(cx);
         cx.notify();
     }
 
@@ -204,6 +264,8 @@ impl ThemeSetting {
         self.open = true;
         self.update_system_appearance(window);
         self.reload(cx);
+        self.sync_library_favorites(cx);
+        self.sync_slot_selects(cx);
         cx.notify();
     }
 
@@ -216,6 +278,8 @@ impl ThemeSetting {
             self.library.close();
             self.restore_effective_theme(cx);
         }
+        // A dialog never outlives the settings visit.
+        self.dialog = None;
         self.open = false;
         self.error = None;
         cx.notify();
@@ -224,7 +288,7 @@ impl ThemeSetting {
 
     /// Whether the route may close without losing a pending write.
     pub(crate) fn can_close(&self) -> bool {
-        !self.saving
+        !self.saving && !self.dialog_busy()
     }
 
     /// Puts the preset cards in focus when their search result opens.
@@ -233,231 +297,13 @@ impl ThemeSetting {
             return;
         }
         self.focus.focus(window, cx);
+        cx.notify();
     }
 
     /// Puts the follow-system switch in focus when its search result opens.
     pub(crate) fn focus_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_focus.focus(window, cx);
-    }
-
-    /// Opens the bundled library over the preset list.
-    pub(crate) fn open_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || self.library.open {
-            return;
-        }
-        self.update_system_appearance(window);
-        let effective = self.effective_theme(cx);
-        self.library.open(Some(effective.id.as_str()));
-        self.ensure_library_search(window, cx);
-        if let Some(field) = &self.library.search {
-            field.update(cx, |state, cx| state.focus(window, cx));
-        }
-        self.error = None;
         cx.notify();
-    }
-
-    /// Closes the library and restores the saved theme. Returns whether the
-    /// library was open and could be closed.
-    pub(crate) fn close_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.saving || !self.library.open {
-            return false;
-        }
-        let previewing = self.library.selected.is_some();
-        self.library.close();
-        self.focus.focus(window, cx);
-        if previewing {
-            self.restore_effective_theme(cx);
-        }
-        self.error = None;
-        cx.notify();
-        true
-    }
-
-    /// Closes the library from the route's Escape handling. The same path is
-    /// used for the footer's Cancel button.
-    pub(crate) fn cancel_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.close_library(window, cx)
-    }
-
-    /// Re-reads the bundled catalog after a load failure.
-    fn retry_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.library.open {
-            return;
-        }
-        self.library.close();
-        self.open_library(window, cx);
-    }
-
-    /// Applies the highlighted library entry through the shared save path.
-    fn apply_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
-            return;
-        }
-        let Some(selected) = self.library.selected_theme() else {
-            return;
-        };
-        self.update_system_appearance(window);
-        let id = selected.id.clone();
-        let dark = selected.is_dark();
-        if self.draft.follow_system {
-            if dark {
-                self.draft.theme_dark = id;
-            } else {
-                self.draft.theme_light = id;
-            }
-        } else {
-            self.draft.theme = id;
-        }
-        if self.draft == ThemeSettings::from(self.config.read(cx).config()) {
-            self.library.close();
-            self.restore_effective_theme(cx);
-            cx.notify();
-            return;
-        }
-        self.persist(window, cx);
-    }
-
-    /// Keyboard handling for the library: arrows browse, Enter applies, and
-    /// Escape cancels the transient preview.
-    fn library_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.library.open {
-            return;
-        }
-        let handled = match event.keystroke.key.as_str() {
-            "escape" if !event.prefer_character_input => self.close_library(window, cx),
-            "enter" => {
-                self.apply_library(window, cx);
-                true
-            }
-            "down" => self.step_library(1, cx),
-            "up" => self.step_library(-1, cx),
-            "pagedown" => self.step_library(10, cx),
-            "pageup" => self.step_library(-10, cx),
-            "home" => self.jump_library(false, cx),
-            "end" => self.jump_library(true, cx),
-            _ => false,
-        };
-        if handled {
-            window.prevent_default();
-            cx.stop_propagation();
-        }
-    }
-
-    fn step_library(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
-        if !self.library.open || self.saving {
-            return false;
-        }
-        self.update_system_appearance_from_app(cx);
-        if !self.library.step(delta) {
-            return false;
-        }
-        if let Some(id) = self.library.selected.clone() {
-            self.preview_theme_id(&id, cx);
-        }
-        cx.notify();
-        true
-    }
-
-    fn jump_library(&mut self, to_last: bool, cx: &mut Context<Self>) -> bool {
-        if !self.library.open || self.saving {
-            return false;
-        }
-        if !self.library.jump(to_last) {
-            return false;
-        }
-        if let Some(id) = self.library.selected.clone() {
-            self.preview_theme_id(&id, cx);
-        }
-        cx.notify();
-        true
-    }
-
-    fn select_library(&mut self, theme_id: &str, cx: &mut Context<Self>) {
-        if self.saving {
-            return;
-        }
-        self.library.select(theme_id);
-        if let Some(id) = self.library.selected.clone() {
-            self.preview_theme_id(&id, cx);
-        }
-        cx.notify();
-    }
-
-    fn set_library_filter(&mut self, filter: ThemeFilter, cx: &mut Context<Self>) {
-        if self.saving || self.library.filter == filter {
-            return;
-        }
-        self.library.filter = filter;
-        if self.library.settle_selection() {
-            self.restore_effective_theme(cx);
-        }
-        cx.notify();
-    }
-
-    fn library_query_changed(&mut self, cx: &mut Context<Self>) {
-        if self.library.settle_selection() {
-            self.restore_effective_theme(cx);
-        }
-        cx.notify();
-    }
-
-    fn clear_library_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.library.query.clear();
-        if let Some(field) = &self.library.search {
-            field.update(cx, |state, cx| {
-                state.set_value("", window, cx);
-                state.focus(window, cx);
-            });
-        }
-        if self.library.settle_selection() {
-            self.restore_effective_theme(cx);
-        }
-        cx.notify();
-    }
-
-    fn ensure_library_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let placeholder = self.text(cx, keys::THEME_GALLERY_SEARCH);
-        let field = cx.new(|cx| InputState::new(window, cx));
-        field.update(cx, |state, cx| {
-            state.set_placeholder(placeholder, window, cx);
-        });
-        let events = cx.subscribe_in(&field, window, |this, field, event, _window, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.library.query = field.read(cx).value().to_string();
-                this.library_query_changed(cx);
-            }
-        });
-        let observer = cx.observe(&field, |_, _, cx| cx.notify());
-        self.library._search_events = Some(events);
-        self.library._search_observer = Some(observer);
-        self.library.search = Some(field);
-    }
-
-    /// Paints one library entry without writing the configuration.
-    fn preview_theme_id(&mut self, theme_id: &str, cx: &mut Context<Self>) {
-        let resolved = {
-            let config = self.config.read(cx);
-            theme::resolve_theme_id(theme_id, config.custom_themes())
-        };
-        let Some(resolved) = resolved else {
-            return;
-        };
-        self.theme = resolved.ui;
-        cx.emit(ThemePreviewRequested { resolved });
-        cx.notify();
-    }
-
-    /// Restores the palette the saved configuration selects.
-    fn restore_effective_theme(&mut self, cx: &mut Context<Self>) {
-        let resolved = self.effective_theme(cx);
-        self.theme = resolved.ui;
-        cx.emit(ThemePreviewRequested { resolved });
-        cx.notify();
-    }
-
-    fn effective_theme(&self, cx: &App) -> ResolvedTheme {
-        let config = self.config.read(cx);
-        theme::resolve(config.config(), config.custom_themes(), self.system_dark)
     }
 
     fn update_system_appearance_from_app(&mut self, cx: &App) {
@@ -479,29 +325,123 @@ impl ThemeSetting {
         );
     }
 
-    fn select_preset(
-        &mut self,
-        slot: ThemeSlot,
-        id: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Applies a card's choice to one saved slot.
+    fn select_theme(&mut self, slot: ThemeSlot, id: String, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
-        match slot {
-            ThemeSlot::Single => self.draft.theme = id.to_string(),
-            ThemeSlot::Light => self.draft.theme_light = id.to_string(),
-            ThemeSlot::Dark => self.draft.theme_dark = id.to_string(),
+        self.update_system_appearance_from_app(cx);
+        if !self.assign(slot, id) {
+            return;
         }
-        self.persist(window, cx);
+        let inactive = self.slot_is_inactive(slot);
+        self.persist(cx);
+        if inactive {
+            self.toast_for_inactive_slot(slot, cx);
+        }
     }
 
-    fn set_follow_system(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Applies a theme by its own tone, which is how a library card and the
+    /// gallery choose a slot while Following is on.
+    pub(super) fn select_theme_by_id(&mut self, id: String, cx: &mut Context<Self>) {
+        let slot = self.auto_slot(&id, cx);
+        self.select_theme(slot, id, cx);
+    }
+
+    /// The slot a theme id would change while the page follows the system.
+    pub(super) fn auto_slot(&self, id: &str, cx: &App) -> ThemeSlot {
+        if !self.draft.follow_system {
+            return ThemeSlot::Single;
+        }
+        if theme_is_dark(id, self.config.read(cx).custom_themes()) {
+            ThemeSlot::Dark
+        } else {
+            ThemeSlot::Light
+        }
+    }
+
+    /// Whether a slot belongs to the system appearance the window is not
+    /// showing, so a save to it only takes effect later.
+    fn slot_is_inactive(&self, slot: ThemeSlot) -> bool {
+        match slot {
+            ThemeSlot::Single => false,
+            ThemeSlot::Dark => !self.system_dark,
+            ThemeSlot::Light => self.system_dark,
+        }
+    }
+
+    /// Stores one slot's value; `true` when it changed.
+    fn assign(&mut self, slot: ThemeSlot, id: String) -> bool {
+        let selected = match slot {
+            ThemeSlot::Single => &mut self.draft.theme,
+            ThemeSlot::Light => &mut self.draft.theme_light,
+            ThemeSlot::Dark => &mut self.draft.theme_dark,
+        };
+        if *selected == id {
+            return false;
+        }
+        *selected = id;
+        true
+    }
+
+    fn toggle_presets(&mut self, cx: &mut Context<Self>) {
+        self.show_all_presets = !self.show_all_presets;
+        cx.notify();
+    }
+
+    /// Stars or unstars one library theme through the shared config save.
+    fn toggle_favorite(&mut self, theme_id: String, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let config = self.config.clone();
+        let task = config.update(cx, |config, cx| config.toggle_favorite_theme(theme_id, cx));
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    this.sync_library_favorites(cx);
+                    this.sync_slot_selects(cx);
+                    cx.notify();
+                }
+                Err(error) => this.error_toast(cx, keys::ERRORS_CONFIG_SAVE_FAILED, error),
+            });
+        })
+        .detach();
+    }
+
+    /// Removes a preset override so the built-in theme shows again.
+    fn reset_preset(&mut self, theme_id: String, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let config = self.config.clone();
+        let task = config.update(cx, |config, cx| config.reset_preset_theme(theme_id, cx));
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    this.sync_slot_selects(cx);
+                    cx.notify();
+                }
+                Err(error) => {
+                    this.error_toast(cx, keys::theme_editor::THEME_EDITOR_RESET_FAILED, error);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Keeps the browser's own favourite list on the saved one.
+    fn sync_library_favorites(&mut self, cx: &App) {
+        self.library.favorites = self.config.read(cx).config().favorite_themes.clone();
+    }
+
+    fn set_follow_system(&mut self, next: bool, cx: &mut Context<Self>) {
         if self.saving || next == self.draft.follow_system {
             return;
         }
-        self.update_system_appearance(window);
+        self.update_system_appearance_from_app(cx);
         self.draft.follow_system = next;
         if next {
             // The theme on screen becomes the theme for its own appearance,
@@ -529,14 +469,14 @@ impl ThemeSetting {
                 "default".to_string()
             };
         }
-        self.persist(window, cx);
+        self.persist(cx);
     }
 
-    fn persist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn persist(&mut self, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
-        self.update_system_appearance(window);
+        self.update_system_appearance_from_app(cx);
         if self.draft == ThemeSettings::from(self.config.read(cx).config()) {
             self.error = None;
             cx.notify();
@@ -548,29 +488,63 @@ impl ThemeSetting {
         let settings = self.draft.clone();
         let config = self.config.clone();
         let task = config.update(cx, |config, cx| config.save_theme_settings(settings, cx));
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = cx.update(|window, app| {
-                let _ = this.update(app, |this, cx| this.finish(result, window, cx));
-            });
+            let _ = this.update(cx, |this, cx| this.finish(result, cx));
         })
         .detach();
     }
 
-    fn finish(&mut self, result: Result<(), String>, _window: &mut Window, cx: &mut Context<Self>) {
+    fn finish(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         self.saving = false;
         let was_browsing = self.library.open;
         match result {
             Ok(()) => {
                 self.reload(cx);
+                self.sync_slot_selects(cx);
                 if was_browsing {
                     self.library.close();
                     self.restore_effective_theme(cx);
                 }
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.error = Some(error.clone());
+                self.error_toast(cx, keys::SETTINGS_THEME_CHANGE_FAILED, error);
+            }
         }
         cx.notify();
+    }
+
+    /// Shows a destructive toast under the given title.
+    fn error_toast(&self, cx: &mut Context<Self>, title_key: TranslationKey, _detail: String) {
+        let title = self.text(cx, keys::COMMON_ERROR);
+        let description = self.text(cx, title_key);
+        cx.emit(ThemeSettingEvent::Toast {
+            title,
+            description: Some(description),
+            destructive: true,
+        });
+    }
+
+    /// Reports a save to the appearance the window is not showing.
+    fn toast_for_inactive_slot(&self, slot: ThemeSlot, cx: &mut Context<Self>) {
+        let (title_key, description_key) = match slot {
+            ThemeSlot::Dark => (
+                keys::theme_editor::THEME_SAVED_FOR_DARK,
+                keys::theme_editor::THEME_SAVED_FOR_DARK_DESC,
+            ),
+            _ => (
+                keys::theme_editor::THEME_SAVED_FOR_LIGHT,
+                keys::theme_editor::THEME_SAVED_FOR_LIGHT_DESC,
+            ),
+        };
+        let title = self.text(cx, title_key);
+        let description = self.text(cx, description_key);
+        cx.emit(ThemeSettingEvent::Toast {
+            title,
+            description: Some(description),
+            destructive: false,
+        });
     }
 
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -594,64 +568,30 @@ impl ThemeSetting {
         })
     }
 
-    fn selected_in(&self, slot: ThemeSlot) -> &str {
-        match slot {
-            ThemeSlot::Single => &self.draft.theme,
-            ThemeSlot::Light => &self.draft.theme_light,
-            ThemeSlot::Dark => &self.draft.theme_dark,
-        }
+    fn translated(&self, cx: &App, request: TranslationRequest<'_>) -> String {
+        let key = request.key;
+        self.locale
+            .read(cx)
+            .translate(request)
+            .unwrap_or_else(|error| {
+                eprintln!("tterm-gpui: failed to translate a theme setting label: {error}");
+                key.as_str().to_string()
+            })
+    }
+
+    /// The name a preset shows: its saved override's name when it has one,
+    /// else the built-in name in the interface language.
+    fn preset_name(&self, cx: &App, id: &str) -> String {
+        self.config
+            .read(cx)
+            .preset_overrides()
+            .iter()
+            .find(|theme| theme.id == id)
+            .map_or_else(|| self.text(cx, name_key(id)), |theme| theme.name.clone())
     }
 }
 
-/// Test access to the staged theme and its save state.
-#[cfg(test)]
-impl ThemeSetting {
-    #[cfg(test)]
-    pub(crate) fn theme(&self) -> Theme {
-        self.theme
-    }
-
-    pub(crate) fn draft(&self) -> &ThemeSettings {
-        &self.draft
-    }
-
-    pub(crate) fn is_saving(&self) -> bool {
-        self.saving
-    }
-
-    pub(crate) fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
-    pub(crate) fn system_dark(&self) -> bool {
-        self.system_dark
-    }
-
-    pub(crate) fn focus_handle(&self) -> FocusHandle {
-        self.focus.clone()
-    }
-
-    pub(crate) fn follow_focus_handle(&self) -> FocusHandle {
-        self.follow_focus.clone()
-    }
-
-    pub(crate) fn library_query(&self) -> &str {
-        &self.library.query
-    }
-
-    pub(crate) fn library_filter(&self) -> ThemeFilter {
-        self.library.filter
-    }
-
-    pub(crate) fn library_ids(&self) -> Vec<String> {
-        self.library
-            .visible()
-            .iter()
-            .map(|theme| theme.id.clone())
-            .collect()
-    }
-
-    pub(crate) fn library_selected(&self) -> Option<String> {
-        self.library.selected.clone()
-    }
+/// The interface palette of a preset, with its saved override merged in.
+pub(super) fn preset_ui_theme(id: &str, custom_themes: &[CustomTheme]) -> Theme {
+    theme::preset_ui_theme(id, custom_themes)
 }

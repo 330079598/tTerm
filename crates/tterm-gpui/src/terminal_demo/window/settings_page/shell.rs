@@ -100,6 +100,7 @@ pub(super) fn page(
         ))
         .children(super::proxies::proxies_dialog(page, window, cx))
         .children(super::security::security_dialog(page, window, cx))
+        .children(super::theme::theme_dialog(page, window, cx))
         .children(maintenance_dialog)
         .into_any_element()
 }

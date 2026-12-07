@@ -276,7 +276,7 @@ impl SettingsPage {
         if self.page_saving
             || !self.scrollback.read(cx).can_close()
             || !self.font.read(cx).can_close()
-            || !self.theme_setting.read(cx).can_close()
+            || !self.theme_can_close(cx)
             || !self.tab_appearance.read(cx).can_close()
             || !self.appearance.read(cx).can_close()
             || !self.clipboard.read(cx).can_close()

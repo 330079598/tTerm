@@ -62,6 +62,7 @@ impl Prototype {
             }
             SettingsPageEvent::Toast {
                 message,
+                description,
                 destructive,
             } => {
                 let variant = if destructive {
@@ -69,7 +70,18 @@ impl Prototype {
                 } else {
                     ToastVariant::Default
                 };
-                self.push_toast(variant, message, None, cx);
+                self.push_toast(variant, message, description, cx);
+            }
+            SettingsPageEvent::OpenUrl(url) => (self.factory.link_opener)(url, cx),
+            SettingsPageEvent::OpenThemeEditor { theme_id, create } => {
+                // The editor modal is the next step of the Appearance work;
+                // until it is mounted, the request names the theme it opens on.
+                eprintln!("tterm-gpui: theme editor requested for {theme_id} (create: {create})");
+            }
+            SettingsPageEvent::OpenThemeImport => {
+                // The import modal arrives after the editor; the request is
+                // kept as a hook so the page does not own either modal.
+                eprintln!("tterm-gpui: theme import requested");
             }
         }
     }

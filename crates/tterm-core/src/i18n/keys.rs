@@ -57,6 +57,7 @@ translation_keys! {
     COMMON_LOADING => "common.loading",
     COMMON_RETRY => "common.retry",
     COMMON_DELETE => "common.delete",
+    COMMON_ERROR => "common.error",
     ERRORS_CONFIG_SAVE_FAILED => "errors.configSaveFailed",
     SECRET_STORAGE_MASTER_PASSWORD => "secretStorage.masterPassword",
     SECRET_STORAGE_UNLOCK => "secretStorage.unlock",

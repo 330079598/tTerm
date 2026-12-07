@@ -20,10 +20,11 @@ pub(crate) const LIBRARY_OPEN_ID: &str = "settings-theme-library-open";
 pub(crate) const LIBRARY_SEARCH_ID: &str = "settings-theme-library-search";
 /// The clear button inside the search field.
 pub(crate) const LIBRARY_SEARCH_CLEAR_ID: &str = "settings-theme-library-search-clear";
-/// The all/dark/light filter buttons.
+/// The all/dark/light/favorites filter buttons.
 pub(crate) const LIBRARY_ALL_ID: &str = "settings-theme-library-all";
 pub(crate) const LIBRARY_DARK_ID: &str = "settings-theme-library-dark";
 pub(crate) const LIBRARY_LIGHT_ID: &str = "settings-theme-library-light";
+pub(crate) const LIBRARY_FAVORITES_ID: &str = "settings-theme-library-favorites";
 /// The scrollable result list.
 pub(crate) const LIBRARY_LIST_ID: &str = "settings-theme-library-list";
 /// The selected entry's detail panel.
@@ -40,6 +41,11 @@ pub(crate) const LIBRARY_CANCEL_ID: &str = "settings-theme-library-cancel";
 pub(crate) const LIBRARY_RETRY_ID: &str = "settings-theme-library-retry";
 /// Each catalog row, followed by the catalog id.
 pub(crate) const LIBRARY_ROW_PREFIX: &str = "settings-theme-library-row-";
+/// Each row's star, followed by the catalog id.
+pub(crate) const LIBRARY_ROW_STAR_PREFIX: &str = "settings-theme-library-row-star-";
+/// The footer's Copy and edit button and the attribution link.
+pub(crate) const LIBRARY_COPY_ID: &str = "settings-theme-library-copy-detail";
+pub(crate) const LIBRARY_SOURCE_ID: &str = "settings-theme-library-source";
 
 /// The debug selector of one catalog row.
 pub(crate) fn row_id(theme_id: &str) -> String {
@@ -56,6 +62,8 @@ pub(crate) enum ThemeFilter {
     Dark,
     /// Themes whose background is lighter than their foreground.
     Light,
+    /// Themes the user starred.
+    Favorites,
 }
 
 impl ThemeFilter {
@@ -65,6 +73,7 @@ impl ThemeFilter {
             Self::All => keys::THEME_GALLERY_ALL,
             Self::Dark => keys::THEME_GALLERY_DARK,
             Self::Light => keys::THEME_GALLERY_LIGHT,
+            Self::Favorites => keys::theme_editor::THEME_GALLERY_FAVORITES,
         }
     }
 
@@ -74,15 +83,17 @@ impl ThemeFilter {
             Self::All => LIBRARY_ALL_ID,
             Self::Dark => LIBRARY_DARK_ID,
             Self::Light => LIBRARY_LIGHT_ID,
+            Self::Favorites => LIBRARY_FAVORITES_ID,
         }
     }
 
     /// Whether `theme` belongs in this filter.
-    pub(crate) fn matches(self, theme: &CatalogTheme) -> bool {
+    pub(crate) fn matches(self, theme: &CatalogTheme, favorites: &[String]) -> bool {
         match self {
             Self::All => true,
             Self::Dark => theme.is_dark(),
             Self::Light => !theme.is_dark(),
+            Self::Favorites => favorites.iter().any(|id| id == &theme.id),
         }
     }
 }
@@ -95,6 +106,7 @@ pub(crate) fn visible_themes<'a>(
     catalog: &'a [CatalogTheme],
     query: &str,
     filter: ThemeFilter,
+    favorites: &[String],
 ) -> Vec<&'a CatalogTheme> {
     let words: Vec<String> = query
         .to_lowercase()
@@ -103,7 +115,7 @@ pub(crate) fn visible_themes<'a>(
         .collect();
     catalog
         .iter()
-        .filter(|theme| filter.matches(theme))
+        .filter(|theme| filter.matches(theme, favorites))
         .filter(|theme| {
             let name = theme.name.to_lowercase();
             words.iter().all(|word| name.contains(word))
@@ -119,6 +131,8 @@ pub(crate) struct ThemeLibrary {
     pub(crate) filter: ThemeFilter,
     /// The highlighted catalog id, always one of [`Self::catalog`] when set.
     pub(crate) selected: Option<String>,
+    /// The starred ids the favorites filter reads.
+    pub(crate) favorites: Vec<String>,
     pub(crate) catalog: Option<&'static [CatalogTheme]>,
     pub(crate) load_failed: bool,
     pub(crate) search: Option<Entity<InputState>>,
@@ -136,6 +150,7 @@ impl ThemeLibrary {
             query: String::new(),
             filter: ThemeFilter::All,
             selected: None,
+            favorites: Vec::new(),
             catalog: None,
             load_failed: false,
             search: None,
@@ -177,6 +192,7 @@ impl ThemeLibrary {
         self.query.clear();
         self.filter = ThemeFilter::All;
         self.selected = None;
+        self.favorites.clear();
         self.load_failed = false;
         self.search = None;
         self._search_events = None;
@@ -187,7 +203,7 @@ impl ThemeLibrary {
     /// The entries the current query and filter show.
     pub(crate) fn visible(&self) -> Vec<&'static CatalogTheme> {
         self.catalog.map_or_else(Vec::new, |catalog| {
-            visible_themes(catalog, &self.query, self.filter)
+            visible_themes(catalog, &self.query, self.filter, &self.favorites)
         })
     }
 

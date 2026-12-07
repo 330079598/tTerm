@@ -119,6 +119,10 @@ pub const BRACES: &[u8] = include_bytes!("../../assets/icons/braces.svg");
 pub const FILE_CODE_2: &[u8] = include_bytes!("../../assets/icons/file-code-2.svg");
 pub const STAR: &[u8] = include_bytes!("../../assets/icons/star.svg");
 pub const REFRESH_CW: &[u8] = include_bytes!("../../assets/icons/refresh-cw.svg");
+// The Appearance page's follow-system slots name the two system appearances
+// with the same sun and moon the reference page uses.
+pub const SUN: &[u8] = include_bytes!("../../assets/icons/sun.svg");
+pub const MOON: &[u8] = include_bytes!("../../assets/icons/moon.svg");
 
 // The connection header and the server monitor bar read these: a reconnect
 // turns counter-clockwise, so it is a different icon from `REFRESH_CW`.
