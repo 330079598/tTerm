@@ -101,27 +101,39 @@ impl LiveMonitorBackend {
 
 impl MonitorBackend for LiveMonitorBackend {
     fn get_snapshot(&self, target: ServerMonitorTarget) -> MonitorSnapshotFuture {
+        let runtime = self.services.shared.runtime.clone();
         let services = Arc::clone(&self.services);
         Box::pin(async move {
-            services
-                .get_server_metrics_snapshot(GetServerMetricsSnapshotInput {
-                    tab_id: target.tab_id,
-                    session_nonce: target.session_nonce as u32,
-                    connection: Some(connection_options_from_tab(&target.connection)),
-                })
+            let input = GetServerMetricsSnapshotInput {
+                tab_id: target.tab_id,
+                session_nonce: target.session_nonce as u32,
+                connection: Some(connection_options_from_tab(&target.connection)),
+            };
+            // GPUI polls its own executor, which has no Tokio reactor, so the
+            // SSH connection the sample opens has to run on the application
+            // runtime that owns the network drivers.
+            runtime
+                .spawn(async move { services.get_server_metrics_snapshot(input).await })
                 .await
+                .map_err(|error| format!("Server monitor task failed: {error}"))?
         })
     }
 
     fn release_session(&self, tab_id: String, session_nonce: u64) -> MonitorReleaseFuture {
+        let runtime = self.services.shared.runtime.clone();
         let services = Arc::clone(&self.services);
         Box::pin(async move {
-            services
-                .release_server_monitor_session(ReleaseServerMonitorSessionInput {
-                    tab_id,
-                    session_nonce: Some(session_nonce as u32),
+            runtime
+                .spawn(async move {
+                    services
+                        .release_server_monitor_session(ReleaseServerMonitorSessionInput {
+                            tab_id,
+                            session_nonce: Some(session_nonce as u32),
+                        })
+                        .await
                 })
                 .await
+                .map_err(|error| format!("Server monitor task failed: {error}"))?
         })
     }
 }

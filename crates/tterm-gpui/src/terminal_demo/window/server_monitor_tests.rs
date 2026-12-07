@@ -6,8 +6,10 @@
 //! the application runs. No test opens a monitor SSH connection.
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
@@ -21,16 +23,20 @@ use tterm_core::events::AppEvent;
 use tterm_core::events::ssh::{SshConnectionProgressPayload, SshEvent};
 use tterm_core::monitor::compute::INITIAL_FOLLOWUP_MS;
 use tterm_core::monitor::types::{CpuTimes, MemoryMetrics, ServerMetricsSnapshot};
+use tterm_core::prompts::SessionKey;
 use tterm_core::services::AppServices;
+use tterm_core::workspace::tab::{ConnectionType, TabConnection};
 
 use super::connection_header::MONITOR_BUTTON_ID;
+use super::saved_connections_tests::ensure_storage;
 use super::split_session_tests::make_workspace_with_config_state;
 use super::*;
 use crate::config_state::ConfigState;
 use crate::config_state::connection::ConnectionSettingsWriter;
 use crate::server_monitor::bar::{BAR_ID, metric_id};
 use crate::server_monitor::{
-    MonitorBackend, MonitorReleaseFuture, MonitorSnapshotFuture, ServerMonitorTarget,
+    LiveMonitorBackend, MonitorBackend, MonitorReleaseFuture, MonitorSnapshotFuture,
+    ServerMonitorTarget,
 };
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 
@@ -605,4 +611,77 @@ fn a_theme_change_repaints_the_monitor_and_closing_the_tab_releases_it(cx: &mut 
         "a closed tab's monitor stops polling"
     );
     assert!(harness.backend.nonces().contains(&nonce));
+}
+
+/// Polls a future on the current thread without entering any Tokio runtime.
+///
+/// The regression test needs the plain-thread context GPUI's executor gives a
+/// spawned task; `Runtime::block_on` would enter a runtime and hide the bug.
+fn block_on<F: Future>(future: F) -> F::Output {
+    struct Unpark(std::thread::Thread);
+
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return output;
+        }
+        std::thread::park();
+    }
+}
+
+#[test]
+fn the_live_backend_polls_outside_a_tokio_runtime() {
+    // The sample resolves the connection's default proxy from the settings
+    // file, so it needs the binary's shared isolated config directory.
+    ensure_storage();
+    let runtime = test_runtime();
+    // A monitor never reuses the terminal's session, but its side connection still needs
+    // that generation registered with the prompt broker.
+    runtime.services.shared.prompts.open_session(&SessionKey {
+        tab_id: "live-monitor".to_owned(),
+        session_nonce: 11,
+    });
+    let backend = Arc::new(LiveMonitorBackend::new(Arc::clone(&runtime.services)));
+
+    // A plain thread has no Tokio context, exactly like the executor GPUI
+    // spawns onto, so a backend that opens its SSH connection on the caller's
+    // thread panics with "there is no reactor running" here.
+    let worker = std::thread::spawn(move || {
+        let mut connection = TabConnection::default();
+        connection.set_connection_type(Some(ConnectionType::Ssh));
+        connection.set_host(Some("127.0.0.1".to_owned()));
+        connection.set_port(Some(1));
+        connection.set_username(Some("monitor-test".to_owned()));
+        connection.set_ignore_saved_password(Some(true));
+        let target = ServerMonitorTarget {
+            tab_id: "live-monitor".to_owned(),
+            session_nonce: 11,
+            connection,
+        };
+        let snapshot = block_on(backend.get_snapshot(target));
+        let release = block_on(backend.release_session("live-monitor".to_owned(), 11));
+        (snapshot, release)
+    });
+
+    let (snapshot, release) = worker
+        .join()
+        .expect("the live backend must not panic off the Tokio runtime");
+    let error = snapshot.expect_err("nothing listens on 127.0.0.1:1, so the SSH dial fails");
+    assert!(
+        error.contains("SSH connect failed"),
+        "the sample should have dialed the host: {error}"
+    );
+    assert!(
+        !error.contains("there is no reactor running"),
+        "Tokio's reactor was missing while the sample ran: {error}"
+    );
+    release.expect("releasing a session that was never opened succeeds");
 }

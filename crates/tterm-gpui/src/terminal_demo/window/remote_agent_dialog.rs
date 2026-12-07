@@ -93,26 +93,46 @@ impl LiveRemoteAgentBackend {
             connection,
         }
     }
+}
 
-    /// The tab's SFTP handles, which the host commands work through.
-    async fn handles(&self) -> Result<tterm_core::sftp::internal::types::SftpHandles, String> {
-        let app = tterm_core::connection_context::sftp(&self.services);
-        SftpHost {
-            app: &app,
-            tab_id: &self.tab_id,
-            connection: self.connection.clone(),
-            prompts: self.services.shared.prompts.clone(),
-            secret_state: &self.services.shared.secrets,
-            pool: &self.services.sftp.pool,
-        }
-        .handles()
-        .await
+/// The tab's SFTP handles, which the host commands work through.
+///
+/// The fields are owned so the work can run in a spawned, `'static` future on
+/// the application runtime.
+async fn handles(
+    services: Arc<AppServices>,
+    tab_id: String,
+    connection: Option<PtyConnectionOptions>,
+) -> Result<tterm_core::sftp::internal::types::SftpHandles, String> {
+    let app = tterm_core::connection_context::sftp(&services);
+    SftpHost {
+        app: &app,
+        tab_id: &tab_id,
+        connection,
+        prompts: services.shared.prompts.clone(),
+        secret_state: &services.shared.secrets,
+        pool: &services.sftp.pool,
     }
+    .handles()
+    .await
 }
 
 impl RemoteAgentBackend for LiveRemoteAgentBackend {
     fn load_statuses(&self) -> RemoteFuture<'_, Vec<AgentIntegrationStatus>> {
-        Box::pin(async move { remote_status(self.handles().await?).await })
+        let runtime = self.services.shared.runtime.clone();
+        let services = Arc::clone(&self.services);
+        let tab_id = self.tab_id.clone();
+        let connection = self.connection.clone();
+        Box::pin(async move {
+            // GPUI polls its own executor, which has no Tokio reactor, so the
+            // SFTP dial has to run on the application runtime.
+            runtime
+                .spawn(async move {
+                    remote_status(handles(services, tab_id, connection).await?).await
+                })
+                .await
+                .map_err(|error| format!("Remote agent task failed: {error}"))?
+        })
     }
 
     fn change_agent(
@@ -120,7 +140,19 @@ impl RemoteAgentBackend for LiveRemoteAgentBackend {
         agent: Agent,
         install: bool,
     ) -> RemoteFuture<'_, AgentIntegrationStatus> {
-        Box::pin(async move { remote_change(self.handles().await?, agent, install).await })
+        let runtime = self.services.shared.runtime.clone();
+        let services = Arc::clone(&self.services);
+        let tab_id = self.tab_id.clone();
+        let connection = self.connection.clone();
+        Box::pin(async move {
+            runtime
+                .spawn(async move {
+                    remote_change(handles(services, tab_id, connection).await?, agent, install)
+                        .await
+                })
+                .await
+                .map_err(|error| format!("Remote agent task failed: {error}"))?
+        })
     }
 }
 
