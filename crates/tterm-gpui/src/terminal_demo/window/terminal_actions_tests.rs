@@ -3,7 +3,9 @@
 //! Every case drives the production [`Prototype`] over one real local shell.
 //! The shell is `sh` or `cmd`, neither of which sends shell-integration marks,
 //! so the tests write the OSC 133 sequences into the model themselves and the
-//! marks they assert on are exactly the ones they wrote.
+//! marks they assert on are exactly the ones they wrote. The bundled ConPTY on
+//! Windows is the exception: it marks the prompt it draws for `cmd.exe`, which
+//! a test that needs no prompt clears away first.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,6 +25,7 @@ use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 use crate::terminal_demo::session::Session;
 use crate::terminal_demo::window::split_session_tests::make_workspace_with;
+use crate::terminal_demo::window::terminal_actions::console_reset_stub;
 
 /// The prompt a shell-integrated shell sends before its first command.
 const PROMPT: &str = "\x1b]133;A\x1b\\";
@@ -330,7 +333,12 @@ fn a_reset_at_a_prompt_asks_the_shell_to_redraw_instead_of_reporting(cx: &mut Te
     let session = harness.session(tab);
     let observer_id = session.add_input_observer(observer);
 
-    harness.update(|prototype, window, cx| prototype.reset_terminal(tab, window, cx));
+    harness.update(|prototype, window, cx| {
+        // The test binary is not tterm, so it cannot run the ConPTY helper
+        // the console reset starts; the stub lets the rest of the reset run.
+        console_reset_stub::set(Ok(()));
+        prototype.reset_terminal(tab, window, cx);
+    });
 
     assert!(
         harness.wait_until(|| seen.lock().expect("the recorded input").contains(&0x0c)),
@@ -370,7 +378,10 @@ fn a_reset_away_from_a_prompt_reports_it_and_points_ssh_at_shell_integration(
             .set_connection(Some(connection));
     });
 
-    harness.update(|prototype, window, cx| prototype.reset_terminal(tab, window, cx));
+    harness.update(|prototype, window, cx| {
+        console_reset_stub::set(Ok(()));
+        prototype.reset_terminal(tab, window, cx);
+    });
 
     let title = harness.text(keys::terminal_context::RESET_DONE_TITLE);
     assert!(
@@ -394,6 +405,9 @@ fn command_navigation_jumps_between_prompts_and_yields_without_one(cx: &mut Test
     harness.settle();
     let tab = harness.tab();
     let model = harness.model(tab);
+    // The bundled ConPTY on Windows marks the prompt it draws for `cmd.exe`
+    // itself, so the transcript starts from no known prompt on every platform.
+    model.clear_history();
     assert!(
         !harness.update(|prototype, _, cx| prototype.scroll_to_previous_command(tab, cx)),
         "without a prompt the chord stays with the shell"

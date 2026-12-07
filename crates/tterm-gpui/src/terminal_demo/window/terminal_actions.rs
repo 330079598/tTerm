@@ -284,6 +284,10 @@ impl Prototype {
     ) {
         let services = self.factory.sessions.services();
         let worker = Arc::clone(&services);
+        // Read here, on the thread that asked for the reset: the backend call
+        // below runs on the shared runtime, where no stub is in scope.
+        #[cfg(test)]
+        let stubbed = console_reset_stub::take();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let ResetTarget {
             binding,
@@ -291,6 +295,11 @@ impl Prototype {
             session_nonce,
         } = target;
         services.shared.runtime.spawn(async move {
+            #[cfg(test)]
+            if let Some(result) = stubbed {
+                let _ = sender.send(result);
+                return;
+            }
             let result = worker.reset_pty_console(session_id, session_nonce).await;
             let _ = sender.send(result);
         });
@@ -437,4 +446,31 @@ fn save_directory() -> PathBuf {
     tterm_core::profiles::parser::paths::home_dir()
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_default()
+}
+
+/// The console reset a test asks the window to report instead of the backend's.
+///
+/// The ConPTY helper is this executable, and under `cargo test` the executable
+/// is the libtest harness, which rejects `--reset-console` and exits with an
+/// error. A test therefore stubs the reset's result and still drives
+/// everything above it: the soft reset, the redraw, the report and the
+/// shell-integration hint.
+#[cfg(test)]
+pub(in crate::terminal_demo::window) mod console_reset_stub {
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// The result the next reset started on this thread reports.
+        static RESULT: RefCell<Option<Result<(), String>>> = const { RefCell::new(None) };
+    }
+
+    /// Makes the next console reset started on this thread report `result`.
+    pub(in crate::terminal_demo::window) fn set(result: Result<(), String>) {
+        RESULT.with(|slot| *slot.borrow_mut() = Some(result));
+    }
+
+    /// The stubbed result, taken so only one reset is stubbed.
+    pub(super) fn take() -> Option<Result<(), String>> {
+        RESULT.with(|slot| slot.borrow_mut().take())
+    }
 }
