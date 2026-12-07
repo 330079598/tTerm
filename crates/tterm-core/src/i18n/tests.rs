@@ -94,6 +94,7 @@ fn every_gpui_key_exists_in_both_languages() {
         .chain(keys::connection::ALL)
         .chain(keys::general::ALL)
         .chain(keys::highlight::ALL)
+        .chain(keys::terminal_context::ALL)
         .chain(keys::keymap::ALL)
         .chain(keys::notifications::ALL)
         .chain(keys::profile_groups::ALL)

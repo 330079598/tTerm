@@ -1,6 +1,9 @@
 use super::placement::PlacedMenu;
 use super::{ContextMenu, MenuIcon, PartStyle};
-use crate::components::icons::{COPY, EXTERNAL_LINK, PENCIL, PLUS, ROTATE_CCW, X, icon};
+use crate::components::icons::{
+    BOT, CLIPBOARD_PASTE, COPY, EXTERNAL_LINK, FILE_DOWN, HIGHLIGHTER, LINK, PENCIL, PLUS,
+    ROTATE_CCW, SEARCH, STAR, X, icon,
+};
 use crate::components::surface::{css_color, css_opacity, shadow_lg, surface};
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
@@ -134,6 +137,14 @@ impl ContextMenu {
                 MenuIcon::Edit => PENCIL,
                 MenuIcon::Duplicate => COPY,
                 MenuIcon::MoveOut => EXTERNAL_LINK,
+                MenuIcon::Copy => COPY,
+                MenuIcon::Paste => CLIPBOARD_PASTE,
+                MenuIcon::Star => STAR,
+                MenuIcon::Search => SEARCH,
+                MenuIcon::FileDown => FILE_DOWN,
+                MenuIcon::Bot => BOT,
+                MenuIcon::Highlighter => HIGHLIGHTER,
+                MenuIcon::Link => LINK,
             };
             row = row.child(
                 self.part(

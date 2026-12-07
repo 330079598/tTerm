@@ -1,3 +1,4 @@
+pub mod console_reset;
 pub mod operations;
 pub mod saved_hops;
 pub mod stop;

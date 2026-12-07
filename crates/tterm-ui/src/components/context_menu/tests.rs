@@ -481,3 +481,56 @@ fn chinese_label_wraps_and_expands_row_from_its_minimum_height(cx: &mut TestAppC
     assert!(label.size.height > px(16.0));
     assert!(label.right() <= row.right() - px(8.0));
 }
+
+/// Every variant a row can name. A new icon that lands without a glyph, or
+/// without a row that reserves space for it, fails the test below.
+const EVERY_MENU_ICON: [MenuIcon; 14] = [
+    MenuIcon::Plus,
+    MenuIcon::Reopen,
+    MenuIcon::Close,
+    MenuIcon::Edit,
+    MenuIcon::Duplicate,
+    MenuIcon::MoveOut,
+    MenuIcon::Copy,
+    MenuIcon::Paste,
+    MenuIcon::Star,
+    MenuIcon::Search,
+    MenuIcon::FileDown,
+    MenuIcon::Bot,
+    MenuIcon::Highlighter,
+    MenuIcon::Link,
+];
+
+#[gpui_kit::test]
+fn every_menu_icon_variant_reserves_a_drawn_glyph_in_its_row(cx: &mut TestAppContext) {
+    let (menu, visual, _) = harness(cx);
+    let parts = Rc::new(RefCell::new(std::collections::BTreeMap::new()));
+    menu.update(visual, |menu, cx| {
+        menu.actions = EVERY_MENU_ICON
+            .iter()
+            .enumerate()
+            .map(|(index, icon)| MenuAction {
+                label: format!("Item {index}").into(),
+                action: index.to_string().into(),
+                icon: Some(*icon),
+                separator: false,
+                disabled: false,
+                shortcut: None,
+            })
+            .collect();
+        let parts = parts.clone();
+        menu.observer = Some(Rc::new(move |slot, bounds, style| {
+            parts.borrow_mut().insert(slot.to_owned(), (bounds, style));
+        }));
+        cx.notify();
+    });
+    redraw(visual);
+    let parts = parts.borrow();
+    for (index, icon) in EVERY_MENU_ICON.iter().enumerate() {
+        let (glyph, _) = parts
+            .get(&format!("icon-{index}"))
+            .unwrap_or_else(|| panic!("{icon:?} has no icon slot"));
+        assert_eq!(glyph.size.width, px(16.0), "{icon:?} must draw at 16px");
+        assert_eq!(glyph.size.height, px(16.0), "{icon:?} must draw at 16px");
+    }
+}

@@ -91,6 +91,8 @@ pub const HIGHLIGHTER: &[u8] = include_bytes!("../../assets/icons/highlighter.sv
 pub const POWER: &[u8] = include_bytes!("../../assets/icons/power.svg");
 pub const MONITOR: &[u8] = include_bytes!("../../assets/icons/monitor.svg");
 pub const COPY: &[u8] = include_bytes!("../../assets/icons/copy.svg");
+pub const CLIPBOARD_PASTE: &[u8] = include_bytes!("../../assets/icons/clipboard-paste.svg");
+pub const FILE_DOWN: &[u8] = include_bytes!("../../assets/icons/file-down.svg");
 pub const PENCIL: &[u8] = include_bytes!("../../assets/icons/pencil.svg");
 pub const BAN: &[u8] = include_bytes!("../../assets/icons/ban.svg");
 

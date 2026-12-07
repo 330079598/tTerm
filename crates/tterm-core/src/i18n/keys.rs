@@ -8,8 +8,8 @@
 //! [`tunnels`], [`security`], [`transfer`], [`window`], [`window_appearance`],
 //! [`tab_appearance`], [`keymap`], [`highlight`], [`command_library`],
 //! [`composer`], [`broadcast`], [`notifications`], [`system_integration`],
-//! [`profile_groups`] and [`about`] hold the keys of the pages and panels
-//! they are named after.
+//! [`profile_groups`], [`terminal_context`] and [`about`] hold the keys of
+//! the pages and panels they are named after.
 
 use super::translate::TranslationKey;
 
@@ -40,6 +40,7 @@ pub mod server_monitor;
 pub mod sftp;
 pub mod system_integration;
 pub mod tab_appearance;
+pub mod terminal_context;
 pub mod transfer;
 pub mod tunnels;
 pub mod window;

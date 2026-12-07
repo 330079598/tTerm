@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tterm_core::core::arguments::HasSavedPasswordInput;
-use tterm_core::core::arguments::ResetPtyConsoleInput;
 use tterm_core::core::arguments::RespondSshHostKeyPromptInput;
 use tterm_core::core::arguments::WritePtyBatchInput;
 use tterm_core::core::batch_write::AckPtyOutputInput;
@@ -12,10 +11,10 @@ use tterm_core::core::batch_write::ack_pty_output_service;
 use tterm_core::core::batch_write::snapshot_batch_targets;
 use tterm_core::core::batch_write::write_guarded_batch;
 use tterm_core::core::blocking::run_blocking;
+use tterm_core::core::state::PtyMap;
 use tterm_core::services::AppServices;
 use tterm_core::ssh::context::ConnectionContext;
 use tterm_core::ssh::secret_store::types::SecretStoreState;
-use tterm_core::{core::state::ActiveSession, core::state::PtyMap};
 
 use tterm_core::core::create::PtyIdentity;
 
@@ -84,45 +83,7 @@ pub async fn reset_pty_console(
     session_nonce: u32,
     services: tauri::State<'_, std::sync::Arc<tterm_core::services::AppServices>>,
 ) -> Result<(), String> {
-    let state = services.session.ptys.clone();
-    reset_pty_console_service(
-        state,
-        ResetPtyConsoleInput {
-            tab_id,
-            session_nonce,
-        },
-    )
-    .await
-}
-async fn reset_pty_console_service(
-    state: PtyMap,
-    ResetPtyConsoleInput {
-        tab_id,
-        session_nonce,
-    }: ResetPtyConsoleInput,
-) -> Result<(), String> {
-    let pid = {
-        let map = state.read().await;
-        let Some(session) = map.get(&tab_id) else {
-            return Ok(());
-        };
-        if session.session_nonce != session_nonce
-            || !matches!(*session.active.lock().await, Some(ActiveSession::Local(_)))
-        {
-            return Ok(());
-        }
-        session.pid
-    };
-    #[cfg(target_os = "windows")]
-    if pid != 0 {
-        return tokio::task::spawn_blocking(move || {
-            tterm_core::terminal::console_reset::reset_console(pid)
-        })
-        .await
-        .map_err(|err| format!("Console reset task failed: {err}"))?;
-    }
-    let _ = pid;
-    Ok(())
+    services.reset_pty_console(tab_id, session_nonce).await
 }
 
 /// Reports output bytes xterm.js has finished parsing, letting a paused

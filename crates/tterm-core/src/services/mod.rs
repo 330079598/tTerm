@@ -226,6 +226,24 @@ impl AppServices {
         .await
     }
 
+    /// Soft-resets the console behind a local Windows session, which
+    /// interprets the shell's output before xterm.js sees it. A no-op for
+    /// every other session kind.
+    pub async fn reset_pty_console(
+        &self,
+        tab_id: String,
+        session_nonce: u32,
+    ) -> Result<(), String> {
+        crate::core::session::console_reset::reset_pty_console_service(
+            self.session.ptys.clone(),
+            crate::core::arguments::ResetPtyConsoleInput {
+                tab_id,
+                session_nonce,
+            },
+        )
+        .await
+    }
+
     /// One sample of the host's metrics for the server monitor bar.
     pub async fn get_server_metrics_snapshot(
         &self,

@@ -20,7 +20,7 @@ pub fn init(cx: &mut App) {
     keyboard::init(cx);
 }
 
-/// Only the icons currently used by the page-tab menu are migrated.
+/// Every icon a menu row can draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuIcon {
     Plus,
@@ -29,6 +29,14 @@ pub enum MenuIcon {
     Edit,
     Duplicate,
     MoveOut,
+    Copy,
+    Paste,
+    Star,
+    Search,
+    FileDown,
+    Bot,
+    Highlighter,
+    Link,
 }
 
 /// A menu row or separator. Shortcut labels are supplied by the caller's keymap.
