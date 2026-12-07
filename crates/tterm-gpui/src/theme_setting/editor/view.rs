@@ -13,7 +13,7 @@ use gpui_kit::{
     Context, Div, Entity, FontWeight, Render, Role, Stateful, Window, div, px, relative,
 };
 use tterm_core::i18n::keys;
-use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
+use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{PALETTE, SAVE, TERMINAL, X, icon};
@@ -34,7 +34,7 @@ use super::{
     EDITOR_TITLE_ID, EDITOR_TRAP_ID,
 };
 use crate::theme_setting::live_preview::{
-    ThemeLivePreviewLabels, ThemeLivePreviewSpec, render_theme_live_preview,
+    ThemeLivePreviewSpec, render_theme_live_preview, theme_live_preview_labels,
 };
 use crate::theme_setting::palette_preview::{terminal_palette_preview, theme_preview_swatches};
 
@@ -493,7 +493,7 @@ impl ThemeEditor {
     }
 
     fn preview(&self, cx: &mut Context<Self>, typography: UiTypography) -> Stateful<Div> {
-        let labels = preview_labels(self.locale.read(cx));
+        let labels = theme_live_preview_labels(self.locale.read(cx));
         let spec = ThemeLivePreviewSpec {
             colors: self.colors().clone(),
             terminal: self.palette().clone(),
@@ -609,38 +609,4 @@ fn section_label(theme: Theme, typography: UiTypography, label: String) -> Div {
         .line_height(line)
         .text_color(hsla(theme.colors.foreground, 1.0))
         .child(label)
-}
-
-/// The live preview's labels, from the `themeEditor.preview.*` keys.
-fn preview_labels(locale: &crate::locale::Locale) -> ThemeLivePreviewLabels {
-    let text = |key: TranslationKey| label(locale, TranslationRequest::new(key));
-    ThemeLivePreviewLabels {
-        title: text(keys::theme_editor::THEME_EDITOR_PREVIEW_TITLE),
-        description: text(keys::theme_editor::THEME_EDITOR_PREVIEW_DESCRIPTION),
-        window_title: text(keys::theme_editor::THEME_EDITOR_PREVIEW_WINDOW_TITLE),
-        local_tab: text(keys::theme_editor::THEME_EDITOR_PREVIEW_LOCAL_TAB),
-        ssh_tab: text(keys::theme_editor::THEME_EDITOR_PREVIEW_SSH_TAB),
-        connection_settings: text(keys::theme_editor::THEME_EDITOR_PREVIEW_CONNECTION_SETTINGS),
-        connection_description: text(
-            keys::theme_editor::THEME_EDITOR_PREVIEW_CONNECTION_DESCRIPTION,
-        ),
-        connect: text(keys::theme_editor::THEME_EDITOR_PREVIEW_CONNECT),
-        cancel: text(keys::COMMON_CANCEL),
-        success: text(keys::theme_editor::THEME_EDITOR_PREVIEW_SUCCESS),
-        warning: text(keys::theme_editor::THEME_EDITOR_PREVIEW_WARNING),
-        danger: text(keys::theme_editor::THEME_EDITOR_PREVIEW_DANGER),
-        ready_in: text(keys::theme_editor::THEME_EDITOR_PREVIEW_READY_IN),
-        updated: text(keys::theme_editor::THEME_EDITOR_PREVIEW_UPDATED),
-        contrast_text: text(keys::theme_editor::THEME_EDITOR_PREVIEW_CONTRAST_TEXT),
-        contrast_primary: text(keys::theme_editor::THEME_EDITOR_PREVIEW_CONTRAST_PRIMARY),
-        contrast_card: text(keys::theme_editor::THEME_EDITOR_PREVIEW_CONTRAST_CARD),
-    }
-}
-
-fn label(locale: &crate::locale::Locale, request: TranslationRequest<'_>) -> String {
-    let key = request.key;
-    locale.translate(request).unwrap_or_else(|error| {
-        eprintln!("tterm-gpui: failed to translate a theme editor label: {error}");
-        key.as_str().to_string()
-    })
 }

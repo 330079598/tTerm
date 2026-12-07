@@ -529,7 +529,7 @@ impl ThemeSetting {
                 import,
                 self.saving,
                 cx,
-                |this, _, cx| this.request_import(cx),
+                |this, window, cx| this.open_import(window, cx),
             ))
             .child(wide_action(
                 theme,

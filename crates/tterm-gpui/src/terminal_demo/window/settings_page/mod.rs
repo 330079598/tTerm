@@ -119,8 +119,6 @@ pub(super) enum SettingsPageEvent {
         description: Option<String>,
         destructive: bool,
     },
-    /// The Appearance page asks for the theme import dialog.
-    OpenThemeImport,
     /// The Appearance page asks the system browser to open a URL.
     OpenUrl(String),
 }
@@ -458,7 +456,6 @@ impl SettingsPage {
                             description: description.clone(),
                             destructive: *destructive,
                         },
-                        ThemeSettingEvent::ImportRequested => SettingsPageEvent::OpenThemeImport,
                         ThemeSettingEvent::OpenUrl(url) => SettingsPageEvent::OpenUrl(url.clone()),
                     });
                 },

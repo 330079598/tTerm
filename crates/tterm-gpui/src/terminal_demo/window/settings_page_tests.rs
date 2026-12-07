@@ -25,6 +25,7 @@ mod security;
 mod tab_appearance;
 mod theme_cards;
 mod theme_editor;
+mod theme_import;
 mod theme_library;
 mod theme_library_smoke;
 mod theme_page;

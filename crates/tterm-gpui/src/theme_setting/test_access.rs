@@ -97,4 +97,26 @@ impl ThemeSetting {
     pub(crate) fn dialog_error(&self) -> Option<&str> {
         self.dialog.as_ref().and_then(ThemeDialog::error)
     }
+
+    /// Whether the theme editor modal is open.
+    pub(crate) fn editor_open(&self) -> bool {
+        self.editor.is_some()
+    }
+
+    /// The editor entity, for the route tests.
+    pub(crate) fn editor_entity(&self) -> Option<gpui_kit::Entity<super::editor::ThemeEditor>> {
+        self.editor.clone()
+    }
+
+    /// Whether the import modal is open.
+    pub(crate) fn import_open(&self) -> bool {
+        self.import.is_some()
+    }
+
+    /// The import modal, for the route tests.
+    pub(crate) fn import_entity(
+        &self,
+    ) -> Option<gpui_kit::Entity<super::import_dialog::ThemeImportDialog>> {
+        self.import.clone()
+    }
 }

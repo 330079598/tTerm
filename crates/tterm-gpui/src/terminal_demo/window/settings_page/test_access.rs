@@ -283,6 +283,19 @@ impl SettingsPage {
     }
 
     #[cfg(test)]
+    pub(crate) fn theme_import_open(&self, cx: &App) -> bool {
+        self.theme_setting.read(cx).import_open()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn theme_import(
+        &self,
+        cx: &App,
+    ) -> Option<gpui_kit::Entity<crate::theme_setting::import_dialog::ThemeImportDialog>> {
+        self.theme_setting.read(cx).import_entity()
+    }
+
+    #[cfg(test)]
     pub(crate) fn theme_editor(
         &self,
         cx: &App,

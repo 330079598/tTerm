@@ -73,11 +73,6 @@ impl Prototype {
                 self.push_toast(variant, message, description, cx);
             }
             SettingsPageEvent::OpenUrl(url) => (self.factory.link_opener)(url, cx),
-            SettingsPageEvent::OpenThemeImport => {
-                // The import modal arrives after the editor; the request is
-                // kept as a hook so the page does not own either modal.
-                eprintln!("tterm-gpui: theme import requested");
-            }
         }
     }
 

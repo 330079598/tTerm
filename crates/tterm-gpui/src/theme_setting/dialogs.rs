@@ -124,11 +124,15 @@ impl ThemeSetting {
         self.dialog.as_ref().is_some_and(ThemeDialog::submitting)
     }
 
-    /// Closes the editor or the dialog for Escape. Returns whether the page
-    /// had something above it.
+    /// Closes the editor, the importer or the dialog for Escape. Returns
+    /// whether the page had something above it.
     pub(crate) fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(editor) = self.editor.clone() {
             editor.update(cx, |editor, cx| editor.cancel_for_escape(window, cx));
+            return true;
+        }
+        if let Some(import) = self.import.clone() {
+            import.update(cx, |import, cx| import.cancel_for_escape(window, cx));
             return true;
         }
         if self.dialog.is_none() {
@@ -374,12 +378,6 @@ impl ThemeSetting {
             window,
             cx,
         );
-        cx.notify();
-    }
-
-    /// Asks the window to open the theme importer.
-    pub(super) fn request_import(&mut self, cx: &mut Context<Self>) {
-        cx.emit(ThemeSettingEvent::ImportRequested);
         cx.notify();
     }
 

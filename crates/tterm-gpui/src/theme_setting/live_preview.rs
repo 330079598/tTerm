@@ -13,6 +13,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Div, FontWeight, Hsla, Stateful, div, px};
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
 use tterm_terminal::theme::{PaletteText, ThemeColors, color_to_hex, contrast_ratio};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
@@ -49,6 +51,43 @@ const BODY_GAP: f32 = 12.0;
 const DOT_RED: Hsl = Hsl::new(0.0, 93.0, 71.0);
 const DOT_YELLOW: Hsl = Hsl::new(48.0, 96.0, 53.0);
 const DOT_GREEN: Hsl = Hsl::new(142.0, 69.0, 58.0);
+
+/// The editor preview's labels, from the `themeEditor.preview.*` keys.
+///
+/// The theme editor and the theme importer paint the same sample, so they
+/// read the same catalogue keys through this one helper.
+pub(crate) fn theme_live_preview_labels(locale: &crate::locale::Locale) -> ThemeLivePreviewLabels {
+    let text = |key: TranslationKey| label(locale, TranslationRequest::new(key));
+    ThemeLivePreviewLabels {
+        title: text(keys::theme_editor::THEME_EDITOR_PREVIEW_TITLE),
+        description: text(keys::theme_editor::THEME_EDITOR_PREVIEW_DESCRIPTION),
+        window_title: text(keys::theme_editor::THEME_EDITOR_PREVIEW_WINDOW_TITLE),
+        local_tab: text(keys::theme_editor::THEME_EDITOR_PREVIEW_LOCAL_TAB),
+        ssh_tab: text(keys::theme_editor::THEME_EDITOR_PREVIEW_SSH_TAB),
+        connection_settings: text(keys::theme_editor::THEME_EDITOR_PREVIEW_CONNECTION_SETTINGS),
+        connection_description: text(
+            keys::theme_editor::THEME_EDITOR_PREVIEW_CONNECTION_DESCRIPTION,
+        ),
+        connect: text(keys::theme_editor::THEME_EDITOR_PREVIEW_CONNECT),
+        cancel: text(keys::COMMON_CANCEL),
+        success: text(keys::theme_editor::THEME_EDITOR_PREVIEW_SUCCESS),
+        warning: text(keys::theme_editor::THEME_EDITOR_PREVIEW_WARNING),
+        danger: text(keys::theme_editor::THEME_EDITOR_PREVIEW_DANGER),
+        ready_in: text(keys::theme_editor::THEME_EDITOR_PREVIEW_READY_IN),
+        updated: text(keys::theme_editor::THEME_EDITOR_PREVIEW_UPDATED),
+        contrast_text: text(keys::theme_editor::THEME_EDITOR_PREVIEW_CONTRAST_TEXT),
+        contrast_primary: text(keys::theme_editor::THEME_EDITOR_PREVIEW_CONTRAST_PRIMARY),
+        contrast_card: text(keys::theme_editor::THEME_EDITOR_PREVIEW_CONTRAST_CARD),
+    }
+}
+
+fn label(locale: &crate::locale::Locale, request: TranslationRequest<'_>) -> String {
+    let key = request.key;
+    locale.translate(request).unwrap_or_else(|error| {
+        eprintln!("tterm-gpui: failed to translate a theme preview label: {error}");
+        key.as_str().to_string()
+    })
+}
 
 /// The candidate palette and every label the preview paints.
 ///

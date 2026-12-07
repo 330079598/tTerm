@@ -106,3 +106,15 @@ pub(super) fn theme_dialog(
     page.theme_setting
         .update(cx, |setting, cx| setting.dialog(window, cx))
 }
+
+/// The theme importer's modal, mounted beside the editor for the same reason.
+pub(super) fn theme_import_dialog(
+    page: &mut SettingsPage,
+    cx: &mut Context<SettingsPage>,
+) -> Option<AnyElement> {
+    if page.active_tab != SettingsTab::Appearance {
+        return None;
+    }
+    page.theme_setting
+        .update(cx, |setting, _| setting.import_element())
+}

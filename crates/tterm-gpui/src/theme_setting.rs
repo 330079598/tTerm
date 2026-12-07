@@ -10,8 +10,7 @@
 //! The library browser is transient: highlighting an entry previews it, but
 //! only Apply writes the shared fields and Cancel or Escape restores the saved
 //! theme. The editor modal is the page's own child (see [`editor`]) and the
-//! importer is still a request the window answers, so the page raises
-//! [`ThemeSettingEvent::ImportRequested`] for it.
+//! importer is another (see [`import_dialog`]), so the page owns neither.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -45,6 +44,7 @@ pub(crate) mod cards;
 pub(crate) mod color_picker;
 pub(crate) mod dialogs;
 pub(crate) mod editor;
+pub(crate) mod import_dialog;
 pub(crate) mod library;
 pub(crate) mod library_detail;
 mod library_view;
@@ -60,6 +60,7 @@ mod tests;
 
 use self::dialogs::ThemeDialog;
 use self::editor::{ThemeEditor, ThemeEditorEvent, ThemeEditorMode, ThemeEditorStart};
+use self::import_dialog::ThemeImportDialog;
 use self::library::ThemeLibrary;
 use self::slot_select::SlotSelects;
 
@@ -73,7 +74,7 @@ pub(crate) struct ThemePreviewRequested {
     pub(crate) resolved: ResolvedTheme,
 }
 
-/// A request the page raises for the window, which owns the modals.
+/// A request the page raises for the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ThemeSettingEvent {
     /// A message the window's toast center should show.
@@ -82,8 +83,6 @@ pub(crate) enum ThemeSettingEvent {
         description: Option<String>,
         destructive: bool,
     },
-    /// The theme import dialog should open.
-    ImportRequested,
     /// The library's attribution link should open in the system browser.
     OpenUrl(String),
 }
@@ -186,10 +185,13 @@ pub(crate) struct ThemeSetting {
     dialog: Option<ThemeDialog>,
     /// The theme editor modal, while it is open.
     editor: Option<Entity<ThemeEditor>>,
+    /// The theme import modal, while it is open.
+    import: Option<Entity<ThemeImportDialog>>,
     open: bool,
     _config: Subscription,
     _locale: Subscription,
     _editor_events: Option<Subscription>,
+    _import_events: Option<Subscription>,
 }
 
 impl ThemeSetting {
@@ -226,10 +228,12 @@ impl ThemeSetting {
             show_all_presets: true,
             dialog: None,
             editor: None,
+            import: None,
             open: false,
             _config: config_observer,
             _locale: locale_observer,
             _editor_events: None,
+            _import_events: None,
         };
         setting.sync_library_favorites(cx);
         setting.sync_slot_selects(cx);
@@ -248,6 +252,9 @@ impl ThemeSetting {
         if let Some(editor) = &self.editor {
             editor.update(cx, |editor, cx| editor.set_theme(theme, cx));
         }
+        if let Some(import) = &self.import {
+            import.update(cx, |import, cx| import.set_theme(theme, cx));
+        }
         self.sync_slot_selects(cx);
         cx.notify();
     }
@@ -257,21 +264,9 @@ impl ThemeSetting {
         self.library.open
     }
 
-    /// Whether a dialog or the editor is above the page.
+    /// Whether a dialog or a modal is above the page.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.dialog.is_some() || self.editor.is_some()
-    }
-
-    /// Whether the theme editor modal is open.
-    #[cfg(test)]
-    pub(crate) fn editor_open(&self) -> bool {
-        self.editor.is_some()
-    }
-
-    /// The editor entity, for the route tests.
-    #[cfg(test)]
-    pub(crate) fn editor_entity(&self) -> Option<Entity<ThemeEditor>> {
-        self.editor.clone()
+        self.dialog.is_some() || self.editor.is_some() || self.import.is_some()
     }
 
     /// Tracks the window appearance for the follow-system draft rules.
@@ -306,9 +301,11 @@ impl ThemeSetting {
             self.library.close();
             self.restore_effective_theme(cx);
         }
-        // A dialog or editor never outlives the settings visit.
+        // A dialog or a modal never outlives the settings visit.
         self.dialog = None;
         self.editor = None;
+        self.import = None;
+        self._import_events = None;
         self.open = false;
         self.error = None;
         cx.notify();
@@ -317,7 +314,7 @@ impl ThemeSetting {
 
     /// Whether the route may close without losing a pending write.
     pub(crate) fn can_close(&self, cx: &App) -> bool {
-        !self.saving && !self.dialog_busy() && !self.editor_busy(cx)
+        !self.saving && !self.dialog_busy() && !self.editor_busy(cx) && !self.import_busy(cx)
     }
 
     /// Whether the editor's write is still running.
