@@ -334,6 +334,7 @@ impl CommandLibraryView {
             self.open(String::new(), active_profile, false, Vec::new(), window, cx);
         }
         self.editor = Some(EditorState::from_draft(&draft, window, cx));
+        self.place_tag_placeholder(window, cx);
         self.focus_dialog(window, cx);
         cx.notify();
     }
@@ -560,9 +561,11 @@ impl CommandLibraryView {
             return;
         }
         let initial = self.search.clone();
+        let placeholder = self.text(cx, keys::command_library::SEARCH_PLACEHOLDER);
         let input = cx.new(|cx| {
             let mut state = InputState::new(window, cx);
             state.set_value(initial, window, cx);
+            state.set_placeholder(placeholder, window, cx);
             state
         });
         let subscription = cx.subscribe_in(&input, window, |this, _, event, _, cx| {
@@ -623,8 +626,19 @@ impl CommandLibraryView {
     ) {
         let profile = self.active_profile.clone();
         self.editor = Some(EditorState::new(command, profile, window, cx));
+        self.place_tag_placeholder(window, cx);
         self.focus_dialog(window, cx);
         cx.notify();
+    }
+
+    /// Puts the "new tag" hint in the editor's tag field.
+    fn place_tag_placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = self.text(cx, keys::command_library::FORM_TAGS_PLACEHOLDER);
+        if let Some(editor) = self.editor.as_ref() {
+            editor.tag_input.update(cx, |state, cx| {
+                state.set_placeholder(placeholder, window, cx);
+            });
+        }
     }
 
     /// Opens the tag manager.

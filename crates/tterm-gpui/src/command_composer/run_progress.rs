@@ -14,6 +14,7 @@ use tterm_core::composer::run::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::icons::{BAN, CHECK, SQUARE, X, icon};
 use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -89,34 +90,36 @@ pub(super) fn render(
     Some(strip.into_any_element())
 }
 
-/// The one-character marker for a line's state.
-fn marker_glyph(status: RunLineStatus) -> &'static str {
-    match status {
-        RunLineStatus::Pending => "·",
-        RunLineStatus::Running => "▸",
-        RunLineStatus::Succeeded => "✓",
-        RunLineStatus::Failed => "✕",
-        RunLineStatus::Unfinished => "–",
-    }
-}
-
-/// The marker before a line: the working spinner while it runs, and a glyph
-/// otherwise.
+/// The marker before a line: the working spinner while it runs, and the
+/// Lucide icon for its state otherwise. Only the icon carries the status
+/// colour, so the line's text stays readable.
 fn marker(view: &CommandComposerView, index: usize, status: RunLineStatus) -> AnyElement {
-    if status != RunLineStatus::Running {
-        return div().child(marker_glyph(status)).into_any_element();
-    }
+    let colors = view.theme.colors;
+    let (data, color) = match status {
+        RunLineStatus::Running => {
+            return div()
+                .debug_selector(move || format!("composer-run-spinner-{index}"))
+                .flex_none()
+                .flex()
+                .items_center()
+                .child(spinner(
+                    ("composer-run-spinner", index),
+                    view.working_style,
+                    10.0,
+                    hsla(colors.primary, 1.0),
+                ))
+                .into_any_element();
+        }
+        RunLineStatus::Pending => (SQUARE, colors.muted_foreground),
+        RunLineStatus::Succeeded => (CHECK, colors.success),
+        RunLineStatus::Failed => (X, colors.destructive),
+        RunLineStatus::Unfinished => (BAN, colors.muted_foreground),
+    };
     div()
-        .debug_selector(move || format!("composer-run-spinner-{index}"))
         .flex_none()
         .flex()
         .items_center()
-        .child(spinner(
-            ("composer-run-spinner", index),
-            view.working_style,
-            10.0,
-            hsla(view.theme.colors.primary, 1.0),
-        ))
+        .child(icon(data, hsla(color, 1.0), 12.0))
         .into_any_element()
 }
 
@@ -384,7 +387,7 @@ fn actions(
             cx,
             COMMAND_COMPOSER_RUN_STOP_ID,
             keys::composer::RUN_STOP,
-            Variant::Ghost,
+            Variant::Outline,
             |this, _, cx| this.stop_run(cx),
         ));
     }
@@ -409,16 +412,16 @@ fn line_list(view: &CommandComposerView, run: &ComposerRun) -> Stateful<Div> {
         .flex()
         .flex_col()
         .gap(px(1.0))
-        .max_h(px(80.0))
+        .max_h(px(112.0))
         .overflow_y_scroll()
         .font_family("monospace");
     for (index, line) in run.lines.iter().enumerate() {
         let color = match line.status {
-            RunLineStatus::Failed => hsla(colors.destructive, 1.0),
-            RunLineStatus::Succeeded => hsla(colors.success, 1.0),
-            RunLineStatus::Running => hsla(colors.primary, 1.0),
-            RunLineStatus::Unfinished | RunLineStatus::Pending => {
+            RunLineStatus::Pending | RunLineStatus::Unfinished => {
                 hsla(colors.muted_foreground, 1.0)
+            }
+            RunLineStatus::Running | RunLineStatus::Succeeded | RunLineStatus::Failed => {
+                hsla(colors.foreground, 1.0)
             }
         };
         lines = lines.child(

@@ -104,7 +104,8 @@ pub struct ComposerHooks {
     pub on_subscribe_prompts: Option<SubscribePromptsHook>,
     /// Keeps a sent command among the recent ones.
     pub on_record_recent: Option<RecordRecentHook>,
-    /// Runs after the bar closes. The hook must not update the bar again.
+    /// Runs after the bar closes or hands the keyboard back. The hook must
+    /// not update the bar again.
     pub on_close: Option<ComposerCloseHook>,
 }
 
@@ -214,6 +215,17 @@ impl CommandComposerView {
         if let Some(hook) = self.hooks.on_close.clone() {
             hook(window, cx);
         }
+    }
+
+    /// Returns the keyboard to the terminal, keeping the bar and its text.
+    ///
+    /// The window owns the pane bindings, so the bar hands focus back through
+    /// the same hook that runs when it closes.
+    pub(crate) fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(hook) = self.hooks.on_close.clone() {
+            hook(window, cx);
+        }
+        cx.notify();
     }
 
     /// Whether the bar is on screen.

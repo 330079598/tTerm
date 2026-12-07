@@ -6,7 +6,7 @@
 //! here too: the command field in command mode and the Start and Stop controls
 //! in live mode.
 
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Entity, KeyDownEvent, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
@@ -226,29 +226,31 @@ impl BroadcastManagerView {
         } else {
             self.text_count(cx, keys::broadcast::SEND, count)
         };
-        let send = if count == 0 || disabled {
-            button(
-                BROADCAST_SEND_ID,
-                "",
-                Variant::Default,
-                ButtonSize::Xs,
-                ButtonState {
-                    disabled: true,
-                    ..ButtonState::default()
-                },
-                self.theme,
-            )
-        } else {
-            button(
-                BROADCAST_SEND_ID,
-                "",
-                Variant::Default,
-                ButtonSize::Xs,
-                ButtonState::default(),
-                self.theme,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.submit_command(window, cx)))
-        };
+        let empty = input.read(cx).value().trim().is_empty();
+        let send_disabled = count == 0 || disabled || empty;
+        let mut send = button(
+            BROADCAST_SEND_ID,
+            "",
+            Variant::Default,
+            ButtonSize::Xs,
+            ButtonState {
+                disabled: send_disabled,
+                ..ButtonState::default()
+            },
+            self.theme,
+        )
+        .debug_selector(|| BROADCAST_SEND_ID.to_string())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .w_full()
+        .h(px(28.0))
+        .gap(px(6.0))
+        .child(icon(SEND, hsla(colors.primary_foreground, 1.0), 14.0))
+        .child(div().text_size(px(12.0)).child(label));
+        if !send_disabled {
+            send =
+                send.on_click(cx.listener(|this, _, window, cx| this.submit_command(window, cx)));
+        }
         div()
             .flex_none()
             .flex()
@@ -259,16 +261,7 @@ impl BroadcastManagerView {
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 0.8))
             .child(self.command_field(&input, cx))
-            .child(
-                send.debug_selector(|| BROADCAST_SEND_ID.to_string())
-                    .role(Role::Button)
-                    .aria_label(label.clone())
-                    .w_full()
-                    .h(px(28.0))
-                    .gap(px(6.0))
-                    .child(icon(SEND, hsla(colors.primary_foreground, 1.0), 14.0))
-                    .child(div().text_size(px(12.0)).child(label)),
-            )
+            .child(send)
     }
 
     /// The themed frame around the multiline field.
@@ -328,6 +321,14 @@ impl BroadcastManagerView {
                 .placeholder(placeholder)
         });
         self.command = Some(input.clone());
+        self.command_subscription =
+            Some(
+                cx.subscribe_in(&input, window, |_, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                }),
+            );
         input
     }
 

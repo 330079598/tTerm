@@ -956,6 +956,35 @@ fn a_single_line_command_is_sent_with_its_newline(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn send_and_reconnect_wait_for_targets_and_text(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.open_panel();
+    harness.click(BROADCAST_RECONNECT_ID);
+    assert!(
+        harness.log.reconnects.borrow().is_empty(),
+        "no tabs to reconnect"
+    );
+
+    harness.sync(three_tabs(), Some(SOURCE_TAB.to_owned()));
+    assert!(harness.click(BROADCAST_SELECT_ALL_ID));
+    harness.click(BROADCAST_SEND_ID);
+    assert_eq!(harness.writer.len(), 0, "an empty field sends nothing");
+
+    harness.set_command("   ");
+    harness.click(BROADCAST_SEND_ID);
+    assert_eq!(
+        harness.writer.len(),
+        0,
+        "whitespace alone does not send either"
+    );
+
+    harness.set_command("uptime");
+    assert!(harness.click(BROADCAST_SEND_ID));
+    harness.visual.run_until_parked();
+    assert_eq!(harness.writer.len(), 1);
+}
+
+#[gpui_kit::test]
 fn enter_sends_the_command_field_and_shift_enter_keeps_the_line(cx: &mut TestAppContext) {
     let mut harness = Harness::new(cx);
     harness.sync(three_tabs(), Some(SOURCE_TAB.to_owned()));
@@ -1008,6 +1037,34 @@ fn a_multiline_command_waits_for_its_confirmation(cx: &mut TestAppContext) {
     assert!(
         !harness.update(|view, _window, cx| { view.send_command_now("one\ntwo".to_owned(), cx) })
     );
+    assert!(harness.click(BROADCAST_DIALOG_CONFIRM_ID));
+    harness.visual.run_until_parked();
+    harness.render();
+    let records = harness.writer.take();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].data, b"one\ntwo\r".to_vec());
+    assert!(!harness.shown(BROADCAST_DIALOG_ID));
+}
+
+#[gpui_kit::test]
+fn a_multiline_command_confirms_even_when_the_panel_is_closed(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sync(three_tabs(), Some(SOURCE_TAB.to_owned()));
+    harness.open_panel();
+    assert!(harness.click(BROADCAST_SELECT_ALL_ID));
+    assert!(harness.click(BROADCAST_CLOSE_ID));
+    assert!(!harness.shown(BROADCAST_PANEL_ID));
+
+    assert!(
+        !harness.update(|view, _window, cx| { view.send_command_now("one\ntwo".to_owned(), cx) }),
+        "a multiline command waits for its confirmation"
+    );
+    assert!(
+        harness.shown(BROADCAST_DIALOG_ID),
+        "the confirmation is drawn above the closed panel"
+    );
+    assert_eq!(harness.writer.len(), 0);
+
     assert!(harness.click(BROADCAST_DIALOG_CONFIRM_ID));
     harness.visual.run_until_parked();
     harness.render();

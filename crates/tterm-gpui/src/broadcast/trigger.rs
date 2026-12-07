@@ -1,18 +1,18 @@
 //! The title-bar button that opens the broadcast panel.
 //!
 //! The button always shows the radio tower, because broadcasting is available
-//! from any window with a terminal. A running broadcast takes the LIVE badge where
-//! the selected-target count sits otherwise, so the one place that says
-//! "every key you type reaches these tabs" is visible while it is true.
+//! from any window with a terminal. The open panel tints the button with the
+//! primary colour, a running broadcast with the destructive one and its LIVE
+//! label, and a picked selection with a small corner badge, so the one place
+//! that says "every key you type reaches these tabs" is visible while it is
+//! true without widening the title bar's row.
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Role, div, px};
+use gpui_kit::{AnyElement, Context, FontWeight, Role, div, px};
 use tterm_core::i18n::keys;
-use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::icons::{RADIO_TOWER, icon};
 use tterm_ui::tokens::gpui::hsla;
-use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::BroadcastManagerView;
 
@@ -32,10 +32,19 @@ impl BroadcastManagerView {
         let label = self.trigger_label(cx);
         let tooltip = label.clone();
         let live = self.store.live_state().is_running();
+        let open = self.open;
         let selected = self.store.selected_tab_ids().len();
+        let (icon_color, background) = if live {
+            (colors.destructive, Some(hsla(colors.destructive, 0.14)))
+        } else if open {
+            (colors.primary, Some(hsla(colors.primary, 0.12)))
+        } else {
+            (colors.muted_foreground, None)
+        };
         let mut trigger = div()
             .id(BROADCAST_TRIGGER_ID)
             .debug_selector(|| BROADCAST_TRIGGER_ID.to_string())
+            .relative()
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -43,51 +52,50 @@ impl BroadcastManagerView {
             .gap(px(4.0))
             .min_w(px(TRIGGER_SIZE))
             .h(px(TRIGGER_SIZE))
-            .px(px(4.0))
+            .px(px(if live { 7.0 } else { 4.0 }))
             .rounded(px(4.0))
             .cursor_pointer()
             .role(Role::Button)
             .aria_label(label)
-            .aria_expanded(self.open)
-            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .aria_expanded(open)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx)))
-            .child(icon(
-                RADIO_TOWER,
-                hsla(
-                    if live {
-                        colors.primary
-                    } else {
-                        colors.muted_foreground
-                    },
-                    1.0,
-                ),
-                ICON_SIZE,
-            ));
+            .child(icon(RADIO_TOWER, hsla(icon_color, 1.0), ICON_SIZE));
+        if let Some(background) = background {
+            trigger = trigger.bg(background);
+        } else {
+            trigger = trigger.hover(move |style| style.bg(hsla(colors.muted, 1.0)));
+        }
         if live {
             trigger = trigger.child(
-                badge(
-                    self.text(cx, keys::broadcast::LIVE_BADGE),
-                    BadgeVariant::Destructive,
-                    self.theme,
-                    UiTypography::default(),
-                )
-                .debug_selector(|| BROADCAST_TRIGGER_BADGE_ID.to_string())
-                .h(px(16.0))
-                .px(px(5.0)),
+                div()
+                    .debug_selector(|| BROADCAST_TRIGGER_BADGE_ID.to_string())
+                    .text_size(px(10.0))
+                    .line_height(px(12.0))
+                    .font_weight(FontWeight(800.0))
+                    .text_color(hsla(colors.destructive, 1.0))
+                    .child(self.text(cx, keys::broadcast::LIVE_BADGE)),
             );
         } else if selected > 0 {
             trigger = trigger.child(
-                badge(
-                    selected.to_string(),
-                    BadgeVariant::Secondary,
-                    self.theme,
-                    UiTypography::default(),
-                )
-                .debug_selector(|| BROADCAST_TRIGGER_BADGE_ID.to_string())
-                .h(px(16.0))
-                .min_w(px(16.0))
-                .px(px(5.0)),
+                div()
+                    .debug_selector(|| BROADCAST_TRIGGER_BADGE_ID.to_string())
+                    .absolute()
+                    .top(px(2.0))
+                    .right(px(2.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(12.0))
+                    .min_w(px(12.0))
+                    .px(px(3.0))
+                    .rounded_full()
+                    .bg(hsla(colors.primary, 1.0))
+                    .text_color(hsla(colors.primary_foreground, 1.0))
+                    .text_size(px(8.0))
+                    .line_height(px(12.0))
+                    .font_weight(FontWeight(600.0))
+                    .child(selected.to_string()),
             );
         }
         trigger.into_any_element()

@@ -15,7 +15,7 @@ use tterm_core::core::batch_write::PtyWriteStatus;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::card::card;
-use tterm_ui::components::icons::{CHECK, KEYBOARD, REFRESH_CW, X, icon};
+use tterm_ui::components::icons::{CHECK, CHEVRON_DOWN, KEYBOARD, REFRESH_CW, X, icon};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::BroadcastManagerView;
@@ -62,38 +62,43 @@ const PANEL_MARGIN: f32 = 12.0;
 const PANEL_TOP: f32 = 48.0;
 
 impl BroadcastManagerView {
-    /// The full-window overlay with the open panel, or `None` while closed.
+    /// The full-window overlay with the open panel and its confirmation.
+    ///
+    /// A confirmation can outlive the panel, because a command composer can
+    /// ask for a multiline send while the panel is closed, so the dialog is
+    /// drawn whenever it is open even if the card is not.
     pub(super) fn overlay_element(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.open {
+        if !self.open && self.confirm.is_none() {
             return None;
         }
         let viewport_width = f32::from(window.viewport_size().width);
         let panel_width = PANEL_WIDTH.min((viewport_width - PANEL_MARGIN * 2.0).max(280.0));
-        let backdrop = div()
-            .id(BROADCAST_BACKDROP_ID)
-            .debug_selector(|| BROADCAST_BACKDROP_ID.to_string())
-            .absolute()
-            .inset_0()
-            .occlude()
-            .on_click(cx.listener(|this, _, window, cx| this.close_panel(window, cx)));
-        let anchor = div()
-            .absolute()
-            .top(px(PANEL_TOP))
-            .right(px(PANEL_MARGIN))
-            .w(px(panel_width))
-            .child(self.panel_card(window, cx));
         let mut overlay = div()
             .id(BROADCAST_OVERLAY_ID)
             .debug_selector(|| BROADCAST_OVERLAY_ID.to_string())
             .absolute()
             .inset_0()
-            .occlude()
-            .child(backdrop)
-            .child(anchor);
+            .occlude();
+        if self.open {
+            let backdrop = div()
+                .id(BROADCAST_BACKDROP_ID)
+                .debug_selector(|| BROADCAST_BACKDROP_ID.to_string())
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_click(cx.listener(|this, _, window, cx| this.close_panel(window, cx)));
+            let anchor = div()
+                .absolute()
+                .top(px(PANEL_TOP))
+                .right(px(PANEL_MARGIN))
+                .w(px(panel_width))
+                .child(self.panel_card(window, cx));
+            overlay = overlay.child(backdrop).child(anchor);
+        }
         if let Some(dialog) = self.dialog_element(cx) {
             overlay = overlay.child(dialog);
         }
@@ -277,15 +282,16 @@ impl BroadcastManagerView {
 
     /// Select visible, Select all, Clear and Reconnect.
     fn target_actions(&self, cx: &Context<Self>) -> Div {
-        let colors = self.theme.colors;
-        let disabled = self.store.is_preparing();
+        let preparing = self.store.is_preparing();
+        let tab_count = self.store.tabs().len();
         let selected = self.store.selected_tab_ids().len();
         let (reconnect_key, reconnect_count) = if selected == 0 {
-            (keys::broadcast::RECONNECT_ALL, self.store.tabs().len())
+            (keys::broadcast::RECONNECT_ALL, tab_count)
         } else {
             (keys::broadcast::RECONNECT_SELECTED, selected)
         };
         let reconnect = self.text_count(cx, reconnect_key, reconnect_count);
+        let reconnect_disabled = preparing || tab_count == 0;
         div()
             .flex_none()
             .flex()
@@ -297,26 +303,29 @@ impl BroadcastManagerView {
             .child(self.action_button(
                 BROADCAST_SELECT_VISIBLE_ID,
                 keys::broadcast::SELECT_VISIBLE,
-                disabled,
+                preparing,
                 cx,
             ))
             .child(self.action_button(
                 BROADCAST_SELECT_ALL_ID,
                 keys::broadcast::SELECT_ALL,
-                disabled,
+                preparing,
                 cx,
             ))
-            .child(self.action_button(BROADCAST_CLEAR_ID, keys::broadcast::CLEAR, disabled, cx))
+            .child(self.action_button(BROADCAST_CLEAR_ID, keys::broadcast::CLEAR, preparing, cx))
             .child(
-                self.button_shell(BROADCAST_RECONNECT_ID, reconnect.clone(), disabled)
-                    .gap(px(4.0))
-                    .child(icon(REFRESH_CW, hsla(colors.muted_foreground, 1.0), 12.0))
-                    .child(div().text_size(px(11.0)).child(reconnect))
-                    .when(!disabled, |this| {
-                        this.on_click(cx.listener(|this, _, window, cx| {
-                            this.request_reconnect(window, cx);
-                        }))
-                    }),
+                self.button_shell(
+                    BROADCAST_RECONNECT_ID,
+                    reconnect,
+                    Some(REFRESH_CW),
+                    reconnect_disabled,
+                )
+                .gap(px(4.0))
+                .when(!reconnect_disabled, |this| {
+                    this.on_click(cx.listener(|this, _, window, cx| {
+                        this.request_reconnect(window, cx);
+                    }))
+                }),
             )
     }
 
@@ -329,7 +338,7 @@ impl BroadcastManagerView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let label = self.text(cx, key);
-        let button = self.button_shell(id, label.clone(), disabled);
+        let button = self.button_shell(id, label.clone(), None, disabled);
         if disabled {
             return button;
         }
@@ -350,10 +359,17 @@ impl BroadcastManagerView {
         }
     }
 
-    /// The shared shell of one small panel action.
-    fn button_shell(&self, id: &'static str, label: String, disabled: bool) -> Stateful<Div> {
+    /// The shared shell of one small panel action, with an optional leading
+    /// icon drawn before its label.
+    fn button_shell(
+        &self,
+        id: &'static str,
+        label: String,
+        leading: Option<&'static [u8]>,
+        disabled: bool,
+    ) -> Stateful<Div> {
         let colors = self.theme.colors;
-        div()
+        let mut shell = div()
             .id(id)
             .debug_selector(move || id.to_string())
             .flex()
@@ -375,8 +391,11 @@ impl BroadcastManagerView {
                 1.0,
             ))
             .opacity(if disabled { 0.5 } else { 1.0 })
-            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
-            .child(label)
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)));
+        if let Some(leading) = leading {
+            shell = shell.child(icon(leading, hsla(colors.muted_foreground, 1.0), 12.0));
+        }
+        shell.child(label)
     }
 
     /// The primary-input chooser of live mode.
@@ -394,6 +413,35 @@ impl BroadcastManagerView {
                 |tab| tab.title.clone(),
             );
         let disabled = self.store.is_live_running() || self.store.is_preparing();
+        // The heading keeps the description, so the combobox shows only the
+        // selected connection's title and the two never overlap.
+        let heading = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .items_start()
+            .gap(px(9.0))
+            .child(icon(KEYBOARD, hsla(colors.primary, 1.0), 16.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .min_w(px(0.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight(600.0))
+                            .child(self.text(cx, keys::broadcast::PRIMARY_INPUT)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .line_height(px(15.0))
+                            .text_color(hsla(colors.muted_foreground, 1.0))
+                            .child(self.text(cx, keys::broadcast::PRIMARY_INPUT_DESCRIPTION)),
+                    ),
+            );
         let mut picker = div()
             .flex_none()
             .flex()
@@ -405,47 +453,47 @@ impl BroadcastManagerView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
-                    .child(icon(KEYBOARD, hsla(colors.primary, 1.0), 14.0))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight(600.0))
-                            .child(self.text(cx, keys::broadcast::PRIMARY_INPUT)),
-                    ),
-            )
-            .child(
-                div()
-                    .id(BROADCAST_PRIMARY_SELECT_ID)
-                    .debug_selector(|| BROADCAST_PRIMARY_SELECT_ID.to_string())
-                    .flex()
-                    .items_center()
                     .justify_between()
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
-                    .border(px(1.0))
-                    .border_color(hsla(colors.input, 1.0))
-                    .bg(hsla(colors.background, 1.0))
-                    .text_size(px(12.0))
-                    .text_color(hsla(colors.foreground, 1.0))
-                    .role(Role::ComboBox)
-                    .aria_expanded(self.primary_open)
-                    .aria_label(primary_title.clone())
-                    .opacity(if disabled { 0.5 } else { 1.0 })
-                    .when(!disabled, |this| {
-                        this.cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.primary_open = !this.primary_open;
-                                cx.notify();
-                            }))
-                    })
-                    .child(div().child(primary_title))
+                    .gap(px(12.0))
+                    .child(heading)
                     .child(
                         div()
-                            .text_size(px(11.0))
-                            .text_color(hsla(colors.muted_foreground, 1.0))
-                            .child(self.text(cx, keys::broadcast::PRIMARY_INPUT_DESCRIPTION)),
+                            .id(BROADCAST_PRIMARY_SELECT_ID)
+                            .debug_selector(|| BROADCAST_PRIMARY_SELECT_ID.to_string())
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .w(px(180.0))
+                            .h(px(28.0))
+                            .px(px(8.0))
+                            .rounded(px(6.0))
+                            .border(px(1.0))
+                            .border_color(hsla(colors.input, 1.0))
+                            .bg(hsla(colors.background, 1.0))
+                            .text_size(px(12.0))
+                            .text_color(hsla(colors.foreground, 1.0))
+                            .role(Role::ComboBox)
+                            .aria_expanded(self.primary_open)
+                            .aria_label(primary_title.clone())
+                            .opacity(if disabled { 0.5 } else { 1.0 })
+                            .when(!disabled, |this| {
+                                this.cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.primary_open = !this.primary_open;
+                                        cx.notify();
+                                    }))
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(primary_title),
+                            )
+                            .child(icon(CHEVRON_DOWN, hsla(colors.muted_foreground, 1.0), 12.0)),
                     ),
             );
         if self.primary_open && !disabled {
@@ -584,6 +632,7 @@ impl BroadcastManagerView {
             .rounded(px(4.0))
             .role(Role::ListItem)
             .aria_selected(selected)
+            .when(primary, |this| this.bg(hsla(colors.primary, 0.06)))
             .when(!primary, |this| {
                 this.cursor_pointer()
                     .hover(move |style| style.bg(hsla(colors.accent, 0.7)))
@@ -616,7 +665,7 @@ impl BroadcastManagerView {
                 .text_size(px(10.0))
                 .text_color(hsla(
                     if writable {
-                        colors.primary
+                        colors.success
                     } else {
                         colors.muted_foreground
                     },

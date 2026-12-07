@@ -2,7 +2,7 @@
 //! targets, and the confirmation a guarded command asks first.
 
 use gpui_kit::{App, Context, Window};
-use tterm_core::composer::run::{run_lines, start_run};
+use tterm_core::composer::run::{RunPhase, run_lines, start_run};
 use tterm_core::i18n::keys;
 
 use super::CommandComposerView;
@@ -93,6 +93,7 @@ impl CommandComposerView {
         }
         match (self.hooks.on_send_single)(self.text.clone(), window, cx) {
             Ok(()) => {
+                self.dismiss_finished_run(&target.tab_id);
                 self.record(&self.text.clone(), cx);
                 self.clear_text(window, cx);
             }
@@ -100,6 +101,18 @@ impl CommandComposerView {
                 self.notice = Some((target.tab_id, error));
                 cx.notify();
             }
+        }
+    }
+
+    /// Drops a finished or stopped run so its strip does not sit above a
+    /// command that was just sent on its own.
+    fn dismiss_finished_run(&mut self, tab_id: &str) {
+        let finished = self
+            .runs
+            .get(tab_id)
+            .is_some_and(|run| matches!(run.phase, RunPhase::Done | RunPhase::Stopped));
+        if finished {
+            self.runs.remove(tab_id);
         }
     }
 

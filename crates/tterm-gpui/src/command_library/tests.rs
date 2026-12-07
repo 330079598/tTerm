@@ -626,7 +626,7 @@ fn the_tag_manager_creates_renames_and_deletes_tags(cx: &mut TestAppContext) {
 
     harness.click_or_panic(tag_rename_id("prod"));
     harness.replace_into(TAG_MANAGER_INPUT_ID, "production");
-    harness.click_or_panic(TAG_MANAGER_SAVE_ID);
+    harness.press("enter");
     assert_eq!(backend.tags(), ["production"]);
 
     harness.click_or_panic(tag_delete_id("production"));
@@ -762,6 +762,45 @@ fn the_variables_dialog_prefills_validates_and_inserts_the_exact_text(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn a_variable_command_fills_and_inserts_into_the_compose_bar(cx: &mut TestAppContext) {
+    use tterm_core::command_library::models::CommandVariable;
+
+    let mut command = saved_command("ssh", "SSH", "ssh {{host}}");
+    command.confirm_before_run = true;
+    command.variables = vec![CommandVariable {
+        name: "host".to_owned(),
+        label: "Host".to_owned(),
+        value_type: "text".to_owned(),
+        default_value: None,
+        options_json: None,
+        is_required: true,
+        position: 0,
+    }];
+    let backend = Rc::new(MemoryBackend::with_commands(vec![command], Vec::new()));
+    let mut harness = Harness::new(cx, backend.clone(), true, Vec::new());
+    harness.open();
+
+    harness.click_or_panic(COMMAND_LIBRARY_COMPOSER_ID);
+    assert!(
+        harness.read(|library| library.variables.is_some()),
+        "the variables dialog comes before the compose bar"
+    );
+    assert!(harness.log.composers.borrow().is_empty());
+
+    harness.type_into(variable_input_id("host"), "example.com");
+    harness.click_or_panic(VARIABLES_SUBMIT_ID);
+    assert_eq!(
+        &*harness.log.composers.borrow(),
+        &[("ssh example.com".to_owned(), true)],
+        "the filled command keeps the confirmation guard"
+    );
+    assert!(harness.log.inserted().is_empty());
+    assert_eq!(backend.used(), ["ssh"]);
+    assert_eq!(backend.commands()[0].use_count, 1);
+    assert!(!harness.read(CommandLibraryView::is_open));
+}
+
+#[gpui_kit::test]
 fn a_command_that_confirms_before_running_inserts_only_after_the_confirmation(
     cx: &mut TestAppContext,
 ) {
@@ -839,6 +878,10 @@ fn a_draft_from_the_terminal_opens_the_editor_prefilled(cx: &mut TestAppContext)
     });
     harness.render();
     assert!(harness.read(|library| library.editor.is_some()));
+    assert!(
+        harness.find("command-library-editor-scope-profile"),
+        "a saved profile scope stays visible without an active connection"
+    );
     harness.click_or_panic(EDITOR_SAVE_ID);
 
     let commands = backend.commands();

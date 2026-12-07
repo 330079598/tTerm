@@ -118,10 +118,10 @@ impl CommandLibraryView {
                         cx,
                         |this, window, cx| this.open_editor(None, window, cx),
                     ))
-                    .child(self.header_button(
+                    .child(self.header_icon_button(
                         COMMAND_LIBRARY_CLOSE_ID,
                         self.text(cx, keys::COMMON_CLOSE),
-                        Some(X),
+                        X,
                         Variant::Ghost,
                         cx,
                         |this, window, cx| {
@@ -183,9 +183,47 @@ impl CommandLibraryView {
         .aria_label(SharedString::from(label.clone()))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)));
         if let Some(leading) = leading {
-            view = view.child(icon(leading, hsla(theme.colors.foreground, 1.0), 14.0));
+            view = view.child(icon(leading, self.header_icon_color(variant), 14.0));
         }
         view.child(label)
+    }
+
+    /// One icon-only header button, whose label is only its accessible name.
+    fn header_icon_button(
+        &self,
+        id: &'static str,
+        label: String,
+        leading: &'static [u8],
+        variant: Variant,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        button(
+            id,
+            "",
+            variant,
+            ButtonSize::IconSm,
+            ButtonState::default(),
+            self.theme,
+        )
+        .debug_selector(move || id.to_string())
+        .role(Role::Button)
+        .aria_label(SharedString::from(label))
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .child(icon(leading, self.header_icon_color(variant), 14.0))
+    }
+
+    /// The colour a header button's icon draws in.
+    fn header_icon_color(&self, variant: Variant) -> gpui_kit::Hsla {
+        let colors = self.theme.colors;
+        hsla(
+            if variant == Variant::Default {
+                colors.primary_foreground
+            } else {
+                colors.foreground
+            },
+            1.0,
+        )
     }
 
     /// The delete or confirm-before-run dialog above the library.

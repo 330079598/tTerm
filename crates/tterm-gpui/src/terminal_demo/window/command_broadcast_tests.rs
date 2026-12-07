@@ -429,18 +429,17 @@ fn command_composer_toggles_sends_command_and_escape_restores_focus(cx: &mut Tes
 
     harness.press("escape");
     assert!(
-        !harness.shown(COMMAND_COMPOSER_ID),
-        "Escape closes the compose bar"
+        harness.shown(COMMAND_COMPOSER_ID),
+        "Escape keeps the bar and its text, as the WebView's compose bar does"
     );
     assert!(
         harness.pane_focused(pane),
-        "closing the bar returns the keyboard to the term"
+        "Escape returns the keyboard to the term"
     );
 
     // The toggle chord also closes the bar while its own field owns the
     // keyboard, and focus returns to the term.
-    harness.press(&chord("."));
-    assert!(harness.shown(COMMAND_COMPOSER_ID));
+    harness.click_or_panic(COMMAND_COMPOSER_INPUT_ID);
     harness.press(&chord("."));
     assert!(!harness.shown(COMMAND_COMPOSER_ID));
     assert!(harness.pane_focused(pane));

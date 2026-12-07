@@ -364,6 +364,13 @@ fn saved_row(
         }))
         .child(
             div()
+                .flex_none()
+                .w(px(2.0))
+                .self_stretch()
+                .when(selected, |this| this.bg(hsla(colors.primary, 1.0))),
+        )
+        .child(
+            div()
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
@@ -479,6 +486,13 @@ fn recent_row(
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_recent(&select_id, cx);
         }))
+        .child(
+            div()
+                .flex_none()
+                .w(px(2.0))
+                .self_stretch()
+                .when(selected, |this| this.bg(hsla(colors.primary, 1.0))),
+        )
         .child(
             div()
                 .flex()

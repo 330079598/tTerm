@@ -48,10 +48,6 @@ pub(super) fn variables_section(
                 .collect()
         })
         .unwrap_or_default();
-    if names.is_empty() {
-        let empty = view.text(cx, keys::command_library::VARIABLES_FILL_DESCRIPTION);
-        section = section.child(hint(theme, empty));
-    }
     for name in names {
         section = section.child(variable_row(view, cx, &name));
     }

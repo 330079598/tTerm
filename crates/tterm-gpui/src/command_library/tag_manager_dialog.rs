@@ -55,11 +55,12 @@ impl TagManagerState {
     /// Opens the manager with an empty field.
     pub(super) fn new(window: &mut Window, cx: &mut Context<CommandLibraryView>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
-        let subscription = cx.subscribe_in(&input, window, |_, _, event, _, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let subscription =
+            cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => commit(this, window, cx),
+                InputEvent::Focus | InputEvent::Blur => {}
+            });
         input.update(cx, |state, cx| state.focus(window, cx));
         Self {
             input,
@@ -361,6 +362,9 @@ fn commit(
     window: &mut Window,
     cx: &mut Context<CommandLibraryView>,
 ) {
+    if view.tag_manager.as_ref().is_some_and(|state| state.pending) {
+        return;
+    }
     let Some((draft, editing)) = view.tag_manager.as_ref().map(|state| {
         (
             state.input.read(cx).value().trim().to_string(),

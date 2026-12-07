@@ -15,7 +15,9 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{BRACES, COPY, FILE_CODE_2, PENCIL, SEND, STAR, TRASH_2, icon};
+use tterm_ui::components::icons::{
+    BRACES, COPY, FILE_CODE_2, LIBRARY, PENCIL, STAR, TRASH_2, icon,
+};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{
@@ -59,7 +61,7 @@ pub(super) fn render(
             .px(px(24.0))
             .py(px(48.0))
             .text_color(hsla(colors.muted_foreground, 1.0))
-            .child(icon(FILE_CODE_2, hsla(colors.muted_foreground, 1.0), 24.0))
+            .child(icon(LIBRARY, hsla(colors.muted_foreground, 1.0), 24.0))
             .child(
                 div()
                     .text_size(px(12.0))
@@ -233,7 +235,11 @@ fn recent_detail(
                     keys::command_library::FAVORITE
                 },
                 STAR,
-                false,
+                if favorite {
+                    IconTone::Star
+                } else {
+                    IconTone::Default
+                },
                 move |this, _, cx| {
                     this.toggle_recent_favorite(&save_id, cx);
                 },
@@ -278,7 +284,6 @@ fn actions(
         view.text(cx, keys::command_library::INSERT)
     };
     let composer_label = view.text(cx, keys::command_library::INSERT_INTO_COMPOSER);
-    let copy_label = view.text(cx, keys::command_library::COMMAND_PREVIEW);
     let insert_command = command.clone();
     let composer_command = command.clone();
     let copy_command = command.command_text.clone();
@@ -336,23 +341,18 @@ fn actions(
                     .role(Role::Button)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let command = composer_command.clone();
-                        this.load_in_composer(
-                            command.command_text.clone(),
-                            command.confirm_before_run,
-                            window,
-                            cx,
-                        );
+                        this.load_in_composer_saved(&command, window, cx);
                     }))
-                    .child(icon(SEND, hsla(theme.colors.foreground, 1.0), 13.0))
+                    .child(icon(PENCIL, hsla(theme.colors.foreground, 1.0), 13.0))
                     .child(composer_label)
                 }))
                 .child(icon_button(
                     view,
                     cx,
                     COMMAND_LIBRARY_COPY_ID,
-                    keys::command_library::COMMAND_PREVIEW,
+                    keys::TERMINAL_CONTEXT_COPY,
                     COPY,
-                    false,
+                    IconTone::Default,
                     move |this, _, cx| this.copy_command(copy_command.clone(), cx),
                 )),
         )
@@ -363,12 +363,6 @@ fn actions(
                 .text_color(hsla(colors.muted_foreground, 1.0))
                 .child(view.text(cx, keys::command_library::SELECT_TERMINAL_HINT))
         }))
-        .child(
-            div()
-                .text_size(px(10.0))
-                .text_color(hsla(colors.muted_foreground, 1.0))
-                .child(copy_label),
-        )
 }
 
 /// The monospace command preview with its caption.
@@ -467,6 +461,17 @@ fn detail_section(
         .child(body)
 }
 
+/// The colour and hover a small icon button uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IconTone {
+    /// The ordinary foreground, with no hover colour.
+    Default,
+    /// The foreground, turning destructive on hover.
+    Destructive,
+    /// The favourite star's warning colour.
+    Star,
+}
+
 /// The small ghost button the panes use for one action.
 fn icon_button(
     view: &mut CommandLibraryView,
@@ -474,12 +479,16 @@ fn icon_button(
     id: &'static str,
     label_key: tterm_core::i18n::translate::TranslationKey,
     leading: &'static [u8],
-    destructive: bool,
+    tone: IconTone,
     on_click: impl Fn(&mut CommandLibraryView, &mut gpui_kit::Window, &mut Context<CommandLibraryView>)
     + 'static,
 ) -> Stateful<Div> {
     let theme = view.theme;
     let label = view.text(cx, label_key);
+    let color = match tone {
+        IconTone::Star => theme.colors.warning,
+        IconTone::Default | IconTone::Destructive => theme.colors.foreground,
+    };
     button(
         id,
         "",
@@ -491,11 +500,11 @@ fn icon_button(
     .debug_selector(move || id.to_string())
     .role(Role::Button)
     .aria_label(label)
-    .when(destructive, |this| {
+    .when(tone == IconTone::Destructive, |this| {
         this.hover(move |this| this.text_color(hsla(theme.colors.destructive, 1.0)))
     })
     .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-    .child(icon(leading, hsla(theme.colors.foreground, 1.0), 14.0))
+    .child(icon(leading, hsla(color, 1.0), 14.0))
 }
 
 /// The catalogue key of one variable type's label.
@@ -576,7 +585,7 @@ fn saved_header(
                 COMMAND_LIBRARY_EDIT_ID,
                 keys::command_library::EDIT,
                 PENCIL,
-                false,
+                IconTone::Default,
                 move |this, window, cx| {
                     let command = this
                         .commands
@@ -592,7 +601,7 @@ fn saved_header(
                 COMMAND_LIBRARY_DELETE_ID,
                 keys::command_library::DELETE_ACTION,
                 TRASH_2,
-                true,
+                IconTone::Destructive,
                 move |this, window, cx| {
                     let command = delete_command.clone();
                     this.ask_delete(&command, window, cx);
@@ -683,7 +692,7 @@ fn recent_actions(
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.load_in_composer(composer_text.clone(), false, window, cx);
                 }))
-                .child(icon(SEND, hsla(theme.colors.foreground, 1.0), 13.0))
+                .child(icon(PENCIL, hsla(theme.colors.foreground, 1.0), 13.0))
                 .child(composer_label),
             )
             .children((!can_insert).then(|| {

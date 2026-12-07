@@ -29,7 +29,6 @@ pub(super) fn tags_section(
     let tag_input = editor.tag_input.clone();
     let tag_draft = tag_input.read(cx).value().trim().to_string();
     let title = view.text(cx, keys::command_library::FORM_TAGS);
-    let placeholder = view.text(cx, keys::command_library::FORM_TAGS_PLACEHOLDER);
     let add_label = view.text(cx, keys::command_library::FORM_ADD_TAG);
     let available_label = view.text(cx, keys::command_library::FORM_AVAILABLE_TAGS);
     let hint_text = view.text(cx, keys::command_library::FORM_TAGS_HINT);
@@ -146,12 +145,6 @@ pub(super) fn tags_section(
                         cx.notify();
                     }))
                     .child(add_label),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(hsla(colors.muted_foreground, 1.0))
-                        .child(placeholder),
                 ),
         );
     if !available.is_empty() {
@@ -179,19 +172,32 @@ pub(super) fn scope_section(
     };
     let scope_type = editor.scope_type.clone();
     let scope_id = editor.scope_id.clone();
-    let Some(profile) = view.active_profile.clone() else {
-        return div();
-    };
+    let profile = view.active_profile.clone();
     let scope_label = view.text(cx, keys::command_library::FORM_SCOPE);
     let global_label = view.text(cx, keys::command_library::SCOPE_GLOBAL);
-    let connection_label = view.text_argument(
-        cx,
-        keys::command_library::SCOPE_CONNECTION,
-        "name",
-        ArgumentValue::Text(&profile.name),
-    );
     let profile_chosen = scope_type == "profile";
-    let profile_id = scope_id.unwrap_or_else(|| profile.id.clone());
+    // An existing command can keep its profile scope after that connection
+    // stopped being the active one, so the choice stays visible with the
+    // saved-connection label until the user switches it to global.
+    if profile.is_none() && !profile_chosen {
+        return div();
+    }
+    let active_name = match &profile {
+        Some(active) if !profile_chosen || scope_id.as_deref() == Some(active.id.as_str()) => {
+            Some(active.name.clone())
+        }
+        _ => None,
+    };
+    let connection_label = match active_name {
+        Some(name) => view.text_argument(
+            cx,
+            keys::command_library::SCOPE_CONNECTION,
+            "name",
+            ArgumentValue::Text(&name),
+        ),
+        None => view.text(cx, keys::command_library::FORM_SAVED_CONNECTION),
+    };
+    let profile_id = scope_id.or_else(|| profile.map(|profile| profile.id));
     let mut chips = div().flex().gap(px(4.0));
     for (chosen, label, value, id, profile_scope) in [
         (
@@ -204,7 +210,7 @@ pub(super) fn scope_section(
         (
             profile_chosen,
             connection_label,
-            Some(profile_id),
+            profile_id,
             "command-library-editor-scope-profile",
             true,
         ),

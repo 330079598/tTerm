@@ -120,7 +120,10 @@ impl CommandComposerView {
                 true
             }
             "escape" => {
-                self.close(window, cx);
+                // As the WebView's compose bar does, Escape hands the keyboard
+                // back to the terminal and keeps the bar and its text for the next
+                // command.
+                self.focus_terminal(window, cx);
                 true
             }
             "enter" if !modifiers.shift && !modifiers.alt => {

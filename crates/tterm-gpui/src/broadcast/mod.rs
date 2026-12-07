@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, Subscription, Window, div, px};
 use tterm_core::core::batch_write::PtyWriteResult;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
@@ -127,6 +127,9 @@ pub struct BroadcastManagerView {
     pub(super) pending_command: Option<String>,
     /// The command field, created the first time the panel renders.
     pub(super) command: Option<Entity<TextareaState>>,
+    /// Repaints the panel when the command field's text changes, so the Send
+    /// button's disabled state follows it.
+    command_subscription: Option<Subscription>,
     /// The live state the window was last told about.
     published: Option<(Option<BroadcastSource>, LiveBroadcastState)>,
     /// What the buttons ask the window to do.
@@ -154,6 +157,7 @@ impl BroadcastManagerView {
             confirm: None,
             pending_command: None,
             command: None,
+            command_subscription: None,
             published: None,
             hooks,
         }

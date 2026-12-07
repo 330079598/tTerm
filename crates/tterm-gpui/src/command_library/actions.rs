@@ -6,14 +6,14 @@
 //! the state they leave behind.
 
 use gpui_kit::{ClipboardItem, Context, Window};
-use tterm_core::command_library::models::SavedCommand;
+use tterm_core::command_library::models::{CommandVariable, SavedCommand};
 use tterm_core::command_library::recent::create_command_draft;
 use tterm_core::command_library::variables::active_variables;
 use tterm_core::i18n::keys;
 use tterm_ui::components::toast::ToastVariant;
 
 use super::LibraryConfirm;
-use super::variables_dialog::VariablesState;
+use super::variables_dialog::{InsertDestination, VariablesOptions, VariablesState};
 use super::{CommandLibraryView, data};
 
 impl CommandLibraryView {
@@ -134,11 +134,7 @@ impl CommandLibraryView {
     ) {
         let variables = active_variables(&command.command_text, &command.variables);
         if !variables.is_empty() {
-            self.variables = Some(VariablesState::new(
-                command, variables, self.theme, window, cx,
-            ));
-            self.focus_dialog(window, cx);
-            cx.notify();
+            self.open_variables(command, variables, InsertDestination::Terminal, window, cx);
             return;
         }
         if command.confirm_before_run {
@@ -155,6 +151,28 @@ impl CommandLibraryView {
         ) {
             self.close(window, cx);
         }
+    }
+
+    /// Opens the variables dialog, asking for the values before `destination`
+    /// receives the substituted text.
+    fn open_variables(
+        &mut self,
+        command: &SavedCommand,
+        variables: Vec<CommandVariable>,
+        destination: InsertDestination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let no_value = self.text(cx, keys::command_library::VARIABLES_NO_VALUE);
+        let options = VariablesOptions {
+            destination,
+            no_value: &no_value,
+        };
+        self.variables = Some(VariablesState::new(
+            command, variables, options, self.theme, window, cx,
+        ));
+        self.focus_dialog(window, cx);
+        cx.notify();
     }
 
     /// Types one command into the terminal and records the use.
@@ -174,19 +192,8 @@ impl CommandLibraryView {
             );
             return false;
         }
-        if let Some(id) = &id
-            && let Err(error) = self.backend.record_use(id)
-        {
-            eprintln!("tterm-gpui: failed to record a saved command use: {error}");
-        }
-        if let Some(id) = &id
-            && let Some(command) = self
-                .commands
-                .iter_mut()
-                .find(|candidate| &candidate.id == id)
-        {
-            command.use_count += 1;
-            command.last_used_at = Some(chrono::Utc::now().timestamp_millis());
+        if let Some(id) = &id {
+            self.note_use(id, cx);
         }
         self.toast(
             ToastVariant::Default,
@@ -195,6 +202,50 @@ impl CommandLibraryView {
             cx,
         );
         true
+    }
+
+    /// Counts one insertion in the backend and in the listed command.
+    fn note_use(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Err(error) = self.backend.record_use(id) {
+            eprintln!("tterm-gpui: failed to record a saved command use: {error}");
+        }
+        if let Some(command) = self
+            .commands
+            .iter_mut()
+            .find(|candidate| candidate.id == id)
+        {
+            command.use_count += 1;
+            command.last_used_at = Some(chrono::Utc::now().timestamp_millis());
+        }
+        cx.notify();
+    }
+
+    /// Hands a saved command to the compose bar, asking for its variables
+    /// first when it has any, and counting the use as an insertion does.
+    pub(super) fn load_in_composer_saved(
+        &mut self,
+        command: &SavedCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let variables = active_variables(&command.command_text, &command.variables);
+        if !variables.is_empty() {
+            self.open_variables(command, variables, InsertDestination::Composer, window, cx);
+            return;
+        }
+        self.hand_to_composer(command, command.command_text.clone(), window, cx);
+    }
+
+    /// Records the use and hands `command_text` to the compose bar.
+    pub(super) fn hand_to_composer(
+        &mut self,
+        command: &SavedCommand,
+        command_text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.note_use(&command.id, cx);
+        self.load_in_composer(command_text, command.confirm_before_run, window, cx);
     }
 
     /// Hands a command to the compose bar without running it.

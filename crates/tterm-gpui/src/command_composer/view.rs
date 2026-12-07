@@ -46,7 +46,7 @@ impl Render for CommandComposerView {
             .py(px(6.0))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 0.8))
-            .bg(hsla(colors.background, 1.0));
+            .bg(hsla(colors.titlebar, 1.0));
         if let Some(run) = run_progress::render(self, cx) {
             bar = bar.child(run);
         }
@@ -117,7 +117,6 @@ impl CommandComposerView {
                 .text_size(px(12.0))
                 .line_height(px(ROW_HEIGHT))
                 .font_family(font_for_suggestion)
-                .whitespace_nowrap()
                 .child(div().opacity(0.0).child(typed.clone()))
                 .child(
                     div()

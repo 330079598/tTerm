@@ -47,6 +47,23 @@ pub(super) fn variable_error_id(name: &str) -> String {
     format!("command-library-variable-{name}-error")
 }
 
+/// Where a filled-in command goes once the variables dialog is submitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InsertDestination {
+    /// Typed into the focused terminal.
+    Terminal,
+    /// Handed to the compose bar, to be sent from there.
+    Composer,
+}
+
+/// How the dialog is opened: its destination and the label its optional
+/// choice fields show.
+pub(super) struct VariablesOptions<'a> {
+    pub(super) destination: InsertDestination,
+    /// The localized text an optional choice shows for "no value".
+    pub(super) no_value: &'a str,
+}
+
 /// One choice variable's control: the select over its options plus the
 /// placeholder entry an optional variable offers.
 #[derive(Clone)]
@@ -62,6 +79,7 @@ pub(super) struct VariablesState {
     command: SavedCommand,
     variables: Vec<CommandVariable>,
     values: Vec<(String, String)>,
+    destination: InsertDestination,
     errors: BTreeMap<String, String>,
     inputs: BTreeMap<String, Entity<InputState>>,
     choices: BTreeMap<String, ChoiceControl>,
@@ -73,6 +91,7 @@ impl VariablesState {
     pub(super) fn new(
         command: &SavedCommand,
         variables: Vec<CommandVariable>,
+        options: VariablesOptions<'_>,
         theme: Theme,
         window: &mut Window,
         cx: &mut Context<CommandLibraryView>,
@@ -80,6 +99,7 @@ impl VariablesState {
         let initial = initial_variable_values(&variables);
         let mut state = Self {
             command: command.clone(),
+            destination: options.destination,
             values: variables
                 .iter()
                 .map(|variable| {
@@ -95,7 +115,7 @@ impl VariablesState {
             choices: BTreeMap::new(),
             submissions: Vec::new(),
         };
-        state.build_controls(theme, window, cx);
+        state.build_controls(options.no_value, theme, window, cx);
         state.focus_first(window, cx);
         state
     }
@@ -103,6 +123,7 @@ impl VariablesState {
     /// Creates the field entities each variable renders with.
     fn build_controls(
         &mut self,
+        no_value: &str,
         theme: Theme,
         window: &mut Window,
         cx: &mut Context<CommandLibraryView>,
@@ -110,7 +131,7 @@ impl VariablesState {
         for variable in self.variables.clone() {
             let value = self.value(&variable.name).to_owned();
             if variable.value_type == "choice" {
-                self.build_choice(&variable, value, theme, window, cx);
+                self.build_choice(&variable, value, no_value, theme, window, cx);
             } else {
                 let masked = variable.value_type == "secret";
                 let input = cx.new(|cx| InputState::new(window, cx).masked(masked));
@@ -134,6 +155,7 @@ impl VariablesState {
         &mut self,
         variable: &CommandVariable,
         value: String,
+        no_value: &str,
         theme: Theme,
         window: &mut Window,
         cx: &mut Context<CommandLibraryView>,
@@ -146,7 +168,7 @@ impl VariablesState {
             .map_or(0, |index| index + offset);
         let mut labels: Vec<SharedString> = options.iter().cloned().map(Into::into).collect();
         if offset == 1 {
-            labels.insert(0, SharedString::from(String::new()));
+            labels.insert(0, SharedString::from(no_value.to_owned()));
         }
         let id = format!("{}-select", variable_input_id(&variable.name));
         let select = cx.new(|select_cx| Select::new(id, labels, selected, theme, select_cx));
@@ -477,15 +499,27 @@ fn submit(
         cx.notify();
         return;
     }
-    let (command, text) = {
+    let (command, text, destination) = {
         let Some(state) = view.variables.as_ref() else {
             return;
         };
-        (state.command.clone(), state.rendered(false))
+        (
+            state.command.clone(),
+            state.rendered(false),
+            state.destination,
+        )
     };
-    if !view.insert_now(Some(command.id.clone()), text, window, cx) {
-        return;
+    match destination {
+        InsertDestination::Terminal => {
+            if !view.insert_now(Some(command.id.clone()), text, window, cx) {
+                return;
+            }
+            view.variables = None;
+            view.close(window, cx);
+        }
+        InsertDestination::Composer => {
+            view.variables = None;
+            view.hand_to_composer(&command, text, window, cx);
+        }
     }
-    view.variables = None;
-    view.close(window, cx);
 }

@@ -444,15 +444,50 @@ fn a_run_needs_a_shell_that_marks_its_prompts(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn escape_closes_the_bar_and_returns_focus_through_the_hook(cx: &mut TestAppContext) {
+fn escape_returns_focus_to_the_terminal_without_closing_the_bar(cx: &mut TestAppContext) {
     let mut harness = Harness::new(cx);
     harness.open();
     harness.type_text("uptime");
     harness.press("escape");
-    assert!(!harness.read(CommandComposerView::is_open));
-    assert_eq!(harness.log.closes.get(), 1);
-    assert!(!harness.find(COMMAND_COMPOSER_ID));
-    assert_eq!(harness.text(), "uptime", "closing keeps what was typed");
+    assert!(
+        harness.read(CommandComposerView::is_open),
+        "Escape keeps the bar open, as the WebView's compose bar does"
+    );
+    assert_eq!(
+        harness.log.closes.get(),
+        1,
+        "Escape returns the keyboard through the focus hook"
+    );
+    assert!(harness.find(COMMAND_COMPOSER_ID));
+    assert_eq!(
+        harness.text(),
+        "uptime",
+        "the text is kept for the next send"
+    );
+}
+
+#[gpui_kit::test]
+fn a_single_command_replaces_a_finished_run_strip(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.open();
+    harness.click_or_panic(COMMAND_COMPOSER_LINE_BY_LINE_ID);
+    harness.load("echo one\necho two", false);
+    harness.press("enter");
+    harness.prompt("tab-1", Some(0));
+    harness.prompt("tab-1", Some(0));
+    assert_eq!(harness.phase(), Some(RunPhase::Done));
+
+    harness.click_or_panic(COMMAND_COMPOSER_INPUT_ID);
+    harness.type_text("uptime");
+    harness.press("enter");
+    assert_eq!(
+        harness.log.singles.borrow().as_slice(),
+        ["echo one", "echo two", "uptime"]
+    );
+    assert!(
+        harness.read(|composer| composer.current_run().is_none()),
+        "sending one command dismisses the finished run strip"
+    );
 }
 
 #[test]
