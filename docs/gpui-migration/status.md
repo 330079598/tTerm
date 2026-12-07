@@ -2,6 +2,14 @@
 
 > 当前排期决定：串口终端与日志回放按[决策 021](decisions/021-defer-nonblocking-terminal-features.md)后置，不阻塞主体 G2；它们仍保留在功能矩阵中，后续必须完成或取得明确放弃决策。
 
+## 2026-12-07 预测回显（P2-15）、命令标记导航/输出复制（P2-13）与终端右键菜单全量对齐（P2-23）
+
+- **P2-15（预测回显）补齐运行时与视图覆盖层**：`tterm-terminal` 新增 `TerminalPredictionScreen`；`tterm-terminal-view` 新增 `view/predictive_echo.rs`（prepaint 阶段行映射与单字符 shaping，不透明背景防透字、延迟下划线、隐藏真实光标并复用闪烁定时、滚出视口与 IME 组合态让位，9 项新测试）；`tterm-gpui` 新增 `window/predictive_echo.rs`（每 SSH 标签 `InputObserver` + 共享 `generation::spawn_output_wake` 对账 + 仅 `busy()` 时运行的 100 ms 过期定时器 + `ConnectionSettingsChanged` 原位热更新 + 密码提示互斥，14 项测试通过，`window.rs` 去重后降至 774 行）。见 [P2-15 / P2-13 / P2-23 报告](reports/P2-15-P2-13-P2-23-predictive-echo-context-menu.md)。
+- **P2-13（命令标记跳转与输出提取）补齐全链路**：`tterm-terminal` 在 `command_marks/overview.rs` 与 `terminal/marks.rs` 暴露 `note_command_enter`、`is_at_prompt`、`scroll_to_previous_prompt`、`scroll_to_next_prompt`、`has_last_command_output`、`last_command_output_text`、`select_last_command_output`（统一处理 Alacritty `WRAPLINE` 与 xterm `isWrapped` 方向差异，13 项集成测试通过）；`tterm-gpui` 在 `session/input.rs` 转发 Enter 并在 `keyboard.rs`/`strip.rs` 接入 `TerminalPreviousCommand`/`TerminalNextCommand`/`TerminalCopyLastCommandOutput`。
+- **P2-23（终端右键菜单全量对齐与软重置）补齐**：将 `reset_pty_console_service` 下沉至 `tterm-core` 并移植 `terminal_text_file_name`、补齐 21 个 `terminalContext.*` 翻译键与 `tterm-ui` 8 个 `MenuIcon` 变体；`tterm-terminal` 新增 `soft_reset`（退出备用屏 + 等价 DECSTR + 保留光标 + 关闭鼠标上报）、`clear_history` 与 `buffer_text`（11 项测试）；`tterm-terminal-view` 新增每视图关键词高亮暂停/恢复开关（4 项测试）；`tterm-gpui` 新增 `window/terminal_actions.rs` 与 `context_menu/{rows,targets}.rs`，对齐全部非 ZMODEM 菜单项/图标/快捷键及 `TerminalClear`/`TerminalReset`/`TerminalSaveSelection` 快捷键（29 项菜单 + 14 项动作测试通过）。同时修复了既有 macOS `tterm-platform` clippy 与 `production.rs` `on_reopen` 编译错误。
+
+最终全量核验（`23342125`，macOS arm64）：前端 6 项 `pnpm` 检查（含 8/8 IPC 签名与 2013 文件大小）、`cargo fmt --all --check`、全工作区严格 Clippy 全绿；模块测试全过（`tTerm` 74、`tterm-core` 2156、`tterm-parity` 85、`tterm-terminal` 497、`tterm-terminal-view` 276、`tterm-ui` 106、`tterm-gpui` 1795+9；另有两处既有 macOS 环境测试失败未在本批修改：`tterm-platform` `single_instance` `SUN_LEN` 4 项与 `native_tray` macOS 非主线程构建 `muda::Menu` 1 项）；独立 release 门禁前台加载 p95 = **150.916 µs**，后台 30 MiB 吞吐 = **154.818 ms / 193.78 MiB/s**。真实高延迟 SSH、跨平台物理桌面与整页视觉对照待补，不据此签收整卡或 G2/G3。
+
 ## 2026-12-06 标签重命名/复制/移动与关闭保护、连接分组设置页（12/14）与关于对话框
 
 - **标签重命名/复制/移动/重新打开与完整关闭保护转为进行中**（`6f75bad7`、`10030b96`、`dd998431`）：补齐 `TransferStore::active_count_for_tabs` 与 `SftpDrawerController::unsaved_remote_edit_count_for_tabs`/`filenames`；新增 `window/{tab_rename,tab_duplicate,tab_reopen,tab_close_guard}.rs`，修正自定义标题优先于 OSC 标题并支持本地标签还原自动命名、复用 `tterm-core` 完成复制标签编号（`web-2`）、分屏移出新标签（保留存活会话）、20 条脱敏 LIFO 重新打开（还原整卡分屏或单窗格锚点）、右键菜单全动作与快捷键显示，以及分屏/未保存远程编辑/活跃传输三段顺序关闭保护、`CloseRequestDialog` 运行中隧道提示与退出守卫纳入内置未保存远程编辑（26 项生命周期新测试通过，`window.rs` 794 行）。见 [标签动作 / 连接分组 / 关于报告](reports/P3-07-P4-01-P4-25-tab-actions-groups-about.md)。
