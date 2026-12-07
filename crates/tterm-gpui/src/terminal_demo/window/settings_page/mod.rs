@@ -119,8 +119,6 @@ pub(super) enum SettingsPageEvent {
         description: Option<String>,
         destructive: bool,
     },
-    /// The Appearance page asks for the theme editor on one theme.
-    OpenThemeEditor { theme_id: String, create: bool },
     /// The Appearance page asks for the theme import dialog.
     OpenThemeImport,
     /// The Appearance page asks the system browser to open a URL.
@@ -460,12 +458,6 @@ impl SettingsPage {
                             description: description.clone(),
                             destructive: *destructive,
                         },
-                        ThemeSettingEvent::OpenEditor { theme_id, create } => {
-                            SettingsPageEvent::OpenThemeEditor {
-                                theme_id: theme_id.clone(),
-                                create: *create,
-                            }
-                        }
                         ThemeSettingEvent::ImportRequested => SettingsPageEvent::OpenThemeImport,
                         ThemeSettingEvent::OpenUrl(url) => SettingsPageEvent::OpenUrl(url.clone()),
                     });

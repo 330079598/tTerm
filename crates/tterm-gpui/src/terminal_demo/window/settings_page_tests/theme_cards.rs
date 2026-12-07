@@ -15,7 +15,7 @@ use crate::theme_setting::library::{
 };
 use crate::theme_setting::library_detail::{LIBRARY_DETAIL_STAR_ID, LIBRARY_PREVIEW_ID};
 use crate::theme_setting::slot_select::{DARK_SLOT_ID, LIGHT_SLOT_ID};
-use crate::theme_setting::{PRESETS, ThemeSettingEvent, ThemeSlot, option_id};
+use crate::theme_setting::{PRESETS, ThemeSlot, option_id};
 use tterm_core::config::theme_file::ThemeSettings;
 use tterm_core::theme::catalog::load_theme_catalog;
 use tterm_core::theme::types::CatalogTheme;
@@ -511,22 +511,11 @@ fn starred_library_themes_show_on_the_page_and_filter_in_the_gallery(cx: &mut Te
 }
 
 #[gpui_kit::test]
-fn copying_a_library_theme_applies_it_and_requests_the_editor(cx: &mut TestAppContext) {
+fn copying_a_library_theme_applies_it_and_opens_the_editor(cx: &mut TestAppContext) {
     let mut harness = harness(cx, AppConfig::default());
     let root = harness.root.clone();
     let config = harness.config.clone();
     let theme = catalog_theme(true);
-    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let events = std::rc::Rc::clone(&seen);
-    let subscription = harness.visual.update(|_, cx| {
-        let page = root.read(cx).ui.settings_page.clone();
-        let setting = page.read(cx).theme_setting_entity();
-        page.update(cx, |_, cx| {
-            cx.subscribe(&setting, move |_, _, event: &ThemeSettingEvent, _| {
-                events.borrow_mut().push(event.clone());
-            })
-        })
-    });
 
     open_appearance(&mut harness);
     click(harness.visual, LIBRARY_OPEN_ID);
@@ -569,16 +558,27 @@ fn copying_a_library_theme_applies_it_and_requests_the_editor(cx: &mut TestAppCo
             .cloned()
             .expect("the applied theme is the copy");
         assert_eq!(copy.name, theme.name, "a library copy keeps its name");
-        let events = seen.borrow();
+        let page = root.read(cx).ui.settings_page.read(cx);
         assert!(
-            events.iter().any(|event| matches!(
-                event,
-                ThemeSettingEvent::OpenEditor { theme_id, create: false } if theme_id == copy.id.as_str()
-            )),
-            "Copy and edit asks for the editor on the new theme"
+            page.theme_editor_open(cx),
+            "Copy and edit opens the editor on the copy"
+        );
+        let editor = page.theme_editor(cx).expect("the editor is mounted");
+        assert_eq!(
+            editor.read(cx).mode(),
+            &crate::theme_setting::editor::ThemeEditorMode::Edit {
+                theme_id: copy.id.clone()
+            }
         );
     });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness
+            .visual
+            .debug_bounds(crate::theme_setting::editor::EDITOR_DIALOG_ID)
+            .is_some(),
+        "the editor dialog is painted above the page"
+    );
 
-    drop(subscription);
     harness.visual.update(|window, _| window.remove_window());
 }

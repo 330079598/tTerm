@@ -879,6 +879,8 @@
       "systemPicker": "Use system picker for {{label}}",
       "useColor": "Use {{color}}",
       "hue": "Hue",
+      "saturation": "Saturation",
+      "lightness": "Lightness",
       "themeColors": "Theme colors",
       "textOnColor": "Text on this color:",
       "saturationLightness": "Choose saturation and lightness",

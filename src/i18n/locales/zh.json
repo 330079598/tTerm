@@ -866,6 +866,8 @@
       "systemPicker": "使用系统颜色选择器设置 {{label}}",
       "useColor": "使用 {{color}}",
       "hue": "色相",
+      "saturation": "饱和度",
+      "lightness": "亮度",
       "themeColors": "主题颜色",
       "textOnColor": "此颜色上的文本：",
       "saturationLightness": "选择饱和度和亮度",

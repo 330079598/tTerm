@@ -9,14 +9,14 @@
 //!
 //! The library browser is transient: highlighting an entry previews it, but
 //! only Apply writes the shared fields and Cancel or Escape restores the saved
-//! theme. The editor and importer modals arrive in the following steps, so the
-//! page raises [`ThemeSettingEvent::OpenEditor`] and
-//! [`ThemeSettingEvent::ImportRequested`] for the window to answer.
+//! theme. The editor modal is the page's own child (see [`editor`]) and the
+//! importer is still a request the window answers, so the page raises
+//! [`ThemeSettingEvent::ImportRequested`] for it.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription, Window,
-    WindowAppearance,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription,
+    Window, WindowAppearance,
 };
 use tterm_core::config::theme_file::ThemeSettings;
 use tterm_core::i18n::keys;
@@ -35,16 +35,19 @@ use crate::locale::Locale;
 
 mod browser;
 pub(crate) mod cards;
-// The editor and the importer mount the colour picker and the preview in the
-// following steps; until then only their own tests call them. The expectation
-// fails once production code uses them, which is when it must be removed.
-#[expect(dead_code, reason = "the theme editor and importer mount these next")]
+// The importer reads the picker's draft and resolved colour next; until then
+// only the picker's own tests call those accessors, and the expectation fails
+// once production code uses them.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the theme importer reads these next")
+)]
 pub(crate) mod color_picker;
 pub(crate) mod dialogs;
+pub(crate) mod editor;
 pub(crate) mod library;
 pub(crate) mod library_detail;
 mod library_view;
-#[expect(dead_code, reason = "the theme editor and importer mount these next")]
 pub(crate) mod live_preview;
 pub(crate) mod palette_preview;
 pub(crate) mod slot_select;
@@ -56,6 +59,7 @@ mod view;
 mod tests;
 
 use self::dialogs::ThemeDialog;
+use self::editor::{ThemeEditor, ThemeEditorEvent, ThemeEditorMode, ThemeEditorStart};
 use self::library::ThemeLibrary;
 use self::slot_select::SlotSelects;
 
@@ -78,9 +82,6 @@ pub(crate) enum ThemeSettingEvent {
         description: Option<String>,
         destructive: bool,
     },
-    /// The theme editor should open on this theme; `create` asks for a new one
-    /// based on it rather than an edit of it.
-    OpenEditor { theme_id: String, create: bool },
     /// The theme import dialog should open.
     ImportRequested,
     /// The library's attribution link should open in the system browser.
@@ -183,9 +184,12 @@ pub(crate) struct ThemeSetting {
     /// Whether the preset list shows every built-in theme.
     show_all_presets: bool,
     dialog: Option<ThemeDialog>,
+    /// The theme editor modal, while it is open.
+    editor: Option<Entity<ThemeEditor>>,
     open: bool,
     _config: Subscription,
     _locale: Subscription,
+    _editor_events: Option<Subscription>,
 }
 
 impl ThemeSetting {
@@ -221,9 +225,11 @@ impl ThemeSetting {
             slot_selects: SlotSelects::new(),
             show_all_presets: true,
             dialog: None,
+            editor: None,
             open: false,
             _config: config_observer,
             _locale: locale_observer,
+            _editor_events: None,
         };
         setting.sync_library_favorites(cx);
         setting.sync_slot_selects(cx);
@@ -239,6 +245,9 @@ impl ThemeSetting {
             return;
         }
         self.theme = theme;
+        if let Some(editor) = &self.editor {
+            editor.update(cx, |editor, cx| editor.set_theme(theme, cx));
+        }
         self.sync_slot_selects(cx);
         cx.notify();
     }
@@ -248,9 +257,21 @@ impl ThemeSetting {
         self.library.open
     }
 
-    /// Whether a dialog is above the page.
+    /// Whether a dialog or the editor is above the page.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.dialog.is_some()
+        self.dialog.is_some() || self.editor.is_some()
+    }
+
+    /// Whether the theme editor modal is open.
+    #[cfg(test)]
+    pub(crate) fn editor_open(&self) -> bool {
+        self.editor.is_some()
+    }
+
+    /// The editor entity, for the route tests.
+    #[cfg(test)]
+    pub(crate) fn editor_entity(&self) -> Option<Entity<ThemeEditor>> {
+        self.editor.clone()
     }
 
     /// Tracks the window appearance for the follow-system draft rules.
@@ -285,8 +306,9 @@ impl ThemeSetting {
             self.library.close();
             self.restore_effective_theme(cx);
         }
-        // A dialog never outlives the settings visit.
+        // A dialog or editor never outlives the settings visit.
         self.dialog = None;
+        self.editor = None;
         self.open = false;
         self.error = None;
         cx.notify();
@@ -294,8 +316,84 @@ impl ThemeSetting {
     }
 
     /// Whether the route may close without losing a pending write.
-    pub(crate) fn can_close(&self) -> bool {
-        !self.saving && !self.dialog_busy()
+    pub(crate) fn can_close(&self, cx: &App) -> bool {
+        !self.saving && !self.dialog_busy() && !self.editor_busy(cx)
+    }
+
+    /// Whether the editor's write is still running.
+    fn editor_busy(&self, cx: &App) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).is_saving())
+    }
+
+    /// Opens the theme editor over the page.
+    pub(super) fn open_editor(
+        &mut self,
+        mode: ThemeEditorMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editor.is_some() {
+            return;
+        }
+        let start = ThemeEditorStart {
+            mode,
+            config: self.config.clone(),
+            locale: self.locale.clone(),
+            theme: self.theme,
+            return_focus: self.focus.clone(),
+        };
+        let editor = cx.new(|cx| ThemeEditor::new(start, window, cx));
+        self._editor_events = Some(cx.subscribe_in(
+            &editor,
+            window,
+            |this, _, event: &ThemeEditorEvent, window, cx| {
+                this.handle_editor_event(event, window, cx);
+            },
+        ));
+        self.editor = Some(editor);
+        cx.notify();
+    }
+
+    /// Closes the editor and applies a theme it created.
+    fn handle_editor_event(
+        &mut self,
+        event: &ThemeEditorEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ThemeEditorEvent::Close { created } => {
+                self.editor = None;
+                self.reload(cx);
+                self.sync_library_favorites(cx);
+                self.sync_slot_selects(cx);
+                self.focus.focus(window, cx);
+                if let Some(theme_id) = created.clone() {
+                    // A new theme becomes the one in use, like choosing it
+                    // from its card after the editor closes.
+                    self.select_theme_by_id(theme_id, cx);
+                }
+                cx.notify();
+            }
+            ThemeEditorEvent::Toast {
+                title,
+                description,
+                destructive,
+            } => cx.emit(ThemeSettingEvent::Toast {
+                title: title.clone(),
+                description: description.clone(),
+                destructive: *destructive,
+            }),
+        }
+    }
+
+    /// The editor element, while it is open, for the page's overlay slot.
+    pub(crate) fn editor_element(&self) -> Option<AnyElement> {
+        self.editor
+            .as_ref()
+            .map(|editor| editor.clone().into_any_element())
     }
 
     /// Puts the preset cards in focus when their search result opens.

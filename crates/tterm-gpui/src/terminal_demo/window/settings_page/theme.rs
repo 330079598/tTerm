@@ -9,10 +9,11 @@ use super::{SettingsPage, SettingsTab};
 impl SettingsPage {
     /// Whether the theme page may close without losing a pending write.
     pub(super) fn theme_can_close(&self, cx: &gpui_kit::App) -> bool {
-        self.theme_setting.read(cx).can_close()
+        self.theme_setting.read(cx).can_close(cx)
     }
 
-    /// Offers Escape to a theme dialog. Returns whether it was consumed.
+    /// Offers Escape to the theme editor or a theme dialog. Returns whether
+    /// it was consumed.
     pub(super) fn dismiss_theme_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.theme_setting.read(cx).dialog_open() {
             return false;

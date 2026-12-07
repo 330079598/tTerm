@@ -200,7 +200,7 @@ impl ThemeSetting {
                 self.text(cx, keys::theme_editor::THEME_EDITOR_EDIT),
                 self.theme.colors.foreground,
                 cx,
-                move |this, _, cx| this.request_editor_for(id.to_string(), cx),
+                move |this, window, cx| this.request_editor_for(id.to_string(), window, cx),
             )
             .into_any_element(),
             self.action_button(
@@ -454,7 +454,7 @@ impl ThemeSetting {
                 self.text(cx, keys::theme_editor::THEME_EDITOR_EDIT),
                 self.theme.colors.foreground,
                 cx,
-                move |this, _, cx| this.request_editor_for(edit_theme.clone(), cx),
+                move |this, window, cx| this.request_editor_for(edit_theme.clone(), window, cx),
             )
             .into_any_element(),
             self.action_button(
@@ -538,7 +538,7 @@ impl ThemeSetting {
                 create,
                 self.saving,
                 cx,
-                |this, _, cx| this.request_new_theme(cx),
+                |this, window, cx| this.request_new_theme(window, cx),
             ))
     }
 

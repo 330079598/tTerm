@@ -171,8 +171,13 @@ translation_keys! {
     THEME_EDITOR_COLOR_PICKER_SYSTEM_PICKER => "themeEditor.colorPicker.systemPicker",
     THEME_EDITOR_COLOR_PICKER_USE_COLOR => "themeEditor.colorPicker.useColor",
     THEME_EDITOR_COLOR_PICKER_HUE => "themeEditor.colorPicker.hue",
+    THEME_EDITOR_COLOR_PICKER_SATURATION => "themeEditor.colorPicker.saturation",
+    THEME_EDITOR_COLOR_PICKER_LIGHTNESS => "themeEditor.colorPicker.lightness",
     THEME_EDITOR_COLOR_PICKER_THEME_COLORS => "themeEditor.colorPicker.themeColors",
     THEME_EDITOR_COLOR_PICKER_TEXT_ON_COLOR => "themeEditor.colorPicker.textOnColor",
+    // The picker's commit button reuses the shared Done label, which lives in
+    // `common`; the registry in `keys` is at its size limit.
+    THEME_EDITOR_COLOR_PICKER_DONE => "common.done",
     THEME_EDITOR_COLOR_PICKER_SATURATION_LIGHTNESS => "themeEditor.colorPicker.saturationLightness",
     THEME_EDITOR_COLOR_PICKER_SATURATION_LIGHTNESS_VALUE => "themeEditor.colorPicker.saturationLightnessValue",
     THEME_EDITOR_COLOR_PICKER_SATURATION_LIGHTNESS_HELP => "themeEditor.colorPicker.saturationLightnessHelp",
@@ -183,6 +188,8 @@ translation_keys! {
     THEME_EDITOR_PREVIEW_SSH_TAB => "themeEditor.preview.sshTab",
     THEME_EDITOR_PREVIEW_CONNECTION_SETTINGS => "themeEditor.preview.connectionSettings",
     THEME_EDITOR_PREVIEW_CONNECTION_DESCRIPTION => "themeEditor.preview.connectionDescription",
+    // The preview's two buttons use the reference's own action labels.
+    THEME_EDITOR_PREVIEW_CONNECT => "connection.connect",
     THEME_EDITOR_PREVIEW_SUCCESS => "themeEditor.preview.success",
     THEME_EDITOR_PREVIEW_WARNING => "themeEditor.preview.warning",
     THEME_EDITOR_PREVIEW_DANGER => "themeEditor.preview.danger",

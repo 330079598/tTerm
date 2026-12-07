@@ -1,8 +1,11 @@
-//! The duplicate-name prompt and the delete confirmation above the page.
+//! The duplicate-name prompt, the delete confirmation and the theme editor
+//! above the page.
 //!
 //! Copying a theme asks for a name first, and deleting a custom theme asks for
 //! confirmation, because both write the shared theme store. A dialog whose
-//! write is still running stays open until the store reports back.
+//! write is still running stays open until the store reports back. The theme
+//! editor is the page's own modal (see [`super::editor`]), so this module only
+//! hands the overlay slot to it while it is open.
 
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -20,6 +23,7 @@ use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
+use super::editor::ThemeEditorMode;
 use super::{ThemeSetting, ThemeSettingEvent};
 
 /// The prompt and its controls.
@@ -97,12 +101,15 @@ struct ModalParts<'a> {
 }
 
 impl ThemeSetting {
-    /// Renders the open dialog, if any, above the page.
+    /// Renders the editor or the open dialog, if any, above the page.
     pub(crate) fn dialog(
         &mut self,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if let Some(editor) = self.editor_element() {
+            return Some(editor);
+        }
         let theme = self.theme;
         let focus = self.focus.clone();
         let draft = self.dialog.as_ref()?;
@@ -117,8 +124,13 @@ impl ThemeSetting {
         self.dialog.as_ref().is_some_and(ThemeDialog::submitting)
     }
 
-    /// Closes the dialog for Escape. Returns whether a dialog was showing.
+    /// Closes the editor or the dialog for Escape. Returns whether the page
+    /// had something above it.
     pub(crate) fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(editor) = self.editor.clone() {
+            editor.update(cx, |editor, cx| editor.cancel_for_escape(window, cx));
+            return true;
+        }
         if self.dialog.is_none() {
             return false;
         }
@@ -252,10 +264,12 @@ impl ThemeSetting {
         let copy_and_edit = draft.copy_and_edit;
         let config = self.config.clone();
         let task = config.update(cx, |config, cx| config.duplicate_theme(source_id, name, cx));
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.finish_duplicate(result, copy_and_edit, cx)
+            let _ = cx.update(|window, app| {
+                let _ = this.update(app, |this, cx| {
+                    this.finish_duplicate(result, copy_and_edit, window, cx)
+                });
             });
         })
         .detach();
@@ -266,6 +280,7 @@ impl ThemeSetting {
         &mut self,
         result: Result<CustomTheme, String>,
         copy_and_edit: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match result {
@@ -276,7 +291,7 @@ impl ThemeSetting {
                         self.library.close();
                     }
                     self.select_theme_by_id(copy.id.clone(), cx);
-                    self.request_editor_for(copy.id, cx);
+                    self.request_editor_for(copy.id, window, cx);
                 }
                 cx.notify();
             }
@@ -339,21 +354,26 @@ impl ThemeSetting {
         }
     }
 
-    /// Asks the window to open the editor on a theme.
-    pub(super) fn request_editor_for(&mut self, theme_id: String, cx: &mut Context<Self>) {
-        cx.emit(ThemeSettingEvent::OpenEditor {
-            theme_id,
-            create: false,
-        });
+    /// Opens the editor on a saved theme.
+    pub(super) fn request_editor_for(
+        &mut self,
+        theme_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_editor(ThemeEditorMode::Edit { theme_id }, window, cx);
         cx.notify();
     }
 
-    /// Asks the window to open the editor on a new theme based on the default.
-    pub(super) fn request_new_theme(&mut self, cx: &mut Context<Self>) {
-        cx.emit(ThemeSettingEvent::OpenEditor {
-            theme_id: "default".to_string(),
-            create: true,
-        });
+    /// Opens the editor on a new theme based on the default.
+    pub(super) fn request_new_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_editor(
+            ThemeEditorMode::Create {
+                base_theme_id: None,
+            },
+            window,
+            cx,
+        );
         cx.notify();
     }
 
