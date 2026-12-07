@@ -283,7 +283,11 @@ fn the_plan_keeps_the_whole_tree_including_checks_separators_and_submenus() {
     ));
 }
 
-#[cfg(not(target_os = "linux"))]
+// macOS is left out on purpose: `muda::Menu::new` wraps an AppKit `NSMenu`, which
+// needs the process main thread and a running event loop, while libtest runs
+// every test on a worker thread. The macOS tree is covered by the plan test
+// above, which checks the same rows without building AppKit objects.
+#[cfg(target_os = "windows")]
 #[test]
 fn the_native_menu_builds_every_row_and_keeps_tunnel_checks() {
     use tray_icon::menu::MenuItemKind;

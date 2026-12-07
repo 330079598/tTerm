@@ -529,10 +529,22 @@ mod platform {
         SecondInstanceMessage, encode_message,
     };
     use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::time::Instant;
+
+    /// The longest socket path bound here, which leaves a margin under the
+    /// shortest `sun_path` in use: macOS keeps 103 bytes and Linux 107.
+    pub(super) const MAX_SOCKET_PATH_BYTES: usize = 100;
+    /// The folder of last resort, short even when the temporary folder the
+    /// system reports is not.
+    const PRIVATE_ROOT: &str = "/tmp";
+    /// The 64-bit FNV-1a basis and prime, so a shortened name is stable across
+    /// launches without another dependency.
+    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
     /// Whether this process took the identifier or handed its launch to the owner.
     pub(super) enum Acquired {
@@ -540,8 +552,115 @@ mod platform {
         Forwarded,
     }
 
+    /// The socket a second launch finds this instance through.
     pub(super) fn endpoint_path(ipc_dir: &Path, name: &str) -> PathBuf {
-        ipc_dir.join(format!("single-instance-{name}.sock"))
+        socket_path(ipc_dir, name, &std::env::temp_dir())
+    }
+
+    /// Picks the socket path for `ipc_dir` and `name`, shortening it while the
+    /// kernel would refuse it.
+    ///
+    /// A macOS `$TMPDIR` plus a long user name or an identifier such as
+    /// `com.example.app.check-1` already fills most of the 103 bytes a
+    /// `sun_path` holds, so binding next to the data is not always possible.
+    /// Each step below trades context for room and stays deterministic, so a
+    /// second launch looks where the owner bound.
+    pub(super) fn socket_path(ipc_dir: &Path, name: &str, temp_root: &Path) -> PathBuf {
+        let plain = ipc_dir.join(format!("single-instance-{name}.sock"));
+        if fits_socket_path(&plain) {
+            return plain;
+        }
+        let shortened = ipc_dir.join(format!("si-{:016x}.sock", hash_name(name)));
+        if fits_socket_path(&shortened) {
+            return shortened;
+        }
+        let pair = hash_pair(ipc_dir, name);
+        let shared = temp_root.join(format!("tterm-si-{pair:016x}.sock"));
+        if fits_socket_path(&shared) {
+            return shared;
+        }
+        private_dir().join(format!("si-{pair:016x}.sock"))
+    }
+
+    /// Whether `path` fits the socket address field, leaving room for the NUL
+    /// the kernel appends.
+    fn fits_socket_path(path: &Path) -> bool {
+        path.as_os_str().as_bytes().len() <= MAX_SOCKET_PATH_BYTES
+    }
+
+    /// A stable hash of the identifier alone, so two identifiers in one folder
+    /// keep two sockets.
+    pub(super) fn hash_name(name: &str) -> u64 {
+        fnv1a(&[name.as_bytes()])
+    }
+
+    /// A stable hash of the folder and the identifier, so identifiers that meet
+    /// only in the shared temporary folder keep two sockets as well.
+    pub(super) fn hash_pair(ipc_dir: &Path, name: &str) -> u64 {
+        // The NUL separator keeps a folder and a name from running together.
+        fnv1a(&[ipc_dir.as_os_str().as_bytes(), b"\0", name.as_bytes()])
+    }
+
+    /// 64-bit FNV-1a over `parts`, hashed as they are concatenated.
+    fn fnv1a(parts: &[&[u8]]) -> u64 {
+        let mut hash = FNV_OFFSET_BASIS;
+        for byte in parts.iter().flat_map(|part| part.iter()) {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(FNV_PRIME);
+        }
+        hash
+    }
+
+    /// The folder of last resort: one private folder per user in `/tmp`.
+    ///
+    /// The socket inside it is removed when the guard drops; the folder stays,
+    /// so the next launch reuses it.
+    pub(super) fn private_dir() -> PathBuf {
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        let uid = unsafe { libc::geteuid() };
+        Path::new(PRIVATE_ROOT).join(format!("tterm-{uid}"))
+    }
+
+    /// Creates the folder the socket is bound in and, before binding in the
+    /// `/tmp` fallback, proves that folder is ours.
+    fn prepare_socket_dir(path: &Path) -> Result<(), String> {
+        let Some(dir) = path.parent() else {
+            return Ok(());
+        };
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|error| {
+                format!(
+                    "Failed to prepare the single-instance folder {}: {error}",
+                    dir.display()
+                )
+            })?;
+        if dir == private_dir().as_path() {
+            verify_private_dir(dir)?;
+        }
+        Ok(())
+    }
+
+    /// Refuses a fallback folder another user could have planted. A symlink is
+    /// neither a folder nor owned by us, and `symlink_metadata` does not follow it.
+    pub(super) fn verify_private_dir(dir: &Path) -> Result<(), String> {
+        let metadata = std::fs::symlink_metadata(dir).map_err(|error| {
+            format!(
+                "Failed to inspect the single-instance folder {}: {error}",
+                dir.display()
+            )
+        })?;
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        let owned = metadata.is_dir() && metadata.uid() == unsafe { libc::geteuid() };
+        if !owned {
+            return Err(format!(
+                "The single-instance folder {} is not a folder owned by this user.",
+                dir.display()
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn acquire(
@@ -550,6 +669,7 @@ mod platform {
         message: &SecondInstanceMessage,
     ) -> Result<Acquired, String> {
         let path = endpoint_path(ipc_dir, name);
+        prepare_socket_dir(&path)?;
         if try_connect(&path, message)? {
             return Ok(Acquired::Forwarded);
         }

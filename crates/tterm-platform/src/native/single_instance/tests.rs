@@ -18,6 +18,21 @@ fn acquire(identifier: &str, dir: &Path, args: &[&str], cwd: &str) -> SingleInst
         .expect("the lock must be available")
 }
 
+/// A folder path of exactly `len` bytes. `endpoint_path` measures the path
+/// before it binds anything, so the test needs no such folder on disk.
+#[cfg(unix)]
+fn folder_of(len: usize) -> PathBuf {
+    let prefix = "/tmp/";
+    PathBuf::from(format!("{prefix}{}", "a".repeat(len - prefix.len())))
+}
+
+/// The length of the path as a Unix socket address holds it.
+#[cfg(unix)]
+fn socket_path_bytes(path: &Path) -> usize {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().len()
+}
+
 fn primary(identifier: &str, dir: &Path) -> SingleInstanceGuard {
     match acquire(identifier, dir, &["tterm"], "/tmp") {
         SingleInstanceOutcome::Primary(guard) => guard,
@@ -142,6 +157,114 @@ fn endpoint_names_keep_identifiers_apart() {
         endpoint_name(&format!("{release}.check-1")),
         format!("{release}.check-1").to_ascii_lowercase()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn shortened_socket_names_are_stable_and_distinct() {
+    // FNV-1a's published vectors pin the algorithm, so an edit cannot silently
+    // move every socket an installed app already bound.
+    assert_eq!(platform::hash_name(""), 0xcbf2_9ce4_8422_2325);
+    assert_eq!(platform::hash_name("a"), 0xaf63_dc4c_8601_ec8c);
+    assert_ne!(platform::hash_name("a"), platform::hash_name("b"));
+    assert_ne!(platform::hash_name("ab"), platform::hash_name("ba"));
+    let dir = Path::new("/tmp/example");
+    assert_eq!(platform::hash_pair(dir, "a"), platform::hash_pair(dir, "a"));
+    assert_ne!(platform::hash_pair(dir, "a"), platform::hash_pair(dir, "b"));
+    // The separator keeps a folder and a name from running together.
+    assert_ne!(
+        platform::hash_pair(Path::new("/tmp/a"), "bc"),
+        platform::hash_pair(Path::new("/tmp/ab"), "c")
+    );
+    assert_ne!(
+        platform::hash_pair(Path::new("/tmp/a"), "b"),
+        platform::hash_pair(Path::new("/tmp/b"), "a")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_socket_path_shortens_before_it_leaves_the_folder() {
+    let name = "com.example.app.check-0123456789abcdef";
+    let temp_root = Path::new("/tmp/other");
+
+    // Room for the readable name.
+    let roomy = folder_of(30);
+    let plain = platform::socket_path(&roomy, name, temp_root);
+    assert_eq!(plain, roomy.join(format!("single-instance-{name}.sock")));
+
+    // A macOS `$TMPDIR` worth of folder leaves room for the hash only.
+    let tight = folder_of(70);
+    let shortened = platform::socket_path(&tight, name, temp_root);
+    assert_eq!(
+        shortened,
+        tight.join(format!("si-{:016x}.sock", platform::hash_name(name)))
+    );
+
+    // Not even the hash fits, so the socket moves to the temporary folder.
+    let crowded = folder_of(120);
+    let pair = platform::hash_pair(&crowded, name);
+    let shared = platform::socket_path(&crowded, name, temp_root);
+    assert_eq!(shared, temp_root.join(format!("tterm-si-{pair:016x}.sock")));
+
+    // A temporary folder that is too long as well leaves only the private
+    // folder in `/tmp`, which is short by construction.
+    let long_root = folder_of(120);
+    let private = platform::socket_path(&crowded, name, &long_root);
+    assert_eq!(
+        private,
+        platform::private_dir().join(format!("si-{pair:016x}.sock"))
+    );
+
+    for path in [plain, shortened, shared, private] {
+        assert!(
+            socket_path_bytes(&path) <= platform::MAX_SOCKET_PATH_BYTES,
+            "{} is {} bytes, over the socket limit",
+            path.display(),
+            socket_path_bytes(&path)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_private_fallback_folder_must_be_a_real_folder_of_ours() {
+    let dir = test_dir();
+    platform::verify_private_dir(&dir).expect("a folder the test made is ours");
+    let link = dir.join("link");
+    std::os::unix::fs::symlink(&dir, &link).expect("the test can create a symlink");
+    assert!(
+        platform::verify_private_dir(&link).is_err(),
+        "a symlink must not be trusted as the private folder"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A folder as deep as a macOS `$TMPDIR` plus a long identifier, where the
+/// readable socket name no longer fits a `sun_path`.
+#[cfg(unix)]
+#[test]
+fn a_deep_folder_still_owns_one_socket_and_forwards_to_it() {
+    let dir = std::env::temp_dir().join(format!("tterm-single-{}", "d".repeat(64)));
+    std::fs::create_dir_all(&dir).expect("the test folder must be writable");
+    let id = identifier("deep");
+    let mut guard = primary(&id, &dir);
+    let path = guard.endpoint_path().to_path_buf();
+    assert!(
+        socket_path_bytes(&path) <= platform::MAX_SOCKET_PATH_BYTES,
+        "{} is {} bytes, over the socket limit",
+        path.display(),
+        socket_path_bytes(&path)
+    );
+    assert!(path.exists(), "the endpoint file must be published");
+    let mut receiver = guard
+        .take_receiver()
+        .expect("the primary receives launches");
+    assert!(is_forwarded(acquire(&id, &dir, &["second"], "/second")));
+    assert_eq!(receive(&mut receiver).args, vec!["second"]);
+    drop(guard);
+    assert!(!path.exists(), "the endpoint file must be removed");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
