@@ -5,9 +5,11 @@
 //! a summary row and a disclosure control; the flattened panel list draws the
 //! nested files separately, so a hundred running files stay cheap to scroll.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, Role, Stateful, Window, div, px, relative,
+    AnyElement, ClickEvent, Context, Div, FontWeight, Role, Stateful, StatefulInteractiveElement,
+    Window, div, px, relative,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
@@ -70,7 +72,12 @@ impl TransferManagerView {
             .gap(px(6.0))
             .p(px(12.0));
         if nested {
-            card = card.ml(px(20.0)).py(px(8.0)).bg(hsla(colors.muted, 0.3));
+            // The reference hangs a batch's files off a left guide line.
+            card = card
+                .border_l(px(1.0))
+                .border_color(hsla(colors.border, 0.7))
+                .pl(px(10.0))
+                .ml(px(10.0));
         }
         let header = self.task_header(&task, can_expand, expanded, cx);
         card = card.child(header);
@@ -129,9 +136,10 @@ impl TransferManagerView {
             .rounded(px(4.0))
             .cursor_pointer()
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(label.clone())
             .aria_expanded(expanded)
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_expanded(&target, cx);
             }))
@@ -530,11 +538,12 @@ impl TransferManagerView {
             .rounded(px(4.0))
             .cursor_pointer()
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(label.clone())
             .aria_expanded(expanded)
             .text_size(px(10.0))
             .text_color(hsla(colors.muted_foreground, 1.0))
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_expanded(&target, cx);
             }))
@@ -557,6 +566,7 @@ fn icon_action(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 ) -> Stateful<Div> {
     let debug_selector = selector.clone();
+    let tooltip = label.clone();
     div()
         .id(selector)
         .debug_selector(move || debug_selector.clone())
@@ -570,6 +580,7 @@ fn icon_action(
         .aria_label(label)
         .text_color(hsla(color, 1.0))
         .hover(move |style| style.bg(hsla(color, 0.12)))
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .on_click(on_click)
         .child(icon(icon_data, hsla(color, 1.0), 12.0))
 }

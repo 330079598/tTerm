@@ -19,7 +19,8 @@ impl TunnelPageView {
     pub(super) fn route(&self, row: &TunnelRow, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = self.theme.colors;
         let host = self.server_label(row);
-        let nodes = route_nodes(&row.rule, &host, cx, self);
+        let bound_port = row.status.bound_port.unwrap_or(row.rule.bind_port);
+        let nodes = route_nodes(&row.rule, bound_port, &host, cx, self);
         let flow = flow_state(row.status.state);
         let mut route = div()
             .id(format!("tunnel-route-{}", row.rule.id))
@@ -119,6 +120,7 @@ impl TunnelPageView {
                     .min_h(px(16.0))
                     .text_size(px(11.0))
                     .line_height(px(15.0))
+                    .font_family("monospace")
                     .text_color(hsla(colors.muted_foreground, 1.0))
                     .child(detail.unwrap_or_default()),
             )
@@ -187,8 +189,14 @@ struct RouteNode {
     detail: Option<String>,
 }
 
-fn route_nodes(rule: &TunnelRule, host: &str, cx: &App, view: &TunnelPageView) -> [RouteNode; 3] {
-    let bind = endpoint(&rule.bind_host, rule.bind_port);
+fn route_nodes(
+    rule: &TunnelRule,
+    bound_port: u16,
+    host: &str,
+    cx: &App,
+    view: &TunnelPageView,
+) -> [RouteNode; 3] {
+    let bind = endpoint(&rule.bind_host, bound_port);
     let destination = endpoint(&rule.dest_host, rule.dest_port);
     let server = if host.is_empty() {
         view.text(cx, keys::tunnels::ROUTE_SERVER)

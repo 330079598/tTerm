@@ -14,7 +14,7 @@ use tterm_core::config::monitor_metrics::{
     DEFAULT_MONITOR_VISIBLE_METRICS, MonitorMetricId, move_monitor_metric, toggle_monitor_metric,
 };
 use tterm_core::i18n::keys;
-use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
+use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
     ACTIVITY, ARROW_DOWN, ARROW_UP, CHECK, CLOCK_3, CPU, GAUGE, HARD_DRIVE, MEMORY_STICK, NETWORK,
@@ -144,13 +144,23 @@ impl ConnectionSetting {
         settings_row(SettingsRowSpec {
             id: MONITOR_METRICS_ROW_ID,
             title: self.text(cx, keys::CONNECTION_MONITOR_METRICS),
-            description: Some(self.text(cx, keys::CONNECTION_MONITOR_METRICS_DESC)),
+            // The shared description still tells the reader to drag, and this
+            // list reorders with the arrow buttons, so the row names those
+            // buttons instead of promising a gesture it does not offer.
+            description: Some(self.reorder_hint(cx)),
             icon: None,
             action: None,
             body: Some(body.into_any_element()),
             theme: self.theme,
             typography,
         })
+    }
+
+    /// The translated names of the two arrow buttons, used as the row's hint.
+    fn reorder_hint(&self, cx: &Context<Self>) -> String {
+        let up = self.text(cx, keys::highlight::MOVE_UP);
+        let down = self.text(cx, keys::highlight::MOVE_DOWN);
+        format!("{up} / {down}")
     }
 
     /// Every metric, the selected ones first in their saved order.
@@ -310,12 +320,13 @@ impl ConnectionSetting {
             MetricMove::Down => (down_id(metric), ARROW_DOWN),
         };
         let label = self.metric_text(cx, metric);
-        let aria = self.text_argument(
-            cx,
-            keys::connection::MONITOR_METRIC_DRAG_LABEL,
-            "metric",
-            ArgumentValue::Text(&label),
-        );
+        // The reference page drags, but this list moves with arrow buttons, so
+        // each button names its own direction instead of both saying "drag".
+        let direction_label = match direction {
+            MetricMove::Up => self.text(cx, keys::highlight::MOVE_UP),
+            MetricMove::Down => self.text(cx, keys::highlight::MOVE_DOWN),
+        };
+        let aria = format!("{direction_label} {label}");
         let selector = id.clone();
         button(
             id,
@@ -361,9 +372,11 @@ impl ConnectionSetting {
         let label = self.text(cx, keys::connection::MONITOR_RESET_METRICS);
         let disabled =
             self.saving || values.monitor_visible_metrics == DEFAULT_MONITOR_VISIBLE_METRICS;
-        button(
+        // The icon goes before the label, so the button text is added as a
+        // child after the glyph rather than through the label argument.
+        let mut reset = button(
             RESET_ID,
-            label.clone(),
+            "",
             Variant::Ghost,
             ButtonSize::Xs,
             ButtonState {
@@ -374,11 +387,7 @@ impl ConnectionSetting {
         )
         .debug_selector(|| RESET_ID.to_string())
         .role(Role::Button)
-        .aria_label(label)
-        .when(!disabled, |view| {
-            view.cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| this.reset_metrics(cx)))
-        })
+        .aria_label(label.clone())
         .child(icon(
             ROTATE_CCW,
             hsla(
@@ -391,7 +400,14 @@ impl ConnectionSetting {
             ),
             14.0,
         ))
-        .test_support()
+        .child(label)
+        .test_support();
+        if !disabled {
+            reset = reset
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.reset_metrics(cx)));
+        }
+        reset
     }
 
     /// Adds or removes one metric, keeping at least one visible.

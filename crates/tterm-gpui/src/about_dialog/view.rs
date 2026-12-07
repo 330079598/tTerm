@@ -7,7 +7,11 @@
 //! see behind the scrim.
 
 use gpui_kit::base::FocusTrapElement as _;
-use gpui_kit::{Div, FontWeight, MouseButton, ObjectFit, Role, TestSupportExt as _, div, img, px};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::{
+    Div, FontWeight, MouseButton, ObjectFit, Role, StatefulInteractiveElement, TestSupportExt as _,
+    div, img, px,
+};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
@@ -249,9 +253,15 @@ impl AboutDialog {
         let name = project.name.to_string();
         let description = self.text(project.description);
         let url = project.url;
+        // The arrow only shows while the card is hovered, the way the
+        // reference reveals its link affordance.
+        let group = format!("about-acknowledgement-{index}");
+        let reveal = group.clone();
+        let tooltip = url.to_string();
         div()
             .id(id.clone())
             .debug_selector(move || id)
+            .group(group)
             .flex()
             .flex_1()
             .flex_col()
@@ -263,6 +273,7 @@ impl AboutDialog {
             .cursor_pointer()
             .role(Role::Button)
             .aria_label(name.clone())
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click({
                 let this = self.this.clone();
                 move |_, _, cx| {
@@ -283,11 +294,17 @@ impl AboutDialog {
                             .font_weight(FontWeight(500.0))
                             .child(name),
                     )
-                    .child(div().flex_none().child(icon(
-                        ARROW_UP_RIGHT,
-                        hsla(colors.muted_foreground, 1.0),
-                        14.0,
-                    ))),
+                    .child(
+                        div()
+                            .flex_none()
+                            .opacity(0.0)
+                            .group_hover(reveal, |style| style.opacity(1.0))
+                            .child(icon(
+                                ARROW_UP_RIGHT,
+                                hsla(colors.muted_foreground, 1.0),
+                                14.0,
+                            )),
+                    ),
             )
             .child(
                 div()

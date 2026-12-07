@@ -72,6 +72,30 @@ impl SettingsSection {
     }
 }
 
+/// The Appearance page's sections, in the order the page renders them.
+///
+/// The search scrolls to one of these, so the order here and the order in
+/// `appearance::render` have to stay the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AppearanceSection {
+    Theme,
+    Window,
+    Tabs,
+    Panes,
+}
+
+impl AppearanceSection {
+    /// The panel child the section renders at.
+    pub(super) fn index(self) -> usize {
+        match self {
+            Self::Theme => 0,
+            Self::Window => 1,
+            Self::Tabs => 2,
+            Self::Panes => 3,
+        }
+    }
+}
+
 impl SettingsTab {
     pub(super) fn value(self) -> &'static str {
         match self {

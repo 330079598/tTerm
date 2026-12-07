@@ -46,6 +46,12 @@ const CONTENT_SCROLLBAR: f32 = 24.0;
 const RESULT_ROW_PAD_X: f32 = 12.0;
 const RESULT_ROW_PAD_Y: f32 = 10.0;
 
+/// The label while a page save is running.
+///
+/// The catalogue has no `common.saving` key yet, so the native page keeps the
+/// same text the WebView's Save button shows.
+const SAVING_LABEL: &str = "Saving...";
+
 pub(super) fn page(
     page: &mut SettingsPage,
     window: &mut Window,
@@ -357,7 +363,11 @@ fn final_section(
 /// editors deliberately carry no save action of their own.
 fn page_save(page: &mut SettingsPage, cx: &mut Context<SettingsPage>) -> Div {
     let theme = page.theme;
-    let save = search::text(page.locale.read(cx), keys::FONT_SETTINGS_SAVE);
+    let save = if page.page_saving {
+        SAVING_LABEL.to_string()
+    } else {
+        search::text(page.locale.read(cx), keys::FONT_SETTINGS_SAVE)
+    };
     let saved = search::text(page.locale.read(cx), keys::FONT_SETTINGS_SAVED);
     let state = ButtonState {
         disabled: page.page_saving,

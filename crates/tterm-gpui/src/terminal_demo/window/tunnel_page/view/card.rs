@@ -77,6 +77,7 @@ impl TunnelPageView {
                     .gap(px(12.0))
                     .child(
                         div()
+                            .flex_1()
                             .min_w(px(0.0))
                             .child(
                                 div()
@@ -95,10 +96,10 @@ impl TunnelPageView {
                                 status_selector,
                                 cx,
                             )),
-                    ),
+                    )
+                    .child(self.card_actions(row, cx)),
             )
-            .child(self.route(row, cx))
-            .child(self.card_actions(row, cx));
+            .child(self.route(row, cx));
         let footer = div()
             .id(format!("tunnel-card-footer-{id}"))
             .debug_selector(move || footer_selector)
@@ -114,8 +115,7 @@ impl TunnelPageView {
         card.child(footer)
     }
 
-    /// The interactive row under the route: start or stop, copy, open, edit,
-    /// reset and delete. A read-only snapshot draws them disabled.
+    /// The kind badge and the live status line under the card's name.
     fn card_metadata(
         &self,
         row: &TunnelRow,
@@ -293,21 +293,27 @@ impl TunnelPageView {
             keys::tunnels::STATS_LIFETIME_CONNECTIONS,
             lifetime.connections,
         );
-        let mut line = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(12.0))
-            .text_color(hsla(colors.muted_foreground, 1.0))
-            .child(label)
-            .child(self.traffic_amounts(lifetime.bytes_up, lifetime.bytes_down))
-            .child(connections);
-        if let Some(since) = lifetime.since {
+        let since = lifetime.since.map(|since| {
             let language = self.locale.read(cx).language();
             let date = format_date(since, language);
-            line = line.child(self.text_arg(cx, keys::tunnels::STATS_SINCE, "date", &date));
-        }
-        Some(line)
+            self.text_arg(cx, keys::tunnels::STATS_SINCE, "date", &date)
+        });
+        let totals = match since {
+            Some(since) => format!("{connections} · {since}"),
+            None => connections,
+        };
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(12.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(label)
+                .child(self.traffic_amounts(lifetime.bytes_up, lifetime.bytes_down))
+                .child(totals)
+                .child(self.reset_button(row, cx)),
+        )
     }
 
     fn traffic_amounts(&self, up: u64, down: u64) -> Div {

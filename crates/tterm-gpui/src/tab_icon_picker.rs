@@ -15,10 +15,11 @@
 use std::rc::Rc;
 
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, Role, SharedString, Stateful, WeakEntity,
-    Window, div, px,
+    AnyElement, App, Context, Div, ElementId, Entity, Role, SharedString, Stateful,
+    StatefulInteractiveElement, WeakEntity, Window, div, px,
 };
 use tterm_core::agent_status::agent_display_name;
 use tterm_core::distro::{DISTRO_IDS, distro_name};
@@ -344,7 +345,8 @@ impl TabIconPicker {
             .cursor_pointer()
             .role(Role::RadioButton)
             .aria_selected(checked)
-            .aria_label(label)
+            .aria_label(label.clone())
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             .child(glyph)
             .on_click(cx.listener(move |this, _, _, cx| this.choose_icon(&picked, cx)))
             .test_support()

@@ -5,8 +5,9 @@
 //! is active it counts failures in the destructive badge, or every finished
 //! transfer in the secondary badge.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, Role, div, px};
+use gpui_kit::{AnyElement, Context, FontWeight, Role, StatefulInteractiveElement, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationRequest;
 use tterm_core::sftp::view::transfer::{TransferKind, TransferSummary};
@@ -15,6 +16,7 @@ use tterm_ui::components::icons::{
     ARROW_DOWN_TO_LINE, ARROW_DOWN_UP, ARROW_UP_FROM_LINE, CHEVRON_DOWN, CHEVRON_UP, FILE_ARCHIVE,
     PACKAGE_OPEN, TRASH_2, icon,
 };
+use tterm_ui::components::spinner::{WorkingStyle, spinner};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -53,6 +55,19 @@ impl TransferManagerView {
         } else {
             colors.foreground
         };
+        // An indeterminate transfer still needs to look alive, so its
+        // direction icon becomes the turning ring the reference draws.
+        let glyph = if active && percent.is_none() {
+            spinner(
+                "transfer-trigger-spinner",
+                WorkingStyle::Ring,
+                16.0,
+                hsla(colors.primary, 1.0),
+            )
+        } else {
+            icon(kind_icon(summary.kind), hsla(tint, 1.0), 16.0).into_any_element()
+        };
+        let tooltip = label.clone();
         let mut trigger = div()
             .id(TRANSFER_TRIGGER_ID)
             .debug_selector(|| TRANSFER_TRIGGER_ID.to_string())
@@ -67,8 +82,9 @@ impl TransferManagerView {
             .aria_label(label)
             .aria_expanded(self.open)
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)))
-            .child(icon(kind_icon(summary.kind), hsla(tint, 1.0), 16.0));
+            .child(glyph);
         if active && let Some(percent) = percent {
             trigger = trigger.child(
                 div()

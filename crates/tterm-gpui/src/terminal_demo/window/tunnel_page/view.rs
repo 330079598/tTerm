@@ -57,6 +57,8 @@ pub const TUNNEL_PAGE_ERROR_ID: &str = "tunnel-page-error";
 pub const TUNNEL_PAGE_EMPTY_ID: &str = "tunnel-page-empty";
 /// The header's new-tunnel button.
 pub const TUNNEL_PAGE_ADD_ID: &str = "tunnel-page-add";
+/// The empty state's new-tunnel button, a second entry point for the editor.
+pub const TUNNEL_PAGE_EMPTY_ADD_ID: &str = "tunnel-page-empty-add";
 /// The dismissible banner above the list after a failed action.
 pub const TUNNEL_PAGE_ACTION_ERROR_ID: &str = "tunnel-page-action-error";
 /// The banner's dismiss button.
@@ -252,16 +254,18 @@ impl TunnelPageView {
                             .child(summary),
                     ),
             )
-            .child(self.add_button(cx))
+            .child(self.add_button(TUNNEL_PAGE_ADD_ID, cx))
     }
 
-    fn add_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// A primary New tunnel button with its plus before the label, the way the
+    /// reference header and empty state draw it.
+    fn add_button(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         let label = self.text(cx, keys::tunnels::NEW);
         let enabled = self.is_interactive();
         let mut add = button(
-            TUNNEL_PAGE_ADD_ID,
-            label.clone(),
-            Variant::Outline,
+            id,
+            "",
+            Variant::Default,
             ButtonSize::Sm,
             ButtonState {
                 disabled: !enabled,
@@ -269,10 +273,15 @@ impl TunnelPageView {
             },
             self.theme,
         )
-        .debug_selector(|| TUNNEL_PAGE_ADD_ID.to_string())
+        .debug_selector(move || id.to_string())
         .role(Role::Button)
-        .aria_label(label)
-        .child(icon(PLUS, hsla(self.theme.colors.foreground, 1.0), 14.0));
+        .aria_label(label.clone())
+        .child(icon(
+            PLUS,
+            hsla(self.theme.colors.primary_foreground, 1.0),
+            16.0,
+        ))
+        .child(label);
         if enabled {
             add = add.on_click(cx.listener(|this, _, window, cx| {
                 this.open_editor(None, window, cx);
@@ -410,6 +419,7 @@ impl TunnelPageView {
                     .text_color(hsla(colors.muted_foreground, 1.0))
                     .child(description),
             )
+            .child(self.add_button(TUNNEL_PAGE_EMPTY_ADD_ID, cx))
     }
 
     pub(super) fn text(&self, cx: &App, key: TranslationKey) -> String {

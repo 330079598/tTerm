@@ -125,9 +125,11 @@ impl WindowAppearanceSetting {
         let label = self.text(cx, keys::window_appearance::RESET_SCALE);
         let disabled = self.saving || scale == UI_SCALE_RESET;
         let entity = cx.entity().downgrade();
+        // The icon goes before the label, so the button text is added as a
+        // child after the glyph rather than through the label argument.
         button(
             UI_SCALE_RESET_ID,
-            label.clone(),
+            "",
             Variant::Outline,
             ButtonSize::Sm,
             ButtonState {
@@ -137,13 +139,14 @@ impl WindowAppearanceSetting {
             self.theme,
         )
         .debug_selector(|| UI_SCALE_RESET_ID.to_string())
-        .aria_label(label)
+        .aria_label(label.clone())
         .flex_none()
         .child(icon(
             ROTATE_CCW,
             hsla(self.theme.colors.foreground, 1.0),
             14.0,
         ))
+        .child(label)
         .on_click(move |_, _, app| {
             let _ = entity.update(app, |this, cx| {
                 this.set_ui_scale(i32::from(UI_SCALE_RESET), cx)

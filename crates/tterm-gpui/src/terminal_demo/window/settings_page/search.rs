@@ -570,6 +570,17 @@ const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
     (GENERAL_PAGE_VALUE, keys::about::SETTINGS_ABOUT, None),
 ];
 
+/// Settings this client renders that the shared index does not list yet.
+///
+/// The index mirrors the search the Tauri client offers, which does not
+/// include these rows, so they are added beside it instead of being dropped
+/// by its membership filter.
+const NATIVE_ONLY: &[(&str, TranslationKey, Option<TranslationKey>)] = &[(
+    GENERAL_PAGE_VALUE,
+    keys::general::RESUME_AGENT_SESSIONS,
+    Some(keys::general::RESUME_AGENT_SESSIONS_DESC),
+)];
+
 /// The System integration entries, which only macOS and Windows offer.
 const SYSTEM_INTEGRATION_ENTRIES: [TranslationKey; 3] = [
     keys::system_integration::TITLE,
@@ -599,8 +610,11 @@ fn items_on_platform(locale: &Locale, macos: bool, windows: bool) -> Vec<Setting
         });
     }
     // The shared index decides which page owns an entry and in what order.
-    // Only the entries that this client implements survive the filter.
-    for (page, title, description) in IMPLEMENTED {
+    // Only the entries that this client implements survive the filter; the
+    // native-only rows are already known to be rendered here.
+    let indexed = IMPLEMENTED.iter().map(|entry| (entry, true));
+    let native = NATIVE_ONLY.iter().map(|entry| (entry, false));
+    for ((page, title, description), shared) in indexed.chain(native) {
         if *title == keys::FONT_SETTINGS_MAC_OPTION_IS_META && !macos {
             continue;
         }
@@ -610,9 +624,10 @@ fn items_on_platform(locale: &Locale, macos: bool, windows: bool) -> Vec<Setting
         if SYSTEM_INTEGRATION_ENTRIES.contains(title) && !(macos || windows) {
             continue;
         }
-        if !entries_for_page(page)
-            .iter()
-            .any(|entry| entry.title == title.as_str())
+        if shared
+            && !entries_for_page(page)
+                .iter()
+                .any(|entry| entry.title == title.as_str())
         {
             continue;
         }
@@ -700,6 +715,21 @@ mod tests {
         let limits = titles("speed limit");
         assert!(limits.contains(&"Upload speed limit".to_string()));
         assert!(limits.contains(&"Download speed limit".to_string()));
+    }
+
+    #[test]
+    fn resume_agent_sessions_is_searchable() {
+        use tterm_core::i18n::language::Language;
+
+        let locale = Locale::new(Language::En);
+        let titles = results(&locale, "resume ai")
+            .into_iter()
+            .map(|result| result.title)
+            .collect::<Vec<_>>();
+        assert!(
+            titles.contains(&"Resume AI sessions after a restart".to_string()),
+            "the General page's resume row is searchable: {titles:?}"
+        );
     }
 
     #[test]

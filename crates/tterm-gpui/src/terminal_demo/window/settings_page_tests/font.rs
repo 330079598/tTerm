@@ -268,6 +268,7 @@ fn system_font_picker_filters_and_chooses_a_real_family(cx: &mut TestAppContext)
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2000.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
     let page = harness
         .visual
         .update(|_, cx| root.read(cx).ui.settings_page.clone());

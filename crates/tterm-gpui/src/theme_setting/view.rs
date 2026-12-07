@@ -110,9 +110,11 @@ impl ThemeSetting {
 
     fn library_entry(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let label = self.text(cx, keys::THEME_GALLERY_OPEN);
+        // The icon goes before the label, so the button text is added as a
+        // child after the glyph rather than through the label argument.
         button(
             LIBRARY_OPEN_ID,
-            label.clone(),
+            "",
             Variant::Outline,
             ButtonSize::Sm,
             ButtonState {
@@ -122,8 +124,9 @@ impl ThemeSetting {
             self.theme,
         )
         .debug_selector(|| LIBRARY_OPEN_ID.to_string())
-        .aria_label(label)
+        .aria_label(label.clone())
         .child(icon(LIBRARY, hsla(self.theme.colors.foreground, 1.0), 16.0))
+        .child(label)
         .on_click(cx.listener(|this, _, window, cx| this.open_library(window, cx)))
     }
 

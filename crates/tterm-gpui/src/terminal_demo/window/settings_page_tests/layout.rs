@@ -206,6 +206,7 @@ fn page_layout_matches_the_reference_metrics(cx: &mut TestAppContext) {
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(800.0), gpui_kit::px(636.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
 
     assert_static_layout(harness.visual);
     assert_later_sections(harness.visual);
@@ -214,6 +215,10 @@ fn page_layout_matches_the_reference_metrics(cx: &mut TestAppContext) {
         write_layout_json(harness.visual, "layout.json", &LAYOUT_IDS);
     }
 
+    click(
+        harness.visual,
+        super::settings_page::SETTINGS_SEARCH_FIELD_ID,
+    );
     type_search(&mut harness, "scrollback");
     assert_page_box(
         harness.visual,

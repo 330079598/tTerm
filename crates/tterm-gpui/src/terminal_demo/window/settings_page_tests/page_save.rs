@@ -382,6 +382,7 @@ fn search_focuses_spacing_and_scrollback_after_the_panel_scrolled(cx: &mut TestA
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(800.0), gpui_kit::px(636.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
 
     // Scrolling the normal viewport down must not change which field a
     // search result opens.

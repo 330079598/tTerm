@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, MouseButton, TestAppContext, VisualTestContext};
 use tterm_core::config::AppConfig;
+use tterm_core::events::tunnel::{TunnelState, TunnelStatus};
 use tterm_core::profiles::storage::upsert_profile;
 use tterm_core::profiles::types::SavedProfile;
 use tterm_core::tunnel::storage::{add_tunnel_traffic, list_tunnel_rules, tunnel_traffic};
@@ -164,6 +165,21 @@ fn wait_for_card(harness: &mut Harness<'_>, id: &str) {
     wait_for(harness, "the tunnel card", |harness| {
         bound(harness.visual, &card)
     });
+}
+
+/// Marks a seeded rule running, as a tunnel-status event would, so the
+/// controls the reference only shows for a running tunnel are laid out.
+fn mark_running(harness: &mut Harness<'_>, id: &str, bound_port: u16) {
+    let root = harness.root.clone();
+    let mut status = TunnelStatus::stopped(id, Default::default());
+    status.state = TunnelState::Running;
+    status.bound_port = Some(bound_port);
+    harness.visual.update(|_, cx| {
+        root.update(cx, |root, cx| {
+            root.ui.tunnel_page.apply_status(status, cx);
+        });
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
 }
 
 fn seed_key_profile(id: &str) {
@@ -379,6 +395,10 @@ fn copying_a_local_address_writes_host_and_port(cx: &mut TestAppContext) {
     seed_tunnel(&harness, rule(&id, &profile_id));
     open_page(&mut harness);
     wait_for_card(&mut harness, &id);
+
+    // The reference only offers the address while the forward runs.
+    assert!(!bound(harness.visual, &format!("tunnel-copy-{id}")));
+    mark_running(&mut harness, &id, 5432);
 
     click(harness.visual, &format!("tunnel-copy-{id}"));
     let clipboard = harness

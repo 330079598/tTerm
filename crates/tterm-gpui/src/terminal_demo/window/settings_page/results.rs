@@ -3,13 +3,15 @@
 //! A page result focuses the search field, so the next keystroke edits the
 //! query; a setting result focuses the control that edits it.
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{App, Context, Window};
 use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::settings::search::SettingsSearchResult;
 
 use super::SettingsPage;
 use super::search;
-use super::tabs::{SettingsSection, SettingsTab};
+use super::tabs::{AppearanceSection, SettingsSection, SettingsTab};
+use crate::locale::Locale;
 
 impl SettingsPage {
     pub(super) fn open_active_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -49,23 +51,46 @@ impl SettingsPage {
                         self.content_scroll.scroll_to_top_of_item(index);
                     }
                 }
-                SettingsTab::ProfileGroups => {}
-                SettingsTab::Proxies => {}
+                SettingsTab::ProfileGroups => {
+                    // The page renders its own section inside the shared
+                    // scroll area, so focusing its root and returning to the
+                    // top is all a search result can do here.
+                    if let Some(setting) = &self.profile_groups {
+                        let focus = setting.read(cx).focus.clone();
+                        focus.focus(window, cx);
+                    }
+                    self.content_scroll.set_offset(Default::default());
+                }
+                SettingsTab::Proxies => {
+                    // The proxies page paints inside the shared scroll area
+                    // and has no focusable root of its own, so the result
+                    // returns to the top and leaves the query field focused.
+                    self.content_scroll.set_offset(Default::default());
+                }
                 SettingsTab::Appearance => {
                     let focused = self.tab_appearance.update(cx, |setting, cx| {
                         setting.focus_search_result(&result.title, window, cx)
                     });
-                    if !focused {
-                        if result.title
-                            == search::text(self.locale.read(cx), keys::THEME_FOLLOW_SYSTEM)
-                        {
-                            self.theme_setting.update(cx, |setting, cx| {
-                                setting.focus_follow(window, cx);
-                            });
-                        } else {
-                            self.theme_setting.update(cx, |setting, cx| {
-                                setting.focus_theme(window, cx);
-                            });
+                    if focused {
+                        self.scroll_to_appearance_section(AppearanceSection::Tabs, cx);
+                    } else if result.title
+                        == search::text(self.locale.read(cx), keys::THEME_FOLLOW_SYSTEM)
+                    {
+                        self.theme_setting.update(cx, |setting, cx| {
+                            setting.focus_follow(window, cx);
+                        });
+                        self.scroll_to_appearance_section(AppearanceSection::Theme, cx);
+                    } else {
+                        match appearance_section(self.locale.read(cx), &result.title) {
+                            AppearanceSection::Theme => {
+                                self.theme_setting.update(cx, |setting, cx| {
+                                    setting.focus_theme(window, cx);
+                                });
+                            }
+                            // The window and pane rows have no focus handle of
+                            // their own, so the result scrolls to its section
+                            // instead of landing on the theme picker.
+                            section => self.scroll_to_appearance_section(section, cx),
                         }
                     }
                 }
@@ -166,5 +191,48 @@ impl SettingsPage {
     /// literal child index.
     fn scroll_to_section(&self, section: SettingsSection) {
         self.content_scroll.scroll_to_top_of_item(section.index());
+    }
+
+    /// Scrolls an Appearance section to the top using the shared order.
+    ///
+    /// The theme library replaces the sections below the theme, so a result
+    /// for one of them cannot scroll to a child that is not rendered.
+    fn scroll_to_appearance_section(&self, section: AppearanceSection, cx: &App) {
+        if self.theme_setting.read(cx).library_open() && section != AppearanceSection::Theme {
+            return;
+        }
+        self.content_scroll.scroll_to_top_of_item(section.index());
+    }
+}
+
+/// The Appearance section a result title belongs to.
+///
+/// The theme and window groups have no focusable control of their own, so a
+/// title that no editor claims is mapped to the section it renders in.
+fn appearance_section(locale: &Locale, title: &str) -> AppearanceSection {
+    const WINDOW_TITLES: [TranslationKey; 8] = [
+        keys::window_appearance::INTERFACE,
+        keys::window_appearance::INTERFACE_SCALE,
+        keys::window_appearance::UI_STYLE,
+        keys::window_appearance::WINDOW,
+        keys::window_appearance::WINDOW_BLUR,
+        keys::window_appearance::WINDOW_BLUR_MATERIAL,
+        keys::window_appearance::WINDOW_BLUR_RADIUS,
+        keys::window_appearance::WINDOW_OPACITY,
+    ];
+    const PANE_TITLES: [TranslationKey; 4] = [
+        keys::window_appearance::PANES,
+        keys::window_appearance::PANE_HEADERS,
+        keys::window_appearance::DIM_INACTIVE_PANES,
+        keys::LAYOUT_TEMPLATES_SAVED,
+    ];
+    let named =
+        |titles: &[TranslationKey]| titles.iter().any(|key| search::text(locale, *key) == title);
+    if named(&WINDOW_TITLES) {
+        AppearanceSection::Window
+    } else if named(&PANE_TITLES) {
+        AppearanceSection::Panes
+    } else {
+        AppearanceSection::Theme
     }
 }

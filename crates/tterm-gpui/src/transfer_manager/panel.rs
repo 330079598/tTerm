@@ -4,9 +4,11 @@
 //! active rows first and the finished ones below, and draws the batch files of
 //! every expanded folder straight from the store's flattened rows.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, MouseButton, Role, Stateful, Window, div, px,
+    AnyElement, Context, Div, FontWeight, MouseButton, Role, Stateful, StatefulInteractiveElement,
+    Window, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_ui::components::card::card;
@@ -114,8 +116,9 @@ impl TransferManagerView {
                 .rounded(px(4.0))
                 .cursor_pointer()
                 .role(Role::Button)
-                .aria_label(close_label)
+                .aria_label(close_label.clone())
                 .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+                .tooltip(move |window, cx| Tooltip::new(close_label.clone()).build(window, cx))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close(window, cx);
                 }))
@@ -201,9 +204,10 @@ impl TransferManagerView {
         };
         div()
             .px(px(4.0))
-            .text_size(px(10.0))
+            .text_size(px(12.0))
+            .line_height(px(16.0))
             .font_weight(FontWeight(600.0))
             .text_color(hsla(colors.muted_foreground, 1.0))
-            .child(format!("{label} ({count})"))
+            .child(format!("{} ({count})", label.to_uppercase()))
     }
 }

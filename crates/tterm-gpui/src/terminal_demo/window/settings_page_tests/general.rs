@@ -188,7 +188,7 @@ fn search_finds_the_language_entry_in_english_and_chinese(cx: &mut TestAppContex
     harness.visual.update(|_, cx| {
         assert_eq!(
             root.read(cx).ui.settings_page.read(cx).active_tab(),
-            SettingsTab::Terminal
+            SettingsTab::General
         );
     });
 

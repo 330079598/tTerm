@@ -84,6 +84,7 @@ fn switches_draft_until_the_page_save_and_reload_on_reopen(cx: &mut TestAppConte
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
 
     assert_eq!(clipboard_values(&mut harness, &root), clipboard_draft());
 
@@ -280,6 +281,7 @@ fn a_hidden_mac_option_preference_survives_saving_other_switches(cx: &mut TestAp
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
 
     if !cfg!(target_os = "macos") {
         harness.visual.update(|window, cx| window.render_frame(cx));
@@ -337,6 +339,7 @@ fn a_failed_save_keeps_the_clipboard_draft_and_retry_writes_it(cx: &mut TestAppC
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
     click_id(harness.visual, CONFIRM_MULTILINE_PASTE_SWITCH_ID);
     click_id(harness.visual, COPY_ON_SELECT_SWITCH_ID);
     click_id(harness.visual, RIGHT_CLICK_PASTE_SWITCH_ID);

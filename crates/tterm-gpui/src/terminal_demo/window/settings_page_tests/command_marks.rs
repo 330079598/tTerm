@@ -98,6 +98,7 @@ fn copy_actions_write_the_shared_scripts_and_leave_the_draft_alone(cx: &mut Test
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
     let before = marks_values(&mut harness, &root);
     harness.visual.update(|_, cx| {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("sentinel".into()))
@@ -152,6 +153,7 @@ fn switches_draft_until_the_page_save_and_reload_on_reopen(cx: &mut TestAppConte
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
 
     assert_eq!(marks_values(&mut harness, &root), marks_draft(&config));
 
@@ -338,6 +340,7 @@ fn saving_marks_updates_open_panes_and_new_tabs(cx: &mut TestAppContext) {
     assert!(harness.second_model.command_marks_enabled());
 
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
     click(harness.visual, COMMAND_MARKS_SWITCH_ID);
     click(harness.visual, super::settings_page::SETTINGS_SAVE_ID);
     wait_for_page_writes(&writes, 1);
@@ -405,6 +408,7 @@ fn a_failed_save_keeps_the_marks_draft_and_retry_writes_it(cx: &mut TestAppConte
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
     click(harness.visual, COMMAND_MARKS_SWITCH_ID);
     let expected_draft = CommandMarksDraft {
         command_marks: true,

@@ -149,6 +149,7 @@ pub(super) fn sidebar(
         .debug_selector(|| SETTINGS_SIDEBAR_ID.to_string())
         .w(px(SIDEBAR_WIDTH))
         .flex_none()
+        .min_h(px(0.0))
         .border_r(px(1.0))
         .border_color(hsla(colors.border, 1.0))
         .bg(hsla(colors.muted, 0.3))
@@ -156,6 +157,9 @@ pub(super) fn sidebar(
         .pb(px(SIDEBAR_PAD))
         .pl(px(SIDEBAR_PAD))
         .pr(px(SIDEBAR_PAD + SIDEBAR_SCROLLBAR))
+        // The reference sidebar scrolls, so the lower tabs stay reachable in
+        // a short window instead of clipping below the edge.
+        .overflow_y_scroll()
         // The production sidebar spaces groups 16px apart and the items
         // inside a group 2px apart.
         .child(groups)

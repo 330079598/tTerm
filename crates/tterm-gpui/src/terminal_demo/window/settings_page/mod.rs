@@ -305,7 +305,7 @@ impl SettingsPage {
             _search_observer: None,
             query: String::new(),
             active_index: 0,
-            active_tab: SettingsTab::Terminal,
+            active_tab: SettingsTab::General,
             content_scroll,
             open: false,
             page_saving: false,

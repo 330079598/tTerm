@@ -52,6 +52,7 @@ fn cursor_and_padding_save_with_the_page_and_reload_on_reopen(cx: &mut TestAppCo
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
 
     click_id(harness.visual, &format!("{CURSOR_OPTION_PREFIX}underline"));
     harness.visual.update(|window, cx| {
@@ -137,6 +138,7 @@ fn a_failed_appearance_save_keeps_the_draft_and_retry_succeeds(cx: &mut TestAppC
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
     click_id(harness.visual, &format!("{CURSOR_OPTION_PREFIX}bar"));
     open_padding_from_search(&mut harness, &root);
     replace_focused_text(&mut harness, "20");
@@ -201,6 +203,7 @@ fn an_invalid_padding_keeps_every_draft_and_focuses_the_field(cx: &mut TestAppCo
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
     click_id(harness.visual, &format!("{CURSOR_OPTION_PREFIX}bar"));
     open_padding_from_search(&mut harness, &root);
     replace_focused_text(&mut harness, "81");
