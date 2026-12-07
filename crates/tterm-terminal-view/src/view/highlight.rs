@@ -18,6 +18,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use gpui_kit::Context;
 use tterm_terminal::keyword_highlight::{
     CompiledHighlightRule, HighlightPalette, HighlightSet, MAX_HIGHLIGHT_TEXT,
     compile_highlight_set, highlight_segments, match_highlights, read_cell_text,
@@ -26,6 +27,7 @@ use tterm_terminal::mode::Modes;
 use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal::snapshot::Snapshot;
 
+use super::TerminalView;
 use super::row::row_hash;
 
 /// The most line groups the overlay keeps between frames.
@@ -179,6 +181,9 @@ pub(crate) struct KeywordHighlightStats {
 pub(crate) struct KeywordHighlightOverlay {
     policy: KeywordHighlightPolicy,
     compiled: Vec<CompiledHighlightRule>,
+    /// Whether the user paused the overlay. The compiled rules and both
+    /// caches stay untouched, so resuming costs one frame and no work.
+    paused: bool,
     epoch: u64,
     empty: Arc<VisibleHighlights>,
     snapshot: Option<SnapshotCache>,
@@ -194,6 +199,7 @@ impl KeywordHighlightOverlay {
         Self {
             policy,
             compiled,
+            paused: false,
             epoch: 0,
             empty: Arc::new(VisibleHighlights::default()),
             snapshot: None,
@@ -201,6 +207,32 @@ impl KeywordHighlightOverlay {
             order: VecDeque::new(),
             stats: KeywordHighlightStats::default(),
         }
+    }
+
+    /// Pauses or resumes the overlay; returns whether the state changed.
+    ///
+    /// A paused overlay draws nothing, which is O(1): the compiled rules and
+    /// both caches are kept, so resuming shows the same spans again without
+    /// recompiling a rule or matching a line.
+    pub(crate) fn set_paused(&mut self, paused: bool) -> bool {
+        if self.paused == paused {
+            return false;
+        }
+        self.paused = paused;
+        true
+    }
+
+    /// Whether the user paused the overlay.
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Whether keyword highlighting is configured for this view at all.
+    ///
+    /// A pane without a rule set has nothing to pause, so the context menu
+    /// hides its pause entry.
+    pub(crate) fn has_rules(&self) -> bool {
+        self.policy.set.is_some()
     }
 
     /// Installs a new policy and recompiles it; returns whether it changed.
@@ -232,11 +264,12 @@ impl KeywordHighlightOverlay {
 
     /// The spans of the snapshot's visible rows.
     ///
-    /// Two fast paths return before any work: no compiled rules, or an
-    /// alternate screen the policy leaves alone. Both hand back the shared
-    /// empty result, so a disabled overlay allocates nothing.
+    /// Fast paths return before any work: a paused overlay, no compiled
+    /// rules, or an alternate screen the policy leaves alone. All three hand
+    /// back the shared empty result, so a paused or disabled overlay
+    /// allocates nothing.
     pub(crate) fn visible(&mut self, snapshot: &Snapshot) -> Arc<VisibleHighlights> {
-        if self.paused(snapshot) {
+        if self.paused || self.draws_nothing(snapshot) {
             return Arc::clone(&self.empty);
         }
         if let Some(cached) = &self.snapshot
@@ -268,7 +301,7 @@ impl KeywordHighlightOverlay {
     }
 
     /// Whether the overlay draws nothing for this snapshot.
-    fn paused(&self, snapshot: &Snapshot) -> bool {
+    fn draws_nothing(&self, snapshot: &Snapshot) -> bool {
         self.compiled.is_empty()
             || (snapshot.modes().contains(Modes::ALT_SCREEN) && !self.policy.alternate_screen)
     }
@@ -320,6 +353,30 @@ impl KeywordHighlightOverlay {
         }
         self.order.push_back(key);
         self.lines.insert(key, spans);
+    }
+}
+
+impl TerminalView {
+    /// Pauses or resumes keyword highlighting for this view.
+    ///
+    /// Only a visible change asks for a frame, so a menu that re-sends the
+    /// same state does not repaint. The compiled rules and their caches stay,
+    /// so resuming redraws with the same spans in one frame.
+    pub fn set_keyword_highlight_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        if !self.keyword_highlight.set_paused(paused) {
+            return;
+        }
+        self.invalidate(cx);
+    }
+
+    /// Whether the user paused keyword highlighting in this view.
+    pub fn is_keyword_highlight_paused(&self) -> bool {
+        self.keyword_highlight.is_paused()
+    }
+
+    /// Whether this view has keyword highlighting configured.
+    pub fn has_keyword_highlight(&self) -> bool {
+        self.keyword_highlight.has_rules()
     }
 }
 

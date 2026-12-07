@@ -114,12 +114,19 @@ impl TerminalView {
         } else {
             cursor_for(&data.snapshot, focused)
         };
+        // The prediction paints the cursor the echo leaves behind, so the
+        // model's cursor would sit in the wrong column next to it.
+        let prediction = self
+            .prepare_prediction(&data, focused, &text_system)
+            .map(Box::new);
+        let cursor = if prediction.is_some() { None } else { cursor };
+        let cursor_drawn = cursor.is_some() || prediction.is_some();
         let should_blink = self.visible
             && BlinkState::should_run(
                 true,
                 focused,
                 window_active,
-                cursor.is_some(),
+                cursor_drawn,
                 data.snapshot.cursor().blinking,
             );
         self.update_blink(should_blink, cx);
@@ -162,6 +169,7 @@ impl TerminalView {
             content,
             origin,
             cursor,
+            prediction,
             show_cursor,
             scrollbar,
             overview,

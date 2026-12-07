@@ -33,6 +33,7 @@ mod padding;
 mod paint;
 pub mod paste;
 mod pointer;
+mod predictive_echo;
 mod prepare;
 mod render;
 pub mod row;
@@ -57,6 +58,8 @@ mod overview_tests;
 #[cfg(test)]
 mod pointer_tests;
 #[cfg(test)]
+mod predictive_echo_tests;
+#[cfg(test)]
 mod scrollback_tests;
 #[cfg(test)]
 mod search_tests;
@@ -72,6 +75,7 @@ use std::sync::Arc;
 use gpui_kit::{Bounds, Context, FocusHandle, Pixels, Point, SharedString, Task, Window};
 use tterm_terminal::grid::{CellSize, GridSize};
 use tterm_terminal::palette::TerminalPalette;
+use tterm_terminal::predictive_echo::PredictionView;
 use tterm_terminal::search::SearchPosition;
 use tterm_terminal::terminal::Terminal;
 
@@ -260,6 +264,7 @@ pub struct TerminalView {
     fonts: FontSet,
     palette: TerminalPalette,
     keyword_highlight: highlight::KeywordHighlightOverlay,
+    predictive_echo: Option<PredictionView>,
     focus_handle: FocusHandle,
     input: Option<InputSink>,
     keyboard: EncoderConfig,
@@ -326,6 +331,7 @@ impl TerminalView {
             fonts,
             palette: config.palette,
             keyword_highlight,
+            predictive_echo: None,
             focus_handle,
             input: config.input,
             keyboard: config.keyboard,
@@ -701,6 +707,7 @@ impl TerminalView {
     /// Invalidates the screen and cancels view-local input during a session reset.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.search_became_stale(cx);
+        self.predictive_echo = None;
         self.ime_confirm = false;
         self.composition.clear();
         self.preedit = None;
@@ -757,6 +764,15 @@ impl TerminalView {
             self.stats.suppressed_notifications =
                 self.stats.suppressed_notifications.saturating_add(1);
         }
+    }
+
+    /// Redraws the view for an action that changed the model's view state.
+    ///
+    /// Window-level actions such as scrolling to a prompt, selecting the last
+    /// command's output or a soft reset change what the next frame shows
+    /// without notifying the view themselves, so they end with this.
+    pub fn refresh_view(&mut self, cx: &mut Context<Self>) {
+        self.invalidate(cx);
     }
 
     fn stop_blink(&mut self) {

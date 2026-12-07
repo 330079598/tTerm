@@ -54,6 +54,16 @@ impl TerminalView {
         }
     }
 
+    /// The selected text, without copying it.
+    ///
+    /// The model builds the string only when asked, which is what keeps a
+    /// selection over a huge scrollback free until the user copies it. The
+    /// context menu uses this to decide whether a copy entry applies, and a
+    /// save-selection action passes it on.
+    pub fn selection_text(&self) -> Option<String> {
+        self.terminal.selection_text()
+    }
+
     /// Copies the current selection and reports whether it wrote anything.
     ///
     /// Both the keyboard gesture and the context menu use this, so an empty

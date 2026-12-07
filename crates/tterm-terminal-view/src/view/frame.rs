@@ -12,6 +12,7 @@ use super::highlight::VisibleHighlights;
 use super::link::VisibleLink;
 use super::overview::OverviewLayout;
 use super::paint::{CursorPaint, PaintContext};
+use super::predictive_echo::VisiblePrediction;
 use super::row::RowLayout;
 use super::scrollbar::{SCROLLBAR_THUMB, SCROLLBAR_TRACK, ScrollbarGeometry};
 use super::search::VisibleSearch;
@@ -62,6 +63,9 @@ pub enum PreparedFrame {
         origin: Point<Pixels>,
         /// The cursor, after focus and blink, when one is drawn.
         cursor: Option<CursorPaint>,
+        /// The predicted echo, when one is drawn over this frame. It is
+        /// boxed so it does not enlarge every prepared frame.
+        prediction: Option<Box<VisiblePrediction>>,
         /// Whether the cursor is in its visible blink phase.
         show_cursor: bool,
         /// The scrollbar geometry for the current snapshot.
@@ -89,6 +93,7 @@ impl PreparedFrame {
                 content,
                 origin,
                 cursor,
+                prediction,
                 show_cursor,
                 scrollbar,
                 overview,
@@ -120,6 +125,9 @@ impl PreparedFrame {
                         && let Some(row) = data.rows.get(cursor.row)
                     {
                         context.paint_cursor(row);
+                    }
+                    if let Some(prediction) = prediction {
+                        context.paint_prediction(prediction);
                     }
                     if let Some(scrollbar) = scrollbar
                         && content.size.width >= gpui_kit::px(10.0)

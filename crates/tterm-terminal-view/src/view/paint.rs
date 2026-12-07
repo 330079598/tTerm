@@ -220,6 +220,21 @@ impl PaintContext<'_> {
             return;
         }
         let bounds = cursor_bounds(self.origin, &cursor, &self.metrics);
+        self.paint_cursor_shape(bounds, &cursor);
+        if cursor.is_filled_block() {
+            let accent = self
+                .palette
+                .cursor_accent
+                .unwrap_or(self.palette.background);
+            self.paint_cell_content(cursor.row, row, cursor.column, accent);
+        }
+    }
+
+    /// Paints the cursor's own shape inside `bounds`.
+    ///
+    /// The frame paints the model's cursor with it, and the predictive echo
+    /// paints the cursor the echo will leave behind, so both shapes match.
+    pub(crate) fn paint_cursor_shape(&mut self, bounds: Bounds<Pixels>, cursor: &CursorPaint) {
         let origin = bounds.origin;
         let width = bounds.size.width.as_f32();
         let height = bounds.size.height.as_f32();
@@ -230,11 +245,6 @@ impl PaintContext<'_> {
             CursorShape::Hidden => {}
             CursorShape::Block if cursor.focused => {
                 self.window.paint_quad(fill(bounds, color));
-                let accent = self
-                    .palette
-                    .cursor_accent
-                    .unwrap_or(self.palette.background);
-                self.paint_cell_content(cursor.row, row, cursor.column, accent);
             }
             CursorShape::Block => {
                 self.paint_outline(bounds, faded);
@@ -331,7 +341,7 @@ impl PaintContext<'_> {
         }
     }
 
-    fn paint_glyph(
+    pub(crate) fn paint_glyph(
         &mut self,
         origin: Point<Pixels>,
         glyph: &PlacedGlyph,
@@ -521,7 +531,7 @@ impl PaintContext<'_> {
         ));
     }
 
-    fn row_origin(&self, row: usize) -> Point<Pixels> {
+    pub(crate) fn row_origin(&self, row: usize) -> Point<Pixels> {
         point(
             self.origin.x,
             self.origin.y + px(row as f32 * self.metrics.cell_height),
@@ -533,7 +543,7 @@ impl PaintContext<'_> {
 ///
 /// Every cursor shape is drawn inside these bounds, so they carry both the
 /// row and the column; a wide character makes them two cells wide.
-fn cursor_bounds(
+pub(crate) fn cursor_bounds(
     grid_origin: Point<Pixels>,
     cursor: &CursorPaint,
     metrics: &CellGeometry,
@@ -550,7 +560,7 @@ fn cursor_bounds(
     }
 }
 
-fn thickness(cell_height: f32) -> f32 {
+pub(crate) fn thickness(cell_height: f32) -> f32 {
     (cell_height / 14.0).max(1.0).round()
 }
 

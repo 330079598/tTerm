@@ -8,13 +8,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::TestAppContext;
-use tterm_terminal::grid::{CellSize, GridSize};
+use tterm_terminal::grid::{CellSize, GridPoint, GridSize};
 use tterm_terminal::keyword_highlight::{HighlightRule, HighlightSet, builtin_highlight_set};
 use tterm_terminal::mode::Modes;
 use tterm_terminal::palette::{Rgba, TerminalPalette};
+use tterm_terminal::selection::{SelectionKind, Side};
 use tterm_terminal::terminal::{Config, Terminal};
 
 use super::TerminalViewConfig;
+use super::frame::PreparedFrame;
 use super::highlight::{
     KeywordHighlightOverlay, KeywordHighlightPolicy, VisibleHighlightSpan, highlight_ink,
     palette_to_highlight_palette, parse_hex_rgba,
@@ -441,4 +443,156 @@ fn a_palette_change_recompiles_the_rule_colors(cx: &mut TestAppContext) {
             .and_then(|span| span.foreground)
     });
     assert_eq!(foreground, Some(new_red));
+}
+
+#[test]
+fn pausing_hides_the_spans_and_resuming_restores_them() {
+    let palette = TerminalPalette::default();
+    let model = model(30, 4);
+    model.write(b"error here\r\n");
+    let mut overlay = overlay(policy(vec![keyword("error", "red")]));
+    let snapshot = model.snapshot();
+    let shown = overlay.visible(&snapshot);
+    assert_eq!(shown.row(0), [span(0, 5, Some(palette.red))]);
+    let misses = overlay.stats().line_misses;
+
+    assert!(overlay.set_paused(true));
+    assert!(overlay.is_paused());
+    assert!(!overlay.set_paused(true), "an unchanged pause is no change");
+    let hidden = overlay.visible(&snapshot);
+    assert!(hidden.is_empty(), "a paused overlay draws nothing");
+    assert_eq!(
+        overlay.stats().line_misses,
+        misses,
+        "a paused overlay matches no line"
+    );
+    assert_eq!(
+        overlay.stats().snapshot_hits,
+        0,
+        "and reads no cached one either"
+    );
+    assert!(overlay.has_rules(), "the configured rules are still there");
+
+    assert!(overlay.set_paused(false));
+    assert!(!overlay.is_paused());
+    let resumed = overlay.visible(&snapshot);
+    assert_eq!(*resumed, *shown, "resuming paints the same spans");
+    assert_eq!(
+        overlay.stats().line_misses,
+        misses,
+        "resuming neither recompiles nor re-matches"
+    );
+    assert_eq!(overlay.stats().snapshot_hits, 1);
+}
+
+#[test]
+fn a_view_without_rules_has_no_keyword_highlight_to_pause() {
+    let none = overlay(KeywordHighlightPolicy::default());
+    assert!(!none.has_rules());
+    assert!(!none.is_paused());
+
+    let configured = overlay(policy(vec![keyword("error", "red")]));
+    assert!(configured.has_rules());
+}
+
+#[gpui_kit::test]
+fn the_view_pauses_and_resumes_its_overlay_with_one_redraw(cx: &mut TestAppContext) {
+    let h = Harness::with_view_config(
+        cx,
+        TerminalViewConfig {
+            keyword_highlight: policy(vec![keyword("error", "red")]),
+            ..TerminalViewConfig::default()
+        },
+    );
+    h.output(cx, b"error\r\n");
+    assert!(h.view.read_with(cx, |view, _| view.has_keyword_highlight()));
+
+    h.update(cx, |view, _, cx| {
+        let before = view.stats().redraw_requests;
+        assert!(!view.is_keyword_highlight_paused());
+        view.set_keyword_highlight_paused(true, cx);
+        assert!(view.is_keyword_highlight_paused());
+        assert_eq!(view.stats().redraw_requests, before + 1);
+        view.set_keyword_highlight_paused(true, cx);
+        assert_eq!(
+            view.stats().redraw_requests,
+            before + 1,
+            "an unchanged pause asks for no frame"
+        );
+        view.set_keyword_highlight_paused(false, cx);
+        assert!(!view.is_keyword_highlight_paused());
+        assert_eq!(view.stats().redraw_requests, before + 2);
+        assert!(
+            view.has_keyword_highlight(),
+            "pausing keeps the rules for the resume"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_paused_view_prepares_a_frame_without_highlights(cx: &mut TestAppContext) {
+    let h = Harness::with_view_config(
+        cx,
+        TerminalViewConfig {
+            keyword_highlight: policy(vec![keyword("error", "red")]),
+            ..TerminalViewConfig::default()
+        },
+    );
+    h.output(cx, b"error\r\n");
+    let highlighted = h.update(cx, |view, window, cx| {
+        let bounds = view.content_bounds().expect("a laid-out frame");
+        match view.prepare(bounds, window, cx) {
+            PreparedFrame::Full { highlights, .. } => highlights.clone(),
+            PreparedFrame::Empty { .. } => panic!("a visible view prepares a full frame"),
+        }
+    });
+    assert!(!highlighted.is_empty());
+
+    h.update(cx, |view, _, cx| {
+        view.set_keyword_highlight_paused(true, cx)
+    });
+    let paused = h.update(cx, |view, window, cx| {
+        let bounds = view.content_bounds().expect("a laid-out frame");
+        match view.prepare(bounds, window, cx) {
+            PreparedFrame::Full { highlights, .. } => highlights.clone(),
+            PreparedFrame::Empty { .. } => panic!("a visible view prepares a full frame"),
+        }
+    });
+    assert!(paused.is_empty(), "a paused overlay paints no span");
+}
+
+#[gpui_kit::test]
+fn the_view_reports_its_selection_and_refreshes(cx: &mut TestAppContext) {
+    let h = Harness::with_view_config(
+        cx,
+        TerminalViewConfig {
+            keyword_highlight: KeywordHighlightPolicy::default(),
+            ..TerminalViewConfig::default()
+        },
+    );
+    h.output(cx, b"hello\r\n");
+    assert!(!h.view.read_with(cx, |view, _| view.has_keyword_highlight()));
+    assert!(
+        h.view
+            .read_with(cx, |view, _| view.selection_text().is_none())
+    );
+
+    h.terminal
+        .select(SelectionKind::Simple, GridPoint::new(0, 0), Side::Left);
+    h.terminal
+        .extend_selection(GridPoint::new(0, 4), Side::Right);
+    assert_eq!(
+        h.view.read_with(cx, |view, _| view.selection_text()),
+        Some("hello".to_string())
+    );
+
+    h.update(cx, |view, _, cx| {
+        let before = view.stats().redraw_requests;
+        view.refresh_view(cx);
+        assert_eq!(
+            view.stats().redraw_requests,
+            before + 1,
+            "a window action asks for one fresh frame"
+        );
+    });
 }
