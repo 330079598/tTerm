@@ -166,21 +166,7 @@ impl SavedConnectionsUi {
             build_draft(editor.id.clone(), values)
         };
         if let Err(error) = super::super::profile::validate_draft(&draft) {
-            let field = super::editor_field_for_draft_field(&error.field);
-            let message = match field {
-                Some(field) => self.editor_field_message(cx, field),
-                None => error.message,
-            };
-            match field {
-                Some(field) => self.fail_editor_field(field, message, window, cx),
-                None => {
-                    if let Some(editor) = self.editor.as_mut() {
-                        editor.error = Some(message);
-                    }
-                    self.focus_handle.focus(window, cx);
-                    cx.notify();
-                }
-            }
+            self.fail_editor_error(error, window, cx);
             return None;
         }
         Some(draft)

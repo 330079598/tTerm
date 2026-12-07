@@ -618,6 +618,7 @@ translation_keys! {
     PROFILES_DESCRIPTION => "profiles.description",
     PROFILES_EDIT => "profiles.edit",
     PROFILES_EDIT_TITLE => "profiles.editTitle",
+    PROFILES_NEW_CONNECTION => "profiles.newConnection",
     PROFILES_PORT_DISPLAY => "profiles.portDisplay",
     PROFILES_SEARCH_PLACEHOLDER => "profiles.searchPlaceholder",
     PROFILES_SEARCH_EMPTY => "profiles.searchEmpty",

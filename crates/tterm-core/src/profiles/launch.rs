@@ -27,6 +27,17 @@ pub struct SavedSshProfileSummary {
     /// by ` / `; `None` when the profile is ungrouped or its group is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_path: Option<String>,
+    /// How the profile signs in: `key`, `agent`, `interactive` or `password`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_method: Option<String>,
+    /// Whether the saved jump-host chain is used; `None` for a profile from
+    /// before the chain could be switched off, which uses it when it has hops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_jump_host: Option<bool>,
+    /// The hop hosts in order, so the picker can say `via <host>` or
+    /// `via <count> jumps` without loading the chain's saved secrets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jump_hosts: Vec<String>,
 }
 
 impl SavedSshProfileSummary {
@@ -105,7 +116,10 @@ pub fn list_saved_ssh_profile_summaries(
                     json_extract(data, '$.username'), \
                     json_extract(data, '$.host'), \
                     json_extract(data, '$.port'), \
-                    COALESCE(json_extract(data, '$.group_id'), json_extract(data, '$.group')) \
+                    COALESCE(json_extract(data, '$.group_id'), json_extract(data, '$.group')), \
+                    json_extract(data, '$.auth_method'), \
+                    json_extract(data, '$.use_jump_host'), \
+                    json_extract(data, '$.jump_hosts') \
              FROM profiles \
              WHERE json_extract(data, '$.connection_type') = 'ssh' \
              ORDER BY position, rowid",
@@ -126,6 +140,9 @@ pub fn list_saved_ssh_profile_summaries(
                 host: row.get(3)?,
                 port,
                 group_path,
+                auth_method: row.get(6)?,
+                use_jump_host: stored_bool(row.get(7)?),
+                jump_hosts: jump_host_labels(row.get(8)?),
             })
         })
         .map_err(sql_error("Failed to read saved SSH profiles"))?;
@@ -176,7 +193,44 @@ fn summarize_profile(profile: &SavedProfile) -> SavedSshProfileSummary {
         host: profile.host.clone(),
         port: profile.port,
         group_path: profile.group_path.clone(),
+        auth_method: profile.auth_method.clone(),
+        use_jump_host: profile.use_jump_host,
+        jump_hosts: profile
+            .jump_hosts
+            .iter()
+            .map(|hop| hop.host.clone())
+            .filter(|host| !host.trim().is_empty())
+            .collect(),
     }
+}
+
+/// Reads a stored JSON boolean, which SQLite hands back as `0` or `1`.
+fn stored_bool(raw: Option<rusqlite::types::Value>) -> Option<bool> {
+    match raw? {
+        rusqlite::types::Value::Integer(number) => Some(number != 0),
+        rusqlite::types::Value::Real(number) => Some(number != 0.0),
+        rusqlite::types::Value::Text(text) => match text.trim() {
+            "1" | "true" => Some(true),
+            "0" | "false" => Some(false),
+            _ => None,
+        },
+        rusqlite::types::Value::Null | rusqlite::types::Value::Blob(_) => None,
+    }
+}
+
+/// The hop hosts of a stored jump-host chain, in order and without blanks.
+///
+/// Anything but a JSON array of objects with a host contributes no hop, so a
+/// damaged record still lists instead of failing the whole picker.
+fn jump_host_labels(raw: Option<String>) -> Vec<String> {
+    raw.as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<serde_json::Value>>(raw).ok())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|hop| hop.get("host").and_then(serde_json::Value::as_str))
+        .filter(|host| !host.trim().is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn launch_from_lookup(

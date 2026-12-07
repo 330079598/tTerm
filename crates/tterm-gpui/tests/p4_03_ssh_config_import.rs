@@ -376,6 +376,34 @@ fn summary(id: &str, name: &str, username: &str, host: &str, port: u16) -> Saved
         host: Some(host.to_string()),
         port: Some(port),
         group_path: Some(GROUP.to_string()),
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
+    }
+}
+
+/// The summary of the fixture's `focus` host: a key sign-in through one jump.
+fn focus_summary(id: &str) -> SavedSshProfileSummary {
+    SavedSshProfileSummary {
+        auth_method: Some("key".to_string()),
+        use_jump_host: Some(true),
+        jump_hosts: vec!["bastion.example.com".to_string()],
+        ..summary(id, "focus", "deploy", "focus.example.com", 2222)
+    }
+}
+
+/// The summary of the fixture's `optional` host: a password sign-in, no jumps.
+fn optional_summary(id: &str) -> SavedSshProfileSummary {
+    SavedSshProfileSummary {
+        auth_method: Some("password".to_string()),
+        use_jump_host: Some(false),
+        ..summary(
+            id,
+            "optional",
+            "optional-user",
+            "optional.example.com",
+            2201,
+        )
     }
 }
 
@@ -414,13 +442,7 @@ fn p4_03_gpui_services_preview_select_import_and_reread_the_shared_fixture() {
     let summaries = load_saved_ssh_profile_summaries().expect("read the GPUI list summaries");
     assert_eq!(
         summaries,
-        [summary(
-            &focus_id,
-            "focus",
-            "deploy",
-            "focus.example.com",
-            2222
-        )],
+        [focus_summary(&focus_id)],
         "the unselected optional host is not imported"
     );
     let stored: Vec<Value> = load_profiles()
@@ -470,20 +492,8 @@ fn p4_03_gpui_services_preview_select_import_and_reread_the_shared_fixture() {
 
     let summaries = load_saved_ssh_profile_summaries().expect("read summaries after the update");
     assert_eq!(summaries.len(), 2);
-    assert_eq!(
-        summaries[0],
-        summary(&focus_id, "focus", "deploy", "focus.example.com", 2222)
-    );
-    assert_eq!(
-        summaries[1],
-        summary(
-            &optional_id,
-            "optional",
-            "optional-user",
-            "optional.example.com",
-            2201
-        )
-    );
+    assert_eq!(summaries[0], focus_summary(&focus_id));
+    assert_eq!(summaries[1], optional_summary(&optional_id));
     let stored: Vec<Value> = load_profiles()
         .expect("read saved profiles after the update")
         .iter()

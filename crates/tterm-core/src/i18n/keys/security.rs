@@ -163,6 +163,23 @@ translation_keys! {
     KEYS_ACTION_FAILED => "keyVault.actionFailed",
     KEYS_MISSING_FROM_VAULT => "keyVault.missingFromVault",
 
+    // The key source field of a connection and the keys it can pick.
+    KEY_VAULT_FIELD_SOURCE => "keyVault.field.source",
+    KEY_VAULT_FIELD_FILE => "keyVault.field.file",
+    KEY_VAULT_FIELD_VAULT => "keyVault.field.vault",
+    KEY_VAULT_FIELD_VAULT_KEY => "keyVault.field.vaultKey",
+    KEY_VAULT_FIELD_CHOOSE_KEY => "keyVault.field.chooseKey",
+    KEY_VAULT_FIELD_UNKNOWN_KEY => "keyVault.field.unknownKey",
+    KEY_VAULT_FIELD_NO_KEYS => "keyVault.field.noKeys",
+    KEY_VAULT_FIELD_MISSING => "keyVault.field.missing",
+    KEY_VAULT_FIELD_UNREADABLE => "keyVault.field.unreadable",
+    KEY_VAULT_FIELD_PASSPHRASE_SAVED => "keyVault.field.passphraseSaved",
+    KEY_VAULT_FIELD_SAVE_TO_VAULT => "keyVault.field.saveToVault",
+    KEY_VAULT_FIELD_SAVE_TO_VAULT_HINT => "keyVault.field.saveToVaultHint",
+    KEY_VAULT_FIELD_SAVED_TO_VAULT => "keyVault.field.savedToVault",
+    KEY_VAULT_FIELD_SAVED_TO_VAULT_DESC => "keyVault.field.savedToVaultDesc",
+    KEY_VAULT_FIELD_SAVE_TO_VAULT_FAILED => "keyVault.field.saveToVaultFailed",
+
     // Importing a key from a file or a pasted private key.
     IMPORT_KEY_TITLE => "keyVault.importDialog.title",
     IMPORT_KEY_DESCRIPTION => "keyVault.importDialog.description",

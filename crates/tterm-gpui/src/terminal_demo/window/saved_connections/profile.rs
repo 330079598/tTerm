@@ -117,6 +117,9 @@ pub struct JumpHostDraft {
     pub certificate_path: String,
     /// A saved connection this hop logs in as; empty when it is typed in.
     pub profile_id: String,
+    /// Whether the vault holds a password for this typed-in hop. Loading
+    /// reads only the key list, never the password itself.
+    pub(crate) saved_password_available: bool,
 }
 
 impl Default for JumpHostDraft {
@@ -132,6 +135,7 @@ impl Default for JumpHostDraft {
             key_passphrase: String::new(),
             certificate_path: String::new(),
             profile_id: String::new(),
+            saved_password_available: false,
         }
     }
 }

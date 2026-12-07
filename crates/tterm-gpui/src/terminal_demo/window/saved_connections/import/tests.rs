@@ -69,6 +69,9 @@ fn summary(id: &str, name: &str) -> SavedSshProfileSummary {
         host: Some("host.example".to_string()),
         port: Some(22),
         group_path: None,
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     }
 }
 

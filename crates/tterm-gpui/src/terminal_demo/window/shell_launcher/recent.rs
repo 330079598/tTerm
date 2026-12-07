@@ -541,6 +541,9 @@ mod tests {
             host: Some(host.into()),
             port: Some(2222),
             group_path: None,
+            auth_method: None,
+            use_jump_host: None,
+            jump_hosts: Vec::new(),
         }
     }
 
@@ -569,6 +572,9 @@ mod tests {
                 port: None,
                 username: None,
                 group_path: None,
+                auth_method: None,
+                use_jump_host: None,
+                jump_hosts: Vec::new(),
             })
             .collect();
         let recent = |id: usize, time| RecentProfile {

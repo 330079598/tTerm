@@ -29,6 +29,9 @@ fn summary(
         host: Some(host.to_string()),
         port: Some(22),
         group_path: group.map(str::to_string),
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     }
 }
 

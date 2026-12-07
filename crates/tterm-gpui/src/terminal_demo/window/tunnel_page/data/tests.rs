@@ -36,6 +36,9 @@ fn profile(id: &str, name: &str, username: &str, host: &str) -> SavedSshProfileS
         host: Some(host.to_string()),
         port: Some(22),
         group_path: None,
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     }
 }
 

@@ -128,16 +128,36 @@ pub fn install(state: SecretStoreState) {
 }
 
 /// The vault key id a private key path names, if it names one.
-pub(crate) fn reference_id(path: &str) -> Option<&str> {
+pub fn reference_id(path: &str) -> Option<&str> {
     path.trim()
         .strip_prefix(REFERENCE_PREFIX)
         .map(str::trim)
         .filter(|id| !id.is_empty())
 }
 
+/// The private key path that signs in with vault key `id`.
+pub fn key_reference(id: &str) -> String {
+    format!("{REFERENCE_PREFIX}{}", id.trim())
+}
+
 /// Whether `path` names a key kept in the key vault rather than a key file.
 pub fn is_vault_key_path(path: &str) -> bool {
     reference_id(path).is_some()
+}
+
+/// The fingerprint shortened for a list, keeping its `SHA256:` start and end,
+/// as the frontend's `shortFingerprint` does.
+pub fn short_fingerprint(fingerprint: &str) -> String {
+    // Without a hash name the colon is not found and the whole text is the digest.
+    let digest_start = fingerprint.find(':').map(|index| index + 1).unwrap_or(0);
+    let (hash, digest) = fingerprint.split_at(digest_start);
+    let digest: Vec<char> = digest.chars().collect();
+    if digest.len() <= 12 {
+        return fingerprint.to_string();
+    }
+    let start: String = digest[..6].iter().collect();
+    let end: String = digest[digest.len() - 6..].iter().collect();
+    format!("{hash}{start}…{end}")
 }
 
 fn secret_key(id: &str) -> String {

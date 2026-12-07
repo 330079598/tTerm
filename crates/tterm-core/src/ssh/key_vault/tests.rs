@@ -1,7 +1,8 @@
 use super::entry::{VaultKey, inspect};
 use super::import::{ensure_new, read_import, read_import_text};
 use super::{
-    ImportVaultKeyInput, ImportVaultKeyTextInput, REFERENCE_PREFIX, export, reference_id, store,
+    ImportVaultKeyInput, ImportVaultKeyTextInput, REFERENCE_PREFIX, export, key_reference,
+    reference_id, short_fingerprint, store,
 };
 use crate::db::Database;
 use crate::profiles::types::SavedProfile;
@@ -75,6 +76,40 @@ fn reference_names_the_key_id() {
     assert_eq!(reference_id("tterm-key:"), None);
     assert_eq!(reference_id("/home/me/.ssh/id_ed25519"), None);
     assert_eq!(reference_id("C:\\keys\\tterm-key:abc"), None);
+}
+
+#[test]
+fn key_references_round_trip_through_the_trimmed_id() {
+    assert_eq!(key_reference("abc"), "tterm-key:abc");
+    assert_eq!(key_reference("  abc \n"), "tterm-key:abc");
+    assert_eq!(reference_id(&key_reference("k1")), Some("k1"));
+    assert!(key_reference("k1").starts_with(REFERENCE_PREFIX));
+}
+
+#[test]
+fn short_fingerprints_keep_the_hash_name_and_both_ends() {
+    assert_eq!(
+        short_fingerprint("SHA256:1234567890abcdefghJK"),
+        "SHA256:123456…efghJK"
+    );
+    assert_eq!(
+        short_fingerprint("SHA256:123456789012"),
+        "SHA256:123456789012"
+    );
+    assert_eq!(short_fingerprint("MD5:abcdefghijklm"), "MD5:abcdef…hijklm");
+}
+
+#[test]
+fn short_fingerprints_count_characters_not_bytes() {
+    // Fourteen digest characters are enough to shorten, however long they are.
+    assert_eq!(
+        short_fingerprint("SHA256:αααααααβββββββ"),
+        "SHA256:αααααα…ββββββ"
+    );
+    // Without a hash name the colon is missing and the whole text is the digest.
+    assert_eq!(short_fingerprint("abcdefghijklmno"), "abcdef…jklmno");
+    assert_eq!(short_fingerprint("short"), "short");
+    assert_eq!(short_fingerprint(""), "");
 }
 
 #[test]

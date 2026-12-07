@@ -32,7 +32,7 @@ fn dialog_height(viewport_height: f32) -> f32 {
 impl SavedConnectionsUi {
     pub(super) fn dialog(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         if self.editor.is_some() {
-            return self.editor_dialog(cx);
+            return self.editor_dialog(window, cx);
         }
         if self.import.is_some() {
             return self.import_dialog(cx);
@@ -389,69 +389,6 @@ impl SavedConnectionsUi {
                 }
             }))
         })
-    }
-
-    /// The selected row's edit action. It sits inside the row's selectable
-    /// area, so it stops the click before the row handles it.
-    pub(super) fn row_edit_button(
-        &self,
-        selector: String,
-        profile_id: &str,
-        name: &str,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let debug_selector = selector.clone();
-        let label = self.text(cx, keys::PROFILES_EDIT);
-        let aria_label = self.edit_label(name, cx);
-        let id = profile_id.to_string();
-        button(
-            selector,
-            label.clone(),
-            Variant::Ghost,
-            ButtonSize::Sm,
-            ButtonState::default(),
-            self.theme,
-        )
-        .debug_selector(move || debug_selector.clone())
-        .role(Role::Button)
-        .aria_label(aria_label)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, _, window, cx| {
-            cx.stop_propagation();
-            this.open_edit_editor_for(id.clone(), window, cx);
-        }))
-    }
-
-    fn edit_label(&self, name: &str, cx: &Context<Self>) -> String {
-        let arguments = [(
-            "name",
-            tterm_core::i18n::translate::ArgumentValue::Text(name),
-        )];
-        self.locale
-            .read(cx)
-            .translate(
-                tterm_core::i18n::translate::TranslationRequest::new(
-                    keys::SAVED_CONNECTIONS_EDIT_NAMED,
-                )
-                .arguments(&arguments),
-            )
-            .unwrap_or_else(|_| name.to_string())
-    }
-
-    pub(super) fn select_label(&self, name: &str, cx: &Context<Self>) -> String {
-        let arguments = [(
-            "name",
-            tterm_core::i18n::translate::ArgumentValue::Text(name),
-        )];
-        self.locale
-            .read(cx)
-            .translate(
-                tterm_core::i18n::translate::TranslationRequest::new(
-                    keys::SAVED_CONNECTIONS_SELECT,
-                )
-                .arguments(&arguments),
-            )
-            .unwrap_or_else(|_| name.to_string())
     }
 }
 

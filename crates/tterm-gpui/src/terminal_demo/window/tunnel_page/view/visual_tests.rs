@@ -170,6 +170,9 @@ fn model_from_fixture(json: &str) -> TunnelPageModel {
             host: profile.host.clone(),
             port: None,
             group_path: None,
+            auth_method: None,
+            use_jump_host: None,
+            jump_hosts: Vec::new(),
         })
         .collect::<Vec<_>>();
     let profiles = fixture

@@ -106,6 +106,9 @@ fn an_empty_endpoint_does_not_invent_a_host() {
         host: None,
         port: None,
         group_path: None,
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     };
     assert_eq!(summary.endpoint(), "not configured");
 }
@@ -130,6 +133,49 @@ fn summarizing_profiles_keeps_the_group_path_listing_filled_in() {
 
     let launch = launch_from_saved_profile(&grouped).expect("launch");
     assert_eq!(launch.summary.group_path.as_deref(), Some("Prod / Web"));
+}
+
+#[test]
+fn summarizing_profiles_carries_the_auth_method_and_jump_route() {
+    let through_jump = profile(json!({
+        "auth_method": "key",
+        "use_jump_host": true,
+        "jump_hosts": [
+            { "host": "bastion.example.com", "port": 22, "username": "ops" },
+            { "host": "  ", "port": 22, "username": "ops" },
+            { "host": "inner.example.com", "port": 2222, "username": "ops" }
+        ]
+    }));
+    let direct = profile(json!({
+        "id": "dev",
+        "name": "Dev",
+        "auth_method": "agent",
+        "use_jump_host": false
+    }));
+
+    let summaries = summarize_profiles(&[through_jump, direct]);
+
+    assert_eq!(summaries[0].auth_method.as_deref(), Some("key"));
+    assert_eq!(summaries[0].use_jump_host, Some(true));
+    assert_eq!(
+        summaries[0].jump_hosts,
+        ["bastion.example.com", "inner.example.com"]
+    );
+    assert_eq!(summaries[1].auth_method.as_deref(), Some("agent"));
+    assert_eq!(summaries[1].use_jump_host, Some(false));
+    assert!(summaries[1].jump_hosts.is_empty());
+
+    let serialized = serde_json::to_value(&summaries[0]).expect("summary JSON");
+    assert_eq!(serialized["authMethod"], "key");
+    assert_eq!(serialized["useJumpHost"], true);
+    assert_eq!(
+        serialized["jumpHosts"],
+        json!(["bastion.example.com", "inner.example.com"])
+    );
+    // Profiles without a route leave the jump fields out of the JSON entirely.
+    let plain = serde_json::to_value(&summaries[1]).expect("summary JSON");
+    assert!(plain.get("jumpHosts").is_none());
+    assert!(!plain.to_string().contains("stored-passphrase"));
 }
 
 #[test]
@@ -223,11 +269,122 @@ fn browsing_projects_metadata_and_nested_group_paths_in_saved_order() {
             );
             assert_eq!(summaries[0].endpoint(), "not configured");
             assert_eq!(summaries[0].group_path, None);
+            assert_eq!(summaries[0].auth_method, None);
+            assert_eq!(summaries[0].use_jump_host, None);
+            assert!(summaries[0].jump_hosts.is_empty());
             assert_eq!(summaries[1].endpoint(), "deploy@later.example.com:2200");
             assert_eq!(summaries[1].group_path.as_deref(), Some("Prod / Web"));
             assert_eq!(summaries[2].group_path.as_deref(), Some("Prod"));
             let serialized = serde_json::to_string(&summaries).expect("summaries");
             assert!(!serialized.contains("stored-password"));
+            Ok(())
+        })
+        .expect("projected summaries");
+}
+
+#[test]
+fn sql_projection_reads_the_auth_method_and_jump_route_without_secrets() {
+    let database = Database::open_in_memory().expect("isolated database");
+    database
+        .write(|connection| {
+            let insert = |id: &str, position: i64, data: Value| -> Result<(), String> {
+                connection
+                    .execute(
+                        "INSERT INTO profiles (id, position, data) VALUES (?1, ?2, ?3)",
+                        params![id, position, data.to_string()],
+                    )
+                    .map_err(|error| error.to_string())?;
+                Ok(())
+            };
+            insert(
+                "through",
+                0,
+                json!({
+                    "id": "through",
+                    "name": "Through",
+                    "connection_type": "ssh",
+                    "host": "target.example.com",
+                    "port": 22,
+                    "username": "deploy",
+                    "auth_method": "interactive",
+                    "password": "stored-password",
+                    "private_key_passphrase": "stored-passphrase",
+                    "use_jump_host": true,
+                    "jump_hosts": [
+                        {
+                            "host": "bastion.example.com",
+                            "port": 22,
+                            "username": "ops",
+                            "auth_method": "password",
+                            "password": "jump-secret"
+                        },
+                        { "host": "", "port": 22, "username": "ops" }
+                    ]
+                }),
+            )?;
+            insert(
+                "direct",
+                1,
+                json!({
+                    "id": "direct",
+                    "name": "Direct",
+                    "connection_type": "ssh",
+                    "host": "direct.example.com",
+                    "port": 22,
+                    "username": "deploy",
+                    "auth_method": "password",
+                    "use_jump_host": false
+                }),
+            )?;
+            // A damaged route must not hide the profile or fail the listing.
+            insert(
+                "damaged",
+                2,
+                json!({
+                    "id": "damaged",
+                    "name": "Damaged",
+                    "connection_type": "ssh",
+                    "host": "damaged.example.com",
+                    "jump_hosts": "not a chain"
+                }),
+            )?;
+            insert(
+                "unset",
+                3,
+                json!({
+                    "id": "unset",
+                    "name": "Unset",
+                    "connection_type": "ssh",
+                    "host": "unset.example.com",
+                    "jump_hosts": []
+                }),
+            )?;
+
+            let summaries = list_saved_ssh_profile_summaries(connection)?;
+
+            assert_eq!(
+                summaries
+                    .iter()
+                    .map(|entry| entry.id.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["through", "direct", "damaged", "unset"]
+            );
+            let through = &summaries[0];
+            assert_eq!(through.auth_method.as_deref(), Some("interactive"));
+            assert_eq!(through.use_jump_host, Some(true));
+            assert_eq!(through.jump_hosts, ["bastion.example.com"]);
+            assert_eq!(summaries[1].auth_method.as_deref(), Some("password"));
+            assert_eq!(summaries[1].use_jump_host, Some(false));
+            assert!(summaries[1].jump_hosts.is_empty());
+            assert_eq!(summaries[2].auth_method, None);
+            assert_eq!(summaries[2].use_jump_host, None);
+            assert!(summaries[2].jump_hosts.is_empty());
+            assert!(summaries[3].jump_hosts.is_empty());
+
+            let serialized = serde_json::to_string(&summaries).expect("summaries");
+            assert!(!serialized.contains("stored-password"));
+            assert!(!serialized.contains("stored-passphrase"));
+            assert!(!serialized.contains("jump-secret"));
             Ok(())
         })
         .expect("projected summaries");

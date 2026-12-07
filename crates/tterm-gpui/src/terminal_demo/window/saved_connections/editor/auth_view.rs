@@ -11,21 +11,20 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::password_input::{PasswordOptions, password_input};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::profile::AuthKind;
-use super::super::{
-    EDITOR_AUTH_KEY_ID, EDITOR_AUTH_PASSWORD_ID, EDITOR_KEY_PATH_ID, SavedConnectionsUi,
-};
+use super::super::{EDITOR_AUTH_KEY_ID, EDITOR_AUTH_PASSWORD_ID, SavedConnectionsUi};
 use super::view::{field_hint, labeled_control, section_label, toggle_row};
 use super::{
     EDITOR_AGENT_FORWARD_ID, EDITOR_AGENT_HINT_ID, EDITOR_AUTH_AGENT_ID,
-    EDITOR_AUTH_INTERACTIVE_ID, EDITOR_BROWSE_CERTIFICATE_ID, EDITOR_BROWSE_KEY_ID,
-    EDITOR_CERTIFICATE_PATH_HINT_ID, EDITOR_CERTIFICATE_PATH_ID, EDITOR_INTERACTIVE_HINT_ID,
-    EDITOR_KEY_PASSPHRASE_ID, EDITOR_PASSWORD_ID, EDITOR_REMEMBER_PASSWORD_ID,
-    EDITOR_SAVED_PASSWORD_HINT_ID, EDITOR_SAVED_PASSWORD_ID, EDITOR_SUDO_AUTOFILL_ID,
-    EDITOR_SUDO_HINT_ID, EDITOR_SUDO_PASSWORD_BADGE_ID, EDITOR_SUDO_PASSWORD_CLEAR_ID,
-    EDITOR_SUDO_PASSWORD_ID, Editor, EditorField,
+    EDITOR_AUTH_INTERACTIVE_ID, EDITOR_BROWSE_CERTIFICATE_ID, EDITOR_CERTIFICATE_PATH_HINT_ID,
+    EDITOR_CERTIFICATE_PATH_ID, EDITOR_INTERACTIVE_HINT_ID, EDITOR_KEY_PASSPHRASE_ID,
+    EDITOR_PASSWORD_ID, EDITOR_REMEMBER_PASSWORD_ID, EDITOR_SAVED_PASSWORD_HINT_ID,
+    EDITOR_SAVED_PASSWORD_ID, EDITOR_SUDO_AUTOFILL_ID, EDITOR_SUDO_HINT_ID,
+    EDITOR_SUDO_PASSWORD_BADGE_ID, EDITOR_SUDO_PASSWORD_CLEAR_ID, EDITOR_SUDO_PASSWORD_ID, Editor,
+    EditorField,
 };
 
 /// The methods the picker offers, in the order the dialog shows them.
@@ -46,7 +45,16 @@ const AUTH_METHODS: [(AuthKind, TranslationKey, &str); 4] = [
 
 impl SavedConnectionsUi {
     /// The sign-in method, its credentials, agent forwarding and sudo autofill.
-    pub(super) fn editor_auth_column(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+    pub(super) fn editor_auth_column(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        editor: &Editor,
+    ) -> Div {
+        // A key or agent login still needs remembering when a typed-in hop
+        // signs in with a password of its own, so the switch follows both.
+        let can_remember =
+            editor.auth == AuthKind::Password || editor.has_manual_password_jump_host();
         div()
             .flex()
             .flex_col()
@@ -54,9 +62,12 @@ impl SavedConnectionsUi {
             .min_w_0()
             .gap(px(12.0))
             .child(self.auth_method_picker(cx, editor))
-            .child(self.auth_details(cx, editor))
+            .child(self.auth_details(window, cx, editor))
+            .when(can_remember, |column| {
+                column.child(self.remember_row(cx, editor))
+            })
             .child(self.agent_forward_row(cx, editor))
-            .child(self.sudo_box(cx, editor))
+            .child(self.sudo_box(window, cx, editor))
     }
 
     /// The four method buttons, with the selected one filled.
@@ -90,8 +101,8 @@ impl SavedConnectionsUi {
                 .aria_label(chip_label)
                 .aria_selected(selected)
                 .when(!disabled, |control| {
-                    control.on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_editor_auth(auth, cx);
+                    control.on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_editor_auth(auth, window, cx);
                     }))
                 }),
             );
@@ -105,10 +116,10 @@ impl SavedConnectionsUi {
     }
 
     /// The fields the selected method owns.
-    fn auth_details(&self, cx: &mut Context<Self>, editor: &Editor) -> AnyElement {
+    fn auth_details(&self, window: &Window, cx: &mut Context<Self>, editor: &Editor) -> AnyElement {
         match editor.auth {
-            AuthKind::Password => self.password_fields(cx, editor).into_any_element(),
-            AuthKind::Key => self.key_fields(cx, editor).into_any_element(),
+            AuthKind::Password => self.password_fields(window, cx, editor).into_any_element(),
+            AuthKind::Key => self.key_fields(window, cx, editor).into_any_element(),
             AuthKind::Agent => self.hint_box(cx, EDITOR_AGENT_HINT_ID, keys::SSH_SSH_AGENT_HINT),
             AuthKind::Interactive => {
                 self.hint_box(cx, EDITOR_INTERACTIVE_HINT_ID, keys::SSH_INTERACTIVE_HINT)
@@ -116,39 +127,47 @@ impl SavedConnectionsUi {
         }
     }
 
-    /// The typed password, the saved-password badge and the remember switch.
-    fn password_fields(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+    /// The typed password and, while the field is empty and remembering is
+    /// on, the badge and hint that say the stored one is used.
+    fn password_fields(&self, window: &Window, cx: &mut Context<Self>, editor: &Editor) -> Div {
         let theme = self.theme;
         let label = self.text(cx, keys::CONNECTION_PASSWORD);
+        let saved = editor.saved_password_available
+            && editor.remember_password
+            && editor.password.read(cx).value().is_empty();
         let mut label_row = div()
             .flex()
             .items_center()
             .gap(px(8.0))
             .child(section_label(theme, label.clone()));
-        if editor.saved_password_available {
-            label_row = label_row.child(self.saved_badge(cx, EDITOR_SAVED_PASSWORD_ID));
+        if saved {
+            label_row = label_row.child(self.saved_badge(cx, EDITOR_SAVED_PASSWORD_ID.to_string()));
         }
         let mut column = div().flex().flex_col().gap(px(6.0)).child(label_row).child(
             div()
                 .id(EDITOR_PASSWORD_ID)
                 .debug_selector(|| EDITOR_PASSWORD_ID.to_string())
                 .aria_label(label)
-                .child(input(
+                .child(password_input(
+                    format!("{EDITOR_PASSWORD_ID}-reveal"),
                     editor.field_input(EditorField::Password),
-                    InputOptions {
+                    PasswordOptions {
+                        disabled: editor.saving,
                         theme: Some(theme),
-                        ..InputOptions::default()
+                        ..PasswordOptions::default()
                     },
+                    window,
+                    cx,
                 )),
         );
-        if editor.saved_password_available {
+        if saved {
             column = column.child(field_hint(
                 EDITOR_SAVED_PASSWORD_HINT_ID,
                 self.text(cx, keys::CONNECTION_SAVED_PASSWORD_HINT),
                 theme,
             ));
         }
-        column.child(self.remember_row(cx, editor))
+        column
     }
 
     /// Whether the typed password is kept in the vault.
@@ -167,9 +186,8 @@ impl SavedConnectionsUi {
     }
 
     /// The private key file, its passphrase and its certificate.
-    fn key_fields(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+    fn key_fields(&self, window: &Window, cx: &mut Context<Self>, editor: &Editor) -> Div {
         let theme = self.theme;
-        let key_label = self.text(cx, keys::CONNECTION_PRIVATE_KEY_PATH);
         let passphrase_label = self.text(cx, keys::SSH_PRIVATE_KEY_PASSPHRASE);
         let certificate_label = self.text(cx, keys::SSH_CERTIFICATE_PATH);
         let certificate_hint = self.text(cx, keys::SSH_CERTIFICATE_PATH_HINT);
@@ -177,23 +195,20 @@ impl SavedConnectionsUi {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(self.path_field(
-                cx,
-                editor,
-                EditorField::KeyPath,
-                EDITOR_KEY_PATH_ID,
-                EDITOR_BROWSE_KEY_ID,
-                key_label,
-            ))
+            .child(self.main_private_key_field(cx, editor))
             .child(labeled_control(
                 EDITOR_KEY_PASSPHRASE_ID,
                 passphrase_label,
-                input(
+                password_input(
+                    format!("{EDITOR_KEY_PASSPHRASE_ID}-reveal"),
                     editor.field_input(EditorField::KeyPassphrase),
-                    InputOptions {
+                    PasswordOptions {
+                        disabled: editor.saving,
                         theme: Some(theme),
-                        ..InputOptions::default()
+                        ..PasswordOptions::default()
                     },
+                    window,
+                    cx,
                 )
                 .into_any_element(),
                 theme,
@@ -305,7 +320,7 @@ impl SavedConnectionsUi {
     }
 
     /// The sudo autofill switch and the password it may send.
-    fn sudo_box(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+    fn sudo_box(&self, window: &Window, cx: &mut Context<Self>, editor: &Editor) -> Div {
         let mut column = div().flex().flex_col().gap(px(8.0)).child(toggle_row(
             EDITOR_SUDO_AUTOFILL_ID,
             self.text(cx, keys::CONNECTION_SUDO_AUTOFILL_OFFER),
@@ -318,13 +333,18 @@ impl SavedConnectionsUi {
             }),
         ));
         if editor.sudo_autofill {
-            column = column.child(self.sudo_password_fields(cx, editor));
+            column = column.child(self.sudo_password_fields(window, cx, editor));
         }
         column
     }
 
     /// The sudo password, its saved badge, the clear button and its hint.
-    fn sudo_password_fields(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+    fn sudo_password_fields(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        editor: &Editor,
+    ) -> Div {
         let theme = self.theme;
         let label = self.text(cx, keys::CONNECTION_SUDO_PASSWORD);
         let stored = editor.saved_sudo_password_available && !editor.clear_sudo_password;
@@ -334,7 +354,8 @@ impl SavedConnectionsUi {
             .gap(px(8.0))
             .child(section_label(theme, label.clone()));
         if stored {
-            label_row = label_row.child(self.saved_badge(cx, EDITOR_SUDO_PASSWORD_BADGE_ID));
+            label_row =
+                label_row.child(self.saved_badge(cx, EDITOR_SUDO_PASSWORD_BADGE_ID.to_string()));
         }
         let mut field_row = div().flex().items_center().gap(px(8.0)).child(
             div()
@@ -343,12 +364,16 @@ impl SavedConnectionsUi {
                 .aria_label(label)
                 .flex_1()
                 .min_w_0()
-                .child(input(
+                .child(password_input(
+                    format!("{EDITOR_SUDO_PASSWORD_ID}-reveal"),
                     editor.field_input(EditorField::SudoPassword),
-                    InputOptions {
+                    PasswordOptions {
+                        disabled: editor.saving,
                         theme: Some(theme),
-                        ..InputOptions::default()
+                        ..PasswordOptions::default()
                     },
+                    window,
+                    cx,
                 )),
         );
         if editor.saved_sudo_password_available {
@@ -402,12 +427,14 @@ impl SavedConnectionsUi {
     }
 
     /// A short badge that marks a field whose value is already in the vault.
-    fn saved_badge(&self, cx: &App, id: &'static str) -> Stateful<Div> {
+    /// A hop's badge takes a selector built per row, so the id is owned.
+    pub(super) fn saved_badge(&self, cx: &App, id: String) -> Stateful<Div> {
         let theme = self.theme;
         let text = self.text(cx, keys::CONNECTION_SAVED_PASSWORD_BADGE);
+        let selector = id.clone();
         div()
             .id(id)
-            .debug_selector(move || id.to_string())
+            .debug_selector(move || selector.clone())
             .aria_label(text.clone())
             .px(px(6.0))
             .py(px(1.0))

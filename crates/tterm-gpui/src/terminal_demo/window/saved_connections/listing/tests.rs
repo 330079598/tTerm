@@ -1,9 +1,11 @@
 //! Regressions for saved-connection grouping, search and visible selection.
 
+use gpui_kit::InputEvent as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, Entity, MouseButton, TestAppContext, VisualTestContext, px, size};
 use tterm_core::config::AppConfig;
 use tterm_core::connections::profile_recents::RecentProfile;
+use tterm_core::i18n::keys;
 use tterm_core::profiles::launch::SavedSshProfileSummary;
 use tterm_core::profiles::types::ProfileGroup;
 
@@ -11,8 +13,10 @@ use super::super::delete_selected::{DELETE_BUTTON_ID, DELETE_CANCEL_ID, DELETE_C
 use super::super::move_to_group::{MOVE_BUTTON_ID, MOVE_GROUP_PREFIX, ROW_TOGGLE_PREFIX};
 use super::super::{
     CLOSE_BUTTON_ID, DESCRIPTION_ID, DIALOG_ID, EDIT_BUTTON_ID, FOOTER_ID, HEADER_ID, LIST_ID,
-    NEW_BUTTON_ID, OPEN_BUTTON_ID, ROW_EDIT_PREFIX, ROW_ID_PREFIX, SavedConnectionsUi, TITLE_ID,
+    NEW_BUTTON_ID, OPEN_BUTTON_ID, ROW_CONNECT_PREFIX, ROW_DELETE_PREFIX, ROW_EDIT_PREFIX,
+    ROW_ID_PREFIX, SavedConnectionsUi, TITLE_ID,
 };
+use super::row::ROW_METADATA_PREFIX;
 use super::{
     GROUP_ID_PREFIX, ListingOptions, ProfileListing, ProfileSort, SEARCH_EMPTY_ID, SORT_GROUP_ID,
     SORT_RECENT_ID, UNGROUPED_KEY,
@@ -36,6 +40,9 @@ fn summary(
         host: Some(host.to_string()),
         port: Some(22),
         group_path: group.map(str::to_string),
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     }
 }
 
@@ -238,6 +245,41 @@ fn click(visual: &mut VisualTestContext, selector: &str) {
     visual.update(|window, cx| window.render_frame(cx));
 }
 
+/// Dispatches one press and release with an explicit click count, because the
+/// simulated click helpers always send a single click.
+fn click_with_count(visual: &mut VisualTestContext, selector: &str, click_count: usize) {
+    let selector: &'static str = Box::leak(selector.to_string().into_boxed_str());
+    visual.update(|window, cx| window.render_frame(cx));
+    let center = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be laid out"))
+        .center();
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            gpui_kit::MouseDownEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            gpui_kit::MouseUpEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    });
+}
+
 fn open_picker(harness: &mut Harness<'_>) {
     click(harness.visual, OPEN_BUTTON_ID);
     harness.visual.update(|window, cx| window.render_frame(cx));
@@ -414,6 +456,9 @@ fn search_and_collapse_keep_keyboard_on_a_visible_row(cx: &mut TestAppContext) {
     harness.visual.update(|_, cx| {
         with_picker(&root, cx, |picker, cx| {
             picker.set_profiles_for_test(Ok(grouped_profiles()), cx);
+            // Injected options keep the group toggle from writing the shared
+            // app state this test does not own.
+            picker.set_listing_options_for_test(ListingOptions::default(), cx);
         });
     });
     open_picker(&mut harness);
@@ -497,6 +542,9 @@ fn a_group_heading_toggles_from_the_keyboard(cx: &mut TestAppContext) {
     harness.visual.update(|_, cx| {
         with_picker(&root, cx, |picker, cx| {
             picker.set_profiles_for_test(Ok(grouped_profiles()), cx);
+            // Injected options keep the group toggle from writing the shared
+            // app state this test does not own.
+            picker.set_listing_options_for_test(ListingOptions::default(), cx);
         });
     });
     open_picker(&mut harness);
@@ -546,6 +594,7 @@ fn the_sort_toggle_moves_between_groups_and_recently_used(cx: &mut TestAppContex
                             last_used_at: 3,
                         },
                     ],
+                    collapsed_keys: Vec::new(),
                 },
                 cx,
             );
@@ -760,5 +809,321 @@ fn cancelling_the_delete_confirmation_keeps_the_checked_rows(cx: &mut TestAppCon
         assert!(!picker.delete_confirm_is_open());
         assert_eq!(picker.checked_ids_for_test(), ["api"]);
         assert!(picker.last_delete_request_for_test().is_none());
+    });
+}
+
+/// A summary with the metadata the Tauri row prints, in the same shape the
+/// picker reads: an auth method, a port and the jump hosts it goes through.
+fn rich_summary(
+    id: &str,
+    name: &str,
+    port: u16,
+    auth: &str,
+    jumps: &[&str],
+) -> SavedSshProfileSummary {
+    let mut profile = summary(id, name, "rich.example", "deploy", None);
+    profile.port = Some(port);
+    profile.auth_method = Some(auth.to_string());
+    profile.use_jump_host = Some(true);
+    profile.jump_hosts = jumps.iter().map(|host| host.to_string()).collect();
+    profile
+}
+
+#[gpui_kit::test]
+fn one_click_selects_and_a_double_click_connects(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(grouped_profiles()), cx);
+        });
+    });
+    open_picker(&mut harness);
+
+    click(harness.visual, &format!("{ROW_ID_PREFIX}1"));
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert_eq!(picker.selected_profile_id(), Some("web"));
+        assert!(!picker.is_opening(), "one click only selects");
+    });
+
+    // The second click of a double click connects the row it lands on.
+    click_with_count(harness.visual, &format!("{ROW_ID_PREFIX}0"), 2);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert_eq!(picker.selected_profile_id(), Some("api"));
+        assert!(
+            picker.is_opening(),
+            "a double click connects without Enter or Open"
+        );
+    });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn the_row_connect_action_connects_without_the_open_button(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(grouped_profiles()), cx);
+        });
+    });
+    open_picker(&mut harness);
+
+    click(harness.visual, &format!("{ROW_CONNECT_PREFIX}0"));
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(picker.is_open(), "the picker waits for the open to finish");
+        assert_eq!(picker.selected_profile_id(), Some("api"));
+        assert!(picker.is_opening(), "the row's connect action connects");
+    });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn a_row_delete_confirms_and_deletes_only_that_profile(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(grouped_profiles()), cx);
+            picker.set_delete_result_for_test(Ok(()));
+        });
+    });
+    open_picker(&mut harness);
+
+    // One row is checked, so the single delete must be told apart from a bulk
+    // one: it targets the row it was asked from and leaves the check alone.
+    click(harness.visual, &format!("{ROW_TOGGLE_PREFIX}1"));
+    click(harness.visual, &format!("{ROW_ID_PREFIX}0"));
+    harness.visual.update(|_, cx| {
+        assert_eq!(picker(&root, cx).checked_ids_for_test(), ["web"]);
+    });
+
+    click(harness.visual, &format!("{ROW_DELETE_PREFIX}0"));
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(picker.delete_confirm_is_open());
+        assert_eq!(picker.single_delete_target_for_test(), Some("api"));
+        assert_eq!(
+            picker.delete_question_for_test(cx),
+            picker.text(cx, keys::connection::PROFILES_DELETE_CONFIRM),
+            "a single delete asks the Tauri question, not the bulk count"
+        );
+        assert_eq!(picker.checked_ids_for_test(), ["web"]);
+        assert!(
+            picker.last_delete_request_for_test().is_none(),
+            "opening the confirmation must not delete anything"
+        );
+    });
+
+    click(harness.visual, DELETE_CONFIRM_ID);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        assert_eq!(
+            picker.last_delete_request_for_test(),
+            Some(vec!["api".to_string()]),
+            "only the row's own profile is deleted"
+        );
+        assert_eq!(picker.single_delete_target_for_test(), None);
+        assert_eq!(
+            picker.checked_ids_for_test(),
+            ["web"],
+            "a single delete leaves the checked rows untouched"
+        );
+        assert!(!picker.delete_confirm_is_open());
+        assert!(picker.notice().is_some());
+        assert!(picker.is_open());
+    });
+}
+
+#[gpui_kit::test]
+fn checked_rows_still_use_the_bulk_delete_question(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(grouped_profiles()), cx);
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, &format!("{ROW_TOGGLE_PREFIX}0"));
+    click(harness.visual, &format!("{ROW_TOGGLE_PREFIX}1"));
+    click(harness.visual, DELETE_BUTTON_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(picker.delete_confirm_is_open());
+        assert_eq!(picker.single_delete_target_for_test(), None);
+        assert_ne!(
+            picker.delete_question_for_test(cx),
+            picker.text(cx, keys::connection::PROFILES_DELETE_CONFIRM),
+            "the bulk confirmation keeps its counted question"
+        );
+        assert_eq!(picker.checked_ids_for_test(), ["api", "web"]);
+    });
+}
+
+#[gpui_kit::test]
+fn row_metadata_names_the_auth_method_port_and_jumps(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    let profiles = vec![
+        rich_summary("key", "Key Auth", 22, "key", &[]),
+        rich_summary("port", "Custom Port", 2222, "password", &[]),
+        rich_summary("via-one", "One Jump", 22, "agent", &["bastion.example"]),
+        rich_summary(
+            "via-two",
+            "Two Jumps",
+            22,
+            "interactive",
+            &["bastion.example", "inner.example"],
+        ),
+        summary("plain", "Plain", "plain.example", "me", None),
+    ];
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(profiles), cx);
+        });
+    });
+    open_picker(&mut harness);
+
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert_eq!(
+            picker.metadata_items_for_test("key", cx),
+            ["SSH".to_string(), "Key auth".to_string()]
+        );
+        assert_eq!(
+            picker.metadata_items_for_test("port", cx),
+            [
+                "SSH".to_string(),
+                "Password auth".to_string(),
+                "Port 2222".to_string()
+            ]
+        );
+        assert_eq!(
+            picker.metadata_items_for_test("via-one", cx),
+            [
+                "SSH".to_string(),
+                "Agent auth".to_string(),
+                "via bastion.example".to_string()
+            ]
+        );
+        assert_eq!(
+            picker.metadata_items_for_test("via-two", cx),
+            [
+                "SSH".to_string(),
+                "Interactive auth".to_string(),
+                "via 2 jumps".to_string()
+            ]
+        );
+        assert_eq!(
+            picker.metadata_items_for_test("plain", cx),
+            ["SSH".to_string()],
+            "a default connection adds nothing to the SSH badge"
+        );
+    });
+
+    // Every extra item is painted, while a plain row keeps its short height.
+    for id in ["key", "port", "via-one", "via-two"] {
+        let selector: &'static str =
+            Box::leak(format!("{ROW_METADATA_PREFIX}{id}").into_boxed_str());
+        assert!(
+            harness.visual.debug_bounds(selector).is_some(),
+            "{id} should show its metadata line"
+        );
+    }
+    let plain: &'static str = Box::leak(format!("{ROW_METADATA_PREFIX}plain").into_boxed_str());
+    assert!(
+        harness.visual.debug_bounds(plain).is_none(),
+        "a plain row should not draw an empty metadata line"
+    );
+}
+
+#[gpui_kit::test]
+fn the_stored_collapsed_groups_open_collapsed(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(grouped_profiles()), cx);
+            picker.set_listing_options_for_test(
+                ListingOptions {
+                    sort: ProfileSort::Group,
+                    recents: Vec::new(),
+                    collapsed_keys: vec!["Prod".to_string()],
+                },
+                cx,
+            );
+        });
+    });
+    open_picker(&mut harness);
+
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert_eq!(
+            picker.collapsed_keys_for_test(),
+            vec!["Prod".to_string()],
+            "the stored collapsed group is applied on open"
+        );
+        assert_eq!(
+            picker.visible_ids_for_test(),
+            vec!["loose".to_string()],
+            "the collapsed group hides its rows"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_group_toggled_before_the_stored_groups_arrive_is_kept(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(grouped_profiles()), cx);
+            picker.set_listing_options_for_test(
+                ListingOptions {
+                    sort: ProfileSort::Group,
+                    recents: Vec::new(),
+                    collapsed_keys: Vec::new(),
+                },
+                cx,
+            );
+        });
+    });
+    open_picker(&mut harness);
+
+    click(harness.visual, &format!("{GROUP_ID_PREFIX}Prod"));
+    harness.visual.update(|_, cx| {
+        assert_eq!(
+            picker(&root, cx).collapsed_keys_for_test(),
+            vec!["Prod".to_string()]
+        );
+    });
+
+    // The stored set read when the picker opened arrives now; the toggle the
+    // user made first must win over it.
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.load_collapsed_keys_for_test(Vec::new(), cx);
+        });
+    });
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert_eq!(
+            picker.collapsed_keys_for_test(),
+            vec!["Prod".to_string()],
+            "a late read must not expand the group"
+        );
+        assert_eq!(picker.visible_ids_for_test(), vec!["loose".to_string()]);
     });
 }

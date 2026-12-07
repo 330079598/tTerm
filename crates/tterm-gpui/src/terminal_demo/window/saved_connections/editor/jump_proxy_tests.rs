@@ -8,10 +8,14 @@ use tterm_core::proxy::{ProxyChoice, ProxyKind, ProxyServer};
 
 use super::super::profile::{AuthKind, JumpHostDraft, JumpHostErrorField, ProfileDraft};
 use super::super::{
-    EDIT_BUTTON_ID, EDITOR_SAVE_ID, EMPTY_NEW_BUTTON_ID, OPEN_BUTTON_ID, SavedConnectionsUi,
+    EDIT_BUTTON_ID, EDITOR_AUTH_KEY_ID, EDITOR_SAVE_ID, EMPTY_NEW_BUTTON_ID, OPEN_BUTTON_ID,
+    SavedConnectionsUi,
 };
+use super::EDITOR_REMEMBER_PASSWORD_ID;
 use super::jump_hosts::{
-    JUMP_HOST_ADD_ID, JUMP_HOSTS_TOGGLE_ID, jump_host_field_id, jump_host_source_id,
+    JUMP_HOST_ADD_ID, JUMP_HOST_CLEAR_CANCEL_ID, JUMP_HOST_CLEAR_CONFIRM_ID, JUMP_HOST_CLEAR_ID,
+    JUMP_HOST_CLEAR_PANEL_ID, JUMP_HOST_ROUTE_ID, JUMP_HOSTS_TOGGLE_ID, jump_host_field_id,
+    jump_host_source_id,
 };
 use super::proxy::{PROXY_DEFAULT_ID, PROXY_DELETED_HINT_ID, PROXY_DIRECT_ID, proxy_server_id};
 use super::state::EditorField;
@@ -69,6 +73,9 @@ fn summary(id: &str, name: &str) -> SavedSshProfileSummary {
         host: Some("host.example".to_string()),
         port: Some(22),
         group_path: None,
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     }
 }
 
@@ -122,10 +129,24 @@ fn is_laid_out(visual: &mut VisualTestContext, selector: &'static str) -> bool {
 /// body, so a click reaches it however long the columns above it are.
 fn scroll_into_view(harness: &mut Harness<'_>, target: &'static str) {
     let root = harness.root.clone();
-    for _ in 0..6 {
+    for _ in 0..40 {
         harness.visual.update(|window, cx| window.render_frame(cx));
         let Some(bounds) = harness.visual.debug_bounds(target) else {
-            return;
+            // A control far below the viewport is not painted yet, so its
+            // bounds do not exist. Move the body down one screen and look
+            // again instead of giving up.
+            harness.visual.update(|window, cx| {
+                with_picker(&root, cx, |picker, _| {
+                    if let Some(editor) = picker.editor.as_ref() {
+                        let offset = f32::from(editor.body_scroll.offset().y);
+                        editor
+                            .body_scroll
+                            .set_offset(point(px(0.0), px(offset + 300.0)));
+                    }
+                });
+                window.render_frame(cx);
+            });
+            continue;
         };
         let (offset, viewport_top, viewport_bottom) = harness.visual.read(|cx| {
             let editor = picker(&root, cx)
@@ -238,6 +259,23 @@ fn retype_hop(harness: &mut Harness<'_>, index: usize, field: JumpHostErrorField
         harness.visual.simulate_keystrokes("backspace");
     }
     harness.visual.simulate_input(text);
+}
+
+/// Focuses a hop password, which no validation error can name.
+fn focus_hop_password(harness: &mut Harness<'_>, index: usize) {
+    let root = harness.root.clone();
+    harness.visual.update(|window, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.focus_jump_host_password_for_test(index, window, cx);
+        });
+    });
+}
+
+/// What one hop's password field says while it is empty.
+fn hop_password_placeholder(harness: &Harness<'_>, index: usize) -> Option<String> {
+    harness
+        .visual
+        .read(|cx| picker(&harness.root, cx).jump_host_password_placeholder_for_test(index, cx))
 }
 
 #[gpui_kit::test]
@@ -595,4 +633,213 @@ fn a_deleted_proxy_is_kept_and_flagged_instead_of_replaced(cx: &mut TestAppConte
         },
         "a deleted proxy must not be silently replaced"
     );
+}
+
+#[gpui_kit::test]
+fn the_remember_switch_follows_a_manual_password_hop(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    open_blank_editor(&mut harness);
+
+    // A key login alone has no password of its own to keep.
+    click(harness.visual, EDITOR_AUTH_KEY_ID);
+    assert_eq!(editor_draft(&harness).auth, AuthKind::Key);
+    assert!(!is_laid_out(harness.visual, EDITOR_REMEMBER_PASSWORD_ID));
+
+    // Turning the chain on adds a typed-in password hop, whose password can
+    // be remembered even though the target signs in with a key.
+    scroll_into_view(&mut harness, JUMP_HOSTS_TOGGLE_ID);
+    click(harness.visual, JUMP_HOSTS_TOGGLE_ID);
+    scroll_into_view(&mut harness, EDITOR_REMEMBER_PASSWORD_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_REMEMBER_PASSWORD_ID));
+    assert_eq!(jump_host_count(&harness), 1);
+    assert_eq!(editor_draft(&harness).auth, AuthKind::Key);
+}
+
+#[gpui_kit::test]
+fn a_saved_hop_password_shows_a_badge_until_a_new_one_is_typed(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(vec![summary("kept", "Kept")]), cx);
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("kept".to_string()),
+                name: "Kept".to_string(),
+                host: "host.example".to_string(),
+                port: "22".to_string(),
+                username: "deploy".to_string(),
+                auth: AuthKind::Key,
+                remember_password: true,
+                use_jump_host: true,
+                jump_hosts: vec![JumpHostDraft {
+                    id: "jump-1".to_string(),
+                    host: "bastion.example".to_string(),
+                    port: "22".to_string(),
+                    username: "jump".to_string(),
+                    saved_password_available: true,
+                    ..JumpHostDraft::default()
+                }],
+                ..ProfileDraft::default()
+            }));
+        });
+    });
+    open_edited_row(&mut harness, FIRST_ROW);
+    let badge = selector(jump_host_field_id(0, "saved-password"));
+    let hint = selector(jump_host_field_id(0, "saved-password-hint"));
+    scroll_into_view(&mut harness, badge);
+    assert!(is_laid_out(harness.visual, badge));
+    assert!(
+        is_laid_out(harness.visual, hint),
+        "the hint explains leaving the field empty"
+    );
+    assert_eq!(
+        hop_password_placeholder(&harness, 0).as_deref(),
+        Some("Saved password will be used")
+    );
+
+    // Without remembering, the stored hop password is not used, so the form
+    // stops claiming it is.
+    scroll_into_view(&mut harness, EDITOR_REMEMBER_PASSWORD_ID);
+    click(harness.visual, EDITOR_REMEMBER_PASSWORD_ID);
+    assert!(!is_laid_out(harness.visual, badge));
+    assert!(!is_laid_out(harness.visual, hint));
+
+    click(harness.visual, EDITOR_REMEMBER_PASSWORD_ID);
+    scroll_into_view(&mut harness, badge);
+    assert!(is_laid_out(harness.visual, badge));
+
+    // A typed password replaces the stored one at once.
+    focus_hop_password(&mut harness, 0);
+    harness.visual.simulate_input("new-hop");
+    assert_eq!(editor_draft(&harness).jump_hosts[0].password, "new-hop");
+    assert!(!is_laid_out(harness.visual, badge));
+    assert!(!is_laid_out(harness.visual, hint));
+}
+
+#[gpui_kit::test]
+fn the_chain_previews_its_route_and_clears_after_a_confirmation(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    open_blank_editor(&mut harness);
+    let root = harness.root.clone();
+    scroll_into_view(&mut harness, JUMP_HOSTS_TOGGLE_ID);
+    click(harness.visual, JUMP_HOSTS_TOGGLE_ID);
+    type_into(&mut harness, EditorField::Host, "target.example");
+    type_into(&mut harness, EditorField::Username, "deploy");
+    type_hop(&mut harness, 0, JumpHostErrorField::Host, "hop1.example");
+    type_hop(&mut harness, 0, JumpHostErrorField::Username, "jump");
+    assert!(
+        is_laid_out(harness.visual, JUMP_HOST_ROUTE_ID),
+        "the route is shown above the hops"
+    );
+    harness.visual.update(|_, cx| {
+        let route = picker(&root, cx)
+            .jump_host_route_for_test(cx)
+            .expect("an open chain has a route");
+        assert_eq!(route, "jump@hop1.example → deploy@target.example");
+    });
+
+    // The add button stops at the eighth hop.
+    scroll_into_view(&mut harness, JUMP_HOST_ADD_ID);
+    for _ in 0..7 {
+        click(harness.visual, JUMP_HOST_ADD_ID);
+    }
+    assert_eq!(jump_host_count(&harness), 8);
+    click(harness.visual, JUMP_HOST_ADD_ID);
+    assert_eq!(
+        jump_host_count(&harness),
+        8,
+        "a ninth hop must not be added"
+    );
+
+    // Clearing the chain asks first, and cancelling keeps every hop.
+    scroll_into_view(&mut harness, JUMP_HOST_CLEAR_ID);
+    click(harness.visual, JUMP_HOST_CLEAR_ID);
+    assert!(
+        is_laid_out(harness.visual, JUMP_HOST_CLEAR_PANEL_ID),
+        "clearing asks for a confirmation"
+    );
+    assert_eq!(jump_host_count(&harness), 8, "asking clears nothing");
+    click(harness.visual, JUMP_HOST_CLEAR_CANCEL_ID);
+    assert!(!is_laid_out(harness.visual, JUMP_HOST_CLEAR_PANEL_ID));
+    assert_eq!(jump_host_count(&harness), 8);
+
+    click(harness.visual, JUMP_HOST_CLEAR_ID);
+    click(harness.visual, JUMP_HOST_CLEAR_CONFIRM_ID);
+    assert_eq!(jump_host_count(&harness), 0);
+    let draft = editor_draft(&harness);
+    assert!(!draft.use_jump_host, "clearing also switches the chain off");
+    assert!(draft.jump_hosts.is_empty());
+    assert!(!is_laid_out(harness.visual, JUMP_HOST_ROUTE_ID));
+    assert!(
+        !is_laid_out(harness.visual, JUMP_HOST_CLEAR_ID),
+        "the clear action goes away with the chain"
+    );
+}
+
+#[gpui_kit::test]
+fn a_saved_hop_flags_its_own_jumps_and_a_deleted_one_shows_its_chip(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    let mut own = summary("own", "Own Jumps");
+    own.auth_method = Some("key".to_string());
+    own.use_jump_host = Some(true);
+    own.jump_hosts = vec!["inner.example".to_string()];
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(vec![summary("kept", "Kept"), own]), cx);
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("kept".to_string()),
+                name: "Kept".to_string(),
+                host: "outer.example".to_string(),
+                port: "22".to_string(),
+                username: "deploy".to_string(),
+                use_jump_host: true,
+                jump_hosts: vec![
+                    JumpHostDraft {
+                        id: "jump-a".to_string(),
+                        host: "inner.example".to_string(),
+                        username: "jump".to_string(),
+                        profile_id: "own".to_string(),
+                        ..JumpHostDraft::default()
+                    },
+                    JumpHostDraft {
+                        id: "jump-b".to_string(),
+                        host: "gone.example".to_string(),
+                        port: "2222".to_string(),
+                        username: "jump".to_string(),
+                        profile_id: "deleted-hop".to_string(),
+                        ..JumpHostDraft::default()
+                    },
+                ],
+                ..ProfileDraft::default()
+            }));
+        });
+    });
+    open_edited_row(&mut harness, FIRST_ROW);
+
+    let warning = selector(jump_host_field_id(0, "own-jumps-warning"));
+    scroll_into_view(&mut harness, warning);
+    assert!(
+        is_laid_out(harness.visual, warning),
+        "a saved hop with its own jumps explains that they are not used"
+    );
+
+    let deleted = selector(jump_host_source_id(1, "deleted-hop"));
+    scroll_into_view(&mut harness, deleted);
+    assert!(
+        is_laid_out(harness.visual, deleted),
+        "the deleted saved profile keeps a selected chip"
+    );
+    let missing = selector(jump_host_field_id(1, "missing"));
+    scroll_into_view(&mut harness, missing);
+    assert!(is_laid_out(harness.visual, missing));
+
+    // Choosing a saved hop copies its sign-in method, so Manual keeps it.
+    let own_chip = selector(jump_host_source_id(0, "own"));
+    scroll_into_view(&mut harness, own_chip);
+    click(harness.visual, own_chip);
+    assert!(matches!(
+        editor_draft(&harness).jump_hosts[0].auth,
+        AuthKind::Key
+    ));
 }

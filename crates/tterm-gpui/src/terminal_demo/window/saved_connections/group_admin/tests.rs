@@ -127,6 +127,9 @@ fn summary(id: &str, name: &str, group_path: Option<&str>) -> SavedSshProfileSum
         host: Some("host.example".to_string()),
         port: Some(22),
         group_path: group_path.map(str::to_string),
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     }
 }
 

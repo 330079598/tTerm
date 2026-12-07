@@ -12,8 +12,10 @@ use tterm_core::config::keyword_highlight::HighlightSet;
 use tterm_core::config::tab_icons::TabIconStyle;
 use tterm_core::profiles::types::TestConnectionResult;
 
-use super::super::profile::{AuthKind, ProfileDraft};
-use super::super::{EDITOR_CANCEL_ID, EMPTY_NEW_BUTTON_ID, NEW_BUTTON_ID, OPEN_BUTTON_ID};
+use super::super::profile::{AuthKind, JumpHostDraft, JumpHostErrorField, ProfileDraft};
+use super::super::{
+    EDIT_BUTTON_ID, EDITOR_CANCEL_ID, EMPTY_NEW_BUTTON_ID, NEW_BUTTON_ID, OPEN_BUTTON_ID,
+};
 use super::SavedConnectionsUi;
 use super::session_view::{
     EDITOR_HIGHLIGHT_SET_ID, EDITOR_LOGIN_SCRIPT_ID, EDITOR_SESSION_ID, EDITOR_SESSION_LOG_ID,
@@ -383,6 +385,9 @@ fn loading_a_profile_shows_its_session_customization(cx: &mut TestAppContext) {
                     host: Some("prod.example.com".to_string()),
                     port: Some(22),
                     group_path: Some("Prod / Web".to_string()),
+                    auth_method: None,
+                    use_jump_host: None,
+                    jump_hosts: Vec::new(),
                 }]),
                 cx,
             );
@@ -891,4 +896,63 @@ fn blank_values() -> super::state::EditorValues {
         group_path: String::new(),
         group_changed: false,
     }
+}
+
+#[gpui_kit::test]
+fn a_test_connection_focuses_an_invalid_jump_host_field(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(
+                Ok(vec![tterm_core::profiles::launch::SavedSshProfileSummary {
+                    id: "bad-hop".to_string(),
+                    name: "Bad Hop".to_string(),
+                    username: Some("deploy".to_string()),
+                    host: Some("prod.example.com".to_string()),
+                    port: Some(22),
+                    group_path: None,
+                    auth_method: None,
+                    use_jump_host: None,
+                    jump_hosts: Vec::new(),
+                }]),
+                cx,
+            );
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("bad-hop".to_string()),
+                name: "Bad Hop".to_string(),
+                host: "prod.example.com".to_string(),
+                port: "22".to_string(),
+                username: "deploy".to_string(),
+                use_jump_host: true,
+                jump_hosts: vec![JumpHostDraft {
+                    id: "jump-1".to_string(),
+                    port: "22".to_string(),
+                    ..JumpHostDraft::default()
+                }],
+                ..ProfileDraft::default()
+            }));
+            picker.set_editor_test_for_test(Ok(TestConnectionResult {
+                message: "unused".to_string(),
+                network_latency_ms: Some(1),
+            }));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, "saved-connections-row-0");
+    click(harness.visual, EDIT_BUTTON_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_TEST_ID));
+    click(harness.visual, EDITOR_TEST_ID);
+    harness.visual.update(|window, cx| {
+        let picker = picker(&root, cx);
+        assert!(
+            picker.editor_test_outcome_for_test().is_none(),
+            "an invalid hop must not be dialled"
+        );
+        assert!(picker.editor_error_for_test().is_some());
+        assert!(
+            picker.jump_host_field_focused_for_test(0, JumpHostErrorField::Host, window, cx),
+            "a failed hop takes the keyboard, not the dialog"
+        );
+    });
 }

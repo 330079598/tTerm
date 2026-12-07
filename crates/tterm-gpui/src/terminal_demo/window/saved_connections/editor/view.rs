@@ -6,6 +6,8 @@
 //! options on the left, the sign-in method and its credentials in
 //! [`super::auth_view`] on the right.
 
+use std::collections::BTreeSet;
+
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -28,9 +30,9 @@ use super::super::{
     EDITOR_NAME_ID, EDITOR_PORT_ID, EDITOR_SAVE_ID, EDITOR_USERNAME_ID, SavedConnectionsUi,
 };
 use super::{
-    EDITOR_ENCODING_DESC_ID, EDITOR_ENCODING_ID, EDITOR_GROUP_ID, EDITOR_KEEPALIVE_COUNT_ID,
-    EDITOR_KEEPALIVE_DESC_ID, EDITOR_KEEPALIVE_INTERVAL_ID, Editor, EditorField,
-    encoding_option_id,
+    EDITOR_ENCODING_DESC_ID, EDITOR_ENCODING_ID, EDITOR_GROUP_ID, EDITOR_GROUP_OPTION_PREFIX,
+    EDITOR_KEEPALIVE_COUNT_ID, EDITOR_KEEPALIVE_DESC_ID, EDITOR_KEEPALIVE_INTERVAL_ID,
+    EDITOR_SAVE_AND_CONNECT_ID, Editor, EditorField, encoding_option_id,
 };
 
 /// The scrolling body, which the tests scroll to reach the session choices.
@@ -48,6 +50,7 @@ impl SavedConnectionsUi {
     /// The editor replaces the picker body inside the same modal layer.
     pub(in crate::terminal_demo::window::saved_connections) fn editor_dialog(
         &self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let Some(editor) = self.editor.as_ref() else {
@@ -55,10 +58,12 @@ impl SavedConnectionsUi {
         };
         let theme = self.theme;
         let colors = theme.colors;
-        let title = if editor.id.is_some() {
+        let title = if editor.duplicate {
+            self.text(cx, keys::connection::PROFILES_COPY_TITLE)
+        } else if editor.id.is_some() {
             self.text(cx, keys::PROFILES_EDIT_TITLE)
         } else {
-            self.text(cx, keys::CONNECTION_NEW)
+            self.text(cx, keys::PROFILES_NEW_CONNECTION)
         };
         let description = self.text(cx, keys::SAVED_CONNECTIONS_EDITOR_DESCRIPTION);
         let dialog = div()
@@ -95,12 +100,12 @@ impl SavedConnectionsUi {
                     .child(description),
             );
         dialog
-            .child(self.editor_content(cx, editor))
+            .child(self.editor_content(window, cx, editor))
             .child(self.editor_footer(cx, editor))
     }
 
     /// The loading, failed or editable content above the footer.
-    fn editor_content(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+    fn editor_content(&self, window: &Window, cx: &mut Context<Self>, editor: &Editor) -> Div {
         let colors = self.theme.colors;
         let mut content = div().flex_1().min_h_0().flex().flex_col().gap(px(ROW_GAP));
         if editor.loading {
@@ -123,11 +128,16 @@ impl SavedConnectionsUi {
             return content;
         }
         content = content.children(self.editor_test_banner(cx, editor));
-        content.child(self.editor_body(cx, editor))
+        content.child(self.editor_body(window, cx, editor))
     }
 
     /// The scrolling body, split into the connection and the sign-in column.
-    fn editor_body(&self, cx: &mut Context<Self>, editor: &Editor) -> Stateful<Div> {
+    fn editor_body(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        editor: &Editor,
+    ) -> Stateful<Div> {
         div()
             .id(EDITOR_BODY_ID)
             .debug_selector(|| EDITOR_BODY_ID.to_string())
@@ -138,15 +148,19 @@ impl SavedConnectionsUi {
             .gap(px(COLUMN_GAP))
             .overflow_y_scroll()
             .track_scroll(&editor.body_scroll)
-            .child(self.editor_connection_column(cx, editor))
-            .child(self.editor_auth_column(cx, editor))
+            .child(self.editor_connection_column(window, cx, editor))
+            .child(self.editor_auth_column(window, cx, editor))
     }
 
     /// The address, the group and the options every sign-in method shares.
-    fn editor_connection_column(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+    fn editor_connection_column(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        editor: &Editor,
+    ) -> Div {
         let theme = self.theme;
         let name_label = self.text(cx, keys::CONNECTION_TITLE);
-        let group_label = self.text(cx, keys::CONNECTION_GROUP);
         let host_label = self.text(cx, keys::CONNECTION_HOST);
         let port_label = self.text(cx, keys::CONNECTION_PORT);
         let username_label = self.text(cx, keys::CONNECTION_USERNAME);
@@ -162,12 +176,7 @@ impl SavedConnectionsUi {
                 &editor.name,
                 theme,
             ))
-            .child(labeled_input(
-                EDITOR_GROUP_ID,
-                group_label,
-                editor.field_input(EditorField::Group),
-                theme,
-            ))
+            .child(self.group_field(cx, editor))
             .child(
                 div()
                     .flex()
@@ -194,9 +203,73 @@ impl SavedConnectionsUi {
             ))
             .child(self.keepalive_fields(cx, editor))
             .child(self.encoding_field(cx, editor))
-            .child(self.editor_jump_hosts_section(cx, editor))
+            .child(self.editor_jump_hosts_section(cx, editor, window))
             .child(self.editor_proxy_section(cx, editor))
             .child(self.editor_session_section(cx, editor))
+    }
+
+    /// The group path field and the existing groups that match what it holds.
+    fn group_field(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+        let theme = self.theme;
+        let label = self.text(cx, keys::CONNECTION_GROUP);
+        let mut field = div().flex().flex_col().gap(px(6.0)).child(labeled_input(
+            EDITOR_GROUP_ID,
+            label,
+            editor.field_input(EditorField::Group),
+            theme,
+        ));
+        if editor.saving {
+            return field;
+        }
+        let suggestions = self.matching_groups(cx, editor);
+        if suggestions.is_empty() {
+            return field;
+        }
+        let mut chips = div().flex().flex_wrap().gap(px(6.0));
+        for (index, path) in suggestions.into_iter().enumerate() {
+            let id = format!("{EDITOR_GROUP_OPTION_PREFIX}{index}");
+            let selector = id.clone();
+            let chip_label = path.clone();
+            chips = chips.child(
+                button(
+                    id,
+                    chip_label.clone(),
+                    Variant::Outline,
+                    ButtonSize::Xs,
+                    ButtonState::default(),
+                    theme,
+                )
+                .debug_selector(move || selector.clone())
+                .role(Role::Button)
+                .aria_label(chip_label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_editor_group_path(path.clone(), window, cx);
+                })),
+            );
+        }
+        field = field.child(chips);
+        field
+    }
+
+    /// The unique saved group paths that contain the typed text, sorted.
+    fn matching_groups(&self, cx: &App, editor: &Editor) -> Vec<String> {
+        let typed = editor.group_path.read(cx).value().trim().to_lowercase();
+        let mut paths = BTreeSet::new();
+        for profile in &self.profiles {
+            if let Some(path) = profile
+                .group_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+            {
+                paths.insert(path.to_string());
+            }
+        }
+        paths
+            .into_iter()
+            .filter(|path| path.to_lowercase().contains(&typed))
+            .filter(|path| path.to_lowercase() != typed)
+            .collect()
     }
 
     /// The keepalive interval and miss count, with the timeout they add up to.
@@ -308,6 +381,8 @@ impl SavedConnectionsUi {
             self.text(cx, keys::CONNECTION_SAVE)
         };
         let save_disabled = editor.saving || editor.loading || editor.load_failed;
+        // A new or copied profile also offers to connect as soon as it is
+        // stored; editing never opens another tab.
         let cancel_button = button(
             EDITOR_CANCEL_ID,
             cancel.clone(),
@@ -330,7 +405,11 @@ impl SavedConnectionsUi {
         let save_button = button(
             EDITOR_SAVE_ID,
             save.clone(),
-            Variant::Default,
+            if editor.id.is_none() {
+                Variant::Outline
+            } else {
+                Variant::Default
+            },
             ButtonSize::Default,
             ButtonState {
                 disabled: save_disabled,
@@ -346,20 +425,42 @@ impl SavedConnectionsUi {
                 this.submit_editor(window, cx);
             }))
         });
+        let mut actions = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(cancel_button)
+            .child(save_button);
+        if editor.id.is_none() {
+            let connect_label = self.text(cx, keys::connection::QUICK_CONNECT_SAVE_AND_CONNECT);
+            let connect_button = button(
+                EDITOR_SAVE_AND_CONNECT_ID,
+                connect_label.clone(),
+                Variant::Default,
+                ButtonSize::Default,
+                ButtonState {
+                    disabled: save_disabled,
+                    ..ButtonState::default()
+                },
+                theme,
+            )
+            .debug_selector(|| EDITOR_SAVE_AND_CONNECT_ID.to_string())
+            .role(Role::Button)
+            .aria_label(connect_label)
+            .when(!save_disabled, |connect_button| {
+                connect_button.on_click(cx.listener(|this, _, window, cx| {
+                    this.submit_editor_and_connect(window, cx);
+                }))
+            });
+            actions = actions.child(connect_button);
+        }
         div()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(8.0))
             .child(self.editor_test_button(cx, editor))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(cancel_button)
-                    .child(save_button),
-            )
+            .child(actions)
     }
 }
 

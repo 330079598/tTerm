@@ -24,12 +24,22 @@ use super::super::profile::JumpHostErrorField;
 pub(super) mod state;
 mod view;
 
-use self::state::JumpHostPathField;
+use self::state::{JumpHostPathField, JumpHostRowState};
+use super::state::Editor;
 
 /// The switch that turns the chain on and off.
 pub(super) const JUMP_HOSTS_TOGGLE_ID: &str = "saved-connections-editor-jump-hosts";
 /// The button that appends one hop.
 pub(super) const JUMP_HOST_ADD_ID: &str = "saved-connections-editor-jump-host-add";
+/// The button that asks to clear the whole chain.
+pub(super) const JUMP_HOST_CLEAR_ID: &str = "saved-connections-editor-jump-clear";
+/// The inline confirmation that clears the whole chain.
+pub(super) const JUMP_HOST_CLEAR_PANEL_ID: &str =
+    "saved-connections-editor-jump-clear-confirm-panel";
+pub(super) const JUMP_HOST_CLEAR_CANCEL_ID: &str = "saved-connections-editor-jump-clear-cancel";
+pub(super) const JUMP_HOST_CLEAR_CONFIRM_ID: &str = "saved-connections-editor-jump-clear-confirm";
+/// The route summary above the hop cards.
+pub(super) const JUMP_HOST_ROUTE_ID: &str = "saved-connections-editor-jump-route";
 
 const ROW_PREFIX: &str = "saved-connections-editor-jump-host-";
 
@@ -74,6 +84,7 @@ impl SavedConnectionsUi {
             return;
         }
         editor.jump_hosts.add(&editor.placeholders, window, cx);
+        editor.vault_keys.clear_jump_targets();
         editor.error = None;
         cx.notify();
     }
@@ -87,6 +98,51 @@ impl SavedConnectionsUi {
             return;
         }
         editor.jump_hosts.remove(index);
+        editor.vault_keys.clear_jump_targets();
+        editor.error = None;
+        cx.notify();
+    }
+
+    /// Opens the inline confirmation that clears the whole chain.
+    pub(super) fn ask_clear_jump_hosts(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        if editor.loading
+            || editor.load_failed
+            || editor.saving
+            || editor.jump_hosts.rows.is_empty()
+        {
+            return;
+        }
+        editor.jump_hosts.clear_confirm = true;
+        editor.error = None;
+        cx.notify();
+    }
+
+    /// Leaves the chain as it was and closes the confirmation.
+    pub(super) fn cancel_clear_jump_hosts(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        if !editor.jump_hosts.clear_confirm || editor.saving {
+            return;
+        }
+        editor.jump_hosts.clear_confirm = false;
+        cx.notify();
+    }
+
+    /// Clears every hop after the confirmation, including the vault feedback
+    /// that belongs to the rows being removed.
+    pub(super) fn confirm_clear_jump_hosts(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        if editor.loading || editor.load_failed || editor.saving {
+            return;
+        }
+        editor.jump_hosts.clear_hops();
+        editor.vault_keys.clear_jump_targets();
         editor.error = None;
         cx.notify();
     }
@@ -105,6 +161,7 @@ impl SavedConnectionsUi {
             return;
         }
         editor.jump_hosts.move_by(index, delta);
+        editor.vault_keys.clear_jump_targets();
         editor.error = None;
         cx.notify();
     }
@@ -250,6 +307,66 @@ impl SavedConnectionsUi {
     }
 }
 
+/// `user@host:port`, leaving the default port off, for the route preview.
+fn route_endpoint(username: &str, host: &str, port: &str) -> String {
+    let username = username.trim();
+    let username = if username.is_empty() {
+        "user"
+    } else {
+        username
+    };
+    let host = host.trim();
+    let host = if host.is_empty() { "..." } else { host };
+    let port = port.trim();
+    if port.is_empty() || port == "22" {
+        format!("{username}@{host}")
+    } else {
+        format!("{username}@{host}:{port}")
+    }
+}
+
+/// A saved profile's endpoint without the port every SSH server already uses.
+fn without_default_port(endpoint: String) -> String {
+    match endpoint.strip_suffix(":22") {
+        Some(endpoint) => endpoint.to_string(),
+        None => endpoint,
+    }
+}
+
+/// The whole route the preview shows: every hop, then the target.
+fn jump_host_route(picker: &SavedConnectionsUi, editor: &Editor, cx: &App) -> String {
+    let hop = |row: &JumpHostRowState| {
+        route_endpoint(
+            &row.username.read(cx).value(),
+            &row.host.read(cx).value(),
+            &row.port.read(cx).value(),
+        )
+    };
+    let mut parts: Vec<String> = editor
+        .jump_hosts
+        .rows
+        .iter()
+        .map(|row| {
+            if row.draft.profile_id.is_empty() {
+                return hop(row);
+            }
+            jump_host_candidate(
+                &picker.profiles,
+                editor.id.as_deref(),
+                &row.draft.profile_id,
+            )
+            .map(|profile| without_default_port(profile.endpoint()))
+            .unwrap_or_else(|| hop(row))
+        })
+        .collect();
+    parts.push(route_endpoint(
+        &editor.username.read(cx).value(),
+        &editor.host.read(cx).value(),
+        &editor.port.read(cx).value(),
+    ));
+    parts.join(" → ")
+}
+
 /// The saved connections a hop may log in as, excluding the connection being
 /// edited: it cannot be a jump host on its own way.
 fn jump_host_candidates<'a>(
@@ -289,6 +406,12 @@ where
 
 #[cfg(test)]
 impl SavedConnectionsUi {
+    /// The route the open chain and its target describe.
+    pub(super) fn jump_host_route_for_test(&self, cx: &App) -> Option<String> {
+        let editor = self.editor.as_ref()?;
+        Some(jump_host_route(self, editor, cx))
+    }
+
     /// How many hops the open editor's chain holds.
     pub(super) fn jump_host_count_for_test(&self) -> usize {
         self.editor
@@ -308,6 +431,42 @@ impl SavedConnectionsUi {
         if let Some(editor) = self.editor.as_ref() {
             editor.jump_hosts.focus(index, field, window, cx);
         }
+    }
+
+    /// Moves the keyboard to a hop's password field, which no validation
+    /// error names.
+    #[cfg(test)]
+    pub(super) fn focus_jump_host_password_for_test(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self
+            .editor
+            .as_ref()
+            .and_then(|editor| editor.jump_hosts.rows.get(index))
+        else {
+            return;
+        };
+        row.password.update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    /// What one hop's password field says while it is empty.
+    #[cfg(test)]
+    pub(super) fn jump_host_password_placeholder_for_test(
+        &self,
+        index: usize,
+        cx: &App,
+    ) -> Option<String> {
+        let row = self.editor.as_ref()?.jump_hosts.rows.get(index)?;
+        Some(
+            row.password
+                .read(cx)
+                .presentation()
+                .placeholder()
+                .to_string(),
+        )
     }
 
     /// Whether the keyboard is in one exact hop field.

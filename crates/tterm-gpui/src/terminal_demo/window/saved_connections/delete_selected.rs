@@ -2,12 +2,15 @@
 //!
 //! The confirmation is inline so the destructive action stays inside the
 //! picker. The write goes through the shared profile service, which also
-//! removes each profile's stored secrets and stops its tunnels.
+//! removes each profile's stored secrets and stops its tunnels. A row's own
+//! delete action reuses the same confirmation for that one profile, so the
+//! checked rows and their bulk confirmation stay untouched.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, MouseButton, Role, Stateful, Window, div, px};
+use gpui_kit::{App, Context, Div, MouseButton, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::profiles::service::delete_profiles;
@@ -28,6 +31,9 @@ pub(super) struct DeleteConfirm {
     open: bool,
     deleting: bool,
     error: Option<String>,
+    /// The one profile a row's delete action targets. `None` means the
+    /// confirmation covers the checked rows instead.
+    single_target_id: Option<String>,
     #[cfg(test)]
     injected: Option<Result<(), String>>,
     /// The ids last handed to the delete operation, for tests.
@@ -40,6 +46,7 @@ impl DeleteConfirm {
         self.open = false;
         self.deleting = false;
         self.error = None;
+        self.single_target_id = None;
     }
 }
 
@@ -90,6 +97,28 @@ impl SavedConnectionsUi {
         }
         self.group_admin.reset();
         self.delete_confirm.open = true;
+        self.delete_confirm.single_target_id = None;
+        self.delete_confirm.deleting = false;
+        self.delete_confirm.error = None;
+        cx.notify();
+    }
+
+    /// Asks for one confirmation covering a single row, leaving the checked
+    /// rows as they are.
+    pub(super) fn open_single_delete_confirm(
+        &mut self,
+        profile_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.open || self.loading || self.opening || self.move_picker_is_open() {
+            return;
+        }
+        if !self.profiles.iter().any(|profile| profile.id == profile_id) {
+            return;
+        }
+        self.group_admin.reset();
+        self.delete_confirm.open = true;
+        self.delete_confirm.single_target_id = Some(profile_id);
         self.delete_confirm.deleting = false;
         self.delete_confirm.error = None;
         cx.notify();
@@ -103,22 +132,29 @@ impl SavedConnectionsUi {
         cx.notify();
     }
 
-    /// Deletes the checked rows once, after the user confirms.
+    /// Deletes the confirmed profiles once, after the user confirms them.
     pub(super) fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.open || !self.delete_confirm.open || self.delete_confirm.deleting {
             return;
         }
-        if !self.has_checked() {
+        let single = self.delete_confirm.single_target_id.clone();
+        let ids = match single.as_deref() {
+            Some(id) => vec![id.to_string()],
+            None => self.move_selection.checked_ids(),
+        };
+        if ids.is_empty() {
             self.delete_confirm.reset();
             cx.notify();
             return;
+        }
+        if let Some(id) = single.as_deref() {
+            self.forget_checked(id);
         }
         self.delete_confirm.deleting = true;
         self.delete_confirm.error = None;
         cx.notify();
 
         let generation = self.generation;
-        let ids = self.move_selection.checked_ids();
         #[cfg(test)]
         {
             self.delete_confirm.last_request = Some(ids.clone());
@@ -158,10 +194,15 @@ impl SavedConnectionsUi {
         }
         let deleted = self.text(cx, keys::SAVED_CONNECTIONS_DELETED);
         let delete_failed = self.text(cx, keys::SAVED_CONNECTIONS_DELETE_FAILED);
+        let single = self.delete_confirm.single_target_id.is_some();
         self.delete_confirm.deleting = false;
         match result {
             Ok(()) => {
-                self.move_selection.clear();
+                // A bulk delete consumed every checked row; a single one
+                // leaves the rows checked for another action.
+                if !single {
+                    self.move_selection.clear();
+                }
                 self.delete_confirm.reset();
                 self.notice = Some(deleted);
                 self.error = None;
@@ -185,8 +226,7 @@ impl SavedConnectionsUi {
             return None;
         }
         let colors = self.theme.colors;
-        let count = self.move_selection.checked_ids().len();
-        let question = self.delete_question(count, cx);
+        let question = self.delete_question(cx);
         let mut panel = div()
             .id(DELETE_PANEL_ID)
             .debug_selector(|| DELETE_PANEL_ID.to_string())
@@ -206,6 +246,15 @@ impl SavedConnectionsUi {
                     .font_weight(gpui_kit::FontWeight(600.0))
                     .child(question),
             );
+        if let Some(name) = self.single_delete_name() {
+            panel = panel.child(
+                div()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(name.to_string()),
+            );
+        }
         if let Some(error) = &self.delete_confirm.error {
             panel = panel.child(
                 div()
@@ -218,7 +267,13 @@ impl SavedConnectionsUi {
             );
         }
         let cancel_label = self.text(cx, keys::COMMON_CANCEL);
-        let delete_label = self.text(cx, keys::SAVED_CONNECTIONS_DELETE_SELECTED);
+        // One row's own delete asks Tauri's plain "Delete"; the bulk action
+        // keeps naming the selection it removes.
+        let delete_label = if self.delete_confirm.single_target_id.is_some() {
+            self.text(cx, keys::connection::PROFILES_DELETE)
+        } else {
+            self.text(cx, keys::SAVED_CONNECTIONS_DELETE_SELECTED)
+        };
         let busy = self.delete_confirm.deleting;
         let cancel = button(
             DELETE_CANCEL_ID,
@@ -269,7 +324,17 @@ impl SavedConnectionsUi {
         )
     }
 
-    fn delete_question(&self, count: usize, cx: &Context<Self>) -> String {
+    /// The question the open confirmation asks: one profile from a row's own
+    /// action, or the number of checked rows for the bulk one.
+    fn delete_question(&self, cx: &App) -> String {
+        match self.delete_confirm.single_target_id.as_deref() {
+            Some(_) => self.text(cx, keys::connection::PROFILES_DELETE_CONFIRM),
+            None => self.delete_checked_question(cx),
+        }
+    }
+
+    fn delete_checked_question(&self, cx: &App) -> String {
+        let count = self.move_selection.checked_ids().len();
         let arguments = [("count", ArgumentValue::Number(count as f64))];
         self.locale
             .read(cx)
@@ -280,6 +345,28 @@ impl SavedConnectionsUi {
             .unwrap_or_else(|_| self.text(cx, keys::SAVED_CONNECTIONS_DELETE_SELECTED))
     }
 
+    /// The name of the one profile a row's confirmation targets.
+    fn single_delete_name(&self) -> Option<&str> {
+        let id = self.delete_confirm.single_target_id.as_deref()?;
+        self.profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .map(|profile| profile.name.as_str())
+    }
+
+    /// Drops one id from the checked rows, so a later bulk action cannot
+    /// target the profile this confirmation is deleting.
+    fn forget_checked(&mut self, profile_id: &str) {
+        let remaining: Vec<String> = self
+            .move_selection
+            .checked_ids()
+            .into_iter()
+            .filter(|id| id != profile_id)
+            .collect();
+        let keep: HashSet<&str> = remaining.iter().map(String::as_str).collect();
+        self.move_selection.retain_existing(&keep);
+    }
+
     #[cfg(test)]
     pub(super) fn set_delete_result_for_test(&mut self, result: Result<(), String>) {
         self.delete_confirm.injected = Some(result);
@@ -288,5 +375,15 @@ impl SavedConnectionsUi {
     #[cfg(test)]
     pub(super) fn last_delete_request_for_test(&self) -> Option<Vec<String>> {
         self.delete_confirm.last_request.clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn single_delete_target_for_test(&self) -> Option<&str> {
+        self.delete_confirm.single_target_id.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn delete_question_for_test(&self, cx: &App) -> String {
+        self.delete_question(cx)
     }
 }

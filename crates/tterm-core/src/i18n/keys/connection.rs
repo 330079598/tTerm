@@ -1,6 +1,8 @@
 //! Catalogue keys for the Connection settings page and the session header
 //! states it configures: reconnect progress, the shell integration fallback,
-//! the jump-host notice, sudo autofill and a failed local shell.
+//! the jump-host notice, sudo autofill and a failed local shell. They also
+//! cover the saved-connection actions and the jump-host route those dialogs
+//! show.
 //!
 //! These keys sit in their own module because the registry in [`super`] is at
 //! its size limit; the catalogue test checks both lists.
@@ -87,6 +89,27 @@ translation_keys! {
     SUDO_AUTOFILL_CURSOR_WAITING => "sudoAutofill.cursorWaiting",
     SUDO_AUTOFILL_NOT_SENT_TITLE => "sudoAutofill.notSentTitle",
     SUDO_AUTOFILL_NOT_SENT_DESCRIPTION => "sudoAutofill.notSentDescription",
+    // The saved-connection actions and the route a profile's jumps take.
+    PROFILES_CONNECT => "profiles.connect",
+    PROFILES_COPY => "profiles.copy",
+    PROFILES_COPY_TITLE => "profiles.copyTitle",
+    PROFILES_COPY_NAME => "profiles.copyName",
+    PROFILES_DELETE => "profiles.delete",
+    PROFILES_DELETE_CONFIRM => "profiles.deleteConfirm",
+    // The labels for the auth methods a saved connection can choose.
+    PROFILES_AUTH_METHOD_KEY => "profiles.authMethodKey",
+    PROFILES_AUTH_METHOD_AGENT => "profiles.authMethodAgent",
+    PROFILES_AUTH_METHOD_INTERACTIVE => "profiles.authMethodInteractive",
+    PROFILES_AUTH_METHOD_PASSWORD => "profiles.authMethodPassword",
+    JUMP_HOST_VIA => "jumpHost.via",
+    JUMP_HOST_ROUTE => "jumpHost.route",
+    JUMP_HOST_CLEAR => "jumpHost.clear",
+    JUMP_HOST_CLEAR_CONFIRM => "jumpHost.clearConfirm",
+    JUMP_HOST_SAVED_CONNECTION_OWN_JUMPS => "jumpHost.savedConnectionOwnJumps",
+    JUMP_HOST_SAVED_CONNECTION_DELETED => "jumpHost.savedConnectionDeleted",
+    // The connection dialog's save action and the sudo fallback hint.
+    QUICK_CONNECT_SAVE_AND_CONNECT => "connection.saveAndConnect",
+    CONNECTION_SUDO_PASSWORD_LOGIN_FALLBACK_PLACEHOLDER => "connection.sudoPasswordLoginFallbackPlaceholder",
     // Caps Lock, which a password prompt warns about.
     COMMON_CAPS_LOCK_ON => "common.capsLockOn",
 }

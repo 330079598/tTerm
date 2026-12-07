@@ -282,6 +282,9 @@ fn only_an_explicit_quick_launch_carries_a_target_to_remember() {
                 host: Some("web.example".to_string()),
                 port: Some(22),
                 group_path: None,
+                auth_method: None,
+                use_jump_host: None,
+                jump_hosts: Vec::new(),
             },
             connection: PtyConnectionOptions {
                 connection_type: Some("ssh".to_string()),

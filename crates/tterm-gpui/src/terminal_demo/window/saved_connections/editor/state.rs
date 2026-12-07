@@ -8,7 +8,7 @@
 //! not shown keeps what was loaded into it.
 
 use gpui_kit::component::input::InputState;
-use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, Subscription, Window};
 use tterm_core::config::tab_icons::TabIconStyle as SavedTabIconStyle;
 use tterm_core::connections::profile_groups::normalize_group_path;
 use tterm_core::proxy::ProxyChoice;
@@ -22,6 +22,7 @@ use super::super::profile::{
 use super::jump_hosts::state::JumpHostsEditorState;
 use super::proxy::ProxyEditorState;
 use super::test_connection::ConnectionTestState;
+use super::vault_keys::VaultKeysEditorState;
 use crate::tab_icon_picker::TabIconPicker;
 
 /// The texts the picker translates before creating the fields.
@@ -38,6 +39,9 @@ pub(crate) struct EditorPlaceholders {
     pub(crate) sudo_password: String,
     /// What the sudo password field says while the vault holds one.
     pub(crate) saved_sudo_password: String,
+    /// What the sudo field says when a password login could reuse its
+    /// password, as the reference form does.
+    pub(crate) sudo_password_fallback: String,
     /// What the login-script field says while it is empty.
     pub(crate) login_script: String,
 }
@@ -106,8 +110,13 @@ pub(crate) struct EditorValues {
 pub(crate) struct Editor {
     /// `None` creates a profile; `Some` edits that exact saved id.
     pub(super) id: Option<String>,
+    /// Whether the loaded draft is a copy, so saving always creates a profile.
+    pub(super) duplicate: bool,
     pub(super) name: Entity<InputState>,
     pub(super) group_path: Entity<InputState>,
+    /// Redraws the editor as the group text changes, so the existing groups it
+    /// offers follow what is typed.
+    _group_observer: Option<Subscription>,
     pub(super) host: Entity<InputState>,
     pub(super) port: Entity<InputState>,
     pub(super) username: Entity<InputState>,
@@ -116,11 +125,18 @@ pub(crate) struct Editor {
     pub(super) key_passphrase: Entity<InputState>,
     pub(super) certificate_path: Entity<InputState>,
     pub(super) sudo_password: Entity<InputState>,
+    /// Redraws the editor when the password changes, so the saved-password
+    /// badge follows whether the field is empty.
+    _password_observer: Option<Subscription>,
+    /// Unmarks a pending sudo-password removal as soon as a new one is typed.
+    _sudo_password_observer: Option<Subscription>,
     pub(super) keepalive_interval: Entity<InputState>,
     pub(super) keepalive_count: Entity<InputState>,
     /// The jump-host chain and the proxy choice the form shows.
     pub(super) jump_hosts: JumpHostsEditorState,
     pub(super) proxy: ProxyEditorState,
+    /// The vault key list and the key fields' source choices.
+    pub(super) vault_keys: VaultKeysEditorState,
     /// The body's scroll position; a save never reads it.
     pub(super) body_scroll: ScrollHandle,
     pub(super) placeholders: EditorPlaceholders,
@@ -141,6 +157,8 @@ pub(crate) struct Editor {
     pub(super) loading: bool,
     pub(super) load_failed: bool,
     pub(super) saving: bool,
+    /// Whether a successful save should open the new profile in a new tab.
+    pub(super) connect_after_save: bool,
     pub(super) error: Option<String>,
     /// The session customization block and its login-script field.
     pub(super) session: SessionEditorState,
@@ -193,6 +211,9 @@ impl Editor {
         key_passphrase.update(cx, |state, cx| {
             state.set_placeholder(placeholders.passphrase.clone(), window, cx);
         });
+        certificate_path.update(cx, |state, cx| {
+            state.set_placeholder("~/.ssh/id_ed25519-cert.pub", window, cx);
+        });
         sudo_password.update(cx, |state, cx| {
             state.set_placeholder(placeholders.sudo_password.clone(), window, cx);
         });
@@ -203,10 +224,22 @@ impl Editor {
             state.set_value(DEFAULT_KEEPALIVE_COUNT_MAX.to_string(), window, cx);
         });
         let session = SessionEditorState::new(placeholders.login_script.clone(), window, cx);
-        Self {
+        let mut vault_keys = VaultKeysEditorState::default();
+        vault_keys.watch_main_key_path(&key_path, cx);
+        let password_observer = Some(cx.observe(&password, |_, _, cx| cx.notify()));
+        let group_observer = Some(cx.observe(&group_path, |_, _, cx| cx.notify()));
+        let sudo_password_observer =
+            Some(
+                cx.observe_in(&sudo_password, window, |this, _, window, cx| {
+                    this.editor_sudo_password_typed(window, cx);
+                }),
+            );
+        let editor = Self {
             id,
+            duplicate: false,
             name,
             group_path,
+            _group_observer: group_observer,
             host,
             port,
             username,
@@ -215,10 +248,13 @@ impl Editor {
             key_passphrase,
             certificate_path,
             sudo_password,
+            _password_observer: password_observer,
+            _sudo_password_observer: sudo_password_observer,
             keepalive_interval,
             keepalive_count,
             jump_hosts: JumpHostsEditorState::default(),
             proxy: ProxyEditorState::default(),
+            vault_keys,
             body_scroll: ScrollHandle::default(),
             placeholders,
             loaded_group_path: String::new(),
@@ -235,10 +271,14 @@ impl Editor {
             loading: false,
             load_failed: false,
             saving: false,
+            connect_after_save: false,
             error: None,
             session,
             connection_test: ConnectionTestState::default(),
-        }
+        };
+        // A new form's password login can reuse its password for sudo.
+        editor.refresh_sudo_password_placeholder(window, cx);
+        editor
     }
 
     /// Reads trimmed field text, leaving the port default to [`build_draft`].
@@ -310,6 +350,7 @@ impl Editor {
         self.set_field(&self.port, port, window, cx);
         self.set_field(&self.username, draft.username.clone(), window, cx);
         self.set_field(&self.key_path, draft.key_path.clone(), window, cx);
+        self.vault_keys.reset_for_draft();
         self.set_field(
             &self.certificate_path,
             draft.certificate_path.clone(),
@@ -407,7 +448,8 @@ impl Editor {
         });
     }
 
-    /// Points the sudo field at the saved sudo password or at a new one.
+    /// Points the sudo field at the saved sudo password, at the login
+    /// password a password sign-in could reuse, or at a new one.
     pub(super) fn refresh_sudo_password_placeholder(
         &self,
         window: &mut Window,
@@ -415,12 +457,20 @@ impl Editor {
     ) {
         let placeholder = if self.saved_sudo_password_available && !self.clear_sudo_password {
             self.placeholders.saved_sudo_password.clone()
+        } else if self.auth == AuthKind::Password {
+            self.placeholders.sudo_password_fallback.clone()
         } else {
             self.placeholders.sudo_password.clone()
         };
         self.sudo_password.update(cx, |state, cx| {
             state.set_placeholder(placeholder, window, cx)
         });
+    }
+
+    /// Whether an enabled hop is typed in and signs in with a password, so
+    /// the form must still offer to remember it under a key or agent login.
+    pub(super) fn has_manual_password_jump_host(&self) -> bool {
+        self.jump_hosts.has_manual_password_hop()
     }
 
     fn set_field(

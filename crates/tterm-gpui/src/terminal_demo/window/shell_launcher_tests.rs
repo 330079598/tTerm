@@ -398,6 +398,9 @@ fn ssh_summary(id: &str, name: &str) -> SavedSshProfileSummary {
         host: Some("10.0.0.5".to_string()),
         port: Some(2222),
         group_path: Some("Production".to_string()),
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     }
 }
 
@@ -1367,6 +1370,9 @@ fn same_endpoint_fixture(visual: &mut VisualTestContext, port: u16) -> SameEndpo
         host: Some("127.0.0.1".into()),
         port: Some(port),
         group_path: None,
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     };
     let quick = RecentQuickConnectTarget::new("deploy", "127.0.0.1", port, 9);
     install_recent_history(

@@ -131,6 +131,9 @@ mod tests {
             host: Some(format!("{id}.example")),
             port: Some(22),
             group_path: Some("Production".into()),
+            auth_method: None,
+            use_jump_host: None,
+            jump_hosts: Vec::new(),
         }
     }
 

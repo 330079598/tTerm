@@ -2,10 +2,14 @@
 //!
 //! Search and grouping use the shared core rules the Tauri connections panel
 //! uses, so both clients find and arrange the same connections. Only display
-//! metadata is kept here; no secret is read or retained.
+//! metadata is kept here; no secret is read or retained. The groups the user
+//! collapsed are part of that view, so they are read and written through the
+//! shared app state and survive a reopen.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+use gpui_kit::{Context, Window};
 use tterm_core::connections::profile_groups::{
     GroupNode, GroupTree, build_group_tree, normalize_group_path, visible_tree_profiles,
 };
@@ -16,10 +20,13 @@ use tterm_core::connections::profile_search::{profile_matches_query, rank_profil
 use tterm_core::profiles::launch::SavedSshProfileSummary;
 use tterm_core::profiles::types::{ProfileGroup, SavedProfile};
 
+use super::SavedConnectionsUi;
+
 mod body;
 pub(super) mod navigation;
 #[cfg(test)]
 mod navigation_tests;
+mod row;
 mod search;
 mod sort_store;
 #[cfg(test)]
@@ -73,6 +80,10 @@ impl ProfileSort {
 pub(super) struct ListingOptions {
     pub(super) sort: ProfileSort,
     pub(super) recents: Vec<RecentProfile>,
+    /// The groups the picker opens collapsed. A test injects them beside the
+    /// order and recents; the window reads the stored set on its own so a
+    /// group toggled before that read finishes is not overwritten.
+    pub(super) collapsed_keys: Vec<String>,
 }
 
 /// One saved connection with the metadata-only projection the core rules use.
@@ -284,6 +295,27 @@ impl ProfileListing {
         self.collapsed.contains(key)
     }
 
+    /// The groups the user collapsed, in a stable order so the stored set and
+    /// its comparisons do not depend on hash iteration.
+    pub(super) fn collapsed_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.collapsed.iter().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    /// Replaces the collapsed groups, reporting whether the visible rows
+    /// changed. An identical set changes nothing, so a late read cannot move
+    /// the selection.
+    pub(super) fn set_collapsed_keys(&mut self, keys: Vec<String>) -> bool {
+        let next: HashSet<String> = keys.into_iter().collect();
+        if next == self.collapsed {
+            return false;
+        }
+        self.collapsed = next;
+        self.refresh_visible();
+        true
+    }
+
     pub(super) fn roots(&self) -> &[GroupNode] {
         &self.tree.roots
     }
@@ -364,5 +396,127 @@ pub(super) fn load_options() -> ListingOptions {
         eprintln!("tterm-gpui: failed to read recent saved connections: {error}");
         Vec::new()
     });
-    ListingOptions { sort, recents }
+    ListingOptions {
+        sort,
+        recents,
+        collapsed_keys: read_collapsed_group_keys(),
+    }
+}
+
+/// Reads the groups the user collapsed. The app state is optional, so a
+/// missing or unreadable value opens every group instead of failing the load.
+fn read_collapsed_group_keys() -> Vec<String> {
+    tterm_core::db::read(tterm_core::app_state::collapsed_profile_group_keys).unwrap_or_else(
+        |error| {
+            eprintln!("tterm-gpui: failed to read the collapsed profile groups: {error}");
+            Vec::new()
+        },
+    )
+}
+
+impl SavedConnectionsUi {
+    /// Reads the stored collapsed groups without blocking the window.
+    ///
+    /// The read finishes after the first paint, so it is dropped once the user
+    /// toggled a group in this opening; their choice wins over the stored one.
+    /// It goes through the same saved-browsing-state loader as the order and
+    /// the recents, so one function defines what an opening reads.
+    pub(in super::super) fn load_collapsed_groups(
+        &mut self,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(test)]
+        if let Some(options) = self.injected_listing_options.clone() {
+            self.apply_collapsed_keys(generation, &options.collapsed_keys, cx);
+            return;
+        }
+        #[cfg(test)]
+        if self.injected.is_some() {
+            return;
+        }
+        let services = Arc::clone(&self.services);
+        let load = async move { services.shared.runtime.spawn_blocking(load_options).await };
+        cx.spawn_in(window, async move |this, cx| {
+            let options = match load.await {
+                Ok(options) => options,
+                Err(error) => {
+                    eprintln!("tterm-gpui: failed to read the collapsed profile groups: {error}");
+                    return;
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.apply_collapsed_keys(generation, &options.collapsed_keys, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn apply_collapsed_keys(&mut self, generation: u64, keys: &[String], cx: &mut Context<Self>) {
+        if !self.open || generation != self.generation || self.collapsed_touched {
+            return;
+        }
+        if self.listing.set_collapsed_keys(keys.to_vec()) {
+            self.settle_selection(cx);
+            cx.notify();
+        }
+    }
+
+    /// Collapses or expands one group and remembers the choice, reporting
+    /// whether the visible rows changed.
+    pub(super) fn toggle_group(&mut self, key: &str) -> bool {
+        if !self.listing.toggle_group(key) {
+            return false;
+        }
+        self.collapsed_touched = true;
+        self.save_collapsed_keys();
+        true
+    }
+
+    /// Writes the collapsed groups so the next opening shows the same tree.
+    /// Tests that injected their options never touch the shared database.
+    fn save_collapsed_keys(&self) {
+        #[cfg(test)]
+        if self.injected_listing_options.is_some() {
+            return;
+        }
+        let keys = self.listing.collapsed_keys();
+        let runtime = self.services.shared.runtime.clone();
+        runtime.spawn_blocking(move || {
+            let result = tterm_core::db::write(|transaction| {
+                tterm_core::app_state::set_collapsed_profile_group_keys(transaction, &keys)
+            });
+            if let Err(error) = result {
+                eprintln!("tterm-gpui: failed to save the collapsed profile groups: {error}");
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(super) fn collapsed_keys_for_test(&self) -> Vec<String> {
+        self.listing.collapsed_keys()
+    }
+
+    /// The metadata line one row renders, so a test can check the items the
+    /// Tauri row builds without reading painted text.
+    #[cfg(test)]
+    pub(super) fn metadata_items_for_test(&self, id: &str, cx: &gpui_kit::App) -> Vec<String> {
+        match self.listing.profile(id) {
+            Some(profile) => self.metadata_items(profile.summary(), cx),
+            None => Vec::new(),
+        }
+    }
+
+    /// Delivers a stored collapsed set as the background read would, so a test
+    /// can check that a toggle made first is not overwritten.
+    #[cfg(test)]
+    pub(super) fn load_collapsed_keys_for_test(
+        &mut self,
+        keys: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.generation;
+        self.apply_collapsed_keys(generation, &keys, cx);
+    }
 }

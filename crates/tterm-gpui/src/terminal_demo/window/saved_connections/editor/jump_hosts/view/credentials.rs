@@ -5,16 +5,18 @@
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, Entity, Role, div, px};
+use gpui_kit::{AnyElement, Context, Div, Entity, Role, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::password_input::{PasswordOptions, password_input};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::super::super::super::SavedConnectionsUi;
 use super::super::super::super::profile::AuthKind;
+use super::super::super::state::Editor;
 use super::super::super::view::section_label;
 use super::super::state::{JumpHostPathField, JumpHostRowState};
 use super::{jump_field_hint, jump_host_field_id, jump_labeled_control, jump_labeled_input};
@@ -36,9 +38,11 @@ impl SavedConnectionsUi {
         cx: &mut Context<Self>,
         index: usize,
         row: &JumpHostRowState,
-        disabled: bool,
+        editor: &Editor,
+        window: &Window,
     ) -> Div {
         let theme = self.theme;
+        let disabled = editor.saving;
         div()
             .flex()
             .flex_col()
@@ -68,7 +72,7 @@ impl SavedConnectionsUi {
                 theme,
             ))
             .child(self.jump_host_auth_picker(cx, index, row, disabled))
-            .child(self.jump_host_auth_details(cx, index, row, disabled))
+            .child(self.jump_host_auth_details(cx, index, row, editor, window))
     }
 
     /// The four sign-in methods a hop can use.
@@ -130,18 +134,15 @@ impl SavedConnectionsUi {
         cx: &mut Context<Self>,
         index: usize,
         row: &JumpHostRowState,
-        disabled: bool,
+        editor: &Editor,
+        window: &Window,
     ) -> AnyElement {
         match row.draft.auth {
-            AuthKind::Password => jump_labeled_input(
-                jump_host_field_id(index, "password"),
-                self.text(cx, keys::CONNECTION_PASSWORD),
-                &row.password,
-                self.theme,
-            )
-            .into_any_element(),
+            AuthKind::Password => self
+                .jump_host_password_field(cx, index, row, editor, window)
+                .into_any_element(),
             AuthKind::Key => self
-                .jump_host_key_fields(cx, index, row, disabled)
+                .jump_host_key_fields(cx, index, row, editor.saving, window)
                 .into_any_element(),
             AuthKind::Agent => jump_hint_box(
                 jump_host_field_id(index, "agent-hint"),
@@ -156,6 +157,60 @@ impl SavedConnectionsUi {
         }
     }
 
+    /// A hop's password, the badge that says the vault already has it and the
+    /// hint that explains leaving the field empty. Any typed value replaces
+    /// the stored one on the next save.
+    fn jump_host_password_field(
+        &self,
+        cx: &mut Context<Self>,
+        index: usize,
+        row: &JumpHostRowState,
+        editor: &Editor,
+        window: &Window,
+    ) -> Div {
+        let theme = self.theme;
+        let label = self.text(cx, keys::CONNECTION_PASSWORD);
+        let saved = row.saved_password_available
+            && editor.remember_password
+            && row.password.read(cx).value().is_empty();
+        let mut label_row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(section_label(theme, label.clone()));
+        if saved {
+            label_row =
+                label_row.child(self.saved_badge(cx, jump_host_field_id(index, "saved-password")));
+        }
+        let field_id = jump_host_field_id(index, "password");
+        let selector = field_id.clone();
+        let mut column = div().flex().flex_col().gap(px(6.0)).child(label_row).child(
+            div()
+                .id(field_id)
+                .debug_selector(move || selector.clone())
+                .aria_label(label)
+                .child(password_input(
+                    format!("{}-reveal", jump_host_field_id(index, "password")),
+                    &row.password,
+                    PasswordOptions {
+                        disabled: editor.saving,
+                        theme: Some(theme),
+                        ..PasswordOptions::default()
+                    },
+                    window,
+                    cx,
+                )),
+        );
+        if saved {
+            column = column.child(jump_field_hint(
+                jump_host_field_id(index, "saved-password-hint"),
+                self.text(cx, keys::CONNECTION_SAVED_PASSWORD_HINT),
+                theme,
+            ));
+        }
+        column
+    }
+
     /// A hop's key file, its passphrase and its certificate.
     fn jump_host_key_fields(
         &self,
@@ -163,24 +218,35 @@ impl SavedConnectionsUi {
         index: usize,
         row: &JumpHostRowState,
         disabled: bool,
+        window: &Window,
     ) -> Div {
         let theme = self.theme;
         div()
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child(self.jump_path_field(
+            .child(self.jump_private_key_field(
                 cx,
                 index,
-                JumpHostPathField::KeyPath,
-                self.text(cx, keys::CONNECTION_PRIVATE_KEY_PATH),
-                &row.key_path,
+                row.key_path_input(),
+                row.vault_chosen(),
                 disabled,
             ))
-            .child(jump_labeled_input(
+            .child(jump_labeled_control(
                 jump_host_field_id(index, "key-passphrase"),
                 self.text(cx, keys::SSH_PRIVATE_KEY_PASSPHRASE),
-                &row.key_passphrase,
+                password_input(
+                    format!("{}-reveal", jump_host_field_id(index, "key-passphrase")),
+                    &row.key_passphrase,
+                    PasswordOptions {
+                        disabled,
+                        theme: Some(theme),
+                        ..PasswordOptions::default()
+                    },
+                    window,
+                    cx,
+                )
+                .into_any_element(),
                 theme,
             ))
             .child(self.jump_path_field(

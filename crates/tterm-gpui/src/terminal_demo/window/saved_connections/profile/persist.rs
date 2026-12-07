@@ -165,21 +165,26 @@ pub(super) fn build_profile(
     };
 
     // Credentials belong to the endpoint they were entered for: changing the
-    // address without typing a new password turns remembering off.
-    let remember_password = if (identity_changed && draft.draft.password.is_empty())
-        || draft.draft.auth != AuthKind::Password
-    {
-        false
-    } else {
-        draft.draft.remember_password
-    };
+    // address without typing a new password turns the main password off. A
+    // typed-in hop keeps remembering on, because the service stores a hop's
+    // password only while the profile remembers.
+    let has_password_jump = draft.draft.use_jump_host
+        && draft
+            .draft
+            .jump_hosts
+            .iter()
+            .any(|hop| hop.profile_id.trim().is_empty() && hop.auth == AuthKind::Password);
+    let main_remembers = draft.draft.auth == AuthKind::Password
+        && !(identity_changed && draft.draft.password.is_empty());
+    let remember_password = draft.draft.remember_password && (main_remembers || has_password_jump);
     let keep_password = draft.draft.auth == AuthKind::Password
-        && remember_password
+        && main_remembers
+        && draft.draft.remember_password
         && !draft.draft.password.is_empty();
     let ignore_saved_password = identity_changed
         || draft.draft.ignore_saved_password
         || (draft.draft.auth == AuthKind::Password
-            && !remember_password
+            && !draft.draft.remember_password
             && draft.draft.saved_password_available
             && draft.draft.password.is_empty());
     let clear_sudo_password = draft.draft.clear_sudo_password
@@ -402,8 +407,10 @@ pub(super) fn draft_from_profile(
         .any(|key| key == &profile.id || (!name_key.is_empty() && key == name_key));
     let sudo_key = tterm_core::core::session::types::sudo_secret_key(&profile.id);
     let saved_sudo_password_available = saved_keys.iter().any(|key| key == &sudo_key);
-    let remember_password =
-        profile.remember_password || (auth == AuthKind::Password && saved_password_available);
+    let jump_hosts = draft_jump_hosts(&profile.jump_hosts, profile, saved_keys);
+    let remember_password = profile.remember_password
+        || (auth == AuthKind::Password && saved_password_available)
+        || jump_hosts.iter().any(|hop| hop.saved_password_available);
     Ok(ProfileDraft {
         id: Some(profile.id.clone()),
         name: profile.name.clone(),
@@ -430,7 +437,7 @@ pub(super) fn draft_from_profile(
         clear_sudo_password: false,
         saved_sudo_password_available,
         use_jump_host: profile.uses_jump_host(),
-        jump_hosts: draft_jump_hosts(&profile.jump_hosts),
+        jump_hosts,
         proxy: profile.proxy.clone(),
         keepalive_interval_secs: profile.keepalive_interval_secs.to_string(),
         keepalive_count_max: profile.keepalive_count_max.to_string(),
@@ -450,24 +457,68 @@ pub(super) fn draft_from_profile(
 }
 
 /// The form's hops, with a stable row id derived from the stored order and no
-/// secret read back.
-fn draft_jump_hosts(hosts: &[SavedJumpHost]) -> Vec<JumpHostDraft> {
+/// secret read back. Each typed-in password hop also learns whether the vault
+/// already holds its password, so the form can say so instead of asking again.
+fn draft_jump_hosts(
+    hosts: &[SavedJumpHost],
+    profile: &SavedProfile,
+    saved_keys: &[String],
+) -> Vec<JumpHostDraft> {
     hosts
         .iter()
         .enumerate()
-        .map(|(index, jump)| JumpHostDraft {
-            id: format!("jump-{}", index + 1),
-            host: jump.host.clone(),
-            port: jump.port.to_string(),
-            username: jump.username.clone(),
-            auth: AuthKind::from_jump_host(Some(jump.auth_method.as_str())),
-            password: String::new(),
-            key_path: jump.private_key_path.clone().unwrap_or_default(),
-            key_passphrase: String::new(),
-            certificate_path: jump.certificate_path.clone().unwrap_or_default(),
-            profile_id: jump.profile_id.clone().unwrap_or_default(),
+        .map(|(index, jump)| {
+            let auth = AuthKind::from_jump_host(Some(jump.auth_method.as_str()));
+            let profile_id = jump.profile_id.clone().unwrap_or_default();
+            let saved_password_available = auth == AuthKind::Password
+                && profile_id.trim().is_empty()
+                && jump_host_password_saved(profile, jump, saved_keys);
+            JumpHostDraft {
+                id: format!("jump-{}", index + 1),
+                host: jump.host.clone(),
+                port: jump.port.to_string(),
+                username: jump.username.clone(),
+                auth,
+                password: String::new(),
+                key_path: jump.private_key_path.clone().unwrap_or_default(),
+                key_passphrase: String::new(),
+                certificate_path: jump.certificate_path.clone().unwrap_or_default(),
+                profile_id,
+                saved_password_available,
+            }
         })
         .collect()
+}
+
+/// Whether the vault holds one hop's password under either key a connection
+/// reads: the profile id the service writes today, or the profile name older
+/// saves used.
+fn jump_host_password_saved(
+    profile: &SavedProfile,
+    jump: &SavedJumpHost,
+    saved_keys: &[String],
+) -> bool {
+    let by_id = tterm_core::core::session::types::jump_host_identity_secret_key(
+        Some(profile.id.as_str()),
+        profile.name.as_str(),
+        &jump.host,
+        jump.port,
+        &jump.username,
+    );
+    if saved_keys.iter().any(|key| key == &by_id) {
+        return true;
+    }
+    if profile.name.trim().is_empty() {
+        return false;
+    }
+    let by_name = tterm_core::core::session::types::jump_host_identity_secret_key(
+        None,
+        profile.name.as_str(),
+        &jump.host,
+        jump.port,
+        &jump.username,
+    );
+    saved_keys.iter().any(|key| key == &by_name)
 }
 
 /// The sign-in methods this form can represent; any other stored method is

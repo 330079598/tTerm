@@ -18,6 +18,7 @@ use super::SavedConnectionsUi;
 use super::profile::{AuthKind, DraftField, ProfileDraft};
 
 mod auth_view;
+mod duplicate;
 mod jump_hosts;
 #[cfg(test)]
 mod jump_proxy_tests;
@@ -31,11 +32,16 @@ pub(super) mod state;
 pub(super) mod test_connection;
 #[cfg(test)]
 mod tests;
+mod vault_keys;
+#[cfg(test)]
+mod vault_keys_tests;
 mod view;
 
 use self::state::{Editor, EditorField, build_draft, invalid_field, normalize_encoding};
 
 pub(super) const EDITOR_GROUP_ID: &str = "saved-connections-editor-group";
+pub(super) const EDITOR_GROUP_OPTION_PREFIX: &str = "saved-connections-editor-group-option-";
+pub(super) const EDITOR_SAVE_AND_CONNECT_ID: &str = "saved-connections-editor-save-and-connect";
 pub(super) const EDITOR_AUTH_AGENT_ID: &str = "saved-connections-editor-auth-agent";
 pub(super) const EDITOR_AUTH_INTERACTIVE_ID: &str = "saved-connections-editor-auth-interactive";
 pub(super) const EDITOR_PASSWORD_ID: &str = "saved-connections-editor-password";
@@ -48,6 +54,11 @@ pub(super) const EDITOR_CERTIFICATE_PATH_ID: &str = "saved-connections-editor-ce
 pub(super) const EDITOR_CERTIFICATE_PATH_HINT_ID: &str =
     "saved-connections-editor-certificate-hint";
 pub(super) const EDITOR_BROWSE_KEY_ID: &str = "saved-connections-editor-browse-key";
+pub(super) const EDITOR_SAVE_KEY_TO_VAULT_ID: &str = "saved-connections-editor-save-key-to-vault";
+pub(super) const EDITOR_KEY_SOURCE_FILE_ID: &str = "saved-connections-editor-key-source-file";
+pub(super) const EDITOR_KEY_SOURCE_VAULT_ID: &str = "saved-connections-editor-key-source-vault";
+pub(super) const EDITOR_VAULT_KEY_HINT_ID: &str = "saved-connections-editor-vault-key-hint";
+pub(super) const EDITOR_VAULT_KEY_OPTION_PREFIX: &str = "saved-connections-editor-vault-key-";
 pub(super) const EDITOR_BROWSE_CERTIFICATE_ID: &str = "saved-connections-editor-browse-certificate";
 pub(super) const EDITOR_AGENT_HINT_ID: &str = "saved-connections-editor-agent-hint";
 pub(super) const EDITOR_INTERACTIVE_HINT_ID: &str = "saved-connections-editor-interactive-hint";
@@ -76,7 +87,7 @@ pub(super) fn encoding_option_id(encoding: &str) -> String {
 impl SavedConnectionsUi {
     /// Opens the blank form from the picker, keeping the picker beneath it.
     pub(super) fn open_new_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_editor(None, window, cx);
+        self.start_editor(None, false, window, cx);
     }
 
     /// Opens the new-connection form filled with what the launcher parsed, or
@@ -88,7 +99,7 @@ impl SavedConnectionsUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.start_editor(None, window, cx) {
+        if !self.start_editor(None, false, window, cx) {
             return;
         }
         let Some(draft) = draft else {
@@ -119,7 +130,7 @@ impl SavedConnectionsUi {
         if !self.profiles.iter().any(|profile| profile.id == id) {
             return;
         }
-        self.start_editor(Some(id), window, cx);
+        self.start_editor(Some(id), false, window, cx);
     }
 
     /// Opens the picker on one saved id and loads its edit form.
@@ -154,6 +165,7 @@ impl SavedConnectionsUi {
     fn start_editor(
         &mut self,
         id: Option<String>,
+        duplicate: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -171,10 +183,15 @@ impl SavedConnectionsUi {
             passphrase: self.text(cx, keys::CONNECTION_PASSPHRASE_PLACEHOLDER),
             sudo_password: self.text(cx, keys::CONNECTION_SUDO_PASSWORD_PLACEHOLDER),
             saved_sudo_password: self.text(cx, keys::CONNECTION_SUDO_PASSWORD_SAVED_PLACEHOLDER),
+            sudo_password_fallback: self.text(
+                cx,
+                keys::connection::CONNECTION_SUDO_PASSWORD_LOGIN_FALLBACK_PLACEHOLDER,
+            ),
             login_script: self.text(cx, keys::CONNECTION_LOGIN_SCRIPT_PLACEHOLDER),
         };
         let editing = id.is_some();
         let mut editor = Editor::new(id.clone(), placeholders, window, cx);
+        editor.duplicate = duplicate;
         editor.loading = editing;
         self.editor = Some(editor);
         self.editor_generation = self.editor_generation.wrapping_add(1);
@@ -186,6 +203,7 @@ impl SavedConnectionsUi {
         }
         cx.notify();
         self.start_editor_proxies(generation, window, cx);
+        self.start_editor_vault_keys(generation, window, cx);
         let Some(id) = id else {
             return true;
         };
@@ -218,18 +236,28 @@ impl SavedConnectionsUi {
         if !self.open || generation != self.editor_generation {
             return;
         }
-        let Some(editor) = self.editor.as_mut() else {
-            return;
+        let duplicate = {
+            let Some(editor) = self.editor.as_ref() else {
+                return;
+            };
+            if editor.id.as_deref() != Some(id) {
+                return;
+            }
+            editor.duplicate
         };
-        if editor.id.as_deref() != Some(id) {
-            return;
-        }
         match result {
             Ok(draft) => {
-                editor.error = None;
-                editor.apply_draft(draft, window, cx);
+                if duplicate {
+                    self.apply_duplicate_draft(draft, window, cx);
+                } else if let Some(editor) = self.editor.as_mut() {
+                    editor.error = None;
+                    editor.apply_draft(draft, window, cx);
+                }
             }
             Err(message) => {
+                let Some(editor) = self.editor.as_mut() else {
+                    return;
+                };
                 eprintln!(
                     "tterm-gpui: failed to load a saved SSH connection for editing: {message}"
                 );
@@ -255,7 +283,12 @@ impl SavedConnectionsUi {
 
     /// Switches the sign-in method without collecting a secret; the fields
     /// each method owns keep what the user typed.
-    pub(super) fn set_editor_auth(&mut self, auth: AuthKind, cx: &mut Context<Self>) {
+    pub(super) fn set_editor_auth(
+        &mut self,
+        auth: AuthKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
@@ -263,7 +296,26 @@ impl SavedConnectionsUi {
             return;
         }
         editor.auth = auth;
+        // The sudo hint names the login password only for a password login.
+        editor.refresh_sudo_password_placeholder(window, cx);
         editor.error = None;
+        cx.notify();
+    }
+
+    /// Typing a new sudo password unmarks a pending removal, as the reference
+    /// form does: the clear button only removes the stored one.
+    fn editor_sudo_password_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        if !editor.clear_sudo_password || editor.saving {
+            return;
+        }
+        if editor.sudo_password.read(cx).value().is_empty() {
+            return;
+        }
+        editor.clear_sudo_password = false;
+        editor.refresh_sudo_password_placeholder(window, cx);
         cx.notify();
     }
 
@@ -419,6 +471,24 @@ impl SavedConnectionsUi {
 
     /// Validates the visible fields once and saves through the profile model.
     pub(super) fn submit_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit_editor_with(false, window, cx);
+    }
+
+    /// Saves a new profile and opens it in a new tab once it is stored.
+    pub(super) fn submit_editor_and_connect(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_editor_with(true, window, cx);
+    }
+
+    fn submit_editor_with(
+        &mut self,
+        connect_after_save: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.open {
             return;
         }
@@ -450,6 +520,7 @@ impl SavedConnectionsUi {
         let generation = self.editor_generation;
         if let Some(editor) = self.editor.as_mut() {
             editor.saving = true;
+            editor.connect_after_save = connect_after_save;
             editor.error = None;
             // A test still dialling the draft this save replaces must not
             // paint its answer into the list that follows.
@@ -475,6 +546,26 @@ impl SavedConnectionsUi {
             });
         })
         .detach();
+    }
+
+    /// Fills the group path from one of the existing groups offered below it.
+    pub(super) fn set_editor_group_path(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        if editor.loading || editor.load_failed || editor.saving {
+            return;
+        }
+        editor
+            .group_path
+            .update(cx, |state, cx| state.set_value(path, window, cx));
+        editor.error = None;
+        cx.notify();
     }
 
     /// Shows a field's message and puts the keyboard in that field.
@@ -549,14 +640,19 @@ impl SavedConnectionsUi {
         editor.saving = false;
         match result {
             Ok(id) => {
+                let connect_after_save = editor.connect_after_save;
                 self.editor = None;
                 self.editor_generation = self.editor_generation.wrapping_add(1);
                 self.error = None;
-                self.loading = true;
-                self.select_after_load = Some(id);
-                self.focus_handle.focus(window, cx);
-                cx.notify();
-                self.load(window, cx);
+                if connect_after_save {
+                    self.open_profile_in_tab(id, true, window, cx);
+                } else {
+                    self.loading = true;
+                    self.select_after_load = Some(id);
+                    self.focus_handle.focus(window, cx);
+                    cx.notify();
+                    self.load(window, cx);
+                }
             }
             Err(message) => {
                 eprintln!("tterm-gpui: failed to save a saved SSH connection: {message}");
@@ -581,6 +677,18 @@ impl SavedConnectionsUi {
         self.injected_editor_save = Some(result);
     }
 
+    /// Answers the next saved-profile open instead of loading and dialling it.
+    #[cfg(test)]
+    pub(super) fn set_profile_open_for_test(&mut self, result: Result<(), String>) {
+        self.injected_profile_open = Some(result);
+    }
+
+    /// The saved id the picker last asked the workspace to open.
+    #[cfg(test)]
+    pub(super) fn last_opened_profile_for_test(&self) -> Option<&str> {
+        self.last_opened_profile.as_deref()
+    }
+
     #[cfg(test)]
     pub(super) fn editor_is_open(&self) -> bool {
         self.editor.is_some()
@@ -589,6 +697,12 @@ impl SavedConnectionsUi {
     #[cfg(test)]
     pub(crate) fn editor_id_for_test(&self) -> Option<&str> {
         self.editor.as_ref().and_then(|editor| editor.id.as_deref())
+    }
+
+    /// Whether the open form is a copy that can only create a profile.
+    #[cfg(test)]
+    pub(super) fn editor_duplicate_for_test(&self) -> bool {
+        self.editor.as_ref().is_some_and(|editor| editor.duplicate)
     }
 
     #[cfg(test)]
@@ -632,6 +746,13 @@ impl SavedConnectionsUi {
         self.editor
             .as_ref()
             .and_then(|editor| editor.error.as_deref())
+    }
+
+    #[cfg(test)]
+    pub(super) fn editor_clear_sudo_password_for_test(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.clear_sudo_password)
     }
 
     #[cfg(test)]

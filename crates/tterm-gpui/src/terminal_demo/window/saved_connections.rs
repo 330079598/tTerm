@@ -1,10 +1,10 @@
 //! The singleton saved-SSH profile picker and its connection editor.
 //!
 //! Reading and selecting only change this overlay. A profile connects when the
-//! user presses Open or Enter, and then it opens in a new tab without replacing
-//! or reflowing the current pane tree. New and Edit stay inside the overlay:
-//! saving returns to the refreshed list and selects the saved id instead of
-//! opening a session.
+//! user presses Open or Enter, clicks a row's Connect action or double-clicks
+//! the row, and then it opens in a new tab without replacing or reflowing the
+//! current pane tree. New and Edit stay inside the overlay: saving returns to
+//! the refreshed list and selects the saved id instead of opening a session.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -52,6 +52,9 @@ pub(super) const NEW_BUTTON_ID: &str = "saved-connections-new";
 pub(super) const EMPTY_NEW_BUTTON_ID: &str = "saved-connections-empty-new";
 pub(super) const EDIT_BUTTON_ID: &str = "saved-connections-edit";
 pub(super) const ROW_EDIT_PREFIX: &str = "saved-connections-row-edit-";
+pub(super) const ROW_DUPLICATE_PREFIX: &str = "saved-connections-row-duplicate-";
+pub(super) const ROW_CONNECT_PREFIX: &str = "saved-connections-row-connect-";
+pub(super) const ROW_DELETE_PREFIX: &str = "saved-connections-row-delete-";
 pub(super) const EDITOR_DIALOG_ID: &str = "saved-connections-editor-dialog";
 pub(super) const EDITOR_NAME_ID: &str = "saved-connections-editor-name";
 pub(super) const EDITOR_HOST_ID: &str = "saved-connections-editor-host";
@@ -102,6 +105,9 @@ pub(super) struct SavedConnectionsUi {
     /// A sort chosen in this opening must not be overwritten by the stored one
     /// when its asynchronous read finishes.
     sort_touched: bool,
+    /// A group toggled in this opening must not be overwritten by the stored
+    /// collapsed set when its asynchronous read finishes.
+    collapsed_touched: bool,
     #[cfg(test)]
     injected_listing_options: Option<listing::ListingOptions>,
     editor: Option<editor::state::Editor>,
@@ -117,6 +123,12 @@ pub(super) struct SavedConnectionsUi {
     injected_editor_load: Option<Result<profile::ProfileDraft, String>>,
     #[cfg(test)]
     injected_editor_save: Option<Result<String, String>>,
+    /// The answer the next saved-profile open reports without dialling a host.
+    #[cfg(test)]
+    injected_profile_open: Option<Result<(), String>>,
+    /// The saved id the picker last asked the workspace to open.
+    #[cfg(test)]
+    last_opened_profile: Option<String>,
     /// The draft the last Save submitted, so a test can check what an edit
     /// writes without a database.
     #[cfg(test)]
@@ -175,6 +187,7 @@ impl SavedConnectionsUi {
             _key_interceptor: None,
             group_focus: HashMap::new(),
             sort_touched: false,
+            collapsed_touched: false,
             #[cfg(test)]
             injected_listing_options: None,
             editor: None,
@@ -185,6 +198,10 @@ impl SavedConnectionsUi {
             injected_editor_load: None,
             #[cfg(test)]
             injected_editor_save: None,
+            #[cfg(test)]
+            injected_profile_open: None,
+            #[cfg(test)]
+            last_opened_profile: None,
             #[cfg(test)]
             submitted_editor_draft: None,
             import: None,
@@ -276,6 +293,7 @@ impl SavedConnectionsUi {
         self.select_after_load = None;
         self.edit_after_load = None;
         self.sort_touched = false;
+        self.collapsed_touched = false;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.open_search(window, cx);
@@ -283,6 +301,7 @@ impl SavedConnectionsUi {
         cx.notify();
         self.load(window, cx);
         self.load_listing_options(generation, window, cx);
+        self.load_collapsed_groups(generation, window, cx);
     }
 
     /// Hides the overlay without restoring focus, for another route taking over.
@@ -540,6 +559,41 @@ impl SavedConnectionsUi {
         let Some(id) = self.active_profile_id() else {
             return;
         };
+        self.open_profile_in_tab(id, false, window, cx);
+    }
+
+    /// Opens a saved id in a new tab and dismisses the picker on success.
+    ///
+    /// A failure keeps the picker open with an actionable message. The
+    /// `reload_on_failure` caller re-reads the list, because its row may have
+    /// changed underneath it, such as a profile that was just saved.
+    fn open_profile_in_tab(
+        &mut self,
+        id: String,
+        reload_on_failure: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(test)]
+        {
+            self.last_opened_profile = Some(id.clone());
+        }
+        #[cfg(test)]
+        if let Some(result) = self.injected_profile_open.take() {
+            self.opening = false;
+            match result {
+                Ok(()) => self.dismiss(cx),
+                Err(_) => {
+                    self.error = Some(self.text(cx, keys::SAVED_CONNECTIONS_OPEN_FAILED));
+                    if reload_on_failure {
+                        self.loading = true;
+                        self.load(window, cx);
+                    }
+                    cx.notify();
+                }
+            }
+            return;
+        }
         let Some(workspace) = self.workspace.upgrade() else {
             self.error = Some(self.text(cx, keys::SAVED_CONNECTIONS_OPEN_FAILED));
             cx.notify();
@@ -554,18 +608,24 @@ impl SavedConnectionsUi {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if !this.open || this.generation != generation {
-                    return;
-                }
-                this.opening = false;
-                if let Err(error) = result {
-                    eprintln!("tterm-gpui: failed to open the saved SSH profile: {error}");
-                    this.error = Some(this.text(cx, keys::SAVED_CONNECTIONS_OPEN_FAILED));
-                    cx.notify();
-                } else {
-                    this.dismiss(cx);
-                }
+            let _ = cx.update(|window, app| {
+                let _ = this.update(app, |this, cx| {
+                    if !this.open || this.generation != generation {
+                        return;
+                    }
+                    this.opening = false;
+                    if let Err(error) = result {
+                        eprintln!("tterm-gpui: failed to open the saved SSH profile: {error}");
+                        this.error = Some(this.text(cx, keys::SAVED_CONNECTIONS_OPEN_FAILED));
+                        if reload_on_failure {
+                            this.loading = true;
+                            this.load(window, cx);
+                        }
+                        cx.notify();
+                    } else {
+                        this.dismiss(cx);
+                    }
+                });
             });
         })
         .detach();

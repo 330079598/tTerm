@@ -12,19 +12,19 @@ use super::super::profile::{AuthKind, JumpHostDraft, ProfileDraft};
 use super::super::{
     EDIT_BUTTON_ID, EDITOR_AUTH_KEY_ID, EDITOR_AUTH_PASSWORD_ID, EDITOR_CANCEL_ID,
     EDITOR_KEY_PATH_ID, EDITOR_SAVE_ID, EMPTY_NEW_BUTTON_ID, NEW_BUTTON_ID, OPEN_BUTTON_ID,
-    SavedConnectionsUi,
+    ROW_DUPLICATE_PREFIX, SavedConnectionsUi,
 };
 use super::state::{EditorField, EditorValues, build_draft, group_path_changed, invalid_field};
 use super::{
     EDITOR_AGENT_FORWARD_ID, EDITOR_AGENT_HINT_ID, EDITOR_AUTH_AGENT_ID,
     EDITOR_AUTH_INTERACTIVE_ID, EDITOR_BROWSE_CERTIFICATE_ID, EDITOR_BROWSE_KEY_ID,
     EDITOR_CERTIFICATE_PATH_HINT_ID, EDITOR_CERTIFICATE_PATH_ID, EDITOR_ENCODING_DESC_ID,
-    EDITOR_ENCODING_ID, EDITOR_GROUP_ID, EDITOR_INTERACTIVE_HINT_ID, EDITOR_KEEPALIVE_COUNT_ID,
-    EDITOR_KEEPALIVE_DESC_ID, EDITOR_KEEPALIVE_INTERVAL_ID, EDITOR_KEY_PASSPHRASE_ID,
-    EDITOR_PASSWORD_ID, EDITOR_REMEMBER_PASSWORD_ID, EDITOR_SAVED_PASSWORD_HINT_ID,
-    EDITOR_SAVED_PASSWORD_ID, EDITOR_SUDO_AUTOFILL_ID, EDITOR_SUDO_HINT_ID,
-    EDITOR_SUDO_PASSWORD_BADGE_ID, EDITOR_SUDO_PASSWORD_CLEAR_ID, EDITOR_SUDO_PASSWORD_ID,
-    encoding_option_id,
+    EDITOR_ENCODING_ID, EDITOR_GROUP_ID, EDITOR_GROUP_OPTION_PREFIX, EDITOR_INTERACTIVE_HINT_ID,
+    EDITOR_KEEPALIVE_COUNT_ID, EDITOR_KEEPALIVE_DESC_ID, EDITOR_KEEPALIVE_INTERVAL_ID,
+    EDITOR_KEY_PASSPHRASE_ID, EDITOR_PASSWORD_ID, EDITOR_REMEMBER_PASSWORD_ID,
+    EDITOR_SAVE_AND_CONNECT_ID, EDITOR_SAVED_PASSWORD_HINT_ID, EDITOR_SAVED_PASSWORD_ID,
+    EDITOR_SUDO_AUTOFILL_ID, EDITOR_SUDO_HINT_ID, EDITOR_SUDO_PASSWORD_BADGE_ID,
+    EDITOR_SUDO_PASSWORD_CLEAR_ID, EDITOR_SUDO_PASSWORD_ID, encoding_option_id,
 };
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
@@ -80,6 +80,9 @@ fn summary(id: &str, name: &str, port: u16) -> SavedSshProfileSummary {
         host: Some("host.example".to_string()),
         port: Some(port),
         group_path: None,
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     }
 }
 
@@ -194,6 +197,14 @@ fn sudo_placeholder(harness: &Harness<'_>) -> String {
             .placeholder()
             .to_string()
     })
+}
+
+/// The editor's own pending sudo-password removal flag, before Save reads
+/// the fields and folds a typed value into it.
+fn clear_sudo_password_flag(harness: &Harness<'_>) -> bool {
+    harness
+        .visual
+        .read(|cx| picker(&harness.root, cx).editor_clear_sudo_password_for_test())
 }
 
 fn blank_values() -> EditorValues {
@@ -520,6 +531,15 @@ fn the_four_auth_methods_show_their_own_fields(cx: &mut TestAppContext) {
     assert!(is_laid_out(harness.visual, EDITOR_CERTIFICATE_PATH_ID));
     assert!(!is_laid_out(harness.visual, EDITOR_PASSWORD_ID));
     assert_eq!(editor_values(&harness).auth, AuthKind::Key);
+    assert_eq!(
+        sudo_placeholder(&harness),
+        "Optional",
+        "a key login has no login password sudo could reuse"
+    );
+    assert!(
+        !is_laid_out(harness.visual, EDITOR_REMEMBER_PASSWORD_ID),
+        "a key login with no password hop has nothing to remember"
+    );
 
     click(harness.visual, EDITOR_AUTH_AGENT_ID);
     assert!(is_laid_out(harness.visual, EDITOR_AGENT_HINT_ID));
@@ -536,6 +556,10 @@ fn the_four_auth_methods_show_their_own_fields(cx: &mut TestAppContext) {
     assert!(!is_laid_out(harness.visual, EDITOR_AGENT_HINT_ID));
     assert_eq!(editor_values(&harness).auth, AuthKind::Password);
     assert_eq!(editor_draft(&harness).auth, AuthKind::Password);
+    assert_eq!(
+        sudo_placeholder(&harness),
+        "Optional, the login password is used if empty"
+    );
 
     // A save submits the method that is selected.
     harness.visual.update(|_, cx| {
@@ -608,6 +632,11 @@ fn a_saved_password_is_shown_and_ignored_once_a_new_one_is_typed(cx: &mut TestAp
     assert_eq!(values.password, "swordfish");
     assert!(values.ignore_saved_password);
     assert_eq!(editor_draft(&harness).password, "swordfish");
+    assert!(
+        !is_laid_out(harness.visual, EDITOR_SAVED_PASSWORD_ID),
+        "a typed password hides the saved badge at once"
+    );
+    assert!(!is_laid_out(harness.visual, EDITOR_SAVED_PASSWORD_HINT_ID));
 
     // Turning remembering off keeps the typed password out of the vault.
     click(harness.visual, EDITOR_REMEMBER_PASSWORD_ID);
@@ -617,6 +646,10 @@ fn a_saved_password_is_shown_and_ignored_once_a_new_one_is_typed(cx: &mut TestAp
     let draft = editor_draft(&harness);
     assert!(!draft.remember_password);
     assert!(draft.ignore_saved_password);
+    assert!(
+        !is_laid_out(harness.visual, EDITOR_SAVED_PASSWORD_ID),
+        "remembering off stops claiming the stored password is used"
+    );
 
     // Clearing the field while remembering is off no longer asks for a new
     // password, but it still skips the saved one.
@@ -627,6 +660,7 @@ fn a_saved_password_is_shown_and_ignored_once_a_new_one_is_typed(cx: &mut TestAp
     let values = editor_values(&harness);
     assert!(values.password.is_empty());
     assert!(values.ignore_saved_password);
+    assert!(!is_laid_out(harness.visual, EDITOR_SAVED_PASSWORD_ID));
 
     click(harness.visual, EDITOR_REMEMBER_PASSWORD_ID);
     let values = editor_values(&harness);
@@ -635,6 +669,11 @@ fn a_saved_password_is_shown_and_ignored_once_a_new_one_is_typed(cx: &mut TestAp
         !values.ignore_saved_password,
         "an empty field with remembering on uses the saved password again"
     );
+    assert!(
+        is_laid_out(harness.visual, EDITOR_SAVED_PASSWORD_ID),
+        "the empty field and remembering on show the stored password again"
+    );
+    assert!(is_laid_out(harness.visual, EDITOR_SAVED_PASSWORD_HINT_ID));
 }
 
 #[gpui_kit::test]
@@ -737,6 +776,11 @@ fn agent_forward_and_sudo_autofill_follow_their_switches(cx: &mut TestAppContext
     scroll_body(&mut harness, 300.0);
     assert!(is_laid_out(harness.visual, EDITOR_SUDO_AUTOFILL_ID));
     assert!(is_laid_out(harness.visual, EDITOR_SUDO_PASSWORD_ID));
+    assert_eq!(
+        sudo_placeholder(&harness),
+        "Optional, the login password is used if empty",
+        "a password login can reuse its password for sudo"
+    );
     focus_field(&mut harness, EditorField::SudoPassword);
     harness.visual.simulate_input("hunter2");
     assert_eq!(editor_values(&harness).sudo_password, "hunter2");
@@ -794,12 +838,23 @@ fn a_saved_sudo_password_can_be_cleared(cx: &mut TestAppContext) {
     assert_eq!(sudo_placeholder(&harness), "Optional");
     assert!(is_laid_out(harness.visual, EDITOR_SUDO_HINT_ID));
 
-    // Typing a new sudo password unmarks the removal.
+    // Typing a new sudo password unmarks the removal at once, so the field
+    // shows the stored password again and its hint explains it.
+    assert!(clear_sudo_password_flag(&harness));
     focus_field(&mut harness, EditorField::SudoPassword);
     harness.visual.simulate_input("new-secret");
     let values = editor_values(&harness);
     assert!(!values.clear_sudo_password);
     assert_eq!(values.sudo_password, "new-secret");
+    assert!(
+        !clear_sudo_password_flag(&harness),
+        "typing a replacement clears the removal immediately"
+    );
+    assert!(
+        is_laid_out(harness.visual, EDITOR_SUDO_PASSWORD_BADGE_ID),
+        "a typed replacement keeps the stored password available"
+    );
+    assert_eq!(sudo_placeholder(&harness), "Saved, leave empty to keep it");
 }
 
 #[gpui_kit::test]
@@ -1133,5 +1188,185 @@ fn the_launcher_new_connection_opens_a_blank_editor_for_unparsed_text(cx: &mut T
             values.port, "22",
             "an unparsed query keeps the default port"
         );
+    });
+}
+
+#[gpui_kit::test]
+fn duplicating_a_profile_loads_a_copy_that_saves_as_new(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(vec![summary("source", "Alpha", 2222)]), cx);
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("source".to_string()),
+                name: "Alpha".to_string(),
+                host: "alpha.example".to_string(),
+                port: "2222".to_string(),
+                username: "alice".to_string(),
+                auth: AuthKind::Key,
+                key_path: "~/.ssh/id_ed25519".to_string(),
+                group_path: "Prod / Web".to_string(),
+                group_changed: false,
+                saved_password_available: true,
+                saved_sudo_password_available: true,
+                use_jump_host: true,
+                jump_hosts: vec![JumpHostDraft {
+                    id: "hop-1".to_string(),
+                    host: "bastion.example".to_string(),
+                    username: "jump".to_string(),
+                    saved_password_available: true,
+                    ..JumpHostDraft::default()
+                }],
+                ..ProfileDraft::default()
+            }));
+            picker.set_editor_save_for_test(Ok("copy-of-alpha".to_string()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, FIRST_ROW);
+    let duplicate = selector(format!("{ROW_DUPLICATE_PREFIX}0"));
+    assert!(
+        is_laid_out(harness.visual, duplicate),
+        "the selected row offers Copy between Edit and Delete"
+    );
+    click(harness.visual, duplicate);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        assert!(picker.editor_is_open());
+        assert!(picker.editor_duplicate_for_test());
+        assert_eq!(
+            picker.editor_id_for_test(),
+            None,
+            "a copy must not carry the source id"
+        );
+        let values = picker.editor_values_for_test(cx).expect("editor values");
+        assert_eq!(values.name, "Copy of Alpha");
+        assert_eq!(values.host, "alpha.example");
+        assert_eq!(values.port, "2222");
+        assert_eq!(values.username, "alice");
+        assert!(matches!(values.auth, AuthKind::Key));
+        assert_eq!(values.key_path, "~/.ssh/id_ed25519");
+        assert_eq!(values.group_path, "Prod / Web");
+        assert!(values.group_changed, "the copy keeps the source group");
+        assert!(!values.saved_password_available);
+        assert!(!values.saved_sudo_password_available);
+        assert!(!values.ignore_saved_password);
+        assert!(!values.clear_sudo_password);
+        assert_eq!(values.jump_hosts.len(), 1);
+        assert!(!values.jump_hosts[0].saved_password_available);
+    });
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(
+                Ok(vec![
+                    summary("source", "Alpha", 2222),
+                    summary("copy-of-alpha", "Copy of Alpha", 2222),
+                ]),
+                cx,
+            );
+        });
+    });
+    click(harness.visual, EDITOR_SAVE_ID);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        assert!(!picker.editor_is_open());
+        let submitted = picker.submitted_editor_draft_for_test().expect("draft");
+        assert_eq!(
+            submitted.id, None,
+            "a saved copy must never overwrite the source"
+        );
+        assert_eq!(submitted.name, "Copy of Alpha");
+        assert_eq!(submitted.group_path, "Prod / Web");
+        assert!(submitted.group_changed);
+        assert_eq!(picker.selected_profile_id(), Some("copy-of-alpha"));
+    });
+}
+
+#[gpui_kit::test]
+fn save_and_connect_saves_a_new_profile_then_opens_it(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(Vec::new()), cx);
+            picker.set_editor_save_for_test(Ok("fresh".to_string()));
+            picker.set_profile_open_for_test(Ok(()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, EMPTY_NEW_BUTTON_ID);
+    focus_field(&mut harness, EditorField::Host);
+    harness.visual.simulate_input("fresh.example");
+    focus_field(&mut harness, EditorField::Username);
+    harness.visual.simulate_input("deploy");
+    assert!(
+        is_laid_out(harness.visual, EDITOR_SAVE_AND_CONNECT_ID),
+        "a new profile also offers Save & Connect"
+    );
+    click(harness.visual, EDITOR_SAVE_AND_CONNECT_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(!picker.editor_is_open());
+        assert!(
+            picker.last_opened_profile_for_test() == Some("fresh"),
+            "Save & Connect opens the id the save returned"
+        );
+        assert!(!picker.is_open(), "a successful open dismisses the picker");
+        let submitted = picker.submitted_editor_draft_for_test().expect("draft");
+        assert_eq!(submitted.id, None);
+        assert_eq!(submitted.name, "");
+    });
+}
+
+#[gpui_kit::test]
+fn existing_groups_are_offered_under_the_group_field(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    let mut prod = summary("prod", "Prod Box", 22);
+    prod.group_path = Some("Prod / Web".to_string());
+    let mut ops = summary("ops", "Ops Box", 22);
+    ops.group_path = Some("Ops".to_string());
+    let mut testing = summary("testing", "Test Box", 22);
+    testing.group_path = Some("Testing".to_string());
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(vec![prod, ops, testing]), cx);
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, NEW_BUTTON_ID);
+    let first = selector(format!("{EDITOR_GROUP_OPTION_PREFIX}0"));
+    let second = selector(format!("{EDITOR_GROUP_OPTION_PREFIX}1"));
+    let third = selector(format!("{EDITOR_GROUP_OPTION_PREFIX}2"));
+    assert!(is_laid_out(harness.visual, first));
+    assert!(is_laid_out(harness.visual, second));
+    assert!(is_laid_out(harness.visual, third));
+    click(harness.visual, first);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        let values = picker.editor_values_for_test(cx).expect("editor values");
+        assert_eq!(values.group_path, "Ops");
+        assert!(values.group_changed, "picking a group marks it changed");
+    });
+    // "Ops" is now the input, so it is no longer offered, and only groups
+    // that contain "web" survive the filter.
+    retype(&mut harness, EditorField::Group, "Ops", "web");
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    let first = selector(format!("{EDITOR_GROUP_OPTION_PREFIX}0"));
+    let second = selector(format!("{EDITOR_GROUP_OPTION_PREFIX}1"));
+    assert!(is_laid_out(harness.visual, first));
+    assert!(
+        !is_laid_out(harness.visual, second),
+        "the typed text filters the offered groups"
+    );
+    click(harness.visual, first);
+    harness.visual.update(|_, cx| {
+        let values = picker(&root, cx)
+            .editor_values_for_test(cx)
+            .expect("editor values");
+        assert_eq!(values.group_path, "Prod / Web");
+        assert!(values.group_changed);
     });
 }

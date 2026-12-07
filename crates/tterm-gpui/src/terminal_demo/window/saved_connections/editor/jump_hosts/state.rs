@@ -4,7 +4,7 @@
 //! reads the text the user sees and validation can focus one exact field.
 
 use gpui_kit::component::input::InputState;
-use gpui_kit::{App, AppContext as _, Context, Entity, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 use tterm_core::profiles::launch::SavedSshProfileSummary;
 
 use super::super::super::SavedConnectionsUi;
@@ -12,7 +12,7 @@ use super::super::super::profile::{AuthKind, DEFAULT_PORT, JumpHostDraft, JumpHo
 use super::super::state::EditorPlaceholders;
 
 /// The most hops one chain may hold, matching the connection dialog.
-const MAX_JUMP_HOSTS: usize = 8;
+pub(super) const MAX_JUMP_HOSTS: usize = 8;
 
 /// A hop path the native picker can fill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +33,16 @@ pub(super) struct JumpHostRowState {
     pub(super) key_path: Entity<InputState>,
     pub(super) key_passphrase: Entity<InputState>,
     pub(super) certificate_path: Entity<InputState>,
+    /// Whether the vault already holds this hop's password.
+    pub(crate) saved_password_available: bool,
+    /// Whether an empty key field last showed the vault rather than a file.
+    vault_chosen: bool,
+    /// Redraws the editor when this hop's key path changes, so the save button
+    /// follows whether the field holds anything.
+    _key_path_observer: Option<Subscription>,
+    /// Redraws the editor when the hop's password changes, so the saved
+    /// badge follows whether the field is empty.
+    _password_observer: Option<Subscription>,
 }
 
 impl JumpHostRowState {
@@ -67,7 +77,12 @@ impl JumpHostRowState {
             state.set_value(draft.username.clone(), window, cx);
         });
         password.update(cx, |state, cx| {
-            state.set_placeholder(placeholders.password.clone(), window, cx);
+            let placeholder = if draft.saved_password_available {
+                placeholders.saved_password.clone()
+            } else {
+                placeholders.password.clone()
+            };
+            state.set_placeholder(placeholder, window, cx);
             state.set_value(draft.password.clone(), window, cx);
         });
         key_path.update(cx, |state, cx| {
@@ -79,8 +94,12 @@ impl JumpHostRowState {
             state.set_value(draft.key_passphrase.clone(), window, cx);
         });
         certificate_path.update(cx, |state, cx| {
+            state.set_placeholder("~/.ssh/id_ed25519-cert.pub", window, cx);
             state.set_value(draft.certificate_path.clone(), window, cx);
         });
+        let key_path_observer = Some(cx.observe(&key_path, |_, _, cx| cx.notify()));
+        let password_observer = Some(cx.observe(&password, |_, _, cx| cx.notify()));
+        let saved_password_available = draft.saved_password_available;
         Self {
             draft,
             host,
@@ -90,6 +109,10 @@ impl JumpHostRowState {
             key_path,
             key_passphrase,
             certificate_path,
+            saved_password_available,
+            vault_chosen: false,
+            _key_path_observer: key_path_observer,
+            _password_observer: password_observer,
         }
     }
 
@@ -105,7 +128,13 @@ impl JumpHostRowState {
         draft.key_path = text(&self.key_path);
         draft.key_passphrase = secret(&self.key_passphrase);
         draft.certificate_path = text(&self.certificate_path);
+        draft.saved_password_available = self.saved_password_available;
         draft
+    }
+
+    /// Whether this hop is typed in and signs in with a password.
+    pub(super) fn is_manual_password(&self) -> bool {
+        self.draft.profile_id.trim().is_empty() && self.draft.auth == AuthKind::Password
     }
 
     /// The `user@host:port` summary the card's heading shows.
@@ -147,6 +176,16 @@ impl JumpHostRowState {
     ) {
         entity.update(cx, |state, cx| state.set_value(value, window, cx));
     }
+
+    /// The key path input, which the vault picker reads and writes.
+    pub(crate) fn key_path_input(&self) -> &Entity<InputState> {
+        &self.key_path
+    }
+
+    /// Whether an empty key field last showed the vault.
+    pub(crate) fn vault_chosen(&self) -> bool {
+        self.vault_chosen
+    }
 }
 
 /// The chain's rows and its on/off switch, held by the open editor.
@@ -154,6 +193,8 @@ impl JumpHostRowState {
 pub(crate) struct JumpHostsEditorState {
     pub(crate) enabled: bool,
     pub(super) rows: Vec<JumpHostRowState>,
+    /// Whether the inline "clear the whole chain" confirmation is open.
+    pub(super) clear_confirm: bool,
     /// The hop path whose native picker is open, so a second click waits.
     pub(super) picking: Option<(usize, JumpHostPathField)>,
 }
@@ -179,6 +220,12 @@ impl JumpHostsEditorState {
     /// The hops Save would write, whether or not the chain is switched on.
     pub(crate) fn values(&self, cx: &App) -> Vec<JumpHostDraft> {
         self.rows.iter().map(|row| row.values(cx)).collect()
+    }
+
+    /// Whether the chain is on and holds a typed-in password hop, so the form
+    /// must still offer to remember its password.
+    pub(crate) fn has_manual_password_hop(&self) -> bool {
+        self.enabled && self.rows.iter().any(JumpHostRowState::is_manual_password)
     }
 
     /// Switches the chain on or off, adding a blank first hop when it is on
@@ -226,6 +273,14 @@ impl JumpHostsEditorState {
         }
     }
 
+    /// Removes every hop and switches the chain off, as the dialog's clear
+    /// action does after its confirmation.
+    pub(super) fn clear_hops(&mut self) {
+        self.rows.clear();
+        self.enabled = false;
+        self.clear_confirm = false;
+    }
+
     /// Moves one hop up or down the chain.
     pub(super) fn move_by(&mut self, index: usize, delta: isize) {
         let Some(target) = index.checked_add_signed(delta) else {
@@ -256,6 +311,8 @@ impl JumpHostsEditorState {
         row.draft.host = host.clone();
         row.draft.port = port.clone();
         row.draft.username = username.clone();
+        // Switching back to manual keeps the saved login method too.
+        row.draft.auth = AuthKind::from_jump_host(profile.auth_method.as_deref());
         row.set_text(&row.host, host, window, cx);
         row.set_text(&row.port, port, window, cx);
         row.set_text(&row.username, username, window, cx);
@@ -297,6 +354,59 @@ impl JumpHostsEditorState {
                 row.set_text(&row.certificate_path, path, window, cx);
             }
         }
+    }
+
+    /// The text one hop's key field holds.
+    pub(crate) fn key_path_value(&self, index: usize, cx: &App) -> Option<String> {
+        let row = self.rows.get(index)?;
+        Some(row.key_path.read(cx).value().to_string())
+    }
+
+    /// The key path and typed passphrase one hop would send to the vault.
+    pub(crate) fn key_material(&self, index: usize, cx: &App) -> Option<(String, String)> {
+        let row = self.rows.get(index)?;
+        Some((
+            row.key_path.read(cx).value().trim().to_string(),
+            row.key_passphrase.read(cx).value().to_string(),
+        ))
+    }
+
+    /// Whether one hop's key field shows the vault.
+    pub(crate) fn vault_chosen(&self, index: usize) -> Option<bool> {
+        Some(self.rows.get(index)?.vault_chosen)
+    }
+
+    /// Switches one hop's key field between a file and the vault, clearing the
+    /// path because a value for one source means nothing to the other.
+    pub(crate) fn set_key_source(
+        &mut self,
+        index: usize,
+        vault_chosen: bool,
+        window: &mut Window,
+        cx: &mut Context<SavedConnectionsUi>,
+    ) {
+        let Some(row) = self.rows.get_mut(index) else {
+            return;
+        };
+        row.vault_chosen = vault_chosen;
+        row.draft.key_path.clear();
+        row.set_text(&row.key_path, String::new(), window, cx);
+    }
+
+    /// Points one hop at a key in the vault.
+    pub(crate) fn set_vault_reference(
+        &mut self,
+        index: usize,
+        reference: String,
+        window: &mut Window,
+        cx: &mut Context<SavedConnectionsUi>,
+    ) {
+        let Some(row) = self.rows.get_mut(index) else {
+            return;
+        };
+        row.vault_chosen = true;
+        row.draft.key_path = reference.clone();
+        row.set_text(&row.key_path, reference, window, cx);
     }
 
     /// Moves the keyboard to the hop field a validation error names.

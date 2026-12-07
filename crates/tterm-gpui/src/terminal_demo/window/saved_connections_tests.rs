@@ -11,6 +11,7 @@ mod vim;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use gpui_kit::InputEvent as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{MouseButton, TestAppContext, VisualTestContext};
 use serde_json::json;
@@ -23,7 +24,9 @@ use tterm_core::ssh::store::{KnownHostRecord, now_unix_ms, save_known_host_entry
 use tterm_core::workspace::tab::{ConnectionType, Tab, TabConnection, TabType};
 use tterm_terminal::terminal::Terminal;
 
-use super::saved_connections::{CANCEL_BUTTON_ID, CONFIRM_BUTTON_ID, ERROR_ID, OPEN_BUTTON_ID};
+use super::saved_connections::{
+    CANCEL_BUTTON_ID, CONFIRM_BUTTON_ID, ERROR_ID, OPEN_BUTTON_ID, ROW_CONNECT_PREFIX,
+};
 use super::split_session_tests::make_workspace_with;
 use super::split_state::Edge;
 use super::*;
@@ -150,6 +153,9 @@ fn summary(id: &str, name: &str, port: u16) -> SavedSshProfileSummary {
         host: Some("127.0.0.1".to_string()),
         port: Some(port),
         group_path: None,
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
     }
 }
 
@@ -189,7 +195,8 @@ fn split_workspace(harness: &mut Harness<'_>) -> [Rc<TabBinding>; 2] {
     })
 }
 
-fn click(visual: &mut VisualTestContext, selector: &'static str) {
+fn click(visual: &mut VisualTestContext, selector: &str) {
+    let selector: &'static str = Box::leak(selector.to_string().into_boxed_str());
     visual.update(|window, cx| window.render_frame(cx));
     let bounds = visual
         .debug_bounds(selector)
@@ -198,6 +205,43 @@ fn click(visual: &mut VisualTestContext, selector: &'static str) {
     visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
     visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
     visual.update(|window, cx| window.render_frame(cx));
+}
+
+/// Dispatches the two presses a double click sends, because the simulated
+/// click helpers always count as a single click.
+fn double_click(visual: &mut VisualTestContext, selector: &str) {
+    let selector: &'static str = Box::leak(selector.to_string().into_boxed_str());
+    visual.update(|window, cx| window.render_frame(cx));
+    let center = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be laid out"))
+        .center();
+    visual.update(|window, cx| {
+        for click_count in 1..=2 {
+            window.dispatch_event(
+                gpui_kit::MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: center,
+                    modifiers: Default::default(),
+                    click_count,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                gpui_kit::MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: center,
+                    modifiers: Default::default(),
+                    click_count,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        }
+        window.render_frame(cx);
+    });
 }
 
 fn pump_until(visual: &mut VisualTestContext, what: &str, mut condition: impl FnMut(&App) -> bool) {
@@ -648,5 +692,161 @@ fn send_marker(visual: &mut VisualTestContext, model: &Terminal, marker: &str) {
     visual.simulate_keystrokes(&keys);
     pump_until(visual, "the surviving PTY output", |_| {
         output(model).contains(marker)
+    });
+}
+
+/// A summary filed in one group, so the picker draws a group heading.
+fn grouped_summary(id: &str, name: &str, group: &str) -> SavedSshProfileSummary {
+    let mut profile = summary(id, name, 22);
+    profile.group_path = Some(group.to_string());
+    profile
+}
+
+/// Filters the picker down to one seeded profile, so a row click cannot land
+/// on a connection another test in this process stored.
+fn filter_to(visual: &mut VisualTestContext, root: &Entity<Prototype>, name: &str, id: &str) {
+    visual.simulate_input(name);
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(root, cx);
+        assert_eq!(
+            picker.selected_profile_id(),
+            Some(id),
+            "the search should leave only the seeded profile"
+        );
+    });
+}
+
+/// The collapsed profile groups the shared app state holds now.
+fn stored_collapsed_keys() -> Vec<String> {
+    tterm_core::db::read(tterm_core::app_state::collapsed_profile_group_keys).unwrap_or_default()
+}
+
+#[gpui_kit::test]
+fn a_double_click_connects_the_saved_profile_and_closes_the_picker(cx: &mut TestAppContext) {
+    let harness = harness(cx);
+    let server = ShellServer::start(harness._runtime._runtime.handle());
+    let name = "Double Click Live";
+    seed_profile("double-click-live", name, server.port());
+    trust_server("double-click-live", name, &server);
+    let root = harness.root.clone();
+    click(harness.visual, OPEN_BUTTON_ID);
+    pump_until(harness.visual, "the saved profile list", {
+        let root = root.clone();
+        move |cx| {
+            picker(&root, cx)
+                .profiles()
+                .iter()
+                .any(|profile| profile.id == "double-click-live")
+        }
+    });
+
+    filter_to(harness.visual, &root, name, "double-click-live");
+    // The first click only selects, exactly as a single click always has.
+    click(harness.visual, FIRST_ROW);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert_eq!(picker.selected_profile_id(), Some("double-click-live"));
+        assert!(!picker.is_opening());
+        assert!(picker.is_open());
+        assert_eq!(root.read(cx).tabs.len(), 1);
+    });
+    assert_eq!(server.connections(), 0, "one click must not dial");
+
+    double_click(harness.visual, FIRST_ROW);
+    pump_until(harness.visual, "the picker to finish opening", {
+        let root = root.clone();
+        move |cx| !picker(&root, cx).is_open()
+    });
+    pump_until(harness.visual, "the first dial", |_| {
+        server.connections() == 1
+    });
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            root.read(cx).tabs.len(),
+            2,
+            "the double click opens one new tab"
+        );
+        window.remove_window();
+    });
+}
+
+#[gpui_kit::test]
+fn the_row_connect_action_opens_the_saved_profile(cx: &mut TestAppContext) {
+    let harness = harness(cx);
+    let server = ShellServer::start(harness._runtime._runtime.handle());
+    let name = "Row Connect Live";
+    seed_profile("row-connect-live", name, server.port());
+    trust_server("row-connect-live", name, &server);
+    let root = harness.root.clone();
+    click(harness.visual, OPEN_BUTTON_ID);
+    pump_until(harness.visual, "the saved profile list", {
+        let root = root.clone();
+        move |cx| {
+            picker(&root, cx)
+                .profiles()
+                .iter()
+                .any(|profile| profile.id == "row-connect-live")
+        }
+    });
+
+    filter_to(harness.visual, &root, name, "row-connect-live");
+    click(harness.visual, &format!("{ROW_CONNECT_PREFIX}0"));
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(picker(&root, cx).is_opening());
+        assert_eq!(root.read(cx).tabs.len(), 1);
+    });
+    pump_until(harness.visual, "the picker to finish opening", {
+        let root = root.clone();
+        move |cx| !picker(&root, cx).is_open()
+    });
+    pump_until(harness.visual, "the first dial", |_| {
+        server.connections() == 1
+    });
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(root.read(cx).tabs.len(), 2);
+        window.remove_window();
+    });
+}
+
+#[gpui_kit::test]
+fn collapsing_a_group_stores_the_keys_in_the_app_state(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    ensure_storage();
+    tterm_core::db::write(|transaction| {
+        tterm_core::app_state::set_collapsed_profile_group_keys(transaction, &[])
+    })
+    .expect("the test starts with every group open");
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.ui.saved_connections.update(cx, |picker, cx| {
+                picker.set_profiles_for_test(
+                    Ok(vec![
+                        grouped_summary("web", "Web", "Prod"),
+                        grouped_summary("api", "API", "Prod"),
+                    ]),
+                    cx,
+                );
+            });
+        });
+    });
+    open_picker(&mut harness);
+    harness.visual.update(|window, cx| window.render_frame(cx));
+
+    // The heading's selector is the canonical group path prefixed as the
+    // picker names it; the fixture files both profiles under "Prod".
+    click(harness.visual, "saved-connections-group-Prod");
+    pump_until(harness.visual, "the collapsed groups to be stored", |_| {
+        stored_collapsed_keys() == vec!["Prod".to_string()]
+    });
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(picker(&root, cx).is_open());
+        window.remove_window();
     });
 }

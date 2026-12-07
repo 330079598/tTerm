@@ -12,6 +12,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use tterm_core::config::tab_icons::TabIconStyle;
 use tterm_core::connections::quick_connect::{SshConfigHost, draft_profile_from_input};
+use tterm_core::core::session::types::jump_host_identity_secret_key;
 use tterm_core::core::session::types::sudo_secret_key;
 use tterm_core::db::Database;
 use tterm_core::profiles::groups::{
@@ -577,7 +578,10 @@ fn the_test_profile_ignores_the_saved_password_by_the_same_rule() {
 
 #[test]
 fn changing_the_endpoint_turns_off_the_stored_credentials() {
-    let existing = profile();
+    // A hop that logs in as a saved connection has no password of its own, so
+    // only the target's credentials are at stake here.
+    let mut existing = profile();
+    existing.jump_hosts = vec![jump_with("saved-hop", "bastion.internal")];
     let changes: [(&str, DraftChange); 3] = [
         ("host", |draft| draft.host = "other.internal".to_string()),
         ("port", |draft| draft.port = "2200".to_string()),
@@ -596,6 +600,106 @@ fn changing_the_endpoint_turns_off_the_stored_credentials() {
         assert_eq!(saved.group_id.as_deref(), Some("ops"), "{field}");
         assert_eq!(saved.jump_hosts.len(), 1, "{field}");
     }
+}
+
+#[test]
+fn changing_the_endpoint_keeps_a_manual_hop_password() {
+    let existing = profile();
+    let mut edited = load_draft(&existing);
+    edited.host = "other.internal".to_string();
+    let mut hop = edited.jump_hosts[0].clone();
+    hop.password = "next-hop".to_string();
+    edited.jump_hosts = vec![hop];
+
+    let saved = saved_profile(Some(&existing), edited);
+
+    assert!(
+        saved.remember_password,
+        "the hop still needs a remembered password"
+    );
+    assert!(
+        saved.password.is_none(),
+        "the old endpoint's password must not move to the new one"
+    );
+    assert!(saved.ignore_saved_password);
+    assert_eq!(saved.jump_hosts[0].password.as_deref(), Some("next-hop"));
+}
+
+#[test]
+fn a_key_profile_remembers_a_manual_password_hop() {
+    let mut existing = key_profile();
+    existing.remember_password = false;
+    existing.jump_hosts = Vec::new();
+
+    let mut draft = load_draft(&existing);
+    assert_eq!(draft.auth, AuthKind::Key);
+    assert!(!draft.remember_password);
+    draft.remember_password = true;
+    draft.use_jump_host = true;
+    let mut hop = jump("bastion.internal", "22", "hop");
+    hop.password = "hop-secret".to_string();
+    draft.jump_hosts = vec![hop];
+
+    let saved = saved_profile(Some(&existing), draft);
+
+    assert!(
+        saved.remember_password,
+        "the hop's password needs remembering under a key login"
+    );
+    assert_eq!(saved.jump_hosts[0].password.as_deref(), Some("hop-secret"));
+    assert!(
+        saved.password.is_none(),
+        "a key login stores no login password"
+    );
+}
+
+#[test]
+fn loading_reports_a_saved_jump_host_password() {
+    let mut profile = key_profile();
+    profile.name = "Bastion profile".to_string();
+    profile.remember_password = false;
+    profile.jump_hosts = vec![SavedJumpHost {
+        profile_id: None,
+        ..jump_with("", "bastion.internal")
+    }];
+
+    let by_id = jump_host_identity_secret_key(
+        Some(profile.id.as_str()),
+        profile.name.as_str(),
+        "bastion.internal",
+        22,
+        "hop",
+    );
+    let draft = load_draft_with(&profile, std::slice::from_ref(&by_id));
+    assert!(draft.jump_hosts[0].saved_password_available);
+    assert!(
+        draft.remember_password,
+        "a saved hop password must stay used under a key login"
+    );
+    assert!(draft.jump_hosts[0].password.is_empty());
+
+    // Older saves keyed the hop by the profile name; loading still finds it.
+    let by_name =
+        jump_host_identity_secret_key(None, profile.name.as_str(), "bastion.internal", 22, "hop");
+    let legacy = load_draft_with(&profile, std::slice::from_ref(&by_name));
+    assert!(legacy.jump_hosts[0].saved_password_available);
+    assert!(legacy.remember_password);
+
+    let unrelated = load_draft_with(
+        &profile,
+        &["someone-else:jump:bastion.internal:22:hop".to_string()],
+    );
+    assert!(!unrelated.jump_hosts[0].saved_password_available);
+    assert!(!unrelated.remember_password);
+
+    // A hop that logs in as a saved connection keeps no password of its own.
+    let mut referenced = profile.clone();
+    referenced.jump_hosts = vec![SavedJumpHost {
+        profile_id: Some("saved-hop".to_string()),
+        ..jump_with("saved-hop", "bastion.internal")
+    }];
+    let draft = load_draft_with(&referenced, std::slice::from_ref(&by_id));
+    assert!(!draft.jump_hosts[0].saved_password_available);
 }
 
 #[test]
