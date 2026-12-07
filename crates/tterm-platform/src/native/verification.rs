@@ -119,6 +119,7 @@ pub mod platform {
 }
 
 /// How long a blocking caller waits for the UI thread to hand over its window.
+#[cfg(any(windows, test))]
 const DISPATCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Verification through the window the client bound, so the system prompt

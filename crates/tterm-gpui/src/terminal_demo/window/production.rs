@@ -63,7 +63,19 @@ pub(crate) fn run_window(
     #[cfg(target_os = "macos")]
     let app_name = services.shared.identity.name.clone();
     let mut bridge = bridge;
-    gpui_kit::application().run(move |cx: &mut App| {
+    let application = gpui_kit::application();
+    // Clicking the Dock icon restores the application after it was hidden to
+    // the background, as the Tauri client's Reopen event does. Reopen is a
+    // property of the application, not of the App the closure receives, so it
+    // is registered before the event loop takes ownership of the application.
+    #[cfg(target_os = "macos")]
+    application.on_reopen(|cx| {
+        cx.activate(true);
+        if let Some(handle) = cx.windows().first().copied() {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+    });
+    application.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         tterm_ui::init(cx);
         let locale = cx.new(|_| Locale::new(language));
@@ -167,8 +179,9 @@ mod macos_menu {
         ]
     );
 
-    /// Installs the application, Edit and Window menus and the Dock reopen
-    /// handler. The Quit item and Cmd+Q both run the window's quit gate.
+    /// Installs the application, Edit and Window menus. The Quit item and
+    /// Cmd+Q both run the window's quit gate; the Dock reopen handler is
+    /// registered on the application in [`run_window`].
     pub(super) fn install(cx: &mut App, root: Entity<Prototype>, app_name: String) {
         cx.bind_keys([
             KeyBinding::new("cmd-,", OpenSettings, None),
@@ -241,15 +254,6 @@ mod macos_menu {
             MenuItem::action("Zoom", ZoomWindow),
         ]);
         cx.set_menus([application, edit, window]);
-
-        // Clicking the Dock icon restores the application after it was hidden
-        // to the background, as the Tauri client's Reopen event does.
-        cx.on_reopen(|cx| {
-            cx.activate(true);
-            if let Some(handle) = cx.windows().first().copied() {
-                let _ = handle.update(cx, |_, window, _| window.activate_window());
-            }
-        });
     }
 
     /// Runs `action` against the prototype in the first open window.
@@ -262,7 +266,7 @@ mod macos_menu {
             return;
         };
         let _ = handle.update(cx, |_, window, cx| {
-            let _ = root.update(cx, |prototype, cx| action(prototype, window, cx));
+            root.update(cx, |prototype, cx| action(prototype, window, cx));
         });
     }
 }

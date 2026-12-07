@@ -65,20 +65,18 @@ impl AppBadge for NativeAppBadge {
     fn set_unseen(&self, count: u32, overlay: Option<RgbaImage>) -> PlatformFuture<'_, ()> {
         Box::pin(async move {
             #[cfg(windows)]
-            return windows::set_overlay(self.host.clone(), self.remember(count, overlay)).await;
+            {
+                windows::set_overlay(self.host.clone(), self.remember(count, overlay)).await
+            }
             #[cfg(target_os = "macos")]
             {
                 self.remember(count, overlay);
-                return macos::set_badge(self.host.clone(), count).await;
+                macos::set_badge(self.host.clone(), count).await
             }
             #[cfg(all(unix, not(target_os = "macos")))]
             {
                 self.remember(count, overlay);
-                return crate::native::notification::launcher_entry::set_count(
-                    &self.app_name,
-                    count,
-                )
-                .await;
+                crate::native::notification::launcher_entry::set_count(&self.app_name, count).await
             }
             #[cfg(not(any(windows, unix)))]
             {
@@ -90,13 +88,21 @@ impl AppBadge for NativeAppBadge {
 
     fn restore(&self) -> Result<(), String> {
         #[cfg(windows)]
-        return windows::restore_overlay(self.host.clone(), self.shown_image());
+        {
+            windows::restore_overlay(self.host.clone(), self.shown_image())
+        }
         #[cfg(target_os = "macos")]
-        return macos::restore_badge(self.host.clone(), self.count.load(Ordering::SeqCst));
+        {
+            macos::restore_badge(self.host.clone(), self.count.load(Ordering::SeqCst))
+        }
         #[cfg(all(unix, not(target_os = "macos")))]
-        return Ok(());
+        {
+            Ok(())
+        }
         #[cfg(not(any(windows, unix)))]
-        return Ok(());
+        {
+            Ok(())
+        }
     }
 }
 
