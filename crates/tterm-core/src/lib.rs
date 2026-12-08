@@ -65,6 +65,8 @@ pub mod launch;
 pub mod launch_dir;
 /// Types a login script into a shell one command at a time.
 pub mod login_script;
+/// Moves the data older versions kept outside the app directories.
+pub mod migrate;
 /// Local and remote system monitoring: the metric collectors and snapshots.
 pub mod monitor;
 /// System notifications: their rules, badge and sound.
