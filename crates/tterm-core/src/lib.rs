@@ -35,6 +35,8 @@ pub mod connections;
 
 /// Cross-cutting services shared by the clients, such as the blocking worker.
 pub mod core;
+/// Crash reports written when the app panics, and the newest ones kept.
+pub mod crash_log;
 /// Follows local and remote shell directory reports.
 pub mod cwd_reports;
 /// The app's SQLite database and the stores that keep their queries in it.

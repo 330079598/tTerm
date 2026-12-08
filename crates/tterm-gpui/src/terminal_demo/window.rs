@@ -79,6 +79,8 @@ mod split_state;
 mod split_ui;
 pub(super) mod ssh_prompts;
 pub(super) mod ssh_tui_field;
+pub(super) mod startup_error;
+mod startup_unlock;
 mod strip;
 mod tab_actions;
 mod tab_card;
@@ -265,28 +267,6 @@ struct WindowTab {
     predictive_echo: PredictiveEchoController,
 }
 
-impl WindowTab {
-    pub(super) fn saved_id(&self) -> &str {
-        &self.saved_id
-    }
-
-    pub(super) fn saved(&self) -> &Tab {
-        &self.saved
-    }
-
-    pub(super) fn agent_resume(&self) -> Option<&AgentResumeSession> {
-        self.agent_resume.as_ref()
-    }
-
-    pub(super) fn set_agent_resume(&mut self, resume: Option<AgentResumeSession>) {
-        self.agent_resume = resume;
-    }
-
-    pub(super) fn may_resume_agent(&self) -> bool {
-        self.may_resume_agent
-    }
-}
-
 impl Prototype {
     fn new(
         cx: &mut Context<Self>,
@@ -307,12 +287,6 @@ impl Prototype {
         let theme = app_theme.ui;
         tterm_ui::sync_toolkit_theme(theme, cx);
         let toast_center = live_theme::new_toast_center(theme, &config, &locale, cx);
-        let session_workspace::StartupWorkspace {
-            load,
-            persistence,
-            restore,
-            legacy,
-        } = workspace;
         let setting =
             cx.new(|cx| ScrollbackSetting::new(config.clone(), locale.clone(), theme, cx));
         let local_shells =
@@ -347,7 +321,7 @@ impl Prototype {
         let about_dialog = live_theme::new_about_dialog(theme, &locale, &services, cx);
         let surfaces =
             transfer_panel::new_surfaces(locale.clone(), theme, Arc::clone(&services), &config, cx);
-        let ui = WindowUi::new(
+        let mut ui = WindowUi::new(
             locale.clone(),
             geometry,
             &app_theme,
@@ -357,9 +331,11 @@ impl Prototype {
                 saved_connections,
                 tunnel_page,
                 about_dialog,
+                Arc::clone(&services),
             ),
             surfaces,
             toast_center,
+            cx,
         );
         native_bridge::install_config_observer(cx, config.clone(), Arc::clone(&services));
         let factory = TabFactory {
@@ -383,7 +359,10 @@ impl Prototype {
             splits,
             next_saved_tab,
             missing_folders,
-        } = launch_dirs::build_startup_tabs(&factory, command, restore, load, legacy, &locale, cx);
+            deferred_ssh,
+            persistence,
+        } = launch_dirs::build_startup_tabs(&factory, command, workspace, &locale, cx);
+        ui.startup_unlock.deferred_ssh = deferred_ssh;
         let notifications =
             notifications::NotificationController::new(factory.sessions.attention());
         let mut prototype = Self {
@@ -770,6 +749,7 @@ impl Render for Prototype {
                 .min_h(px(0.0))
                 .children(self.agent_resume_notice(cx))
                 .children(self.launch_dir_notice(cx))
+                .children(self.startup_warning_banner(cx))
                 .child(
                     div()
                         .flex_1()

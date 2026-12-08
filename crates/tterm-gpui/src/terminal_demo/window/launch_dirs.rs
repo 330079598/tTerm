@@ -6,21 +6,18 @@
 //! replaces the saved workspace. A folder that does not exist is left out and
 //! stays visible in the window's notice bar.
 
-use std::collections::HashMap;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
-use tterm_core::session_restore::scrollback::SavedScrollback;
-use tterm_core::session_restore::workspace::WorkspaceLoad;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::tokens::gpui::hsla;
 
-use super::super::command::CommandSpec;
+use super::super::command::{CommandSpec, TabLaunch};
 use super::session_workspace;
 use super::session_workspace::launch::folder_launch;
 use super::session_workspace::restore::restore_workspace;
+use super::session_workspace::save::WorkspacePersistence;
 use super::{Locale, Prototype, TabFactory, Tabs, WindowTab, split_state};
 
 /// The tab collection a window starts with, and the folders it could not open.
@@ -29,6 +26,10 @@ pub(super) struct StartupTabs {
     pub(super) splits: split_state::SplitState,
     pub(super) next_saved_tab: u64,
     pub(super) missing_folders: Vec<String>,
+    /// The restored SSH tabs that wait for saved passwords.
+    pub(super) deferred_ssh: Vec<(usize, TabLaunch)>,
+    /// The window's workspace writes, which the window keeps for its life.
+    pub(super) persistence: WorkspacePersistence,
 }
 
 /// Restores the saved workspace, then opens one tab per openable folder.
@@ -40,12 +41,17 @@ pub(super) struct StartupTabs {
 pub(super) fn build_startup_tabs(
     factory: &TabFactory,
     command: CommandSpec,
-    restore: bool,
-    load: WorkspaceLoad,
-    legacy: HashMap<String, SavedScrollback>,
+    workspace: session_workspace::StartupWorkspace,
     locale: &Entity<Locale>,
     cx: &mut Context<Prototype>,
 ) -> StartupTabs {
+    let session_workspace::StartupWorkspace {
+        load,
+        persistence,
+        restore,
+        legacy,
+        defer_ssh,
+    } = workspace;
     let (folders, fallback) = match command {
         CommandSpec::Folders(dirs) => (dirs, CommandSpec::Shell),
         other => (Vec::new(), other),
@@ -63,26 +69,26 @@ pub(super) fn build_startup_tabs(
     let restored = restore
         .then(|| session_workspace::snapshot(load))
         .flatten()
-        .and_then(|snapshot| restore_workspace(factory, snapshot, legacy, locale, cx));
+        .and_then(|snapshot| restore_workspace(factory, snapshot, legacy, defer_ssh, locale, cx));
     let config = factory.config.read(cx).config().clone();
     let mut openable = openable.into_iter();
     let mut next_saved_tab = 1;
-    let (mut tabs, mut splits) = match restored {
+    let (mut tabs, mut splits, deferred_ssh) = match restored {
         Some(restored) => {
             next_saved_tab = restored.next_saved_tab;
-            (restored.tabs, restored.splits)
+            (restored.tabs, restored.splits, restored.deferred_ssh)
         }
         None => match openable.next() {
             Some(directory) => {
                 let saved_id = Prototype::take_saved_id(&mut next_saved_tab, |_| false);
                 let launch = folder_launch(saved_id, &directory, &config);
                 let tab = factory.open_launch(1, launch, locale, cx);
-                (Tabs::new(tab), split_state::SplitState::new(1))
+                (Tabs::new(tab), split_state::SplitState::new(1), Vec::new())
             }
             None => {
                 let tab = factory.open(1, fallback, locale, cx);
                 next_saved_tab = 2;
-                (Tabs::new(tab), split_state::SplitState::new(1))
+                (Tabs::new(tab), split_state::SplitState::new(1), Vec::new())
             }
         },
     };
@@ -101,6 +107,8 @@ pub(super) fn build_startup_tabs(
         splits,
         next_saved_tab,
         missing_folders,
+        deferred_ssh,
+        persistence,
     }
 }
 

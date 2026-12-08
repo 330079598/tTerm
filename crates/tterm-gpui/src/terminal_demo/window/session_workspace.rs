@@ -25,7 +25,7 @@ use tterm_core::session_restore::workspace::{
     WorkspaceLoad, WorkspaceSnapshot, load_workspace_service, save_workspace_service,
 };
 
-use super::Prototype;
+use super::{Prototype, WindowTab};
 
 /// The final workspace write used by the close gate.
 pub(super) type WorkspaceFuture =
@@ -75,6 +75,9 @@ pub(super) struct StartupWorkspace {
     pub restore: bool,
     /// The Tauri-era snapshots to replay, keyed by the tab they belong to.
     pub legacy: HashMap<String, SavedScrollback>,
+    /// Whether a restored SSH tab waits for saved passwords to unlock before
+    /// it connects. Production startup defers them; a test may open one now.
+    pub defer_ssh: bool,
 }
 
 /// Loads the saved workspace for a bare launch, or disables persistence for
@@ -90,6 +93,7 @@ pub(super) fn startup(
             persistence: WorkspacePersistence::start(runtime, false),
             restore: false,
             legacy: HashMap::new(),
+            defer_ssh: true,
         };
     }
     let load = load_startup(runtime);
@@ -104,6 +108,7 @@ pub(super) fn startup(
         persistence: WorkspacePersistence::start(runtime, savable),
         restore: true,
         legacy,
+        defer_ssh: true,
     }
 }
 
@@ -138,6 +143,7 @@ pub(super) fn test_startup(runtime: &Handle) -> StartupWorkspace {
         persistence: WorkspacePersistence::start(runtime, false),
         restore: false,
         legacy: HashMap::new(),
+        defer_ssh: false,
     }
 }
 
@@ -341,4 +347,28 @@ impl Prototype {
 /// how to try again.
 fn save_error(what: &str, error: &str) -> String {
     format!("Could not save the {what}: {error}. The window stays open; close it again to retry.")
+}
+
+/// The saved identity of one tab, which the workspace write and the session
+/// manager share.
+impl WindowTab {
+    pub(super) fn saved_id(&self) -> &str {
+        &self.saved_id
+    }
+
+    pub(super) fn saved(&self) -> &tterm_core::workspace::tab::Tab {
+        &self.saved
+    }
+
+    pub(super) fn agent_resume(&self) -> Option<&AgentResumeSession> {
+        self.agent_resume.as_ref()
+    }
+
+    pub(super) fn set_agent_resume(&mut self, resume: Option<AgentResumeSession>) {
+        self.agent_resume = resume;
+    }
+
+    pub(super) fn may_resume_agent(&self) -> bool {
+        self.may_resume_agent
+    }
 }

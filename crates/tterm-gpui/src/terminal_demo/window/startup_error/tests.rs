@@ -1,0 +1,551 @@
+//! The startup error window and the workspace warning banner.
+//!
+//! The error window is built without a database or services, so its tests
+//! only need a GPUI window and a fake platform opener. The banner test builds
+//! the production window, because that is where the banner lives.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{Context, Entity, TestAppContext, VisualTestContext};
+use tterm_core::config::AppConfig;
+use tterm_core::events::AppEvent;
+use tterm_core::i18n::catalogue::CatalogueError;
+use tterm_core::i18n::keys;
+use tterm_core::i18n::language::Language;
+use tterm_platform::PlatformFuture;
+use tterm_platform::open::{ApplicationChoice, OpenTargets};
+use tterm_ui::tokens::palette::DARK;
+
+use super::*;
+use crate::app_window::state::WindowGeometry;
+use crate::app_window::{state, theme};
+use crate::config_state::ConfigState;
+use crate::locale::{Locale, LocaleGlobal};
+use crate::terminal_demo::binding::SessionManager;
+use crate::terminal_demo::command::CommandSpec;
+use crate::terminal_demo::keymap::{KeymapRouter, encoder_config};
+use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::window::Prototype;
+use crate::terminal_demo::window::launch::PrototypeStartup;
+use crate::terminal_demo::window::session_workspace;
+
+/// Every step a failed launch can report, so the loop below cannot miss one.
+const KINDS: [StartupFailureKind; 4] = [
+    StartupFailureKind::ConfigDir,
+    StartupFailureKind::Database,
+    StartupFailureKind::Runtime,
+    StartupFailureKind::SingleInstance,
+];
+
+fn failure(kind: StartupFailureKind) -> StartupFailure {
+    StartupFailure {
+        kind,
+        message: format!("the {kind:?} step failed"),
+        data_dir: Some(PathBuf::from("/tmp/tterm-gpui/data")),
+        log_dir: Some(PathBuf::from("/tmp/tterm-gpui/logs")),
+    }
+}
+
+#[test]
+fn every_failure_kind_has_its_own_guidance() {
+    let text = StartupErrorText::english();
+
+    for (index, kind) in KINDS.iter().enumerate() {
+        let guidance = text.guidance(*kind);
+        assert!(!guidance.is_empty(), "{kind:?} needs actionable guidance");
+        for other in &KINDS[index + 1..] {
+            assert_ne!(
+                guidance,
+                text.guidance(*other),
+                "{kind:?} and {other:?} must tell the user different things"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_database_guidance_says_the_file_may_be_damaged() {
+    let text = StartupErrorText::resolve(Language::En);
+
+    assert!(
+        text.guidance(StartupFailureKind::Database)
+            .contains("damaged"),
+        "a damaged database is the case the user has to recognise: {}",
+        text.guidance(StartupFailureKind::Database)
+    );
+}
+
+#[test]
+fn a_missing_catalogue_falls_back_to_english() {
+    let broken = CatalogueError::InvalidJson {
+        language: Language::En,
+        message: "the locale file is broken".to_string(),
+    };
+
+    let text = StartupErrorText::from_catalogue(Err(broken), Language::Zh);
+
+    assert_eq!(text, StartupErrorText::english());
+    assert_eq!(text.title, "tTerm could not start");
+}
+
+#[test]
+fn the_catalogue_translates_the_report() {
+    let english = StartupErrorText::resolve(Language::En);
+    let chinese = StartupErrorText::resolve(Language::Zh);
+
+    assert_ne!(english.title, chinese.title);
+    assert_ne!(english.quit, chinese.quit);
+    assert_eq!(
+        english.guidance(StartupFailureKind::ConfigDir),
+        StartupErrorText::english().config_dir
+    );
+}
+
+#[test]
+fn the_banner_summary_counts_the_warnings() {
+    let english = Locale::new(Language::En);
+    assert_eq!(banner_summary(&english, 1), "1 startup warning");
+    assert_eq!(banner_summary(&english, 3), "3 startup warnings");
+
+    let chinese = Locale::new(Language::Zh);
+    assert_eq!(banner_summary(&chinese, 2), "2 条启动警告");
+}
+
+/// The platform opener a test controls: it records paths, or fails on purpose.
+struct RecordingOpen {
+    opened: Arc<Mutex<Vec<PathBuf>>>,
+    failure: Option<&'static str>,
+}
+
+impl RecordingOpen {
+    fn recording() -> Self {
+        Self {
+            opened: Arc::new(Mutex::new(Vec::new())),
+            failure: None,
+        }
+    }
+
+    fn failing(reason: &'static str) -> Self {
+        Self {
+            opened: Arc::new(Mutex::new(Vec::new())),
+            failure: Some(reason),
+        }
+    }
+
+    fn opened(&self) -> Arc<Mutex<Vec<PathBuf>>> {
+        Arc::clone(&self.opened)
+    }
+}
+
+impl OpenTargets for RecordingOpen {
+    fn open_url(&self, _url: String) -> PlatformFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn open_file(&self, path: PathBuf) -> PlatformFuture<'_, ()> {
+        let opened = Arc::clone(&self.opened);
+        let failure = self.failure;
+        Box::pin(async move {
+            if let Some(reason) = failure {
+                return Err(reason.to_string());
+            }
+            opened
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(path);
+            Ok(())
+        })
+    }
+
+    fn reveal(&self, _path: PathBuf) -> PlatformFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn open_with(&self, _program: String, _path: PathBuf) -> PlatformFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn choose_application(&self, _path: PathBuf) -> PlatformFuture<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn applications_for(&self, _file_name: String) -> PlatformFuture<'_, Vec<ApplicationChoice>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn application_icons(
+        &self,
+        _programs: Vec<String>,
+    ) -> PlatformFuture<'_, HashMap<String, Option<Vec<u8>>>> {
+        Box::pin(async { Ok(HashMap::new()) })
+    }
+}
+
+fn show(
+    cx: &mut TestAppContext,
+    failure: StartupFailure,
+    open: Arc<dyn OpenTargets>,
+    relaunch: Arc<dyn Fn() -> Result<(), String>>,
+) -> (Entity<StartupErrorView>, &mut VisualTestContext) {
+    cx.add_window_view(|_, _| {
+        StartupErrorView::with_relaunch(failure, StartupErrorText::english(), DARK, open, relaunch)
+    })
+}
+
+fn render(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+fn shows(visual: &mut VisualTestContext, id: &'static str) -> bool {
+    visual.update(|window, _| window.try_find(id).is_some())
+}
+
+fn shows_label(visual: &mut VisualTestContext, label: &str) -> bool {
+    visual.update(|window, _| window.try_find_by_label(label).is_some())
+}
+
+fn pump_until(
+    visual: &mut VisualTestContext,
+    what: &str,
+    mut condition: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        visual.run_until_parked();
+        if condition(visual) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[gpui_kit::test]
+fn every_failure_kind_renders_its_guidance_and_message(cx: &mut TestAppContext) {
+    for kind in KINDS {
+        let failure = failure(kind);
+        let text = StartupErrorText::english();
+        let (_, visual) = show(
+            cx,
+            failure.clone(),
+            Arc::new(RecordingOpen::recording()),
+            Arc::new(|| Ok(())),
+        );
+        render(visual);
+
+        for id in [
+            ERROR_ID,
+            TITLE_ID,
+            GUIDANCE_ID,
+            MESSAGE_ID,
+            DATA_DIR_ID,
+            LOG_DIR_ID,
+        ] {
+            assert!(shows(visual, id), "{kind:?} must render the {id} element");
+        }
+        assert!(
+            shows_label(visual, text.guidance(kind)),
+            "{kind:?} must render its own guidance"
+        );
+        assert!(
+            shows_label(visual, &failure.message),
+            "{kind:?} must render the raw error message"
+        );
+        for id in [OPEN_DATA_ID, RETRY_ID, QUIT_ID] {
+            assert!(shows(visual, id), "{kind:?} must offer the {id} button");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_failure_without_folders_hides_the_open_button(cx: &mut TestAppContext) {
+    let mut failure = failure(StartupFailureKind::ConfigDir);
+    failure.data_dir = None;
+    failure.log_dir = None;
+    let (_, visual) = show(
+        cx,
+        failure,
+        Arc::new(RecordingOpen::recording()),
+        Arc::new(|| Ok(())),
+    );
+    render(visual);
+
+    assert!(!shows(visual, OPEN_DATA_ID));
+    assert!(!shows(visual, DATA_DIR_ID));
+    assert!(!shows(visual, LOG_DIR_ID));
+    assert!(shows(visual, RETRY_ID) && shows(visual, QUIT_ID));
+}
+
+#[gpui_kit::test]
+fn opening_the_data_folder_uses_the_platform_opener(cx: &mut TestAppContext) {
+    let failure = failure(StartupFailureKind::Database);
+    let expected = failure
+        .data_dir
+        .clone()
+        .expect("the failure has a data folder");
+    let open = Arc::new(RecordingOpen::recording());
+    let opened = open.opened();
+    let (_, visual) = show(cx, failure, open, Arc::new(|| Ok(())));
+    render(visual);
+
+    visual.update(|window, cx| window.click(OPEN_DATA_ID, cx));
+
+    pump_until(visual, "the folder opener", |_| {
+        !opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    });
+    assert_eq!(
+        opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_slice(),
+        [expected]
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_open_is_reported_in_the_window(cx: &mut TestAppContext) {
+    let open = Arc::new(RecordingOpen::failing("no file manager is available"));
+    let (view, visual) = show(
+        cx,
+        failure(StartupFailureKind::Database),
+        open,
+        Arc::new(|| Ok(())),
+    );
+    render(visual);
+
+    visual.update(|window, cx| window.click(OPEN_DATA_ID, cx));
+
+    pump_until(visual, "the open failure", |visual| {
+        // The update arrives on the window's timer, which a test only fires
+        // when it advances the clock itself.
+        visual
+            .executor()
+            .advance_clock(OPEN_POLL_INTERVAL + Duration::from_millis(1));
+        visual.update(|_, cx| view.read(cx).action_error.is_some())
+    });
+    let error = visual.update(|_, cx| view.read(cx).action_error.clone());
+    assert_eq!(error.as_deref(), Some("no file manager is available"));
+    render(visual);
+    assert!(shows(visual, ACTION_ERROR_ID));
+}
+
+#[gpui_kit::test]
+fn a_failed_retry_keeps_the_window_and_reports_why(cx: &mut TestAppContext) {
+    let (view, visual) = show(
+        cx,
+        failure(StartupFailureKind::Runtime),
+        Arc::new(RecordingOpen::recording()),
+        Arc::new(|| Err("the executable could not be started".to_string())),
+    );
+    render(visual);
+
+    visual.update(|window, cx| window.click(RETRY_ID, cx));
+    render(visual);
+
+    let error = visual.update(|_, cx| view.read(cx).action_error.clone());
+    assert_eq!(
+        error.as_deref(),
+        Some("the executable could not be started")
+    );
+    assert!(shows(visual, ACTION_ERROR_ID));
+    assert!(shows(visual, RETRY_ID), "the retry button stays reachable");
+}
+
+#[gpui_kit::test]
+fn a_successful_retry_quits_without_reporting_an_error(cx: &mut TestAppContext) {
+    let (view, visual) = show(
+        cx,
+        failure(StartupFailureKind::Database),
+        Arc::new(RecordingOpen::recording()),
+        Arc::new(|| Ok(())),
+    );
+    render(visual);
+
+    visual.update(|window, cx| window.click(RETRY_ID, cx));
+    render(visual);
+
+    assert!(visual.update(|_, cx| view.read(cx).action_error.is_none()));
+    assert!(!shows(visual, ACTION_ERROR_ID));
+}
+
+#[gpui_kit::test]
+fn quit_ends_the_application_cleanly(cx: &mut TestAppContext) {
+    let (view, visual) = show(
+        cx,
+        failure(StartupFailureKind::SingleInstance),
+        Arc::new(RecordingOpen::recording()),
+        Arc::new(|| Ok(())),
+    );
+    render(visual);
+
+    visual.update(|window, cx| window.click(QUIT_ID, cx));
+
+    assert!(visual.update(|_, cx| view.read(cx).action_error.is_none()));
+}
+
+#[gpui_kit::test]
+fn closing_the_error_window_is_clean(cx: &mut TestAppContext) {
+    let (_, visual) = show(
+        cx,
+        failure(StartupFailureKind::ConfigDir),
+        Arc::new(RecordingOpen::recording()),
+        Arc::new(|| Ok(())),
+    );
+    render(visual);
+
+    // The window is the whole application here, so closing it must not leave
+    // anything behind that panics on the way out.
+    visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn the_startup_warning_banner_lists_and_dismisses_warnings(cx: &mut TestAppContext) {
+    let mut harness = WorkspaceHarness::new(cx);
+    harness.set_warnings(vec![
+        "Failed to clear WebDAV downloads: disk full".to_string(),
+        "The saved workspace could not be read: damaged file".to_string(),
+    ]);
+
+    render(harness.visual);
+    assert!(shows(harness.visual, WARNING_BANNER_ID));
+    assert!(shows_label(harness.visual, "Startup warnings"));
+    assert!(shows_label(harness.visual, "2 startup warnings"));
+    assert!(shows_label(
+        harness.visual,
+        "Failed to clear WebDAV downloads: disk full"
+    ));
+
+    harness
+        .visual
+        .update(|window, cx| window.click(WARNING_DISMISS_ID, cx));
+
+    render(harness.visual);
+    assert!(!shows(harness.visual, WARNING_BANNER_ID));
+    assert!(harness.warnings().is_empty());
+}
+
+/// The production window over a test runtime, for the banner test.
+struct WorkspaceHarness<'a> {
+    _runtime: GpuiRuntime,
+    _root: Entity<gpui_kit::base::Root>,
+    workspace: Entity<Prototype>,
+    visual: &'a mut VisualTestContext,
+}
+
+impl<'a> WorkspaceHarness<'a> {
+    fn new(cx: &'a mut TestAppContext) -> Self {
+        let mut runtime = test_runtime();
+        let events = std::mem::replace(
+            &mut runtime.events,
+            tokio::sync::mpsc::unbounded_channel().1,
+        );
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            tterm_terminal_view::view::bind_keys(cx);
+        });
+        let mut built = None;
+        let (root, visual) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| workspace(&runtime, events, cx));
+            built = Some(workspace.clone());
+            gpui_kit::base::Root::new(workspace, window, cx)
+        });
+        let workspace = built.expect("the workspace entity is built with the window");
+        Self {
+            _runtime: runtime,
+            _root: root,
+            workspace,
+            visual,
+        }
+    }
+
+    fn set_warnings(&mut self, warnings: Vec<String>) {
+        let workspace = self.workspace.clone();
+        self.visual.update(|_, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.set_startup_warnings(warnings, cx);
+            });
+        });
+    }
+
+    fn warnings(&mut self) -> Vec<String> {
+        let workspace = self.workspace.clone();
+        self.visual
+            .update(|_, cx| workspace.read(cx).ui.startup_warnings.clone())
+    }
+}
+
+fn workspace(
+    runtime: &GpuiRuntime,
+    events: tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+    cx: &mut Context<Prototype>,
+) -> Prototype {
+    let config = AppConfig::default();
+    let keymap = Rc::new(KeymapRouter::new(&config.keymap, cfg!(target_os = "macos")));
+    let locale = cx.new(|_| Locale::new(Language::En));
+    LocaleGlobal::set(cx, locale.clone());
+    let handle = runtime._runtime.handle();
+    let queue = state::SaveQueue::start(handle, Arc::new(|_| Ok(())));
+    let geometry = cx.new(|_| WindowGeometry::new(None, Default::default(), queue));
+    let config = cx.new(|_| ConfigState::new(config, handle));
+    Prototype::new(
+        cx,
+        PrototypeStartup {
+            command: test_shell(),
+            workspace: session_workspace::test_startup(handle),
+            sessions: Rc::new(SessionManager::new(
+                runtime.services.clone(),
+                Default::default(),
+            )),
+            events,
+            keyboard: encoder_config(cfg!(target_os = "macos"), false),
+            keymap,
+            locale,
+            config,
+            theme: theme::default_theme(),
+        },
+        geometry,
+    )
+}
+
+fn test_shell() -> CommandSpec {
+    #[cfg(windows)]
+    {
+        CommandSpec::Program {
+            program: "cmd.exe".to_string(),
+            args: vec!["/d".to_string(), "/q".to_string()],
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        CommandSpec::Program {
+            program: "/bin/sh".to_string(),
+            args: Vec::new(),
+        }
+    }
+}
+
+/// The banner uses the same keys the report does, so a rename cannot drift.
+#[test]
+fn the_banner_uses_the_registered_startup_keys() {
+    assert_eq!(
+        keys::startup::WARNING_TITLE.as_str(),
+        "startupError.warningTitle"
+    );
+    assert_eq!(
+        keys::startup::WARNINGS_SUMMARY.as_str(),
+        "startupError.warningsSummary"
+    );
+    assert_eq!(
+        keys::startup::WARNING_DISMISS.as_str(),
+        "startupError.warningDismiss"
+    );
+}

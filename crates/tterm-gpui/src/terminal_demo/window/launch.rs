@@ -6,7 +6,6 @@ use gpui_kit::Entity;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::config::AppConfig;
 use tterm_core::config::app_config_normalize::normalize_loaded_config;
-use tterm_core::config::load_config_file;
 use tterm_core::events::AppEvent;
 use tterm_terminal_view::input::keyboard::EncoderConfig;
 
@@ -26,12 +25,6 @@ pub(super) struct PrototypeStartup {
     pub(super) locale: Entity<Locale>,
     pub(super) config: Entity<ConfigState>,
     pub(super) theme: ResolvedTheme,
-}
-
-/// Loads settings with the same sequence the Tauri client uses: the strict
-/// file reader, then the shared UI normalization before any view reads them.
-pub(super) fn load_startup_config() -> AppConfig {
-    startup_config(load_config_file())
 }
 
 /// Normalizes a loaded config, or starts from the normalized defaults when

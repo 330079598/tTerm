@@ -1,5 +1,6 @@
 //! The GPUI client's production core services and isolated development data.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::sync::mpsc::{self, UnboundedReceiver};
@@ -33,11 +34,14 @@ pub(super) mod exit;
 mod platform;
 
 /// Services and the runtime that keeps their background work alive.
-pub(super) struct GpuiRuntime {
+pub(crate) struct GpuiRuntime {
     pub services: Arc<AppServices>,
     pub events: UnboundedReceiver<AppEvent>,
     /// The native tray and window queues, owned by the application thread.
     pub(super) bridge: Option<ProductionBridge>,
+    /// Non-fatal problems startup recovered from, shown in the window's
+    /// warning banner so the user can act on them.
+    pub(super) startup_warnings: Vec<String>,
     pub(super) _runtime: tokio::runtime::Runtime,
     /// The single-instance lock and listener, kept for the whole process.
     pub(super) _instance: Option<SingleInstanceGuard>,
@@ -47,6 +51,61 @@ pub(super) struct GpuiRuntime {
 pub(super) enum Startup {
     Forwarded,
     Ready(Box<GpuiRuntime>),
+    /// Startup could not continue; the entry point shows the error window and
+    /// exits instead of running the workspace.
+    Failed(StartupFailure),
+}
+
+/// The startup step that could not be completed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StartupFailureKind {
+    /// The configuration directory could not be resolved, created or read.
+    ConfigDir,
+    /// The database could not be opened, possibly because it is damaged.
+    Database,
+    /// The background runtime or the services built on it could not start.
+    Runtime,
+    /// Another copy already owns the application and the lock could not be
+    /// taken or reached.
+    SingleInstance,
+}
+
+/// A startup failure, with the folders the error window offers to open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StartupFailure {
+    pub(super) kind: StartupFailureKind,
+    pub(super) message: String,
+    pub(super) data_dir: Option<PathBuf>,
+    pub(super) log_dir: Option<PathBuf>,
+}
+
+impl StartupFailure {
+    /// A failure before the paths resolved, which therefore has nothing to
+    /// show or open.
+    fn without_paths(kind: StartupFailureKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            data_dir: None,
+            log_dir: None,
+        }
+    }
+
+    /// A failure after the paths resolved, so the window can show them.
+    fn at_paths(kind: StartupFailureKind, message: impl Into<String>, paths: &AppPaths) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            data_dir: Some(paths.data_dir.clone()),
+            log_dir: Some(paths.log_dir.clone()),
+        }
+    }
+
+    /// A failure the startup sequence did not expect, reported as a runtime
+    /// failure whose window only offers a retry.
+    pub(super) fn unexpected(message: impl Into<String>) -> Self {
+        Self::without_paths(StartupFailureKind::Runtime, message)
+    }
 }
 
 /// Receives events raised by any core service.
@@ -73,36 +132,115 @@ pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
     let identifier = debug_identifier(std::env::var_os("TTERM_GPUI_CHECK_INSTANCE"))?;
     #[cfg(not(debug_assertions))]
     let identifier = IDENTIFIER.to_owned();
-    let paths = Arc::new(runtime_paths(&identifier)?);
+    let paths = match runtime_paths(&identifier) {
+        Ok(paths) => Arc::new(paths),
+        Err(message) => {
+            return Ok(Startup::Failed(StartupFailure::without_paths(
+                StartupFailureKind::ConfigDir,
+                message,
+            )));
+        }
+    };
+    // Installed before anything can panic, so the report already names the log
+    // folder the error window shows.
+    tterm_core::crash_log::install_panic_hook(paths.log_dir.clone());
     let (instance, second_launch) = if single_instance {
         match acquire_single_instance(
             &identifier,
             &paths.cache_dir,
             launch_arguments(),
             launch_directory(),
-        )? {
-            SingleInstanceOutcome::Forwarded => return Ok(Startup::Forwarded),
-            SingleInstanceOutcome::Primary(mut guard) => {
+        ) {
+            Ok(SingleInstanceOutcome::Forwarded) => return Ok(Startup::Forwarded),
+            Ok(SingleInstanceOutcome::Primary(mut guard)) => {
                 let receiver = guard.take_receiver();
                 (Some(guard), receiver)
+            }
+            Err(message) => {
+                return Ok(Startup::Failed(StartupFailure::at_paths(
+                    StartupFailureKind::SingleInstance,
+                    message,
+                    &paths,
+                )));
             }
         }
     } else {
         (None, None)
     };
-    tterm_core::config::paths::init_config_dir(&paths)?;
-    tterm_core::db::init()?;
+    if let Err(message) = tterm_core::config::paths::init_config_dir(&paths) {
+        return Ok(Startup::Failed(StartupFailure::at_paths(
+            StartupFailureKind::ConfigDir,
+            message,
+            &paths,
+        )));
+    }
+
+    // The order below matches the Tauri client's setup hook: the maintenance
+    // passes recoverable problems record a warning, and only a database that
+    // cannot open stops the launch.
+    let mut startup_warnings = Vec::new();
+    if let Err(error) = tterm_core::updater::cleanup_stale_pending_update_files(paths.as_ref()) {
+        record_startup_warning(
+            &mut startup_warnings,
+            "Failed to clean stale update cache files",
+            &error,
+        );
+    }
+    if let Err(error) = tterm_core::backup::remote::clear_downloads() {
+        record_startup_warning(
+            &mut startup_warnings,
+            "Failed to clear WebDAV downloads",
+            &error,
+        );
+    }
+    if let Err(message) = tterm_core::db::init() {
+        return Ok(Startup::Failed(StartupFailure::at_paths(
+            StartupFailureKind::Database,
+            message,
+            &paths,
+        )));
+    }
+    if let Err(error) = tterm_core::migrate::migrate_legacy_config_files(&paths.data_dir) {
+        record_startup_warning(
+            &mut startup_warnings,
+            "Failed to migrate legacy config files",
+            &error,
+        );
+    }
+    if let Err(error) = tterm_core::db::legacy_import::import_legacy_json_files() {
+        record_startup_warning(
+            &mut startup_warnings,
+            "Failed to import JSON data into the database",
+            &error,
+        );
+    }
+    if let Err(error) = tterm_core::db::legacy_import::import_settings_files() {
+        record_startup_warning(
+            &mut startup_warnings,
+            "Failed to move settings files into the database",
+            &error,
+        );
+    }
 
     let identity = Arc::new(AppIdentity {
         identifier,
         name: "tTerm GPUI Dev".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     });
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(tterm_core::core::runtime::tokio_worker_threads())
         .enable_all()
         .build()
-        .map_err(|error| format!("Failed to start the background runtime: {error}"))?;
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            return Ok(Startup::Failed(StartupFailure::at_paths(
+                StartupFailureKind::Runtime,
+                format!("Failed to start the background runtime: {error}"),
+                &paths,
+            )));
+        }
+    };
 
     let (sender, event_rx) = mpsc::unbounded_channel();
     let events: Arc<dyn EventSink> = Arc::new(GpuiEventSink { sender });
@@ -118,6 +256,14 @@ pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
         secrets.clone(),
     );
     secrets.initialize(identity.as_ref(), &paths.data_dir);
+    if let Err(error) = tterm_core::migrate::remove_retired_files(&paths.data_dir) {
+        record_startup_warning(
+            &mut startup_warnings,
+            "Failed to remove retired files",
+            &error,
+        );
+    }
+    tterm_core::sftp::internal::api::external::clean_up_on_start(paths.as_ref(), runtime.handle());
     tterm_core::notification::init(services.shared.platform.notifications.as_ref());
     if let Some(receiver) = second_launch {
         spawn_second_instance(receiver, Arc::clone(&services));
@@ -127,9 +273,17 @@ pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
         services,
         events: event_rx,
         bridge: Some(bridge),
+        startup_warnings,
         _runtime: runtime,
         _instance: instance,
     })))
+}
+
+/// Records a non-fatal startup problem in the log and in the window's warning
+/// banner, so a failure that did not stop the launch is still visible.
+pub(super) fn record_startup_warning(warnings: &mut Vec<String>, what: &str, error: &str) {
+    eprintln!("tterm-gpui: {what}: {error}");
+    warnings.push(format!("{what}: {error}"));
 }
 
 /// The command line forwarded to the running instance, program first.
@@ -257,7 +411,7 @@ fn build_services(
 }
 
 #[cfg(test)]
-pub(super) fn test_runtime() -> GpuiRuntime {
+pub(crate) fn test_runtime() -> GpuiRuntime {
     test_runtime_with_secrets(tterm_core::ssh::secret_store::types::SecretStoreState::new())
 }
 
@@ -265,7 +419,7 @@ pub(super) fn test_runtime() -> GpuiRuntime {
 /// the credential store's availability instead of letting the page probe the
 /// machine's real one.
 #[cfg(test)]
-pub(super) fn test_runtime_with_secrets(
+pub(crate) fn test_runtime_with_secrets(
     secrets: tterm_core::ssh::secret_store::types::SecretStoreState,
 ) -> GpuiRuntime {
     build_test_runtime(secrets, None)
@@ -321,6 +475,7 @@ fn build_test_runtime(
         services,
         events,
         bridge: None,
+        startup_warnings: Vec::new(),
         _runtime: runtime,
         _instance: None,
     }
@@ -328,11 +483,80 @@ fn build_test_runtime(
 
 #[cfg(test)]
 mod tests {
-    use super::IDENTIFIER;
+    use super::{IDENTIFIER, StartupFailure, StartupFailureKind, record_startup_warning};
+    use tterm_core::paths::AppPaths;
 
     #[test]
     fn development_data_has_its_own_application_identifier() {
         assert_eq!(IDENTIFIER, "com.stone.tTerm.gpui-dev");
         assert_ne!(IDENTIFIER, "com.stone.tTerm");
+    }
+
+    fn paths() -> AppPaths {
+        AppPaths {
+            config_dir: "/tmp/tterm/config".into(),
+            data_dir: "/tmp/tterm/data".into(),
+            local_data_dir: "/tmp/tterm/local".into(),
+            cache_dir: "/tmp/tterm/cache".into(),
+            log_dir: "/tmp/tterm/logs".into(),
+            download_dir: None,
+            temp_dir: "/tmp/tterm/temp".into(),
+        }
+    }
+
+    #[test]
+    fn a_failure_before_the_paths_resolve_offers_no_folder() {
+        let failure = StartupFailure::without_paths(
+            StartupFailureKind::ConfigDir,
+            "Failed to resolve the application directories",
+        );
+
+        assert_eq!(failure.kind, StartupFailureKind::ConfigDir);
+        assert_eq!(failure.data_dir, None);
+        assert_eq!(failure.log_dir, None);
+    }
+
+    #[test]
+    fn a_database_failure_names_the_data_and_log_folders() {
+        let paths = paths();
+        let failure = StartupFailure::at_paths(
+            StartupFailureKind::Database,
+            "The database is damaged",
+            &paths,
+        );
+
+        assert_eq!(failure.kind, StartupFailureKind::Database);
+        assert_eq!(failure.message, "The database is damaged");
+        assert_eq!(failure.data_dir.as_deref(), Some(paths.data_dir.as_path()));
+        assert_eq!(failure.log_dir.as_deref(), Some(paths.log_dir.as_path()));
+    }
+
+    #[test]
+    fn an_unexpected_error_is_a_runtime_failure_without_folders() {
+        let failure = StartupFailure::unexpected("something else broke");
+
+        assert_eq!(failure.kind, StartupFailureKind::Runtime);
+        assert_eq!(failure.message, "something else broke");
+        assert_eq!(failure.data_dir, None);
+    }
+
+    #[test]
+    fn a_recoverable_problem_is_collected_once_with_its_reason() {
+        let mut warnings = Vec::new();
+
+        record_startup_warning(
+            &mut warnings,
+            "Failed to clear WebDAV downloads",
+            "disk full",
+        );
+        record_startup_warning(&mut warnings, "Failed to remove retired files", "denied");
+
+        assert_eq!(
+            warnings,
+            vec![
+                "Failed to clear WebDAV downloads: disk full".to_string(),
+                "Failed to remove retired files: denied".to_string(),
+            ]
+        );
     }
 }

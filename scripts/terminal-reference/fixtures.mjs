@@ -50,4 +50,39 @@ export const fixtures = [
   fixture("charset-replies", 8, [
     output(0, "UK: \x1b(A#\x1b(B\r\nDEC: \x1b(0lqk\x1b(B\r\n\x1b[c\x1b[>c\x1b[5n\x1b[6n"),
   ]),
+  fixture("reflow", 10, [
+    output(0, "soft: " + "0123456789".repeat(4) + "\r\n"),
+    output(100_000, "hard\r\nnewline\r\n"),
+    resize(200_000, 24, 10),
+    output(300_000, "narrow: " + "abcdefghij".repeat(2) + "\r\n"),
+    resize(400_000, 50, 10),
+    output(500_000, "wide: " + "中文".repeat(24) + "|\r\n"),
+  ]),
+  fixture("hyperlinks", 10, [
+    // Alacritty gives a link without id= a process-global id, so this probe is
+    // cleared before the snapshot; its parsing still covers the id-less form.
+    // Erase the probe line by line because ED 2 moves it to history, where a
+    // later resize can bring it back into the viewport.
+    output(0, "\x1b]8;;https://example.test/probe\x1b\\probe " + "p".repeat(40) + "\x1b]8;;\x1b\\"),
+    output(
+      100_000,
+      "\x1b[H\x1b[2K\x1b[1B\x1b[2K\x1b[H\x1b]8;id=st;https://example.test/st\x1b\\ST-" +
+        "a".repeat(43) +
+        "\x1b]8;;\x1b\\\r\n"
+    ),
+    output(
+      200_000,
+      "\x1b]8;id=bel;https://example.test/bel\x07BEL-" + "b".repeat(43) + "\x1b]8;;\x07\r\n"
+    ),
+    output(
+      300_000,
+      "\x1b]8;id=one;https://example.test/one\x1b\\one" +
+        "\x1b]8;id=switch;https://example.test/two\x07two" +
+        "\x1b]8;;\x07" +
+        "plain\r\n"
+    ),
+    resize(400_000, 24, 10),
+    resize(500_000, 50, 10),
+    output(600_000, "\x1b]8;id=after;https://example.test/after\x1b\\after resize\x1b]8;;\x1b\\"),
+  ]),
 ]

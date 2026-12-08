@@ -64,6 +64,8 @@ mod scrollback_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]
+mod self_check_tests;
+#[cfg(test)]
 mod terminal_font_tests;
 #[cfg(test)]
 mod tests;

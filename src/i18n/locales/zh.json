@@ -4,6 +4,22 @@
     "subtitle": "现代终端模拟器",
     "version": "版本 {{version}}"
   },
+  "startupError": {
+    "title": "tTerm 无法启动",
+    "databaseDesc": "无法打开数据库。数据库可能已损坏，或正被另一个程序使用。",
+    "configDirDesc": "无法创建或读取配置文件夹。",
+    "runtimeDesc": "应用的后台服务无法启动。",
+    "singleInstanceDesc": "另一个 tTerm 已经在运行。",
+    "dataDir": "数据文件夹",
+    "logDir": "日志文件夹",
+    "openDataDir": "打开数据文件夹",
+    "retry": "重试",
+    "quit": "退出",
+    "warningTitle": "启动警告",
+    "warningDismiss": "关闭",
+    "warningsSummary_one": "{{count}} 条启动警告",
+    "warningsSummary_other": "{{count}} 条启动警告"
+  },
   "scrollbackSetting": {
     "open": "回滚设置",
     "title": "回滚行数",

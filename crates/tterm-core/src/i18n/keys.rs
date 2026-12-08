@@ -38,6 +38,7 @@ pub mod proxies;
 pub mod security;
 pub mod server_monitor;
 pub mod sftp;
+pub mod startup;
 pub mod system_integration;
 pub mod tab_appearance;
 pub mod terminal_context;

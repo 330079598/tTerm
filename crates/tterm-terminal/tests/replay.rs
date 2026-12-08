@@ -18,6 +18,8 @@ const NAMES: &[&str] = &[
     "margin-motion",
     "attributes",
     "charset-replies",
+    "reflow",
+    "hyperlinks",
 ];
 
 fn directory() -> PathBuf {

@@ -4,6 +4,22 @@
     "subtitle": "Modern Terminal Emulator",
     "version": "Version {{version}}"
   },
+  "startupError": {
+    "title": "tTerm could not start",
+    "databaseDesc": "The database could not be opened. It may be damaged, or another program may be using it.",
+    "configDirDesc": "The configuration folder could not be created or read.",
+    "runtimeDesc": "The app's background services could not start.",
+    "singleInstanceDesc": "Another copy of tTerm is already running.",
+    "dataDir": "Data folder",
+    "logDir": "Log folder",
+    "openDataDir": "Open data folder",
+    "retry": "Try again",
+    "quit": "Quit",
+    "warningTitle": "Startup warnings",
+    "warningDismiss": "Dismiss",
+    "warningsSummary_one": "{{count}} startup warning",
+    "warningsSummary_other": "{{count}} startup warnings"
+  },
   "scrollbackSetting": {
     "open": "Scrollback settings",
     "title": "Scrollback Lines",

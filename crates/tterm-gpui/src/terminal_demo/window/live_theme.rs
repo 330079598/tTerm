@@ -140,6 +140,9 @@ pub(super) fn subscribe_language_changes(
         prototype.ui.about_dialog.update(cx, |dialog, cx| {
             dialog.set_locale(Locale::new(language), cx);
         });
+        prototype.ui.startup_unlock.dialog.update(cx, |dialog, cx| {
+            dialog.set_locale(Locale::new(language), cx);
+        });
         // A hovered link's hint is translated text, so it follows the switch
         // in every open pane.
         prototype.refresh_link_open_hint(cx);
@@ -185,6 +188,8 @@ pub(super) struct WindowUiPages {
     /// The window's About dialog, which the menu, the General page and the
     /// window all show from one entity.
     pub(super) about_dialog: Entity<AboutDialog>,
+    /// The services the startup unlock prompt reads the vault through.
+    pub(super) services: Arc<AppServices>,
 }
 
 impl WindowUiPages {
@@ -194,6 +199,7 @@ impl WindowUiPages {
         saved_connections: Entity<SavedConnectionsUi>,
         tunnel_page: TunnelPage,
         about_dialog: Entity<AboutDialog>,
+        services: Arc<AppServices>,
     ) -> Self {
         Self {
             settings_page,
@@ -201,6 +207,7 @@ impl WindowUiPages {
             saved_connections,
             tunnel_page,
             about_dialog,
+            services,
         }
     }
 }
@@ -286,6 +293,10 @@ pub(super) struct WindowUi {
     pub(super) toast_center: Entity<ToastCenter>,
     /// The About dialog, painted above every page and prompt.
     pub(super) about_dialog: Entity<AboutDialog>,
+    /// The startup unlock prompt and the restored SSH tabs it holds.
+    pub(super) startup_unlock: super::startup_unlock::StartupUnlockState,
+    /// Non-fatal startup problems, shown in the dismissible workspace banner.
+    pub(super) startup_warnings: Vec<String>,
     /// The settings page's window-level requests, forwarded while the window
     /// lives. It stays `None` until the first frame, because subscribing needs
     /// the window the page is mounted in.
@@ -301,7 +312,10 @@ impl WindowUi {
         pages: WindowUiPages,
         surfaces: WindowSurfaces,
         toast_center: Entity<ToastCenter>,
+        cx: &mut Context<Prototype>,
     ) -> Self {
+        let startup_unlock =
+            super::startup_unlock::StartupUnlockState::new(theme.ui, &locale, &pages.services, cx);
         Self {
             locale,
             geometry,
@@ -319,6 +333,8 @@ impl WindowUi {
             broadcast: surfaces.broadcast,
             toast_center,
             about_dialog: pages.about_dialog,
+            startup_unlock,
+            startup_warnings: Vec::new(),
             settings_events: None,
         }
     }
@@ -363,6 +379,10 @@ impl Prototype {
             .update(cx, |template_ui, cx| template_ui.set_theme(ui_theme, cx));
         self.ui
             .about_dialog
+            .update(cx, |dialog, cx| dialog.set_theme(ui_theme, cx));
+        self.ui
+            .startup_unlock
+            .dialog
             .update(cx, |dialog, cx| dialog.set_theme(ui_theme, cx));
         self.ui.saved_connections.update(cx, |profiles, cx| {
             profiles.set_theme(ui_theme, cx);

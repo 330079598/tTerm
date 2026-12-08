@@ -19,7 +19,7 @@ pub mod native_tray;
 mod pipeline;
 #[cfg(test)]
 mod prompt;
-mod runtime;
+pub(crate) mod runtime;
 pub mod session;
 /// The workspace window.
 ///
@@ -94,18 +94,28 @@ pub fn run() {
         services,
         events,
         bridge,
+        startup_warnings,
         _runtime,
         _instance,
     } = match runtime::start(single_instance) {
         Ok(Startup::Forwarded) => return,
         Ok(Startup::Ready(runtime)) => *runtime,
+        Ok(Startup::Failed(failure)) => {
+            // Startup stopped before any window existed, so the report is the
+            // only window this launch shows.
+            window::startup_error::run_startup_error_window(failure);
+            std::process::exit(1);
+        }
         Err(error) => {
             eprintln!("tterm-gpui: {error}");
+            window::startup_error::run_startup_error_window(runtime::StartupFailure::unexpected(
+                error,
+            ));
             std::process::exit(1);
         }
     };
     let paths = std::sync::Arc::clone(&services.shared.paths);
-    window::production::run_window(command, services, events, bridge);
+    window::production::run_window(command, services, events, bridge, startup_warnings);
     drop(_runtime);
     // Release the single-instance lock before a relaunch tries to take it.
     drop(_instance);

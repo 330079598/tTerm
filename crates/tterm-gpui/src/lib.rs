@@ -29,6 +29,7 @@ mod scrollback_setting;
 pub mod security_setting;
 pub mod server_monitor;
 pub mod sftp_drawer;
+pub mod startup_unlock;
 mod tab_appearance_setting;
 pub(crate) mod tab_icon_picker;
 pub mod terminal_demo;

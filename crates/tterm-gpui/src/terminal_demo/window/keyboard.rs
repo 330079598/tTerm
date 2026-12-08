@@ -130,6 +130,11 @@ impl Prototype {
             cx.stop_propagation();
             return true;
         }
+        // The startup unlock prompt holds the keyboard while it is open, so
+        // nothing reaches the restored SSH tabs it waits for.
+        if self.startup_unlock_modal_key(event, window, cx) {
+            return true;
+        }
         self.tab_actions_modal_key(event, window, cx)
             || self.remote_agent_modal_key(event, window, cx)
             || self.background_modal_key(event, window, cx)

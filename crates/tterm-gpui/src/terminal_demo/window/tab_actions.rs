@@ -148,6 +148,9 @@ impl Prototype {
             overlays.push(dialog.into_any_element());
         }
         overlays.extend(self.tab_action_overlays(window, cx));
+        // The startup unlock prompt floats above the workspace modals but
+        // below the About dialog, so opening About over it still works.
+        overlays.extend(self.startup_unlock_overlay(window, cx));
         // The About dialog is the topmost surface: the menu and the General
         // page both open it above whatever the window was showing.
         if let Some(dialog) = self.ui.about_dialog.read(cx).element() {

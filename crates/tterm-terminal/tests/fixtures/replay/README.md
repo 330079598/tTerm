@@ -58,6 +58,8 @@ uses `TTERM_REPLAY_EXPORT` (prefer an absolute path under this worktree's
 | margin-motion | CUU/CUD from inside a region without origin mode | 5 | Implementation defect: movement crosses margins |
 | attributes | Six flags, ANSI/index/RGB, five underlines, underline RGB, OSC 8 | 0 | Equal |
 | charset-replies | UK/DEC mapping, DA1/DA2/DSR/CPR | 2 | UK mapping defect; DA identity values are acceptable behavior differences |
+| reflow | Soft wrap past 40 columns, CRLF newlines, 24→50 resize reflow, CJK wrap at the right margin | 0 | Equal |
+| hyperlinks | OSC 8 across wraps, ST/BEL, explicit ids and an id-less probe cleared before the snapshot, adjacent switch/clear, links preserved across a 24↔50 resize | 0 | Equal |
 
 The migration report itemizes these differences and the known Jamo painting
 defect. Grid equality does not test font shaping, emoji composition or pixels.
