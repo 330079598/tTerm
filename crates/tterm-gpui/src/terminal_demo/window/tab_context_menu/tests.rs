@@ -4,9 +4,13 @@
 //! these tests read the localized list a right-click would show.
 
 use tterm_core::i18n::language::Language;
+use tterm_core::workspace::tab::{Tab, TabConnection, TabType};
 use tterm_ui::components::context_menu::MenuIcon;
 
-use super::{MenuAction, TabMenuShortcuts, TabMenuState, TabMenuTarget, actions};
+use super::{
+    MenuAction, TabConnectionAction, TabMenuShortcuts, TabMenuState, TabMenuTarget, actions,
+    connection_action,
+};
 use crate::locale::Locale;
 
 fn english() -> Locale {
@@ -40,6 +44,7 @@ fn middle_card() -> TabMenuState {
         live_default_shell: true,
         closable: true,
         ssh: false,
+        connection: None,
         header_pinned: true,
         close_others: true,
         close_left: true,
@@ -252,6 +257,111 @@ fn an_ssh_tab_pins_and_unpins_its_connection_header() {
     assert_eq!(
         row(&chinese_unpin, "unpin-header").label,
         "取消固定连接信息栏"
+    );
+}
+
+#[test]
+fn a_quick_ssh_tab_offers_saving_its_connection_before_the_header_row() {
+    let state = TabMenuState {
+        ssh: true,
+        connection: Some(TabConnectionAction::Save),
+        ..middle_card()
+    };
+    let english_rows = actions(&english(), TabMenuTarget::Session(2), state.clone());
+    assert_eq!(
+        offered(&english_rows),
+        vec![
+            "new",
+            "reopen-closed",
+            "duplicate",
+            "split-right",
+            "split-down",
+            "layout-templates",
+            "rename",
+            "edit-connection",
+            "unpin-header",
+            "close",
+            "close-others",
+            "close-left",
+            "close-right",
+        ]
+    );
+    let save = row(&english_rows, "edit-connection");
+    assert_eq!(save.label, "Save as Connection Configuration");
+    assert_eq!(save.icon, Some(MenuIcon::Edit));
+    assert_eq!(shortcut(&english_rows, "edit-connection"), None);
+
+    let chinese_rows = actions(&chinese(), TabMenuTarget::Session(2), state);
+    assert_eq!(
+        row(&chinese_rows, "edit-connection").label,
+        "保存为连接配置"
+    );
+}
+
+#[test]
+fn a_saved_ssh_tab_offers_editing_its_connection_before_the_header_row() {
+    let state = TabMenuState {
+        ssh: true,
+        connection: Some(TabConnectionAction::Edit),
+        ..middle_card()
+    };
+    let english_rows = actions(&english(), TabMenuTarget::Session(2), state.clone());
+    assert_eq!(
+        offered(&english_rows),
+        vec![
+            "new",
+            "reopen-closed",
+            "duplicate",
+            "split-right",
+            "split-down",
+            "layout-templates",
+            "rename",
+            "edit-connection",
+            "unpin-header",
+            "close",
+            "close-others",
+            "close-left",
+            "close-right",
+        ]
+    );
+    let edit = row(&english_rows, "edit-connection");
+    assert_eq!(edit.label, "Edit Connection Configuration");
+    assert_eq!(edit.icon, Some(MenuIcon::Edit));
+    assert_eq!(shortcut(&english_rows, "edit-connection"), None);
+
+    let chinese_rows = actions(&chinese(), TabMenuTarget::Session(2), state);
+    assert_eq!(row(&chinese_rows, "edit-connection").label, "修改连接配置");
+}
+
+#[test]
+fn only_an_ssh_tab_offers_a_connection_row() {
+    fn ssh(profile_id: Option<&str>) -> Tab {
+        let mut tab = Tab::new("tab", "example", TabType::Ssh);
+        let mut connection = TabConnection::default();
+        connection.set_profile_id(profile_id.map(str::to_owned));
+        tab.set_connection(Some(connection));
+        tab
+    }
+
+    assert_eq!(
+        connection_action(&ssh(None)),
+        Some(TabConnectionAction::Save)
+    );
+    assert_eq!(
+        connection_action(&ssh(Some("saved"))),
+        Some(TabConnectionAction::Edit)
+    );
+    assert_eq!(
+        connection_action(&ssh(Some(""))),
+        Some(TabConnectionAction::Save)
+    );
+    assert_eq!(
+        connection_action(&Tab::new("tab", "shell", TabType::Terminal)),
+        None
+    );
+    assert_eq!(
+        connection_action(&Tab::new("tab", "serial", TabType::Serial)),
+        None
     );
 }
 

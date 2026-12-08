@@ -217,8 +217,10 @@ impl ContextMenu {
         }
         let focused = self.focus_visible && self.highlighted == Some(index);
         let style = self.row_style(index);
+        let row_debug = format!("{}-row-{index}", self.id);
         let mut row = Self::styled(style)
             .id((self.id.clone(), index))
+            .debug_selector(move || row_debug.clone())
             .w_full()
             .min_h(px(28.0))
             .flex()

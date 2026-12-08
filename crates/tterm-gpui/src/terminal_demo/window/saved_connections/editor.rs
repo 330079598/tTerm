@@ -690,7 +690,7 @@ impl SavedConnectionsUi {
     }
 
     #[cfg(test)]
-    pub(super) fn editor_is_open(&self) -> bool {
+    pub(in crate::terminal_demo::window) fn editor_is_open(&self) -> bool {
         self.editor.is_some()
     }
 
@@ -706,7 +706,10 @@ impl SavedConnectionsUi {
     }
 
     #[cfg(test)]
-    pub(super) fn editor_values_for_test(&self, cx: &App) -> Option<state::EditorValues> {
+    pub(in crate::terminal_demo::window) fn editor_values_for_test(
+        &self,
+        cx: &App,
+    ) -> Option<state::EditorValues> {
         self.editor.as_ref().map(|editor| editor.values(cx))
     }
 
@@ -730,7 +733,11 @@ impl SavedConnectionsUi {
     }
 
     #[cfg(test)]
-    pub(super) fn editor_name_focused_for_test(&self, window: &Window, cx: &App) -> bool {
+    pub(in crate::terminal_demo::window) fn editor_name_focused_for_test(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
         self.editor.as_ref().is_some_and(|editor| {
             editor
                 .name
@@ -756,7 +763,9 @@ impl SavedConnectionsUi {
     }
 
     #[cfg(test)]
-    pub(super) fn submitted_editor_draft_for_test(&self) -> Option<&ProfileDraft> {
+    pub(in crate::terminal_demo::window) fn submitted_editor_draft_for_test(
+        &self,
+    ) -> Option<&ProfileDraft> {
         self.submitted_editor_draft.as_ref()
     }
 

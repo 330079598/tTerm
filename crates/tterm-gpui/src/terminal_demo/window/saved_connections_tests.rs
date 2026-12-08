@@ -5,6 +5,7 @@ mod early_query;
 mod first_trust;
 mod server;
 mod ssh_query;
+mod tab_menu;
 #[cfg(unix)]
 mod vim;
 
