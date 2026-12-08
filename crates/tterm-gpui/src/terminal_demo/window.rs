@@ -180,6 +180,8 @@ use password_prompt::controller::PasswordPromptController;
 /// The root owns the session manager even when the initial tab fails to open.
 pub(super) struct Prototype {
     nudge: Option<(usize, std::time::Instant)>,
+    /// The flash for a page tab, which has no session id for `nudge`.
+    page_nudge: Option<(nudge::PageTab, std::time::Instant)>,
     splits: split_state::SplitState,
     drag_layout: drag::DragLayout,
     picker: Option<picker::TabPicker>,
@@ -384,6 +386,7 @@ impl Prototype {
             overflow: Default::default(),
             drag_layout: Default::default(),
             nudge: None,
+            page_nudge: None,
             factory,
             current_title: DEFAULT_TITLE.to_string(),
             system_dark: is_dark_appearance(cx.window_appearance()),

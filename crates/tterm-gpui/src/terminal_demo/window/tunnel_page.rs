@@ -2,7 +2,9 @@
 //!
 //! The page is a tab in the strip, not part of the pane tree: its data loads
 //! only while it is open, it never owns a PTY, and it is never written into
-//! the saved workspace. Closing it returns to the pane that had focus.
+//! the saved workspace. Like the settings tab, it stays in the strip when
+//! another tab is selected and only leaves it when closed; closing the active
+//! page returns to the pane that had focus.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -43,6 +45,9 @@ pub(super) const CLOSE_BUTTON_ID: &str = "tunnel-page-close";
 pub(super) struct TunnelPage {
     data: Entity<data::TunnelPageData>,
     view: Entity<view::TunnelPageView>,
+    /// Whether the page's tab is in the strip, whether or not it is active.
+    tab_open: bool,
+    /// Whether the page is the active tab and owns the window content.
     open: bool,
     restore_focus: Option<FocusHandle>,
     /// The tunnels known to be running, kept while the page is closed so the
@@ -67,6 +72,7 @@ impl TunnelPage {
         Self {
             data,
             view,
+            tab_open: false,
             open: false,
             restore_focus: None,
             running_ids: HashSet::new(),
@@ -145,6 +151,9 @@ impl TunnelPage {
 
 impl Prototype {
     /// Opens the singleton page without touching any session or pane.
+    ///
+    /// The first open adds the page's tab to the strip; a later open, from the
+    /// title bar or the hidden tab itself, activates that same tab again.
     pub(super) fn open_tunnel_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_active_search(window, cx);
         if self.tunnel_page_is_open() {
@@ -176,9 +185,11 @@ impl Prototype {
             .update(cx, |saved_connections, cx| saved_connections.dismiss(cx));
         let focus = self.tabs.active().view.read(cx).focus_handle();
         self.ui.tunnel_page.restore_focus = Some(focus);
+        self.ui.tunnel_page.tab_open = true;
         self.ui.tunnel_page.open = true;
         self.ui.tunnel_page.view.update(cx, |view, cx| {
             view.set_visible(true, cx);
+            view.focus(window, cx);
         });
         self.ui
             .tunnel_page
@@ -190,7 +201,8 @@ impl Prototype {
         cx.notify();
     }
 
-    /// Hides the tunnel page without restoring workspace panes yet.
+    /// Hides the tunnel page without restoring workspace panes yet. Its tab
+    /// stays in the strip.
     ///
     /// Callers that immediately switch to another tab or page use this so the
     /// covered panes are not woken and immediately torn down again.
@@ -210,8 +222,9 @@ impl Prototype {
         true
     }
 
-    /// Closes the page and restores the exact pane focus it replaced.
-    pub(super) fn close_tunnel_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Leaves the active page for the workspace while keeping its tab, and
+    /// restores the exact pane focus it replaced.
+    pub(super) fn deactivate_tunnel_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.tunnel_page_is_open() {
             return;
         }
@@ -224,6 +237,23 @@ impl Prototype {
         cx.notify();
     }
 
+    /// Removes the page's tab from the strip. An active page first returns to
+    /// the pane it replaced; a hidden one just disappears.
+    pub(super) fn close_tunnel_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tunnel_tab_is_open() {
+            return;
+        }
+        self.deactivate_tunnel_page(window, cx);
+        self.ui.tunnel_page.tab_open = false;
+        cx.notify();
+    }
+
+    /// Whether the page's tab is in the strip, whether or not it is active.
+    pub(super) fn tunnel_tab_is_open(&self) -> bool {
+        self.ui.tunnel_page.tab_open
+    }
+
+    /// Whether the page is the active tab and owns the window content.
     pub(super) fn tunnel_page_is_open(&self) -> bool {
         self.ui.tunnel_page.open
     }

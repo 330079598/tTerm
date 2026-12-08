@@ -324,7 +324,7 @@ mod macos_menu {
         let settings_root = root.clone();
         cx.on_action(move |_: &OpenSettings, cx| {
             with_main_window(cx, &settings_root, |prototype, window, cx| {
-                prototype.open_settings(window, cx);
+                prototype.activate_settings(window, cx);
             });
         });
         let about_root = root.clone();

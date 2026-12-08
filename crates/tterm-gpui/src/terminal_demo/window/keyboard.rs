@@ -168,16 +168,12 @@ impl Prototype {
             return;
         };
         match action {
-            KeymapActionId::SettingsOpen => self.open_settings(window, cx),
+            KeymapActionId::SettingsOpen => self.activate_settings(window, cx),
             KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
-                self.navigate_tab(action == KeymapActionId::TabsNext, window, cx);
+                self.navigate_tab_or_nudge(action == KeymapActionId::TabsNext, window, cx);
             }
             KeymapActionId::WorkspaceNewTab => self.new_tab(window, cx),
-            KeymapActionId::TabsSwitchToNth => {
-                if let Some(position) = tab_position(&event.keystroke.key) {
-                    self.select_tab_at_position(position, window, cx);
-                }
-            }
+            KeymapActionId::TabsSwitchToNth => self.switch_to_nth_or_nudge(event, window, cx),
             _ => return,
         }
         window.prevent_default();
@@ -230,18 +226,16 @@ impl Prototype {
         };
         match action {
             KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
-                self.navigate_tab(action == KeymapActionId::TabsNext, window, cx);
+                self.navigate_tab_or_nudge(action == KeymapActionId::TabsNext, window, cx);
             }
             KeymapActionId::TabsCloseActive => {
                 self.close_settings(window, cx);
             }
-            KeymapActionId::TabsSwitchToNth => {
-                if let Some(position) = tab_position(&event.keystroke.key) {
-                    self.select_tab_at_position(position, window, cx);
-                }
-            }
+            KeymapActionId::TabsSwitchToNth => self.switch_to_nth_or_nudge(event, window, cx),
             KeymapActionId::WorkspaceNewTab => self.new_tab(window, cx),
-            KeymapActionId::SettingsOpen => self.open_settings(window, cx),
+            // Settings is already the active tab, so the chord only flashes
+            // it, the way naming the active session card does.
+            KeymapActionId::SettingsOpen => self.activate_settings(window, cx),
             // Finding belongs to a terminal pane; the settings page has
             // its own search field, so leave that chord alone there.
             KeymapActionId::TerminalFind => return,
@@ -249,6 +243,33 @@ impl Prototype {
         }
         window.prevent_default();
         cx.stop_propagation();
+    }
+
+    /// Moves to the next or previous tab; with nowhere to go, the flash still
+    /// shows the chord was received.
+    fn navigate_tab_or_nudge(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.navigate_tab(forward, window, cx) {
+            self.nudge_active_tab(cx);
+        }
+    }
+
+    /// Selects the tab a switch chord names. Naming the active tab, or no tab
+    /// at all, leaves focus where it is and flashes the active tab instead.
+    fn switch_to_nth_or_nudge(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let position = tab_position(&event.keystroke.key);
+        if !position.is_some_and(|position| self.select_tab_at_position(position, window, cx)) {
+            self.nudge_active_tab(cx);
+        }
     }
 
     /// Whether the focused terminal pane owns a live IME composition.
@@ -373,7 +394,7 @@ impl Prototype {
             KeymapActionId::WorkspaceSplitBelow => self.split_shell(Edge::Bottom, window, cx),
             KeymapActionId::WorkspaceRestoreSingleGroup => self.restore_single_group(window, cx),
             KeymapActionId::WorkspaceChooseLayout => self.open_layout_templates(window, cx),
-            KeymapActionId::SettingsOpen => self.open_settings(window, cx),
+            KeymapActionId::SettingsOpen => self.activate_settings(window, cx),
             KeymapActionId::CommandLibraryOpen => self.toggle_command_library(window, cx),
             KeymapActionId::BroadcastTogglePanel => {
                 self.toggle_broadcast_panel(window, cx);
@@ -466,22 +487,9 @@ impl Prototype {
                 }
             }
             KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
-                // A single card, or no card at all, leaves focus where it is;
-                // the flash still shows the chord was received.
-                if !self.navigate_tab(action == KeymapActionId::TabsNext, window, cx) {
-                    self.nudge_active_tab(cx);
-                }
+                self.navigate_tab_or_nudge(action == KeymapActionId::TabsNext, window, cx);
             }
-            KeymapActionId::TabsSwitchToNth => {
-                let position = tab_position(&event.keystroke.key);
-                // Naming the active tab, or no card at all, leaves focus where
-                // it is; the flash still shows the chord was received.
-                if !position
-                    .is_some_and(|position| self.select_tab_at_position(position, window, cx))
-                {
-                    self.nudge_active_tab(cx);
-                }
-            }
+            KeymapActionId::TabsSwitchToNth => self.switch_to_nth_or_nudge(event, window, cx),
             focus if FOCUS_ACTIONS.contains(&focus) => {
                 let active = self.tabs.active_id();
                 if let Some(id) = self.splits.focus_target(active, focus) {

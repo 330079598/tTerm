@@ -117,6 +117,11 @@ impl TunnelPageView {
         self.actions.is_some()
     }
 
+    /// Gives the page the keyboard so page and workspace shortcuts work.
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+    }
+
     /// Marks the page shown or hidden; hiding drops every dialog so a typed
     /// secret never outlives the visit.
     pub(super) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -154,6 +159,7 @@ impl TunnelPageView {
         let now = now_unix_ms();
         div()
             .id(TUNNEL_PAGE_ID)
+            .track_focus(&self.focus)
             .debug_selector(|| TUNNEL_PAGE_ID.to_string())
             .relative()
             .size_full()

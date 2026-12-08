@@ -431,9 +431,13 @@ fn selecting_a_session_tab_leaves_the_page_without_replacing_panes(cx: &mut Test
     assert_eq!(page_count(harness.visual), 1);
     click(harness.visual, "session-tab-2");
     assert_eq!(page_count(harness.visual), 0);
+    // The page leaves the window but its tab stays in the strip, the way the
+    // settings tab does.
+    assert!(harness.visual.debug_bounds(TAB_ID).is_some());
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
         assert!(!workspace.tunnel_page_is_open());
+        assert!(workspace.tunnel_tab_is_open());
         assert_eq!(workspace.tabs.active_id(), 2);
         assert!(pane_focus(workspace, 2, cx).is_focused(window));
         assert_eq!(workspace.visible_ids(), vec![1, 2]);
@@ -460,14 +464,74 @@ fn selecting_a_session_tab_leaves_the_page_without_replacing_panes(cx: &mut Test
         }
     });
 
+    // The kept tab brings the same page back.
+    click(harness.visual, TAB_ID);
+    assert_eq!(page_count(harness.visual), 1);
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.tunnel_page_is_open());
+        assert_eq!(workspace.tabs.active_id(), 2);
+    });
     click(harness.visual, OPEN_BUTTON_ID);
     assert_eq!(page_count(harness.visual), 1);
     click(harness.visual, CLOSE_BUTTON_ID);
     assert_eq!(page_count(harness.visual), 0);
+    assert!(harness.visual.debug_bounds(TAB_ID).is_none());
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
+        assert!(!workspace.tunnel_tab_is_open());
         assert_eq!(workspace.tabs.active_id(), 2);
         assert!(pane_focus(workspace, 2, cx).is_focused(window));
+    });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn a_hidden_page_tab_closes_without_touching_the_active_pane(cx: &mut TestAppContext) {
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+
+    click(harness.visual, OPEN_BUTTON_ID);
+    click(harness.visual, "session-tab-2");
+    assert!(harness.visual.debug_bounds(TAB_ID).is_some());
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.close_tunnel_page(window, cx));
+    });
+    assert_eq!(page_count(harness.visual), 0);
+    assert!(harness.visual.debug_bounds(TAB_ID).is_none());
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.tunnel_tab_is_open());
+        assert_eq!(workspace.tabs.active_id(), 2);
+        assert!(pane_focus(workspace, 2, cx).is_focused(window));
+    });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn naming_the_active_page_tab_flashes_it(cx: &mut TestAppContext) {
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "alt"
+    };
+
+    click(harness.visual, OPEN_BUTTON_ID);
+    // Position nine is the last tab, which is the page itself.
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    harness.visual.simulate_keystrokes(&format!("{modifier}-9"));
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert_eq!(page_count(harness.visual), 1);
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.tunnel_page_is_open());
+        assert_eq!(
+            workspace.page_nudge.map(|(page, _)| page),
+            Some(super::nudge::PageTab::Tunnels)
+        );
+        assert!(workspace.nudge.is_none(), "no session card flashes");
     });
     harness.visual.update(|window, _| window.remove_window());
 }

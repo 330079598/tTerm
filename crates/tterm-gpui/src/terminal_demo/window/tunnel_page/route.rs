@@ -12,11 +12,13 @@ use crate::terminal_demo::window::tab_context_menu::TabMenuTarget;
 
 impl Prototype {
     /// Draws the singleton page as a tab beside the session tabs. Selecting it
-    /// again only refreshes the route; it never adds a second page.
+    /// again only refreshes the route; it never adds a second page. The tab
+    /// stays while another tab is active, until it is closed.
     pub(in crate::terminal_demo::window) fn tunnel_page_tab(
         &self,
         number: usize,
         width: Option<u16>,
+        flash: Option<Div>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active = self.tunnel_page_is_open();
@@ -52,6 +54,7 @@ impl Prototype {
                 icon_data: WAYPOINTS,
                 label,
                 close_button,
+                flash,
             },
             self.ui.theme,
         )

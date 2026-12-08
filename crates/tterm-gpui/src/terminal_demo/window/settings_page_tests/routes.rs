@@ -1,4 +1,9 @@
 use super::*;
+use crate::terminal_demo::window::nudge::{FLASH_ID, PageTab};
+use crate::terminal_demo::window::tunnel_page::{
+    CLOSE_BUTTON_ID as TUNNEL_CLOSE_BUTTON_ID, OPEN_BUTTON_ID as TUNNEL_OPEN_BUTTON_ID,
+    TAB_ID as TUNNEL_TAB_ID,
+};
 
 #[gpui_kit::test]
 fn titlebar_click_opens_one_tab_and_close_restores_the_exact_pane(cx: &mut TestAppContext) {
@@ -477,6 +482,177 @@ fn leaving_settings_for_another_tab_or_tunnels_does_not_wake_covered_panes(
         assert!(!workspace.tunnel_page_is_open());
         assert!(tab_visible(workspace, third, cx));
         assert!(pane_focus(workspace, third, cx).is_focused(window));
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+/// The modifier the default keymap gives the switch-to-tab digits.
+fn switch_modifier() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "alt"
+    }
+}
+
+fn page_nudge(visual: &mut VisualTestContext, root: &Entity<Prototype>) -> Option<PageTab> {
+    visual.update(|_, cx| root.read(cx).page_nudge.map(|(page, _)| page))
+}
+
+/// Asserts the settings card itself paints the current nudge flash.
+fn assert_settings_tab_flash(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| window.render_frame(cx));
+    let flash = visual
+        .debug_bounds(FLASH_ID)
+        .expect("the settings tab paints its nudge flash");
+    let tab = visual
+        .debug_bounds(SETTINGS_TAB_ID)
+        .expect("the settings tab stays in the strip");
+    assert!(
+        tab.contains(&flash.center()),
+        "the nudge flash is painted on the settings tab"
+    );
+}
+
+fn tunnel_page_visible(visual: &mut VisualTestContext) -> bool {
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.debug_bounds("tunnel-page").is_some()
+}
+
+#[gpui_kit::test]
+fn a_background_tunnel_tab_survives_settings_and_closes_without_stealing_focus(
+    cx: &mut TestAppContext,
+) {
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+    let first = Rc::clone(&harness.first);
+    let second = Rc::clone(&harness.second);
+
+    // The title bar adds the singleton page without replacing the sessions.
+    click(harness.visual, TUNNEL_OPEN_BUTTON_ID);
+    assert!(tunnel_page_visible(harness.visual));
+    assert!(harness.visual.debug_bounds(TUNNEL_TAB_ID).is_some());
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_none());
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.tunnel_page_is_open());
+        assert!(workspace.tunnel_tab_is_open());
+        assert!(!workspace.settings_tab_is_open());
+        assert_sessions_unchanged(workspace, &first, &second, 1);
+    });
+
+    // Settings takes the window while the hidden tunnel tab stays in the
+    // strip beside it.
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    assert_eq!(settings_page_count(harness.visual), 1);
+    assert!(!tunnel_page_visible(harness.visual));
+    assert!(harness.visual.debug_bounds(TUNNEL_TAB_ID).is_some());
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.settings_is_open());
+        assert!(workspace.settings_tab_is_open());
+        assert!(!workspace.tunnel_page_is_open());
+        assert!(workspace.tunnel_tab_is_open());
+        assert_route_open(workspace, &[1, 2], 1, window, cx);
+        assert_sessions_unchanged(workspace, &first, &second, 1);
+    });
+
+    // The tunnel is second after the single session card. Naming it brings
+    // the same page back and leaves Settings in the strip.
+    press(harness.visual, &format!("{}-2", switch_modifier()));
+    assert!(tunnel_page_visible(harness.visual));
+    assert!(!settings_page_visible(harness.visual));
+    assert!(harness.visual.debug_bounds(TUNNEL_TAB_ID).is_some());
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.tunnel_page_is_open());
+        assert!(workspace.tunnel_tab_is_open());
+        assert!(!workspace.settings_is_open());
+        assert!(workspace.settings_tab_is_open());
+        assert_sessions_unchanged(workspace, &first, &second, 1);
+    });
+
+    // No second tunnel tab was added: Settings is still third, so its own
+    // number selects it again.
+    press(harness.visual, &format!("{}-3", switch_modifier()));
+    assert_eq!(settings_page_count(harness.visual), 1);
+    assert!(!tunnel_page_visible(harness.visual));
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.settings_is_open());
+        assert!(workspace.settings_tab_is_open());
+        assert!(!workspace.tunnel_page_is_open());
+        assert!(workspace.tunnel_tab_is_open());
+    });
+
+    // Closing the hidden tunnel tab leaves Settings in front with its panes
+    // still covered.
+    click(harness.visual, TUNNEL_CLOSE_BUTTON_ID);
+    assert_eq!(settings_page_count(harness.visual), 1);
+    assert!(harness.visual.debug_bounds(TUNNEL_TAB_ID).is_none());
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.settings_is_open());
+        assert!(workspace.settings_tab_is_open());
+        assert!(!workspace.tunnel_tab_is_open());
+        assert_route_open(workspace, &[1, 2], 1, window, cx);
+        assert!(
+            workspace
+                .ui
+                .settings_page
+                .read(cx)
+                .search_focus(cx)
+                .is_some_and(|focus| focus.is_focused(window)),
+            "closing the hidden tunnel tab keeps the settings field focused"
+        );
+        assert_sessions_unchanged(workspace, &first, &second, 1);
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn chords_that_name_the_active_settings_tab_flash_it(cx: &mut TestAppContext) {
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+
+    press(harness.visual, &format!("{}-,", modifier()));
+    assert_eq!(settings_page_count(harness.visual), 1);
+    assert_eq!(page_nudge(harness.visual, &root), None);
+
+    // Settings is already the active tab, so the settings chord again only
+    // flashes it, like naming the active session card does.
+    press(harness.visual, &format!("{}-,", modifier()));
+    assert_settings_tab_flash(harness.visual);
+    assert_eq!(settings_page_count(harness.visual), 1);
+    assert_eq!(page_nudge(harness.visual, &root), Some(PageTab::Settings));
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.settings_is_open());
+        assert!(workspace.nudge.is_none(), "no session card flashes");
+        assert!(
+            page_search_focused(&root, window, cx),
+            "repeating the settings chord keeps the search field focused"
+        );
+    });
+
+    // Position nine is the last tab, which is Settings itself.
+    harness.visual.update(|_, cx| {
+        root.update(cx, |workspace, _| workspace.page_nudge = None);
+    });
+    press(harness.visual, &format!("{}-9", switch_modifier()));
+    assert_settings_tab_flash(harness.visual);
+    assert_eq!(settings_page_count(harness.visual), 1);
+    assert_eq!(page_nudge(harness.visual, &root), Some(PageTab::Settings));
+    harness.visual.update(|window, cx| {
+        assert!(
+            page_search_focused(&root, window, cx),
+            "naming the active settings tab keeps the search field focused"
+        );
     });
 
     harness.visual.update(|window, _| window.remove_window());

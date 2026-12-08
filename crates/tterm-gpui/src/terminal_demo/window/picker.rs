@@ -221,7 +221,7 @@ impl Prototype {
                 });
             }
         }
-        let tunnel_open = self.tunnel_page_is_open();
+        let tunnel_open = self.tunnel_tab_is_open();
         if tunnel_open {
             let row = Row::page(
                 cards.len() + 1,

@@ -144,7 +144,7 @@ impl TabMenuState {
     /// covers those cards and the page tabs before it.
     pub(super) fn page(prototype: &Prototype, target: TabMenuTarget) -> Self {
         let sessions = prototype.splits.card_active_ids().len();
-        let tunnel_open = prototype.tunnel_page_is_open();
+        let tunnel_open = prototype.tunnel_tab_is_open();
         let settings_open = prototype.settings_tab_is_open();
         let (close_others, close_left, close_right) = match target {
             TabMenuTarget::Tunnels => (sessions > 1 || settings_open, sessions > 1, settings_open),

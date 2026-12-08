@@ -17,6 +17,20 @@ use super::{SETTINGS_CLOSE_BUTTON_ID, SETTINGS_OPEN_BUTTON_ID, SETTINGS_TAB_ID, 
 use crate::app_window::chrome::actions::action_button;
 
 impl Prototype {
+    /// Runs the settings shortcut: opens the tab, or flashes it when it
+    /// already owns the window.
+    pub(in super::super) fn activate_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_is_open() {
+            self.nudge_active_tab(cx);
+            return;
+        }
+        self.open_settings(window, cx);
+    }
+
     /// Opens the settings tab, or refreshes it when it is already showing.
     pub(in super::super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_active_search(window, cx);
@@ -134,6 +148,7 @@ impl Prototype {
         &self,
         number: usize,
         width: Option<u16>,
+        flash: Option<Div>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active = self.settings_is_open();
@@ -164,6 +179,7 @@ impl Prototype {
                 icon_data: SETTINGS,
                 label,
                 close_button,
+                flash,
             },
             self.ui.theme,
         )

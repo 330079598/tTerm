@@ -187,11 +187,14 @@ pub(super) struct PageTabSpec {
     pub label: String,
     /// The close button, already wired to the route's close handler.
     pub close_button: Stateful<Div>,
+    /// The nudge flash, painted only while the page is the active tab.
+    pub flash: Option<Div>,
 }
 
 /// Builds a singleton page's tab with the same chrome as a session card.
 pub(super) fn page_tab_card(spec: PageTabSpec, theme: Theme) -> Stateful<Div> {
     let colors = theme.colors;
+    let flash = spec.flash;
     let title_selector = format!("tab-card-title-{}-{}", spec.id, spec.label);
     let number_selector = format!("tab-card-number-{}-{}", spec.number, spec.id);
     let foreground = hsla(colors.foreground, if spec.active { 1. } else { 0.8 });
@@ -232,7 +235,7 @@ pub(super) fn page_tab_card(spec: PageTabSpec, theme: Theme) -> Stateful<Div> {
             tab.w(width).min_w(width).max_w(width)
         })
         .when(spec.active, |tab| {
-            tab.child(
+            tab.children(flash).child(
                 div()
                     .absolute()
                     .top_0()

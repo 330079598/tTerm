@@ -12,6 +12,7 @@ use tterm_core::workspace::local_shells::types::ShellConfig;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::keyboard::tab_position;
+use super::nudge::PageTabFlashes;
 use super::split_state::{Edge, FOCUS_ACTIONS};
 use super::tab_card;
 use super::tab_context_menu::TabMenuTarget;
@@ -241,7 +242,7 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> bool {
         let cards = self.splits.card_active_ids();
-        let tunnel_open = self.tunnel_page_is_open();
+        let tunnel_open = self.tunnel_tab_is_open();
         let settings_open = self.settings_tab_is_open();
         let tunnel_index = cards.len();
         let settings_index = tunnel_index + usize::from(tunnel_open);
@@ -251,7 +252,7 @@ impl Prototype {
         }
         let current = if self.settings_is_open() {
             settings_index
-        } else if tunnel_open {
+        } else if self.tunnel_page_is_open() {
             tunnel_index
         } else {
             cards
@@ -281,8 +282,9 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> bool {
         let cards = self.splits.card_active_ids();
-        let tunnel_open = self.tunnel_page_is_open();
+        let tunnel_open = self.tunnel_tab_is_open();
         let settings_open = self.settings_tab_is_open();
+        let page_active = self.tunnel_page_is_open() || self.settings_is_open();
         let position = if position == 9 {
             cards.len() + usize::from(tunnel_open) + usize::from(settings_open)
         } else {
@@ -292,17 +294,26 @@ impl Prototype {
             return false;
         };
         if let Some(id) = cards.get(index) {
-            if *id == self.tabs.active_id() && !tunnel_open && !self.settings_is_open() {
+            if *id == self.tabs.active_id() && !page_active {
                 return false;
             }
             self.select_tab(*id, window, cx);
             return true;
         }
+        // Naming the page that is already active changes nothing, like naming
+        // the active session card, so the caller flashes it instead of
+        // opening or refreshing the page again.
         if tunnel_open && index == cards.len() {
+            if self.tunnel_page_is_open() {
+                return false;
+            }
             self.open_tunnel_page(window, cx);
             return true;
         }
         if settings_open && index == cards.len() + usize::from(tunnel_open) {
+            if self.settings_is_open() {
+                return false;
+            }
             self.open_settings(window, cx);
             return true;
         }
@@ -450,6 +461,7 @@ impl Prototype {
         let placement = self.placement(window);
         let now = std::time::Instant::now();
         let mut flash = self.tab_flash(window, now);
+        let page_flashes = self.page_tab_flashes(window, now);
         let colors = self.ui.theme.colors;
         let mut strip = div()
             .flex()
@@ -500,7 +512,7 @@ impl Prototype {
                 strip = strip.child(card);
             }
         }
-        self.finish_strip(strip, &cards, width, new, cx)
+        self.finish_strip(strip, &cards, width, page_flashes, new, cx)
     }
 
     /// Drains the OSC 0/2 title a program set and returns the label the card
@@ -679,22 +691,26 @@ impl Prototype {
         mut strip: Div,
         cards: &[usize],
         width: Option<u16>,
+        flashes: PageTabFlashes,
         new: String,
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = self.ui.theme.colors;
-        let tunnel_open = self.tunnel_page_is_open();
+        // The page tabs stay in the strip while a session card is active.
+        let tunnel_open = self.tunnel_tab_is_open();
         let tunnel_number = cards.len() + 1;
         let settings_number = cards.len() + usize::from(tunnel_open) + 1;
         if tunnel_open {
-            strip = strip.child(self.tunnel_page_tab(tunnel_number, width, cx));
+            let tab = self.tunnel_page_tab(tunnel_number, width, flashes.tunnels, cx);
+            strip = strip.child(tab);
         }
         if self.settings_tab_is_open() {
-            strip = strip.child(self.settings_page_tab(settings_number, width, cx));
+            let tab = self.settings_page_tab(settings_number, width, flashes.settings, cx);
+            strip = strip.child(tab);
         }
         let focus_index = if self.settings_is_open() {
             cards.len() + usize::from(tunnel_open)
-        } else if tunnel_open {
+        } else if self.tunnel_page_is_open() {
             cards.len()
         } else {
             cards
