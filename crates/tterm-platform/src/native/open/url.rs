@@ -307,7 +307,48 @@ impl OpenTargets for NativeOpenTargets {
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future;
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Wake, Waker};
+
     use super::*;
+
+    /// Wakes the parked test thread when the blocking task finishes.
+    struct Unpark(std::thread::Thread);
+
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    /// Polls `future` to completion on this thread without a Tokio runtime,
+    /// the way GPUI's executor polls the opener.
+    fn block_on<F: Future>(future: F) -> F::Output {
+        let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+        let mut context = Context::from_waker(&waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(output) => return output,
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    }
+
+    #[test]
+    fn opening_a_link_needs_no_tokio_runtime() {
+        assert!(
+            tokio::runtime::Handle::try_current().is_err(),
+            "the test thread must have no Tokio runtime"
+        );
+        let targets = NativeOpenTargets;
+        // The refused scheme keeps the test offline while still running the
+        // opener through the platform's blocking executor.
+        let error = block_on(targets.open_url("javascript:alert(1)".to_string()))
+            .expect_err("a refused scheme must report an error");
+        assert!(error.contains("http://"), "{error}");
+    }
 
     #[test]
     fn safe_urls_are_accepted() {

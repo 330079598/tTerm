@@ -11,10 +11,30 @@ pub mod sound;
 pub mod verification;
 
 /// Runs blocking native operations without holding up a client UI thread.
+///
+/// A GPUI task is polled by GPUI's executor, not by a Tokio runtime, so this
+/// may be called with no runtime context, where `spawn_blocking` panics. The
+/// task then runs on a thread of its own and reports back over a channel,
+/// which the caller can await from any executor.
 pub async fn run_blocking<T: Send + 'static>(
     task: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    tokio::task::spawn_blocking(task)
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        return handle
+            .spawn_blocking(task)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("platform-blocking".to_string())
+        .spawn(move || {
+            // A panicking task drops the sender, which reaches the caller as
+            // a failed receive instead of a panic on the calling thread.
+            let _ = sender.send(task());
+        })
+        .map_err(|error| format!("Failed to start the blocking task: {error}"))?;
+    receiver
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|error| format!("The blocking task did not return a result: {error}"))?
 }
