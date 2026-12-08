@@ -33,6 +33,7 @@
   "about": {
     "acknowledgements": "Acknowledgements",
     "acknowledgementsDesc": "tTerm is built on these open source projects. Thanks to their authors and contributors.",
+    "crashReports": "Crash reports",
     "licenses": "Open Source Licenses",
     "licensesDesc": "tTerm includes the following {{count}} third-party components, each under its own license.",
     "licensesSearch": "Search components or licenses",
@@ -44,6 +45,9 @@
     "homepage": "Project page",
     "back": "Back",
     "projects": {
+      "gpui": "GPU-accelerated UI framework",
+      "gpuiKit": "UI components and code editor",
+      "alacritty": "Terminal emulation core",
       "tauri": "Cross-platform app framework",
       "xterm": "Terminal rendering and input",
       "russh": "SSH and SFTP protocols",

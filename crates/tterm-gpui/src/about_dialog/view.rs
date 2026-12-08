@@ -2,9 +2,9 @@
 //! footer.
 //!
 //! The dialog has no license list. It shows the projects the application is
-//! built on and sends every click through the entity's URL opener, so a
-//! failure paints a message inside the card rather than a toast nobody can
-//! see behind the scrim.
+//! built on and sends every click through the entity's opener, so a failure
+//! paints a message inside the card rather than a toast nobody can see behind
+//! the scrim.
 
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::tooltip::Tooltip;
@@ -15,7 +15,7 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
-use tterm_ui::components::icons::{ARROW_UP_RIGHT, GITHUB, TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::icons::{ARROW_UP_RIGHT, FOLDER_OPEN, GITHUB, TRIANGLE_ALERT, X, icon};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::projects::{PROJECTS, Project, REPOSITORY_URL};
@@ -317,9 +317,10 @@ impl AboutDialog {
             .test_support()
     }
 
-    /// The footer's single button, the repository link.
+    /// The footer's buttons: the repository link and the crash report folder.
     fn footer(&self) -> Div {
         let colors = self.theme.colors;
+        let crash_reports = self.text(keys::about::CRASH_REPORTS);
         div()
             .flex()
             .items_center()
@@ -328,30 +329,65 @@ impl AboutDialog {
             .border_color(hsla(colors.border, 1.0))
             .pt(px(16.0))
             .child(
-                button(
-                    GITHUB_ID,
-                    "",
-                    Variant::Ghost,
-                    ButtonSize::Sm,
-                    ButtonState::default(),
-                    self.theme,
-                )
-                .debug_selector(|| GITHUB_ID.to_string())
-                .role(Role::Button)
-                .aria_label("GitHub")
-                .on_click({
-                    let this = self.this.clone();
-                    move |_, _, cx| {
-                        let _ = this.update(cx, |dialog, cx| dialog.launch_url(REPOSITORY_URL, cx));
-                    }
-                })
-                .child(icon(GITHUB, hsla(colors.foreground, 1.0), 16.0))
-                .child("GitHub")
-                .test_support(),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        button(
+                            GITHUB_ID,
+                            "",
+                            Variant::Ghost,
+                            ButtonSize::Sm,
+                            ButtonState::default(),
+                            self.theme,
+                        )
+                        .debug_selector(|| GITHUB_ID.to_string())
+                        .role(Role::Button)
+                        .aria_label("GitHub")
+                        .on_click({
+                            let this = self.this.clone();
+                            move |_, _, cx| {
+                                let _ = this.update(cx, |dialog, cx| {
+                                    dialog.launch_url(REPOSITORY_URL, cx);
+                                });
+                            }
+                        })
+                        .child(icon(GITHUB, hsla(colors.foreground, 1.0), 16.0))
+                        .child("GitHub")
+                        .test_support(),
+                    )
+                    .child(
+                        // The folder holds the reports a GitHub issue asks
+                        // for, so the button opens it instead of uploading
+                        // anything.
+                        button(
+                            CRASH_REPORTS_ID,
+                            "",
+                            Variant::Ghost,
+                            ButtonSize::Sm,
+                            ButtonState::default(),
+                            self.theme,
+                        )
+                        .debug_selector(|| CRASH_REPORTS_ID.to_string())
+                        .role(Role::Button)
+                        .aria_label(crash_reports.clone())
+                        .on_click({
+                            let this = self.this.clone();
+                            move |_, _, cx| {
+                                let _ = this.update(cx, |dialog, cx| {
+                                    dialog.open_crash_reports(cx);
+                                });
+                            }
+                        })
+                        .child(icon(FOLDER_OPEN, hsla(colors.foreground, 1.0), 16.0))
+                        .child(crash_reports)
+                        .test_support(),
+                    ),
             )
     }
 
-    /// The reason the last link failed, when one did.
+    /// The reason the last open failed, when one did.
     fn error_banner(&self) -> Option<AnyElement> {
         let error = self.error.as_deref()?;
         let colors = self.theme.colors;

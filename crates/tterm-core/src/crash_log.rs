@@ -88,23 +88,40 @@ fn payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     "panic with a payload that is not a string".to_string()
 }
 
+/// The folder under `log_dir` that holds the crash reports.
+///
+/// The About dialog points its crash report button at the same folder, so the
+/// location is defined once for both the writer and the reader.
+pub fn crash_dir(log_dir: &Path) -> PathBuf {
+    log_dir.join(CRASH_DIR_NAME)
+}
+
+/// Creates the crash report folder under `log_dir` and returns its path.
+///
+/// A user may ask for the folder before the first crash wrote a report, so
+/// opening it creates the folder instead of relying on [`write_crash_log`].
+pub fn ensure_crash_dir(log_dir: &Path) -> Result<PathBuf, String> {
+    let directory = crash_dir(log_dir);
+    std::fs::create_dir_all(&directory).map_err(|error| {
+        format!(
+            "Failed to create crash log dir '{}': {error}",
+            directory.display()
+        )
+    })?;
+    Ok(directory)
+}
+
 /// Writes `report` to a new file in `<log_dir>/crashes` and returns its path.
 /// The newest [`MAX_CRASH_LOGS`] reports are kept; older ones are removed.
 ///
 /// Returns an error when the log directory cannot be created or the report
 /// cannot be written, so a caller can show the failure.
 pub fn write_crash_log(log_dir: &Path, report: &str) -> Result<PathBuf, String> {
-    let crash_dir = log_dir.join(CRASH_DIR_NAME);
-    std::fs::create_dir_all(&crash_dir).map_err(|error| {
-        format!(
-            "Failed to create crash log dir '{}': {error}",
-            crash_dir.display()
-        )
-    })?;
-    let path = next_report_path(&crash_dir, unix_millis()?);
+    let directory = ensure_crash_dir(log_dir)?;
+    let path = next_report_path(&directory, unix_millis()?);
     std::fs::write(&path, report)
         .map_err(|error| format!("Failed to write crash log '{}': {error}", path.display()))?;
-    prune_crash_logs(&crash_dir);
+    prune_crash_logs(&directory);
     Ok(path)
 }
 
@@ -275,10 +292,7 @@ mod tests {
         let root = temp_dir("write");
         let path = write_crash_log(&root, "report body").expect("write the crash log");
 
-        assert_eq!(
-            path.parent().map(Path::to_path_buf),
-            Some(root.join(CRASH_DIR_NAME))
-        );
+        assert_eq!(path.parent().map(Path::to_path_buf), Some(crash_dir(&root)));
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -289,6 +303,40 @@ mod tests {
             std::fs::read_to_string(&path).expect("read the crash log"),
             "report body"
         );
+        std::fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn the_crash_folder_is_created_before_the_first_report() {
+        let root = temp_dir("ensure");
+
+        let directory = ensure_crash_dir(&root).expect("create the crash folder");
+
+        assert_eq!(directory, crash_dir(&root));
+        assert!(directory.is_dir());
+        assert_eq!(
+            std::fs::read_dir(&directory).expect("list").count(),
+            0,
+            "the first click opens an empty folder instead of failing"
+        );
+        // A second click must reuse the folder it already made.
+        assert_eq!(
+            ensure_crash_dir(&root).expect("reuse the crash folder"),
+            directory
+        );
+        std::fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn a_crash_folder_cannot_be_made_under_a_log_file() {
+        let root = temp_dir("ensure-invalid");
+        std::fs::create_dir_all(&root).expect("create the test folder");
+        let file = root.join("logs");
+        std::fs::write(&file, "not a directory").expect("write the blocking file");
+
+        let error = ensure_crash_dir(&file).expect_err("a file cannot hold the crash folder");
+
+        assert!(error.contains("Failed to create crash log dir"), "{error}");
         std::fs::remove_dir_all(root).expect("clean up");
     }
 

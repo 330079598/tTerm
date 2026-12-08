@@ -1,7 +1,10 @@
 //! The open source projects the Acknowledgements section links to.
 //!
-//! The list is the reference page's list, in its order: a test renders every
-//! entry, so a project that loses its row or its link fails there.
+//! The list names the projects the GPUI client is built on: GPUI and gpui-kit
+//! for the interface, alacritty_terminal for the terminal, and the shared service
+//! crates behind SSH, local shells, storage and theming. The tests pin the
+//! names, links and count, so a project that disappears or changes its address
+//! fails there.
 
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
@@ -19,32 +22,27 @@ pub(super) struct Project {
     pub(super) url: &'static str,
 }
 
-/// Every acknowledgement, in the order the reference page shows them.
-pub(super) const PROJECTS: [Project; 13] = [
+/// Every acknowledgement, in the order the dialog shows them.
+pub(super) const PROJECTS: [Project; 10] = [
     Project {
-        name: "Tauri",
-        description: keys::about::PROJECT_TAURI,
-        url: "https://tauri.app",
+        name: "GPUI",
+        description: keys::about::PROJECT_GPUI,
+        url: "https://github.com/zed-industries/zed/tree/main/crates/gpui",
     },
     Project {
-        name: "xterm.js",
-        description: keys::about::PROJECT_XTERM,
-        url: "https://xtermjs.org",
+        name: "gpui-kit",
+        description: keys::about::PROJECT_GPUI_KIT,
+        url: "https://github.com/longbridge/gpui-kit",
+    },
+    Project {
+        name: "Alacritty",
+        description: keys::about::PROJECT_ALACRITTY,
+        url: "https://github.com/alacritty/alacritty",
     },
     Project {
         name: "russh",
         description: keys::about::PROJECT_RUSSH,
         url: "https://github.com/Eugeny/russh",
-    },
-    Project {
-        name: "React",
-        description: keys::about::PROJECT_REACT,
-        url: "https://react.dev",
-    },
-    Project {
-        name: "CodeMirror",
-        description: keys::about::PROJECT_CODEMIRROR,
-        url: "https://codemirror.net",
     },
     Project {
         name: "portable-pty",
@@ -67,19 +65,9 @@ pub(super) const PROJECTS: [Project; 13] = [
         url: "https://sqlite.org",
     },
     Project {
-        name: "Tailwind CSS",
-        description: keys::about::PROJECT_TAILWIND,
-        url: "https://tailwindcss.com",
-    },
-    Project {
         name: "Lucide",
         description: keys::about::PROJECT_LUCIDE,
         url: "https://lucide.dev",
-    },
-    Project {
-        name: "Material Icon Theme",
-        description: keys::about::PROJECT_MATERIAL_ICONS,
-        url: "https://github.com/material-extensions/vscode-material-icon-theme",
     },
     Project {
         name: "iTerm2-Color-Schemes",
