@@ -49,6 +49,8 @@ mod profile_launch;
 #[cfg(test)]
 mod reconnect_tests;
 mod remote_agent_dialog;
+mod remote_editor_pane;
+mod remote_editor_tabs;
 mod saved_connections;
 #[cfg(test)]
 mod saved_connections_tests;
@@ -179,14 +181,15 @@ use password_prompt::controller::PasswordPromptController;
 
 /// The root owns the session manager even when the initial tab fails to open.
 pub(super) struct Prototype {
-    nudge: Option<(usize, std::time::Instant)>,
-    /// The flash for a page tab, which has no session id for `nudge`.
-    page_nudge: Option<(nudge::PageTab, std::time::Instant)>,
+    /// The tab a shortcut flashed, and when, while the flash is still running.
+    nudge: Option<(remote_editor_tabs::FrontTab, std::time::Instant)>,
     splits: split_state::SplitState,
     drag_layout: drag::DragLayout,
     picker: Option<picker::TabPicker>,
     overflow: overflow::TabViewport,
     tabs: Tabs<WindowTab>,
+    /// The remote file editor tabs, which have no session of their own.
+    remote_editors: remote_editor_tabs::RemoteEditorTabs,
     workspace: session_workspace::save::WorkspacePersistence,
     workspace_timer: Option<Task<()>>,
     next_saved_tab: u64,
@@ -369,6 +372,7 @@ impl Prototype {
             notifications::NotificationController::new(factory.sessions.attention());
         let mut prototype = Self {
             tabs,
+            remote_editors: remote_editor_tabs::RemoteEditorTabs::default(),
             splits,
             workspace: persistence,
             workspace_timer: None,
@@ -386,7 +390,6 @@ impl Prototype {
             overflow: Default::default(),
             drag_layout: Default::default(),
             nudge: None,
-            page_nudge: None,
             factory,
             current_title: DEFAULT_TITLE.to_string(),
             system_dark: is_dark_appearance(cx.window_appearance()),

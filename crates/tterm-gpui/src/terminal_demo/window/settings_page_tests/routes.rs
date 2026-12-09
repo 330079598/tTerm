@@ -1,9 +1,53 @@
+use gpui_kit::{InputEvent as _, MouseDownEvent, MouseUpEvent};
+
 use super::*;
-use crate::terminal_demo::window::nudge::{FLASH_ID, PageTab};
+use crate::terminal_demo::window::nudge::FLASH_ID;
+use crate::terminal_demo::window::remote_editor_tabs::FrontTab;
 use crate::terminal_demo::window::tunnel_page::{
     CLOSE_BUTTON_ID as TUNNEL_CLOSE_BUTTON_ID, OPEN_BUTTON_ID as TUNNEL_OPEN_BUTTON_ID,
     TAB_ID as TUNNEL_TAB_ID,
 };
+
+/// Dispatches both halves of a primary click in one update and reads the
+/// workspace before the end-of-update draw can retire a wall-clock flash.
+fn click_and_read<R>(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    id: &str,
+    read: impl FnOnce(&Prototype) -> R,
+) -> R {
+    let id: &'static str = Box::leak(id.to_string().into_boxed_str());
+    visual.update(|window, cx| window.render_frame(cx));
+    let bounds = visual
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} should be laid out"));
+    let center = bounds.center();
+    let root = root.clone();
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: center,
+                modifiers: Default::default(),
+                button: MouseButton::Left,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                position: center,
+                modifiers: Default::default(),
+                button: MouseButton::Left,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        read(root.read(cx))
+    })
+}
 
 #[gpui_kit::test]
 fn titlebar_click_opens_one_tab_and_close_restores_the_exact_pane(cx: &mut TestAppContext) {
@@ -363,6 +407,92 @@ fn settings_input_does_not_leak_and_background_output_keeps_running(cx: &mut Tes
     harness.visual.update(|window, _| window.remove_window());
 }
 
+#[gpui_kit::test]
+fn clicking_the_active_session_or_settings_card_flashes_without_reactivating(
+    cx: &mut TestAppContext,
+) {
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+    // The fixture's two tabs share one card, so add a standalone card for the
+    // first-click-of-another-card case.
+    let other = harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.tabs.push(|id| {
+                workspace
+                    .factory
+                    .open(id, test_shell(), &workspace.ui.locale, cx)
+            });
+            let id = workspace.tabs.active_id();
+            workspace.splits.open(id);
+            workspace.select_tab(1, window, cx);
+            id
+        })
+    });
+    let resizes = harness
+        .visual
+        .update(|_, cx| tab_resizes(root.read(cx), 1, cx));
+
+    // The session card already in front only flashes; its pane is not woken
+    // or resized again.
+    assert_eq!(
+        click_and_read(harness.visual, &root, "session-tab-1", |workspace| {
+            workspace.nudge.map(|(tab, _)| tab)
+        }),
+        Some(FrontTab::Session(1))
+    );
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert_eq!(tab_resizes(workspace, 1, cx), resizes);
+        assert!(pane_focus(workspace, 1, cx).is_focused(window));
+    });
+
+    // Another card still selects normally on its first click.
+    click_id(harness.visual, &format!("session-tab-{other}"));
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert_eq!(workspace.tabs.active_id(), other);
+        assert_eq!(workspace.nudge, None);
+    });
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.select_tab(1, window, cx));
+    });
+
+    // Repeating the settings tab card or its title-bar entry flashes it and
+    // leaves the open route and its focused field alone.
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    assert_eq!(settings_page_count(harness.visual), 1);
+    for selector in [SETTINGS_TAB_ID, SETTINGS_OPEN_BUTTON_ID] {
+        assert_eq!(
+            click_and_read(harness.visual, &root, selector, |workspace| {
+                workspace.nudge.map(|(tab, _)| tab)
+            }),
+            Some(FrontTab::Settings),
+            "clicking {selector} again flashes the settings card"
+        );
+        assert_eq!(settings_page_count(harness.visual), 1);
+        harness.visual.update(|window, cx| {
+            assert!(
+                page_search_focused(&root, window, cx),
+                "repeating {selector} keeps the settings field focused"
+            );
+        });
+    }
+
+    // A session card is not in front while the page covers it, so the first
+    // click on it still takes the ordinary selection route.
+    click_id(harness.visual, &format!("session-tab-{other}"));
+    assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        assert!(workspace.settings_tab_is_open());
+        assert_eq!(workspace.tabs.active_id(), other);
+        assert_eq!(workspace.nudge, None);
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
 fn tab_resizes(workspace: &Prototype, id: usize, cx: &App) -> u64 {
     workspace
         .tabs
@@ -496,8 +626,8 @@ fn switch_modifier() -> &'static str {
     }
 }
 
-fn page_nudge(visual: &mut VisualTestContext, root: &Entity<Prototype>) -> Option<PageTab> {
-    visual.update(|_, cx| root.read(cx).page_nudge.map(|(page, _)| page))
+fn page_nudge(visual: &mut VisualTestContext, root: &Entity<Prototype>) -> Option<FrontTab> {
+    visual.update(|_, cx| root.read(cx).nudge.map(|(tab, _)| tab))
 }
 
 /// Asserts the settings card itself paints the current nudge flash.
@@ -629,11 +759,15 @@ fn chords_that_name_the_active_settings_tab_flash_it(cx: &mut TestAppContext) {
     press(harness.visual, &format!("{}-,", modifier()));
     assert_settings_tab_flash(harness.visual);
     assert_eq!(settings_page_count(harness.visual), 1);
-    assert_eq!(page_nudge(harness.visual, &root), Some(PageTab::Settings));
+    assert_eq!(page_nudge(harness.visual, &root), Some(FrontTab::Settings));
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
         assert!(workspace.settings_is_open());
-        assert!(workspace.nudge.is_none(), "no session card flashes");
+        assert_eq!(
+            workspace.nudge.map(|(tab, _)| tab),
+            Some(FrontTab::Settings),
+            "the page tab owns the flash instead of a session card"
+        );
         assert!(
             page_search_focused(&root, window, cx),
             "repeating the settings chord keeps the search field focused"
@@ -642,12 +776,12 @@ fn chords_that_name_the_active_settings_tab_flash_it(cx: &mut TestAppContext) {
 
     // Position nine is the last tab, which is Settings itself.
     harness.visual.update(|_, cx| {
-        root.update(cx, |workspace, _| workspace.page_nudge = None);
+        root.update(cx, |workspace, _| workspace.nudge = None);
     });
     press(harness.visual, &format!("{}-9", switch_modifier()));
     assert_settings_tab_flash(harness.visual);
     assert_eq!(settings_page_count(harness.visual), 1);
-    assert_eq!(page_nudge(harness.visual, &root), Some(PageTab::Settings));
+    assert_eq!(page_nudge(harness.visual, &root), Some(FrontTab::Settings));
     harness.visual.update(|window, cx| {
         assert!(
             page_search_focused(&root, window, cx),

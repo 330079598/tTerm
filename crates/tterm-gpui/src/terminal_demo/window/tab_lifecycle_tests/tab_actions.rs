@@ -2,6 +2,7 @@
 
 use super::super::split_state::Edge;
 use super::*;
+use crate::terminal_demo::window::remote_editor_tabs::FrontTab;
 
 // --- Move pane to a new tab ----------------------------------------------
 
@@ -46,7 +47,11 @@ fn moving_a_pane_out_keeps_its_live_session_and_a_lone_pane_only_nudges(cx: &mut
     // A pane that is already alone has nowhere to move.
     harness.update(|workspace, window, cx| {
         assert!(!workspace.move_pane_to_new_tab(1, window, cx));
-        assert!(workspace.nudge.is_some(), "the shortcut flashes the card");
+        assert_eq!(
+            workspace.nudge.map(|(tab, _)| tab),
+            Some(FrontTab::Session(1)),
+            "the shortcut flashes the card"
+        );
     });
     assert!(pane_focused(&mut harness, 1));
 }

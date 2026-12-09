@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, MouseButton, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    App, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext,
+};
 use tterm_core::config::AppConfig;
 use tterm_core::events::tunnel::{TunnelEvent, TunnelState, TunnelStatus, TunnelTraffic};
 use tterm_core::workspace::tab_groups::{PaneNode, SplitOrientation};
@@ -213,6 +216,46 @@ fn click(visual: &mut VisualTestContext, id: &'static str) {
     visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
     visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
     visual.update(|window, cx| window.render_frame(cx));
+}
+
+/// Dispatches both halves of a primary click in one update and reads the
+/// workspace before the end-of-update draw can retire a wall-clock flash.
+fn click_and_read<R>(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    id: &'static str,
+    read: impl FnOnce(&Prototype) -> R,
+) -> R {
+    visual.update(|window, cx| window.render_frame(cx));
+    let bounds = visual
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} should be laid out"));
+    let center = bounds.center();
+    let root = root.clone();
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: center,
+                modifiers: Default::default(),
+                button: MouseButton::Left,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                position: center,
+                modifiers: Default::default(),
+                button: MouseButton::Left,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        read(root.read(cx))
+    })
 }
 
 fn page_count(visual: &mut VisualTestContext) -> usize {
@@ -528,11 +571,70 @@ fn naming_the_active_page_tab_flashes_it(cx: &mut TestAppContext) {
         let workspace = root.read(cx);
         assert!(workspace.tunnel_page_is_open());
         assert_eq!(
-            workspace.page_nudge.map(|(page, _)| page),
-            Some(super::nudge::PageTab::Tunnels)
+            workspace.nudge.map(|(tab, _)| tab),
+            Some(super::remote_editor_tabs::FrontTab::Tunnels),
+            "the page tab owns the flash instead of a session card"
         );
-        assert!(workspace.nudge.is_none(), "no session card flashes");
     });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn clicking_the_active_tunnel_card_or_titlebar_entry_flashes_without_reloading(
+    cx: &mut TestAppContext,
+) {
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+
+    click(harness.visual, OPEN_BUTTON_ID);
+    assert_eq!(page_count(harness.visual), 1);
+    let generation = harness
+        .visual
+        .update(|_, cx| root.read(cx).ui.tunnel_page.data_generation(cx));
+
+    // The page tab already in front only flashes: it is not reopened or
+    // refreshed, so the data generation does not move.
+    assert_eq!(
+        click_and_read(harness.visual, &root, TAB_ID, |workspace| {
+            workspace.nudge.map(|(tab, _)| tab)
+        }),
+        Some(super::remote_editor_tabs::FrontTab::Tunnels)
+    );
+    assert_eq!(page_count(harness.visual), 1);
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.tunnel_page_is_open());
+        assert_eq!(workspace.ui.tunnel_page.data_generation(cx), generation);
+    });
+
+    // The title-bar entry is an open/focus control, so repeating it behaves
+    // like the card and the shortcut instead of refreshing the page.
+    assert_eq!(
+        click_and_read(harness.visual, &root, OPEN_BUTTON_ID, |workspace| {
+            workspace.nudge.map(|(tab, _)| tab)
+        }),
+        Some(super::remote_editor_tabs::FrontTab::Tunnels)
+    );
+    assert_eq!(page_count(harness.visual), 1);
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.tunnel_page_is_open());
+        assert_eq!(workspace.ui.tunnel_page.data_generation(cx), generation);
+    });
+
+    // The session card is covered by the page, so its first click still
+    // selects it normally and leaves the page tab in the strip.
+    click(harness.visual, "session-tab-2");
+    assert_eq!(page_count(harness.visual), 0);
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.tunnel_page_is_open());
+        assert!(workspace.tunnel_tab_is_open());
+        assert_eq!(workspace.tabs.active_id(), 2);
+        assert_eq!(workspace.nudge, None);
+        assert!(pane_focus(workspace, 2, cx).is_focused(window));
+    });
+
     harness.visual.update(|window, _| window.remove_window());
 }
 

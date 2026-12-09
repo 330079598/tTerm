@@ -254,6 +254,7 @@ translation_keys! {
     REMOTE_EDITOR_CLOSE_UNSAVED_TITLE => "remoteFileEditor.closeUnsavedTitle",
     REMOTE_EDITOR_CLOSE_UNSAVED_DESCRIPTION => "remoteFileEditor.closeUnsavedDescription",
     REMOTE_EDITOR_CLOSE_UNSAVED_CONFIRM => "remoteFileEditor.closeUnsavedConfirm",
+    REMOTE_EDITOR_CLOSE_UNSAVED_KEEP => "remoteFileEditor.closeUnsavedKeep",
     // The SSH connection header above a session.
     SESSION_CONNECTING => "sessionHeader.connecting",
     SESSION_CONNECTED => "sessionHeader.connected",

@@ -2743,6 +2743,7 @@
     "closeUnsavedTitle": "关闭未保存的远程文件？",
     "closeUnsavedDescription": "一个或多个远程文件标签页有未保存的更改。关闭它们将放弃这些更改。",
     "closeUnsavedConfirm": "放弃",
+    "closeUnsavedKeep": "保留",
     "saving": "正在保存...",
     "loadingShort": "加载中...",
     "unsaved": "有未保存的更改",

@@ -8,7 +8,7 @@
 
 mod actions;
 mod archive;
-mod edit;
+pub mod edit;
 mod external;
 mod search;
 mod sudo;
@@ -27,6 +27,7 @@ use tterm_core::services::AppServices;
 use tterm_core::sftp::internal::types::SftpDirectoryListing;
 use tterm_core::sftp::view::sort::{SftpSortColumn, SftpViewPreferences};
 
+use self::edit::{RemoteFileEditorLoad, RemoteFileEditorSave};
 use self::transfer_retry::TransferObserver;
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::loader::{SftpDirectoryLoader, SftpListRequest, live_sftp_loader, release_tab_sftp};
@@ -58,6 +59,9 @@ pub struct SftpDrawerController {
     /// The requests that change the server's files; tests replace them the
     /// same way.
     operations: Mutex<SftpOperations>,
+    /// The two requests editor tabs run, when a window test answers them
+    /// from memory instead of the operation set above.
+    editor_operations: Mutex<Option<(RemoteFileEditorLoad, RemoteFileEditorSave)>>,
     runtime: Handle,
     /// The services whose pool a closed drawer releases; `None` when the
     /// loader is injected from memory.
@@ -105,6 +109,7 @@ impl SftpDrawerController {
         Self {
             loader: Mutex::new(loader),
             operations: Mutex::new(operations),
+            editor_operations: Mutex::new(None),
             runtime,
             services,
             wake,
@@ -488,7 +493,7 @@ impl SftpDrawerController {
 
     /// The connection options a tab's requests carry: the ones the window
     /// passed, with sudo when its drawer works as root.
-    fn connection_for(
+    pub fn connection_for(
         &self,
         tab_id: &str,
         connection: &PtyConnectionOptions,

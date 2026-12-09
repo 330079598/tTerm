@@ -50,6 +50,29 @@ pub struct SavedFileVersion {
     pub size: u64,
 }
 
+/// The highlight language an editor is opened with, judged by the file's
+/// suffix. An unknown or absent suffix leaves the text unhighlighted.
+pub fn language_for(file_name: &str) -> &'static str {
+    let lower = file_name.to_lowercase();
+    let Some((_, extension)) = lower.rsplit_once('.') else {
+        return "";
+    };
+    match extension {
+        "rs" => "rust",
+        "ts" | "tsx" => "typescript",
+        "js" | "jsx" | "mjs" | "cjs" => "javascript",
+        "json" => "json",
+        "toml" => "toml",
+        "yaml" | "yml" => "yaml",
+        "sh" | "bash" | "zsh" => "bash",
+        "py" => "python",
+        "md" | "markdown" => "markdown",
+        "html" | "htm" => "html",
+        "css" => "css",
+        _ => "",
+    }
+}
+
 /// What the editor's status line says about its content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteFileEditStatus {
@@ -245,4 +268,28 @@ fn baseline_from(version: SavedFileVersion) -> Option<SftpEditBaseline> {
         "size": version.size,
     }))
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::language_for;
+
+    #[test]
+    fn the_editor_opens_files_in_the_language_their_suffix_names() {
+        assert_eq!(language_for("main.rs"), "rust");
+        assert_eq!(language_for("App.TSX"), "typescript");
+        assert_eq!(language_for("index.jsx"), "javascript");
+        assert_eq!(language_for("package.json"), "json");
+        assert_eq!(language_for("Cargo.toml"), "toml");
+        assert_eq!(language_for("compose.yml"), "yaml");
+        assert_eq!(language_for("deploy.zsh"), "bash");
+        assert_eq!(language_for("README.md"), "markdown");
+    }
+
+    #[test]
+    fn a_name_without_a_known_suffix_stays_unhighlighted() {
+        assert_eq!(language_for("Makefile"), "");
+        assert_eq!(language_for("notes.txt"), "");
+        assert_eq!(language_for(".bashrc"), "");
+    }
 }

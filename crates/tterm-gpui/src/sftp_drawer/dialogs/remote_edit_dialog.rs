@@ -31,29 +31,6 @@ const ICON_SIZE: f32 = 14.0;
 const CODE_TEXT_SIZE: f32 = 13.0;
 const BADGE_TEXT: f32 = 11.0;
 
-/// The highlight language an editor is opened with, judged by the file's
-/// suffix. An unknown or absent suffix leaves the text unhighlighted.
-pub(super) fn language_for(file_name: &str) -> &'static str {
-    let lower = file_name.to_lowercase();
-    let Some((_, extension)) = lower.rsplit_once('.') else {
-        return "";
-    };
-    match extension {
-        "rs" => "rust",
-        "ts" | "tsx" => "typescript",
-        "js" | "jsx" | "mjs" | "cjs" => "javascript",
-        "json" => "json",
-        "toml" => "toml",
-        "yaml" | "yml" => "yaml",
-        "sh" | "bash" | "zsh" => "bash",
-        "py" => "python",
-        "md" | "markdown" => "markdown",
-        "html" | "htm" => "html",
-        "css" => "css",
-        _ => "",
-    }
-}
-
 /// Whether the save button may write the file: it needs changes the server
 /// does not have and a version to write over.
 fn can_save(edit: &RemoteFileEditState) -> bool {
@@ -449,28 +426,4 @@ fn close_guard(view: &SftpDrawerView, cx: &mut Context<SftpDrawerView>) -> State
                 ),
         )
         .child(div().flex().gap(px(8.0)).child(cancel).child(discard))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::language_for;
-
-    #[test]
-    fn the_editor_opens_files_in_the_language_their_suffix_names() {
-        assert_eq!(language_for("main.rs"), "rust");
-        assert_eq!(language_for("App.TSX"), "typescript");
-        assert_eq!(language_for("index.jsx"), "javascript");
-        assert_eq!(language_for("package.json"), "json");
-        assert_eq!(language_for("Cargo.toml"), "toml");
-        assert_eq!(language_for("compose.yml"), "yaml");
-        assert_eq!(language_for("deploy.zsh"), "bash");
-        assert_eq!(language_for("README.md"), "markdown");
-    }
-
-    #[test]
-    fn a_name_without_a_known_suffix_stays_unhighlighted() {
-        assert_eq!(language_for("Makefile"), "");
-        assert_eq!(language_for("notes.txt"), "");
-        assert_eq!(language_for(".bashrc"), "");
-    }
 }

@@ -29,6 +29,7 @@ use tterm_core::events::sftp::delete::DeleteProgressEvent;
 use tterm_core::events::sftp::external::ExternalEdit;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::services::AppServices;
+use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::view::paths::SftpBreadcrumb;
 use tterm_core::sftp::view::sort::SftpViewPreferences;
 use tterm_ui::components::spinner::WorkingStyle;
@@ -82,6 +83,23 @@ pub type CloseHook = Rc<dyn Fn(&mut Window, &mut App)>;
 /// returns why it could not. The drawer closes itself once the hook succeeds,
 /// so the hook never updates the drawer it is called from.
 pub type CdHook = Rc<dyn Fn(&str, &mut Window, &mut App) -> Result<(), String>>;
+
+/// One file the drawer asks the workspace to open in an editor tab.
+#[derive(Clone, Debug)]
+pub struct OpenRemoteFileRequest {
+    /// The session whose connection reads and saves the file.
+    pub source_tab_id: String,
+    /// The source connection as the drawer acts on it, root through sudo
+    /// included.
+    pub connection: PtyConnectionOptions,
+    /// The file to edit.
+    pub entry: SftpDirectoryEntry,
+}
+
+/// Opens a remote file in a workspace editor tab, or focuses the tab that
+/// already shows it. The answer says whether the workspace took the request;
+/// a drawer without a window behind it leaves the file to its own dialog.
+pub type OpenRemoteFileHook = Rc<dyn Fn(OpenRemoteFileRequest, &mut Window, &mut App) -> bool>;
 
 /// Everything the drawer's subviews read from the active tab's drawer.
 #[derive(Debug, Clone)]
@@ -213,6 +231,9 @@ pub struct SftpDrawerView {
     /// Writes a folder into the active tab's terminal; `None` in a test
     /// or a preview without a window behind the drawer.
     pub(super) cd_hook: Option<CdHook>,
+    /// Opens a file in a workspace editor tab; `None` in a preview without a
+    /// window behind the drawer.
+    open_remote_file_hook: Option<OpenRemoteFileHook>,
 }
 
 impl SftpDrawerView {
@@ -285,6 +306,7 @@ impl SftpDrawerView {
             download_dir: None,
             close_hook: None,
             cd_hook: None,
+            open_remote_file_hook: None,
         };
         // The controller runs its loads on the core runtime; this task brings
         // each finished request back to the UI thread so the list repaints.
@@ -338,6 +360,26 @@ impl SftpDrawerView {
     /// Records how a folder is written into the active tab's terminal.
     pub fn set_cd_hook(&mut self, hook: CdHook) {
         self.cd_hook = Some(hook);
+    }
+
+    /// Records where a file is opened as a workspace editor tab.
+    pub fn set_open_remote_file_hook(&mut self, hook: OpenRemoteFileHook) {
+        self.open_remote_file_hook = Some(hook);
+    }
+
+    /// Asks the window to open `request` in a workspace editor tab.
+    ///
+    /// Returns whether the window took it, which a preview without one never
+    /// does.
+    pub(super) fn request_remote_editor(
+        &self,
+        request: OpenRemoteFileRequest,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        self.open_remote_file_hook
+            .as_ref()
+            .is_some_and(|hook| hook(request, window, cx))
     }
 
     /// Whether the drawer can change the terminal's directory, which needs the

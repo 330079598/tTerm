@@ -18,6 +18,9 @@ pub mod pane_layout;
 pub mod pane_navigation;
 /// Split layout templates, from `src/lib/paneTemplates.ts`.
 pub mod pane_templates;
+/// Remote file editor tabs, from
+/// `src/components/TTermApp/useTabOpeners.ts`.
+pub mod remote_file_editor;
 /// Tab and context-menu value types, from `src/types/tab.ts`.
 pub mod tab;
 /// Agent indicator styles and normalization, from

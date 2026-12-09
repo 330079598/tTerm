@@ -12,16 +12,17 @@ use tterm_core::workspace::local_shells::types::ShellConfig;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::keyboard::tab_position;
-use super::nudge::PageTabFlashes;
+use super::nudge::TabFlash;
+use super::remote_editor_tabs::FrontTab;
 use super::split_state::{Edge, FOCUS_ACTIONS};
-use super::tab_card;
+use super::tab_card::{self, SessionCardSpec};
 use super::tab_context_menu::TabMenuTarget;
 use super::{CommandSpec, KeymapRouter, Prototype, TabLaunch, WindowTab};
 use crate::terminal_demo::binding::TabBinding;
 
 pub(super) fn register_actions(router: &KeymapRouter) {
     use KeymapActionId::{
-        BroadcastTogglePanel, CommandLibraryOpen, SettingsOpen, TabsCloseActive,
+        BroadcastTogglePanel, CommandLibraryOpen, EditorSave, SettingsOpen, TabsCloseActive,
         TabsDuplicateActive, TabsNext, TabsPrev, TabsRenameActive, TabsReopenClosed,
         TabsSwitchToNth, TerminalClear, TerminalCopyLastCommandOutput, TerminalFillSavedPassword,
         TerminalFind, TerminalNextCommand, TerminalPreviousCommand, TerminalReset,
@@ -44,6 +45,7 @@ pub(super) fn register_actions(router: &KeymapRouter) {
         WorkspaceTogglePaneZoom,
         WorkspaceMovePaneToNewTab,
         SettingsOpen,
+        EditorSave,
         TerminalFind,
         TerminalZoomIn,
         TerminalZoomOut,
@@ -91,18 +93,6 @@ impl WindowTab {
         self.view.update(cx, |view, cx| view.activate(window, cx));
         cx.notify();
     }
-}
-
-/// The per-card values the strip derives before it builds a session card.
-struct SessionCardSpec {
-    id: usize,
-    position: usize,
-    width: Option<u16>,
-    closable: bool,
-    page_open: bool,
-    close_label: String,
-    offset: f32,
-    hidden: bool,
 }
 
 impl Prototype {
@@ -203,15 +193,17 @@ impl Prototype {
         self.mark_workspace_dirty(cx);
     }
 
-    /// Hides any full-window page and returns the workspace panes that were
-    /// actually visible before the upcoming switch.
+    /// Hides any full-window page or editor and returns the workspace panes
+    /// that were visible before the upcoming switch.
     ///
     /// Leaving a full-window page through this helper avoids waking, resizing
     /// and polling the previously active tab only to tear it back down when
-    /// another tab is selected on the next line.
+    /// another tab is selected on the next line. The editor keeps its text and
+    /// caret, but stops owning the keyboard and the content area.
     pub(super) fn leave_overlay_pages(&mut self, cx: &mut Context<Self>) -> Vec<usize> {
         let was_tunnel = self.hide_tunnel_page(cx);
         let was_settings = self.hide_settings_page();
+        self.deactivate_remote_editor(cx);
         if was_tunnel || was_settings {
             Vec::new()
         } else {
@@ -223,6 +215,9 @@ impl Prototype {
         if self.tabs.get(id).is_none() {
             return;
         }
+        self.clear_tab_flash();
+        // Leaving the overlay pages also deactivates the editor, keeping its
+        // text and caret for the next visit.
         let previous = self.leave_overlay_pages(cx);
         let changed = self.tabs.select(id);
         self.splits.focus(id);
@@ -242,11 +237,13 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> bool {
         let cards = self.splits.card_active_ids();
+        let editors = self.remote_editors.ids().collect::<Vec<_>>();
         let tunnel_open = self.tunnel_tab_is_open();
         let settings_open = self.settings_tab_is_open();
-        let tunnel_index = cards.len();
+        let tunnel_index = cards.len() + editors.len();
         let settings_index = tunnel_index + usize::from(tunnel_open);
-        let tab_count = cards.len() + usize::from(tunnel_open) + usize::from(settings_open);
+        let tab_count =
+            cards.len() + editors.len() + usize::from(tunnel_open) + usize::from(settings_open);
         if tab_count <= 1 {
             return false;
         }
@@ -254,6 +251,8 @@ impl Prototype {
             settings_index
         } else if self.tunnel_page_is_open() {
             tunnel_index
+        } else if let Some(id) = self.remote_editors.active_id() {
+            cards.len() + editors.iter().position(|editor| *editor == id).unwrap_or(0)
         } else {
             cards
                 .iter()
@@ -267,6 +266,8 @@ impl Prototype {
         };
         if next < cards.len() {
             self.select_tab(cards[next], window, cx);
+        } else if next < cards.len() + editors.len() {
+            self.select_remote_editor(editors[next - cards.len()], window, cx);
         } else if tunnel_open && next == tunnel_index {
             self.open_tunnel_page(window, cx);
         } else if settings_open {
@@ -282,11 +283,16 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> bool {
         let cards = self.splits.card_active_ids();
+        let editors = self.remote_editors.ids().collect::<Vec<_>>();
         let tunnel_open = self.tunnel_tab_is_open();
         let settings_open = self.settings_tab_is_open();
-        let page_active = self.tunnel_page_is_open() || self.settings_is_open();
+        let page_open = self.tunnel_page_is_open() || self.settings_is_open();
+        let session_in_front = match self.front_tab() {
+            FrontTab::Session(id) => Some(id),
+            _ => None,
+        };
         let position = if position == 9 {
-            cards.len() + usize::from(tunnel_open) + usize::from(settings_open)
+            cards.len() + editors.len() + usize::from(tunnel_open) + usize::from(settings_open)
         } else {
             position
         };
@@ -294,23 +300,34 @@ impl Prototype {
             return false;
         };
         if let Some(id) = cards.get(index) {
-            if *id == self.tabs.active_id() && !page_active {
+            if session_in_front == Some(*id) && !page_open {
                 return false;
             }
             self.select_tab(*id, window, cx);
             return true;
         }
+        let editor_offset = index.checked_sub(cards.len());
+        if let Some(id) = editor_offset
+            .and_then(|offset| editors.get(offset))
+            .copied()
+        {
+            if self.remote_editors.active_id() == Some(id) && !page_open {
+                return false;
+            }
+            self.select_remote_editor(id, window, cx);
+            return true;
+        }
         // Naming the page that is already active changes nothing, like naming
         // the active session card, so the caller flashes it instead of
         // opening or refreshing the page again.
-        if tunnel_open && index == cards.len() {
+        if tunnel_open && index == cards.len() + editors.len() {
             if self.tunnel_page_is_open() {
                 return false;
             }
             self.open_tunnel_page(window, cx);
             return true;
         }
-        if settings_open && index == cards.len() + usize::from(tunnel_open) {
+        if settings_open && index == cards.len() + editors.len() + usize::from(tunnel_open) {
             if self.settings_is_open() {
                 return false;
             }
@@ -400,6 +417,7 @@ impl Prototype {
         if self.tabs.neighbour(true).is_none() {
             return;
         }
+        self.clear_tab_flash();
         let page_open = self.settings_is_open() || self.tunnel_page_is_open();
         let previous = self.visible_ids();
         let was_active = id == self.tabs.active_id();
@@ -461,7 +479,6 @@ impl Prototype {
         let placement = self.placement(window);
         let now = std::time::Instant::now();
         let mut flash = self.tab_flash(window, now);
-        let page_flashes = self.page_tab_flashes(window, now);
         let colors = self.ui.theme.colors;
         let mut strip = div()
             .flex()
@@ -480,7 +497,11 @@ impl Prototype {
         let close = locale.text(keys::TAB_CLOSE).unwrap_or_else(|_| "×".into());
         let cards = self.splits.card_active_ids();
         let closable = self.tabs.len() > 1;
-        let page_open = self.tunnel_page_is_open() || self.settings_is_open();
+        let pages_open = self.tunnel_page_is_open() || self.settings_is_open();
+        // An editor in front replaces the session panes, so no session card is
+        // the one the content area shows even though its session stays active.
+        let editor_front = self.remote_editor_in_front();
+        let session_inactive = pages_open || editor_front;
         for (position, id) in cards.iter().copied().enumerate() {
             let shift = placement
                 .as_ref()
@@ -496,15 +517,17 @@ impl Prototype {
                 position,
                 width,
                 closable,
-                page_open,
+                page_open: session_inactive,
                 close_label: close.clone(),
                 offset,
                 hidden,
             };
-            // Only the active card paints the flash, so it takes the element
-            // and every other card gets none.
-            let card_flash = if !page_open && self.tabs.active_id() == id {
-                flash.take()
+            // Only the card a shortcut named paints the flash, so it takes
+            // the element and every other card gets none.
+            let card_flash = if !session_inactive && self.tabs.active_id() == id {
+                flash
+                    .as_mut()
+                    .and_then(|flash| flash.take_for(FrontTab::Session(id)))
             } else {
                 None
             };
@@ -512,20 +535,9 @@ impl Prototype {
                 strip = strip.child(card);
             }
         }
-        self.finish_strip(strip, &cards, width, page_flashes, new, cx)
-    }
-
-    /// Drains the OSC 0/2 title a program set and returns the label the card
-    /// shows.
-    ///
-    /// Tauri never wires a program's own title to the tab bar, so the label
-    /// follows the shell's directory and command instead. Draining the slot
-    /// stops the output wake from repainting for it over and over.
-    fn card_label(&self, tab: &WindowTab, cx: &Context<Self>) -> String {
-        if let Ok(mut pending) = tab.title.lock() {
-            drop(pending.take());
-        }
-        self.tab_label(tab, self.ui.locale.read(cx))
+        // The editor cards follow every session card, before the page tabs.
+        strip = self.remote_editor_cards(strip, cards.len(), width, &mut flash, cx);
+        self.finish_strip(strip, &cards, width, &mut flash, new, cx)
     }
 
     /// Builds one session card, or nothing when its tab is already gone.
@@ -649,7 +661,9 @@ impl Prototype {
                     theme,
                 ))
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.activate_front_tab(FrontTab::Session(id), window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -691,36 +705,34 @@ impl Prototype {
         mut strip: Div,
         cards: &[usize],
         width: Option<u16>,
-        flashes: PageTabFlashes,
+        flash: &mut Option<TabFlash>,
         new: String,
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = self.ui.theme.colors;
         // The page tabs stay in the strip while a session card is active.
         let tunnel_open = self.tunnel_tab_is_open();
-        let tunnel_number = cards.len() + 1;
-        let settings_number = cards.len() + usize::from(tunnel_open) + 1;
+        let editor_count = self.remote_editors.ids().count();
+        let tunnel_number = cards.len() + editor_count + 1;
+        let settings_number = cards.len() + editor_count + usize::from(tunnel_open) + 1;
         if tunnel_open {
-            let tab = self.tunnel_page_tab(tunnel_number, width, flashes.tunnels, cx);
+            let page_flash = flash
+                .as_mut()
+                .and_then(|flash| flash.take_for(FrontTab::Tunnels));
+            let tab = self.tunnel_page_tab(tunnel_number, width, page_flash, cx);
             strip = strip.child(tab);
         }
         if self.settings_tab_is_open() {
-            let tab = self.settings_page_tab(settings_number, width, flashes.settings, cx);
+            let page_flash = flash
+                .as_mut()
+                .and_then(|flash| flash.take_for(FrontTab::Settings));
+            let tab = self.settings_page_tab(settings_number, width, page_flash, cx);
             strip = strip.child(tab);
         }
-        let focus_index = if self.settings_is_open() {
-            cards.len() + usize::from(tunnel_open)
-        } else if self.tunnel_page_is_open() {
-            cards.len()
-        } else {
-            cards
-                .iter()
-                .position(|card| *card == self.tabs.active_id())
-                .unwrap_or(0)
-        };
+        let focus_index = self.strip_focus_index(cards);
         let viewport = self.overflow.wrap(
             super::drag::drop_target(strip, cx),
-            self.tabs.active_id(),
+            self.strip_active_key(),
             focus_index,
             self.ui.theme,
             &self.ui.locale,

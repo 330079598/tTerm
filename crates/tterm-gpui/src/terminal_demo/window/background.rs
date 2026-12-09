@@ -290,10 +290,11 @@ impl Prototype {
 
     /// Builds the core close and exit context from the live services.
     ///
-    /// The unsaved files are every remote file the external editor still holds
-    /// plus every built-in editor with changes the server has not seen, so a
-    /// quit guard names both kinds before anything is lost.
-    fn background_context(&self, cx: &App) -> background::BackgroundContext {
+    /// The unsaved files are every remote file the external editor still holds,
+    /// every built-in drawer editor with changes the server has not seen, and
+    /// every remote editor tab with such changes, so a quit guard names all of
+    /// them before anything is lost.
+    pub(super) fn background_context(&self, cx: &App) -> background::BackgroundContext {
         let services = self.factory.sessions.services();
         let live = tterm_core::sftp::internal::api::external::unuploaded_files(
             &services.sftp.external_edit,
@@ -313,6 +314,13 @@ impl Prototype {
                 if !unuploaded.contains(&name) {
                     unuploaded.push(name);
                 }
+            }
+        }
+        // An editor tab keeps its text itself, so its unsaved files are not in
+        // the drawer's list and must be named here, whatever tab opened them.
+        for name in self.remote_editors.unsaved_file_names(cx) {
+            if !unuploaded.contains(&name) {
+                unuploaded.push(name);
             }
         }
         app_context::background(&services, unuploaded)

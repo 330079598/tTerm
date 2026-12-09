@@ -304,6 +304,13 @@ impl Prototype {
             cx.stop_propagation();
             return;
         }
+        // A remote editor in front keeps the keyboard, so the chords it owns
+        // never reach the session it was opened from.
+        if self.handle_remote_editor_key(event, window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if !event.prefer_character_input
             && event.keystroke.key == "escape"
             && self.close_active_search(window, cx)
@@ -354,6 +361,56 @@ impl Prototype {
         if self.run_workspace_action(action, event, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
+        }
+    }
+
+    /// The chords a remote editor in front owns: writing its file, closing
+    /// its tab, walking the tab strip, and opening a new session or the
+    /// settings page. Every other chord keeps its existing route, so the
+    /// session behind the editor is never closed in its place.
+    fn handle_remote_editor_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.remote_editor_in_front() {
+            return false;
+        }
+        let Some(action) = self.factory.keymap.dispatch(event, false) else {
+            return false;
+        };
+        match action {
+            KeymapActionId::EditorSave => self.save_remote_editor(window, cx),
+            KeymapActionId::TabsCloseActive => {
+                let Some(id) = self.remote_editors.active_id() else {
+                    return false;
+                };
+                self.close_remote_editor(id, window, cx);
+                true
+            }
+            // The strip holds sessions and editors alike, so the navigation
+            // chords leave an editor the same way they leave a session.
+            KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
+                self.navigate_tab_or_nudge(action == KeymapActionId::TabsNext, window, cx);
+                true
+            }
+            KeymapActionId::TabsSwitchToNth => {
+                self.switch_to_nth_or_nudge(event, window, cx);
+                true
+            }
+            // These window actions take the content area from the editor, so
+            // they must reach the workspace even though it does not hold the
+            // pane focus.
+            KeymapActionId::WorkspaceNewTab => {
+                self.new_tab(window, cx);
+                true
+            }
+            KeymapActionId::SettingsOpen => {
+                self.activate_settings(window, cx);
+                true
+            }
+            _ => false,
         }
     }
 

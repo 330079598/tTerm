@@ -4,8 +4,11 @@
 //! saves over that version, which is how the server notices that someone else
 //! changed the file first. A close asks before unsaved changes are dropped.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use tokio::runtime::Handle;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::internal::api::edit::{SftpEditableFile, SftpSaveEditedFileResult};
@@ -19,7 +22,87 @@ use super::super::state::SftpStatusNotice;
 use super::actions::refresh_listing;
 use super::{SftpDrawerController, Shared, begin_refresh};
 
+/// Reads a remote file for an editor tab that keeps its own state.
+pub type RemoteFileEditorLoad = Arc<
+    dyn Fn(
+            SftpOpenFileForEditRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<LoadedRemoteFile, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Writes an editor tab's text over its remote file.
+pub type RemoteFileEditorSave = Arc<
+    dyn Fn(
+            SftpSaveEditedFileRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<SavedFileVersion, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// The two requests one editor tab runs, and the runtime they run on.
+///
+/// An editor tab keeps the file's text itself, so the drawer hands it these
+/// operations instead of owning a dialog for it.
+#[derive(Clone)]
+pub struct RemoteFileEditorOperations {
+    /// Reads the file the tab shows.
+    pub load: RemoteFileEditorLoad,
+    /// Writes the tab's text back.
+    pub save: RemoteFileEditorSave,
+    /// The runtime both requests run on.
+    pub runtime: Handle,
+}
+
 impl SftpDrawerController {
+    /// The load and save a remote file editor tab runs, with the runtime they
+    /// run on.
+    ///
+    /// The answer is read into the editor's own fields here, so a tab never
+    /// sees the backend's types and a test can inject the text it shows.
+    pub fn editor_operations(&self) -> RemoteFileEditorOperations {
+        if let Some((load, save)) = self
+            .editor_operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return RemoteFileEditorOperations {
+                load,
+                save,
+                runtime: self.runtime.clone(),
+            };
+        }
+        let extra = self.operations_snapshot().extra;
+        let open = extra.open_file_for_edit;
+        let write = extra.save_edited_file;
+        RemoteFileEditorOperations {
+            load: Arc::new(move |request| {
+                let open = Arc::clone(&open);
+                Box::pin(async move { (open)(request).await.and_then(|file| loaded_file(&file)) })
+            }),
+            save: Arc::new(move |request| {
+                let write = Arc::clone(&write);
+                Box::pin(async move {
+                    (write)(request)
+                        .await
+                        .and_then(|result| saved_version(&result))
+                })
+            }),
+            runtime: self.runtime.clone(),
+        }
+    }
+
+    /// Replaces the requests editor tabs run, for window tests that answer
+    /// them from memory.
+    #[cfg(test)]
+    pub fn set_editor_operations(&self, load: RemoteFileEditorLoad, save: RemoteFileEditorSave) {
+        *self
+            .editor_operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((load, save));
+    }
+
     /// Opens `entry` in the built-in editor, which reads it as the drawer's
     /// current identity.
     ///

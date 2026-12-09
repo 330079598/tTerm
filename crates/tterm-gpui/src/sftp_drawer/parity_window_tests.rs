@@ -8,6 +8,7 @@
 //! them are replaced.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui_kit::TestAppContext;
@@ -770,6 +771,15 @@ fn the_remote_editor_guards_unsaved_changes_before_it_closes(cx: &mut TestAppCon
     let (mut harness, sftp, ops) = setup(cx);
     sftp.with_dir(START_DIR, vec![file(START_DIR, "app.log", 10)]);
     let tab_id = harness.open_drawer();
+    // A live window hands the open request to a workspace editor tab. This
+    // test covers the drawer's own dialog, which a preview without a window
+    // behind it still uses, so it declines the hand-off first.
+    let drawer = harness.drawer();
+    harness.visual.update(|_, cx| {
+        drawer.update(cx, |drawer, _| {
+            drawer.set_open_remote_file_hook(Rc::new(|_, _, _| false));
+        });
+    });
 
     assert!(harness.right_click_row(&tab_id, "app.log"));
     // Copy Full Path, Download and Compress come before the built-in editor.

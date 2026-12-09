@@ -7,13 +7,15 @@ use tterm_ui::components::icons::WAYPOINTS;
 
 use super::{CLOSE_BUTTON_ID, TAB_ID};
 use crate::terminal_demo::window::Prototype;
+use crate::terminal_demo::window::remote_editor_tabs::FrontTab;
 use crate::terminal_demo::window::tab_card::{self, CloseButtonSpec, PageTabSpec};
 use crate::terminal_demo::window::tab_context_menu::TabMenuTarget;
 
 impl Prototype {
-    /// Draws the singleton page as a tab beside the session tabs. Selecting it
-    /// again only refreshes the route; it never adds a second page. The tab
-    /// stays while another tab is active, until it is closed.
+    /// Draws the singleton page as a tab beside the session tabs. Clicking it
+    /// while it is already in front flashes it rather than reloading the
+    /// route, and it never adds a second page. The tab stays while another
+    /// tab is active, until it is closed.
     pub(in crate::terminal_demo::window) fn tunnel_page_tab(
         &self,
         number: usize,
@@ -58,7 +60,9 @@ impl Prototype {
             },
             self.ui.theme,
         )
-        .on_click(cx.listener(|this, _, window, cx| this.open_tunnel_page(window, cx)))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.activate_front_tab(FrontTab::Tunnels, window, cx);
+        }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(|this, event: &MouseDownEvent, window, cx| {

@@ -407,6 +407,9 @@ impl Prototype {
         if let Some(drawer) = self.ui.sftp_drawer.clone() {
             drawer.update(cx, |drawer, cx| drawer.set_theme(ui_theme, cx));
         }
+        // Remote editor tabs keep their own text and code editor, so they
+        // repaint in place like every other surface.
+        self.remote_editors.set_theme(ui_theme, cx);
 
         // Every tab keeps its view, session and draft. A connection theme
         // still wins for its own palette and OSC replies, while the window

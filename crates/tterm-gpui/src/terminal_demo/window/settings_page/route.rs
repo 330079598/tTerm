@@ -10,6 +10,7 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::icons::SETTINGS;
 
 use super::super::Prototype;
+use super::super::remote_editor_tabs::FrontTab;
 use super::super::tab_card::{self, CloseButtonSpec, PageTabSpec};
 use super::super::tab_context_menu::TabMenuTarget;
 use super::tabs::SettingsTab;
@@ -24,11 +25,7 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings_is_open() {
-            self.nudge_active_tab(cx);
-            return;
-        }
-        self.open_settings(window, cx);
+        self.activate_front_tab(FrontTab::Settings, window, cx);
     }
 
     /// Opens the settings tab, or refreshes it when it is already showing.
@@ -40,8 +37,12 @@ impl Prototype {
                 .update(cx, |page, cx| page.open(window, cx));
             return;
         }
+        self.clear_tab_flash();
         let resuming = self.settings_tab_open;
         let was_tunnel = self.hide_tunnel_page(cx);
+        // The page takes the content area and the keyboard from an editor,
+        // whose text and caret stay with its tab.
+        self.deactivate_remote_editor(cx);
         self.picker = None;
         self.ui
             .template_ui
@@ -91,6 +92,7 @@ impl Prototype {
         if !self.hide_settings_page() {
             return true;
         }
+        self.clear_tab_flash();
         self.refresh_panes(Vec::new(), window, cx);
         cx.notify();
         true
@@ -119,6 +121,7 @@ impl Prototype {
         self.settings_open = false;
         self.settings_tab_open = false;
         if was_active {
+            self.clear_tab_flash();
             self.refresh_panes(Vec::new(), window, cx);
         }
         self.sync_server_monitor_activity(cx);
@@ -140,7 +143,7 @@ impl Prototype {
     pub(in super::super) fn settings_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let label = self.settings_text(cx, keys::SETTINGS_OPEN);
         action_button(SETTINGS_OPEN_BUTTON_ID, label, SETTINGS, self.ui.theme)
-            .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.activate_settings(window, cx)))
     }
 
     /// Draws the singleton page as a tab beside the workspace tabs.
@@ -183,7 +186,9 @@ impl Prototype {
             },
             self.ui.theme,
         )
-        .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.activate_front_tab(FrontTab::Settings, window, cx);
+        }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -277,7 +282,7 @@ impl SettingsPage {
     }
 
     /// Returns focus to an already-open page after its tab was hidden.
-    pub(super) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in super::super) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = self.ensure_search_input(window, cx);
         field.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();

@@ -12,6 +12,7 @@ use super::{BADGE_ID, OPEN_BUTTON_ID};
 use crate::app_window::chrome::actions::action_button;
 use crate::locale::Locale;
 use crate::terminal_demo::window::Prototype;
+use crate::terminal_demo::window::remote_editor_tabs::FrontTab;
 
 impl Prototype {
     /// The Waypoints entry Tauri places before Settings in the title bar.
@@ -25,7 +26,9 @@ impl Prototype {
         action_button(OPEN_BUTTON_ID, label, WAYPOINTS, theme)
             .relative()
             .children(running_badge(running, theme))
-            .on_click(cx.listener(|this, _, window, cx| this.open_tunnel_page(window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.activate_front_tab(FrontTab::Tunnels, window, cx);
+            }))
     }
 }
 

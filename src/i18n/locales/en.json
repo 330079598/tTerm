@@ -2772,6 +2772,7 @@
     "closeUnsavedTitle": "Close unsaved remote file?",
     "closeUnsavedDescription": "One or more remote file tabs have unsaved changes. Closing them will discard those changes.",
     "closeUnsavedConfirm": "Discard",
+    "closeUnsavedKeep": "Keep",
     "saving": "Saving...",
     "loadingShort": "Loading...",
     "unsaved": "Unsaved changes",

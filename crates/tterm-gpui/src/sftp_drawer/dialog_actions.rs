@@ -16,7 +16,7 @@ use tterm_core::sftp::internal::api::external::OpenIn;
 use super::dialog_state::SftpDialogState;
 use super::dialogs::{self, DialogField, DialogInput, DialogInputKind};
 use super::external_state::ExternalEditConfirmKind;
-use super::panel::SftpDrawerView;
+use super::panel::{OpenRemoteFileRequest, SftpDrawerView};
 
 impl SftpDrawerView {
     /// The entries the open context menu or the focused row acts on.
@@ -322,6 +322,11 @@ impl SftpDrawerView {
     }
 
     /// Opens the one target entry in the built-in editor.
+    ///
+    /// The workspace opens or focuses the tab that owns the file and drops any
+    /// editor its drawer still showed, so the tab is what the user sees. A
+    /// drawer without a window behind it, such as a preview, keeps the file in
+    /// its own dialog instead.
     pub fn open_remote_file_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((tab_id, connection)) = self.active_target() else {
             return;
@@ -329,6 +334,19 @@ impl SftpDrawerView {
         let Some(entry) = self.single_target() else {
             return;
         };
+        let connection = self.controller.connection_for(&tab_id, &connection);
+        let request = OpenRemoteFileRequest {
+            source_tab_id: tab_id.clone(),
+            connection: connection.clone(),
+            entry: entry.clone(),
+        };
+        if self.request_remote_editor(request, window, cx) {
+            // The tab keeps the file now, so a dialog left open here would
+            // paint over it the next time this drawer is in sight.
+            self.controller.force_close_remote_file_edit(&tab_id);
+            self.sync_dialog_input(window, cx);
+            return;
+        }
         self.controller
             .open_remote_file_edit(&tab_id, connection, entry);
         self.sync_dialog_input(window, cx);

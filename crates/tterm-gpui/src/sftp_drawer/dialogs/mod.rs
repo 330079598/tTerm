@@ -260,7 +260,7 @@ fn create_input(
         DialogInputKind::RemoteEditor { .. } => {
             let language = dialog
                 .remote_edit()
-                .map_or("", |edit| remote_edit_dialog::language_for(&edit.file_name));
+                .map_or("", |edit| super::edit_state::language_for(&edit.file_name));
             create_editor(language, value, window, cx)
         }
         _ => create_text_input(value, select_all, window, cx),

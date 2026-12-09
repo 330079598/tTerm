@@ -107,6 +107,11 @@ impl TunnelPage {
         }
     }
 
+    /// Gives the page the keyboard after an overlay covering it closed.
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Prototype>) {
+        self.view.update(cx, |view, cx| view.focus(window, cx));
+    }
+
     /// Closes the open tunnel dialog, if any, and reports whether it did.
     ///
     /// The window's Escape handler asks this first, so losing the dialog does
@@ -123,6 +128,11 @@ impl TunnelPage {
     #[cfg(test)]
     pub(super) fn view_entity(&self) -> &Entity<view::TunnelPageView> {
         &self.view
+    }
+
+    #[cfg(test)]
+    pub(super) fn data_generation(&self, cx: &App) -> u64 {
+        self.data.read(cx).generation()
     }
 
     /// Replaces the page palette without rebuilding its data or route.
@@ -166,7 +176,11 @@ impl Prototype {
             });
             return;
         }
+        self.clear_tab_flash();
         let was_settings = self.hide_settings_page();
+        // The page takes the content area and the keyboard from an editor,
+        // whose text and caret stay with its tab.
+        self.deactivate_remote_editor(cx);
         self.picker = None;
         if !was_settings {
             // The page takes the keyboard while the panes stay mounted behind it,
@@ -228,6 +242,7 @@ impl Prototype {
         if !self.tunnel_page_is_open() {
             return;
         }
+        self.clear_tab_flash();
         let restore = self.ui.tunnel_page.restore_focus.take();
         self.hide_tunnel_page(cx);
         self.refresh_panes(Vec::new(), window, cx);

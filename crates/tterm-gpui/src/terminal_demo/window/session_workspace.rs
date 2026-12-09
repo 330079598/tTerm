@@ -248,8 +248,10 @@ impl Prototype {
     /// A persisted id that no current tab owns.
     pub(super) fn next_saved_id(&mut self) -> String {
         let tabs = &self.tabs;
+        let editors = &self.remote_editors;
         Self::take_saved_id(&mut self.next_saved_tab, |id| {
             tabs.ordered().any(|(_, tab)| tab.saved_id() == id)
+                || editors.saved_ids().any(|saved_id| saved_id == id)
         })
     }
 

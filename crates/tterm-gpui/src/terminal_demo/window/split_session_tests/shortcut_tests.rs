@@ -1,5 +1,6 @@
 use super::*;
 use crate::terminal_demo::session::Session;
+use crate::terminal_demo::window::remote_editor_tabs::FrontTab;
 use gpui_kit::{Keystroke, Modifiers};
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::keymap::config::{default_keymap_config, resolve_effective_keymap};
@@ -114,13 +115,41 @@ fn with_workspace(
     visual.update(|window, _| window.remove_window());
 }
 
-fn press(visual: &mut VisualTestContext, suffix: &str) {
+fn chord(suffix: &str) -> String {
     let modifier = if cfg!(target_os = "macos") {
         "cmd"
     } else {
         "ctrl"
     };
-    press_chord(visual, &format!("{modifier}-{suffix}"));
+    format!("{modifier}-{suffix}")
+}
+
+fn press(visual: &mut VisualTestContext, suffix: &str) {
+    press_chord(visual, &chord(suffix));
+}
+
+/// Presses a chord and reads the workspace in the same update that dispatches
+/// the key.
+///
+/// A nudge is timed from the wall clock, and GPUI's test mode draws a dirty
+/// window when the update ends. That draw clears a flash older than `FLASH`, so
+/// reading after the press would race how long the machine took to reach the
+/// draw. Reading before it observes the shortcut alone.
+fn press_and_read<R>(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    chord: &str,
+    read: impl FnOnce(&Prototype) -> R,
+) -> R {
+    visual.update(|window, cx| window.render_frame(cx));
+    let os = visual.read(|cx| cx.platform_info().os);
+    let keystroke = Keystroke::parse_with_os(chord, os).expect("the test chord parses");
+    let observed = visual.update(|window, cx| {
+        window.dispatch_keystroke(keystroke, cx);
+        read(root.read(cx))
+    });
+    visual.run_until_parked();
+    observed
 }
 
 fn verify_split(cx: &mut TestAppContext, config: AppConfig, key: &str, axis: SplitOrientation) {
@@ -360,8 +389,8 @@ fn switch_to_nth_without_a_target_keeps_focus_and_input(cx: &mut TestAppContext)
                 let workspace = root.read(cx);
                 check_visible(workspace, &[1], 1, window, cx);
                 assert_eq!(
-                    workspace.nudge.map(|(id, _)| id),
-                    Some(1),
+                    workspace.nudge.map(|(tab, _)| tab),
+                    Some(FrontTab::Session(1)),
                     "a missing position flashes the active tab"
                 );
             });
@@ -409,7 +438,10 @@ fn switch_to_nth_focuses_the_card_that_holds_the_named_pane(cx: &mut TestAppCont
             visual.update(|window, cx| {
                 let workspace = root.read(cx);
                 check_visible(workspace, &[3], 3, window, cx);
-                assert_eq!(workspace.nudge.map(|(id, _)| id), Some(3));
+                assert_eq!(
+                    workspace.nudge.map(|(tab, _)| tab),
+                    Some(FrontTab::Session(3))
+                );
             });
 
             // Position nine is the last card, the standalone tab.
@@ -479,7 +511,10 @@ fn switch_to_nth_keeps_card_positions_after_a_tab_drag(cx: &mut TestAppContext) 
         visual.update(|window, cx| {
             let workspace = root.read(cx);
             check_visible(workspace, &[1, 2], 1, window, cx);
-            assert_eq!(workspace.nudge.map(|(id, _)| id), Some(1));
+            assert_eq!(
+                workspace.nudge.map(|(tab, _)| tab),
+                Some(FrontTab::Session(1))
+            );
         });
 
         press_default_nth(visual, 1);
@@ -682,7 +717,10 @@ fn next_and_prev_tab_keep_the_only_card_and_flash_its_focused_pane(cx: &mut Test
                         Arc::ptr_eq(&focused, &active_session(&root, cx)),
                         "{action:?} changed the pane's session"
                     );
-                    assert_eq!(workspace.nudge.map(|(id, _)| id), Some(2));
+                    assert_eq!(
+                        workspace.nudge.map(|(tab, _)| tab),
+                        Some(FrontTab::Session(2))
+                    );
                 });
             }
 
@@ -697,7 +735,10 @@ fn next_and_prev_tab_keep_the_only_card_and_flash_its_focused_pane(cx: &mut Test
                     let workspace = root.read(cx);
                     check_visible(workspace, &[1], 1, window, cx);
                     assert!(Arc::ptr_eq(&lone, &active_session(&root, cx)));
-                    assert_eq!(workspace.nudge.map(|(id, _)| id), Some(1));
+                    assert_eq!(
+                        workspace.nudge.map(|(tab, _)| tab),
+                        Some(FrontTab::Session(1))
+                    );
                 });
             }
         },
@@ -748,11 +789,9 @@ fn restoring_single_panes_keeps_both_sessions_and_the_active_tab(cx: &mut TestAp
                 }
             });
             send_marker(visual, &original[1].model(), "secondalone");
-            press(visual, "alt-\\");
-            // The flash lasts a moment, so it is read before the next update
-            // can draw a frame and let it expire.
-            let nudged = visual.read(|cx| root.read(cx).nudge);
-            assert_eq!(nudged.map(|(id, _)| id), Some(2));
+            let nudged =
+                press_and_read(visual, &root, &chord("alt-\\"), |workspace| workspace.nudge);
+            assert_eq!(nudged.map(|(tab, _)| tab), Some(FrontTab::Session(2)));
             visual.update(|window, cx| {
                 root.update(cx, |workspace, cx| {
                     workspace.select_tab(1, window, cx);

@@ -9,15 +9,22 @@ use gpui_kit::{
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::workspace::remote_file_editor::connection_label;
+use tterm_core::workspace::tab::TabConnection;
 use tterm_core::workspace::tab_icons::ResolvedTabIcon;
-use tterm_ui::components::icons::{SETTINGS, WAYPOINTS, X, icon};
+use tterm_ui::components::icons::{FILE_PEN, SETTINGS, WAYPOINTS, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::Colors;
 
+use super::remote_editor_tabs::FrontTab;
 use super::tab_titles::tab_title;
 use super::{Locale, Prototype, WindowTab};
+
+#[cfg(test)]
+#[path = "picker_tests.rs"]
+mod window_tests;
 
 pub(super) enum TabPicker {
     Tabs {
@@ -58,6 +65,30 @@ impl ConnectionLabel {
             },
         }
     }
+
+    /// The label of a remote editor's row.
+    ///
+    /// Its filter also reads the file's path, so a row can be found by the
+    /// folder it lives in as well as by its name.
+    fn for_remote_file(connection: Option<&TabConnection>, path: &str) -> Self {
+        let Some(connection) = connection else {
+            return Self {
+                terms: format!("remote-file-editor {path}"),
+                host: String::new(),
+            };
+        };
+        let host = connection.host.as_deref().unwrap_or("");
+        let user = connection.username.as_deref().unwrap_or("");
+        let name = connection.profile_name.as_deref().unwrap_or("");
+        let port = connection
+            .port
+            .map(|port| port.to_string())
+            .unwrap_or_default();
+        Self {
+            terms: format!("remote-file-editor {host} {user} {name} {port} {path}"),
+            host: connection_label(connection).unwrap_or_default(),
+        }
+    }
 }
 
 fn text(locale: &Locale, key: TranslationKey) -> String {
@@ -79,49 +110,41 @@ impl WindowTab {
     }
 }
 
-/// What activating a search result does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RowTarget {
-    /// Focus a session card by its strip id.
-    Session(usize),
-    /// Open the singleton tunnels page.
-    Tunnels,
-    /// Open the singleton settings page.
-    Settings,
-}
-
 struct Row {
-    target: RowTarget,
+    /// The tab activating this row brings in front.
+    target: FrontTab,
     number: Option<usize>,
     title: String,
     host: String,
+    /// A row for one pane of a split card, listed under the card's row.
     pane: bool,
-    matches_card: bool,
+    /// The row matched by itself, not only through one of its panes.
+    matched: bool,
     /// The icon the row leads with beside its title.
     icon: Option<RowIcon>,
 }
 
 /// The icon a picker row leads with: a session tab's resolved icon, or a
-/// singleton page's own glyph.
+/// page or editor row's own glyph.
 enum RowIcon {
     Tab {
         icon: ResolvedTabIcon,
         local_badge: bool,
     },
-    Page(&'static [u8]),
+    Glyph(&'static [u8]),
 }
 
 impl Row {
     /// A card row for one of the singleton pages.
-    fn page(number: usize, title: String, target: RowTarget, glyph: &'static [u8]) -> Self {
+    fn page(number: usize, title: String, target: FrontTab, glyph: &'static [u8]) -> Self {
         Self {
             target,
             number: Some(number),
             title,
             host: String::new(),
             pane: false,
-            matches_card: true,
-            icon: Some(RowIcon::Page(glyph)),
+            matched: true,
+            icon: Some(RowIcon::Glyph(glyph)),
         }
     }
 
@@ -136,10 +159,13 @@ impl Row {
     fn selector(&self) -> String {
         let number = self.number.unwrap_or(0);
         match self.target {
-            RowTarget::Session(id) if self.pane => format!("tab-picker-pane-{id}"),
-            RowTarget::Session(id) => format!("tab-picker-card-{number}-{id}"),
-            RowTarget::Tunnels => format!("tab-picker-card-{number}-tunnels"),
-            RowTarget::Settings => format!("tab-picker-card-{number}-settings"),
+            FrontTab::Session(id) if self.pane => format!("tab-picker-pane-{id}"),
+            FrontTab::Session(id) => format!("tab-picker-card-{number}-{id}"),
+            FrontTab::RemoteEditor(id) => {
+                format!("tab-picker-card-{number}-remote-editor-{id}")
+            }
+            FrontTab::Tunnels => format!("tab-picker-card-{number}-tunnels"),
+            FrontTab::Settings => format!("tab-picker-card-{number}-settings"),
         }
     }
 }
@@ -156,13 +182,13 @@ fn row_icon(mark: RowIcon, fallback_color: Hsla, colors: Colors) -> AnyElement {
             badge_fg: hsla(colors.background, 1.0),
             badge_bg: hsla(colors.foreground, 1.0),
         }),
-        RowIcon::Page(glyph) => icon(glyph, fallback_color, 13.0).into_any_element(),
+        RowIcon::Glyph(glyph) => icon(glyph, fallback_color, 13.0).into_any_element(),
     }
 }
 
-fn first_target(rows: &[Row]) -> Option<RowTarget> {
+fn first_target(rows: &[Row]) -> Option<FrontTab> {
     let first = rows.first()?;
-    if !first.pane && first.matches_card {
+    if !first.pane && first.matched {
         return Some(first.target);
     }
     rows.iter().find(|row| row.pane).map(|row| row.target)
@@ -180,7 +206,7 @@ impl Prototype {
             };
             let title = tab.display_title(self.ui.locale.read(cx));
             let host = tab.search.host.clone();
-            let matches_card = query.is_empty() || tab.search.matches(number, &title, &query);
+            let matched = query.is_empty() || tab.search.matches(number, &title, &query);
             let pane_ids = self.splits.card_panes(active);
             let icon = self.picker_icon(active, &pane_ids, cx);
             let mut panes = Vec::new();
@@ -197,36 +223,59 @@ impl Prototype {
                     }
                 }
             }
-            if !query.is_empty() && !matches_card && panes.is_empty() {
+            if !query.is_empty() && !matched && panes.is_empty() {
                 continue;
             }
             rows.push(Row {
-                target: RowTarget::Session(active),
+                target: FrontTab::Session(active),
                 number: Some(number),
                 title,
                 host,
                 pane: false,
-                matches_card,
+                matched,
                 icon,
             });
             for (id, title, host) in panes {
                 rows.push(Row {
-                    target: RowTarget::Session(id),
+                    target: FrontTab::Session(id),
                     number: None,
                     title,
                     host,
                     pane: true,
-                    matches_card: false,
+                    matched: false,
                     icon: self.picker_icon(id, &[id], cx),
                 });
             }
         }
+        let editors = self.remote_editors.ids().collect::<Vec<_>>();
+        for (offset, id) in editors.iter().copied().enumerate() {
+            let Some(entry) = self.remote_editors.get(id) else {
+                continue;
+            };
+            let number = cards.len() + offset + 1;
+            let title = entry.view.read(cx).file_name().to_owned();
+            let search =
+                ConnectionLabel::for_remote_file(entry.saved.connection.as_ref(), &entry.path(cx));
+            if !search.matches(number, &title, &query) {
+                continue;
+            }
+            rows.push(Row {
+                target: FrontTab::RemoteEditor(id),
+                number: Some(number),
+                title,
+                host: search.host.clone(),
+                pane: false,
+                matched: true,
+                icon: Some(RowIcon::Glyph(FILE_PEN)),
+            });
+        }
         let tunnel_open = self.tunnel_tab_is_open();
+        let settings_number = cards.len() + editors.len() + usize::from(tunnel_open) + 1;
         if tunnel_open {
             let row = Row::page(
-                cards.len() + 1,
+                settings_number - 1,
                 self.tunnel_page_title(cx),
-                RowTarget::Tunnels,
+                FrontTab::Tunnels,
                 WAYPOINTS,
             );
             if row.matches(&query) {
@@ -234,11 +283,10 @@ impl Prototype {
             }
         }
         if self.settings_tab_is_open() {
-            let number = cards.len() + usize::from(tunnel_open) + 1;
             let row = Row::page(
-                number,
+                settings_number,
                 self.settings_text(cx, keys::SETTINGS_TITLE),
-                RowTarget::Settings,
+                FrontTab::Settings,
                 SETTINGS,
             );
             if row.matches(&query) {
@@ -254,32 +302,50 @@ impl Prototype {
             .map(|(icon, local_badge)| RowIcon::Tab { icon, local_badge })
     }
 
-    /// Whether a search result is the one the window currently shows.
-    fn row_is_active(&self, target: RowTarget) -> bool {
-        match target {
-            RowTarget::Tunnels => self.tunnel_page_is_open(),
-            RowTarget::Settings => self.settings_is_open(),
-            RowTarget::Session(id) => {
-                !self.settings_is_open()
-                    && !self.tunnel_page_is_open()
-                    && id == self.tabs.active_id()
+    /// Puts the keyboard back on the tab that owns the content area.
+    ///
+    /// A session pane, a remote editor that may still be reading its file and
+    /// the two page tabs each keep the keyboard somewhere of their own.
+    fn focus_front_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.front_tab() {
+            FrontTab::Session(id) => {
+                if let Some(tab) = self.tabs.get(id) {
+                    tab.view.read(cx).focus_handle().focus(window, cx);
+                }
             }
+            FrontTab::RemoteEditor(id) => {
+                if let Some(entry) = self.remote_editors.get(id) {
+                    entry
+                        .view
+                        .update(cx, |view, cx| view.restore_focus(window, cx));
+                }
+            }
+            FrontTab::Tunnels => self.ui.tunnel_page.focus(window, cx),
+            FrontTab::Settings => self
+                .ui
+                .settings_page
+                .update(cx, |page, cx| page.focus(window, cx)),
         }
     }
 
     /// Activates a search result and dismisses the picker.
+    ///
+    /// Choosing the tab that is already in front flashes it, as clicking its
+    /// card does, and the picker's own field had the keyboard, so the tab gets
+    /// it back either way.
     fn activate_picker_target(
         &mut self,
-        target: RowTarget,
+        target: FrontTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.front_tab();
         self.picker = None;
-        match target {
-            RowTarget::Session(id) => self.select_tab(id, window, cx),
-            RowTarget::Tunnels => self.open_tunnel_page(window, cx),
-            RowTarget::Settings => self.open_settings(window, cx),
+        self.activate_front_tab(target, window, cx);
+        if self.front_tab() == before {
+            self.focus_front_tab(window, cx);
         }
+        cx.notify();
     }
 
     pub(super) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -312,12 +378,7 @@ impl Prototype {
 
     pub(super) fn dismiss_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picker = None;
-        self.tabs
-            .active()
-            .view
-            .read(cx)
-            .focus_handle()
-            .focus(window, cx);
+        self.focus_front_tab(window, cx);
         cx.notify();
     }
 
@@ -345,7 +406,7 @@ impl Prototype {
             let target = row.target;
             let number = row.number;
             let pane = row.pane;
-            let active = self.row_is_active(target);
+            let active = self.front_tab() == target;
             let icon = row
                 .icon
                 .map(|icon| row_icon(icon, hsla(colors.popover_foreground, 1.0), colors));
@@ -463,14 +524,14 @@ mod tests {
 
     use super::*;
 
-    fn row(target: RowTarget, number: Option<usize>, pane: bool, matches_card: bool) -> Row {
+    fn row(target: FrontTab, number: Option<usize>, pane: bool, matched: bool) -> Row {
         Row {
             target,
             number,
             title: String::new(),
             host: String::new(),
             pane,
-            matches_card,
+            matched,
             icon: None,
         }
     }
@@ -511,16 +572,16 @@ mod tests {
     #[test]
     fn enter_prefers_a_matching_card_over_a_matching_pane() {
         let rows = vec![
-            row(RowTarget::Tunnels, Some(3), false, true),
-            row(RowTarget::Session(7), None, true, false),
+            row(FrontTab::Tunnels, Some(3), false, true),
+            row(FrontTab::Session(7), None, true, false),
         ];
-        assert_eq!(first_target(&rows), Some(RowTarget::Tunnels));
+        assert_eq!(first_target(&rows), Some(FrontTab::Tunnels));
 
         let rows = vec![
-            row(RowTarget::Session(1), Some(1), false, false),
-            row(RowTarget::Session(2), None, true, false),
+            row(FrontTab::Session(1), Some(1), false, false),
+            row(FrontTab::Session(2), None, true, false),
         ];
-        assert_eq!(first_target(&rows), Some(RowTarget::Session(2)));
+        assert_eq!(first_target(&rows), Some(FrontTab::Session(2)));
         assert_eq!(first_target(&[]), None);
     }
 
@@ -531,13 +592,13 @@ mod tests {
         let tunnels = Row::page(
             3,
             text(&en, keys::tunnels::TITLE),
-            RowTarget::Tunnels,
+            FrontTab::Tunnels,
             WAYPOINTS,
         );
         let settings = Row::page(
             4,
             text(&zh, keys::SETTINGS_TITLE),
-            RowTarget::Settings,
+            FrontTab::Settings,
             SETTINGS,
         );
         assert_eq!(tunnels.selector(), "tab-picker-card-3-tunnels");
@@ -549,6 +610,36 @@ mod tests {
         assert!(settings.matches("4"));
         assert!(settings.matches(&text(&zh, keys::SETTINGS_TITLE).to_lowercase()));
         assert!(!settings.matches("port"));
+    }
+
+    #[test]
+    fn a_remote_file_searches_its_path_and_its_public_connection_fields() {
+        let mut connection = TabConnection::default();
+        connection.set_profile_name(Some("Production".to_string()));
+        connection.set_host(Some("files.example".to_string()));
+        connection.set_username(Some("deploy".to_string()));
+        connection.set_port(Some(2222));
+        let label = ConnectionLabel::for_remote_file(Some(&connection), "/srv/app/config.toml");
+        assert_eq!(label.host, "Production");
+        for query in [
+            "",
+            "3",
+            "config.toml",
+            "/srv/app",
+            "config",
+            "production",
+            "files.example",
+            "deploy",
+            "2222",
+        ] {
+            assert!(label.matches(3, "config.toml", query), "{query}");
+        }
+        for query in ["4", "settings", "password"] {
+            assert!(!label.matches(3, "config.toml", query), "{query}");
+        }
+        let missing = ConnectionLabel::for_remote_file(None, "/srv/app/config.toml");
+        assert!(missing.host.is_empty());
+        assert!(missing.matches(3, "config.toml", "/srv/app"));
     }
 
     #[test]

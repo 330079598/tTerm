@@ -110,6 +110,11 @@ impl TunnelPageData {
         &self.model
     }
 
+    #[cfg(test)]
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub(super) fn is_visible(&self) -> bool {
         self.visible
     }

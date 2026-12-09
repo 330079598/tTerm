@@ -8,7 +8,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Div, ElementId, FontWeight, MouseButton, Role, Stateful,
-    StatefulInteractiveElement, div, px,
+    StatefulInteractiveElement, Window, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationRequest;
@@ -16,7 +16,8 @@ use tterm_ui::components::icons::{MAXIMIZE_2, X, icon};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
-use super::Locale;
+use super::remote_editor_tabs::FrontTab;
+use super::{Locale, Prototype, WindowTab};
 
 /// The per-card values a close button needs from the tab that owns it.
 pub(super) struct CloseButtonSpec {
@@ -265,6 +266,57 @@ pub(super) fn page_tab_card(spec: PageTabSpec, theme: Theme) -> Stateful<Div> {
                 .child(spec.label),
         )
         .child(spec.close_button)
+}
+
+/// The per-card values the strip derives before it builds a session card.
+pub(super) struct SessionCardSpec {
+    pub(super) id: usize,
+    pub(super) position: usize,
+    pub(super) width: Option<u16>,
+    pub(super) closable: bool,
+    pub(super) page_open: bool,
+    pub(super) close_label: String,
+    pub(super) offset: f32,
+    pub(super) hidden: bool,
+}
+
+impl Prototype {
+    /// Activates a tab card, or flashes it when it already owns the window.
+    ///
+    /// Clicking the card in front must not wake its panes, focus its editor,
+    /// mark the workspace dirty or reload a page: the user asked for the tab
+    /// they can already see. Every other card takes its normal selection
+    /// route, which leaves whatever was in front and saves the change.
+    pub(super) fn activate_front_tab(
+        &mut self,
+        tab: FrontTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.front_tab() == tab {
+            self.nudge_active_tab(cx);
+            return;
+        }
+        match tab {
+            FrontTab::Session(id) => self.select_tab(id, window, cx),
+            FrontTab::RemoteEditor(id) => self.select_remote_editor(id, window, cx),
+            FrontTab::Tunnels => self.open_tunnel_page(window, cx),
+            FrontTab::Settings => self.open_settings(window, cx),
+        }
+    }
+
+    /// Drains the OSC 0/2 title a program set and returns the label the card
+    /// shows.
+    ///
+    /// Tauri never wires a program's own title to the tab bar, so the label
+    /// follows the shell's directory and command instead. Draining the slot
+    /// stops the output wake from repainting for it over and over.
+    pub(super) fn card_label(&self, tab: &WindowTab, cx: &Context<Self>) -> String {
+        if let Ok(mut pending) = tab.title.lock() {
+            drop(pending.take());
+        }
+        self.tab_label(tab, self.ui.locale.read(cx))
+    }
 }
 
 #[cfg(test)]

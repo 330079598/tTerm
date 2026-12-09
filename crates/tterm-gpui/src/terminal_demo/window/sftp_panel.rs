@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, KeyDownEvent, Window, div, relative};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, KeyDownEvent, Window, div, px, relative};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::i18n::keys;
@@ -20,10 +20,11 @@ use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::tokens::theme::Theme;
 
 use crate::locale::Locale;
-use crate::sftp_drawer::panel::{CdHook, CloseHook, SftpDrawerView};
+use crate::sftp_drawer::panel::{CdHook, CloseHook, OpenRemoteFileHook, SftpDrawerView};
 use crate::terminal_demo::injection::{InjectionPayload, InjectionScope};
 
 use super::Prototype;
+use super::remote_editor_tabs::FrontTab;
 
 /// The transparent strip of terminal left above an open drawer.
 pub const PEEK_BACKDROP_ID: &str = "sftp-peek-backdrop";
@@ -154,11 +155,28 @@ impl Prototype {
 
     /// Draws the panes. The open drawer is an overlay inside the active pane,
     /// so this only points the drawer at the tab in sight.
+    ///
+    /// A remote editor in front replaces the panes instead of covering them,
+    /// so the session behind it keeps its PTY, its binding and its scrollback
+    /// without anything of its own being rebuilt.
     pub(super) fn workspace_with_sftp(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        if let FrontTab::RemoteEditor(id) = self.front_tab()
+            && let Some(view) = self.remote_editors.active_view()
+        {
+            // The editor replaces the panes instead of covering them, so the
+            // session behind it keeps every byte it already showed.
+            return div()
+                .debug_selector(move || format!("workspace-remote-editor-{id}"))
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .child(view);
+        }
         self.sync_sftp_active_tab(cx);
         self.workspace_panes(window, cx)
     }
@@ -335,5 +353,29 @@ pub(super) fn new_drawer(
         }
     });
     drawer.update(cx, |drawer, _| drawer.set_cd_hook(cd_hook));
+    let controller = drawer.read(cx).controller();
+    let editor_workspace = cx.weak_entity();
+    let editor_controller = Arc::clone(&controller);
+    let open_remote_file_hook: OpenRemoteFileHook = Rc::new(move |request, window, cx| {
+        // The operations are read when a file opens rather than when the
+        // drawer is built, so a test that installed its own answers is what
+        // the tab runs.
+        let operations = editor_controller.editor_operations();
+        editor_workspace
+            .update(cx, |prototype, cx| {
+                prototype.open_remote_editor_tab(
+                    &request.source_tab_id,
+                    &request.connection,
+                    &request.entry,
+                    operations,
+                    window,
+                    cx,
+                )
+            })
+            .unwrap_or(false)
+    });
+    drawer.update(cx, |drawer, _| {
+        drawer.set_open_remote_file_hook(open_remote_file_hook)
+    });
     drawer
 }
