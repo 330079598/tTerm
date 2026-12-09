@@ -18,6 +18,7 @@ use super::split_state::{Edge, FOCUS_ACTIONS};
 use super::tab_card::{self, SessionCardSpec};
 use super::tab_context_menu::TabMenuTarget;
 use super::{CommandSpec, KeymapRouter, Prototype, TabLaunch, WindowTab};
+use crate::app_window::chrome::shell::ISLAND_MARGIN;
 use crate::terminal_demo::binding::TabBinding;
 
 pub(super) fn register_actions(router: &KeymapRouter) {
@@ -484,9 +485,15 @@ impl Prototype {
             .flex()
             .items_center()
             .gap(px(4.))
-            // React's .tab-list has 3px 4px padding; the tab bar itself is
-            // already inset by the traffic lights.
             .px(px(4.))
+            // The first Windows tab shares the content area's left edge.
+            .when(cfg!(target_os = "windows"), |strip| {
+                strip.pl(px(if self.uses_islands(cx) {
+                    ISLAND_MARGIN
+                } else {
+                    0.
+                }))
+            })
             .py(px(3.))
             .text_sm()
             .text_color(hsla(colors.foreground, 1.));

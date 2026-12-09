@@ -122,6 +122,31 @@ fn tab_width_changes_repaint_the_live_tab_strip(cx: &mut TestAppContext) {
     harness.visual.update(|window, _| window.remove_window());
 }
 
+#[cfg(target_os = "windows")]
+#[gpui_kit::test]
+fn first_tab_aligns_with_the_left_pane_in_both_window_styles(cx: &mut TestAppContext) {
+    for style in ["classic", "islands"] {
+        let harness = harness(
+            cx,
+            AppConfig {
+                ui_style: style.into(),
+                ..english_config()
+            },
+        );
+        harness.visual.update(|window, cx| window.render_frame(cx));
+        let tab = harness
+            .visual
+            .debug_bounds("session-tab-1")
+            .expect("first session tab");
+        let pane = harness
+            .visual
+            .debug_bounds("workspace-pane-1")
+            .expect("first pane");
+        assert_eq!(tab.origin.x, pane.origin.x, "{style} layout");
+        harness.visual.update(|window, _| window.remove_window());
+    }
+}
+
 #[gpui_kit::test]
 fn toggling_tab_icons_persists_through_the_appearance_page(cx: &mut TestAppContext) {
     let mut harness = tall_harness(cx);

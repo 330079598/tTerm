@@ -8,7 +8,7 @@ pub const ISLANDS_FRAME: &str = "workspace-islands-frame";
 pub const ISLANDS_CARD: &str = "workspace-islands-card";
 
 /// The margin `islands.css` leaves around the workspace (`--island-margin`).
-const ISLAND_MARGIN: f32 = 6.0;
+pub(crate) const ISLAND_MARGIN: f32 = 6.0;
 /// The top margin, which is smaller so the panes sit close under the bar.
 const ISLAND_TOP: f32 = 2.0;
 /// `--island-radius`: the corner of an island card.

@@ -98,11 +98,11 @@ impl TitleBar {
             .flex()
             .items_center()
             .overflow_hidden();
-        left = if layout.traffic_light_inset > 0.0 {
-            left.pl(px(layout.traffic_light_inset))
-        } else {
-            left.pl(px(SIDE_PADDING))
-        };
+        if layout.traffic_light_inset > 0.0 {
+            left = left.pl(px(layout.traffic_light_inset));
+        } else if platform != Platform::Windows || slot.is_none() {
+            left = left.pl(px(SIDE_PADDING));
+        }
         if let Some(slot) = slot {
             left = left.child(slot);
         } else if layout.show_title {
