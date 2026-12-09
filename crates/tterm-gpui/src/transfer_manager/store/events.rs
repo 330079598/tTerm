@@ -168,6 +168,22 @@ impl TransferStore {
         self.clear_child_progress(&payload.batch_id);
     }
 
+    /// Replaces an upload batch's failure with the message the view localized.
+    ///
+    /// The view owns the catalogue, so only a batch that already failed may
+    /// receive the text; a cancelled or successful batch keeps its empty error.
+    pub(in crate::transfer_manager) fn set_upload_batch_error(
+        &mut self,
+        batch_id: &str,
+        error: String,
+    ) {
+        if let Some(batch) = self.task_mut(batch_id)
+            && batch.status == TransferStatus::Failed
+        {
+            batch.error = Some(error);
+        }
+    }
+
     /// Starts or refreshes one download item and its batch aggregate.
     pub(super) fn start_download_item(
         &mut self,

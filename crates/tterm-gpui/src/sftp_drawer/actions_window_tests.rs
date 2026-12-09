@@ -1341,11 +1341,11 @@ fn copying_a_full_path_writes_it_to_the_clipboard(cx: &mut TestAppContext) {
         .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(clipboard.as_deref(), Some("/home/user/notes.txt"));
     assert!(
-        harness.shown(crate::sftp_drawer::transfer_bar::STATUS_NOTICE_ID),
+        harness.shown(crate::sftp_drawer::status_notice::STATUS_NOTICE_ID),
         "copying a path reports itself above the table"
     );
-    assert!(harness.click(crate::sftp_drawer::transfer_bar::STATUS_NOTICE_DISMISS_ID));
-    assert!(!harness.shown(crate::sftp_drawer::transfer_bar::STATUS_NOTICE_ID));
+    assert!(harness.click(crate::sftp_drawer::status_notice::STATUS_NOTICE_DISMISS_ID));
+    assert!(!harness.shown(crate::sftp_drawer::status_notice::STATUS_NOTICE_ID));
 }
 
 #[gpui_kit::test]

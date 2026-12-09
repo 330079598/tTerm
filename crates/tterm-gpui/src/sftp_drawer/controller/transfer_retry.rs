@@ -1,7 +1,7 @@
 //! The window-level transfer lifecycle: what a drawer reports to the transfer
 //! manager, and the cancel and retry requests the manager sends back.
 //!
-//! The drawer's own transfer bar only knows the transfers of the tab it shows.
+//! The drawer's tab state only knows the transfers of the tab it shows.
 //! The window's transfer manager outlives a tab, so the controller reports
 //! every registration and every outcome through a [`TransferObserver`], and
 //! accepts a cancel or a retry that names no open drawer.

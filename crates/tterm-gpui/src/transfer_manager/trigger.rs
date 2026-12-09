@@ -1,13 +1,20 @@
 //! The title-bar button that opens the transfer panel.
 //!
-//! The button shows the direction of what is moving, the active count and how
-//! far active byte transfers have got when their size is known. Once nothing
-//! is active it counts failures in the destructive badge, or every finished
-//! transfer in the secondary badge.
+//! The button draws a ring around the direction of what is moving, filled to
+//! the share active byte transfers have moved when their size is known and
+//! turning while it is not. The badge counts active transfers, failures in the
+//! destructive variant, or every finished transfer in the secondary badge.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, Role, StatefulInteractiveElement, div, px};
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, Bounds, Context, Hsla, PathBuilder, Pixels, Point,
+    Role, StatefulInteractiveElement, Window, canvas, div, point, px,
+};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationRequest;
 use tterm_core::sftp::view::transfer::{TransferKind, TransferSummary};
@@ -16,7 +23,6 @@ use tterm_ui::components::icons::{
     ARROW_DOWN_TO_LINE, ARROW_DOWN_UP, ARROW_UP_FROM_LINE, CHEVRON_DOWN, CHEVRON_UP, FILE_ARCHIVE,
     PACKAGE_OPEN, TRASH_2, icon,
 };
-use tterm_ui::components::spinner::{WorkingStyle, spinner};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -28,8 +34,15 @@ use super::progress_percent;
 pub const TRANSFER_TRIGGER_ID: &str = "transfer-manager-trigger";
 /// The badge inside the trigger.
 pub const TRANSFER_TRIGGER_BADGE_ID: &str = "transfer-manager-trigger-badge";
-/// The percentage the trigger shows while a byte transfer is running.
-pub const TRANSFER_TRIGGER_PERCENT_ID: &str = "transfer-manager-trigger-percent";
+/// The ring around the active transfer's direction icon.
+pub const TRANSFER_TRIGGER_RING_ID: &str = "transfer-manager-trigger-ring";
+
+/// The ring matches the WebView's 22px ProgressRing.
+const RING_SIZE: f32 = 22.0;
+const RING_RADIUS: f32 = 9.5;
+const RING_WIDTH: f32 = 2.0;
+/// The id the indeterminate ring animates under.
+const RING_ANIMATION_ID: &str = "transfer-trigger-ring-spin";
 
 impl TransferManagerView {
     /// The title-bar button, or `None` while the window has no transfers.
@@ -55,15 +68,25 @@ impl TransferManagerView {
         } else {
             colors.foreground
         };
-        // An indeterminate transfer still needs to look alive, so its
-        // direction icon becomes the turning ring the reference draws.
-        let glyph = if active && percent.is_none() {
-            spinner(
-                "transfer-trigger-spinner",
-                WorkingStyle::Ring,
-                16.0,
-                hsla(colors.primary, 1.0),
-            )
+        // The direction icon sits inside the ring, which stays visible for
+        // every active transfer; only an idle or failed trigger drops it.
+        let glyph = if active {
+            div()
+                .debug_selector(|| TRANSFER_TRIGGER_RING_ID.to_string())
+                .relative()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(RING_SIZE))
+                .h(px(RING_SIZE))
+                .child(progress_ring(
+                    summary.progress,
+                    hsla(colors.muted, 1.0),
+                    hsla(colors.primary, 1.0),
+                ))
+                .child(icon(kind_icon(summary.kind), hsla(tint, 1.0), 12.0))
+                .into_any_element()
         } else {
             icon(kind_icon(summary.kind), hsla(tint, 1.0), 16.0).into_any_element()
         };
@@ -85,16 +108,6 @@ impl TransferManagerView {
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)))
             .child(glyph);
-        if active && let Some(percent) = percent {
-            trigger = trigger.child(
-                div()
-                    .debug_selector(|| TRANSFER_TRIGGER_PERCENT_ID.to_string())
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight(600.0))
-                    .text_color(hsla(colors.primary, 1.0))
-                    .child(format!("{percent:.0}%")),
-            );
-        }
         trigger = trigger.child(
             badge(
                 badge_count.to_string(),
@@ -139,6 +152,134 @@ impl TransferManagerView {
         }
         self.text_count(cx, keys::transfer::TRIGGER_IDLE, total)
     }
+}
+
+/// The ring behind the direction icon: a faint track and one lit arc.
+///
+/// A known total fills the arc to its share. An unknown total keeps a quarter
+/// lit and turns it once a second, matching the WebView's spinning ring.
+fn progress_ring(progress: Option<f64>, track: Hsla, fill: Hsla) -> AnyElement {
+    let paint = move |bounds: Bounds<Pixels>, motion: f32, window: &mut Window| {
+        let centre = point(
+            bounds.origin.x + bounds.size.width / 2.0,
+            bounds.origin.y + bounds.size.height / 2.0,
+        );
+        let radius = px(RING_RADIUS);
+        let width = px(RING_WIDTH);
+        paint_ring(window, centre, radius, width, track);
+        match progress {
+            Some(fraction) => {
+                let sweep = fraction.clamp(0.0, 1.0) as f32 * 360.0;
+                if sweep > 0.0 {
+                    paint_arc(window, centre, radius, 0.0, sweep, width, fill);
+                }
+            }
+            None => paint_arc(window, centre, radius, motion * 360.0, 90.0, width, fill),
+        }
+    };
+    let ring = if progress.is_some() {
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| paint(bounds, 0.0, window),
+        )
+        .w_full()
+        .h_full()
+        .into_any_element()
+    } else {
+        let motion = Rc::new(Cell::new(0.0_f32));
+        let shown = Rc::clone(&motion);
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| paint(bounds, shown.get(), window),
+        )
+        .w_full()
+        .h_full()
+        .with_animation(
+            RING_ANIMATION_ID,
+            Animation::new(Duration::from_secs(1)).repeat_synced(),
+            move |element, progress| {
+                motion.set(progress);
+                element
+            },
+        )
+        .into_any_element()
+    };
+    div().absolute().inset_0().child(ring).into_any_element()
+}
+
+/// Paints the faint circle the progress arc rides on.
+fn paint_ring(
+    window: &mut Window,
+    centre: Point<Pixels>,
+    radius: Pixels,
+    width: Pixels,
+    color: Hsla,
+) {
+    let (cx, cy, r) = (f32::from(centre.x), f32::from(centre.y), f32::from(radius));
+    let handle = r * 0.552_284_8;
+    let mut builder = PathBuilder::stroke(width);
+    builder.move_to(point(px(cx + r), px(cy)));
+    builder.cubic_bezier_to(
+        point(px(cx), px(cy + r)),
+        point(px(cx + r), px(cy + handle)),
+        point(px(cx + handle), px(cy + r)),
+    );
+    builder.cubic_bezier_to(
+        point(px(cx - r), px(cy)),
+        point(px(cx - handle), px(cy + r)),
+        point(px(cx - r), px(cy + handle)),
+    );
+    builder.cubic_bezier_to(
+        point(px(cx), px(cy - r)),
+        point(px(cx - r), px(cy - handle)),
+        point(px(cx - handle), px(cy - r)),
+    );
+    builder.cubic_bezier_to(
+        point(px(cx + r), px(cy)),
+        point(px(cx + handle), px(cy - r)),
+        point(px(cx + r), px(cy - handle)),
+    );
+    builder.close();
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// Paints a stroked arc, `sweep` degrees clockwise from twelve o'clock.
+fn paint_arc(
+    window: &mut Window,
+    centre: Point<Pixels>,
+    radius: Pixels,
+    start: f32,
+    sweep: f32,
+    width: Pixels,
+    color: Hsla,
+) {
+    let mut builder = PathBuilder::stroke(width);
+    builder.move_to(on_circle(centre, radius, start));
+    let steps = ((sweep.abs() / 180.0).ceil() as usize).max(1);
+    let step = sweep / steps as f32;
+    for index in 1..=steps {
+        builder.arc_to(
+            point(radius, radius),
+            px(0.0),
+            false,
+            step > 0.0,
+            on_circle(centre, radius, start + step * index as f32),
+        );
+    }
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// A point on the circle, `degrees` clockwise from twelve o'clock.
+fn on_circle(centre: Point<Pixels>, radius: Pixels, degrees: f32) -> Point<Pixels> {
+    let radians = degrees.to_radians();
+    point(
+        px(f32::from(centre.x) + f32::from(radius) * radians.sin()),
+        px(f32::from(centre.y) - f32::from(radius) * radians.cos()),
+    )
 }
 
 /// The icon for the direction the summary's transfers share.

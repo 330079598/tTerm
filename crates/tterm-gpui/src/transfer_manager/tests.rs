@@ -40,7 +40,7 @@ use super::store::cancel::CancelTarget;
 use super::store::{
     DownloadBatchRegistration, PanelRow, PanelSection, TransferRetry, TransferStore,
 };
-use super::trigger::{TRANSFER_TRIGGER_BADGE_ID, TRANSFER_TRIGGER_ID, TRANSFER_TRIGGER_PERCENT_ID};
+use super::trigger::{TRANSFER_TRIGGER_BADGE_ID, TRANSFER_TRIGGER_ID, TRANSFER_TRIGGER_RING_ID};
 use crate::locale::Locale;
 
 fn upload_start(tab_id: &str, transfer_id: &str, file_size: u64) -> SftpEvent {
@@ -138,6 +138,7 @@ fn upload_batch_complete(
     cancelled: bool,
     error: Option<&str>,
     failed: usize,
+    succeeded: usize,
 ) -> SftpEvent {
     SftpEvent::UploadBatchComplete {
         tab_id: "tab".to_owned(),
@@ -146,7 +147,7 @@ fn upload_batch_complete(
             cancelled,
             error: error.map(str::to_owned),
             failed,
-            succeeded: 1,
+            succeeded,
         },
     }
 }
@@ -403,7 +404,7 @@ mod store_tests {
         assert_eq!(parent.transferred, 200);
         assert_eq!(parent.status, TransferStatus::Pending);
 
-        store.apply_sftp_event_at(&upload_batch_complete("batch", false, None, 0), 2600);
+        store.apply_sftp_event_at(&upload_batch_complete("batch", false, None, 0, 2), 2600);
         let parent = store.task("batch").expect("the batch");
         assert_eq!(parent.status, TransferStatus::Completed);
         assert_eq!(parent.transferred, 200);
@@ -429,7 +430,7 @@ mod store_tests {
             store.task("x2").map(|task| task.status),
             Some(TransferStatus::Cancelled)
         );
-        store.apply_sftp_event_at(&upload_batch_complete("cancel", true, None, 0), 3400);
+        store.apply_sftp_event_at(&upload_batch_complete("cancel", true, None, 0, 0), 3400);
         assert_eq!(
             store.task("cancel").map(|task| task.status),
             Some(TransferStatus::Cancelled)
@@ -447,7 +448,7 @@ mod store_tests {
             &upload_complete("bad", false, false, Some("permission denied"), false),
             1400,
         );
-        store.apply_sftp_event_at(&upload_batch_complete("partial", false, None, 1), 1500);
+        store.apply_sftp_event_at(&upload_batch_complete("partial", false, None, 1, 1), 1500);
         assert_eq!(
             store.task("partial").map(|task| task.status),
             Some(TransferStatus::Failed)
@@ -1041,22 +1042,38 @@ fn the_trigger_appears_with_active_count_progress_and_failures(cx: &mut TestAppC
     harness.emit(upload_start("tab", "a", 1000));
     assert!(harness.shown(TRANSFER_TRIGGER_ID));
     assert_eq!(harness.read(|view| view.store.summary().active_count), 1);
+    assert!(
+        harness.shown(TRANSFER_TRIGGER_RING_ID),
+        "an unknown total still draws the ring"
+    );
     harness.emit(upload_progress("a", 500, 1000, 50));
     assert_eq!(
         harness.read(|view| view.store.summary().progress),
         Some(0.5)
     );
-    assert!(harness.shown(TRANSFER_TRIGGER_PERCENT_ID));
+    assert!(
+        harness.shown(TRANSFER_TRIGGER_RING_ID),
+        "a known total keeps the same ring"
+    );
     assert!(harness.shown(TRANSFER_TRIGGER_BADGE_ID));
 
     harness.emit(upload_complete("a", true, false, None, false));
     assert_eq!(harness.read(|view| view.store.summary().active_count), 0);
     assert!(harness.shown(TRANSFER_TRIGGER_ID));
+    assert!(
+        !harness.shown(TRANSFER_TRIGGER_RING_ID),
+        "an idle trigger shows no ring"
+    );
 
     harness.emit(upload_start("tab", "b", 10));
+    assert!(harness.shown(TRANSFER_TRIGGER_RING_ID));
     harness.emit(upload_complete("b", false, false, Some("no"), false));
     assert_eq!(harness.read(|view| view.store.summary().failed_count), 1);
     assert!(harness.shown(TRANSFER_TRIGGER_ID));
+    assert!(
+        !harness.shown(TRANSFER_TRIGGER_RING_ID),
+        "a failed trigger shows no ring"
+    );
 }
 
 #[gpui_kit::test]
@@ -1232,5 +1249,60 @@ fn zmodem_events_draw_rows_and_cancel_through_the_zmodem_hook(cx: &mut TestAppCo
     assert_eq!(
         harness.read(|view| view.store.task("z2").map(|task| task.status)),
         Some(TransferStatus::Cancelled)
+    );
+}
+
+#[gpui_kit::test]
+fn an_all_failed_upload_batch_reports_the_localized_count(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.emit(upload_batch_start("all-failed"));
+    harness.emit(upload_child_start("tab", "all-failed", "first"));
+    harness.emit(upload_child_start("tab", "all-failed", "second"));
+    harness.emit(upload_complete(
+        "first",
+        false,
+        false,
+        Some("permission denied"),
+        false,
+    ));
+    harness.emit(upload_complete(
+        "second",
+        false,
+        false,
+        Some("disk full"),
+        false,
+    ));
+    harness.emit(upload_batch_complete("all-failed", false, None, 2, 0));
+
+    let batch = harness
+        .read(|view| view.store.task("all-failed").cloned())
+        .expect("the failed batch");
+    assert_eq!(batch.status, TransferStatus::Failed);
+    assert_eq!(batch.error.as_deref(), Some("2 upload(s) failed"));
+}
+
+#[gpui_kit::test]
+fn a_partially_failed_upload_batch_reports_the_localized_counts(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.emit(upload_batch_start("partial"));
+    harness.emit(upload_child_start("tab", "partial", "landed"));
+    harness.emit(upload_child_start("tab", "partial", "lost"));
+    harness.emit(upload_complete("landed", true, false, None, false));
+    harness.emit(upload_complete(
+        "lost",
+        false,
+        false,
+        Some("permission denied"),
+        false,
+    ));
+    harness.emit(upload_batch_complete("partial", false, None, 1, 1));
+
+    let batch = harness
+        .read(|view| view.store.task("partial").cloned())
+        .expect("the partially failed batch");
+    assert_eq!(batch.status, TransferStatus::Failed);
+    assert_eq!(
+        batch.error.as_deref(),
+        Some("1 upload(s) succeeded, 1 failed")
     );
 }

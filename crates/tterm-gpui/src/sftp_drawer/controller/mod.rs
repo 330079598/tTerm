@@ -418,7 +418,7 @@ impl SftpDrawerController {
         }
     }
 
-    /// Shows or clears the notice above the transfer bar.
+    /// Shows or clears the tab's status notice.
     pub fn set_status_notice(&self, tab_id: &str, notice: Option<SftpStatusNotice>) {
         if let Some(state) = self.shared().tabs.get_mut(tab_id) {
             state.status_notice = notice;

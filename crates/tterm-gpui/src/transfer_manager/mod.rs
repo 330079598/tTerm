@@ -11,9 +11,11 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Render, ScrollHandle, Window, div};
 use tterm_core::events::sftp::SftpEvent;
+use tterm_core::events::sftp::upload::UploadBatchCompleteEvent;
 use tterm_core::events::zmodem::TransferEvent;
+use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_core::sftp::view::transfer::TransferDirection;
+use tterm_core::sftp::view::transfer::{TransferDirection, TransferStatus};
 use tterm_ui::tokens::theme::Theme;
 
 use self::store::cancel::CancelTarget;
@@ -131,8 +133,51 @@ impl TransferManagerView {
         if !self.store.apply_sftp_event(event) {
             return false;
         }
+        if let SftpEvent::UploadBatchComplete { payload, .. } = event {
+            self.localize_upload_batch_failure(payload, cx);
+        }
         self.after_store_change(cx);
         true
+    }
+
+    /// Replaces an upload batch's raw failure with the localized summary the
+    /// WebView shows: how many files failed, or how many landed and how many
+    /// did not. The store stays free of translations; it only receives the
+    /// finished text.
+    fn localize_upload_batch_failure(
+        &mut self,
+        payload: &UploadBatchCompleteEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if payload.cancelled || payload.error.is_some() {
+            return;
+        }
+        let failed = if payload.failed > 0 {
+            payload.failed
+        } else {
+            self.store
+                .children_of(&payload.batch_id)
+                .into_iter()
+                .filter(|child| child.status == TransferStatus::Failed)
+                .count()
+        };
+        if failed == 0 {
+            return;
+        }
+        let message = if payload.succeeded == 0 {
+            self.text_count(cx, keys::sftp::UPLOAD_ALL_FAILED, failed)
+        } else {
+            let arguments = [
+                ("succeeded", ArgumentValue::Number(payload.succeeded as f64)),
+                ("failed", ArgumentValue::Number(failed as f64)),
+            ];
+            self.text_with(
+                cx,
+                TranslationRequest::new(keys::sftp::UPLOAD_PARTIAL_FAILED).arguments(&arguments),
+            )
+        };
+        self.store
+            .set_upload_batch_error(&payload.batch_id, message);
     }
 
     /// Folds one ZMODEM transfer event into the transfer list.

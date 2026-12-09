@@ -29,9 +29,9 @@ pub mod search_state;
 pub(crate) mod search_status;
 pub mod selection;
 pub mod state;
+pub(crate) mod status_notice;
 pub(crate) mod table;
 mod transfer_actions;
-pub(crate) mod transfer_bar;
 pub mod transfers;
 
 #[cfg(test)]

@@ -209,9 +209,9 @@ impl Prototype {
 
     /// Folds one SFTP event into the transfer manager's rows.
     ///
-    /// The drawer follows the same events for its own transfer bar, but it
-    /// only shows the active tab. The manager keeps every transfer of the
-    /// window, so it hears the events whether or not that drawer is open.
+    /// The drawer keeps the same events in its own tab state, but it only
+    /// shows the active tab. The manager keeps every transfer of the window,
+    /// so it hears the events whether or not that drawer is open.
     pub(super) fn handle_transfer_sftp_event(&mut self, event: &SftpEvent, cx: &mut Context<Self>) {
         self.ui
             .transfer_manager

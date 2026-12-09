@@ -478,7 +478,8 @@ fn start_download_batch(batch: DownloadBatch) -> bool {
     true
 }
 
-/// Runs one upload batch and lists the directory again afterwards.
+/// Runs one upload batch, lists the directory again and then reports the
+/// batch's outcome.
 async fn run_upload(
     shared: &Arc<Mutex<Shared>>,
     wake: &SftpWake,
@@ -489,12 +490,18 @@ async fn run_upload(
     request: SftpUploadPathsRequest,
 ) {
     let outcome = (upload)(request).await;
-    finish_upload(shared, tab_id, outcome);
+    // The refresh clears the drawer's error, so the batch's outcome is applied
+    // after it; a failed upload's message must outlive the new listing.
     refresh_after_transfer(loader, shared, tab_id, connection).await;
+    finish_upload(shared, tab_id, outcome);
     (wake)();
 }
 
-/// Applies one upload batch's counters to the drawer.
+/// Applies one upload batch's outcome to the drawer.
+///
+/// `useSftpUploads.ts` reports a finished batch only when it failed: a
+/// success or a cancellation leaves the drawer's error and status notice
+/// alone, while any failure raises the drawer's top error alert.
 fn finish_upload(
     shared: &Mutex<Shared>,
     tab_id: &str,
@@ -505,22 +512,16 @@ fn finish_upload(
         return;
     };
     state.checking_conflicts = false;
-    let notice = match outcome {
+    let error = match outcome {
         Ok(result) if result.cancelled => None,
-        Ok(result) if result.failed > 0 => Some(SftpStatusNotice::error(upload_failure_message(
-            result.succeeded,
-            result.failed,
-        ))),
-        Ok(result) => Some(SftpStatusNotice::info(upload_success_message(
-            result.succeeded,
-        ))),
-        Err(error) => Some(SftpStatusNotice::error(error)),
-    };
-    if let Some(notice) = notice {
-        if notice.is_error {
-            state.error = Some(notice.message.clone());
+        Ok(result) if result.failed > 0 => {
+            Some(upload_failure_message(result.succeeded, result.failed))
         }
-        state.status_notice = Some(notice);
+        Ok(_) => None,
+        Err(error) => Some(error),
+    };
+    if let Some(error) = error {
+        state.error = Some(error);
     }
 }
 
@@ -701,11 +702,6 @@ fn upload_failure_message(succeeded: usize, failed: usize) -> String {
     } else {
         format!("{succeeded} upload(s) succeeded, {failed} failed")
     }
-}
-
-/// The message a finished upload batch reports.
-fn upload_success_message(succeeded: usize) -> String {
-    format!("Uploaded {succeeded} item(s).")
 }
 
 /// The message a finished download reports.

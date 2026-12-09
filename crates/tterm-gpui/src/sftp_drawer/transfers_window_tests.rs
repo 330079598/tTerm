@@ -1,5 +1,8 @@
-//! The drawer's uploads, downloads, transfer bar and status notice over a
-//! live workspace window.
+//! The drawer's uploads, downloads and status notice over a live workspace
+//! window.
+//!
+//! Upload and download progress belongs to the window-level transfer manager,
+//! so these tests also assert that the drawer renders no list of its own.
 //!
 //! Every picker is answered from memory and every request is logged by the
 //! mock operations the parent module installs, so no test opens a socket and
@@ -7,6 +10,7 @@
 //! the platform's prompt is what `simulate_path_prompt_response` answers.
 
 use std::path::PathBuf;
+use std::sync::{Arc, PoisonError};
 
 use gpui_kit::{MouseButton, TestAppContext, point, px};
 use tterm_core::events::sftp::SftpEvent;
@@ -31,12 +35,11 @@ use crate::sftp_drawer::dialogs::CONFLICT_DIALOG_ID;
 use crate::sftp_drawer::header::{
     DELETE_SELECTED_ID, DOWNLOAD_SELECTED_ID, SELECTION_MODE_ID, UPLOAD_FILES_ID, UPLOAD_FOLDER_ID,
 };
+use crate::sftp_drawer::operations::{SftpUploadBatchOutcome, SftpUploadPaths};
 use crate::sftp_drawer::panel::DRAWER_ID;
+use crate::sftp_drawer::search_status::ERROR_ALERT_ID;
+use crate::sftp_drawer::status_notice::{STATUS_NOTICE_DISMISS_ID, STATUS_NOTICE_ID};
 use crate::sftp_drawer::table::LIST_ID;
-use crate::sftp_drawer::transfer_bar::{
-    STATUS_NOTICE_DISMISS_ID, STATUS_NOTICE_ID, TRANSFER_BAR_ID, TRANSFER_CANCEL_PREFIX,
-    TRANSFER_CLEAR_ID,
-};
 use crate::sftp_drawer::transfers::SftpTransferStatus;
 
 fn conflicts() -> ConflictReport {
@@ -208,6 +211,55 @@ fn start_upload(harness: &mut Harness<'_>, paths: Vec<String>) {
     });
 }
 
+/// Answers the window's upload requests with `outcome`.
+///
+/// The parent module's mock always succeeds, so a failure test swaps only its
+/// upload request and keeps the rest of the operation log.
+fn set_upload_outcome(harness: &mut Harness<'_>, outcome: Result<SftpUploadBatchOutcome, String>) {
+    let log = Arc::clone(&harness.ops.log);
+    let upload_paths: SftpUploadPaths = Arc::new(move |request| {
+        log.uploads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(request);
+        let outcome = outcome.clone();
+        Box::pin(async move { outcome })
+    });
+    let mut operations = harness.ops.operations.clone();
+    operations.upload_paths = upload_paths;
+    harness.controller().set_operations(operations);
+}
+
+/// Asserts the drawer reports nothing about a finished upload.
+fn assert_no_upload_report(harness: &mut Harness<'_>, tab_id: &str) {
+    assert_eq!(
+        harness.state(tab_id, |state| (
+            state.status_notice.is_some(),
+            state.error.clone()
+        )),
+        Some((false, None)),
+        "a finished upload reports nothing"
+    );
+    assert!(!harness.shown(STATUS_NOTICE_ID));
+    assert!(!harness.shown(ERROR_ALERT_ID));
+}
+
+/// Asserts the drawer shows no trace of the transfer bar it used to render.
+///
+/// The window-level transfer manager owns upload and download progress, so a
+/// second list in the drawer would show the same bytes twice.
+fn assert_drawer_has_no_transfer_bar(harness: &mut Harness<'_>, transfer_id: &str) {
+    for id in [
+        "sftp-transfer-bar".to_owned(),
+        "sftp-transfer-checking".to_owned(),
+        "sftp-transfer-row-0".to_owned(),
+        "sftp-transfer-clear".to_owned(),
+        format!("sftp-transfer-cancel-{transfer_id}"),
+    ] {
+        assert!(!harness.shown(&id), "the drawer must not render {id}");
+    }
+}
+
 #[gpui_kit::test]
 fn selection_mode_checks_rows_selects_all_and_escape_leaves_it(cx: &mut TestAppContext) {
     let mock = MockSftp::new();
@@ -307,6 +359,100 @@ fn an_upload_starts_at_once_when_nothing_collides(cx: &mut TestAppContext) {
         harness.state(&tab_id, |state| state.checking_conflicts),
         Some(false)
     );
+    assert_no_upload_report(&mut harness, &tab_id);
+}
+
+#[gpui_kit::test]
+fn an_upload_the_user_cancelled_reports_nothing(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let fetches = harness.fetch_count();
+    set_upload_outcome(
+        &mut harness,
+        Ok(SftpUploadBatchOutcome {
+            cancelled: true,
+            failed: 0,
+            succeeded: 0,
+        }),
+    );
+
+    start_upload(&mut harness, vec!["/local/report.txt".to_owned()]);
+    harness.wait_until(
+        "the cancelled upload to list the directory again",
+        |harness| harness.fetch_count() > fetches,
+    );
+
+    assert_no_upload_report(&mut harness, &tab_id);
+}
+
+#[gpui_kit::test]
+fn a_failed_upload_raises_the_top_error_and_no_status_notice(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    set_upload_outcome(
+        &mut harness,
+        Ok(SftpUploadBatchOutcome {
+            cancelled: false,
+            failed: 1,
+            succeeded: 0,
+        }),
+    );
+
+    start_upload(&mut harness, vec!["/local/report.txt".to_owned()]);
+    harness.wait_until("the failed upload's error", |harness| {
+        harness
+            .state(&tab_id, |state| state.error.is_some())
+            .unwrap_or(false)
+    });
+
+    assert_eq!(
+        harness.state(&tab_id, |state| state.error.clone()),
+        Some(Some("1 upload(s) failed".to_owned())),
+        "an upload nobody transferred says so in the top error"
+    );
+    assert_eq!(
+        harness.state(&tab_id, |state| state.status_notice.is_none()),
+        Some(true),
+        "a failed upload uses the top error, not the bottom strip"
+    );
+    assert!(harness.shown(ERROR_ALERT_ID));
+    assert!(!harness.shown(STATUS_NOTICE_ID));
+
+    // A partial failure names what landed and what did not.
+    set_upload_outcome(
+        &mut harness,
+        Ok(SftpUploadBatchOutcome {
+            cancelled: false,
+            failed: 1,
+            succeeded: 1,
+        }),
+    );
+    start_upload(&mut harness, vec!["/local/report.txt".to_owned()]);
+    harness.wait_until("the partial failure's error", |harness| {
+        harness
+            .state(&tab_id, |state| {
+                state.error.as_deref() == Some("1 upload(s) succeeded, 1 failed")
+            })
+            .unwrap_or(false)
+    });
+
+    assert_eq!(
+        harness.state(&tab_id, |state| state.error.clone()),
+        Some(Some("1 upload(s) succeeded, 1 failed".to_owned())),
+        "a partial failure names what landed and what did not"
+    );
+
+    assert_eq!(
+        harness.state(&tab_id, |state| state.status_notice.is_none()),
+        Some(true),
+        "a partial failure also stays at the top"
+    );
+    assert!(harness.shown(ERROR_ALERT_ID));
+    assert!(!harness.shown(STATUS_NOTICE_ID));
 }
 
 #[gpui_kit::test]
@@ -338,11 +484,12 @@ fn a_conflicting_upload_waits_for_the_prompt_and_uses_its_policy(cx: &mut TestAp
     let uploads = harness.ops.log.uploads();
     assert_eq!(uploads[0].conflict_policy, Some(ConflictPolicy::Rename));
 
-    // The service's own progress events fill the transfer bar.
+    // The service's own progress events update the controller's transfer
+    // state, which the window's transfer manager reads. The drawer renders
+    // no list of its own.
     emit(&mut harness, upload_start(&tab_id, "upload-1"));
     emit(&mut harness, upload_progress(&tab_id, "upload-1"));
-    assert!(harness.shown(TRANSFER_BAR_ID));
-    assert!(harness.shown("sftp-transfer-row-0"));
+    assert_drawer_has_no_transfer_bar(&mut harness, "upload-1");
     assert_eq!(
         harness.state(&tab_id, |state| {
             state
@@ -362,10 +509,7 @@ fn a_conflicting_upload_waits_for_the_prompt_and_uses_its_policy(cx: &mut TestAp
         }),
         Some(Some(SftpTransferStatus::Completed))
     );
-    assert!(
-        harness.shown(TRANSFER_CLEAR_ID),
-        "a finished transfer offers Clear"
-    );
+    assert_drawer_has_no_transfer_bar(&mut harness, "upload-1");
 }
 
 #[gpui_kit::test]
@@ -472,7 +616,33 @@ fn folder_and_multi_row_downloads_check_conflicts_and_apply_the_policy(cx: &mut 
 }
 
 #[gpui_kit::test]
-fn the_transfer_bar_reports_progress_cancels_and_clears(cx: &mut TestAppContext) {
+fn an_upload_keeps_its_progress_in_the_controller_not_the_drawer(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+
+    start_upload(&mut harness, vec!["/local/report.txt".to_owned()]);
+    harness.wait_until("the upload", |harness| {
+        !harness.ops.log.uploads().is_empty()
+    });
+    emit(&mut harness, upload_start(&tab_id, "upload-1"));
+    emit(&mut harness, upload_progress(&tab_id, "upload-1"));
+
+    assert_drawer_has_no_transfer_bar(&mut harness, "upload-1");
+    assert_eq!(
+        harness.state(&tab_id, |state| {
+            state
+                .transfers
+                .first()
+                .map(|item| (item.file_name.clone(), item.transferred, item.total))
+        }),
+        Some(Some(("report.txt".to_owned(), 512, 1024)))
+    );
+}
+
+#[gpui_kit::test]
+fn a_download_progresses_through_the_controller_without_a_drawer_bar(cx: &mut TestAppContext) {
     let mock = MockSftp::new();
     mock.with_dir(START_DIR, vec![file(START_DIR, "report.txt", 1024)]);
     let mut harness = Harness::new(cx, &mock, small_preview());
@@ -481,7 +651,7 @@ fn the_transfer_bar_reports_progress_cancels_and_clears(cx: &mut TestAppContext)
 
     emit(&mut harness, download_start(&tab_id, transfer_id));
     emit(&mut harness, download_progress(&tab_id, transfer_id));
-    assert!(harness.shown(TRANSFER_BAR_ID));
+    assert_drawer_has_no_transfer_bar(&mut harness, transfer_id);
     assert_eq!(
         harness.state(&tab_id, |state| {
             state
@@ -492,7 +662,10 @@ fn the_transfer_bar_reports_progress_cancels_and_clears(cx: &mut TestAppContext)
         Some(Some((768, 1024)))
     );
 
-    assert!(harness.click(&format!("{TRANSFER_CANCEL_PREFIX}{transfer_id}")));
+    // The transfer manager's panel cancels through the controller, which the
+    // drawer's removed bar used to forward to.
+    let controller = harness.controller();
+    assert!(controller.cancel_transfer(&tab_id, transfer_id));
     harness.wait_until("the cancellation request", |harness| {
         !harness.ops.log.cancellations().is_empty()
     });
@@ -506,14 +679,14 @@ fn the_transfer_bar_reports_progress_cancels_and_clears(cx: &mut TestAppContext)
         }),
         Some(Some(SftpTransferStatus::Canceled))
     );
-    assert!(harness.shown(TRANSFER_CLEAR_ID));
+    assert_drawer_has_no_transfer_bar(&mut harness, transfer_id);
 
-    assert!(harness.click(TRANSFER_CLEAR_ID));
+    harness.controller().clear_finished_transfers(&tab_id);
     assert_eq!(
         harness.state(&tab_id, |state| state.transfers.len()),
         Some(0)
     );
-    assert!(!harness.shown(TRANSFER_BAR_ID));
+    assert_drawer_has_no_transfer_bar(&mut harness, transfer_id);
 }
 
 #[gpui_kit::test]

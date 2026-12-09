@@ -431,26 +431,7 @@ impl SftpDrawerView {
         self.start_upload_paths(paths, cx)
     }
 
-    /// Asks the service to stop one running transfer.
-    pub(super) fn cancel_transfer(&mut self, transfer_id: String, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.active_tab_id.clone() else {
-            return;
-        };
-        if self.controller.cancel_transfer(&tab_id, &transfer_id) {
-            cx.notify();
-        }
-    }
-
-    /// Drops every finished transfer from the progress bar.
-    pub(super) fn clear_finished_transfers(&mut self, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.active_tab_id.clone() else {
-            return;
-        };
-        self.controller.clear_finished_transfers(&tab_id);
-        cx.notify();
-    }
-
-    /// Closes the status notice above the transfer bar.
+    /// Closes the status notice under the table.
     pub(super) fn dismiss_status_notice(&mut self, cx: &mut Context<Self>) {
         let Some(tab_id) = self.active_tab_id.clone() else {
             return;
