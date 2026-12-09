@@ -226,6 +226,232 @@ fn oracle_clears_a_tabs_mark_and_notifications_together() {
 }
 
 #[test]
+fn shows_a_starting_agents_hint_until_it_reports() {
+    let mut store = TabAttentionStore::new();
+    let panes = ids(&["pane-1", "pane-2"]);
+    assert_eq!(store.tab_running_agent(&panes), None);
+
+    store.set_tab_running_agent_hint("pane-1", Some("claude"), 12_000);
+    assert_eq!(store.tab_running_agent(&panes), Some("claude"));
+
+    store.set_tab_running_agent("pane-1", Some("claude"));
+    store.clear_tab_running_agent_hint("pane-1");
+    assert_eq!(store.tab_running_agent(&panes), Some("claude"));
+}
+
+#[test]
+fn prefers_a_confirmed_agent_in_a_later_pane_over_a_hint() {
+    let mut store = TabAttentionStore::new();
+    store.set_tab_running_agent_hint("pane-1", Some("claude"), 12_000);
+    store.set_tab_running_agent("pane-2", Some("codex"));
+
+    assert_eq!(
+        store.tab_running_agent(&ids(&["pane-1", "pane-2"])),
+        Some("codex")
+    );
+    // Pane order decides between hints only, not between a report and a hint.
+    assert_eq!(
+        store.tab_running_agent(&ids(&["pane-2", "pane-1"])),
+        Some("codex")
+    );
+}
+
+#[test]
+fn keeps_a_confirmed_agent_when_the_panes_hint_clears() {
+    let mut store = TabAttentionStore::new();
+    let panes = ids(&["pane-1", "pane-2"]);
+    store.set_tab_running_agent("pane-1", Some("codex"));
+    store.set_tab_running_agent_hint("pane-2", Some("claude"), 12_000);
+    assert_eq!(store.tab_running_agent(&panes), Some("codex"));
+
+    assert!(store.clear_tab_running_agent_hint("pane-2"));
+    assert_eq!(store.tab_running_agent(&panes), Some("codex"));
+
+    store.set_tab_running_agent_hint("pane-2", Some("claude"), 12_000);
+    assert!(store.expire_tab_running_agent_hints("pane-2", 12_000));
+    assert_eq!(store.tab_running_agent(&panes), Some("codex"));
+}
+
+#[test]
+fn answers_with_a_hint_in_pane_order() {
+    let mut store = TabAttentionStore::new();
+    let panes = ids(&["pane-1", "pane-2"]);
+    store.set_tab_running_agent_hint("pane-1", Some("claude"), 12_000);
+    store.set_tab_running_agent_hint("pane-2", Some("codex"), 12_000);
+
+    assert_eq!(store.tab_running_agent(&panes), Some("claude"));
+    store.clear_tab_running_agent_hint("pane-1");
+    assert_eq!(store.tab_running_agent(&panes), Some("codex"));
+}
+
+#[test]
+fn forgets_a_hint_once_its_deadline_has_come() {
+    let mut store = TabAttentionStore::new();
+    let panes = ids(&["pane-1"]);
+    store.set_tab_running_agent_hint("pane-1", Some("codex"), 12_000);
+
+    assert!(!store.expire_tab_running_agent_hints("pane-1", 11_999));
+    assert_eq!(store.tab_running_agent(&panes), Some("codex"));
+    assert!(store.expire_tab_running_agent_hints("pane-1", 12_000));
+    assert_eq!(store.tab_running_agent(&panes), None);
+    assert!(!store.expire_tab_running_agent_hints("pane-1", 12_000));
+}
+
+#[test]
+fn confirms_every_agent_name_and_never_expires_it() {
+    for agent in ["claude", "codex", "opencode", "pi"] {
+        let mut store = TabAttentionStore::new();
+        let panes = ids(&["pane-1"]);
+        assert!(store.confirm_tab_running_agent_hint("pane-1", agent));
+        assert_eq!(store.tab_running_agent(&panes), Some(agent));
+        assert!(!store.confirm_tab_running_agent_hint("pane-1", agent));
+
+        // A confirmed hint has no deadline and never becomes an agent status.
+        assert!(!store.expire_tab_running_agent_hints("pane-1", u64::MAX));
+        assert_eq!(store.tab_running_agent(&panes), Some(agent));
+        assert_eq!(store.tab_agent_status(&panes), None);
+
+        assert!(store.clear_tab_running_agent_hint("pane-1"));
+        assert_eq!(store.tab_running_agent(&panes), None);
+    }
+}
+
+#[test]
+fn promotes_a_speculative_hint_when_its_command_starts() {
+    let mut store = TabAttentionStore::new();
+    let panes = ids(&["pane-1"]);
+
+    assert!(!store.confirm_pending_tab_running_agent_hint("pane-1"));
+    store.set_tab_running_agent_hint("pane-1", Some("codex"), 12_000);
+    assert!(store.confirm_pending_tab_running_agent_hint("pane-1"));
+    assert!(!store.confirm_pending_tab_running_agent_hint("pane-1"));
+    assert!(!store.expire_tab_running_agent_hints("pane-1", 12_000));
+    assert_eq!(store.tab_running_agent(&panes), Some("codex"));
+
+    assert!(store.confirm_tab_running_agent_hint("pane-1", "claude"));
+    assert_eq!(store.tab_running_agent(&panes), Some("claude"));
+}
+
+#[test]
+fn clears_only_a_speculative_hint() {
+    let mut store = TabAttentionStore::new();
+    let panes = ids(&["pane-1"]);
+
+    assert!(!store.clear_pending_tab_running_agent_hint("pane-1"));
+    store.set_tab_running_agent_hint("pane-1", Some("codex"), 12_000);
+    assert!(store.clear_pending_tab_running_agent_hint("pane-1"));
+    assert!(!store.clear_pending_tab_running_agent_hint("pane-1"));
+    assert_eq!(store.tab_running_agent(&panes), None);
+
+    assert!(store.confirm_tab_running_agent_hint("pane-1", "codex"));
+    assert!(!store.clear_pending_tab_running_agent_hint("pane-1"));
+    assert_eq!(store.tab_running_agent(&panes), Some("codex"));
+}
+
+#[test]
+fn prefers_a_reported_agent_over_a_confirmed_hint() {
+    let mut store = TabAttentionStore::new();
+    store.confirm_tab_running_agent_hint("pane-1", "claude");
+    store.set_tab_running_agent("pane-2", Some("codex"));
+
+    assert_eq!(
+        store.tab_running_agent(&ids(&["pane-1", "pane-2"])),
+        Some("codex")
+    );
+}
+
+#[test]
+fn clears_a_hint_by_a_missing_or_blank_name() {
+    let mut store = TabAttentionStore::new();
+    let panes = ids(&["pane-1"]);
+    store.set_tab_running_agent_hint("pane-1", Some("  claude  "), 12_000);
+    assert_eq!(store.tab_running_agent(&panes), Some("claude"));
+
+    assert!(store.set_tab_running_agent_hint("pane-1", Some("   "), 12_000));
+    assert_eq!(store.tab_running_agent(&panes), None);
+
+    store.set_tab_running_agent_hint("pane-1", Some("codex"), 12_000);
+    assert!(store.set_tab_running_agent_hint("pane-1", None, 12_000));
+    assert_eq!(store.tab_running_agent(&panes), None);
+
+    assert!(!store.set_tab_running_agent_hint("pane-1", None, 12_000));
+    assert!(!store.set_tab_running_agent_hint("pane-1", Some(""), 12_000));
+}
+
+#[test]
+fn reports_whether_each_hint_change_happened() {
+    let mut store = TabAttentionStore::new();
+
+    assert!(store.set_tab_running_agent_hint("pane-1", Some("claude"), 12_000));
+    assert!(!store.set_tab_running_agent_hint("pane-1", Some("claude"), 12_000));
+    // A new deadline restarts the hint, which the view redraws.
+    assert!(store.set_tab_running_agent_hint("pane-1", Some("claude"), 24_000));
+    assert!(store.set_tab_running_agent_hint("pane-1", Some("codex"), 24_000));
+    assert!(store.clear_tab_running_agent_hint("pane-1"));
+    assert!(!store.clear_tab_running_agent_hint("pane-1"));
+
+    store.set_tab_running_agent_hint("pane-2", Some("claude"), 12_000);
+    assert!(!store.expire_tab_running_agent_hints("pane-2", 11_999));
+    assert!(store.expire_tab_running_agent_hints("pane-2", 12_000));
+    assert!(!store.expire_tab_running_agent_hints("pane-2", 12_000));
+
+    store.set_tab_running_agent_hint("pane-3", Some("claude"), 12_000);
+    assert!(store.confirm_pending_tab_running_agent_hint("pane-3"));
+    assert!(!store.confirm_pending_tab_running_agent_hint("pane-3"));
+    assert!(!store.clear_pending_tab_running_agent_hint("pane-3"));
+    assert!(!store.confirm_tab_running_agent_hint("pane-3", "claude"));
+    assert!(!store.confirm_tab_running_agent_hint("pane-3", "  "));
+    assert!(store.clear_tab_running_agent_hint("pane-3"));
+}
+
+#[test]
+fn keeps_confirmed_agent_state_when_a_hint_clears_or_expires() {
+    let mut store = TabAttentionStore::new();
+    let panes = ids(&["pane-1"]);
+    let status = AgentStatus {
+        agent: "codex".to_owned(),
+        activity: AgentActivity::Waiting,
+    };
+    store.set_tab_running_agent("pane-1", Some("codex"));
+    store.set_tab_agent_status("pane-1", Some(status.clone()));
+
+    store.set_tab_running_agent_hint("pane-1", Some("claude"), 12_000);
+    store.clear_tab_running_agent_hint("pane-1");
+    assert_eq!(store.tab_running_agent(&panes), Some("codex"));
+    assert_eq!(store.tab_agent_status(&panes), Some(&status));
+
+    store.set_tab_running_agent_hint("pane-1", Some("claude"), 12_000);
+    store.expire_tab_running_agent_hints("pane-1", 12_000);
+    assert_eq!(store.tab_running_agent(&panes), Some("codex"));
+    assert_eq!(store.tab_agent_status(&panes), Some(&status));
+}
+
+#[test]
+fn never_turns_a_hint_into_an_agent_status() {
+    let mut store = TabAttentionStore::new();
+    let panes = ids(&["pane-1", "pane-2"]);
+    assert_eq!(store.tab_agent_status(&panes), None);
+
+    store.set_tab_running_agent_hint("pane-1", Some("claude"), 12_000);
+    assert_eq!(store.tab_running_agent(&panes), Some("claude"));
+    assert_eq!(store.tab_agent_status(&panes), None);
+
+    store.confirm_tab_running_agent_hint("pane-1", "codex");
+    assert_eq!(store.tab_running_agent(&panes), Some("codex"));
+    assert_eq!(store.tab_agent_status(&panes), None);
+
+    let status = AgentStatus {
+        agent: "codex".to_owned(),
+        activity: AgentActivity::Waiting,
+    };
+    store.set_tab_agent_status("pane-2", Some(status.clone()));
+    assert_eq!(store.tab_agent_status(&panes), Some(&status));
+
+    store.clear_tab_running_agent_hint("pane-1");
+    assert_eq!(store.tab_agent_status(&panes), Some(&status));
+}
+
+#[test]
 fn reports_the_next_pending_command_deadline() {
     let mut store = TabAttentionStore::new();
     assert_eq!(store.next_due_ms(), None);

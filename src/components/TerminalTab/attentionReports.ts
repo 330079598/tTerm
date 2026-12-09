@@ -13,6 +13,8 @@ interface AttentionReportOptions {
   /** Follows the agent in the terminal; hears its reports. */
   agentTracker: AgentTracker
   onAttention: (event: TerminalAttentionEvent) => void
+  /** A report the tracker accepted, before the session it carries reaches the tab. */
+  onReportAccepted: (agent: string) => void
   onAgentSession: (
     session: { agent: "claudeCode" | "codex"; sessionId: string; cwd?: string } | null
   ) => void
@@ -25,7 +27,7 @@ interface AttentionReportOptions {
  */
 export function watchAttentionReports(
   term: Terminal,
-  { agentTracker, onAttention, onAgentSession }: AttentionReportOptions
+  { agentTracker, onAttention, onReportAccepted, onAgentSession }: AttentionReportOptions
 ): IDisposable {
   // Returns false like the directory reports, so an OSC 9 reaches both
   // handlers.
@@ -34,8 +36,8 @@ export function watchAttentionReports(
     term.parser.registerOscHandler(osc, (data) => {
       const report = osc === 777 ? parseAgentReport(data) : null
       if (report) {
-        const accepted = agentTracker.report(report)
-        if (accepted) {
+        if (agentTracker.report(report)) {
+          onReportAccepted(report.agent)
           const session = agentTracker.resumeSession(report)
           if (session) onAgentSession(session)
           else if (report.state === "ended" || report.state === "idle") onAgentSession(null)

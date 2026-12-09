@@ -17,7 +17,7 @@ use tterm_core::agent_status::{AGENT_WAIT_ANNOUNCE_DELAY_MS, AgentAnnouncementSt
 use tterm_core::config::AppConfig;
 use tterm_core::config::notification_file::NotificationSettingsEdit;
 use tterm_core::events::AppEvent;
-use tterm_core::workspace::tab_attention::{TabAttentionLevel, TabAttentionStore};
+use tterm_core::workspace::tab_attention::{AgentActivity, TabAttentionLevel, TabAttentionStore};
 use tterm_terminal::session_reports::SessionReport;
 use tterm_ui::components::toast::ToastVariant;
 
@@ -26,6 +26,7 @@ use super::text::{NotificationText, describe};
 use super::{
     BELL_FLASH_MS, BELL_MIN_INTERVAL_MS, BELL_SOUND_DEBOUNCE_MS, BellStyle, MIN_INTERVAL_MS,
     NotificationBody, NotificationController, NotificationPreferences, NotificationSoundPlan,
+    hint::{AGENT_HINT_TTL_MS, TabInput},
 };
 use crate::config_state::ConfigState;
 use crate::config_state::notifications::NotificationSettingsWriter;
@@ -54,6 +55,35 @@ fn osc9(body: &str) -> SessionReport {
 
 fn visible(tab_ids: &[&str]) -> Vec<String> {
     tab_ids.iter().map(|tab| (*tab).to_string()).collect()
+}
+
+/// The agent a tab's hint shows, read the way the tab strip reads it.
+fn hinted_agent(store: &Store, tab_id: &str) -> Option<String> {
+    store
+        .borrow()
+        .tab_running_agent(&visible(&[tab_id]))
+        .map(str::to_owned)
+}
+
+/// Whether the store still holds a hint, dropping it while it asks.
+///
+/// A tracker that confirmed the agent hides the hint in
+/// [`TabAttentionStore::tab_running_agent`], so the hint itself needs a probe.
+/// Only a test that is done with the hint calls this.
+fn take_hint(store: &Store, tab_id: &str) -> bool {
+    store.borrow_mut().clear_tab_running_agent_hint(tab_id)
+}
+
+/// One input event for a tab that is neither in sight nor focused.
+fn typed<'a>(tab_id: &'a str, bytes: &'a [u8], in_program: bool, now_ms: u64) -> TabInput<'a> {
+    TabInput {
+        tab_id,
+        bytes,
+        in_program,
+        now_ms,
+        tab_visible: false,
+        tab_focused: false,
+    }
 }
 
 #[test]
@@ -220,7 +250,7 @@ fn a_command_that_ran_in_the_tab_in_front_is_not_announced() {
 fn a_typed_command_names_the_finished_one() {
     let (mut controller, _, mut hooks) = controller();
     controller.set_window_focused(false, &[], &mut hooks);
-    controller.input("gpui-1", b"sleep 12\r", 0, false, false, &mut hooks);
+    controller.input(typed("gpui-1", b"sleep 12\r", false, 0), &mut hooks);
     controller.session_report(
         "gpui-1",
         SessionReport::CommandDone { exit_code: Some(1) },
@@ -473,13 +503,527 @@ fn escape_interrupts_an_agent_whose_stop_it_does_not_report() {
             .tab_agent_status(&visible(&["gpui-1"]))
             .is_some()
     );
-    controller.input("gpui-1", b"\x1b", 2_000, false, false, &mut hooks);
+    controller.input(typed("gpui-1", b"\x1b", false, 2_000), &mut hooks);
     assert!(
         store
             .borrow()
             .tab_agent_status(&visible(&["gpui-1"]))
             .is_none(),
         "the agent stopped waiting for itself"
+    );
+}
+
+// --- The hint a shell command or its reported command line raises. ---
+
+#[test]
+fn an_opencode_command_hints_its_agent_and_wakes_the_tab() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.input(typed("gpui-1", b"opencode\r", false, 1_000), &mut hooks);
+
+    assert_eq!(hinted_agent(&store, "gpui-1").as_deref(), Some("opencode"));
+    assert_eq!(
+        hooks.recorded().polls,
+        [("gpui-1".to_string(), 1_000 + AGENT_HINT_TTL_MS)],
+        "the tab wakes when the hint runs out"
+    );
+    assert_eq!(
+        store.borrow().tab_agent_status(&visible(&["gpui-1"])),
+        None,
+        "a hint never claims an agent status"
+    );
+}
+
+#[test]
+fn another_shell_command_clears_the_hint() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.input(typed("gpui-1", b"opencode\r", false, 1_000), &mut hooks);
+    let repaints = hooks.recorded().repaints;
+
+    controller.input(typed("gpui-1", b"cargo test\r", false, 2_000), &mut hooks);
+
+    assert_eq!(hinted_agent(&store, "gpui-1"), None);
+    assert!(
+        hooks.recorded().repaints > repaints,
+        "the strip follows the cleared icon"
+    );
+}
+
+#[test]
+fn input_inside_a_program_neither_sets_nor_clears_the_hint() {
+    let (mut controller, store, mut hooks) = controller();
+
+    // Keys the program consumes do not start a shell command.
+    controller.input(typed("gpui-1", b"opencode\r", true, 1_000), &mut hooks);
+    assert_eq!(hinted_agent(&store, "gpui-1"), None);
+    assert!(hooks.recorded().polls.is_empty());
+
+    // A hint the shell raised survives what the program reads.
+    controller.input(typed("gpui-1", b"opencode\r", false, 2_000), &mut hooks);
+    assert_eq!(hinted_agent(&store, "gpui-1").as_deref(), Some("opencode"));
+    controller.input(typed("gpui-1", b"cargo test\r", true, 3_000), &mut hooks);
+    assert_eq!(hinted_agent(&store, "gpui-1").as_deref(), Some("opencode"));
+}
+
+#[test]
+fn text_a_program_consumed_does_not_name_the_next_command() {
+    let (mut controller, _, mut hooks) = controller();
+    controller.set_window_focused(false, &[], &mut hooks);
+
+    controller.input(typed("gpui-1", b"garbage", true, 1_000), &mut hooks);
+    controller.input(typed("gpui-1", b"sleep 12\r", false, 1_100), &mut hooks);
+    controller.session_report(
+        "gpui-1",
+        SessionReport::CommandDone { exit_code: Some(0) },
+        13_100,
+        false,
+        false,
+        &mut hooks,
+    );
+
+    let recorded = hooks.recorded();
+    assert_eq!(recorded.system.len(), 1);
+    assert_eq!(
+        recorded.system[0].body,
+        NotificationBody::Command {
+            command: Some("sleep 12".to_string()),
+            exit_code: Some(0),
+            duration_ms: 12_000.0,
+        }
+    );
+}
+
+#[test]
+fn ctrl_c_clears_a_guessed_hint_and_escape_leaves_it() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.input(typed("gpui-1", b"opencode\r", false, 1_000), &mut hooks);
+
+    controller.input(typed("gpui-1", b"\x1b", false, 1_100), &mut hooks);
+    assert_eq!(
+        hinted_agent(&store, "gpui-1").as_deref(),
+        Some("opencode"),
+        "Escape only interrupts"
+    );
+
+    controller.input(typed("gpui-1", b"\x03", true, 1_200), &mut hooks);
+    assert_eq!(
+        hinted_agent(&store, "gpui-1"),
+        None,
+        "Ctrl+C always ends a guess"
+    );
+}
+
+#[test]
+fn ctrl_c_keeps_a_shell_confirmed_agent() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.session_report(
+        "gpui-1",
+        SessionReport::CommandLine("claude".to_string()),
+        1_000,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(hinted_agent(&store, "gpui-1").as_deref(), Some("claude"));
+
+    controller.input(typed("gpui-1", b"\x03", false, 2_000), &mut hooks);
+    assert_eq!(
+        hinted_agent(&store, "gpui-1").as_deref(),
+        Some("claude"),
+        "a prompt's Ctrl+C ends the guess, not the shell's identity"
+    );
+
+    controller.input(typed("gpui-1", b"\x03", true, 3_000), &mut hooks);
+    assert_eq!(
+        hinted_agent(&store, "gpui-1").as_deref(),
+        Some("claude"),
+        "an in-program Ctrl+C leaves it too"
+    );
+}
+
+#[test]
+fn a_reported_command_line_confirms_its_agent_until_another_line() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.session_report(
+        "gpui-1",
+        SessionReport::CommandLine("npx -y opencode --continue".to_string()),
+        1_000,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(hinted_agent(&store, "gpui-1").as_deref(), Some("opencode"));
+    assert!(
+        hooks.recorded().polls.is_empty(),
+        "a confirmed hint has no deadline"
+    );
+    assert_eq!(
+        store.borrow().tab_agent_status(&visible(&["gpui-1"])),
+        None,
+        "the hint stays an icon"
+    );
+
+    controller.poll(
+        "gpui-1",
+        1_000 + AGENT_HINT_TTL_MS,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(
+        hinted_agent(&store, "gpui-1").as_deref(),
+        Some("opencode"),
+        "the confirmed agent outlives the guess's deadline"
+    );
+
+    controller.session_report(
+        "gpui-1",
+        SessionReport::CommandLine("cargo test".to_string()),
+        1_000 + AGENT_HINT_TTL_MS,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(hinted_agent(&store, "gpui-1"), None);
+}
+
+#[test]
+fn a_reported_command_line_confirms_each_agent_name() {
+    for (command, agent) in [
+        ("claude", "claude"),
+        ("codex", "codex"),
+        ("opencode", "opencode"),
+        ("pi", "pi"),
+    ] {
+        let (mut controller, store, mut hooks) = controller();
+        controller.session_report(
+            "gpui-1",
+            SessionReport::CommandLine(command.to_string()),
+            1_000,
+            false,
+            false,
+            &mut hooks,
+        );
+        assert_eq!(
+            hinted_agent(&store, "gpui-1").as_deref(),
+            Some(agent),
+            "{command}"
+        );
+
+        controller.poll(
+            "gpui-1",
+            1_000 + AGENT_HINT_TTL_MS,
+            false,
+            false,
+            &mut hooks,
+        );
+        assert_eq!(
+            hinted_agent(&store, "gpui-1").as_deref(),
+            Some(agent),
+            "{command} stays past the guess's deadline"
+        );
+    }
+}
+
+#[test]
+fn a_command_start_confirms_the_typed_hint_past_its_deadline() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.input(typed("gpui-1", b"opencode\r", false, 1_000), &mut hooks);
+
+    controller.session_report(
+        "gpui-1",
+        SessionReport::CommandStarted,
+        1_100,
+        false,
+        false,
+        &mut hooks,
+    );
+    controller.poll(
+        "gpui-1",
+        1_000 + AGENT_HINT_TTL_MS,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(
+        hinted_agent(&store, "gpui-1").as_deref(),
+        Some("opencode"),
+        "the started command keeps the hint"
+    );
+
+    controller.session_report(
+        "gpui-2",
+        SessionReport::CommandStarted,
+        1_100,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(
+        hinted_agent(&store, "gpui-2"),
+        None,
+        "a start with no hint changes nothing"
+    );
+    assert!(!take_hint(&store, "gpui-2"));
+}
+
+#[test]
+fn a_prompt_or_a_finished_command_clears_the_hint() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.input(typed("gpui-1", b"opencode\r", false, 1_000), &mut hooks);
+    controller.session_report(
+        "gpui-1",
+        SessionReport::Prompt,
+        2_000,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(
+        hinted_agent(&store, "gpui-1"),
+        None,
+        "the prompt answers the guess"
+    );
+
+    controller.session_report(
+        "gpui-1",
+        SessionReport::CommandLine("opencode".to_string()),
+        3_000,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(hinted_agent(&store, "gpui-1").as_deref(), Some("opencode"));
+    controller.session_report(
+        "gpui-1",
+        SessionReport::Prompt,
+        4_000,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(
+        hinted_agent(&store, "gpui-1"),
+        None,
+        "the prompt ends a confirmed hint too"
+    );
+
+    controller.session_report(
+        "gpui-1",
+        SessionReport::CommandLine("opencode".to_string()),
+        5_000,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(hinted_agent(&store, "gpui-1").as_deref(), Some("opencode"));
+    controller.session_report(
+        "gpui-1",
+        SessionReport::CommandDone { exit_code: Some(0) },
+        6_000,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(hinted_agent(&store, "gpui-1"), None, "the command ended");
+}
+
+#[test]
+fn an_accepted_agent_report_clears_the_hint() {
+    for state in ["processing", "waiting", "done", "error", "idle", "ended"] {
+        let (mut controller, store, mut hooks) = controller();
+        controller.session_report(
+            "gpui-1",
+            SessionReport::CommandLine("opencode".to_string()),
+            1_000,
+            false,
+            false,
+            &mut hooks,
+        );
+        assert_eq!(hinted_agent(&store, "gpui-1").as_deref(), Some("opencode"));
+
+        controller.session_report(
+            "gpui-1",
+            SessionReport::AgentReport(format!("tterm-agent;opencode;{state}")),
+            2_000,
+            false,
+            false,
+            &mut hooks,
+        );
+
+        assert!(!take_hint(&store, "gpui-1"), "{state} ends the hint");
+        let tracked = matches!(state, "processing" | "waiting");
+        assert_eq!(
+            store
+                .borrow()
+                .tab_agent_status(&visible(&["gpui-1"]))
+                .is_some(),
+            tracked,
+            "the tracker reports {state} on its own"
+        );
+    }
+}
+
+#[test]
+fn an_accepted_agent_report_clears_a_background_tabs_hint_and_sets_its_status() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.input(typed("gpui-2", b"opencode\r", false, 1_000), &mut hooks);
+    assert_eq!(hinted_agent(&store, "gpui-2").as_deref(), Some("opencode"));
+
+    controller.session_report(
+        "gpui-2",
+        SessionReport::AgentReport("tterm-agent;opencode;processing".to_string()),
+        2_000,
+        false,
+        false,
+        &mut hooks,
+    );
+
+    assert!(
+        !take_hint(&store, "gpui-2"),
+        "the accepted report ends the guess"
+    );
+    let status = {
+        let attention = store.borrow();
+        attention.tab_agent_status(&visible(&["gpui-2"])).cloned()
+    };
+    assert_eq!(
+        status.as_ref().map(|status| status.agent.as_str()),
+        Some("opencode")
+    );
+    assert_eq!(
+        status.as_ref().map(|status| status.activity),
+        Some(AgentActivity::Processing)
+    );
+    assert_eq!(
+        hinted_agent(&store, "gpui-2").as_deref(),
+        Some("opencode"),
+        "the tracker's own agent keeps the icon"
+    );
+}
+
+#[test]
+fn a_report_another_pane_owns_leaves_the_receiving_tabs_hint_intact() {
+    let (mut controller, store, mut hooks) = controller();
+    // The pane that reports the session directly owns it from then on.
+    controller.session_report(
+        "gpui-1",
+        SessionReport::AgentReport("tterm-agent;codex;processing;shared;direct;%2Ftmp".to_string()),
+        1_000,
+        false,
+        false,
+        &mut hooks,
+    );
+    controller.session_report(
+        "gpui-2",
+        SessionReport::CommandLine("opencode".to_string()),
+        1_000,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(hinted_agent(&store, "gpui-2").as_deref(), Some("opencode"));
+
+    controller.session_report(
+        "gpui-2",
+        SessionReport::AgentReport(
+            "tterm-agent;codex;processing;shared;broadcast;%2Ftmp".to_string(),
+        ),
+        2_000,
+        false,
+        false,
+        &mut hooks,
+    );
+
+    assert!(
+        take_hint(&store, "gpui-2"),
+        "the rejected report leaves the guess"
+    );
+    assert_eq!(
+        store.borrow().tab_agent_status(&visible(&["gpui-2"])),
+        None,
+        "a rejected report changes no status"
+    );
+}
+
+#[test]
+fn a_confirmed_agent_in_one_pane_wins_over_another_panes_hint() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.input(typed("gpui-2", b"opencode\r", false, 1_000), &mut hooks);
+    controller.session_report(
+        "gpui-1",
+        SessionReport::AgentReport(
+            "tterm-agent;claude;processing;session-a;direct;%2Ftmp".to_string(),
+        ),
+        2_000,
+        false,
+        false,
+        &mut hooks,
+    );
+
+    assert_eq!(
+        store
+            .borrow()
+            .tab_running_agent(&visible(&["gpui-2", "gpui-1"])),
+        Some("claude"),
+        "the confirmed agent outranks the other pane's guess"
+    );
+    assert_eq!(
+        hinted_agent(&store, "gpui-2").as_deref(),
+        Some("opencode"),
+        "the other pane keeps its own hint"
+    );
+}
+
+#[test]
+fn a_malformed_agent_report_leaves_the_hint_alone() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.input(typed("gpui-1", b"opencode\r", false, 1_000), &mut hooks);
+    controller.session_report(
+        "gpui-1",
+        SessionReport::AgentReport("tterm-agent;opencode;sleeping".to_string()),
+        2_000,
+        false,
+        false,
+        &mut hooks,
+    );
+
+    assert_eq!(hinted_agent(&store, "gpui-1").as_deref(), Some("opencode"));
+    assert_eq!(store.borrow().tab_agent_status(&visible(&["gpui-1"])), None);
+}
+
+#[test]
+fn a_hint_lasts_until_its_deadline_and_repaints_when_it_expires() {
+    let (mut controller, store, mut hooks) = controller();
+    controller.input(typed("gpui-1", b"opencode\r", false, 1_000), &mut hooks);
+    let repaints = hooks.recorded().repaints;
+
+    controller.poll(
+        "gpui-1",
+        1_000 + AGENT_HINT_TTL_MS - 1,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(hinted_agent(&store, "gpui-1").as_deref(), Some("opencode"));
+    assert_eq!(hooks.recorded().repaints, repaints, "still in time");
+
+    controller.poll(
+        "gpui-1",
+        1_000 + AGENT_HINT_TTL_MS,
+        false,
+        false,
+        &mut hooks,
+    );
+    assert_eq!(hinted_agent(&store, "gpui-1"), None);
+    assert_eq!(
+        hooks.recorded().repaints,
+        repaints + 1,
+        "the strip follows the expired icon"
+    );
+    assert_eq!(
+        store.borrow().tab_agent_status(&visible(&["gpui-1"])),
+        None,
+        "no hint ever became an agent status"
     );
 }
 

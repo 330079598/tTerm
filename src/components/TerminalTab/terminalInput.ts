@@ -12,7 +12,10 @@ import { captureTerminalInput, EMPTY_COMMAND_CAPTURE_STATE } from "@/lib/termina
 
 type TerminalInputDeps = Pick<ConnectionStateUpdater, "applyConnectionState"> &
   Pick<SavedPasswordPrompts, "stopLoginScript" | "typeAtPrompt"> &
-  Pick<CommandTracking, "agentTracker" | "commandMarks" | "commandTimer" | "emitTypedCommand"> & {
+  Pick<
+    CommandTracking,
+    "agentTracker" | "commandMarks" | "commandTimer" | "discardAgentHint" | "emitTypedCommand"
+  > & {
     predictiveEcho: Pick<PredictiveEcho, "noteInput">
   }
 
@@ -51,6 +54,7 @@ export function attachTerminalInput(ctx: TerminalSessionContext, deps: TerminalI
   const {
     applyConnectionState,
     agentTracker,
+    discardAgentHint,
     stopLoginScript,
     typeAtPrompt,
     commandMarks,
@@ -66,8 +70,12 @@ export function attachTerminalInput(ctx: TerminalSessionContext, deps: TerminalI
       return
     }
 
-    if (data === "\x1b" || data.includes("\x03")) agentTracker.interrupt()
-    else if (!data.startsWith("\x1b")) agentTracker.answer()
+    if (data === "\x1b" || data.includes("\x03")) {
+      agentTracker.interrupt()
+      // Ctrl+C leaves whatever the shell was starting; a line the shell
+      // already confirmed still runs.
+      if (data.includes("\x03")) discardAgentHint()
+    } else if (!data.startsWith("\x1b")) agentTracker.answer()
 
     // Typing at the prompt means the user answers it; replies the terminal
     // itself sends (focus, cursor reports) start with ESC and do not count.

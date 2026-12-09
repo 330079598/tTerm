@@ -17,6 +17,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tterm_core::i18n::keys;
 use tterm_core::notification::{self, NotificationRequest, badge};
 use tterm_core::services::AppServices;
+use tterm_terminal::command_marks::ShellPromptState;
 use tterm_terminal::session_reports::SessionReport;
 use tterm_ui::components::toast::{ToastAction, ToastVariant};
 use tterm_ui::tokens::gpui::hsla;
@@ -24,6 +25,7 @@ use tterm_ui::tokens::theme::Theme;
 
 use super::super::Prototype;
 use super::super::toast::ToastCenter;
+use super::hint::TabInput;
 use super::text::{DEFAULT_TITLE, describe};
 use super::{
     BELL_FLASH_MS, NotificationHooks, NotificationPreferences, NotificationSoundPlan, now_ms,
@@ -229,17 +231,21 @@ pub(crate) fn attach_tab_notifications(binding: &Rc<TabBinding>, cx: &mut Contex
     })
     .detach();
 
-    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    // The observer reads the prompt state where it runs: input the parser saw
+    // the shell run a command for belongs to that command, not to the prompt.
+    let prompt_reports = session.reports();
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<(Vec<u8>, bool)>();
     let observer = Arc::new(move |bytes: &[u8]| {
         if !bytes.is_empty() {
-            let _ = sender.send(bytes.to_vec());
+            let in_program = prompt_reports.prompt_state() == ShellPromptState::Busy;
+            let _ = sender.send((bytes.to_vec(), in_program));
         }
     });
     session.add_input_observer(observer);
     cx.spawn(async move |prototype, cx| {
-        while let Some(bytes) = receiver.recv().await {
+        while let Some((bytes, in_program)) = receiver.recv().await {
             let updated = prototype.update(cx, |prototype, cx| {
-                prototype.notify_input(&tab_id, &bytes, cx);
+                prototype.notify_input(&tab_id, &bytes, in_program, cx);
             });
             if updated.is_err() {
                 break;
@@ -391,12 +397,28 @@ impl Prototype {
     }
 
     /// Applies bytes the user typed or pasted into a tab.
-    pub(crate) fn notify_input(&mut self, tab_id: &str, bytes: &[u8], cx: &mut Context<Self>) {
+    ///
+    /// `in_program` says the shell is running a command, so the keys belong to
+    /// that program rather than to the prompt.
+    pub(crate) fn notify_input(
+        &mut self,
+        tab_id: &str,
+        bytes: &[u8],
+        in_program: bool,
+        cx: &mut Context<Self>,
+    ) {
         let (visible, focused) = self.notification_tab_state(tab_id);
         let title = self.notification_tab_title(tab_id, cx);
         let mut hooks = self.notification_hooks(title, cx);
-        self.notifications
-            .input(tab_id, bytes, now_ms(), visible, focused, &mut hooks);
+        let input = TabInput {
+            tab_id,
+            bytes,
+            in_program,
+            now_ms: now_ms(),
+            tab_visible: visible,
+            tab_focused: focused,
+        };
+        self.notifications.input(input, &mut hooks);
     }
 
     /// Applies one bell a tab's session rang.

@@ -33,6 +33,7 @@ use tterm_core::workspace::tab_attention::{
 use tterm_terminal::session_reports::SessionReport;
 use tterm_ui::components::toast::ToastVariant;
 
+mod hint;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -457,10 +458,18 @@ impl NotificationController {
         tab_focused: bool,
         hooks: &mut dyn NotificationHooks,
     ) {
-        let (mut events, signals) = {
+        // The hint is settled before the tracker reads the reports that do
+        // it outright: a prompt or a finished command clears it, a reported
+        // command line confirms its agent, and a command start makes a typed
+        // hint durable. An agent report settles it only once the tracker
+        // accepts that report, below.
+        if let Some(change) = hint::hint_for_report(&report) {
+            self.apply_agent_hint(tab_id, change, now_ms, hooks);
+        }
+        let (mut events, signals, accepted_agent_report) = {
             let tab = self.tab_mut(tab_id);
             let mut events = Vec::new();
-            match report {
+            let accepted_agent_report = match report {
                 SessionReport::OscNotification { code, data } => {
                     tab.reports
                         .handle_osc(&mut tab.tracker, i64::from(code), &data, now_ms)
@@ -474,8 +483,12 @@ impl NotificationController {
                 SessionReport::Prompt => {
                     tab.timer.prompt();
                     tab.tracker.reset();
+                    false
                 }
-                SessionReport::CommandStarted => tab.timer.start(now_ms as i64),
+                SessionReport::CommandStarted => {
+                    tab.timer.start(now_ms as i64);
+                    false
+                }
                 SessionReport::CommandDone { exit_code } => {
                     if let Some(finished) = tab.timer.finish(exit_code, now_ms as i64) {
                         events.push(TerminalAttentionEvent::Command {
@@ -484,15 +497,24 @@ impl NotificationController {
                             duration_ms: finished.duration_ms as f64,
                         });
                     }
+                    false
                 }
-                SessionReport::CommandLine(line) => tab.timer.set_command(&line),
+                SessionReport::CommandLine(line) => {
+                    tab.timer.set_command(&line);
+                    false
+                }
                 // WSL tab metadata is not an announcement; the window applies
                 // an OS report to the tab's distribution before this runs.
-                SessionReport::OsReport(_) | SessionReport::Cwd(_) => {}
-            }
+                SessionReport::OsReport(_) | SessionReport::Cwd(_) => false,
+            };
             events.extend(tab.take_events());
-            (events, tab.take_signals())
+            (events, tab.take_signals(), accepted_agent_report)
         };
+        // Only the report this pane's tracker accepted ends the hint; a
+        // report another pane owns leaves the hint standing.
+        if accepted_agent_report {
+            self.apply_agent_hint(tab_id, hint::AgentHintChange::Clear, now_ms, hooks);
+        }
         events.extend(self.apply_agent_signals(tab_id, signals, now_ms, hooks));
         for event in events {
             self.record(tab_id, event, now_ms, tab_visible, tab_focused, hooks);
@@ -541,60 +563,8 @@ impl NotificationController {
         }
     }
 
-    /// Follows typed input: Enter names and starts a command, Escape and
-    /// Ctrl+C interrupt an agent, and other keys answer a waiting one.
-    pub(super) fn input(
-        &mut self,
-        tab_id: &str,
-        bytes: &[u8],
-        now_ms: u64,
-        tab_visible: bool,
-        tab_focused: bool,
-        hooks: &mut dyn NotificationHooks,
-    ) {
-        if bytes.is_empty() {
-            return;
-        }
-        // Replies the terminal sends for a program start with ESC and are
-        // not the user answering anything.
-        let interrupted = bytes == b"\x1b" || bytes.contains(&0x03);
-        if !interrupted && bytes[0] != 0x1b {
-            self.tab_mut(tab_id).tracker.answer();
-        }
-        let (mut events, signals) = {
-            let tab = self.tab_mut(tab_id);
-            if interrupted {
-                tab.tracker.interrupt();
-            }
-            for character in String::from_utf8_lossy(bytes).chars() {
-                match character {
-                    '\r' | '\n' => {
-                        let line = tab.typed.trim();
-                        if !line.is_empty() {
-                            tab.timer.set_typed_command(line);
-                            tab.timer.start(now_ms as i64);
-                        }
-                        tab.typed.clear();
-                        tab.tracker.submit(now_ms);
-                    }
-                    '\u{7f}' | '\u{8}' => {
-                        tab.typed.pop();
-                    }
-                    '\u{3}' | '\u{1b}' | '\u{15}' => tab.typed.clear(),
-                    typed if !typed.is_control() => tab.typed.push(typed),
-                    _ => {}
-                }
-            }
-            let events = tab.take_events();
-            (events, tab.take_signals())
-        };
-        events.extend(self.apply_agent_signals(tab_id, signals, now_ms, hooks));
-        for event in events {
-            self.record(tab_id, event, now_ms, tab_visible, tab_focused, hooks);
-        }
-    }
-
-    /// Fires an agent's waiting announcement once its deadline passed.
+    /// Fires an agent's waiting announcement once its deadline passed, and
+    /// drops a guessed hint whose deadline also passed.
     pub(super) fn poll(
         &mut self,
         tab_id: &str,
@@ -603,6 +573,7 @@ impl NotificationController {
         tab_focused: bool,
         hooks: &mut dyn NotificationHooks,
     ) {
+        self.expire_agent_hint(tab_id, now_ms, hooks);
         let (mut events, signals) = {
             let Some(tab) = self.tabs.get_mut(tab_id) else {
                 return;

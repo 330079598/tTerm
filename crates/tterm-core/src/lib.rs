@@ -6,6 +6,8 @@
 //! the event and session sinks, the platform implementations and the window
 //! glue.
 
+/// Recognizing the agent a shell command line starts.
+pub mod agent_command;
 /// Hooks and plugins installed into AI coding agents so they report what they do.
 pub mod agent_integration;
 /// Agent status reports and the tracker that follows them.

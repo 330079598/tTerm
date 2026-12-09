@@ -63,6 +63,18 @@ struct PendingCommand {
     due_ms: u64,
 }
 
+/// An agent a pane's shell is starting or running, shown until the agent
+/// reports for itself or, while the hint is still a guess, until it expires.
+/// A hint only picks the tab's icon; it never says what the agent does.
+#[derive(Debug, Clone)]
+struct AgentHint {
+    agent: String,
+    /// `None` once the shell's own command line confirmed the agent, which
+    /// keeps the hint until a prompt, a finished command or another command
+    /// line clears it.
+    expires_at_ms: Option<u64>,
+}
+
 type NotificationListener = Box<dyn FnMut(u64)>;
 
 /// Marks, notifications and agent state kept for the whole workspace.
@@ -72,6 +84,7 @@ pub struct TabAttentionStore {
     unseen_notifications: IndexMap<String, u64>,
     agent_statuses: IndexMap<String, AgentStatus>,
     running_agents: IndexMap<String, String>,
+    agent_hints: IndexMap<String, AgentHint>,
     running_commands: IndexMap<String, String>,
     pending_commands: IndexMap<String, PendingCommand>,
     password_prompts: IndexMap<String, ()>,
@@ -202,6 +215,124 @@ impl TabAttentionStore {
         true
     }
 
+    /// Shows a speculative agent a pane's shell is starting until the agent
+    /// reports for itself or the hint expires at `expires_at_ms`. A missing or
+    /// blank name clears the hint. Returns whether the store emitted a change;
+    /// setting the same agent with the same deadline announces nothing.
+    pub fn set_tab_running_agent_hint(
+        &mut self,
+        tab_id: &str,
+        agent: Option<&str>,
+        expires_at_ms: u64,
+    ) -> bool {
+        let next = agent.map(str::trim).filter(|agent| !agent.is_empty());
+        let Some(agent) = next else {
+            return self.clear_tab_running_agent_hint(tab_id);
+        };
+        let unchanged = self
+            .agent_hints
+            .get(tab_id)
+            .is_some_and(|hint| hint.agent == agent && hint.expires_at_ms == Some(expires_at_ms));
+        if unchanged {
+            return false;
+        }
+        self.agent_hints.insert(
+            tab_id.to_owned(),
+            AgentHint {
+                agent: agent.to_owned(),
+                expires_at_ms: Some(expires_at_ms),
+            },
+        );
+        self.emit();
+        true
+    }
+
+    /// Confirms the agent a pane's shell reported on its command line. A
+    /// confirmed hint has no deadline and lasts until a prompt, a finished
+    /// command or another command line clears it. A blank name is ignored.
+    /// Returns whether the store emitted a change; confirming the same agent
+    /// again announces nothing.
+    pub fn confirm_tab_running_agent_hint(&mut self, tab_id: &str, agent: &str) -> bool {
+        let agent = agent.trim();
+        if agent.is_empty() {
+            return false;
+        }
+        let unchanged = self
+            .agent_hints
+            .get(tab_id)
+            .is_some_and(|hint| hint.agent == agent && hint.expires_at_ms.is_none());
+        if unchanged {
+            return false;
+        }
+        self.agent_hints.insert(
+            tab_id.to_owned(),
+            AgentHint {
+                agent: agent.to_owned(),
+                expires_at_ms: None,
+            },
+        );
+        self.emit();
+        true
+    }
+
+    /// Makes the current hint last until it is cleared, once the shell starts
+    /// the command the hint names. Returns whether a speculative hint became
+    /// confirmed; no hint and an already confirmed one change nothing.
+    pub fn confirm_pending_tab_running_agent_hint(&mut self, tab_id: &str) -> bool {
+        let confirmed = self
+            .agent_hints
+            .get_mut(tab_id)
+            .is_some_and(|hint| hint.expires_at_ms.take().is_some());
+        if !confirmed {
+            return false;
+        }
+        self.emit();
+        true
+    }
+
+    /// Drops a pane's speculative hint while keeping an agent the shell's own
+    /// command line confirmed. Returns whether a speculative hint was there to
+    /// drop.
+    pub fn clear_pending_tab_running_agent_hint(&mut self, tab_id: &str) -> bool {
+        let speculative = self
+            .agent_hints
+            .get(tab_id)
+            .is_some_and(|hint| hint.expires_at_ms.is_some());
+        if !speculative {
+            return false;
+        }
+        self.agent_hints.shift_remove(tab_id);
+        self.emit();
+        true
+    }
+
+    /// Drops a pane's hint, confirmed or speculative, because its agent
+    /// reported or because its shell or tab ended. A confirmed running agent
+    /// or agent status survives. Returns whether a hint was there to drop.
+    pub fn clear_tab_running_agent_hint(&mut self, tab_id: &str) -> bool {
+        if self.agent_hints.shift_remove(tab_id).is_none() {
+            return false;
+        }
+        self.emit();
+        true
+    }
+
+    /// Drops a pane's speculative hint once `now_ms` reaches its deadline,
+    /// which the view's clock passes in. A confirmed hint never expires.
+    /// Returns whether a hint was there to drop.
+    pub fn expire_tab_running_agent_hints(&mut self, tab_id: &str, now_ms: u64) -> bool {
+        let expired = self.agent_hints.get(tab_id).is_some_and(|hint| {
+            hint.expires_at_ms
+                .is_some_and(|deadline| now_ms >= deadline)
+        });
+        if !expired {
+            return false;
+        }
+        self.agent_hints.shift_remove(tab_id);
+        self.emit();
+        true
+    }
+
     /// Starts or clears the command a tab's shell runs. The command appears
     /// once [`RUNNING_COMMAND_DELAY_MS`] has passed; call [`Self::advance_to`]
     /// from the view's clock. Returns whether any stored state changed,
@@ -292,11 +423,19 @@ impl TabAttentionStore {
             .find_map(|tab_id| self.agent_statuses.get(tab_id))
     }
 
-    /// The AI agent running in the first tab that has one.
+    /// The AI agent a tab shows. A confirmed running agent in any pane wins
+    /// over a hint, because only an agent's own report says it is there; a
+    /// hint then fills the gap while the agent starts, whether the shell
+    /// confirmed its command line or the hint is still a guess.
     pub fn tab_running_agent(&self, tab_ids: &[String]) -> Option<&str> {
         tab_ids
             .iter()
             .find_map(|tab_id| self.running_agents.get(tab_id).map(String::as_str))
+            .or_else(|| {
+                tab_ids
+                    .iter()
+                    .find_map(|tab_id| self.agent_hints.get(tab_id).map(|hint| hint.agent.as_str()))
+            })
     }
 
     /// Whether any of the tabs waits at a password prompt.

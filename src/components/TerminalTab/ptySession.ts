@@ -25,7 +25,9 @@ import {
 
 type PtySessionDeps = ConnectionStateUpdater &
   Pick<SavedPasswordPrompts, "checkPasswordPrompt" | "stopLoginScript" | "startLoginScript"> &
-  Pick<CommandTracking, "agentTracker" | "commandTimer"> & { agentResume: AgentResumeController }
+  Pick<CommandTracking, "agentTracker" | "clearAgentHint" | "commandTimer"> & {
+    agentResume: AgentResumeController
+  }
 
 /**
  * Starts the session's PTY once the terminal has settled on its size, and
@@ -63,6 +65,7 @@ export function startPtySession(ctx: TerminalSessionContext, deps: PtySessionDep
     stopLoginScript,
     startLoginScript,
     agentTracker,
+    clearAgentHint,
     commandTimer,
     agentResume,
   } = deps
@@ -169,6 +172,7 @@ export function startPtySession(ctx: TerminalSessionContext, deps: PtySessionDep
       stopLoginScript()
       agentResume.disconnect()
       agentTracker.reset()
+      clearAgentHint()
       commandTimer.prompt()
       onSessionUnavailableRef.current?.(tabId, sessionNonce, true)
       const reason = event.payload as string | null | undefined

@@ -45,24 +45,35 @@ impl AttentionReports {
     ///
     /// The caller should pass the payload to the directory report handler as
     /// well; the frontend's handlers all return false for the same reason.
-    pub fn handle_osc(&mut self, tracker: &mut AgentTracker, code: i64, data: &str, now_ms: u64) {
+    ///
+    /// Returns whether `tracker` accepted the payload's agent report. A report
+    /// another tracker owns, or one the claim rules reject, is not accepted,
+    /// and neither is a notification or a bell.
+    pub fn handle_osc(
+        &mut self,
+        tracker: &mut AgentTracker,
+        code: i64,
+        data: &str,
+        now_ms: u64,
+    ) -> bool {
         if code == OSC_777
             && let Some(report) = crate::agent_status::parse_agent_report(data)
         {
-            if tracker.report(&report, now_ms) {
-                if let Some(session) = tracker.resume_session(&report) {
-                    (self.on_agent_session)(Some(session));
-                } else if matches!(
-                    report.state,
-                    AgentReportState::Ended | AgentReportState::Idle
-                ) {
-                    (self.on_agent_session)(None);
-                }
+            if !tracker.report(&report, now_ms) {
+                return false;
             }
-            return;
+            if let Some(session) = tracker.resume_session(&report) {
+                (self.on_agent_session)(Some(session));
+            } else if matches!(
+                report.state,
+                AgentReportState::Ended | AgentReportState::Idle
+            ) {
+                (self.on_agent_session)(None);
+            }
+            return true;
         }
         if tracker.speaks_for_agent(now_ms) {
-            return;
+            return false;
         }
         let request = match code {
             OSC_9 => parse_osc9_notification(data),
@@ -73,6 +84,7 @@ impl AttentionReports {
         if let Some(request) = request {
             (self.on_attention)(attention_request(request));
         }
+        false
     }
 
     /// Handles the terminal bell.

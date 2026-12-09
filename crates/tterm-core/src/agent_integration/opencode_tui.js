@@ -26,6 +26,8 @@ export default {
   setup(ctx) {
     /** The root session on screen, or null. */
     let root = null;
+    /** Whether the first refresh has run: it names the agent even on home. */
+    let started = false;
     /** The state last reported. */
     let reported = null;
     /** How the root session's last run ended: succeeded, failed or interrupted. */
@@ -66,10 +68,12 @@ export default {
 
     function refresh() {
       const next = currentRoot();
-      if (next !== root) {
+      if (!started || next !== root) {
+        started = true;
         root = next;
         outcome = null;
-        // Opening or leaving a session finishes nothing.
+        // Opening or leaving a session finishes nothing. The first refresh on
+        // the home screen or its placeholder session names the agent idle.
         send(root ? activity(root) : "idle");
         if (root) {
           // Pending requests are loaded on demand.

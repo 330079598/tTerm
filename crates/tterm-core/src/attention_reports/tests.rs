@@ -245,6 +245,45 @@ fn persists_a_sole_claimant_but_not_competing_claims() {
 }
 
 #[test]
+fn accepts_only_the_report_the_receiving_tracker_takes() {
+    let registry = Arc::new(AgentTrackerRegistry::new());
+    let mut a = tab(&registry, None);
+    let mut b = tab(&registry, None);
+    assert!(
+        a.reports.handle_osc(
+            &mut a.tracker,
+            777,
+            "tterm-agent;codex;processing;shared;direct;%2Ftmp",
+            1,
+        ),
+        "the first tracker owns the direct report"
+    );
+    assert!(
+        !b.reports.handle_osc(
+            &mut b.tracker,
+            777,
+            "tterm-agent;codex;processing;shared;broadcast;%2Ftmp",
+            2,
+        ),
+        "a report another tracker owns is rejected"
+    );
+    assert!(
+        !a.reports
+            .handle_osc(&mut a.tracker, 777, "tterm-agent;codex;sleeping;other", 2,),
+        "a malformed agent report is rejected"
+    );
+    assert!(
+        !a.reports
+            .handle_osc(&mut a.tracker, 777, "notify;title;body", 2),
+        "a notification is not an agent report"
+    );
+    assert!(
+        !a.reports.handle_osc(&mut a.tracker, 9, "body", 2),
+        "an OSC 9 is not an agent report"
+    );
+}
+
+#[test]
 fn forwards_notification_requests_and_bells() {
     let mut tracker = AgentTracker::new(
         AgentTrackerCallbacks {

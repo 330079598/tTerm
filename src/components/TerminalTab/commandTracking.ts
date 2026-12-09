@@ -11,8 +11,17 @@ import { watchCwdReports } from "@/components/TerminalTab/cwdReports"
 import { watchMouseReporting } from "@/components/TerminalTab/mouseReportingGuard"
 import { watchOsReports } from "@/components/TerminalTab/osReports"
 import { AgentTracker } from "@/lib/agentStatus"
+import { matchedAgentCommand } from "@/lib/agentCommand"
 import { getTabRemoteHostname, setTabRemoteAwayHost, setTabRemoteCwd } from "@/lib/remoteCwd"
-import { setTabAgentStatus, setTabRunningAgent, setTabRunningCommand } from "@/lib/tabAttention"
+import {
+  clearTabPendingAgent,
+  confirmTabPendingAgent,
+  discardTabPendingAgent,
+  setTabAgentStatus,
+  setTabPendingAgent,
+  setTabRunningAgent,
+  setTabRunningCommand,
+} from "@/lib/tabAttention"
 import { CommandTimer } from "@/lib/terminalNotifications"
 import { parseShellIntegrationCommand } from "@/lib/terminalCommandCapture"
 
@@ -50,13 +59,36 @@ export function createCommandTracking(ctx: TerminalSessionContext) {
   })
 
   const commandTimer = new CommandTimer((command) => setTabRunningCommand(tabId, command))
+
+  // A command line that starts an agent hints at it before the agent's own
+  // report arrives; any other command drops a hint the shell never followed.
+  const noteTypedCommand = (command: string) => {
+    setTabPendingAgent(tabId, matchedAgentCommand(command))
+  }
+  // The shell's own account of the line it ran is proof, so the hint it names
+  // waits for the agent instead of expiring; a line naming no agent drops any
+  // hint, the shell's word included.
+  const noteShellCommand = (command: string) => {
+    const agent = matchedAgentCommand(command)
+    if (agent) confirmTabPendingAgent(tabId, agent)
+    else clearTabPendingAgent(tabId)
+  }
+  const clearAgentHint = () => clearTabPendingAgent(tabId)
+  // Ctrl+C abandons the line before the shell runs it, so only the guess goes;
+  // a hint the shell confirmed still names what runs.
+  const discardAgentHint = () => discardTabPendingAgent(tabId)
+
   const timeCommand = (data: string) => {
     const mark = parseCommandMark(data)
     if (mark?.kind === "prompt") {
       agentTracker.reset()
       onAgentSessionChangeRef.current?.(null)
+      clearAgentHint()
     }
+    // The command the typed line named has started, so the shell runs it.
+    if (mark?.kind === "output") confirmTabPendingAgent(tabId)
     const finished = mark && commandTimer.mark(mark, Date.now())
+    if (mark?.kind === "done") clearAgentHint()
     if (finished) onAttentionRef.current?.({ kind: "command", ...finished })
   }
 
@@ -82,7 +114,11 @@ export function createCommandTracking(ctx: TerminalSessionContext) {
   /** A line typed at the shell's prompt. */
   const emitTypedCommand = (commandText: string) => {
     const normalized = commandText.trim()
-    if (!normalized || shellReportsCommands) return
+    if (!normalized) return
+    // Before the shell-report guard: a shell that reports its commands still
+    // runs the same program the keys named.
+    noteTypedCommand(normalized)
+    if (shellReportsCommands) return
     commandTimer.setTypedCommand(normalized)
     recordCommand(normalized)
   }
@@ -97,6 +133,11 @@ export function createCommandTracking(ctx: TerminalSessionContext) {
       timeCommand(data)
       const command = parseShellIntegrationCommand(data)
       if (command) {
+        // Before recordCommand, whose dedupe may drop the command. Only the E
+        // mark is the shell's account of its line; a C mark that carries one
+        // still only says a command started.
+        if (data.startsWith("E;")) noteShellCommand(command)
+        else noteTypedCommand(command)
         shellReportsCommands = true
         commandTimer.setCommand(command)
         recordCommand(command)
@@ -108,6 +149,7 @@ export function createCommandTracking(ctx: TerminalSessionContext) {
   const attentionReports = watchAttentionReports(term, {
     agentTracker,
     onAttention: (event) => onAttentionRef.current?.(event),
+    onReportAccepted: () => clearAgentHint(),
     onAgentSession: (session) => onAgentSessionChangeRef.current?.(session),
   })
 
@@ -151,6 +193,8 @@ export function createCommandTracking(ctx: TerminalSessionContext) {
     agentTracker,
     commandTimer,
     emitTypedCommand,
+    clearAgentHint,
+    discardAgentHint,
     commandMarks,
     shellIntegrationDisposables,
     attentionReports,
