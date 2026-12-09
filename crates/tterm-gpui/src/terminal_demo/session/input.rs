@@ -1,9 +1,10 @@
 //! The one input path a session exposes to typing, composers and broadcasts.
 //!
 //! Keyboard bytes and every injected payload take the same observer,
-//! interceptor and chunked write path, so no caller can reach the PTY without
-//! the others. The methods live here rather than in `session.rs` to keep that
-//! file from growing with the input surface.
+//! interceptor and write path, so no caller can reach the PTY without the
+//! others. A paste reaches that path whole; the shared PTY input splits it for
+//! pacing and Ctrl+C cancellation. The methods live here rather than in
+//! `session.rs` to keep that file from growing with the input surface.
 
 use super::Session;
 use crate::terminal_demo::injection::{
@@ -67,7 +68,7 @@ impl Session {
     ///
     /// Agent resume composes its own line and types it at this session's
     /// prompt; like the SFTP drawer's `cd`, it must stay on one session. The
-    /// bytes still take the observer and chunking path.
+    /// bytes still take the observer and delivery path.
     pub(crate) fn write_input(&self, bytes: &[u8]) -> Result<(), String> {
         self.inject_bytes(bytes, InjectionScope::LocalOnly)
     }
@@ -92,8 +93,8 @@ impl Session {
 
     /// Sends bytes through the session's local, SSH or serial channel.
     ///
-    /// Keyboard and paste input take the same observer, interceptor and
-    /// chunked write path every injection uses, so the two cannot diverge.
+    /// Keyboard and paste input take the same observer, interceptor and write
+    /// path every injection uses, so the two cannot diverge.
     ///
     /// Enter is noted here first, because this is the one path typed keys and
     /// pastes take: a shell that sends no C mark (PowerShell, cmd) starts its

@@ -1,22 +1,23 @@
 //! Tests for the one input path every terminal input takes.
 //!
-//! The encoding and pacing rules are checked directly, the observer and
-//! interceptor order over a recording writer, and the wiring of a real live
-//! session through [`TabBinding`].
+//! The encoding and framing rules are checked directly, whole-paste delivery,
+//! observer and interceptor order over a recording writer, and the wiring of a
+//! real live session through [`TabBinding`].
 
 use std::cell::RefCell;
+use std::io::{self, Write};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tterm_core::core::session::types::PtyConnectionOptions;
+use tterm_core::terminal::types::{PtyInput, PtyWriter};
 use tterm_core::workspace::tab_attention::TabAttentionStore;
 use tterm_terminal::grid::{CellSize, GridSize};
 
-use super::{
-    INJECTION_CHUNK_BYTES, InjectionPayload, InjectionScope, InputPath, encode_injection,
-    split_paced_chunks,
-};
+use super::{InjectionPayload, InjectionScope, InputPath, PASTE_END, encode_injection};
 use crate::terminal_demo::binding::SessionManager;
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::test_runtime;
@@ -126,58 +127,14 @@ fn a_cd_payload_quotes_the_directory_and_ends_with_enter() {
 }
 
 #[test]
-fn splitting_keeps_every_byte_in_order() {
-    let payload: Vec<u8> = (0..10_000u32).map(|n| (n % 251) as u8).collect();
-    let chunks = split_paced_chunks(&payload, INJECTION_CHUNK_BYTES);
-    assert!(chunks.len() > 1);
-    assert!(
-        chunks
-            .iter()
-            .all(|chunk| !chunk.is_empty() && chunk.len() <= INJECTION_CHUNK_BYTES)
-    );
-    assert_eq!(chunks.concat(), payload);
-}
+fn an_empty_payload_writes_nothing() {
+    let (path, written, observed) = recording_path();
 
-#[test]
-fn splitting_never_cuts_a_utf8_character() {
-    let text = "终端é".repeat(1500);
-    let bytes = text.as_bytes();
-    let chunks = split_paced_chunks(bytes, 128);
-    for chunk in &chunks {
-        std::str::from_utf8(chunk).expect("each chunk is valid UTF-8");
-    }
-    assert_eq!(chunks.concat(), bytes);
-}
+    path.deliver(b"", InjectionScope::Interactive)
+        .expect("deliver");
 
-#[test]
-fn splitting_keeps_a_bracketed_paste_marker_whole() {
-    let mut payload = vec![b'x'; INJECTION_CHUNK_BYTES - 4];
-    payload.extend_from_slice(b"\x1b[200~");
-    payload.extend_from_slice(&vec![b'y'; INJECTION_CHUNK_BYTES]);
-    let chunks = split_paced_chunks(&payload, INJECTION_CHUNK_BYTES);
-    assert_eq!(
-        chunks
-            .iter()
-            .filter(|chunk| chunk.starts_with(b"\x1b[200~"))
-            .count(),
-        1,
-        "the marker stays in one chunk"
-    );
-    assert!(chunks.iter().all(|chunk| !chunk.is_empty()));
-    assert_eq!(chunks.concat(), payload);
-}
-
-#[test]
-fn an_empty_payload_has_no_chunks() {
-    assert!(split_paced_chunks(b"", INJECTION_CHUNK_BYTES).is_empty());
-}
-
-#[test]
-fn a_limit_smaller_than_a_character_still_makes_progress() {
-    assert_eq!(
-        split_paced_chunks("é".as_bytes(), 1),
-        vec![b"\xc3\xa9".as_slice()]
-    );
+    assert!(written.lock().expect("write log").is_empty());
+    assert!(observed.lock().expect("observer log").is_empty());
 }
 
 /// The bytes one recording writer or observer saw, in order.
@@ -282,30 +239,189 @@ fn a_finished_session_notifies_the_observer_before_it_fails() {
 }
 
 #[test]
-fn a_large_payload_is_written_in_bounded_chunks_in_order() {
-    let chunks = Arc::new(Mutex::new(Vec::new()));
-    let record = Arc::clone(&chunks);
+fn a_large_payload_reaches_the_writer_whole_in_order() {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&writes);
     let path = InputPath::new(
         Arc::new(AtomicBool::new(true)),
         Arc::new(AtomicBool::new(true)),
         Arc::new(move |bytes: &[u8]| {
-            record.lock().expect("chunk log").push(bytes.to_vec());
+            record.lock().expect("write log").push(bytes.to_vec());
             Ok(())
         }),
     );
 
-    let payload = vec![b'a'; INJECTION_CHUNK_BYTES * 2 + 17];
+    let payload = vec![b'a'; 10_000];
     path.deliver(&payload, InjectionScope::Interactive)
         .expect("deliver");
 
-    let chunks = chunks.lock().expect("chunk log");
-    assert_eq!(chunks.len(), 3);
-    assert!(
-        chunks
-            .iter()
-            .all(|chunk| !chunk.is_empty() && chunk.len() <= INJECTION_CHUNK_BYTES)
+    let writes = writes.lock().expect("write log");
+    assert_eq!(
+        writes.len(),
+        1,
+        "the shared PTY input owns chunking and cancellation"
     );
-    assert_eq!(chunks.concat(), payload);
+    assert_eq!(writes[0], payload);
+}
+
+#[test]
+fn a_large_bracketed_paste_keeps_its_framing_whole() {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&writes);
+    let path = InputPath::new(
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(move |bytes: &[u8]| {
+            record.lock().expect("write log").push(bytes.to_vec());
+            Ok(())
+        }),
+    );
+
+    let text = format!("{}\n{}", "终端é".repeat(1500), "done");
+    let payload = encode_injection(InjectionPayload::InsertText(&text), true);
+    assert!(payload.len() > 4096);
+    path.deliver(&payload, InjectionScope::Interactive)
+        .expect("deliver");
+
+    let writes = writes.lock().expect("write log");
+    assert_eq!(
+        writes.len(),
+        1,
+        "a paste continuation must not become a second message"
+    );
+    assert_eq!(writes[0], payload);
+    assert!(writes[0].starts_with(b"\x1b[200~"));
+    assert!(writes[0].ends_with(b"\x1b[201~"));
+}
+
+/// A hang guard for the channels that signal the device paused and closed.
+const DEVICE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The device behind a [`PtyInput`], which pauses one write once more than
+/// the old 4 KiB GPUI chunk has entered it and signals when it closes.
+struct PausingDevice {
+    written: ByteLog,
+    paused_at: mpsc::Sender<usize>,
+    release: mpsc::Receiver<()>,
+    closed: mpsc::Sender<()>,
+    paused: bool,
+}
+
+impl Write for PausingDevice {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let entered = self.written.lock().expect("device log").len();
+        if !self.paused && entered > 4096 {
+            self.paused = true;
+            self.paused_at
+                .send(entered)
+                .map_err(|_| io::Error::other("the test stopped listening"))?;
+            self.release
+                .recv_timeout(DEVICE_TIMEOUT)
+                .map_err(|err| io::Error::other(format!("release wait failed: {err}")))?;
+        }
+        self.written
+            .lock()
+            .expect("device log")
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for PausingDevice {
+    fn drop(&mut self) {
+        // The input worker owns the last writer, so this runs once every
+        // queued write has landed.
+        let _ = self.closed.send(());
+    }
+}
+
+/// An interrupted large paste must still be closed on the device.
+///
+/// The old GPUI split made everything past 4 KiB a second message, which the
+/// PTY input no longer saw as bracketed and so could not end after Ctrl+C.
+#[test]
+fn ctrl_c_between_pieces_ends_a_large_paste_on_the_device() {
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let (paused_at, paused) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let (closed, device_closed) = mpsc::channel();
+    let input = PtyInput::over_writer(PtyWriter::new(Box::new(PausingDevice {
+        written: Arc::clone(&written),
+        paused_at,
+        release: held,
+        closed,
+        paused: false,
+    })));
+    let path = InputPath::new(
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(move |bytes: &[u8]| {
+            input
+                .send(bytes.to_vec())
+                .map_err(|err| format!("send input: {err}"))
+        }),
+    );
+
+    let text = format!("{}\ndone", "a".repeat(9000));
+    let paste = encode_injection(InjectionPayload::InsertText(&text), true);
+    assert!(paste.len() > 4096, "the paste passes the old boundary");
+    path.deliver(&paste, InjectionScope::Interactive)
+        .expect("paste");
+    let entered = paused
+        .recv_timeout(DEVICE_TIMEOUT)
+        .expect("the device takes more than 4 KiB before it pauses");
+    assert!(entered > 4096, "the pause is past the old boundary");
+
+    path.deliver(b"\x03", InjectionScope::Interactive)
+        .expect("interrupt");
+    let next = b"echo done\r";
+    path.deliver(next, InjectionScope::Interactive)
+        .expect("the next input");
+    release.send(()).expect("release the paused write");
+    drop(path);
+    device_closed
+        .recv_timeout(DEVICE_TIMEOUT)
+        .expect("the device closes only after the last queued write");
+
+    let written = written.lock().expect("device log");
+    let mut tail = PASTE_END.to_vec();
+    tail.push(0x03);
+    tail.extend_from_slice(next);
+    assert!(
+        written.len() > entered + tail.len(),
+        "the paused write landed before the interrupt stopped the paste"
+    );
+    let (prefix, rest) = written.split_at(written.len() - tail.len());
+    assert_eq!(
+        rest,
+        tail.as_slice(),
+        "exactly one paste end, then Ctrl+C, then the next input"
+    );
+    assert_eq!(
+        prefix,
+        &paste[..prefix.len()],
+        "the interrupted paste reached the device whole and in order"
+    );
+    assert!(
+        prefix.len() > 4096,
+        "the interrupt came after the old 4 KiB boundary"
+    );
+    assert!(
+        prefix.len() < paste.len(),
+        "the interrupt stopped the paste"
+    );
+    assert_eq!(
+        written
+            .windows(PASTE_END.len())
+            .filter(|window| *window == PASTE_END)
+            .count(),
+        1,
+        "the device sees one paste end"
+    );
 }
 
 #[test]

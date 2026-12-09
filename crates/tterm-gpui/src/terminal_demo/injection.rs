@@ -2,8 +2,10 @@
 //!
 //! Keyboard typing, clipboard paste, the compose bar, the command library and
 //! the SFTP drawer all end up here. A payload is encoded once, honoring the
-//! program's bracketed paste mode, and written in bounded chunks so a large
-//! script cannot overflow the queue that carries input to the PTY.
+//! program's bracketed paste mode, and handed to the session's writer whole.
+//! The shared PTY input path splits it into paced writes and checks for Ctrl+C
+//! between them, so one large paste keeps its framing and stays cancellable
+//! without a second, GPUI-side split.
 //!
 //! Each session owns one [`InputPath`]. It notifies the input observer before
 //! anything is written, and it asks the live broadcast interceptor first for
@@ -15,13 +17,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 #[cfg(test)]
 mod tests;
-
-/// The most bytes one paced write carries.
-///
-/// The PTY writer takes a whole message at once, so a large paste is split
-/// before it reaches that queue; 4 KiB matches the chunk the SSH query
-/// handler already writes.
-pub const INJECTION_CHUNK_BYTES: usize = 4096;
 
 /// The markers a program in bracketed paste mode reads.
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -52,7 +47,7 @@ struct Observers {
 /// bytes and the session must not write them itself.
 pub type InputInterceptor = Arc<dyn Fn(&[u8]) -> bool + Send + Sync>;
 
-/// The writer one session's input path delivers encoded chunks to.
+/// The writer one session's input path delivers encoded input to.
 pub(crate) type InputWriter = Arc<dyn Fn(&[u8]) -> Result<(), String> + Send + Sync>;
 
 /// Who may see the bytes the client injects.
@@ -152,70 +147,12 @@ fn unsafe_control(ch: char) -> bool {
     matches!(ch, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}') && ch != '\r' && ch != '\t'
 }
 
-/// Splits `bytes` into paced writes of at most `max_chunk_bytes`.
-///
-/// Concatenating the result returns `bytes` exactly. A split never lands in
-/// the middle of a UTF-8 character, nor inside a bracketed paste marker when
-/// the limit is at least as long as one, so a large script keeps both its
-/// characters and its paste framing whole.
-pub fn split_paced_chunks(bytes: &[u8], max_chunk_bytes: usize) -> Vec<&[u8]> {
-    let limit = max_chunk_bytes.max(1);
-    let mut chunks = Vec::new();
-    let mut start = 0;
-    while start < bytes.len() {
-        let mut end = (start + limit).min(bytes.len());
-        if end < bytes.len() {
-            end = floor_char_boundary(bytes, start, end);
-            end = floor_marker_boundary(bytes, start, end);
-            if end == start {
-                end = next_char_boundary(bytes, start);
-            }
-        }
-        chunks.push(&bytes[start..end]);
-        start = end;
-    }
-    chunks
-}
-
-/// The last position at or before `end` that starts a UTF-8 character.
-fn floor_char_boundary(bytes: &[u8], start: usize, end: usize) -> usize {
-    let mut end = end;
-    while end > start && (bytes[end] & 0xc0) == 0x80 {
-        end -= 1;
-    }
-    end
-}
-
-/// The first position after `start` that starts a UTF-8 character.
-fn next_char_boundary(bytes: &[u8], start: usize) -> usize {
-    let mut end = start + 1;
-    while end < bytes.len() && (bytes[end] & 0xc0) == 0x80 {
-        end += 1;
-    }
-    end
-}
-
-/// The last position at or before `end` that does not split a paste marker.
-fn floor_marker_boundary(bytes: &[u8], start: usize, end: usize) -> usize {
-    for marker in [PASTE_START, PASTE_END] {
-        for back in (1..marker.len()).rev() {
-            if end < back || end - back < start {
-                continue;
-            }
-            let candidate = end - back;
-            if candidate > start && marker.starts_with(&bytes[candidate..end]) {
-                return candidate;
-            }
-        }
-    }
-    end
-}
-
 /// One session's input, shared by typing and by every injection.
 ///
 /// The observer sees every byte before it is written, the interceptor may
-/// take over an interactive delivery, and the writer always receives bounded
-/// chunks in order.
+/// take over an interactive delivery, and the writer receives each delivery
+/// whole and in order. The shared PTY input path owns chunking because it also
+/// checks for Ctrl+C between chunks and closes a paste it interrupts.
 #[derive(Clone)]
 pub(crate) struct InputPath {
     alive: Arc<AtomicBool>,
@@ -296,7 +233,9 @@ impl InputPath {
     ///
     /// A dead generation reports the same error whether the bytes came from
     /// the keyboard or from an injection, and the observer still runs first so
-    /// AgentResume stops before the bytes could reach a prompt.
+    /// AgentResume stops before the bytes could reach a prompt. The write is
+    /// one message; the shared PTY input splits it so Ctrl+C can stop between
+    /// chunks and end a bracketed paste it interrupts.
     pub(crate) fn deliver(&self, bytes: &[u8], scope: InjectionScope) -> Result<(), String> {
         self.notify(bytes);
         if !self.is_live() {
@@ -305,9 +244,10 @@ impl InputPath {
         if scope == InjectionScope::Interactive && self.intercepted(bytes) {
             return Ok(());
         }
-        for chunk in split_paced_chunks(bytes, INJECTION_CHUNK_BYTES) {
-            (self.write)(chunk)?;
+        if bytes.is_empty() {
+            return Ok(());
         }
+        (self.write)(bytes)?;
         Ok(())
     }
 
