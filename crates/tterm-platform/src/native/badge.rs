@@ -145,7 +145,6 @@ mod windows {
         window::{NativeHandles, WindowHost},
     };
     use std::sync::Arc;
-    use std::time::Duration;
     use tokio::sync::oneshot;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject, HGDIOBJ};
@@ -157,9 +156,6 @@ mod windows {
         CreateIconIndirect, DestroyIcon, HICON, ICONINFO,
     };
     use windows::core::{HSTRING, IUnknown};
-
-    /// How long a blocking caller waits for the UI thread to apply the overlay.
-    const RESTORE_TIMEOUT: Duration = Duration::from_secs(2);
 
     pub(super) async fn set_overlay(
         host: Option<Arc<dyn WindowHost>>,
@@ -182,17 +178,18 @@ mod windows {
         host: Option<Arc<dyn WindowHost>>,
         overlay: Option<RgbaImage>,
     ) -> Result<(), String> {
-        let (sender, receiver) = std::sync::mpsc::channel();
+        // Tray actions can run on the UI thread that drains this queue.
+        // Waiting for the overlay here would also hold up the queued window reveal.
         dispatch(
             host,
             Box::new(move |handles| {
-                let _ =
-                    sender.send(handles.and_then(|handles| apply(handles.hwnd, overlay.as_ref())));
+                if let Err(error) =
+                    handles.and_then(|handles| apply(handles.hwnd, overlay.as_ref()))
+                {
+                    eprintln!("Failed to restore the taskbar overlay: {error}");
+                }
             }),
-        )?;
-        receiver
-            .recv_timeout(RESTORE_TIMEOUT)
-            .map_err(|_| "The main window did not answer in time.".to_string())?
+        )
     }
 
     fn dispatch(

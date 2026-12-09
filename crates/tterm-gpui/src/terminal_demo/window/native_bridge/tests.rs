@@ -204,6 +204,28 @@ fn a_window_request_after_the_foreground_task_stopped_reports_itself() {
     assert!(relay.set_attention(true).is_err());
 }
 
+#[cfg(windows)]
+#[test]
+fn tray_badge_restore_returns_before_the_window_queue_is_drained() {
+    use tterm_platform::native::badge::NativeAppBadge;
+    use tterm_platform::notifications::AppBadge;
+
+    let (commands, mut queue) = mpsc::unbounded_channel();
+    let relay = Arc::new(WindowRelay { commands });
+    let badge = NativeAppBadge::new("tTerm", Some(relay.clone()));
+
+    relay.show_and_focus().expect("queue the window reveal");
+    badge
+        .restore()
+        .expect("queue the overlay without waiting for the UI thread");
+
+    assert!(matches!(queue.try_recv(), Ok(WindowCommand::ShowAndFocus)));
+    assert!(matches!(
+        queue.try_recv(),
+        Ok(WindowCommand::DispatchNative(_))
+    ));
+}
+
 #[test]
 fn save_before_update_does_not_wait_forever_after_the_window_stopped() {
     let (commands, receiver) = mpsc::unbounded_channel();
