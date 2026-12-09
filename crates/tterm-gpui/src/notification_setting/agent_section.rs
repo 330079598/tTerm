@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, FocusHandle, Stateful};
 use tterm_core::config::notification_file::NotificationSettingsEdit;
 use tterm_core::i18n::keys;
-use tterm_ui::components::icons::{BOT, CIRCLE_ALERT, HOURGLASS};
+use tterm_ui::components::icons::{BOT, CHECK_CIRCLE_2, HOURGLASS};
 
 use super::NotificationSetting;
 use super::agent_row::AgentIntegrationRow;
@@ -69,7 +69,7 @@ impl AgentIntegrationSection {
         .child(page.switch_row(
             SwitchRowSpec {
                 switch_id: AGENTS_DONE_SWITCH_ID,
-                glyph: CIRCLE_ALERT,
+                glyph: CHECK_CIRCLE_2,
                 label: page.text(cx, keys::notifications::AGENTS_NOTIFY_DONE),
                 description: page.text(cx, keys::notifications::AGENTS_NOTIFY_DONE_DESC),
                 checked: values.notify_agent_done,

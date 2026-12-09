@@ -9,15 +9,18 @@
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, Window, div, px};
+use gpui_kit::{App, Context, Div, FontWeight, Hsla, Role, Stateful, Window, div, px};
 use tterm_core::agent_integration::{
     Agent, AgentIntegrationStatus, ConfigSource, IntegrationKind, IntegrationState,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
+use tterm_core::workspace::tab_icons::AGENT_LOGO_COLORS;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{BOT, icon};
+use tterm_ui::components::tab_icons::{agent_logo_bytes, parse_hex_color};
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::palette::Colors;
 use tterm_ui::tokens::theme::Theme;
 
 use super::NotificationSetting;
@@ -163,11 +166,7 @@ impl AgentIntegrationRow {
                             .items_start()
                             .gap(px(8.0))
                             .min_w_0()
-                            .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                                BOT,
-                                hsla(colors.muted_foreground, 1.0),
-                                16.0,
-                            )))
+                            .child(agent_logo(agent, colors))
                             .child(
                                 div()
                                     .flex()
@@ -420,6 +419,39 @@ fn link<T: AgentRowHost>(
         .hover(|style| style.text_color(hsla(colors.foreground, 1.0)))
         .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
         .test_support()
+}
+
+/// The edge length of an agent's logo, matching the glyphs beside it.
+const LOGO_SIZE: f32 = 16.0;
+
+/// The shared logo id of one agent, which is the name its reports give.
+pub(super) fn agent_logo_id(agent: Agent) -> &'static str {
+    match agent {
+        Agent::ClaudeCode => "claude",
+        Agent::Codex => "codex",
+        Agent::OpenCode => "opencode",
+        Agent::Pi => "pi",
+    }
+}
+
+/// The color an agent's logo is drawn in: its own when the shared table gives
+/// it one, and the theme's foreground otherwise.
+pub(super) fn agent_logo_tint(agent: Agent, foreground: Hsla) -> Hsla {
+    let id = agent_logo_id(agent);
+    AGENT_LOGO_COLORS
+        .iter()
+        .find_map(|(agent_id, color)| (*agent_id == id).then_some(*color))
+        .and_then(parse_hex_color)
+        .unwrap_or(foreground)
+}
+
+/// An agent's shared logo at 16 px, or the bot glyph if its bytes are missing.
+fn agent_logo(agent: Agent, colors: Colors) -> Div {
+    div().flex_shrink_0().mt(px(1.0)).child(icon(
+        agent_logo_bytes(agent_logo_id(agent)).unwrap_or(BOT),
+        agent_logo_tint(agent, hsla(colors.foreground, 1.0)),
+        LOGO_SIZE,
+    ))
 }
 
 /// The badge key of a state, or `None` for an agent without hooks.

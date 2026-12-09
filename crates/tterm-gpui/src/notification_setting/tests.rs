@@ -19,9 +19,11 @@ use tterm_core::config::limits::{NOTIFY_COMMAND_MIN_SECS_RANGE, TOAST_MAX_VISIBL
 use tterm_core::config::notification_file::NotificationSettingsEdit;
 use tterm_core::i18n::language::Language;
 use tterm_core::notification::{NotificationPermission, NotificationRequest};
+use tterm_ui::components::tab_icons::{agent_logo_bytes, parse_hex_color};
+use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::DARK;
 
-use super::agent_row::{agent_action_id, agent_row_id};
+use super::agent_row::{agent_action_id, agent_logo_id, agent_logo_tint, agent_row_id};
 use super::agent_section::{AGENT_SECTION_ID, AGENTS_DONE_SWITCH_ID, AGENTS_WAITING_SWITCH_ID};
 use super::backend::{AgentIntegrationBackend, BackendFuture, NotificationBackend};
 use super::sound_row::{
@@ -342,6 +344,25 @@ fn the_page_reads_the_permission_and_every_agent_when_it_opens(cx: &mut TestAppC
         "every agent row should render"
     );
     assert!(laid_out(harness.visual, AGENT_SECTION_ID));
+}
+
+#[test]
+fn an_agent_row_draws_its_shared_logo_in_the_agents_color() {
+    let foreground = hsla(DARK.colors.foreground, 1.0);
+    let claude = parse_hex_color("#d97757").expect("Claude's color");
+    for (agent, id, expected) in [
+        (Agent::ClaudeCode, "claude", claude),
+        (Agent::Codex, "codex", foreground),
+        (Agent::OpenCode, "opencode", foreground),
+        (Agent::Pi, "pi", foreground),
+    ] {
+        assert_eq!(agent_logo_id(agent), id);
+        assert!(
+            agent_logo_bytes(id).is_some(),
+            "{id} is a shared agent logo"
+        );
+        assert_eq!(agent_logo_tint(agent, foreground), expected);
+    }
 }
 
 #[gpui_kit::test]
