@@ -249,6 +249,8 @@ export function useTerminalLifecycle({
       agentTracker,
       commandTimer,
       emitTypedCommand,
+      clearAgentHint,
+      discardAgentHint,
       commandMarks,
       shellIntegrationDisposables,
       attentionReports,
@@ -266,6 +268,7 @@ export function useTerminalLifecycle({
       applyConnectionState,
       predictiveEcho,
       agentTracker,
+      discardAgentHint,
       stopLoginScript,
       typeAtPrompt,
       commandMarks,
@@ -291,6 +294,7 @@ export function useTerminalLifecycle({
       startLoginScript,
       agentResume,
       agentTracker,
+      clearAgentHint,
       commandTimer,
     })
 
@@ -377,6 +381,7 @@ export function useTerminalLifecycle({
       attentionReports.dispose()
       agentResume.dispose()
       agentTracker.reset()
+      clearAgentHint()
       commandTimer.prompt()
       commandMarks.dispose()
       commandMarksRef.current = null

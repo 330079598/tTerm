@@ -22,6 +22,13 @@ export default function (pi) {
   /** Why the run's last reply stopped: "aborted", "error", or another. */
   let stopReason = null;
 
+  // A session starts idle, so name the agent before the first prompt. Only the
+  // interactive TUI is this terminal: RPC has a UI too, and print and JSON are
+  // headless. A reload can find a run already in progress.
+  pi.on("session_start", async (_event, ctx) => {
+    if (ctx.mode !== "tui" || running || !ctx.isIdle()) return;
+    report("idle");
+  });
   pi.on("agent_start", async () => {
     running = true;
     stopReason = null;

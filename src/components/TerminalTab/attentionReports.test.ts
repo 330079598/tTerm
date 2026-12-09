@@ -5,17 +5,19 @@ import { watchAttentionReports } from "@/components/TerminalTab/attentionReports
 import { AgentTracker } from "@/lib/agentStatus"
 
 function tab(cwd?: string) {
-  let osc: (payload: string) => boolean = () => false
+  const handlers = new Map<number, (payload: string) => boolean>()
   const term = {
     parser: {
-      registerOscHandler: (code: number, listener: typeof osc) => {
-        if (code === 777) osc = listener
+      registerOscHandler: (code: number, listener: (payload: string) => boolean) => {
+        handlers.set(code, listener)
         return { dispose() {} }
       },
     },
     onBell: () => ({ dispose() {} }),
   } as unknown as Terminal
   const sessions = vi.fn()
+  const accepted = vi.fn()
+  const attention = vi.fn()
   const tracker = new AgentTracker({
     shellCwd: () => cwd,
     onStatus: vi.fn(),
@@ -25,12 +27,15 @@ function tab(cwd?: string) {
   const reports = watchAttentionReports(term, {
     agentTracker: tracker,
     onAgentSession: sessions,
-    onAttention: vi.fn(),
+    onAttention: attention,
+    onReportAccepted: accepted,
   })
   return {
+    accepted,
+    attention,
     sessions,
     submit: () => tracker.submit(),
-    receive: (payload: string) => osc(payload),
+    receive: (payload: string, code = 777) => handlers.get(code)?.(payload) ?? false,
     dispose: () => {
       reports.dispose()
       tracker.dispose()
@@ -100,5 +105,60 @@ describe("resume metadata through terminal reports", () => {
     expect(b.sessions).not.toHaveBeenCalled()
     a.dispose()
     b.dispose()
+  })
+})
+
+describe("accepted agent reports", () => {
+  it("reports an accepted idle, processing and ended report once each", () => {
+    const idle = tab()
+    expect(idle.receive("tterm-agent;claude;idle")).toBe(false)
+    expect(idle.accepted).toHaveBeenCalledTimes(1)
+    expect(idle.accepted).toHaveBeenCalledWith("claude")
+    expect(idle.sessions).toHaveBeenCalledWith(null)
+    expect(idle.accepted.mock.invocationCallOrder[0]).toBeLessThan(
+      idle.sessions.mock.invocationCallOrder[0]
+    )
+
+    const processing = tab()
+    expect(processing.receive("tterm-agent;codex;processing;session-a;direct;")).toBe(false)
+    expect(processing.accepted).toHaveBeenCalledTimes(1)
+    expect(processing.accepted).toHaveBeenCalledWith("codex")
+    expect(processing.sessions).toHaveBeenCalledTimes(1)
+    expect(processing.accepted.mock.invocationCallOrder[0]).toBeLessThan(
+      processing.sessions.mock.invocationCallOrder[0]
+    )
+
+    const ended = tab()
+    expect(ended.receive("tterm-agent;codex;ended")).toBe(false)
+    expect(ended.accepted).toHaveBeenCalledTimes(1)
+    expect(ended.accepted).toHaveBeenCalledWith("codex")
+
+    idle.dispose()
+    processing.dispose()
+    ended.dispose()
+  })
+
+  it("does not report malformed agent reports or other OSC notifications", () => {
+    const t = tab()
+    expect(t.receive("tterm-agent;codex;processing;session-a;bogus;%2Ftmp")).toBe(false)
+    expect(t.receive("tterm-agent;codex;unknown")).toBe(false)
+    expect(t.receive("build finished", 9)).toBe(false)
+    expect(t.attention).toHaveBeenCalledTimes(1)
+    expect(t.accepted).not.toHaveBeenCalled()
+    t.dispose()
+  })
+
+  it("does not report a broadcast for a session another tab owns", () => {
+    const owner = tab(),
+      competitor = tab()
+    owner.submit()
+    competitor.submit()
+    owner.receive("tterm-agent;codex;processing;shared;broadcast;%2Ftmp")
+    expect(owner.accepted).toHaveBeenCalledTimes(1)
+    competitor.receive("tterm-agent;codex;processing;shared;broadcast;%2Ftmp")
+    expect(competitor.accepted).not.toHaveBeenCalled()
+    expect(competitor.sessions).not.toHaveBeenCalled()
+    owner.dispose()
+    competitor.dispose()
   })
 })
