@@ -1976,3 +1976,39 @@ fn absorbs_a_hundred_thousand_hostile_inputs_without_panicking() {
          grid={grid:?}",
     );
 }
+
+#[test]
+fn resize_keeps_zle_multiline_prompt_at_its_repaint_origin() {
+    let model = terminal(48, 8, 100);
+    let history = "previous command output must survive width changes";
+    let redraw = |width| {
+        format!(
+            "{:<pad$}12:34:56\r\n> echo abc",
+            "~/path/logs",
+            pad = width - 9
+        )
+    };
+    model.write(format!("{history}\r\n\x1b]133;A;redraw=1\x07{}", redraw(48usize)).as_bytes());
+    for (cols, rows) in [(40, 7), (30, 6), (25, 9), (48, 8), (36, 5)] {
+        model.resize(GridSize::new(cols, rows), CELL);
+        // Zsh 5.9 returns to column zero, rewinds one physical row, then
+        // erases to the end of the screen and repaints its editor buffer.
+        model.write(format!("\r\r\x1b[A\x1b[0m\x1b[J{}", redraw(cols)).as_bytes());
+        let expected = format!("{history}\n{}\n", redraw(cols).replace('\r', ""));
+        assert_eq!(model.buffer_text(), expected);
+    }
+}
+
+#[test]
+fn resize_reflows_output_after_leaving_a_redrawable_prompt() {
+    for end in ["\x1b]133;C\x07", "\x1b]133;D;0\x07", "\x1b]133;A\x07"] {
+        let model = terminal(40, 6, 100);
+        model.write(
+            format!("\x1b]133;A;redraw=1\x07> ls\r\n{end}a long line whose tail must survive")
+                .as_bytes(),
+        );
+        let original = model.buffer_text();
+        model.resize(GridSize::new(20, 7), CELL);
+        assert_eq!(model.buffer_text(), original);
+    }
+}

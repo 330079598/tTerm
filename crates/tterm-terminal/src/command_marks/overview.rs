@@ -148,6 +148,8 @@ pub(crate) struct CommandMarkState {
     scanner: SessionReportScanner,
     positions: Arc<[CommandMarkPosition]>,
     positions_revision: u64,
+    /// Retained start row of an editable prompt whose shell promises to redraw it.
+    pub(crate) redraw_start: Option<i64>,
 }
 
 impl CommandMarkState {
@@ -156,6 +158,7 @@ impl CommandMarkState {
         let marks = CommandMarks::new();
         Self {
             positions_revision: marks.revision(),
+            redraw_start: None,
             marks,
             scanner: SessionReportScanner::for_command_marks(),
             positions: Arc::from(Vec::new()),
@@ -173,6 +176,9 @@ impl CommandMarkState {
         event: CommandMarkEvent,
         term: &mut Term<T>,
     ) {
+        if model_is_normal_screen(term) {
+            self.redraw_start = event.redraw_prompt.then(|| model_cursor_line(term));
+        }
         self.marks
             .handle_parsed_mark(event.mark, &mut ModelViewport { term });
         self.refresh();
@@ -180,6 +186,7 @@ impl CommandMarkState {
 
     /// Handles Enter at the prompt for shells that send no output mark.
     pub(crate) fn handle_enter<T: EventListener>(&mut self, term: &mut Term<T>) -> bool {
+        self.redraw_start = None;
         let handled = self.marks.handle_enter(&mut ModelViewport { term });
         self.refresh();
         handled
@@ -226,12 +233,17 @@ impl CommandMarkState {
 
     /// Disposes every mark, as clearing the main history does.
     pub(crate) fn dispose_markers(&mut self) {
+        self.redraw_start = None;
         self.marks.dispose_markers();
         self.refresh();
     }
 
     /// Moves marks after a known number of oldest history rows was removed.
     pub(crate) fn trim_scrollback(&mut self, lines: usize) {
+        self.redraw_start = self.redraw_start.and_then(|start| {
+            let remaining = start - i64::try_from(lines).unwrap_or(i64::MAX);
+            (remaining >= 0).then_some(remaining)
+        });
         self.marks.trim_scrollback(lines);
         self.refresh();
     }

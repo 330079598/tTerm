@@ -50,6 +50,7 @@ mod marks;
 mod ordered_api;
 mod prediction;
 mod preferences;
+mod resize;
 mod search_ops;
 mod selection_text;
 mod sync_output;
@@ -480,27 +481,6 @@ impl Terminal {
     /// would overtake model replies the parser has buffered.
     pub fn has_synchronized_output(&self) -> bool {
         self.state.lock().parser.sync_bytes_count() > 0
-    }
-
-    /// Resizes the grid and remembers the cell size the view measured.
-    ///
-    /// The size is clamped like [`Terminal::new`] does, so a one-column or
-    /// zero-row size built from the public fields cannot reach Alacritty.
-    pub fn resize(&self, grid: GridSize, cell_size: CellSize) {
-        let mut state = self.state.lock();
-        let grid = grid.clamped();
-        let current = GridSize::new(state.term.columns(), state.term.screen_lines());
-        // Only a grid change can reflow rows or invalidate marks and damage.
-        if grid == current {
-            state.cell_size = cell_size;
-            return;
-        }
-        state.word_drag = None;
-        state.cell_size = cell_size;
-        state.command_marks.dispose_markers();
-        state.content_version = state.content_version.wrapping_add(1);
-        state.resize_viewport(grid);
-        state.scroll_region = ScrollRegion::full(state.term.screen_lines());
     }
 
     /// Changes the scrollback capacity.

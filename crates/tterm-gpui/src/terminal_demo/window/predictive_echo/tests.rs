@@ -6,13 +6,14 @@
 //! screen, a hidden cursor and mouse tracking.
 //!
 //! The window cases drive the production [`Prototype`] with a real local PTY
-//! that is turned into an SSH generation, and with a Connection save written
-//! by a recording writer, so the mode reaches open tabs in place.
+//! running an idle child that never draws, so the screen a test installs stays
+//! the screen the predictor reads, and with a Connection save written by a
+//! recording writer, so the mode reaches open tabs in place.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
@@ -25,11 +26,12 @@ use tterm_terminal::terminal::{Config, Terminal};
 use super::PredictiveEchoController;
 use crate::config_state::ConfigState;
 use crate::config_state::connection::ConnectionSettingsWriter;
-use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 use crate::terminal_demo::window::Prototype;
 use crate::terminal_demo::window::generation::GenerationKind;
-use crate::terminal_demo::window::split_session_tests::make_workspace_with_config_state;
+use crate::terminal_demo::window::split_session_tests::{
+    make_workspace_with_config_state, quiet_child,
+};
 
 // ---------------------------------------------------------------------------
 // Controller cases
@@ -326,18 +328,7 @@ fn bytes_that_are_not_utf8_drop_the_guess_instead_of_placing_it() {
 // Window wiring
 // ---------------------------------------------------------------------------
 
-fn shell() -> CommandSpec {
-    #[cfg(windows)]
-    let (program, args) = ("cmd.exe", vec!["/d".into(), "/q".into()]);
-    #[cfg(not(windows))]
-    let (program, args) = ("/bin/sh", vec!["-i".into()]);
-    CommandSpec::Program {
-        program: program.into(),
-        args,
-    }
-}
-
-/// A window with one real local shell and a Connection writer a test controls.
+/// A window with one real local PTY and a Connection writer a test controls.
 struct WindowHarness<'a> {
     _runtime: GpuiRuntime,
     root: Entity<Prototype>,
@@ -373,7 +364,7 @@ fn window_harness<'a>(cx: &'a mut TestAppContext, config: AppConfig) -> WindowHa
         cx.new(|_| ConfigState::with_connection_settings_writer(config, handle, writer))
     });
     let (root, visual) = cx.add_window_view(|_, cx| {
-        make_workspace_with_config_state(&runtime, events, shell(), config.clone(), cx)
+        make_workspace_with_config_state(&runtime, events, quiet_child(), config.clone(), cx)
     });
     WindowHarness {
         _runtime: runtime,
@@ -489,19 +480,6 @@ impl WindowHarness<'_> {
         self.pump();
     }
 
-    /// Waits for the shell's first draw and for it to go quiet.
-    ///
-    /// The wait is capped, so a shell that draws nothing only costs a short
-    /// pause instead of a failed test.
-    fn settle_shell(&mut self, tab_id: usize) {
-        let model = self.model(tab_id);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while screen_text(&model).trim().is_empty() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-
     /// Types `keys` at the tab's cursor without sending them.
     fn type_keys(&mut self, tab_id: usize, keys: &str) {
         let bytes = keys.as_bytes().to_vec();
@@ -521,16 +499,6 @@ impl WindowHarness<'_> {
             });
         });
     }
-}
-
-fn screen_text(model: &Terminal) -> String {
-    model
-        .snapshot()
-        .rows()
-        .iter()
-        .flat_map(|row| row.cells())
-        .map(|cell| cell.ch)
-        .collect()
 }
 
 #[gpui_kit::test]
@@ -579,9 +547,8 @@ fn the_expiry_timer_runs_only_while_a_guess_waits_for_its_echo(cx: &mut TestAppC
     harness.render();
     let tab_id = harness.tab_id();
     harness.install_ssh_generation(tab_id);
-    harness.settle_shell(tab_id);
-    // The test draws the prompt it predicts on, so the shell's own output is
-    // not part of the screen it reads.
+    // The child never draws, so this prompt is the whole screen the predictor
+    // reads and the cursor stays where it puts it.
     harness.model(tab_id).write(b"\x1b[2J\x1b[H$ ");
     harness.pump();
     assert!(!harness.ticking(tab_id), "an idle tab schedules no timer");

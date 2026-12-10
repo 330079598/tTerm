@@ -23,6 +23,30 @@ fn shell() -> CommandSpec {
     }
 }
 
+/// A local command that stays alive without ever drawing.
+///
+/// The fixtures need a real PTY, but an interactive shell prints its own
+/// prompt, which arrives after the screen a test installs, moves the cursor and
+/// can overwrite the cell the test reads. A sleeping child gives the same
+/// session quietly.
+pub(super) fn quiet_child() -> CommandSpec {
+    #[cfg(windows)]
+    let (program, args) = (
+        std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_string()),
+        vec![
+            "/Q".to_string(),
+            "/C".to_string(),
+            "ping -n 60 127.0.0.1 >NUL".to_string(),
+        ],
+    );
+    #[cfg(not(windows))]
+    let (program, args) = (
+        "/bin/sh".to_string(),
+        vec!["-c".to_string(), "sleep 60".to_string()],
+    );
+    CommandSpec::Program { program, args }
+}
+
 fn make_workspace(
     runtime: &GpuiRuntime,
     events: UnboundedReceiver<AppEvent>,

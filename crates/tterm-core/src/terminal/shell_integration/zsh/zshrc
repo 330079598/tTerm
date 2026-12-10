@@ -27,7 +27,7 @@ autoload -Uz add-zsh-hook && add-zsh-hook precmd __tterm_report_cwd
 # is still the command's.
 if [[ -n ${TTERM_COMMAND_MARKS-} ]]; then
   __tterm_mark_prompt() {
-    builtin printf '\033]133;D;%s\033\\\033]133;A\033\\' $?
+    builtin printf '\033]133;D;%s\033\\\033]133;A;redraw=1\033\\' $?
   }
   # Before C, the command line as run (OSC 633 E), which tTerm cannot rebuild
   # from the keys when it came from history or completion. Backslashes and

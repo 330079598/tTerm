@@ -82,6 +82,8 @@ pub(crate) struct ScannedControl {
     pub(crate) report: Option<SessionReport>,
     /// The command mark this control string carries, when it carries one.
     pub(crate) mark: Option<CommandMark>,
+    /// The shell explicitly redraws the whole prompt on resize.
+    redraw_prompt: bool,
 }
 
 /// A completed command mark and the byte offset just past its terminator.
@@ -91,6 +93,8 @@ pub(crate) struct CommandMarkEvent {
     pub(crate) end: usize,
     /// The parsed mark.
     pub(crate) mark: CommandMark,
+    /// Whether the prompt advertises a complete redraw.
+    pub(crate) redraw_prompt: bool,
 }
 
 /// Recognizes complete reports across arbitrary output chunk boundaries.
@@ -139,6 +143,7 @@ impl SessionReportScanner {
                 control.mark.map(|mark| CommandMarkEvent {
                     end: control.end,
                     mark,
+                    redraw_prompt: control.redraw_prompt,
                 })
             })
             .collect()
@@ -193,6 +198,8 @@ impl SessionReportScanner {
                 end: event.end,
                 report,
                 mark,
+                redraw_prompt: mark == Some(CommandMark::Prompt)
+                    && data.split(';').skip(1).any(|field| field == "redraw=1"),
             });
         }
     }
