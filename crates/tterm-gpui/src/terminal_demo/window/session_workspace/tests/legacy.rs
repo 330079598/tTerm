@@ -135,6 +135,81 @@ fn contents(dir: &Path) -> BTreeMap<OsString, Vec<u8>> {
         .collect()
 }
 
+/// The frozen Tauri snapshot with the two indent levels the replay test
+/// needs. The fixture's own bytes are appended to, not edited.
+fn indented_fixture_content() -> String {
+    format!(
+        "{}\r\n  indented-two\r\n\r\n      indented-six\r\n",
+        fixture_content()
+    )
+}
+
+/// A one-tab workspace whose saved scrollback is the indented fixture.
+fn seed_indented(config: &Path) -> PathBuf {
+    let dir = config.join("scrollback");
+    fs::create_dir_all(&dir).unwrap();
+    write_snapshots(
+        &dir,
+        &[ScrollbackSnapshot {
+            tab_id: "indented-one".into(),
+            content: indented_fixture_content(),
+        }],
+    )
+    .unwrap();
+    let shell = if cfg!(windows) { "cmd" } else { "auto" };
+    let mut tab = local_tab(serde_json::json!({
+        "type": "terminal",
+        "terminalShell": shell,
+    }));
+    tab.set_id("indented-one".into());
+    let snapshot = WorkspaceSnapshot {
+        tabs: vec![tab],
+        active_tab_id: Some("indented-one".into()),
+        groups: vec![],
+    };
+    tterm_core::db::write(|conn| write_session(conn, encode_session(snapshot, 1))).unwrap();
+    dir
+}
+
+/// True when `content` has a logical newline that is not part of CRLF.
+fn has_bare_linefeed(content: &str) -> bool {
+    let bytes = content.as_bytes();
+    bytes
+        .iter()
+        .enumerate()
+        .any(|(index, byte)| *byte == b'\n' && (index == 0 || bytes[index - 1] != b'\r'))
+}
+
+/// The two differently indented lines and the blank line between them must
+/// keep their exact columns; a down-only LF replay shifts each line right.
+fn assert_indented_layout(text: &str) {
+    let lines: Vec<&str> = text.lines().collect();
+    let two = lines
+        .iter()
+        .position(|line| line.trim_end() == "  indented-two")
+        .unwrap_or_else(|| panic!("missing the two-space line: {text:?}"));
+    assert_eq!(
+        lines[two], "  indented-two",
+        "the two-space line moved: {text:?}"
+    );
+    assert_eq!(lines[two + 1], "", "the blank line was lost: {text:?}");
+    assert_eq!(
+        lines[two + 2],
+        "      indented-six",
+        "the six-space line moved: {text:?}"
+    );
+}
+
+/// The live session of the restored tab `id`.
+fn restored_session(view: &Entity<Prototype>, id: &str, cx: &mut gpui_kit::App) -> Arc<Session> {
+    view.read(cx)
+        .tabs
+        .ordered()
+        .find(|(_, tab)| tab.saved_id() == id)
+        .and_then(|(_, tab)| tab.binding.as_ref().and_then(|binding| binding.session()))
+        .unwrap_or_else(|| panic!("{id} has no live session"))
+}
+
 fn retained(model: &Terminal) -> String {
     model
         .retained_rows(0, 128)
@@ -333,11 +408,7 @@ fn assert_restored(sessions: &[(String, Arc<Session>)]) {
 
 /// Types into the new session and proves its output lands below the banner
 /// without the history being replayed into the shell.
-fn assert_new_output_follows(
-    visual: &mut VisualTestContext,
-    sessions: &[(String, Arc<Session>)],
-) -> &'static str {
-    let session = session_of(sessions, "legacy-one");
+fn assert_new_output_follows(visual: &mut VisualTestContext, session: &Session) -> &'static str {
     let (probe, marker) = if cfg!(windows) {
         ("echo P219-%OS%\r\n", "P219-Windows_NT")
     } else {
@@ -390,7 +461,7 @@ fn legacy_snapshot_startup(cx: &mut TestAppContext) {
     let (view, visual) = open_startup(cx, &mut runtime, workspace, shell);
     let sessions = visual.update(|_, cx| restored_sessions(&view, cx));
     assert_restored(&sessions);
-    let marker = assert_new_output_follows(visual, &sessions);
+    let marker = assert_new_output_follows(visual, session_of(&sessions, "legacy-one"));
     visual.update(|_, cx| view.read(cx).publish_workspace(cx));
     handle.block_on(persistence.flush_latest()).unwrap();
 
@@ -419,6 +490,78 @@ fn legacy_snapshot_startup(cx: &mut TestAppContext) {
         restored.content
     );
     visual.update(|window, _| window.remove_window());
+}
+
+/// Closing saves the live text, and the next launch must replay that file
+/// with every line still in its original column.
+#[gpui_kit::test]
+fn close_save_reopen_restores_indented_snapshot_layout(cx: &mut TestAppContext) {
+    const TEST: &str = "terminal_demo::window::session_workspace::tests::legacy::close_save_reopen_restores_indented_snapshot_layout";
+    let Some(root) = isolated_root(TEST) else {
+        return;
+    };
+    let mut runtime = test_runtime();
+    let config = init_root(&runtime, &root);
+    let dir = seed_indented(&config);
+    let handle = runtime._runtime.handle().clone();
+    let shell = CommandSpec::from_args(&[]).unwrap();
+
+    let marker;
+    {
+        let workspace = super::super::startup(&handle, shell.uses_saved_workspace(), true);
+        assert_eq!(sorted_ids(&workspace), ["indented-one"]);
+        let (view, visual) = open_startup(cx, &mut runtime, workspace, shell.clone());
+        let session = visual.update(|_, cx| restored_session(&view, "indented-one", cx));
+        assert_indented_layout(&session.model().buffer_text());
+
+        // A row the new session printed after reactivating must reach the
+        // close save too, so the reopen check covers live output.
+        marker = assert_new_output_follows(visual, &session);
+        visual.update(|window, cx| {
+            view.update(cx, |workspace, cx| {
+                assert!(!workspace.begin_close(window, cx));
+            });
+        });
+        super::wait_for_window_close(visual);
+    }
+
+    let saved = read_legacy_snapshot(&dir, "indented-one").expect("the close writes a snapshot");
+    assert!(
+        !has_bare_linefeed(&saved.content),
+        "new snapshots must separate logical lines with CRLF: {:?}",
+        saved.content
+    );
+    assert!(
+        saved
+            .content
+            .contains("  indented-two\r\n\r\n      indented-six\r\n"),
+        "the indented block was not saved as it appeared: {:?}",
+        saved.content
+    );
+    assert!(
+        saved.content.split("\r\n").any(|line| line == marker),
+        "live output after reactivation was not saved: {:?}",
+        saved.content
+    );
+    let logical = saved.content.replace("\r\n", "\n");
+
+    {
+        let workspace = super::super::startup(&handle, shell.uses_saved_workspace(), true);
+        assert_eq!(sorted_ids(&workspace), ["indented-one"]);
+        let (view, visual) = open_startup(cx, &mut runtime, workspace, shell);
+        let session = visual.update(|_, cx| restored_session(&view, "indented-one", cx));
+        let text = session.model().buffer_text();
+        assert!(
+            text.contains(&logical),
+            "the reopened layout differs from the saved text: {text:?}"
+        );
+        assert_indented_layout(&text);
+        assert!(
+            text.lines().any(|line| line == marker),
+            "the saved live output was lost: {text:?}"
+        );
+        visual.update(|window, _| window.remove_window());
+    }
 }
 
 /// An explicit `--exec` or `--ssh` run, the turned-off setting and a missing

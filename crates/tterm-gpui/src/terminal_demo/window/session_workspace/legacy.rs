@@ -64,12 +64,38 @@ fn read_bounded(dir: &Path, tab_ids: &[String]) -> HashMap<String, SavedScrollba
     saved
 }
 
+/// Converts the plain text older GPUI versions saved to the CRLF form.
+///
+/// `buffer_text` joined logical lines with a bare LF and copied Alacritty's
+/// literal HT tab markers. The replay parser turns LF into a down-only move
+/// and does not forward `put_tab`, so such a snapshot stairs each following
+/// line to the right and drops the tab columns. Only text made of printable
+/// characters, HT and LF can be that old format: the Tauri serializer writes
+/// CRLF and its content carries escape sequences, so any CR, escape or other
+/// control byte keeps the snapshot byte-for-byte for the legacy parser.
+///
+/// Each tab marker becomes one space, not a tab stop: the HT cell stands for
+/// the marker itself, and the blank cells up to the next stop are already in
+/// the text, so one space keeps every following column in place.
+fn normalize_saved_text(content: String) -> String {
+    if !content.contains('\n')
+        || content.contains('\r')
+        || content
+            .chars()
+            .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
+    {
+        return content;
+    }
+    content.replace('\t', " ").replace('\n', "\r\n")
+}
+
 /// Builds the model input for one tab, or `None` when it showed nothing.
 pub(super) fn restored_history(
     locale: &Locale,
     snapshot: SavedScrollback,
 ) -> Option<RestoredHistory> {
-    if snapshot.content.trim().is_empty() {
+    let content = normalize_saved_text(snapshot.content);
+    if content.trim().is_empty() {
         return None;
     }
     let time = format_saved_at(snapshot.saved_at, chrono::Utc::now().timestamp_millis());
@@ -82,10 +108,7 @@ pub(super) fn restored_history(
             eprintln!("tterm-gpui: failed to translate the restore banner: {error}");
             format!("Restored · saved {time}")
         });
-    Some(RestoredHistory {
-        content: snapshot.content,
-        banner,
-    })
+    Some(RestoredHistory { content, banner })
 }
 
 /// The Tauri client's `formatSavedAt`: month-day and 24-hour time, with the
@@ -115,8 +138,94 @@ fn format_saved_at(saved_at: i64, now: i64) -> String {
 #[cfg(test)]
 mod tests {
     use chrono::{Local, TimeZone};
+    use tterm_core::i18n::language::Language;
+    use tterm_terminal::grid::{CellSize, GridSize};
+    use tterm_terminal::terminal::{Config, Terminal};
 
-    use super::format_saved_at;
+    use super::{SavedScrollback, format_saved_at, restored_history};
+    use crate::locale::Locale;
+
+    /// The frozen Tauri serializer fixture the GPUI reader must not rewrite.
+    const FIXTURE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/gpui-migration/reports/assets/P2-19/legacy.json"
+    ));
+
+    fn model() -> Terminal {
+        Terminal::new(
+            Config::default(),
+            GridSize::new(24, 6),
+            CellSize::new(8, 16),
+        )
+    }
+
+    fn restored(content: &str) -> super::RestoredHistory {
+        restored_history(
+            &Locale::new(Language::En),
+            SavedScrollback {
+                tab_id: "tab".to_string(),
+                content: content.to_string(),
+                saved_at: 0,
+            },
+        )
+        .expect("the snapshot is restored")
+    }
+
+    /// Older GPUI snapshots joined logical lines with LF only. The replay
+    /// parser treats LF as a down-only move, so a round trip through the
+    /// real import must still put each line back in its original column.
+    #[test]
+    fn an_old_plain_text_snapshot_replays_in_its_original_columns() {
+        let old = "  alpha\n\n      beta\nleft\n";
+        assert!(!old.contains('\r'));
+
+        let restored = restored(old);
+        let replayed = model();
+        replayed.restore_legacy_history(&restored.content, &restored.banner);
+
+        assert_eq!(
+            replayed.buffer_text(),
+            format!("{old}\n── {} ──\n", restored.banner)
+        );
+    }
+
+    /// Before the CRLF fix, a GPUI snapshot also carried Alacritty's tab
+    /// markers as a literal HT followed by blank cells. Each marker must
+    /// become one space, not a tab stop, so the rest of the line stays put.
+    #[test]
+    fn an_old_lf_snapshot_with_tab_markers_replays_in_its_columns() {
+        let old = "name\t   中\t    end\nregular\n";
+
+        let restored = restored(old);
+        assert_eq!(restored.content, "name    中     end\r\nregular\r\n");
+
+        let replayed = model();
+        replayed.restore_legacy_history(&restored.content, &restored.banner);
+
+        assert_eq!(
+            replayed.buffer_text(),
+            format!("name    中     end\nregular\n\n── {} ──\n", restored.banner)
+        );
+    }
+
+    /// A Tauri snapshot carries CRLF and escape sequences. Normalizing it
+    /// would change the bytes the parser draws, so the reader must pass it on
+    /// untouched.
+    #[test]
+    fn a_tauri_snapshot_reaches_the_import_unchanged() {
+        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("frozen fixture");
+        let serialized = fixture["serialized"]
+            .as_str()
+            .expect("serialized content")
+            .to_string();
+        assert!(serialized.contains('\r') && serialized.contains("\u{1b}[31m"));
+
+        assert_eq!(restored(&serialized).content, serialized);
+        let other_control = "first\n\u{7}second\n";
+        assert_eq!(restored(other_control).content, other_control);
+        let ansi_without_cr = "first\n\u{1b}[31mred\n";
+        assert_eq!(restored(ansi_without_cr).content, ansi_without_cr);
+    }
 
     #[test]
     fn saved_at_uses_the_tauri_date_shape() {
