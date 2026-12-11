@@ -5,24 +5,39 @@
 //! snapshot module's 32 MiB per-file limit stay in core's
 //! `session_restore::scrollback` writer, so this module neither truncates the
 //! text nor touches the disk.
+//!
+//! While a program holds the alternate screen, the plain text cannot describe
+//! the screen it drew: the program's cursor moves, erases and mode changes are
+//! lost, so a replay shows scrambled output. Such a session therefore exports
+//! no content, and the tab id alone is kept so the save still replaces any
+//! older snapshot for that tab.
 
 use tterm_core::session_restore::scrollback::ScrollbackSnapshot;
+use tterm_terminal::mode::Modes;
 use tterm_terminal::terminal::Terminal;
 
 use super::Session;
 
 /// The snapshot of `tab_id`, with the retained scrollback and the visible
-/// screen.
+/// screen, or no content while the alternate screen is active.
 ///
 /// [`Terminal::buffer_text`] joins a wrapped row without a newline,
 /// keeps internal blank lines, drops trailing blank lines, and returns an
 /// empty string for a terminal that showed nothing. The returned content is
 /// not truncated; core's `write_snapshots` owns persistence and the snapshot
-/// module's 32 MiB per-file limit.
+/// module's 32 MiB per-file limit. Full-screen programs such as vim and htop
+/// draw on the alternate screen with cursor movement and erases that plain
+/// text cannot carry, so that screen is left empty rather than replayed
+/// garbled.
 fn snapshot_for(tab_id: &str, model: &Terminal) -> ScrollbackSnapshot {
+    let content = if model.modes().contains(Modes::ALT_SCREEN) {
+        String::new()
+    } else {
+        model.buffer_text()
+    };
     ScrollbackSnapshot {
         tab_id: tab_id.to_owned(),
-        content: model.buffer_text(),
+        content,
     }
 }
 
@@ -39,6 +54,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use tterm_terminal::grid::{CellSize, GridSize};
+    use tterm_terminal::mode::Modes;
     use tterm_terminal::terminal::{Config, Scroll, Terminal};
 
     use super::*;
@@ -65,6 +81,32 @@ mod tests {
 
         assert_eq!(snapshot.tab_id, "tab-1");
         assert_eq!(snapshot.content, "first\nsecond\nthird\nfourth\n");
+    }
+
+    #[test]
+    fn an_active_alternate_screen_exports_empty_content_and_keeps_the_tab_id() {
+        let model = model(20, 4);
+        model.write(b"primary\r\n");
+        model.write(b"\x1b[?1049h\x1b[H\x1b[2Jalternate-screen-content");
+        assert!(model.modes().contains(Modes::ALT_SCREEN));
+
+        let snapshot = snapshot_for("tab-alt", &model);
+
+        assert_eq!(snapshot.tab_id, "tab-alt");
+        assert_eq!(snapshot.content, "");
+    }
+
+    #[test]
+    fn leaving_the_alternate_screen_exports_the_primary_content_again() {
+        let model = model(20, 4);
+        model.write(b"primary\r\n");
+        model.write(b"\x1b[?1049h\x1b[H\x1b[2Jalternate");
+        assert_eq!(snapshot_for("tab", &model).content, "");
+
+        model.write(b"\x1b[?1049l");
+        assert!(!model.modes().contains(Modes::ALT_SCREEN));
+
+        assert_eq!(snapshot_for("tab", &model).content, "primary\n");
     }
 
     #[test]
