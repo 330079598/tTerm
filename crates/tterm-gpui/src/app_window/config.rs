@@ -17,8 +17,8 @@ use gpui_kit::{
 pub const DEFAULT_WIDTH: f32 = 1200.0;
 pub const DEFAULT_HEIGHT: f32 = 800.0;
 /// The smallest useful window: room for the title bar and a terminal.
-pub const MIN_WIDTH: f32 = 400.0;
-pub const MIN_HEIGHT: f32 = 180.0;
+pub const MIN_WIDTH: f32 = 640.0;
+pub const MIN_HEIGHT: f32 = 400.0;
 
 /// Everything `open_window` needs before it creates the window.
 pub struct MainWindowPlan {
@@ -140,7 +140,7 @@ fn decorations(platform: Platform) -> Option<WindowDecorations> {
 mod tests {
     use gpui_kit::{Bounds, WindowBounds, WindowDecorations, point, px, size};
 
-    use super::{is_window_blur_supported, plan, window_background_for};
+    use super::{MIN_HEIGHT, MIN_WIDTH, is_window_blur_supported, plan, window_background_for};
     use crate::app_window::Platform;
     use crate::app_window::logical_bounds::{LogicalArea, LogicalBounds};
     use crate::app_window::state::{InitialWindowState, SavedWindowState};
@@ -185,8 +185,8 @@ mod tests {
                 platform,
             );
             let minimum = window.options.window_min_size.expect("minimum size");
-            assert_eq!(minimum.width.as_f32(), 400.0);
-            assert_eq!(minimum.height.as_f32(), 180.0);
+            assert_eq!(minimum.width.as_f32(), MIN_WIDTH);
+            assert_eq!(minimum.height.as_f32(), MIN_HEIGHT);
             assert_eq!(window.options.app_id.as_deref(), Some("com.example.gpui"));
         }
     }
