@@ -51,6 +51,7 @@ mod ordered_api;
 mod prediction;
 mod preferences;
 mod resize;
+mod scrollback_ansi;
 mod search_ops;
 mod selection_text;
 mod sync_output;

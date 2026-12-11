@@ -1,64 +1,41 @@
-//! Exporting one tab's terminal text in the shared snapshot shape.
+//! Exporting one tab's terminal content in the shared snapshot shape.
 //!
-//! The content is the same plain text the save-to-file action writes, with the
-//! logical line breaks changed to CRLF and Alacritty's tab-marker cells
-//! flattened to one space, not the escape-sequence form the Tauri version
-//! serialized. The replay parser moves down on LF without returning to column
-//! zero, so LF-only text would staircase every following line. CRLF is what the
-//! Tauri serializer writes, so both clients read the same bytes. Persistence
-//! and the snapshot module's 32 MiB per-file limit stay in core's
+//! The model writes the content as display-only ANSI, the form the Tauri
+//! serializer uses: the visible text with SGR runs carrying each cell's color
+//! and attributes, and CRLF between logical lines. A restart needs those runs,
+//! because plain text would drop the red and dim styling the session showed.
+//! Persistence and the snapshot module's 32 MiB per-file limit stay in core's
 //! `session_restore::scrollback` writer, so this module neither truncates the
-//! text nor touches the disk.
+//! content nor touches the disk. The save-to-file action still writes plain
+//! text and is unaffected by this snapshot format.
 //!
-//! While a program holds the alternate screen, the plain text cannot describe
-//! the screen it drew: the program's cursor moves, erases and mode changes are
-//! lost, so a replay shows scrambled output. Such a session therefore exports
-//! no content, and the tab id alone is kept so the save still replaces any
-//! older snapshot for that tab.
+//! The alternate screen is left out: its cursor moves, erases and mode changes
+//! are outside the display-only format, so a replay would show scrambled
+//! output. The model returns empty content there, and the tab id alone is kept
+//! so the save still replaces any older snapshot for that tab.
 
 use tterm_core::session_restore::scrollback::ScrollbackSnapshot;
-use tterm_terminal::mode::Modes;
 use tterm_terminal::terminal::Terminal;
 
 use super::Session;
 
-/// The model's logical text with CRLF line endings and one-space tab markers.
-///
-/// [`Terminal::buffer_text`] joins logical lines with a bare LF. The replay
-/// parser treats LF as a down-only move, so a snapshot written that way puts
-/// every following line in the previous line's column. CRLF moves down and
-/// returns to column zero, matching what the Tauri serializer writes.
-///
-/// Alacritty's `put_tab` stores a literal HT in the cell where the tab starts
-/// and leaves the cells up to the next stop blank. `row_text` copies every
-/// cell, but the legacy replay handler does not forward `put_tab`, so the HT
-/// would vanish and pull the rest of the line left. One space keeps the marker
-/// cell and therefore every following column in place.
-fn snapshot_text(model: &Terminal) -> String {
-    model.buffer_text().replace('\t', " ").replace('\n', "\r\n")
-}
-
 /// The snapshot of `tab_id`, with the retained scrollback and the visible
-/// screen, or no content while the alternate screen is active.
+/// screen as display-only ANSI, or no content while the alternate screen is
+/// active.
 ///
-/// [`Terminal::buffer_text`] joins a wrapped row without a newline,
-/// keeps internal blank lines, drops trailing blank lines, and returns an
-/// empty string for a terminal that showed nothing. Its logical line breaks are
-/// converted to CRLF; see [`snapshot_text`]. The returned content is not
+/// [`Terminal::scrollback_snapshot_ansi`] owns the encoding: SGR runs around
+/// the cells, CRLF between logical lines, background-colored blanks where the
+/// screen showed them, and an empty string for a terminal that showed
+/// nothing or is on the alternate screen. The returned content is not
 /// truncated; core's `write_snapshots` owns persistence and the snapshot
 /// module's 32 MiB per-file limit. Full-screen programs such as vim and htop
-/// draw on the alternate screen with cursor movement and erases that plain
-/// text cannot carry, so that screen is left empty rather than replayed
-/// garbled.
+/// draw on the alternate screen with cursor movement and erases that the
+/// display-only format does not carry, so that screen is left empty rather
+/// than replayed garbled.
 fn snapshot_for(tab_id: &str, model: &Terminal) -> ScrollbackSnapshot {
-    let content = if model.modes().contains(Modes::ALT_SCREEN) {
-        String::new()
-    } else {
-        snapshot_text(model)
-    };
     ScrollbackSnapshot {
         tab_id: tab_id.to_owned(),
-        content,
+        content: model.scrollback_snapshot_ansi(),
     }
 }
 
@@ -74,6 +51,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use tterm_terminal::color::{Color, NamedColor};
     use tterm_terminal::grid::{CellSize, GridSize};
     use tterm_terminal::mode::Modes;
     use tterm_terminal::terminal::{Config, Scroll, Terminal};
@@ -91,6 +69,13 @@ mod tests {
         )
     }
 
+    /// Replays a snapshot the way the next launch reads it back.
+    fn replay(content: &str, columns: usize, lines: usize) -> Terminal {
+        let replayed = model(columns, lines);
+        replayed.restore_legacy_history(content, "banner");
+        replayed
+    }
+
     #[test]
     fn exports_the_retained_scrollback_and_visible_screen_for_the_tab() {
         let model = model(12, 2);
@@ -102,6 +87,10 @@ mod tests {
 
         assert_eq!(snapshot.tab_id, "tab-1");
         assert_eq!(snapshot.content, "first\r\nsecond\r\nthird\r\nfourth\r\n");
+        assert_eq!(
+            replay(&snapshot.content, 12, 2).buffer_text(),
+            "first\nsecond\nthird\nfourth\n\n── banner ──\n"
+        );
     }
 
     #[test]
@@ -127,7 +116,12 @@ mod tests {
         model.write(b"\x1b[?1049l");
         assert!(!model.modes().contains(Modes::ALT_SCREEN));
 
-        assert_eq!(snapshot_for("tab", &model).content, "primary\r\n");
+        let snapshot = snapshot_for("tab", &model);
+        assert_eq!(snapshot.content, "primary\r\n");
+        assert_eq!(
+            replay(&snapshot.content, 20, 4).buffer_text(),
+            "primary\n\n── banner ──\n"
+        );
     }
 
     #[test]
@@ -143,7 +137,12 @@ mod tests {
         let model = model(20, 4);
         model.write(b"one\r\n\r\nthree\r\n");
 
-        assert_eq!(snapshot_for("tab", &model).content, "one\r\n\r\nthree\r\n");
+        let snapshot = snapshot_for("tab", &model);
+        assert_eq!(snapshot.content, "one\r\n\r\nthree\r\n");
+        assert_eq!(
+            replay(&snapshot.content, 20, 4).buffer_text(),
+            "one\n\nthree\n\n── banner ──\n"
+        );
     }
 
     /// The screenshot in the report: two indent levels and a blank line.
@@ -181,14 +180,43 @@ mod tests {
             snapshot.content,
             "start\r\nname    中     end\r\nwrap-abcdefghijklmnop\r\nregular\r\n"
         );
-
-        let replayed = model(16, 8);
-        replayed.restore_legacy_history(&snapshot.content, "banner");
-
         assert_eq!(
-            replayed.buffer_text(),
+            replay(&snapshot.content, 16, 8).buffer_text(),
             "start\nname    中     end\nwrap-abcdefghijklmnop\nregular\n\n── banner ──\n"
         );
+    }
+
+    /// The export must carry each run's SGR color, and the reset after a run
+    /// must leave the later cells at the default color instead of staining the
+    /// rest of the line.
+    #[test]
+    fn colors_survive_the_export_and_the_reset_returns_to_the_default() {
+        let source = model(20, 4);
+        source.write(b"\x1b[31mred\x1b[0m plain\r\n");
+
+        let snapshot = snapshot_for("tab", &source);
+        let replayed = replay(&snapshot.content, 20, 4);
+        assert_eq!(replayed.buffer_text(), "red plain\n\n── banner ──\n");
+
+        replayed.scroll(Scroll::Top);
+        let frame = replayed.snapshot();
+        let row = frame.row(0).expect("the red row");
+        for column in 0..3 {
+            assert_eq!(
+                row.cell(column).map(|cell| cell.foreground),
+                Some(Color::Named(NamedColor::Red)),
+                "column {column} lost its color: {:?}",
+                snapshot.content
+            );
+        }
+        for column in [3, 4] {
+            assert_eq!(
+                row.cell(column).map(|cell| cell.foreground),
+                Some(Color::Named(NamedColor::Foreground)),
+                "column {column} kept the red run's color: {:?}",
+                snapshot.content
+            );
+        }
     }
 
     #[test]

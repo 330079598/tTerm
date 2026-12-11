@@ -200,6 +200,44 @@ fn assert_indented_layout(text: &str) {
     );
 }
 
+/// The frozen fixture's `red 中文` row must keep the palette color it was
+/// saved with, and the reset after it must leave the rest of the row at the
+/// default color. Only scrolling and a read-only snapshot are involved, so the
+/// live parser is not fed anything.
+fn assert_fixture_red_row_keeps_its_color(model: &Terminal, retained: &str) {
+    let red_line = retained
+        .lines()
+        .position(|line| line.contains("red 中文"))
+        .unwrap_or_else(|| panic!("the fixture's red row is missing: {retained:?}"));
+    model.scroll_to_retained_line(red_line as i64);
+    let snapshot = model.snapshot();
+    model.scroll(Scroll::Bottom);
+    let (row, column) = snapshot
+        .rows()
+        .iter()
+        .find_map(|row| {
+            row.cells()
+                .windows(3)
+                .position(|cells| cells.iter().map(|cell| cell.ch).eq("red".chars()))
+                .map(|column| (row, column))
+        })
+        .unwrap_or_else(|| panic!("the red cells are not on screen: {retained:?}"));
+    assert!(
+        row.cells()[column..column + 3]
+            .iter()
+            .all(|cell| cell.foreground == Color::Named(NamedColor::Red)),
+        "the fixture's red lost its palette color"
+    );
+    // Three red cells, then the space after the reset and 中 itself.
+    for later in [column + 3, column + 4] {
+        assert_eq!(
+            row.cells().get(later).map(|cell| cell.foreground),
+            Some(Color::Named(NamedColor::Foreground)),
+            "the reset after the red run did not restore the default color"
+        );
+    }
+}
+
 /// The live session of the restored tab `id`.
 fn restored_session(view: &Entity<Prototype>, id: &str, cx: &mut gpui_kit::App) -> Arc<Session> {
     view.read(cx)
@@ -338,24 +376,7 @@ fn assert_restored(sessions: &[(String, Arc<Session>)]) {
                 assert!(!text.contains("second-tab-only"));
                 assert!(!text.contains("hostile-visible"));
                 let model = session.model();
-                let red_line = text
-                    .lines()
-                    .position(|line| line.contains("red 中文"))
-                    .unwrap();
-                model.scroll_to_retained_line(red_line as i64);
-                let snapshot = model.snapshot();
-                model.scroll(Scroll::Bottom);
-                assert!(
-                    snapshot.rows().iter().any(|row| {
-                        row.cells().windows(3).any(|cells| {
-                            cells.iter().map(|cell| cell.ch).eq("red".chars())
-                                && cells
-                                    .iter()
-                                    .all(|cell| cell.foreground == Color::Named(NamedColor::Red))
-                        })
-                    }),
-                    "red lost its palette color"
-                );
+                assert_fixture_red_row_keeps_its_color(&model, &text);
             }
             "legacy-two" => {
                 assert!(text.contains("second-tab-only"), "missing its own line");
@@ -492,8 +513,8 @@ fn legacy_snapshot_startup(cx: &mut TestAppContext) {
     visual.update(|window, _| window.remove_window());
 }
 
-/// Closing saves the live text, and the next launch must replay that file
-/// with every line still in its original column.
+/// Closing saves the live ANSI content, colors included, and the next launch
+/// must replay that file with every line still in its original column.
 #[gpui_kit::test]
 fn close_save_reopen_restores_indented_snapshot_layout(cx: &mut TestAppContext) {
     const TEST: &str = "terminal_demo::window::session_workspace::tests::legacy::close_save_reopen_restores_indented_snapshot_layout";
@@ -507,6 +528,7 @@ fn close_save_reopen_restores_indented_snapshot_layout(cx: &mut TestAppContext) 
     let shell = CommandSpec::from_args(&[]).unwrap();
 
     let marker;
+    let expected_plain;
     {
         let workspace = super::super::startup(&handle, shell.uses_saved_workspace(), true);
         assert_eq!(sorted_ids(&workspace), ["indented-one"]);
@@ -517,6 +539,9 @@ fn close_save_reopen_restores_indented_snapshot_layout(cx: &mut TestAppContext) 
         // A row the new session printed after reactivating must reach the
         // close save too, so the reopen check covers live output.
         marker = assert_new_output_follows(visual, &session);
+        // Captured before the close so the reopen can compare the exact
+        // logical text instead of guessing how the ANSI file encodes it.
+        expected_plain = session.model().buffer_text();
         visual.update(|window, cx| {
             view.update(cx, |workspace, cx| {
                 assert!(!workspace.begin_close(window, cx));
@@ -531,35 +556,25 @@ fn close_save_reopen_restores_indented_snapshot_layout(cx: &mut TestAppContext) 
         "new snapshots must separate logical lines with CRLF: {:?}",
         saved.content
     );
-    assert!(
-        saved
-            .content
-            .contains("  indented-two\r\n\r\n      indented-six\r\n"),
-        "the indented block was not saved as it appeared: {:?}",
-        saved.content
-    );
-    assert!(
-        saved.content.split("\r\n").any(|line| line == marker),
-        "live output after reactivation was not saved: {:?}",
-        saved.content
-    );
-    let logical = saved.content.replace("\r\n", "\n");
 
     {
         let workspace = super::super::startup(&handle, shell.uses_saved_workspace(), true);
         assert_eq!(sorted_ids(&workspace), ["indented-one"]);
         let (view, visual) = open_startup(cx, &mut runtime, workspace, shell);
         let session = visual.update(|_, cx| restored_session(&view, "indented-one", cx));
-        let text = session.model().buffer_text();
+        let model = session.model();
+        let text = model.buffer_text();
         assert!(
-            text.contains(&logical),
-            "the reopened layout differs from the saved text: {text:?}"
+            text.contains(&expected_plain),
+            "the reopened layout differs from the live text: {text:?}"
         );
         assert_indented_layout(&text);
         assert!(
             text.lines().any(|line| line == marker),
             "the saved live output was lost: {text:?}"
         );
+        // The fixture's colored row must come back styled, not as plain text.
+        assert_fixture_red_row_keeps_its_color(&model, &retained(&model));
         visual.update(|window, _| window.remove_window());
     }
 }
