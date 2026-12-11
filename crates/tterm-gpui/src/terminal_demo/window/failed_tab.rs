@@ -108,6 +108,11 @@ pub(super) fn failed(
 }
 
 /// Reads the agent-resume record a saved tab carries, if it has one.
+///
+/// The record is untrusted saved data: a missing field, an unsupported shape
+/// or a value [`AgentResumeSession`] rejects leaves the tab without a resume.
+/// The core command builder still validates every field before anything is
+/// written to the shell.
 pub(super) fn saved_agent_resume(tab: &Tab) -> Option<AgentResumeSession> {
     tab.connection
         .as_ref()

@@ -8,6 +8,7 @@
 mod input;
 pub mod jump_route;
 pub mod scoped;
+mod scrollback;
 
 #[cfg(test)]
 mod tests;

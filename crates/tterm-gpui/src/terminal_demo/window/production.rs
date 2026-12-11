@@ -212,8 +212,8 @@ fn run_application(cx: &mut App, launch: WindowLaunch) {
     config.update(cx, |state, cx| state.discover_shells(cx));
     LocaleGlobal::set(cx, locale.clone());
     tterm_terminal_view::view::bind_keys(cx);
+    let quit_persistence = workspace.persistence.clone();
     lifecycle.install_quit_flush(cx);
-    session_workspace::install_quit_flush(workspace.persistence.clone(), cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
@@ -255,6 +255,7 @@ fn run_application(cx: &mut App, launch: WindowLaunch) {
     };
     let handle = opened.handle;
     let prototype = opened.root;
+    session_workspace::install_quit_flush(quit_persistence, prototype.downgrade(), cx);
     let initial_title = prototype.read(cx).default_window_title(cx);
     let close_root = prototype.clone();
     if let Err(error) = handle.update(cx, |_, window, cx| {

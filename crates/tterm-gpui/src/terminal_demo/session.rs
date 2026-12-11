@@ -29,6 +29,7 @@ use super::injection::InputPath;
 use super::pipeline::mouse_guard::{ForegroundProbe, MouseGuard};
 use super::pipeline::{self, BellNotifier, QueueSender, RefreshSignal, SessionState};
 
+mod export;
 mod input;
 pub(crate) mod reports;
 mod resize;

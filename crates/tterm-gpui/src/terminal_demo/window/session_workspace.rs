@@ -16,11 +16,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::{App, Context, Window};
+use gpui_kit::{App, Context, WeakEntity, Window};
 use save::WorkspacePersistence;
 use tokio::runtime::Handle;
 use tterm_core::agent_status::AgentResumeSession;
-use tterm_core::session_restore::scrollback::SavedScrollback;
+use tterm_core::session_restore::scrollback::{
+    SavedScrollback, ScrollbackSnapshot, save_scrollback_snapshots_service,
+};
 use tterm_core::session_restore::workspace::{
     WorkspaceLoad, WorkspaceSnapshot, load_workspace_service, save_workspace_service,
 };
@@ -60,12 +62,16 @@ pub(super) fn snapshot(load: WorkspaceLoad) -> Option<WorkspaceSnapshot> {
 }
 
 /// The shared final write for the quit fallback.
-pub(super) fn shared_slot() -> Arc<Mutex<Option<WorkspaceSnapshot>>> {
+pub(super) fn shared_slot() -> Arc<Mutex<Option<save::WorkspaceSave>>> {
     Arc::new(Mutex::new(None))
 }
 
 fn write_global(snapshot: WorkspaceSnapshot) -> WorkspaceFuture {
     Box::pin(save_workspace_service(snapshot))
+}
+
+fn write_scrollback_global(snapshots: Vec<ScrollbackSnapshot>) -> WorkspaceFuture {
+    Box::pin(save_scrollback_snapshots_service(snapshots))
 }
 
 /// The workspace state loaded before the window is built.
@@ -124,11 +130,20 @@ fn restored_tab_ids(load: &WorkspaceLoad) -> Vec<String> {
 }
 
 /// Best-effort fallback for quit paths that bypass the window close gate.
-pub(super) fn install_quit_flush(persistence: WorkspacePersistence, cx: &mut App) {
-    cx.on_app_quit(move |_| {
+/// The tabs are still live here, so the final save carries what they show now
+/// rather than what the last debounced save collected.
+pub(super) fn install_quit_flush(
+    persistence: WorkspacePersistence,
+    prototype: WeakEntity<Prototype>,
+    cx: &mut App,
+) {
+    cx.on_app_quit(move |cx| {
+        let scrollback = prototype
+            .update(cx, |prototype, _| prototype.scrollback_snapshots())
+            .unwrap_or_default();
         let persistence = persistence.clone();
         async move {
-            if let Err(error) = persistence.flush_latest().await {
+            if let Err(error) = persistence.flush_latest_with_scrollback(scrollback).await {
                 eprintln!("tterm-gpui: failed to save the workspace: {error}");
             }
         }
@@ -183,10 +198,29 @@ impl Prototype {
         })
     }
 
-    /// Mirrors the latest snapshot for the quit fallback. Normal closes build
-    /// and flush a fresh snapshot instead of trusting this slot.
+    /// The snapshots of the live sessions, keyed by the ids the workspace
+    /// saves so the next launch can match them to its restored tabs.
+    fn scrollback_snapshots(&self) -> Vec<ScrollbackSnapshot> {
+        let saved_ids: HashMap<&str, &str> = self
+            .tabs
+            .ordered()
+            .filter_map(|(_, tab)| {
+                let binding = tab.binding.as_ref()?;
+                Some((binding.tab_id(), tab.saved_id()))
+            })
+            .collect();
+        self.factory
+            .sessions
+            .scrollback_snapshots(|tab_id| saved_ids.get(tab_id).map(|id| (*id).to_string()))
+    }
+
+    /// Mirrors the latest snapshot and scrollback for the quit fallback.
+    /// Normal closes build and flush fresh values instead of trusting this
+    /// slot.
     pub(super) fn publish_workspace(&self, cx: &App) {
-        self.workspace.publish(self.workspace_snapshot(cx));
+        let snapshot = self.workspace_snapshot(cx);
+        let scrollback = self.scrollback_snapshots();
+        self.workspace.publish_with_scrollback(snapshot, scrollback);
     }
 
     /// Applies the restored layout to the views built for it.
@@ -233,12 +267,18 @@ impl Prototype {
         let Some(snapshot) = self.workspace_snapshot(cx) else {
             return;
         };
-        self.workspace.publish(Some(snapshot.clone()));
+        let scrollback = self.scrollback_snapshots();
+        self.workspace
+            .publish_with_scrollback(Some(snapshot.clone()), scrollback.clone());
         let Some(queue) = self.workspace.queue() else {
             return;
         };
         cx.spawn(async move |_, _| {
-            if let Err(error) = queue.flush(snapshot).await {
+            let save = save::WorkspaceSave {
+                snapshot,
+                scrollback,
+            };
+            if let Err(error) = queue.flush(save).await {
                 eprintln!("tterm-gpui: failed to save the workspace: {error}");
             }
         })
@@ -293,7 +333,9 @@ impl Prototype {
         self.close_error = None;
         self.workspace_timer.take();
         let snapshot = self.workspace_snapshot(cx);
-        self.workspace.publish(snapshot.clone());
+        let scrollback = self.scrollback_snapshots();
+        self.workspace
+            .publish_with_scrollback(snapshot.clone(), scrollback.clone());
         let (geometry, geometry_queue) = {
             let geometry = self.ui.geometry.read(cx);
             (geometry.latest(), geometry.queue())
@@ -304,7 +346,7 @@ impl Prototype {
         cx.spawn(async move |_, cx| {
             let result = async {
                 if let Some(snapshot) = snapshot
-                    && let Err(error) = workspace.flush(snapshot).await
+                    && let Err(error) = workspace.flush_with_scrollback(snapshot, scrollback).await
                 {
                     return Err(save_error("workspace", &error));
                 }

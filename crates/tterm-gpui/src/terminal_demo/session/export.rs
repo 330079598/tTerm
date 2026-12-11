@@ -1,0 +1,98 @@
+//! Exporting one tab's terminal text in the shared snapshot shape.
+//!
+//! The content is the same plain text the save-to-file action writes, not the
+//! escape-sequence form the Tauri version serialized. Persistence and the
+//! snapshot module's 32 MiB per-file limit stay in core's
+//! `session_restore::scrollback` writer, so this module neither truncates the
+//! text nor touches the disk.
+
+use tterm_core::session_restore::scrollback::ScrollbackSnapshot;
+use tterm_terminal::terminal::Terminal;
+
+use super::Session;
+
+/// The snapshot of `tab_id`, with the retained scrollback and the visible
+/// screen.
+///
+/// [`Terminal::buffer_text`] joins a wrapped row without a newline,
+/// keeps internal blank lines, drops trailing blank lines, and returns an
+/// empty string for a terminal that showed nothing. The returned content is
+/// not truncated; core's `write_snapshots` owns persistence and the snapshot
+/// module's 32 MiB per-file limit.
+fn snapshot_for(tab_id: &str, model: &Terminal) -> ScrollbackSnapshot {
+    ScrollbackSnapshot {
+        tab_id: tab_id.to_owned(),
+        content: model.buffer_text(),
+    }
+}
+
+impl Session {
+    /// This tab's retained content in the shared snapshot shape.
+    ///
+    /// The model outlives a closed transport, so a close path can export the
+    /// content before it drops the session. Nothing is persisted here.
+    pub fn scrollback_snapshot(&self) -> ScrollbackSnapshot {
+        snapshot_for(&self.key.tab_id, &self.state.terminal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tterm_terminal::grid::{CellSize, GridSize};
+    use tterm_terminal::terminal::{Config, Scroll, Terminal};
+
+    use super::*;
+
+    fn model(columns: usize, lines: usize) -> Terminal {
+        Terminal::new(
+            Config {
+                scrollback: 100,
+                ..Config::default()
+            },
+            GridSize::new(columns, lines),
+            CellSize::new(8, 16),
+        )
+    }
+
+    #[test]
+    fn exports_the_retained_scrollback_and_visible_screen_for_the_tab() {
+        let model = model(12, 2);
+        for line in ["first", "second", "third", "fourth"] {
+            model.write(format!("{line}\r\n").as_bytes());
+        }
+
+        let snapshot = snapshot_for("tab-1", &model);
+
+        assert_eq!(snapshot.tab_id, "tab-1");
+        assert_eq!(snapshot.content, "first\nsecond\nthird\nfourth\n");
+    }
+
+    #[test]
+    fn an_empty_terminal_exports_empty_content() {
+        let snapshot = snapshot_for("empty", &model(12, 2));
+
+        assert_eq!(snapshot.tab_id, "empty");
+        assert_eq!(snapshot.content, "");
+    }
+
+    #[test]
+    fn line_breaks_and_internal_blank_lines_survive_the_export() {
+        let model = model(20, 4);
+        model.write(b"one\r\n\r\nthree\r\n");
+
+        assert_eq!(snapshot_for("tab", &model).content, "one\n\nthree\n");
+    }
+
+    #[test]
+    fn scrolling_the_viewport_does_not_change_the_exported_content() {
+        let model = model(12, 2);
+        for line in ["line-1", "line-2", "line-3", "line-4", "line-5"] {
+            model.write(format!("{line}\r\n").as_bytes());
+        }
+        let at_bottom = snapshot_for("tab", &model).content;
+
+        model.scroll(Scroll::Top);
+
+        assert_eq!(snapshot_for("tab", &model).content, at_bottom);
+    }
+}

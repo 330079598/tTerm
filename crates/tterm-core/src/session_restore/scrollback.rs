@@ -27,7 +27,7 @@ const MAX_SNAPSHOT_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TAB_ID_LEN: usize = 128;
 
 /// A tab's terminal content as the frontend serialized it.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScrollbackSnapshot {
     pub tab_id: String,

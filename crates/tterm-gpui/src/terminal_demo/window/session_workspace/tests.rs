@@ -16,11 +16,14 @@ use tterm_core::events::AppEvent;
 use tterm_core::i18n::language::Language;
 use tterm_core::launch_dir::{LaunchDir, resolve_dir};
 use tterm_core::session_restore::SessionData;
+use tterm_core::session_restore::scrollback::ScrollbackSnapshot;
 use tterm_core::session_restore::workspace::{WorkspaceLoad, WorkspaceSnapshot, decode_session};
 use tterm_core::workspace::tab::{Tab, TabType};
 
 use super::launch::launch_for_tab;
-use super::save::{SAVE_DEBOUNCE, WorkspacePersistence, test_persistence};
+use super::save::{
+    SAVE_DEBOUNCE, WorkspacePersistence, test_persistence, test_persistence_with_scrollback,
+};
 use super::{StartupWorkspace, can_save, snapshot};
 use crate::app_window::logical_bounds::LogicalBounds;
 use crate::app_window::state::{SaveQueue, SavedWindowState, WindowGeometry};
@@ -36,6 +39,7 @@ use crate::terminal_demo::window::{Prototype, PrototypeStartup, WindowTab};
 
 mod legacy;
 mod restart;
+mod resume;
 
 const WORKSPACE_FIXTURE: &str =
     include_str!("../../../../../tterm-core/tests/fixtures/session/gpui-v1-workspace.json");
@@ -53,6 +57,13 @@ fn saved_snapshot(id: &str) -> WorkspaceSnapshot {
         tabs: vec![Tab::new(id, "", TabType::Terminal)],
         active_tab_id: Some(id.to_string()),
         groups: Vec::new(),
+    }
+}
+
+fn scrollback(tab_id: &str, content: &str) -> ScrollbackSnapshot {
+    ScrollbackSnapshot {
+        tab_id: tab_id.to_string(),
+        content: content.to_string(),
     }
 }
 
@@ -94,6 +105,31 @@ fn test_workspace_with_command<'a>(
     gpui_kit::Entity<Prototype>,
     &'a mut VisualTestContext,
 ) {
+    test_workspace_with_config(
+        cx,
+        writes,
+        notified,
+        load,
+        restore,
+        AppConfig::default(),
+        command,
+    )
+}
+
+/// Opens a workspace window with the configuration the test chooses.
+fn test_workspace_with_config<'a>(
+    cx: &'a mut TestAppContext,
+    writes: Arc<Mutex<Vec<&'static str>>>,
+    notified: mpsc::Sender<()>,
+    load: WorkspaceLoad,
+    restore: bool,
+    config: AppConfig,
+    command: CommandSpec,
+) -> (
+    GpuiRuntime,
+    gpui_kit::Entity<Prototype>,
+    &'a mut VisualTestContext,
+) {
     let mut runtime = test_runtime();
     let events = std::mem::replace(
         &mut runtime.events,
@@ -122,7 +158,7 @@ fn test_workspace_with_command<'a>(
         tterm_terminal_view::view::bind_keys(cx);
     });
     let (root, visual) = cx.add_window_view(|_, cx| {
-        make_startup_window(
+        make_startup_window_with_config(
             &runtime,
             events,
             StartupWorkspace {
@@ -134,6 +170,7 @@ fn test_workspace_with_command<'a>(
             },
             geometry_queue,
             command,
+            config,
             cx,
         )
     });
@@ -173,7 +210,26 @@ fn make_startup_window(
     command: CommandSpec,
     cx: &mut Context<Prototype>,
 ) -> Prototype {
-    let config = AppConfig::default();
+    make_startup_window_with_config(
+        runtime,
+        events,
+        workspace,
+        geometry_queue,
+        command,
+        AppConfig::default(),
+        cx,
+    )
+}
+
+fn make_startup_window_with_config(
+    runtime: &GpuiRuntime,
+    events: UnboundedReceiver<AppEvent>,
+    workspace: StartupWorkspace,
+    geometry_queue: SaveQueue,
+    command: CommandSpec,
+    config: AppConfig,
+    cx: &mut Context<Prototype>,
+) -> Prototype {
     let keymap = Rc::new(KeymapRouter::new(&config.keymap, cfg!(target_os = "macos")));
     let locale = cx.new(|_| Locale::new(Language::En));
     LocaleGlobal::set(cx, locale.clone());
@@ -792,6 +848,79 @@ fn workspace_writes_are_flushed_in_order() {
 }
 
 #[test]
+fn workspace_saves_write_scrollback_before_the_workspace() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let writes = Arc::new(Mutex::new(Vec::<String>::new()));
+    let workspace_writes = Arc::clone(&writes);
+    let scrollback_writes = Arc::clone(&writes);
+    let persistence = test_persistence_with_scrollback(
+        runtime.handle(),
+        true,
+        move |_| {
+            workspace_writes
+                .lock()
+                .expect("writes")
+                .push("workspace".to_string());
+            Box::pin(async { Ok(()) })
+        },
+        move |snapshots| {
+            let mut writes = scrollback_writes.lock().expect("writes");
+            for snapshot in snapshots {
+                writes.push(format!("snapshot:{}:{}", snapshot.tab_id, snapshot.content));
+            }
+            drop(writes);
+            Box::pin(async { Ok(()) })
+        },
+    );
+    persistence.publish_with_scrollback(
+        Some(saved_snapshot("tab-1")),
+        vec![scrollback("tab-1", "shown")],
+    );
+
+    runtime
+        .block_on(persistence.flush_latest())
+        .expect("workspace and scrollback write");
+
+    assert_eq!(
+        *writes.lock().expect("writes"),
+        ["snapshot:tab-1:shown", "workspace"]
+    );
+}
+
+#[test]
+fn a_failed_scrollback_save_still_writes_the_workspace() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&writes);
+    let persistence = test_persistence_with_scrollback(
+        runtime.handle(),
+        true,
+        move |_| {
+            recorded.lock().expect("writes").push("workspace");
+            Box::pin(async { Ok(()) })
+        },
+        |_| Box::pin(async { Err("the scrollback disk is full".to_string()) }),
+    );
+
+    runtime
+        .block_on(
+            persistence
+                .flush_with_scrollback(saved_snapshot("tab-1"), vec![scrollback("tab-1", "shown")]),
+        )
+        .expect("a snapshot failure must not stop the workspace write");
+
+    assert_eq!(*writes.lock().expect("writes"), ["workspace"]);
+}
+
+#[test]
 fn a_disabled_workspace_keeps_state_in_memory_without_writing() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
@@ -842,6 +971,54 @@ fn the_quit_fallback_flushes_the_latest_published_workspace() {
     assert_eq!(*writes.lock().expect("writes"), ["tab-2"]);
 }
 
+#[test]
+fn the_quit_flush_carries_the_final_scrollback_with_the_latest_workspace() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let saves = Arc::new(Mutex::new(Vec::<String>::new()));
+    let workspace_saves = Arc::clone(&saves);
+    let scrollback_saves = Arc::clone(&saves);
+    let persistence = test_persistence_with_scrollback(
+        runtime.handle(),
+        true,
+        move |snapshot| {
+            workspace_saves
+                .lock()
+                .expect("saves")
+                .push(format!("workspace:{}", snapshot.tabs[0].id));
+            Box::pin(async { Ok(()) })
+        },
+        move |snapshots| {
+            let mut saves = scrollback_saves.lock().expect("saves");
+            for snapshot in snapshots {
+                saves.push(format!("snapshot:{}:{}", snapshot.tab_id, snapshot.content));
+            }
+            drop(saves);
+            Box::pin(async { Ok(()) })
+        },
+    );
+    persistence.publish_with_scrollback(
+        Some(saved_snapshot("tab-1")),
+        vec![scrollback("tab-1", "debounced")],
+    );
+    persistence.publish_with_scrollback(
+        Some(saved_snapshot("tab-2")),
+        vec![scrollback("tab-2", "debounced")],
+    );
+
+    runtime
+        .block_on(persistence.flush_latest_with_scrollback(vec![scrollback("tab-2", "final")]))
+        .expect("quit flush");
+
+    assert_eq!(
+        *saves.lock().expect("saves"),
+        ["snapshot:tab-2:final", "workspace:tab-2"]
+    );
+}
+
 #[gpui_kit::test]
 fn repeated_changes_coalesce_into_one_debounced_write(cx: &mut TestAppContext) {
     let writes = Arc::new(Mutex::new(Vec::new()));
@@ -870,33 +1047,159 @@ fn repeated_changes_coalesce_into_one_debounced_write(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn close_flushes_the_workspace_before_geometry_and_removes_the_window(cx: &mut TestAppContext) {
-    let writes = Arc::new(Mutex::new(Vec::new()));
+fn a_debounced_workspace_save_includes_the_live_scrollback(cx: &mut TestAppContext) {
+    let saves = Arc::new(Mutex::new(Vec::<String>::new()));
     let (notified, notifications) = mpsc::channel();
-    let (_runtime, root, visual) = test_workspace(cx, Arc::clone(&writes), notified);
+    let runtime = test_runtime();
+    let workspace_saves = Arc::clone(&saves);
+    let scrollback_saves = Arc::clone(&saves);
+    let workspace_notified = notified.clone();
+    let scrollback_notified = notified;
+    let persistence = test_persistence_with_scrollback(
+        runtime._runtime.handle(),
+        true,
+        move |_| {
+            workspace_saves
+                .lock()
+                .expect("saves")
+                .push("workspace".to_string());
+            let _ = workspace_notified.send(());
+            Box::pin(async { Ok(()) })
+        },
+        move |snapshots| {
+            let mut saves = scrollback_saves.lock().expect("saves");
+            for snapshot in snapshots {
+                saves.push(format!("snapshot:{}:{}", snapshot.tab_id, snapshot.content));
+            }
+            drop(saves);
+            let _ = scrollback_notified.send(());
+            Box::pin(async { Ok(()) })
+        },
+    );
+    let geometry_queue = SaveQueue::start(runtime._runtime.handle(), Arc::new(|_| Ok(())));
+    let (_runtime, root, visual) =
+        test_window_with_savers(cx, runtime, persistence, geometry_queue);
+    let session = visual.update(|_, cx| {
+        root.read(cx)
+            .tabs
+            .active()
+            .binding
+            .as_ref()
+            .and_then(|binding| binding.session())
+            .expect("the startup session")
+    });
+    let active_id = visual.update(|_, cx| root.read(cx).tabs.active().saved_id().to_string());
+    session.model().write(b"DEBOUNCED-SNAPSHOT\r\n");
+
+    visual.update(|_, cx| {
+        root.update(cx, |workspace, cx| {
+            assert!(workspace.mark_workspace_dirty(cx));
+        });
+    });
+    visual.run_until_parked();
+    visual
+        .cx
+        .executor()
+        .advance_clock(SAVE_DEBOUNCE + Duration::from_millis(1));
+    visual.run_until_parked();
+    notifications
+        .recv_timeout(Duration::from_secs(2))
+        .expect("scrollback save");
+    notifications
+        .recv_timeout(Duration::from_secs(2))
+        .expect("workspace save");
+    visual.run_until_parked();
+
+    let saves = saves.lock().expect("saves");
+    assert_eq!(
+        saves.len(),
+        2,
+        "expected one snapshot and one workspace: {saves:?}"
+    );
+    assert!(
+        saves[0].starts_with(&format!("snapshot:{active_id}:")),
+        "{:?}",
+        saves[0]
+    );
+    assert!(saves[0].contains("DEBOUNCED-SNAPSHOT"), "{:?}", saves[0]);
+    assert_eq!(saves[1], "workspace");
+}
+
+#[gpui_kit::test]
+fn close_flushes_the_live_scrollback_before_workspace_and_geometry(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::<String>::new()));
+    let snapshots = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let runtime = test_runtime();
+    let workspace_writes = Arc::clone(&writes);
+    let scrollback_writes = Arc::clone(&writes);
+    let saved_snapshots = Arc::clone(&snapshots);
+    let persistence = test_persistence_with_scrollback(
+        runtime._runtime.handle(),
+        true,
+        move |_| {
+            workspace_writes
+                .lock()
+                .expect("writes")
+                .push("workspace".to_string());
+            Box::pin(async { Ok(()) })
+        },
+        move |saved| {
+            let mut writes = scrollback_writes.lock().expect("writes");
+            let mut snapshots = saved_snapshots.lock().expect("snapshots");
+            for snapshot in saved {
+                writes.push("snapshot".to_string());
+                snapshots.push((snapshot.tab_id, snapshot.content));
+            }
+            drop(snapshots);
+            drop(writes);
+            Box::pin(async { Ok(()) })
+        },
+    );
+    let geometry_writes = Arc::clone(&writes);
+    let geometry_queue = SaveQueue::start(
+        runtime._runtime.handle(),
+        Arc::new(move |_| {
+            geometry_writes
+                .lock()
+                .expect("writes")
+                .push("geometry".to_string());
+            Ok(())
+        }),
+    );
+    let (_runtime, root, visual) =
+        test_window_with_savers(cx, runtime, persistence, geometry_queue);
+    let session = visual.update(|_, cx| {
+        root.read(cx)
+            .tabs
+            .active()
+            .binding
+            .as_ref()
+            .and_then(|binding| binding.session())
+            .expect("the startup session")
+    });
+    let active_id = visual.update(|_, cx| root.read(cx).tabs.active().saved_id().to_string());
+    session.model().write(b"CLOSE-SNAPSHOT\r\n");
 
     visual.update(|window, cx| {
         root.update(cx, |workspace, cx| {
             assert!(!workspace.begin_close(window, cx));
         });
     });
+    wait_for_window_close(visual);
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while (writes.lock().expect("writes").len() < 2 || !visual.cx.windows().is_empty())
-        && Instant::now() < deadline
-    {
-        visual.run_until_parked();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    notifications
-        .try_recv()
-        .expect("workspace and geometry writes completed");
     assert_eq!(
         *writes.lock().expect("writes"),
-        ["workspace", "geometry"],
-        "the final workspace write must finish before geometry"
+        ["snapshot", "workspace", "geometry"],
+        "the final scrollback must be written before the workspace metadata and geometry"
     );
-    assert!(visual.cx.windows().is_empty());
+    let snapshots = snapshots.lock().expect("snapshots");
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].0, active_id);
+    assert!(
+        snapshots[0].1.contains("CLOSE-SNAPSHOT"),
+        "{:?}",
+        snapshots[0].1
+    );
 }
 
 #[gpui_kit::test]

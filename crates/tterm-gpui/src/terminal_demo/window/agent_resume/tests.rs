@@ -6,8 +6,13 @@ use std::time::Duration;
 use tterm_core::agent_status::{
     AgentReport, AgentReportState, AgentResumeSession, AgentScope, AgentTrackerRegistry,
 };
+use tterm_core::config::AppConfig;
+use tterm_core::core::agent_resume::{ResumeRequest, build_resume_command};
+use tterm_core::workspace::tab::Tab;
 
 use crate::terminal_demo::binding::scoped::ConnectionState;
+use crate::terminal_demo::window::failed_tab::saved_agent_resume;
+use crate::terminal_demo::window::session_workspace::launch::launch_for_tab;
 
 use super::controller::{is_terminal_reply, ready_to_resume, resume_agent, should_resume};
 use super::state::{Capture, NoticeReason, PROMPT_TIMEOUT, Restore};
@@ -18,6 +23,25 @@ fn session(agent: &str, id: &str, cwd: Option<&str>) -> AgentResumeSession {
         session_id: id.to_string(),
         cwd: cwd.map(str::to_owned),
     }
+}
+
+/// A saved local tab carrying `resume` exactly as the workspace write stores it.
+fn saved_local_tab(resume: Option<serde_json::Value>) -> Tab {
+    let mut connection = serde_json::json!({
+        "type": "terminal",
+        "terminalShell": "auto",
+        "cwd": "/work",
+    });
+    if let Some(resume) = resume {
+        connection["agentResume"] = resume;
+    }
+    serde_json::from_value(serde_json::json!({
+        "id": "tab-1",
+        "title": "Claude",
+        "type": "terminal",
+        "connection": connection,
+    }))
+    .expect("saved local tab")
 }
 
 fn report(
@@ -302,4 +326,125 @@ fn command_started_keeps_a_waiting_restore_from_sending() {
     restore.prompt();
     restore.command_started();
     assert!(!restore.wants_send());
+}
+
+#[test]
+fn a_claude_report_round_trips_to_its_resume_command() {
+    let session_id = "0b28e9a1-6998-4191-8e2b-aed9275e28ab";
+    // A direct report is what the tab captures while Claude Code runs.
+    let mut capture = Capture::new(None, Some(Arc::new(AgentTrackerRegistry::new())));
+    let saved = capture
+        .report(
+            &report(
+                "claude",
+                AgentReportState::Processing,
+                session_id,
+                AgentScope::Direct,
+                Some("/work dir"),
+            ),
+            1_000,
+        )
+        .flatten()
+        .expect("captured Claude session");
+    assert_eq!(saved, session("claudeCode", session_id, Some("/work dir")));
+
+    // The workspace write stores the record through the tab connection;
+    // serialize the whole tab so the canonical JSON is exercised too.
+    let tab = saved_local_tab(Some(
+        serde_json::to_value(&saved).expect("serialize the resume record"),
+    ));
+    let encoded = serde_json::to_string(&tab).expect("serialize the saved tab");
+    let decoded: Tab = serde_json::from_str(&encoded).expect("decode the saved tab");
+
+    let launch = launch_for_tab(&decoded, &AppConfig::default());
+    assert!(launch.is_restored());
+    assert!(launch.may_resume_agent());
+    let restored = saved_agent_resume(launch.saved()).expect("restored resume record");
+    assert_eq!(restored, saved);
+    assert!(should_resume(
+        launch.is_restored(),
+        launch.may_resume_agent(),
+        true
+    ));
+
+    let mut restore = Restore::waiting(restored.clone());
+    assert_eq!(restore.ready(Some("bash"), true), None);
+    restore.prompt();
+    assert!(restore.wants_send(), "a known shell at its prompt resumes");
+
+    let shell = restore.shell().expect("detected shell");
+    let command_agent = resume_agent(&restored.agent).expect("Claude Code");
+    assert_eq!(
+        build_resume_command(&ResumeRequest {
+            agent: command_agent,
+            session_id: &restored.session_id,
+            cwd: restored.cwd.as_deref().unwrap_or_default(),
+            shell,
+        }),
+        Some(
+            "cd -- '/work dir' && claude --resume '0b28e9a1-6998-4191-8e2b-aed9275e28ab'"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn missing_or_malformed_resume_data_restores_the_tab_without_a_resume() {
+    for resume in [
+        serde_json::json!(null),
+        serde_json::json!("claudeCode"),
+        serde_json::json!({}),
+        serde_json::json!({"agent": "claudeCode"}),
+        serde_json::json!({"agent": "claudeCode", "sessionId": 42}),
+        serde_json::json!({"agent": "claudeCode", "sessionId": "abc-123", "cwd": 7}),
+        serde_json::json!({"agent": ["claudeCode"], "sessionId": "abc-123"}),
+    ] {
+        let tab = saved_local_tab(Some(resume.clone()));
+        let launch = launch_for_tab(&tab, &AppConfig::default());
+        assert!(launch.is_restored(), "{resume}");
+        assert!(launch.may_resume_agent(), "{resume}");
+        let restored = saved_agent_resume(launch.saved());
+        assert_eq!(restored, None, "{resume}");
+        assert!(
+            !should_resume(restored.is_some(), launch.may_resume_agent(), true),
+            "{resume}"
+        );
+    }
+
+    let launch = launch_for_tab(&saved_local_tab(None), &AppConfig::default());
+    assert!(launch.is_restored());
+    assert!(launch.may_resume_agent());
+    assert_eq!(saved_agent_resume(launch.saved()), None);
+    assert_eq!(
+        launch
+            .connection_options()
+            .expect("the ordinary local tab still opens")
+            .connection_type
+            .as_deref(),
+        Some("terminal")
+    );
+}
+
+#[test]
+fn unknown_agents_and_unsafe_values_build_no_resume_command() {
+    for resume in [
+        session("opencode", "abc-123", Some("/work")),
+        session("claudeCode", "abc; rm -rf ~", Some("/work")),
+        session("claudeCode", "abc-123", Some("/work\nrm -rf ~")),
+    ] {
+        let tab = saved_local_tab(Some(
+            serde_json::to_value(&resume).expect("serialize the resume record"),
+        ));
+        let launch = launch_for_tab(&tab, &AppConfig::default());
+        let restored = saved_agent_resume(launch.saved()).expect("well-formed saved fields");
+        let command = resume_agent(&restored.agent).and_then(|agent| {
+            build_resume_command(&ResumeRequest {
+                agent,
+                session_id: &restored.session_id,
+                cwd: restored.cwd.as_deref().unwrap_or_default(),
+                shell: "bash",
+            })
+        });
+        assert_eq!(command, None, "{resume:?}");
+    }
 }

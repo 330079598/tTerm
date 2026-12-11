@@ -151,6 +151,12 @@ impl Controller {
         self.core.notice()
     }
 
+    /// The record this controller was restored with, for tests.
+    #[cfg(test)]
+    pub(crate) fn restored_session(&self) -> Option<AgentResumeSession> {
+        self.core.state.borrow().restore.resume().cloned()
+    }
+
     /// Sends the saved resume command after the user asked for it.
     pub(crate) fn resume_manually(&mut self, cx: &mut Context<Prototype>) {
         if self.core.send(true) {

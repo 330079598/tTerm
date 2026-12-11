@@ -1,15 +1,15 @@
 use std::collections::BTreeMap;
-use std::collections::hash_map::DefaultHasher;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use tterm_core::session_restore::scrollback::{ScrollbackSnapshot, write_snapshots};
+use tterm_core::session_restore::scrollback::{
+    ScrollbackSnapshot, read_legacy_snapshot, write_snapshots,
+};
 use tterm_core::session_restore::workspace::{WorkspaceSnapshot, encode_session};
 use tterm_core::session_restore::write_session;
 use tterm_terminal::color::{Color, NamedColor};
@@ -89,6 +89,11 @@ fn seed(config: &Path) -> PathBuf {
                 tab_id: "legacy-three".into(),
                 content: HOSTILE.into(),
             },
+            // A tab that is no longer in the workspace must survive untouched.
+            ScrollbackSnapshot {
+                tab_id: "not-open".into(),
+                content: "unowned Tauri history\n".into(),
+            },
         ],
     )
     .unwrap();
@@ -101,8 +106,6 @@ fn seed(config: &Path) -> PathBuf {
     let huge = fs::File::create(dir.join("legacy-huge.gz")).unwrap();
     huge.set_len(32 * 1024 * 1024 + 1).unwrap();
     drop(huge);
-    // A tab that is no longer in the workspace must survive untouched.
-    fs::write(dir.join("not-open.gz"), b"preserve this file").unwrap();
     let shell = if cfg!(windows) { "cmd" } else { "auto" };
     let snapshot = WorkspaceSnapshot {
         tabs: TABS
@@ -128,17 +131,6 @@ fn contents(dir: &Path) -> BTreeMap<OsString, Vec<u8>> {
         .map(|entry| {
             let entry = entry.unwrap();
             (entry.file_name(), fs::read(entry.path()).unwrap())
-        })
-        .collect()
-}
-
-fn hashes(files: &BTreeMap<OsString, Vec<u8>>) -> BTreeMap<OsString, u64> {
-    files
-        .iter()
-        .map(|(name, bytes)| {
-            let mut hasher = DefaultHasher::new();
-            bytes.hash(&mut hasher);
-            (name.clone(), hasher.finish())
         })
         .collect()
 }
@@ -341,7 +333,10 @@ fn assert_restored(sessions: &[(String, Arc<Session>)]) {
 
 /// Types into the new session and proves its output lands below the banner
 /// without the history being replayed into the shell.
-fn assert_new_output_follows(visual: &mut VisualTestContext, sessions: &[(String, Arc<Session>)]) {
+fn assert_new_output_follows(
+    visual: &mut VisualTestContext,
+    sessions: &[(String, Arc<Session>)],
+) -> &'static str {
     let session = session_of(sessions, "legacy-one");
     let (probe, marker) = if cfg!(windows) {
         ("echo P219-%OS%\r\n", "P219-Windows_NT")
@@ -373,14 +368,7 @@ fn assert_new_output_follows(visual: &mut VisualTestContext, sessions: &[(String
         1,
         "the history was replayed into the PTY"
     );
-}
-
-fn assert_unchanged(dir: &Path, before: &BTreeMap<OsString, Vec<u8>>) {
-    let after = contents(dir);
-    assert_eq!(hashes(&after), hashes(before), "a snapshot changed");
-    assert_eq!(after, *before, "a snapshot was added or removed");
-    assert!(after.contains_key(OsStr::new("not-open.gz")));
-    assert!(!after.contains_key(OsStr::new("legacy-missing.gz")));
+    marker
 }
 
 #[gpui_kit::test]
@@ -402,9 +390,34 @@ fn legacy_snapshot_startup(cx: &mut TestAppContext) {
     let (view, visual) = open_startup(cx, &mut runtime, workspace, shell);
     let sessions = visual.update(|_, cx| restored_sessions(&view, cx));
     assert_restored(&sessions);
-    assert_new_output_follows(visual, &sessions);
+    let marker = assert_new_output_follows(visual, &sessions);
+    visual.update(|_, cx| view.read(cx).publish_workspace(cx));
     handle.block_on(persistence.flush_latest()).unwrap();
-    assert_unchanged(&dir, &before);
+
+    let after = contents(&dir);
+    for name in before.keys() {
+        assert!(
+            after.contains_key(name),
+            "{} was pruned",
+            name.to_string_lossy()
+        );
+    }
+    let unowned = OsString::from("not-open.gz");
+    assert_eq!(
+        after.get(&unowned),
+        before.get(&unowned),
+        "an unowned snapshot changed"
+    );
+    let unowned =
+        read_legacy_snapshot(&dir, "not-open").expect("the unowned Tauri snapshot stays readable");
+    assert_eq!(unowned.content, "unowned Tauri history\n");
+    let restored = read_legacy_snapshot(&dir, "legacy-one")
+        .expect("the GPUI snapshot is readable through the old reader");
+    assert!(
+        restored.content.contains(marker),
+        "the saved content is stale: {:?}",
+        restored.content
+    );
     visual.update(|window, _| window.remove_window());
 }
 
