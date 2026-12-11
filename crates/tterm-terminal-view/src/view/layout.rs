@@ -166,6 +166,28 @@ mod tests {
     }
 
     #[test]
+    fn top_alignment_leaves_the_partial_row_below_the_grid() {
+        let content = Bounds {
+            origin: point(px(30.0), px(30.0)),
+            size: size(px(782.0), px(601.0)),
+        };
+        // 601 px holds 37 whole rows, so nine pixels are left over.
+        let grid = super::super::font::grid_for(
+            content.size.width,
+            content.size.height,
+            &metrics(),
+            false,
+        );
+        assert_eq!(grid.screen_lines, 37);
+
+        let origin = grid_origin(content, grid, &metrics(), false, 1.0);
+        assert_eq!(origin.y, content.origin.y);
+        let grid_bottom = origin.y + px(grid.screen_lines as f32 * metrics().cell_height);
+        assert_eq!(grid_bottom, px(622.0));
+        assert_eq!((content.bottom() - grid_bottom).as_f32(), 9.0);
+    }
+
+    #[test]
     fn tiny_views_clamp_the_insets_instead_of_leaving_the_element() {
         let tiny = Bounds {
             origin: point(px(0.0), px(0.0)),

@@ -293,13 +293,77 @@ fn damaged_rows(damage: &Damage, line_count: usize) -> Vec<bool> {
 }
 
 /// Whether the viewport should sit at the bottom of the element.
+///
+/// An ordinary shell keeps its prompt on the bottom edge once it has written
+/// to the last row, so the partial row's leftover pixels stay above the grid.
+/// A full-screen program owns every row and draws from the top, as xterm.js
+/// does; anchoring the alternate screen at the bottom would instead push the
+/// leftover above its first row and leave the gap the Tauri build lacks.
 pub(crate) fn bottom_anchored(snapshot: &tterm_terminal::snapshot::Snapshot) -> bool {
-    snapshot.bottom_line_occupied() || snapshot.modes().contains(Modes::ALT_SCREEN)
+    !snapshot.modes().contains(Modes::ALT_SCREEN) && snapshot.bottom_line_occupied()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{point, px, size};
+    use tterm_terminal::grid::{CellSize, GridSize};
+    use tterm_terminal::terminal::{Config, Terminal};
+
+    fn model() -> Terminal {
+        Terminal::new(
+            Config::default(),
+            GridSize::new(20, 5),
+            CellSize::new(8, 16),
+        )
+    }
+
+    #[test]
+    fn an_alt_screen_is_top_aligned_even_when_its_bottom_line_is_occupied() {
+        let model = model();
+        model.write(b"\x1b[?1049h\x1b[5;1Hstatus");
+        let snapshot = model.snapshot();
+        assert!(snapshot.modes().contains(Modes::ALT_SCREEN));
+        assert!(snapshot.bottom_line_occupied());
+        assert!(!bottom_anchored(&snapshot));
+    }
+
+    #[test]
+    fn an_ordinary_shell_anchors_only_once_its_bottom_line_is_occupied() {
+        let model = model();
+        model.write(b"prompt");
+        assert!(!bottom_anchored(&model.snapshot()));
+
+        model.write(b"\x1b[5;1H$");
+        assert!(bottom_anchored(&model.snapshot()));
+    }
+
+    #[test]
+    fn an_alt_screen_leaves_the_partial_row_below_the_grid() {
+        let model = model();
+        model.write(b"\x1b[?1049h");
+        let snapshot = model.snapshot();
+        let content = Bounds {
+            origin: point(px(20.0), px(30.0)),
+            size: size(px(160.0), px(85.0)),
+        };
+        let metrics = super::super::font::CellGeometry {
+            cell_width: 8.0,
+            cell_height: 16.0,
+            font_size: 14.0,
+            baseline: 12.0,
+            scale_factor: 1.0,
+        };
+        let grid =
+            super::super::font::grid_for(content.size.width, content.size.height, &metrics, false);
+        assert_eq!(grid.screen_lines, 5, "85 px holds five whole rows");
+
+        let origin =
+            super::layout::grid_origin(content, grid, &metrics, bottom_anchored(&snapshot), 1.0);
+        assert_eq!(origin.y, content.origin.y);
+        let grid_bottom = origin.y + px(grid.screen_lines as f32 * metrics.cell_height);
+        assert_eq!((content.bottom() - grid_bottom).as_f32(), 5.0);
+    }
 
     #[test]
     fn full_damage_marks_every_row() {

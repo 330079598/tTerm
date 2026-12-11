@@ -15,6 +15,7 @@ use gpui_kit::{
     AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, point, px, size,
 };
 use tterm_terminal::grid::{CellSize, GridSize};
+use tterm_terminal::mode::Modes;
 use tterm_terminal::terminal::{Config, Scroll, Terminal};
 
 use super::layout::TerminalPadding;
@@ -349,6 +350,37 @@ fn padding_fits_the_grid_and_a_live_change_refits_the_model(cx: &mut TestAppCont
         assert_eq!(
             view.model().grid_size(),
             view.grid_size().expect("the grid")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn an_alternate_screen_frame_starts_at_the_content_top(cx: &mut TestAppContext) {
+    let (handle, view) = open_window(cx);
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("render the first frame");
+
+    // One pixel of bottom padding leaves a 599 px content height. That is
+    // prime, so no measured cell height divides it and a partial row remains.
+    view.update(cx, |view, cx| {
+        view.set_padding(TerminalPadding::new(0, 0, 1), cx);
+        view.terminal.write(b"\x1b[?1049h\x1b[999;1Hfull screen");
+    });
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("render the alternate screen");
+
+    view.read_with(cx, |view, _| {
+        let content = view.content_bounds().expect("a content rectangle");
+        let metrics = view.cell_geometry().expect("measured metrics");
+        let grid = view.grid_size().expect("the fitted grid");
+        let origin = view.input_origin.expect("the grid origin");
+        assert!(view.model().snapshot().modes().contains(Modes::ALT_SCREEN));
+
+        assert_eq!(origin.y, content.origin.y);
+        let grid_bottom = origin.y + px(grid.screen_lines as f32 * metrics.cell_height);
+        assert!(
+            grid_bottom < content.bottom(),
+            "the unused partial row belongs below the grid"
         );
     });
 }
