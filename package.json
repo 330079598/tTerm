@@ -13,6 +13,7 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "tauri:dev:linux": "GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 tauri dev --config src-tauri/tauri.dev.conf.json",
+    "package:windows:inno": "pwsh -NoProfile -File scripts/packaging/inno/build-installer.ps1",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
     "format": "prettier --write src",

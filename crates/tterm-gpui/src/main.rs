@@ -4,6 +4,13 @@
 //! `AppServices` for a local or saved SSH session. See
 //! [`tterm_gpui::terminal_demo`].
 
+// An installed release build must not open a console window beside its own
+// window, while debug builds keep the console so `eprintln!` diagnostics stay
+// visible. The ConPTY console-reset helper and the installer request still work
+// either way, because they attach to the console they target instead of needing
+// one of their own.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 fn main() {
     // Resetting a ConPTY's console starts this executable as a short-lived
     // helper, so it must answer before any window, database or lock exists.
