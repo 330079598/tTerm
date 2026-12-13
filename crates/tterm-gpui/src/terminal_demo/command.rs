@@ -433,7 +433,6 @@ fn local_options(
         terminal_shell: Some(shell),
         terminal_shell_custom_path: custom_path,
         terminal_shell_custom_args: custom_args,
-        session_log: Some("never".to_string()),
         ..PtyConnectionOptions::default()
     })
 }
@@ -556,8 +555,8 @@ mod quick;
 #[cfg(test)]
 mod tests {
     use super::{
-        CommandSpec, join_arguments, select_saved_profile_by_id, select_saved_profile_by_name,
-        select_saved_profile_from_cli,
+        CommandSpec, join_arguments, local_options, select_saved_profile_by_id,
+        select_saved_profile_by_name, select_saved_profile_from_cli,
     };
     use tterm_core::profiles::types::SavedProfile;
 
@@ -697,6 +696,19 @@ mod tests {
                 .as_deref()
                 .is_some_and(|value| value.contains("two words"))
         );
+    }
+
+    #[test]
+    fn local_options_leave_the_session_log_policy_to_the_config() {
+        // `None` is `SessionLogPolicy::Default`, so a shell started from the
+        // command line follows the user's logging setting instead of pinning
+        // logging off for every such tab.
+        let shell = local_options(None, &[]).expect("local shell options");
+        assert_eq!(shell.session_log, None);
+
+        let program = local_options(Some(&"vim".to_string()), &args(&["notes.txt"]))
+            .expect("program options");
+        assert_eq!(program.session_log, None);
     }
 
     #[test]

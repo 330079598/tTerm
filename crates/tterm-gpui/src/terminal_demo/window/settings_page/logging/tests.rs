@@ -16,13 +16,18 @@ use gpui_kit::{
 };
 use tterm_core::config::AppConfig;
 use tterm_core::config::logging_file::LoggingSettingsEdit;
+use tterm_core::events::recording::RecordingEventSink;
 use tterm_core::events::session_log::TerminalLogStatus;
+use tterm_core::i18n::keys;
 use tterm_core::i18n::language::Language;
+use tterm_core::session_log::{LogContext, SessionLogState};
+use tterm_platform::PlatformFuture;
+use tterm_platform::open::{ApplicationChoice, OpenTargets};
 use tterm_ui::tokens::palette::DARK;
 
 use super::dialogs::{CANCEL_BUTTON_ID, CONFIRM_BUTTON_ID};
 use super::fields::LoggingField;
-use super::status::{LoggingBackend, OpenDirectoryFuture, StatusFuture};
+use super::status::{LiveLoggingBackend, LoggingBackend, OpenDirectoryFuture, StatusFuture};
 use super::*;
 use crate::config_state::ConfigState;
 use crate::config_state::logging::LoggingSettingsWriter;
@@ -384,6 +389,125 @@ fn a_failed_write_shows_the_writers_message(cx: &mut TestAppContext) {
         assert_eq!(setting.read(cx).error(), Some("disk is full"));
         assert!(!saved(&config, cx).terminal_log_compress);
     });
+}
+
+#[gpui_kit::test]
+fn a_template_that_is_too_deep_shows_the_folder_limit(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, _config, setting) =
+        editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+
+    click(visual, LoggingField::NameTemplate.input_id());
+    replace_field(visual, "a/b/c/d/e/f/g");
+    press(visual, "enter");
+    render(visual);
+
+    visual.update(|_, cx| {
+        let message = setting
+            .read(cx)
+            .field_error(LoggingField::NameTemplate)
+            .expect("the depth limit is explained");
+        assert!(
+            message.contains('5'),
+            "the message fills in the folder limit instead of the raw key: {message}"
+        );
+        assert_ne!(
+            message,
+            keys::logging_settings::NAME_TOO_DEEP.as_str(),
+            "the refusal is translated rather than the key itself"
+        );
+    });
+    assert!(written(&writes).is_empty());
+}
+
+#[gpui_kit::test]
+fn the_saved_logs_row_asks_the_window_for_the_library(cx: &mut TestAppContext) {
+    let (_runtime, _config, setting) = editor(
+        cx,
+        english_config(),
+        recording_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&events);
+    cx.update(|cx| {
+        cx.subscribe(&setting, move |_, event: &LoggingSettingEvent, _| {
+            recorded.lock().expect("logging events").push(event.clone());
+        })
+        .detach();
+    });
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    assert!(
+        visual.debug_bounds(BROWSE_ROW_ID).is_some(),
+        "the saved-logs row is rendered"
+    );
+
+    click(visual, BROWSE_BUTTON_ID);
+
+    assert_eq!(
+        *events.lock().expect("logging events"),
+        vec![LoggingSettingEvent::OpenLogLibrary]
+    );
+}
+
+/// Opens nothing, so a retry test never starts the system file manager.
+struct UnopenedTargets;
+
+impl OpenTargets for UnopenedTargets {
+    fn open_url(&self, _url: String) -> PlatformFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn open_file(&self, _path: PathBuf) -> PlatformFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn reveal(&self, _path: PathBuf) -> PlatformFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn open_with(&self, _program: String, _path: PathBuf) -> PlatformFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn choose_application(&self, _path: PathBuf) -> PlatformFuture<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn applications_for(&self, _file_name: String) -> PlatformFuture<'_, Vec<ApplicationChoice>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn application_icons(
+        &self,
+        _programs: Vec<String>,
+    ) -> PlatformFuture<'_, std::collections::HashMap<String, Option<Vec<u8>>>> {
+        Box::pin(async { Ok(std::collections::HashMap::new()) })
+    }
+}
+
+#[gpui_kit::test]
+async fn the_live_backend_retries_off_the_gpui_executor(cx: &mut TestAppContext) {
+    // Awaiting another runtime's answer parks the GPUI executor, which a test
+    // has to allow first.
+    cx.executor().allow_parking();
+    let runtime = runtime();
+    let log = LogContext {
+        state: Arc::new(SessionLogState::default()),
+        events: Arc::new(RecordingEventSink::default()),
+    };
+    let backend =
+        LiveLoggingBackend::for_test(runtime.handle().clone(), log, Arc::new(UnopenedTargets));
+
+    // The service moves its work to a blocking pool, so awaiting it straight
+    // on the GPUI executor would panic without a Tokio reactor. The backend
+    // spawns it on the shared runtime instead, and a failure still reaches the
+    // page as a message rather than a panic.
+    if let Err(message) = backend.retry().await {
+        assert!(!message.is_empty(), "a failure carries a message");
+    }
 }
 
 /// A backend that reports one fixed status, so the card's figures can be read

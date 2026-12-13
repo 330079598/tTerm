@@ -1,23 +1,69 @@
-//! The left column of the log library: every logged session, newest first.
+//! The left column of the log library: filter input and logged sessions, newest first.
 
+use gpui_kit::component::Size;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, Role, Stateful, div, px};
+use gpui_kit::{AnyElement, Context, Div, Entity, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::data::{LogEntry, format_size};
 use super::model::LoadState;
 use super::{
-    LIST_EMPTY_ID, LIST_ERROR_ID, LIST_ID, LIST_LOADING_ID, LIST_RETRY_ID, LogLibrary, row_id,
+    FILTER_ID, LIST_EMPTY_ID, LIST_ERROR_ID, LIST_ID, LIST_LOADING_ID, LIST_NO_MATCH_ID,
+    LIST_RETRY_ID, LogLibrary, row_id,
 };
 
-/// The list column, including its loading, empty and failure states.
-pub(super) fn render(library: &LogLibrary, cx: &mut Context<LogLibrary>) -> AnyElement {
+/// Lazily builds the list filter input on the first frame that needs a window.
+fn ensure_filter_input(
+    library: &mut LogLibrary,
+    window: &mut Window,
+    cx: &mut Context<LogLibrary>,
+) -> Entity<InputState> {
+    if let Some(state) = &library.filter_input {
+        return state.clone();
+    }
+    let placeholder = library.text(cx, keys::log_library::FILTER);
+    let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+    library._filter_sub =
+        Some(
+            cx.subscribe_in(&state, window, |library, input, event, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    library.filter = input.read(cx).value().to_string();
+                    cx.notify();
+                }
+            }),
+        );
+    library.filter_input = Some(state.clone());
+    state
+}
+
+/// The list column, including its filter, loading, empty and failure states.
+pub(super) fn render(
+    library: &mut LogLibrary,
+    window: &mut Window,
+    cx: &mut Context<LogLibrary>,
+) -> AnyElement {
     let theme = library.theme;
     let colors = theme.colors;
+    let filter_state = ensure_filter_input(library, window, cx);
+    let filter_box = div().px(px(8.0)).pt(px(8.0)).pb(px(4.0)).child(
+        input(
+            &filter_state,
+            InputOptions {
+                theme: Some(theme),
+                size: Size::Small,
+                height: 30.0,
+                ..InputOptions::default()
+            },
+        )
+        .id(FILTER_ID)
+        .debug_selector(|| FILTER_ID.to_string()),
+    );
     let local = library.text(cx, keys::log_library::LOCAL);
     let unknown = library.text(cx, keys::log_library::UNKNOWN_TIME);
     let recording = library.text(cx, keys::log_library::RECORDING);
@@ -31,7 +77,7 @@ pub(super) fn render(library: &LogLibrary, cx: &mut Context<LogLibrary>) -> AnyE
         .min_h(px(0.0))
         .overflow_y_scroll()
         .px(px(8.0))
-        .py(px(8.0))
+        .py(px(4.0))
         .role(Role::ListBox);
     match &library.load_state {
         LoadState::Loading if library.entries.is_empty() => {
@@ -91,15 +137,44 @@ pub(super) fn render(library: &LogLibrary, cx: &mut Context<LogLibrary>) -> AnyE
             );
         }
         _ => {
-            for entry in &library.entries {
-                let selected = library.selected.as_deref() == Some(entry.id.as_str());
-                list = list.child(row(
-                    library, entry, selected, &local, &unknown, &recording, cx,
-                ));
+            let filtered: Vec<&LogEntry> = library
+                .entries
+                .iter()
+                .filter(|entry| entry.matches_filter(&library.filter))
+                .collect();
+            if filtered.is_empty() {
+                list = list.child(
+                    div()
+                        .id(LIST_NO_MATCH_ID)
+                        .debug_selector(|| LIST_NO_MATCH_ID.to_string())
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(6.0))
+                        .p(px(12.0))
+                        .text_size(px(12.0))
+                        .line_height(px(18.0))
+                        .text_color(hsla(colors.muted_foreground, 1.0))
+                        .child(library.text(cx, keys::log_library::NO_MATCH)),
+                );
+            } else {
+                for entry in filtered {
+                    let selected = library.selected.as_deref() == Some(entry.id.as_str());
+                    list = list.child(row(
+                        library, entry, selected, &local, &unknown, &recording, cx,
+                    ));
+                }
             }
         }
     }
-    list.into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(filter_box)
+        .child(list)
+        .into_any_element()
 }
 
 /// One session row: its title, target, start and size.

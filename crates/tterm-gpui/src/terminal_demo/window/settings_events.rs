@@ -73,6 +73,7 @@ impl Prototype {
                 self.push_toast(variant, message, description, cx);
             }
             SettingsPageEvent::OpenUrl(url) => (self.factory.link_opener)(url, cx),
+            SettingsPageEvent::OpenLogLibrary => self.open_log_library(None, cx),
         }
     }
 

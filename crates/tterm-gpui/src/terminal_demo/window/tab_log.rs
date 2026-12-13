@@ -149,10 +149,20 @@ impl Prototype {
         event: &SessionLogEvent,
         cx: &mut Context<Self>,
     ) {
+        // The open Logging page shows the manager's figures, so it follows the
+        // same event the tab marks do.
+        self.ui
+            .settings_page
+            .update(cx, |page, cx| page.apply_session_log_event(event, cx));
         match event {
             SessionLogEvent::Status(status) => {
                 if self.ui.tab_log.apply(status) {
                     cx.notify();
+                }
+                // The open library lists the recordings the status reports, so
+                // it refreshes without being reopened.
+                if let Some(library) = self.log_library.clone() {
+                    library.update(cx, |library, cx| library.on_status_changed(cx));
                 }
             }
             SessionLogEvent::Error(error) => self.report_tab_log_error(error, cx),

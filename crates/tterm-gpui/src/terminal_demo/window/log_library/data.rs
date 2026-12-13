@@ -90,15 +90,33 @@ impl LogEntry {
             .map(|moment| moment.format("%Y-%m-%d %H:%M").to_string())
             .unwrap_or_else(|| unknown.to_string())
     }
+    /// Whether this session matches the list filter, matching `matchesLogFilter`.
+    pub(super) fn matches_filter(&self, query: &str) -> bool {
+        let needle = query.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return true;
+        }
+        [&self.profile, &self.host, &self.username, &self.id]
+            .into_iter()
+            .any(|field| field.to_ascii_lowercase().contains(&needle))
+    }
 }
 
 /// The newest log a tab wrote, if it wrote one.
 ///
-/// The tab id is stored with every row, so the library can answer this without
-/// asking the log service which ids are live. The start time decides, with the
-/// last write breaking a tie, because a restored tab can share its id with an
-/// earlier run on the same connection.
-pub(super) fn find_tab_log<'a>(entries: &'a [LogEntry], tab_id: &str) -> Option<&'a LogEntry> {
+/// Prefers ids recorded for `tab_id` in the current run (newest first), then
+/// falls back to matching `entry.tab_id` by start and modification times, as
+/// `findTabLog` does.
+pub(super) fn find_tab_log<'a>(
+    entries: &'a [LogEntry],
+    tab_id: &str,
+    logged_ids: &[String],
+) -> Option<&'a LogEntry> {
+    for id in logged_ids.iter().rev() {
+        if let Some(entry) = entries.iter().find(|entry| &entry.id == id) {
+            return Some(entry);
+        }
+    }
     entries
         .iter()
         .filter(|entry| entry.tab_id == tab_id)

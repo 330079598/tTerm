@@ -411,6 +411,11 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
         keys::logging_settings::RECORD_INPUT,
         Some(keys::logging_settings::RECORD_INPUT_DESC),
     ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::BROWSE,
+        Some(keys::logging_settings::BROWSE_DESC),
+    ),
     (LOGGING_PAGE_VALUE, keys::logging_settings::STORAGE, None),
     (
         LOGGING_PAGE_VALUE,

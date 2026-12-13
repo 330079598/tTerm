@@ -1,33 +1,35 @@
-//! The session log library: the list of logged sessions and their text.
+//! The session log library: the list of logged sessions, replay and text views.
 //!
 //! The library is one window-level overlay. It reads the same `session_log`
 //! services the Tauri commands use, through [`backend::LogLibraryBackend`],
-//! and the view never touches the filesystem itself. The selected log's
-//! recording is read alongside its text, so the replay view can draw it in a
-//! later step; no control here renders those frames yet, and a raw-only
-//! session still opens, exports and deletes, and says that it has no text to
-//! show.
+//! and the view never touches the filesystem itself. Sessions with a raw log
+//! open in the interactive replay viewer by default and can switch to plain
+//! text when available, while text-only or raw-only sessions fall back cleanly.
 //!
-//! Every entry point is asynchronous: the list, the selected text and every
-//! action answer through `cx.spawn`, so a slow log directory never blocks a
-//! frame. Tests hand the library an in-memory backend instead.
+//! Every entry point is asynchronous: the list, the selected text, the
+//! recording and every action answer through `cx.spawn`, so a slow log
+//! directory never blocks a frame. Tests hand the library an in-memory backend
+//! instead.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Stateful, Task, Window, div,
+    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Stateful, Subscription, Task,
+    Window, div,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::FILE;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use self::data::LogEntry;
-use self::model::{LoadState, LogConfirm, ReplayLoads, TextState};
+use self::model::{LoadState, LogConfirm, LogViewMode, ReplayLoads, TextState};
 use super::Prototype;
 use crate::app_window::chrome::actions::action_button;
 use crate::locale::Locale;
@@ -37,6 +39,7 @@ mod data;
 mod list_pane;
 mod modal;
 mod model;
+mod replay_pane;
 mod text_pane;
 
 #[cfg(test)]
@@ -54,19 +57,38 @@ pub(super) const TRAP_ID: &str = "log-library-trap";
 pub(super) const REFRESH_ID: &str = "log-library-refresh";
 /// The header's Close button.
 pub(super) const CLOSE_ID: &str = "log-library-close";
-/// The scrolling list of sessions.
+/// The scrolling list of sessions and its filter input.
 pub(super) const LIST_ID: &str = "log-library-list";
+pub(super) const FILTER_ID: &str = "log-library-filter";
 /// The list's loading line.
 pub(super) const LIST_LOADING_ID: &str = "log-library-loading";
 /// The list's failure and its Retry button.
 pub(super) const LIST_ERROR_ID: &str = "log-library-error";
 pub(super) const LIST_RETRY_ID: &str = "log-library-retry";
-/// The list's empty state.
+/// The list's empty and no-match states.
 pub(super) const LIST_EMPTY_ID: &str = "log-library-empty";
+pub(super) const LIST_NO_MATCH_ID: &str = "log-library-no-match";
 /// The note that says why a tab has no log or what an action did.
 pub(super) const NOTICE_ID: &str = "log-library-notice";
 /// A failed load, delete, export or reveal.
 pub(super) const ACTION_ERROR_ID: &str = "log-library-action-error";
+/// The detail header's view mode switchers.
+pub(super) const VIEW_REPLAY_ID: &str = "log-library-view-replay";
+pub(super) const VIEW_TEXT_ID: &str = "log-library-view-text";
+/// The replay pane and its controls.
+pub(super) const REPLAY_ID: &str = "log-library-replay";
+pub(super) const REPLAY_LOADING_ID: &str = "log-library-replay-loading";
+pub(super) const REPLAY_ERROR_ID: &str = "log-library-replay-error";
+pub(super) const REPLAY_RETRY_ID: &str = "log-library-replay-retry";
+pub(super) const REPLAY_PLAY_ID: &str = "log-library-replay-play";
+pub(super) const REPLAY_RESTART_ID: &str = "log-library-replay-restart";
+pub(super) const REPLAY_END_ID: &str = "log-library-replay-end";
+pub(super) const REPLAY_SCRUBBER_ID: &str = "log-library-replay-scrubber";
+pub(super) const REPLAY_SLOWER_ID: &str = "log-library-replay-slower";
+pub(super) const REPLAY_FASTER_ID: &str = "log-library-replay-faster";
+pub(super) const REPLAY_FONT_SMALLER_ID: &str = "log-library-replay-font-smaller";
+pub(super) const REPLAY_FONT_LARGER_ID: &str = "log-library-replay-font-larger";
+pub(super) const REPLAY_SKIP_IDLE_ID: &str = "log-library-replay-skip-idle";
 /// The selected session's text, or why there is none.
 pub(super) const TEXT_ID: &str = "log-library-text";
 pub(super) const TEXT_LOADING_ID: &str = "log-library-text-loading";
@@ -96,6 +118,7 @@ pub(super) struct LogLibrary {
     backend: Arc<dyn backend::LogLibraryBackend>,
     locale: Entity<Locale>,
     theme: Theme,
+    palette: TerminalPalette,
     close: LogCloseCallback,
     open: bool,
     /// The tab the menu opened on, applied once by the next list answer.
@@ -103,7 +126,11 @@ pub(super) struct LogLibrary {
     request_pending: bool,
     load_state: LoadState,
     entries: Vec<LogEntry>,
+    filter_input: Option<Entity<InputState>>,
+    filter: String,
+    _filter_sub: Option<Subscription>,
     selected: Option<String>,
+    view_mode: LogViewMode,
     text: TextState,
     /// The selected log's recording, read for the replay view.
     replay: ReplayLoads,
@@ -132,6 +159,7 @@ impl LogLibrary {
         backend: Arc<dyn backend::LogLibraryBackend>,
         locale: Entity<Locale>,
         theme: Theme,
+        palette: TerminalPalette,
         close: LogCloseCallback,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -140,13 +168,18 @@ impl LogLibrary {
             backend,
             locale,
             theme,
+            palette,
             close,
             open: false,
             requested_tab: None,
             request_pending: false,
             load_state: LoadState::Loading,
             entries: Vec::new(),
+            filter_input: None,
+            filter: String::new(),
+            _filter_sub: None,
             selected: None,
+            view_mode: LogViewMode::Replay,
             text: TextState::None,
             replay: ReplayLoads::default(),
             replay_task: None,
@@ -161,6 +194,21 @@ impl LogLibrary {
             focus_pending: false,
             return_focus: None,
         }
+    }
+
+    /// Updates the theme and terminal palette while the library is open.
+    pub(super) fn set_theme(
+        &mut self,
+        theme: Theme,
+        palette: TerminalPalette,
+        cx: &mut Context<Self>,
+    ) {
+        if self.theme == theme && self.palette == palette {
+            return;
+        }
+        self.theme = theme;
+        self.palette = palette;
+        cx.notify();
     }
 
     /// One catalogue label in the window's language.
@@ -195,7 +243,9 @@ impl Render for LogLibrary {
         }
         if self.focus_pending {
             self.focus_pending = false;
-            self.return_focus = window.focused(cx);
+            if self.return_focus.is_none() {
+                self.return_focus = window.focused(cx);
+            }
             let focus = self.focus.clone();
             // Taking the keyboard after the frame keeps the focus change out
             // of the rendering pass that first draws the overlay.
@@ -228,11 +278,17 @@ impl Prototype {
     /// `tab_id` is the session tab a menu row named. The library selects its
     /// newest log once the list arrives and says so when the tab has none.
     pub(super) fn open_log_library(&mut self, tab_id: Option<String>, cx: &mut Context<Self>) {
+        if let Some(existing) = self.log_library.clone() {
+            existing.update(cx, |library, cx| library.open(tab_id, cx));
+            cx.notify();
+            return;
+        }
         let services = self.factory.sessions.services();
         let backend: Arc<dyn backend::LogLibraryBackend> =
             Arc::new(backend::LiveLogLibraryBackend::new(services));
         let locale = self.ui.locale.clone();
         let theme = self.ui.theme;
+        let palette = self.factory.theme.terminal_palette();
         let root = cx.weak_entity();
         let close: LogCloseCallback = Rc::new(move |window, cx| {
             let Some(root) = root.upgrade() else {
@@ -242,7 +298,7 @@ impl Prototype {
                 prototype.close_log_library(window, cx);
             });
         });
-        let library = cx.new(|cx| LogLibrary::new(backend, locale, theme, close, cx));
+        let library = cx.new(|cx| LogLibrary::new(backend, locale, theme, palette, close, cx));
         self.log_library = Some(library.clone());
         library.update(cx, |library, cx| library.open(tab_id, cx));
         cx.notify();
@@ -262,10 +318,11 @@ impl Prototype {
             .map(|library| library.clone().into_any_element())
     }
 
-    /// The window's key handler: an open library owns every key.
+    /// The window's key handler: an open library blocks workspace shortcuts.
     ///
-    /// Escape closes it and every other key stays out of the workspace, so a
-    /// chord or a keystroke cannot reach the shell behind the overlay.
+    /// Escape closes it; other keys pass through so the library's own filter
+    /// input can handle typing without workspace shortcuts intercepting behind
+    /// the overlay.
     pub(super) fn workspace_key_with_log_library(
         &mut self,
         event: &KeyDownEvent,
@@ -276,9 +333,11 @@ impl Prototype {
             self.workspace_key(event, window, cx);
             return;
         };
-        library.update(cx, |library, cx| library.handle_key(event, window, cx));
-        window.prevent_default();
-        cx.stop_propagation();
+        if event.keystroke.key == "escape" {
+            library.update(cx, |library, cx| library.handle_key(event, window, cx));
+            window.prevent_default();
+            cx.stop_propagation();
+        }
     }
 
     /// The title-bar entry that opens the whole library without a session.

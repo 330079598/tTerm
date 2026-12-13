@@ -22,6 +22,8 @@ pub(super) type LogFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>
 pub(super) trait LogLibraryBackend: Send + Sync + 'static {
     /// Every logged session, newest first.
     fn list(&self) -> LogFuture<'_, Vec<LogEntry>>;
+    /// Log ids recorded for `tab_id` in the current run, oldest first.
+    fn tab_log_ids(&self, tab_id: String) -> LogFuture<'_, Vec<String>>;
     /// One session's plain-text log.
     fn load_text(&self, id: String) -> LogFuture<'_, String>;
     /// One session's raw log as the frames the replay player reads.
@@ -72,6 +74,19 @@ impl LogLibraryBackend for LiveLogLibraryBackend {
                 .run(async move { session_log::list_terminal_logs_service(app).await })
                 .await?;
             decode_sessions(sessions)
+        })
+    }
+
+    fn tab_log_ids(&self, tab_id: String) -> LogFuture<'_, Vec<String>> {
+        let runtime = self.services.shared.runtime.clone();
+        let state = Arc::clone(&self.services.app.session_log);
+        Box::pin(async move {
+            runtime
+                .spawn_blocking(move || {
+                    session_log::terminal_log_ids_for_tab_service(state, tab_id)
+                })
+                .await
+                .map_err(|error| format!("The session log task failed: {error}"))?
         })
     }
 

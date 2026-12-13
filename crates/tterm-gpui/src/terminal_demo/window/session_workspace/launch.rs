@@ -18,6 +18,7 @@ const SHELL_ID_FIELD: &str = "terminalShellId";
 #[cfg(windows)]
 const SHELL_DISTRO_FIELD: &str = "terminalShellWslDistro";
 const CWD_FIELD: &str = "cwd";
+const SESSION_LOG_FIELD: &str = "sessionLog";
 
 /// A saved tab as a safe launch, or as an inert placeholder that keeps its
 /// saved fields for the next save.
@@ -117,6 +118,14 @@ pub(in crate::terminal_demo::window) fn local_options(
 
     let mut options = local_options_for_choice(&choice)?;
     options.cwd = (!cwd.is_empty() && valid_text(cwd)).then(|| cwd.to_string());
+    // A saved tab keeps its own logging choice; an unrecognized or missing one
+    // follows the logging setting, which is what `None` already means.
+    let session_log = saved_text(&current, SESSION_LOG_FIELD, "");
+    if let Some(policy) = tterm_core::connections::profile_connections::normalize_session_log_policy(
+        Some(session_log),
+    ) {
+        options.session_log = Some(policy.to_string());
+    }
     Ok(options)
 }
 
@@ -129,7 +138,6 @@ pub(in crate::terminal_demo::window) fn local_options_for_choice(
     let mut options = PtyConnectionOptions {
         connection_type: Some("terminal".to_string()),
         terminal_shell: Some(shell.to_string()),
-        session_log: Some("never".to_string()),
         ..PtyConnectionOptions::default()
     };
 
@@ -269,11 +277,13 @@ mod tests {
     use tterm_terminal::terminal::Terminal;
 
     use super::{
-        SshProfileSelector, folder_launch, launch_for_tab, local_options_for_choice, ssh_selector,
+        SshProfileSelector, folder_launch, launch_for_tab, local_options, local_options_for_choice,
+        ssh_selector,
     };
     use crate::terminal_demo::binding::SessionManager;
     use crate::terminal_demo::runtime::test_runtime;
     use tterm_core::connections::quick_connect::{QuickConnection, build_quick_connect_tab};
+    use tterm_core::workspace::local_shells::connections::local_shell_connection;
     use tterm_core::workspace::local_shells::types::LocalShellChoice;
     use tterm_core::workspace::tab::{ConnectionType, Tab, TabConnection, TabType};
 
@@ -493,6 +503,43 @@ mod tests {
             ..LocalShellChoice::default()
         };
         assert!(local_options_for_choice(&missing_path).is_err());
+    }
+
+    /// A saved local tab carrying `value` as its `sessionLog`, so restoration
+    /// can be checked against the policy the user chose.
+    fn local_tab_with_session_log(value: Option<&str>) -> Tab {
+        let mut connection = local_shell_connection(&LocalShellChoice::default(), None);
+        connection.set_session_log(value.map(str::to_string));
+        let mut tab = Tab::new("tab-log", "Local", TabType::Terminal);
+        tab.set_connection(Some(connection));
+        tab
+    }
+
+    #[test]
+    fn a_local_shell_without_a_saved_policy_follows_the_logging_setting() {
+        let options = local_options_for_choice(&LocalShellChoice::default())
+            .expect("the platform's default shell");
+        assert!(options.session_log.is_none());
+
+        let options = local_options(&local_tab_with_session_log(None), &AppConfig::default())
+            .expect("a restored local shell");
+        assert!(options.session_log.is_none());
+    }
+
+    #[test]
+    fn a_restored_local_tab_keeps_its_saved_session_log_policy() {
+        let config = AppConfig::default();
+        for (saved, expected) in [
+            (Some("always"), Some("always")),
+            (Some("never"), Some("never")),
+            (Some("sometimes"), None),
+            (None, None),
+        ] {
+            let launch = launch_for_tab(&local_tab_with_session_log(saved), &config);
+            assert!(launch.is_restored(), "saved {saved:?} restores the tab");
+            let options = launch.connection_options().expect("a restored local shell");
+            assert_eq!(options.session_log.as_deref(), expected, "saved {saved:?}");
+        }
     }
 
     #[test]

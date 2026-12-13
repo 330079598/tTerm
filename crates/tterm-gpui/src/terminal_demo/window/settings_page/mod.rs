@@ -124,6 +124,8 @@ pub(super) enum SettingsPageEvent {
     },
     /// The Appearance page asks the system browser to open a URL.
     OpenUrl(String),
+    /// The Logging page asks for the saved-log library.
+    OpenLogLibrary,
 }
 
 impl EventEmitter<SettingsPageEvent> for SettingsPage {}
@@ -178,6 +180,7 @@ pub(super) struct SettingsPage {
     _general_events: Option<Subscription>,
     _profile_groups_events: Option<Subscription>,
     _theme_events: Option<Subscription>,
+    _logging_events: Option<Subscription>,
 }
 
 impl SettingsPage {
@@ -342,6 +345,7 @@ impl SettingsPage {
             _general_events: None,
             _profile_groups_events: None,
             _theme_events: None,
+            _logging_events: None,
         }
     }
 
@@ -477,6 +481,7 @@ impl SettingsPage {
                 },
             ));
         }
+        self.ensure_logging_events(window, cx);
         let Some(profile_groups) = self.profile_groups.clone() else {
             return;
         };

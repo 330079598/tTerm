@@ -16,6 +16,10 @@ translation_keys! {
     ENABLED_DESC => "terminalLogging.enabledDesc",
     RECORD_INPUT => "terminalLogging.recordInput",
     RECORD_INPUT_DESC => "terminalLogging.recordInputDesc",
+    // The row that opens the saved-log library, where old sessions are read.
+    BROWSE => "terminalLogging.browse",
+    BROWSE_DESC => "terminalLogging.browseDesc",
+    BROWSE_BUTTON => "terminalLogging.browseButton",
     // Enabling input recording asks first, because it writes secrets.
     RECORD_INPUT_CONFIRM_TITLE => "terminalLogging.recordInputConfirmTitle",
     RECORD_INPUT_CONFIRM_DESCRIPTION => "terminalLogging.recordInputConfirmDescription",

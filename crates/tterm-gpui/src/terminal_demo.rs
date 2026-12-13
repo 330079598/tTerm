@@ -115,7 +115,11 @@ pub fn run() {
         }
     };
     let paths = std::sync::Arc::clone(&services.shared.paths);
+    // The window loop takes ownership of the services, so logging keeps its
+    // own handle and can still end every open log once the loop returns.
+    let session_log = std::sync::Arc::clone(&services.app.session_log);
     window::production::run_window(command, services, events, bridge, startup_warnings);
+    tterm_core::session_log::shutdown(&session_log);
     drop(_runtime);
     // Release the single-instance lock before a relaunch tries to take it.
     drop(_instance);

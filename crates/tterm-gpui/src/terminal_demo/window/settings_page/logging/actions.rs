@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use gpui_kit::{Context, Window};
 use tterm_core::config::logging_file::LoggingSettingsEdit;
-use tterm_core::events::session_log::TerminalLogStatus;
+use tterm_core::events::session_log::{SessionLogEvent, TerminalLogStatus};
 use tterm_core::i18n::keys;
 
 use super::LoggingSetting;
@@ -174,7 +174,7 @@ impl LoggingSetting {
 
     /// Asks the manager to apply the saved settings again after a failure.
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
-        if self.status_reading {
+        if self.saving || self.status_reading {
             return;
         }
         let backend = Arc::clone(&self.backend);
@@ -189,6 +189,9 @@ impl LoggingSetting {
 
     /// Shows the log directory in the system file manager.
     pub(super) fn open_directory(&mut self, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let directory = self.directory(cx);
         if directory.trim().is_empty() {
             return;
@@ -204,6 +207,32 @@ impl LoggingSetting {
             });
         })
         .detach();
+    }
+
+    /// Asks the window to open the saved-log library.
+    pub(super) fn browse_logs(&mut self, cx: &mut Context<Self>) {
+        cx.emit(super::LoggingSettingEvent::OpenLogLibrary);
+    }
+
+    /// Applies one session-log event while the page is showing.
+    ///
+    /// The window forwards every event it receives. A page that is not open
+    /// keeps nothing, because the next visit reads the status again.
+    pub(crate) fn apply_live_event(&mut self, event: &SessionLogEvent, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        match event {
+            SessionLogEvent::Status(status) => {
+                self.status = Some(status.clone());
+                self.status_error = None;
+                cx.notify();
+            }
+            SessionLogEvent::Error(error) => {
+                self.status_error = Some(error.message.clone());
+                cx.notify();
+            }
+        }
     }
 
     /// Asks where the files should go, then saves that directory.

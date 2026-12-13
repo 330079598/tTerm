@@ -409,6 +409,14 @@ impl Prototype {
         if let Some(drawer) = self.ui.sftp_drawer.clone() {
             drawer.update(cx, |drawer, cx| drawer.set_theme(ui_theme, cx));
         }
+        // The log library keeps its own theme and palette, so a preview or an
+        // accepted change repaints it in place while it is open.
+        if let Some(library) = self.log_library.clone() {
+            let terminal_palette = resolved.terminal_palette();
+            library.update(cx, |library, cx| {
+                library.set_theme(ui_theme, terminal_palette, cx);
+            });
+        }
         // Remote editor tabs keep their own text and code editor, so they
         // repaint in place like every other surface.
         self.remote_editors.set_theme(ui_theme, cx);

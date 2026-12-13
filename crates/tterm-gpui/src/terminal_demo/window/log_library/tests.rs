@@ -13,15 +13,19 @@ use gpui_kit::{
     Entity, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext, Window, div,
 };
 use tterm_core::i18n::language::Language;
+use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::tokens::palette::DARK;
 
 use super::backend::{LogFuture, LogLibraryBackend};
 use super::data::{LogEntry, find_tab_log, format_size};
-use super::model::{ReplayLoads, ReplayState, TextState};
+use super::model::{LogViewMode, ReplayLoads, ReplayState, TextState};
 use super::{
     ACTION_ERROR_ID, CONFIRM_ACCEPT_ID, CONFIRM_CANCEL_ID, CONFIRM_ID, DELETE_ID, EXPORT_ID,
-    LIST_ERROR_ID, LIST_RETRY_ID, LogCloseCallback, LogLibrary, REFRESH_ID, REVEAL_ID,
-    TEXT_ERROR_ID, TEXT_ID, TEXT_RETRY_ID, row_id,
+    FILTER_ID, LIST_ERROR_ID, LIST_NO_MATCH_ID, LIST_RETRY_ID, LogCloseCallback, LogLibrary,
+    REFRESH_ID, REPLAY_END_ID, REPLAY_ERROR_ID, REPLAY_FASTER_ID, REPLAY_FONT_LARGER_ID,
+    REPLAY_FONT_SMALLER_ID, REPLAY_ID, REPLAY_PLAY_ID, REPLAY_RESTART_ID, REPLAY_RETRY_ID,
+    REPLAY_SKIP_IDLE_ID, REPLAY_SLOWER_ID, REVEAL_ID, TEXT_ERROR_ID, TEXT_ID, TEXT_RETRY_ID,
+    VIEW_REPLAY_ID, VIEW_TEXT_ID, row_id,
 };
 use crate::locale::Locale;
 
@@ -32,6 +36,7 @@ type HeldRecording = tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>;
 #[derive(Default)]
 struct MemoryState {
     entries: Vec<LogEntry>,
+    tab_log_ids: HashMap<String, Vec<String>>,
     texts: HashMap<String, String>,
     recordings: HashMap<String, Vec<u8>>,
     list_error: Option<String>,
@@ -162,6 +167,17 @@ impl MemoryBackend {
     fn revealed(&self) -> Vec<String> {
         self.state.lock().expect("the state lock").revealed.clone()
     }
+
+    fn set_tab_log_ids(&self, tab_id: &str, ids: &[&str]) {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .tab_log_ids
+            .insert(
+                tab_id.to_string(),
+                ids.iter().map(|id| (*id).to_string()).collect(),
+            );
+    }
 }
 
 impl LogLibraryBackend for MemoryBackend {
@@ -174,6 +190,18 @@ impl LogLibraryBackend for MemoryBackend {
             }
         };
         Box::pin(async move { result.map(|()| entries) })
+    }
+
+    fn tab_log_ids(&self, tab_id: String) -> LogFuture<'_, Vec<String>> {
+        let ids = self
+            .state
+            .lock()
+            .expect("the state lock")
+            .tab_log_ids
+            .get(&tab_id)
+            .cloned()
+            .unwrap_or_default();
+        Box::pin(async move { Ok(ids) })
     }
 
     fn load_text(&self, id: String) -> LogFuture<'_, String> {
@@ -262,6 +290,7 @@ fn setup(
                 view_backend as Arc<dyn LogLibraryBackend>,
                 locale,
                 DARK,
+                TerminalPalette::default(),
                 close,
                 cx,
             )
@@ -315,6 +344,15 @@ fn player_frames(library: &Entity<LogLibrary>, visual: &mut VisualTestContext) -
             library.replay.player().map(|player| player.frame_count())
         })
     })
+}
+
+/// One resize frame in the format the log service writes.
+fn resize_frame(at_ms: f64, cols: u16, rows: u16) -> Vec<u8> {
+    let mut bytes = vec![1];
+    bytes.extend(((at_ms * 1000.0).round() as u64).to_le_bytes());
+    bytes.extend(cols.to_le_bytes());
+    bytes.extend(rows.to_le_bytes());
+    bytes
 }
 
 /// One output frame in the format the log service writes.
@@ -371,10 +409,14 @@ fn a_tab_log_is_the_newest_one_with_its_id() {
         entry("newer", "gpui-1", 20),
     ];
     assert_eq!(
-        find_tab_log(&entries, "gpui-1").map(|entry| entry.id.as_str()),
+        find_tab_log(&entries, "gpui-1", &[]).map(|entry| entry.id.as_str()),
         Some("newer")
     );
-    assert!(find_tab_log(&entries, "missing").is_none());
+    assert_eq!(
+        find_tab_log(&entries, "gpui-1", &["older".to_string()]).map(|entry| entry.id.as_str()),
+        Some("older")
+    );
+    assert!(find_tab_log(&entries, "missing", &[]).is_none());
 }
 
 #[test]
@@ -446,7 +488,7 @@ fn a_ready_recording_builds_a_paused_player() {
     let player = replay.player().expect("the recording has a player");
     assert_eq!(player.frame_count(), 2);
     assert!(!player.is_playing());
-    assert_eq!(player.position_ms(), 0.0);
+    assert_eq!(player.position_ms(), player.duration_ms());
 }
 
 #[test]
@@ -573,7 +615,10 @@ fn a_failed_recording_read_keeps_the_reason(cx: &mut TestAppContext) {
             matches!(state, ReplayState::Failed(error) if error == "this session has no raw log")
         );
     });
-    // A recording that cannot be read leaves the plain text on screen.
+    assert!(visual.debug_bounds(REPLAY_ERROR_ID).is_some());
+    assert!(visual.debug_bounds(REPLAY_RETRY_ID).is_some());
+    // Switching to Text view still shows the plain-text log.
+    click(visual, VIEW_TEXT_ID);
     assert!(visual.debug_bounds(TEXT_ID).is_some());
 }
 
@@ -591,9 +636,11 @@ fn picking_a_log_builds_the_player_of_its_recording(cx: &mut TestAppContext) {
 
     let library = library(&harness, visual);
     assert_eq!(player_frames(&library, visual), Some(2));
+    // Initial open seeks to the end so the full session output is visible immediately.
     let text =
         visual.update(|_, cx| library.update(cx, |library, _| library.replay_text_for_render()));
-    assert_eq!(text.as_deref(), Some("first"));
+    assert_eq!(text.as_deref(), Some("first\nsecond"));
+    assert!(visual.debug_bounds(REPLAY_ID).is_some());
 }
 
 #[gpui_kit::test]
@@ -633,16 +680,36 @@ fn the_replay_controls_drive_the_player(cx: &mut TestAppContext) {
     pump(visual);
 
     let library = library(&harness, visual);
+    // Test UI controls: restart, play/pause, speed, font size, skip-idle, skip-to-end.
+    click(visual, REPLAY_SLOWER_ID);
+    click(visual, REPLAY_FASTER_ID);
+    click(visual, REPLAY_FASTER_ID);
+    click(visual, REPLAY_FONT_LARGER_ID);
+    click(visual, REPLAY_FONT_SMALLER_ID);
+    click(visual, REPLAY_SKIP_IDLE_ID);
+    visual.update(|_, cx| {
+        let player = library.read(cx).replay.player().expect("a player");
+        assert_eq!(player.speed(), 2.0);
+        assert_eq!(player.font_size(), 14.0);
+        assert!(!player.skip_idle());
+    });
+
+    click(visual, REPLAY_SKIP_IDLE_ID);
+    click(visual, REPLAY_RESTART_ID);
+    visual.update(|_, cx| {
+        let player = library.read(cx).replay.player().expect("a player");
+        assert!(player.skip_idle());
+        assert!(player.is_playing());
+        assert_eq!(player.position_ms(), 0.0);
+    });
+
+    click(visual, REPLAY_PLAY_ID);
+    click(visual, REPLAY_END_ID);
     visual.update(|_, cx| {
         library.update(cx, |library, _| {
-            library.replay_toggle_playing();
-            assert!(library.replay.player().expect("a player").is_playing());
-
-            library.replay_set_speed(2.0);
-            library.replay_set_font_size(18.0);
             let player = library.replay.player().expect("a player");
-            assert_eq!(player.speed(), 2.0);
-            assert_eq!(player.font_size(), 18.0);
+            assert!(!player.is_playing());
+            assert_eq!(player.position_ms(), 1_000.0);
 
             library.replay_seek_fraction(0.5);
             let position = library.replay.player().expect("a player").position_ms();
@@ -658,8 +725,6 @@ fn the_replay_controls_drive_the_player(cx: &mut TestAppContext) {
             );
 
             // Playing a finished recording starts it over.
-            library.replay_toggle_playing();
-            assert!(!library.replay.player().expect("a player").is_playing());
             library.replay_toggle_playing();
             let player = library.replay.player().expect("a player");
             assert!(player.is_playing());
@@ -733,6 +798,7 @@ fn opening_a_tab_selects_its_newest_log_and_reads_the_text(cx: &mut TestAppConte
         entry("newer", "gpui-1", 20),
         entry("other", "gpui-2", 30),
     ]));
+    backend.set_recording("newer", &two_line_recording());
     backend.set_text("newer", "the newer text");
     let (harness, visual) = setup(cx, Arc::clone(&backend));
 
@@ -748,6 +814,9 @@ fn opening_a_tab_selects_its_newest_log_and_reads_the_text(cx: &mut TestAppConte
     });
     assert!(visual.debug_bounds(selector(row_id("newer"))).is_some());
     assert!(visual.debug_bounds(selector(row_id("other"))).is_some());
+    assert!(visual.debug_bounds(REPLAY_ID).is_some());
+
+    click(visual, VIEW_TEXT_ID);
     assert!(visual.debug_bounds(TEXT_ID).is_some());
 }
 
@@ -818,6 +887,7 @@ fn a_failed_text_load_shows_the_error_and_retry_recovers(cx: &mut TestAppContext
     open(&harness, visual, None);
     click(visual, &row_id("one"));
     pump(visual);
+    click(visual, VIEW_TEXT_ID);
     assert!(visual.debug_bounds(TEXT_ERROR_ID).is_some());
 
     backend.recover_text("one");
@@ -908,4 +978,112 @@ fn export_and_reveal_reach_the_backend(cx: &mut TestAppContext) {
     assert_eq!(backend.revealed(), vec!["one".to_string()]);
     assert!(visual.debug_bounds(EXPORT_ID).is_some());
     assert!(visual.debug_bounds(REVEAL_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn a_real_recording_starting_with_resize_opens_in_replay_and_stays_visible_at_zero(
+    cx: &mut TestAppContext,
+) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    let recording = [
+        resize_frame(0.0, 80, 24),
+        output_frame(500.0, "hello from tlog"),
+    ]
+    .concat();
+    backend.set_recording("one", &recording);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    assert!(visual.debug_bounds(REPLAY_ID).is_some());
+    assert!(visual.debug_bounds(REPLAY_PLAY_ID).is_some());
+
+    // Seeking to t=0 leaves only the Resize frame applied (empty screen),
+    // yet the replay view and controls must remain visible.
+    click(visual, REPLAY_RESTART_ID);
+    assert!(visual.debug_bounds(REPLAY_ID).is_some());
+    assert!(visual.debug_bounds(REPLAY_PLAY_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn a_text_only_session_falls_back_to_plain_text_and_switches_views(cx: &mut TestAppContext) {
+    let mut text_only = entry("text-only", "gpui-1", 10);
+    text_only.has_raw = false;
+    text_only.raw_bytes = 0;
+    let both = entry("both", "gpui-1", 20);
+    let backend = Arc::new(MemoryBackend::with_entries(vec![text_only, both]));
+    backend.set_text("text-only", "plain log only");
+    backend.set_text("both", "plain log of both");
+    backend.set_recording("both", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("text-only"));
+    pump(visual);
+    assert!(visual.debug_bounds(TEXT_ID).is_some());
+    assert!(visual.debug_bounds(REPLAY_ID).is_none());
+
+    click(visual, &row_id("both"));
+    pump(visual);
+    assert!(visual.debug_bounds(REPLAY_ID).is_some());
+
+    click(visual, VIEW_TEXT_ID);
+    assert!(visual.debug_bounds(TEXT_ID).is_some());
+    click(visual, VIEW_REPLAY_ID);
+    assert!(visual.debug_bounds(REPLAY_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn typing_in_the_filter_narrows_the_list_and_shows_no_match(cx: &mut TestAppContext) {
+    let mut alpha = entry("alpha", "gpui-1", 10);
+    alpha.profile = "Alpha Server".to_string();
+    let mut beta = entry("beta", "gpui-2", 20);
+    beta.profile = "Beta Server".to_string();
+    let backend = Arc::new(MemoryBackend::with_entries(vec![alpha, beta]));
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    assert!(visual.debug_bounds(selector(row_id("alpha"))).is_some());
+    assert!(visual.debug_bounds(selector(row_id("beta"))).is_some());
+
+    click(visual, FILTER_ID);
+    visual.simulate_input("beta");
+    pump(visual);
+    assert!(visual.debug_bounds(selector(row_id("alpha"))).is_none());
+    assert!(visual.debug_bounds(selector(row_id("beta"))).is_some());
+
+    visual.simulate_input("-missing");
+    pump(visual);
+    assert!(visual.debug_bounds(selector(row_id("beta"))).is_none());
+    assert!(visual.debug_bounds(LIST_NO_MATCH_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn cancel_delete_is_ignored_while_deleting_and_tab_ids_pick_matching_log(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("older", "gpui-1", 10),
+        entry("logged-id", "other-tab", 5),
+    ]));
+    backend.set_tab_log_ids("gpui-1", &["logged-id"]);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, Some("gpui-1"));
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        assert_eq!(library.read(cx).selected.as_deref(), Some("logged-id"));
+        assert_eq!(library.read(cx).view_mode, LogViewMode::Replay);
+        library.update(cx, |library, cx| {
+            library.request_delete("logged-id", cx);
+            library.deleting = true;
+            library.cancel_delete(cx);
+            assert!(library.confirm.is_some());
+            library.deleting = false;
+            library.cancel_delete(cx);
+            assert!(library.confirm.is_none());
+        });
+    });
 }

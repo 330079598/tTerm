@@ -8,9 +8,10 @@
 //! card in [`status_rows`], so no one file carries the whole page.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, FocusHandle, Role, Stateful, Window, div, px};
+use gpui_kit::{Context, Div, FocusHandle, Role, Stateful, TestSupportExt as _, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::card::card;
 use tterm_ui::components::icons::{FILE, TRIANGLE_ALERT, icon};
 use tterm_ui::components::settings_layout::{
@@ -25,8 +26,8 @@ use self::field_rows::{cleanup_section, storage_section};
 use self::status_rows::status_section;
 use super::values::LoggingValues;
 use super::{
-    ENABLED_ROW_ID, ENABLED_SWITCH_ID, ERROR_ID, LoggingSetting, RECORD_INPUT_ROW_ID,
-    RECORD_INPUT_SWITCH_ID, SECTION_ID, SECURITY_NOTICE_ID,
+    BROWSE_BUTTON_ID, BROWSE_ROW_ID, ENABLED_ROW_ID, ENABLED_SWITCH_ID, ERROR_ID, LoggingSetting,
+    RECORD_INPUT_ROW_ID, RECORD_INPUT_SWITCH_ID, SECTION_ID, SECURITY_NOTICE_ID,
 };
 
 mod field_rows;
@@ -62,7 +63,8 @@ pub(super) fn section(
         .child(status_section(setting, typography, cx))
 }
 
-/// The two switches that decide what is written at all.
+/// The two switches that decide what is written at all, followed by the row
+/// that opens the saved-log library.
 fn intro_section(
     setting: &mut LoggingSetting,
     values: &LoggingValues,
@@ -99,6 +101,36 @@ fn intro_section(
         typography,
         cx,
     );
+    let browse_label = setting.text(cx, keys::logging_settings::BROWSE_BUTTON);
+    let browse = settings_row(SettingsRowSpec {
+        id: BROWSE_ROW_ID,
+        title: setting.text(cx, keys::logging_settings::BROWSE),
+        description: Some(setting.text(cx, keys::logging_settings::BROWSE_DESC)),
+        icon: None,
+        action: Some(
+            button(
+                BROWSE_BUTTON_ID,
+                browse_label.clone(),
+                Variant::Outline,
+                ButtonSize::Sm,
+                ButtonState {
+                    disabled: setting.saving,
+                    ..ButtonState::default()
+                },
+                setting.theme,
+            )
+            .track_focus(&setting.browse_focus)
+            .debug_selector(|| BROWSE_BUTTON_ID.to_string())
+            .role(Role::Button)
+            .aria_label(browse_label)
+            .on_click(cx.listener(|this, _, _, cx| this.browse_logs(cx)))
+            .test_support()
+            .into_any_element(),
+        ),
+        body: None,
+        theme: setting.theme,
+        typography,
+    });
     settings_section(
         SettingsSectionSpec {
             id: "settings-logging-general",
@@ -108,7 +140,11 @@ fn intro_section(
             theme: setting.theme,
             typography,
         },
-        vec![enabled.into_any_element(), record_input.into_any_element()],
+        vec![
+            enabled.into_any_element(),
+            record_input.into_any_element(),
+            browse.into_any_element(),
+        ],
     )
 }
 

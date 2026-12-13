@@ -1,4 +1,4 @@
-//! The right column of the log library: the selected session and its text.
+//! The right column of the log library: the selected session, view toggle, and content.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Role, Stateful, div, px};
@@ -9,13 +9,12 @@ use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::data::format_size;
-use super::model::{ReplayState, TextState};
+use super::model::{LogViewMode, TextState};
 use super::{
     ACTION_ERROR_ID, DELETE_ID, EXPORT_ID, LogLibrary, NOTICE_ID, REVEAL_ID, TEXT_ERROR_ID,
-    TEXT_ID, TEXT_LOADING_ID, TEXT_MISSING_ID, TEXT_RETRY_ID,
+    TEXT_ID, TEXT_LOADING_ID, TEXT_MISSING_ID, TEXT_RETRY_ID, VIEW_REPLAY_ID, VIEW_TEXT_ID,
+    replay_pane,
 };
-
-const REPLAY_ID: &str = "log-library-replay";
 
 /// The selected session's header and text, or the empty-state message.
 pub(super) fn render(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> AnyElement {
@@ -78,11 +77,17 @@ fn detail_header(library: &LogLibrary, cx: &mut Context<LogLibrary>) -> Div {
     }
     facts.push(entry.started_label(&unknown));
     facts.push(format_size(entry.size_bytes()));
+    let switcher = view_switcher(library, entry, cx);
     let export = library.text(cx, keys::log_library::EXPORT_CAST);
     let reveal = library.text(cx, keys::log_library::REVEAL);
     let delete = library.text(cx, keys::log_library::DELETE);
     let delete_recording = library.text(cx, keys::log_library::DELETE_RECORDING);
-    let mut actions = div().flex().flex_wrap().items_center().gap(px(6.0));
+    let mut actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .child(switcher);
     actions = actions.child(detail_button(
         theme,
         DetailAction {
@@ -166,6 +171,89 @@ fn detail_header(library: &LogLibrary, cx: &mut Context<LogLibrary>) -> Div {
                 )
                 .child(actions),
         )
+}
+
+/// Segmented Replay / Text switcher for the selected session.
+fn view_switcher(
+    library: &LogLibrary,
+    entry: &super::data::LogEntry,
+    cx: &mut Context<LogLibrary>,
+) -> Stateful<Div> {
+    let theme = library.theme;
+    let has_raw = entry.has_raw;
+    let has_plain = entry.has_plain;
+    let shown = library.shown_view(entry);
+    let view_label = library.text(cx, keys::log_library::VIEW);
+    let replay_label = library.text(cx, keys::log_library::VIEW_REPLAY);
+    let text_label = library.text(cx, keys::log_library::VIEW_TEXT);
+    div()
+        .id("log-library-view-group")
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(2.0))
+        .rounded(px(6.0))
+        .border(px(1.0))
+        .border_color(hsla(theme.colors.border, 1.0))
+        .role(Role::Group)
+        .aria_label(view_label)
+        .child(view_mode_button(
+            VIEW_REPLAY_ID,
+            replay_label,
+            shown == Some(LogViewMode::Replay),
+            !has_raw,
+            theme,
+            cx,
+            move |library, _, cx| {
+                if has_raw {
+                    library.set_view_mode(LogViewMode::Replay, cx);
+                }
+            },
+        ))
+        .child(view_mode_button(
+            VIEW_TEXT_ID,
+            text_label,
+            shown == Some(LogViewMode::Text),
+            !has_plain,
+            theme,
+            cx,
+            move |library, _, cx| {
+                if has_plain {
+                    library.set_view_mode(LogViewMode::Text, cx);
+                }
+            },
+        ))
+}
+
+/// One view-mode toggle button inside the Replay / Text switcher.
+fn view_mode_button(
+    id: &'static str,
+    label: String,
+    active: bool,
+    disabled: bool,
+    theme: Theme,
+    cx: &mut Context<LogLibrary>,
+    on_click: impl Fn(&mut LogLibrary, &mut gpui_kit::Window, &mut Context<LogLibrary>) + 'static,
+) -> Stateful<Div> {
+    button(
+        id,
+        label.clone(),
+        if active {
+            Variant::Secondary
+        } else {
+            Variant::Ghost
+        },
+        ButtonSize::Sm,
+        ButtonState {
+            disabled,
+            ..ButtonState::default()
+        },
+        theme,
+    )
+    .debug_selector(move || id.to_string())
+    .role(Role::Button)
+    .aria_label(label)
+    .on_click(cx.listener(move |library, _, window, cx| on_click(library, window, cx)))
 }
 
 /// The visible parts of one detail action.
@@ -253,14 +341,24 @@ fn action_error(library: &LogLibrary, _cx: &mut Context<LogLibrary>) -> Option<S
     )
 }
 
-/// The text area: loading, the failure with its Retry, the missing-log note
-/// or the log itself.
+/// The detail area: replay view, plain-text log, loading or error state.
 fn content(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stateful<Div> {
-    if let Some(replay) = replay_content(library, cx) {
-        return replay;
-    }
     let theme = library.theme;
     let colors = theme.colors;
+    let shown = library
+        .selected_entry()
+        .and_then(|entry| library.shown_view(entry));
+    match shown {
+        Some(LogViewMode::Replay) => return replay_pane::render(library, cx),
+        Some(LogViewMode::Text) => {}
+        None => {
+            return message(
+                TEXT_MISSING_ID,
+                library.text(cx, keys::log_library::TEXT_MISSING),
+                colors.muted_foreground,
+            );
+        }
+    }
     match &library.text {
         TextState::Loading => message(
             TEXT_LOADING_ID,
@@ -305,167 +403,6 @@ fn content(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stateful<D
                 .child(text)
         }
     }
-}
-
-/// Displays the selected raw recording without attaching it to a live session.
-fn replay_content(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Option<Stateful<Div>> {
-    let (_, state) = library.replay_snapshot()?;
-    match state {
-        ReplayState::Loading => None,
-        ReplayState::Failed(error) => {
-            let _ = error;
-            None
-        }
-        ReplayState::Ready(bytes) => {
-            if bytes.is_empty() {
-                return None;
-            }
-            let text = library.replay_text_for_render()?;
-            let playing = library
-                .replay
-                .player()
-                .is_some_and(|player| player.is_playing());
-            Some(
-                div()
-                    .id(REPLAY_ID)
-                    .debug_selector(|| REPLAY_ID.to_string())
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .px(px(16.0))
-                    .py(px(10.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(replay_controls(library, playing, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .font_family("monospace")
-                            .text_size(px(12.0))
-                            .line_height(px(18.0))
-                            .child(text),
-                    ),
-            )
-        }
-    }
-}
-
-fn replay_controls(library: &LogLibrary, playing: bool, cx: &mut Context<LogLibrary>) -> Div {
-    let theme = library.theme;
-    div()
-        .flex()
-        .gap(px(6.0))
-        .child(
-            button(
-                "log-library-replay-play",
-                if playing { "Pause" } else { "Play" },
-                Variant::Outline,
-                ButtonSize::Sm,
-                ButtonState::default(),
-                theme,
-            )
-            .on_click(cx.listener(|library, _, _, cx| {
-                library.replay_toggle_playing();
-                library.replay_sync_timer(cx);
-                cx.notify();
-            })),
-        )
-        .child(
-            button(
-                "log-library-replay-slower",
-                "-",
-                Variant::Outline,
-                ButtonSize::Sm,
-                ButtonState::default(),
-                theme,
-            )
-            .on_click(cx.listener(|library, _, _, cx| {
-                let speed = library.replay.player().map_or(1.0, |player| player.speed());
-                library.replay_set_speed(speed / 2.0);
-                cx.notify();
-            })),
-        )
-        .child(
-            button(
-                "log-library-replay-faster",
-                "+",
-                Variant::Outline,
-                ButtonSize::Sm,
-                ButtonState::default(),
-                theme,
-            )
-            .on_click(cx.listener(|library, _, _, cx| {
-                let speed = library.replay.player().map_or(1.0, |player| player.speed());
-                library.replay_set_speed(speed * 2.0);
-                cx.notify();
-            })),
-        )
-        .child(
-            button(
-                "log-library-replay-font-smaller",
-                "A-",
-                Variant::Outline,
-                ButtonSize::Sm,
-                ButtonState::default(),
-                theme,
-            )
-            .on_click(cx.listener(|library, _, _, cx| {
-                let size = library
-                    .replay
-                    .player()
-                    .map_or(14.0, |player| player.font_size());
-                library.replay_set_font_size(size - 1.0);
-                cx.notify();
-            })),
-        )
-        .child(
-            button(
-                "log-library-replay-font-larger",
-                "A+",
-                Variant::Outline,
-                ButtonSize::Sm,
-                ButtonState::default(),
-                theme,
-            )
-            .on_click(cx.listener(|library, _, _, cx| {
-                let size = library
-                    .replay
-                    .player()
-                    .map_or(14.0, |player| player.font_size());
-                library.replay_set_font_size(size + 1.0);
-                cx.notify();
-            })),
-        )
-        .child(
-            button(
-                "log-library-replay-restart",
-                "Restart",
-                Variant::Outline,
-                ButtonSize::Sm,
-                ButtonState::default(),
-                theme,
-            )
-            .on_click(cx.listener(|library, _, _, cx| {
-                library.replay_seek_fraction(0.0);
-                cx.notify();
-            })),
-        )
-        .child(
-            button(
-                "log-library-replay-end",
-                "End",
-                Variant::Outline,
-                ButtonSize::Sm,
-                ButtonState::default(),
-                theme,
-            )
-            .on_click(cx.listener(|library, _, _, cx| {
-                library.replay_seek_fraction(1.0);
-                cx.notify();
-            })),
-        )
 }
 
 /// A centred status line that owns the rest of the pane.

@@ -1,13 +1,17 @@
 //! Lifecycle hooks for the Logging page.
 //!
 //! The page saves one change at a time and renders its own cards, so the route
-//! only forwards the visits, the palette, the search focus and the pending
-//! write that keeps the settings tab open.
+//! only forwards the visits, the palette, the search focus, the pending write
+//! that keeps the settings tab open, the saved-logs request and the
+//! session-log events the window receives.
 
 use gpui_kit::{AnyElement, App, Context, IntoElement as _, Window};
+use tterm_core::events::session_log::SessionLogEvent;
 use tterm_ui::tokens::theme::Theme;
 
 use super::SettingsPage;
+use super::SettingsPageEvent;
+use super::logging::LoggingSettingEvent;
 
 impl SettingsPage {
     /// Shows the page for this settings visit and reads the manager's status.
@@ -52,5 +56,35 @@ impl SettingsPage {
         self.logging.update(cx, |setting, cx| {
             setting.focus_search_result(title, window, cx)
         })
+    }
+
+    /// Subscribes the page to the requests its Logging editor raises.
+    pub(super) fn ensure_logging_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self._logging_events.is_some() {
+            return;
+        }
+        let logging = self.logging.clone();
+        self._logging_events = Some(cx.subscribe_in(
+            &logging,
+            window,
+            |_page, _, event: &LoggingSettingEvent, _window, cx| match event {
+                LoggingSettingEvent::OpenLogLibrary => {
+                    cx.emit(SettingsPageEvent::OpenLogLibrary);
+                }
+            },
+        ));
+    }
+
+    /// Forwards one session-log event to the Logging editor.
+    ///
+    /// The editor keeps nothing while it is closed and reads the status again
+    /// on its next visit, so a stale event cannot change what it shows.
+    pub(in crate::terminal_demo::window) fn apply_session_log_event(
+        &self,
+        event: &SessionLogEvent,
+        cx: &mut App,
+    ) {
+        self.logging
+            .update(cx, |setting, cx| setting.apply_live_event(event, cx));
     }
 }

@@ -77,6 +77,17 @@ pub(crate) const STATUS_SESSIONS_ID: &str = "settings-logging-status-sessions";
 pub(crate) const STATUS_DISK_ID: &str = "settings-logging-status-disk";
 pub(crate) const STATUS_ERROR_ID: &str = "settings-logging-status-error";
 pub(crate) const STATUS_RETRY_ID: &str = "settings-logging-status-retry";
+pub(crate) const BROWSE_ROW_ID: &str = "settings-logging-browse-row";
+pub(crate) const BROWSE_BUTTON_ID: &str = "settings-logging-browse-button";
+
+/// What the page asks the window that mounts it to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LoggingSettingEvent {
+    /// The saved-logs row asks for the log library.
+    OpenLogLibrary,
+}
+
+impl gpui_kit::EventEmitter<LoggingSettingEvent> for LoggingSetting {}
 
 /// The debug selector of one format choice.
 pub(crate) fn format_selector(format: LogFormat) -> String {
@@ -118,6 +129,7 @@ pub(crate) struct LoggingSetting {
     retention_focus: FocusHandle,
     max_total_focus: FocusHandle,
     status_focus: FocusHandle,
+    browse_focus: FocusHandle,
 }
 
 impl LoggingSetting {
@@ -173,6 +185,7 @@ impl LoggingSetting {
             retention_focus: cx.focus_handle(),
             max_total_focus: cx.focus_handle(),
             status_focus: cx.focus_handle(),
+            browse_focus: cx.focus_handle(),
         }
     }
 
@@ -277,7 +290,7 @@ impl LoggingSetting {
         cx: &mut Context<Self>,
     ) -> bool {
         self.ensure_fields(window, cx);
-        const TARGETS: [(TranslationKey, usize); 13] = [
+        const TARGETS: [(TranslationKey, usize); 14] = [
             (keys::logging_settings::ENABLED, 0),
             (keys::logging_settings::RECORD_INPUT, 1),
             (keys::logging_settings::DIRECTORY, 2),
@@ -291,6 +304,7 @@ impl LoggingSetting {
             (keys::logging_settings::STATUS, 10),
             (keys::logging_settings::STORAGE, 11),
             (keys::logging_settings::CLEANUP, 12),
+            (keys::logging_settings::BROWSE, 13),
         ];
         let Some((_, target)) = TARGETS
             .into_iter()
@@ -318,6 +332,7 @@ impl LoggingSetting {
             4 => self.plain_timestamps_focus.clone(),
             7 => self.compress_focus.clone(),
             10 => self.status_focus.clone(),
+            13 => self.browse_focus.clone(),
             _ => self.root_focus.clone(),
         };
         focus.focus(window, cx);

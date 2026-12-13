@@ -29,7 +29,7 @@ const VIEWPORT_MARGIN: f32 = 48.0;
 /// The library card: header, list and text pane.
 pub(super) fn card(
     library: &mut LogLibrary,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<LogLibrary>,
 ) -> AnyElement {
     let theme = library.theme;
@@ -49,7 +49,7 @@ pub(super) fn card(
                 .min_h(px(0.0))
                 .border_r(px(1.0))
                 .border_color(hsla(theme.colors.border, 0.8))
-                .child(list_pane::render(library, cx)),
+                .child(list_pane::render(library, window, cx)),
         )
         .child(
             div()

@@ -3,8 +3,11 @@
 //! Both reach outside the page — the manager behind a lock and the system file
 //! manager — so they sit behind [`LoggingBackend`]. The status read blocks, so
 //! it runs on the shared runtime's blocking pool and never on the UI thread.
-//! A window without services answers with no status at all, which the page
-//! renders as its saved choices with nothing to report.
+//! The retry and the directory opener move real files, so they are spawned on
+//! that runtime too: GPUI has no Tokio reactor, and awaiting a service that
+//! calls `spawn_blocking` on its executor would panic. A window without
+//! services answers with no status at all, which the page renders as its saved
+//! choices with nothing to report.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -62,6 +65,24 @@ impl LiveLoggingBackend {
     }
 }
 
+#[cfg(test)]
+impl LiveLoggingBackend {
+    /// Builds the backend over an explicit runtime and manager, so a test can
+    /// run the real services without starting the application's services.
+    pub(crate) fn for_test(
+        runtime: tokio::runtime::Handle,
+        log: LogContext,
+        open: Arc<dyn OpenTargets>,
+    ) -> Self {
+        Self {
+            runtime,
+            state: Arc::clone(&log.state),
+            log,
+            open,
+        }
+    }
+}
+
 impl LoggingBackend for LiveLoggingBackend {
     fn status(&self) -> StatusFuture<'_> {
         let log = self.log.clone();
@@ -81,17 +102,32 @@ impl LoggingBackend for LiveLoggingBackend {
 
     fn retry(&self) -> StatusFuture<'_> {
         let log = self.log.clone();
+        let runtime = self.runtime.clone();
         Box::pin(async move {
-            // The service already moves its work to the blocking pool, so it is
-            // awaited here rather than wrapped in a second spawn.
-            let status = session_log::retry_terminal_logging_service(log).await?;
+            // The service does blocking file work behind async calls, so it
+            // runs on the shared runtime; GPUI's executor has no reactor to
+            // hand its blocking pool.
+            let status = runtime
+                .spawn(session_log::retry_terminal_logging_service(log))
+                .await
+                .map_err(|_| STATUS_READER_STOPPED.to_string())??;
             Ok(Some(status))
         })
     }
 
-    fn open_directory(&self, directory: PathBuf) -> OpenDirectoryFuture<'_> {
+    fn open_directory(&self, _directory: PathBuf) -> OpenDirectoryFuture<'_> {
+        let log = self.log.clone();
         let open = Arc::clone(&self.open);
-        Box::pin(async move { open.open_file(directory).await })
+        let runtime = self.runtime.clone();
+        Box::pin(async move {
+            // The service reads the saved directory and creates it if it is
+            // missing, so the row opens a folder that exists.
+            runtime
+                .spawn(session_log::open_terminal_log_directory_service(log, open))
+                .await
+                .map_err(|_| OPEN_DIRECTORY_STOPPED.to_string())??;
+            Ok(())
+        })
     }
 }
 
@@ -115,6 +151,10 @@ impl LoggingBackend for OfflineLoggingBackend {
 /// Why the status could not be read.
 pub(crate) const STATUS_READER_STOPPED: &str =
     "The log status reader stopped before it reported a result.";
+
+/// Why the directory could not be opened by its background task.
+pub(crate) const OPEN_DIRECTORY_STOPPED: &str =
+    "The log directory opener stopped before it reported a result.";
 
 /// Why a directory cannot be opened without services.
 pub(crate) const OPEN_UNAVAILABLE: &str =

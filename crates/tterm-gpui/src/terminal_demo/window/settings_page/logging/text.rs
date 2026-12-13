@@ -7,7 +7,9 @@
 
 use gpui_kit::App;
 use tterm_core::config::limits::TERMINAL_LOG_MAX_TOTAL_MB;
+use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_core::session_log::library::MAX_FOLDER_DEPTH;
 
 use super::LoggingSetting;
 use super::fields::LoggingField;
@@ -49,6 +51,13 @@ impl LoggingSetting {
         key: TranslationKey,
     ) -> String {
         match field {
+            LoggingField::NameTemplate if key == keys::logging_settings::NAME_TOO_DEEP => self
+                .text_argument(
+                    cx,
+                    key,
+                    "max",
+                    ArgumentValue::Number(MAX_FOLDER_DEPTH as f64),
+                ),
             LoggingField::RetentionDays => self.text_argument(
                 cx,
                 key,

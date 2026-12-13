@@ -20,6 +20,16 @@ pub(super) enum LoadState {
     Failed(String),
 }
 
+/// How a selected session's log is presented in the detail pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum LogViewMode {
+    /// Interactive terminal replay from the raw `.tlog` recording.
+    #[default]
+    Replay,
+    /// Plain-text `.log` transcript.
+    Text,
+}
+
 /// What the text pane shows for the selected session.
 pub(super) enum TextState {
     /// Nothing is selected.
@@ -99,10 +109,10 @@ impl ReplayLoads {
         }
         self.state = Some(match result {
             Ok(bytes) => {
-                self.player = Some(ReplayPlayer::from_recording(
-                    &bytes,
-                    Some(REPLAY_IDLE_LIMIT_MS),
-                ));
+                let mut player = ReplayPlayer::from_recording(&bytes, Some(REPLAY_IDLE_LIMIT_MS));
+                let end = player.duration_ms();
+                player.seek(end);
+                self.player = Some(player);
                 ReplayState::Ready(bytes)
             }
             Err(error) => ReplayState::Failed(error),
@@ -120,10 +130,16 @@ impl ReplayLoads {
         self.state.as_ref()
     }
 
+    /// Mutable access to the player built from the recording that was read last.
+    pub(super) fn player_mut(&mut self) -> Option<&mut ReplayPlayer> {
+        self.player.as_mut()
+    }
+
     /// The player built from the recording that was read last.
     ///
     /// `None` until a read lands with frames to play, and again as soon as the
     /// library reads another log, closes or forgets its selection.
+    #[cfg(test)]
     pub(super) fn player(&self) -> Option<&ReplayPlayer> {
         self.player.as_ref()
     }
@@ -153,6 +169,7 @@ impl LogLibrary {
     /// `tab_id` names the session tab the menu was opened on; the first load
     /// selects its newest log and says so when the tab has none.
     pub(super) fn open(&mut self, tab_id: Option<String>, cx: &mut Context<Self>) {
+        let was_open = self.open;
         self.open = true;
         self.requested_tab = tab_id;
         self.request_pending = true;
@@ -163,10 +180,44 @@ impl LogLibrary {
         self.action_error = None;
         self.confirm = None;
         self.deleting = false;
-        self.focus_pending = true;
+        if !was_open {
+            self.focus_pending = true;
+            self.filter.clear();
+            self.filter_input = None;
+            self._filter_sub = None;
+        }
         // A reopened library keeps no recording from the last time it was up.
         self.drop_replay();
         self.load(cx);
+    }
+
+    /// Refreshes the list when live logging status changes while the overlay is open.
+    pub(in crate::terminal_demo::window) fn on_status_changed(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.load(cx);
+        }
+    }
+
+    /// Which view the detail pane shows for `entry`.
+    pub(super) fn shown_view(&self, entry: &LogEntry) -> Option<LogViewMode> {
+        if self.view_mode == LogViewMode::Replay && entry.has_raw {
+            Some(LogViewMode::Replay)
+        } else if entry.has_plain {
+            Some(LogViewMode::Text)
+        } else if entry.has_raw {
+            Some(LogViewMode::Replay)
+        } else {
+            None
+        }
+    }
+
+    /// Switches between replay and plain-text views.
+    pub(super) fn set_view_mode(&mut self, mode: LogViewMode, cx: &mut Context<Self>) {
+        if self.view_mode == mode {
+            return;
+        }
+        self.view_mode = mode;
+        cx.notify();
     }
 
     /// Closes the overlay and gives the keyboard back to the window.
@@ -207,10 +258,21 @@ impl LogLibrary {
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.load_state = LoadState::Loading;
+        let requested_tab = if self.request_pending {
+            self.requested_tab.clone()
+        } else {
+            None
+        };
         let backend = Arc::clone(&self.backend);
         cx.spawn(async move |library, cx| {
             let result = backend.list().await;
-            let _ = library.update(cx, |library, cx| library.apply_list(generation, result, cx));
+            let logged_ids = match requested_tab {
+                Some(tab_id) => backend.tab_log_ids(tab_id).await.unwrap_or_default(),
+                None => Vec::new(),
+            };
+            let _ = library.update(cx, |library, cx| {
+                library.apply_list(generation, result, &logged_ids, cx)
+            });
         })
         .detach();
         cx.notify();
@@ -228,6 +290,7 @@ impl LogLibrary {
         &mut self,
         generation: u64,
         result: Result<Vec<LogEntry>, String>,
+        logged_ids: &[String],
         cx: &mut Context<Self>,
     ) {
         if self.generation != generation {
@@ -241,7 +304,7 @@ impl LogLibrary {
                     self.request_pending = false;
                     if let Some(tab_id) = self.requested_tab.take() {
                         let newest =
-                            find_tab_log(&self.entries, &tab_id).map(|entry| entry.id.clone());
+                            find_tab_log(&self.entries, &tab_id, logged_ids).map(|e| e.id.clone());
                         match newest {
                             Some(id) => self.select(id, cx),
                             None => {
@@ -272,23 +335,27 @@ impl LogLibrary {
         cx.notify();
     }
 
-    /// Selects one session and reads its plain-text log when it has one.
+    /// Selects one session and reads its recording and plain-text log when available.
     pub(super) fn select(&mut self, id: String, cx: &mut Context<Self>) {
         if self.selected.as_deref() == Some(id.as_str()) {
             return;
         }
-        let Some(has_plain) = self
+        let Some((has_plain, has_raw)) = self
             .entries
             .iter()
             .find(|entry| entry.id == id)
-            .map(|entry| entry.has_plain)
+            .map(|entry| (entry.has_plain, entry.has_raw))
         else {
             return;
         };
         self.selected = Some(id.clone());
         self.notice = None;
         self.action_error = None;
-        self.start_replay(id.clone(), cx);
+        if has_raw {
+            self.start_replay(id.clone(), cx);
+        } else {
+            self.drop_replay();
+        }
         if has_plain {
             self.load_text(id, cx);
         } else {
@@ -335,6 +402,7 @@ impl LogLibrary {
     /// Each read replaces the last one: the ticket it returns lets an answer
     /// for a log the user has already left be dropped instead of taking over.
     fn start_replay(&mut self, id: String, cx: &mut Context<Self>) {
+        self.replay_tick_task = None;
         let ticket = self.replay.begin(id.clone());
         let backend = Arc::clone(&self.backend);
         self.replay_task = Some(cx.spawn(async move |library, cx| {
@@ -342,6 +410,13 @@ impl LogLibrary {
             let _ = library.update(cx, |library, cx| library.apply_replay(&ticket, result, cx));
         }));
         cx.notify();
+    }
+
+    /// Reads the selected session's recording again after a failure.
+    pub(super) fn retry_replay(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected.clone() {
+            self.start_replay(id, cx);
+        }
     }
 
     /// Takes one recording answer, or drops it when another read replaced it.
@@ -370,9 +445,6 @@ impl LogLibrary {
     pub(super) fn replay_snapshot(&self) -> Option<(&str, &ReplayState)> {
         Some((self.replay.id()?, self.replay.state()?))
     }
-
-    // The replay controls call these next; until then only the library's own
-    // tests do, and each expectation fails once a view uses one.
 
     /// Starts or stops the replay at its playhead.
     ///
@@ -421,10 +493,41 @@ impl LogLibrary {
         }
     }
 
-    /// The recorded screen at the playhead, as the replay view draws it.
-    ///
-    /// `None` means there is nothing to draw: no recording has been read for
-    /// the selection, or the recording drew no visible rows.
+    /// Seeks to the beginning and starts playing from `0:00`.
+    pub(super) fn replay_restart(&mut self, cx: &mut Context<Self>) {
+        if let Some(player) = self.replay.player.as_mut() {
+            player.seek(0.0);
+            player.play();
+        }
+        self.replay_sync_timer(cx);
+        cx.notify();
+    }
+
+    /// Pauses and seeks to the final frame.
+    pub(super) fn replay_skip_to_end(&mut self, cx: &mut Context<Self>) {
+        if let Some(player) = self.replay.player.as_mut() {
+            player.pause();
+            player.seek_fraction(1.0);
+        }
+        self.replay_sync_timer(cx);
+        cx.notify();
+    }
+
+    /// Toggles collapsing long pauses between frames while keeping the playhead.
+    pub(super) fn replay_toggle_skip_idle(&mut self, cx: &mut Context<Self>) {
+        if let Some(player) = self.replay.player.as_mut() {
+            let next = if player.skip_idle() {
+                None
+            } else {
+                Some(REPLAY_IDLE_LIMIT_MS)
+            };
+            player.set_idle_limit(next);
+        }
+        cx.notify();
+    }
+
+    /// The recorded screen at the playhead, as plain text (used by tests).
+    #[cfg(test)]
     pub(super) fn replay_text_for_render(&mut self) -> Option<String> {
         let text = self.replay.player.as_mut()?.screen_text();
         (!text.is_empty()).then_some(text)
@@ -439,10 +542,13 @@ impl LogLibrary {
             return;
         }
         self.replay_tick_task = Some(cx.spawn(async move |library, cx| {
+            let mut last = std::time::Instant::now();
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(50))
                     .await;
+                let elapsed_ms = (last.elapsed().as_secs_f64() * 1000.0).min(250.0);
+                last = std::time::Instant::now();
                 let keep_running = library
                     .update(cx, |library, cx| {
                         let Some(player) = library.replay.player.as_mut() else {
@@ -451,7 +557,7 @@ impl LogLibrary {
                         if !player.is_playing() {
                             return false;
                         }
-                        player.advance(50.0);
+                        player.advance(elapsed_ms);
                         cx.notify();
                         player.is_playing()
                     })
@@ -500,6 +606,9 @@ impl LogLibrary {
 
     /// Drops the confirmation without deleting anything.
     pub(super) fn cancel_delete(&mut self, cx: &mut Context<Self>) {
+        if self.deleting {
+            return;
+        }
         self.confirm = None;
         cx.notify();
     }

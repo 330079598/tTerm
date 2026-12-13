@@ -271,6 +271,125 @@ fn a_bad_playback_rate_is_ignored() {
 }
 
 #[test]
+fn a_pause_before_the_first_output_leaves_the_screen_empty() {
+    let bytes = recording(&[resize(0.0, 20, 4), output(100.0, "hello")]);
+    let mut player = ReplayPlayer::from_recording(&bytes, None);
+    assert_eq!(player.duration_ms(), 100.0);
+
+    // Only the size frame plays at 0, so the screen has nothing on it yet.
+    assert_eq!(player.screen_text(), "");
+    assert_eq!(player.styled_rows(&TerminalPalette::default()), Vec::new());
+
+    player.seek(player.duration_ms());
+    assert_eq!(player.screen_text(), "hello");
+}
+
+#[test]
+fn changing_the_idle_limit_rebuilds_the_timeline_and_keeps_what_played() {
+    let bytes = recording(&[output(0.0, "a"), output(60_000.0, "b")]);
+    let mut player = ReplayPlayer::from_recording(&bytes, None);
+    assert_eq!(player.duration_ms(), 60_000.0);
+    assert!(!player.skip_idle());
+
+    player.seek(10_000.0);
+    assert_eq!(player.screen_text(), "a");
+
+    player.set_idle_limit(Some(2000.0));
+    assert!(player.skip_idle());
+    assert_eq!(player.duration_ms(), 2000.0);
+    // The playhead moves onto the frame that already played, so the screen
+    // keeps its content instead of rewinding to a blank one.
+    assert_eq!(player.position_ms(), 0.0);
+    assert_eq!(player.screen_text(), "a");
+
+    player.set_idle_limit(None);
+    assert!(!player.skip_idle());
+    assert_eq!(player.duration_ms(), 60_000.0);
+    assert_eq!(player.position_ms(), 0.0);
+    assert_eq!(player.screen_text(), "a");
+
+    player.seek(player.duration_ms());
+    assert_eq!(player.screen_text(), "ab");
+
+    player.set_idle_limit(Some(2000.0));
+    assert_eq!(player.duration_ms(), 2000.0);
+    assert_eq!(player.position_ms(), 2000.0);
+    assert_eq!(player.screen_text(), "ab");
+
+    player.set_idle_limit(None);
+    assert_eq!(player.duration_ms(), 60_000.0);
+    assert_eq!(player.position_ms(), 60_000.0);
+    assert_eq!(player.screen_text(), "ab");
+}
+
+#[test]
+fn styled_rows_keep_the_ansi_colors_the_recording_asked_for() {
+    let palette = TerminalPalette::default();
+    let bytes = recording(&[output(0.0, "\x1b[31;1mred\x1b[0m \x1b[44mbg\x1b[0m")]);
+    let mut player = ReplayPlayer::from_recording(&bytes, None);
+
+    let rows = player.styled_rows(&palette);
+    assert_eq!(
+        rows,
+        vec![ReplayRow {
+            runs: vec![
+                ReplayRun {
+                    text: "red".to_string(),
+                    foreground: palette.bright_red,
+                    background: None,
+                    bold: true,
+                    italic: false,
+                    underline: false,
+                    strikeout: false,
+                },
+                ReplayRun {
+                    text: " ".to_string(),
+                    foreground: palette.foreground,
+                    background: None,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    strikeout: false,
+                },
+                ReplayRun {
+                    text: "bg".to_string(),
+                    foreground: palette.foreground,
+                    background: Some(palette.blue),
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    strikeout: false,
+                },
+            ],
+        }]
+    );
+    // The plain text view is unchanged by the styling.
+    assert_eq!(player.screen_text(), "red bg");
+}
+
+#[test]
+fn styled_rows_drop_trailing_blanks_unless_something_is_drawn_behind_them() {
+    let palette = TerminalPalette::default();
+    let bytes = recording(&[output(0.0, "bg   \r\n \r\n")]);
+    let mut player = ReplayPlayer::from_recording(&bytes, None);
+
+    // The trailing spaces and the blank row are dropped.
+    let rows = player.styled_rows(&palette);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].runs.len(), 1);
+    assert_eq!(rows[0].runs[0].text, "bg");
+
+    // A painted background is part of the screen, so its blank stays.
+    let bytes = recording(&[output(0.0, "a\x1b[44m \x1b[0m")]);
+    let mut player = ReplayPlayer::from_recording(&bytes, None);
+    let rows = player.styled_rows(&palette);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].runs.len(), 2);
+    assert_eq!(rows[0].runs[1].text, " ");
+    assert_eq!(rows[0].runs[1].background, Some(palette.blue));
+}
+
+#[test]
 fn an_empty_player_has_nothing_to_show() {
     let mut player = ReplayPlayer::default();
     assert_eq!(player.frame_count(), 0);

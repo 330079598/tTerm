@@ -20,7 +20,9 @@ use tterm_core::session_log::replay::{
     ReplayFrame, ReplaySize, build_replay_timeline, clamp_replay_font_size, format_replay_time,
     frames_played_by, initial_replay_size, parse_replay_frames, replay_duration,
 };
+use tterm_terminal::cell::{Cell, Underline};
 use tterm_terminal::grid::{CellSize, GridSize};
+use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal::snapshot::Row;
 use tterm_terminal::terminal::{Config, Terminal};
 
@@ -61,6 +63,32 @@ const MAX_REPLAY_ROWS: u16 = 256;
 /// window-size queries; it is never used to lay out the panel.
 const REPLAY_CELL: CellSize = CellSize::new(8, 16);
 
+/// One contiguous span of styled characters on a replayed terminal row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplayRun {
+    /// Characters sharing the same visual style.
+    pub text: String,
+    /// Resolved foreground color.
+    pub foreground: Rgba,
+    /// Optional non-default background color.
+    pub background: Option<Rgba>,
+    /// Bold attribute.
+    pub bold: bool,
+    /// Italic attribute.
+    pub italic: bool,
+    /// Underline attribute (true when `cell.attributes.underline != Underline::None`).
+    pub underline: bool,
+    /// Strikeout attribute.
+    pub strikeout: bool,
+}
+
+/// One visible row of the replayed terminal screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplayRow {
+    /// Styled spans across the row.
+    pub runs: Vec<ReplayRun>,
+}
+
 /// The playback state of one recorded log.
 ///
 /// The player owns the parsed frames, the timeline they play on and the model
@@ -70,6 +98,7 @@ const REPLAY_CELL: CellSize = CellSize::new(8, 16);
 pub struct ReplayPlayer {
     frames: Vec<ReplayFrame>,
     timeline: Vec<f64>,
+    idle_limit_ms: Option<f64>,
     duration_ms: f64,
     position_ms: f64,
     playing: bool,
@@ -101,6 +130,7 @@ impl ReplayPlayer {
         Self {
             frames,
             timeline,
+            idle_limit_ms,
             duration_ms,
             position_ms: 0.0,
             playing: false,
@@ -120,6 +150,29 @@ impl ReplayPlayer {
     /// How long the recording plays, in ms.
     pub fn duration_ms(&self) -> f64 {
         self.duration_ms
+    }
+
+    /// Whether long pauses between frames play shortened.
+    pub fn skip_idle(&self) -> bool {
+        self.idle_limit_ms.is_some()
+    }
+
+    /// Changes how long a pause between two frames plays.
+    ///
+    /// The timeline is rebuilt and the playhead is moved onto the last frame
+    /// that already played, so the screen keeps the content it had before the
+    /// limit changed.
+    pub fn set_idle_limit(&mut self, idle_limit_ms: Option<f64>) {
+        self.idle_limit_ms = idle_limit_ms;
+        self.timeline = build_replay_timeline(&self.frames, idle_limit_ms);
+        self.duration_ms = replay_duration(&self.timeline);
+        self.applied = self.applied.min(self.timeline.len());
+        let position_ms = if self.applied > 0 {
+            self.timeline.get(self.applied - 1).copied().unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        self.position_ms = position_ms.clamp(0.0, self.duration_ms);
     }
 
     /// Where the playhead is, in ms.
@@ -274,6 +327,26 @@ impl ReplayPlayer {
         self.screen_rows().join("\n")
     }
 
+    /// The visible rows of the screen at the playhead, with their styles.
+    ///
+    /// Each row is split into runs that share one visual style, so the panel
+    /// paints the recording the way the session drew it. Trailing blank rows
+    /// and trailing blanks on the default background are dropped, exactly as
+    /// [`ReplayPlayer::screen_rows`] drops them.
+    pub fn styled_rows(&mut self, palette: &TerminalPalette) -> Vec<ReplayRow> {
+        self.sync_to_playhead();
+        let snapshot = self.terminal.snapshot();
+        let mut rows: Vec<ReplayRow> = snapshot
+            .rows()
+            .iter()
+            .map(|row| styled_row(row, palette))
+            .collect();
+        while rows.last().is_some_and(|row| row.runs.is_empty()) {
+            rows.pop();
+        }
+        rows
+    }
+
     /// Brings the model up to the playhead.
     ///
     /// Output only moves forward, so a frame that already played stays
@@ -337,6 +410,99 @@ fn model(size: ReplaySize) -> Terminal {
 /// The model's grid from a recording size.
 fn grid(size: ReplaySize) -> GridSize {
     GridSize::new(usize::from(size.cols), usize::from(size.rows))
+}
+
+/// One row as styled runs, without its trailing blanks.
+fn styled_row(row: &Row, palette: &TerminalPalette) -> ReplayRow {
+    let mut runs = Vec::new();
+    for cell in row.cells() {
+        if cell.attributes.wide_spacer || cell.attributes.leading_wide_spacer {
+            continue;
+        }
+        append_run(&mut runs, cell_run(cell, palette));
+    }
+    trim_trailing_blanks(&mut runs);
+    ReplayRow { runs }
+}
+
+/// One cell as a run of its own, before neighbouring runs are merged.
+fn cell_run(cell: &Cell, palette: &TerminalPalette) -> ReplayRun {
+    let (foreground, background) = resolved_colors(cell, palette);
+    let mut text = String::new();
+    if cell.attributes.hidden {
+        // Hidden text still occupies its columns, so the row keeps its shape.
+        text.push(' ');
+    } else {
+        text.push(cell.ch);
+        if let Some(zerowidth) = &cell.zerowidth {
+            text.extend(zerowidth);
+        }
+    }
+    ReplayRun {
+        text,
+        foreground,
+        background: (background != palette.background && background.a > 0).then_some(background),
+        bold: cell.attributes.bold,
+        italic: cell.attributes.italic,
+        underline: cell.attributes.underline != Underline::None,
+        strikeout: cell.attributes.strikeout,
+    }
+}
+
+/// Resolves a cell's foreground and background, as the view's
+/// `ResolvedStyle::for_cell` does for a live session.
+///
+/// The order matches xterm.js: bold uses the bright variant of the eight
+/// standard colors, dim blends toward the background, then inverse swaps the
+/// two.
+fn resolved_colors(cell: &Cell, palette: &TerminalPalette) -> (Rgba, Rgba) {
+    let mut foreground = palette.resolve(cell.foreground, cell.attributes.bold);
+    let mut background = palette.resolve(cell.background, false);
+    if cell.attributes.dim {
+        foreground = foreground.mix(background, 0.5);
+    }
+    if cell.attributes.inverse {
+        std::mem::swap(&mut foreground, &mut background);
+    }
+    (foreground, background)
+}
+
+/// Adds a run to the row, merging it into the previous run when their styles
+/// match.
+fn append_run(runs: &mut Vec<ReplayRun>, run: ReplayRun) {
+    match runs.last_mut() {
+        Some(last) if same_style(last, &run) => last.text.push_str(&run.text),
+        _ => runs.push(run),
+    }
+}
+
+/// Whether two runs share every attribute that a single run would need.
+fn same_style(left: &ReplayRun, right: &ReplayRun) -> bool {
+    left.foreground == right.foreground
+        && left.background == right.background
+        && left.bold == right.bold
+        && left.italic == right.italic
+        && left.underline == right.underline
+        && left.strikeout == right.strikeout
+}
+
+/// Drops a row's trailing blanks where nothing is drawn behind them.
+///
+/// A blank on a painted background or with a decoration under it is part of
+/// what the recording shows, so it stays.
+fn trim_trailing_blanks(runs: &mut Vec<ReplayRun>) {
+    while let Some(run) = runs.last_mut() {
+        if run.background.is_some() || run.underline || run.strikeout {
+            break;
+        }
+        while run.text.ends_with(' ') {
+            run.text.pop();
+        }
+        if !run.text.is_empty() {
+            break;
+        }
+        runs.pop();
+    }
 }
 
 /// One row as text, without its trailing blanks.

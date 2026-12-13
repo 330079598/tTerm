@@ -34,6 +34,19 @@ pub(crate) fn run_window(
     // apply from the first transfer on, as they do in the Tauri client.
     tterm_core::sftp::internal::api::apply_bandwidth_limits(&app_config);
     native_bridge::apply_startup_background_config(&services, &app_config);
+    // Session logging reads its directory and retention settings once per
+    // launch, so a restored tab's saved policy has a configured state to join.
+    if let Err(error) = services
+        .app
+        .session_log
+        .apply_config(&tterm_core::connection_context::log(&services), &app_config)
+    {
+        record_startup_warning(
+            &mut startup_warnings,
+            "Failed to apply terminal logging settings at startup",
+            &error,
+        );
+    }
     if let Err(error) = Catalogue::embedded() {
         // Without the catalogue there is no workspace to label, so the launch
         // stops with the same standalone window a failed database gets.
