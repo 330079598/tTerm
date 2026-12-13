@@ -1,7 +1,11 @@
 //! The tray artwork: the application icon, and the red dot that marks unseen
 //! notifications in its top right corner.
+//!
+//! Linux never installs a tray icon (`present` there is a no-op), so none of
+//! this artwork is compiled for that target.
 
 /// The red the attention dot is painted with.
+#[cfg(not(target_os = "linux"))]
 const DOT_RGB: [u8; 3] = [0xE8, 0x11, 0x23];
 
 /// The application icon, embedded so a moved install directory cannot leave
@@ -27,6 +31,7 @@ pub(super) fn icon(attention: bool) -> Result<tray_icon::Icon, String> {
 
 /// The icon with a red dot in its top right corner. A clear ring cuts the dot
 /// out of the icon so it stands apart on any tray background.
+#[cfg(not(target_os = "linux"))]
 pub(super) fn dotted_rgba(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     let mut pixels = rgba.to_vec();
     if width == 0 || height == 0 {

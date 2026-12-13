@@ -328,6 +328,7 @@ fn the_native_menu_builds_every_row_and_keeps_tunnel_checks() {
     ));
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn the_attention_dot_sits_in_the_top_right_corner_apart_from_the_icon() {
     let blue = [0, 0, 255, 255];

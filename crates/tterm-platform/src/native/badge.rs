@@ -15,6 +15,10 @@ pub struct NativeAppBadge {
     /// The desktop file name Linux docks look the launcher up by.
     app_name: String,
     /// The client's dispatcher for its main window, absent in headless runs and tests.
+    ///
+    /// Only the Dock tile and the taskbar overlay reach into the window; the
+    /// launcher count is a bus message, so Linux does not keep the dispatcher.
+    #[cfg(any(windows, target_os = "macos"))]
     host: Option<Arc<dyn WindowHost>>,
     /// The overlay Windows shows now, kept to put back when the taskbar button is
     /// recreated, as it is when the window returns from the tray.
@@ -26,8 +30,13 @@ pub struct NativeAppBadge {
 impl NativeAppBadge {
     /// Binds the launcher name and the dispatcher for the window the badge belongs to.
     pub fn new(app_name: impl Into<String>, host: Option<Arc<dyn WindowHost>>) -> Self {
+        // Linux shows the count from the bus, so it takes the dispatcher for
+        // symmetry with the other platforms and drops it.
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = host;
         Self {
             app_name: app_name.into(),
+            #[cfg(any(windows, target_os = "macos"))]
             host,
             shown: Mutex::new(None),
             count: AtomicU32::new(0),

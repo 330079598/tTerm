@@ -308,15 +308,20 @@ impl TrayHost {
     fn set_attention(&mut self, attention: bool) {
         self.attention = attention;
         self.shared.attention.store(attention, Ordering::SeqCst);
-        let Some(icon) = self.icon.as_ref() else {
-            return;
-        };
-        match icon::icon(attention).and_then(|artwork| {
-            icon.set_icon(Some(artwork))
-                .map_err(|error| format!("Failed to update the tray icon: {error}"))
-        }) {
-            Ok(()) => {}
-            Err(error) => self.shared.record_error(error),
+        // Linux never installs an icon (see `present`), so it has no artwork
+        // to swap and the artwork module is not compiled there either.
+        #[cfg(not(target_os = "linux"))]
+        {
+            let Some(icon) = self.icon.as_ref() else {
+                return;
+            };
+            match icon::icon(attention).and_then(|artwork| {
+                icon.set_icon(Some(artwork))
+                    .map_err(|error| format!("Failed to update the tray icon: {error}"))
+            }) {
+                Ok(()) => {}
+                Err(error) => self.shared.record_error(error),
+            }
         }
     }
 }

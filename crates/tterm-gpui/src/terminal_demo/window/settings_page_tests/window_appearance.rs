@@ -17,8 +17,12 @@ use crate::pane_appearance_setting::{
 };
 use crate::window_appearance_setting::{
     INTERFACE_SECTION_ID, UI_SCALE_RESET_ID, UI_SCALE_SLIDER_ID, UI_STYLE_CLASSIC_ID,
-    UI_STYLE_ISLANDS_ID, WINDOW_BLUR_SWITCH_ID, WINDOW_OPACITY_SLIDER_ID,
+    UI_STYLE_ISLANDS_ID,
 };
+// Blur and opacity are macOS and Windows only, so their scenario and the
+// identifiers it drives are compiled out on Linux.
+#[cfg(not(target_os = "linux"))]
+use crate::window_appearance_setting::{WINDOW_BLUR_SWITCH_ID, WINDOW_OPACITY_SLIDER_ID};
 
 /// The toast stack's container, which `tterm-ui` keeps private.
 const TOAST_VIEWPORT_ID: &str = "toast-viewport";
