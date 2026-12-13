@@ -33,6 +33,8 @@ pub(super) const HIGHLIGHT_PAGE_VALUE: &str = "highlight";
 pub(super) const NOTIFICATIONS_PAGE_VALUE: &str = "notifications";
 /// The keyboard shortcuts page.
 pub(super) const KEYMAP_PAGE_VALUE: &str = "keymap";
+/// The logging page.
+pub(super) const LOGGING_PAGE_VALUE: &str = "logging";
 /// The data migration page.
 pub(super) const DATA_MIGRATION_PAGE_VALUE: &str = "data-migration";
 /// The security page.
@@ -52,6 +54,7 @@ const PAGES: &[(&str, TranslationKey)] = &[
     (HIGHLIGHT_PAGE_VALUE, keys::highlight::SIDEBAR),
     (NOTIFICATIONS_PAGE_VALUE, keys::notifications::SIDEBAR),
     (KEYMAP_PAGE_VALUE, keys::keymap::SIDEBAR),
+    (LOGGING_PAGE_VALUE, keys::logging_settings::SIDEBAR),
     (DATA_MIGRATION_PAGE_VALUE, keys::DATA_MIGRATION_SIDEBAR),
     (SECURITY_PAGE_VALUE, keys::security::SIDEBAR),
     (GENERAL_PAGE_VALUE, keys::general::SIDEBAR),

@@ -182,6 +182,7 @@ pub struct ConfigState {
     jump_host_info_writer: JumpHostInfoWriter,
     connection_settings_writer: connection::ConnectionSettingsWriter,
     notification_settings_writer: notifications::NotificationSettingsWriter,
+    logging_settings_writer: logging::LoggingSettingsWriter,
     keyword_highlight_writer: keyword_highlight::KeywordHighlightWriter,
     keymap_writer: keymap::KeymapWriter,
     general_settings_writer: general::GeneralSettingsWriter,
@@ -239,6 +240,14 @@ impl ConfigState {
             Arc::new(tterm_core::config::connection_file::save_connection_settings);
         state.notification_settings_writer =
             Arc::new(tterm_core::config::notification_file::save_notification_settings);
+        // The page passes the log manager of its own services, so a window
+        // without them still writes the file and only skips the live apply.
+        state.logging_settings_writer = Arc::new(|log, edit| match log {
+            Some(log) => {
+                tterm_core::config::logging_file::save_and_apply_logging_settings(log, edit)
+            }
+            None => tterm_core::config::logging_file::save_logging_settings(edit),
+        });
         state.keyword_highlight_writer =
             Arc::new(tterm_core::config::keyword_highlight_file::save_keyword_highlight_settings);
         state.keymap_writer = Arc::new(tterm_core::config::keymap_file::save_keymap_settings);
@@ -460,6 +469,7 @@ impl ConfigState {
             jump_host_info_writer: Arc::new(|_| Ok(())),
             connection_settings_writer: Arc::new(|_| Ok(AppConfig::default())),
             notification_settings_writer: Arc::new(|_| Ok(AppConfig::default())),
+            logging_settings_writer: Arc::new(|_, _| Ok(AppConfig::default())),
             keyword_highlight_writer: keyword_highlight::normalized_keyword_highlight_writer(),
             // Tests and captures must never write the user's config file.
             keymap_writer: keymap::normalized_keymap_writer(),
@@ -769,6 +779,7 @@ mod jump_host_info;
 pub mod keymap;
 pub mod keyword_highlight;
 mod local_shells;
+pub mod logging;
 pub mod notifications;
 mod security;
 pub mod tab_appearance;

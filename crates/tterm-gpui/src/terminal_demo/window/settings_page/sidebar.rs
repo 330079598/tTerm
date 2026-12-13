@@ -19,9 +19,9 @@ use super::tabs::SettingsTab;
 use super::{
     SETTINGS_SIDEBAR_ID, SETTINGS_TAB_APPEARANCE_ID, SETTINGS_TAB_CONNECTION_ID,
     SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_GENERAL_ID, SETTINGS_TAB_HIGHLIGHT_ID,
-    SETTINGS_TAB_KEYMAP_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_NOTIFICATIONS_ID,
-    SETTINGS_TAB_PROFILE_GROUPS_ID, SETTINGS_TAB_PROXIES_ID, SETTINGS_TAB_SECURITY_ID,
-    SETTINGS_TAB_TERMINAL_ID, SettingsPage,
+    SETTINGS_TAB_KEYMAP_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_LOGGING_ID,
+    SETTINGS_TAB_NOTIFICATIONS_ID, SETTINGS_TAB_PROFILE_GROUPS_ID, SETTINGS_TAB_PROXIES_ID,
+    SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SettingsPage,
 };
 
 /// The sidebar width, its padding and the space its scrollbar takes.
@@ -117,6 +117,11 @@ pub(super) fn sidebar(
             typography,
             keys::SETTINGS_CATEGORIES_DATA,
             &[
+                (
+                    SETTINGS_TAB_LOGGING_ID,
+                    SettingsTab::Logging,
+                    keys::logging_settings::SIDEBAR,
+                ),
                 (
                     SETTINGS_TAB_DATA_MIGRATION_ID,
                     SettingsTab::DataMigration,

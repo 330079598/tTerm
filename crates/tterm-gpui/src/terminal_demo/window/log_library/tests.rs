@@ -1,0 +1,911 @@
+//! The log library over an in-memory backend: loading, selecting, refreshing,
+//! failing, deleting and exporting, in a real window, the recording reads its
+//! selection starts, the player built from those bytes, and the replay state
+//! that needs no window at all.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use gpui_kit::prelude::*;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    Entity, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext, Window, div,
+};
+use tterm_core::i18n::language::Language;
+use tterm_ui::tokens::palette::DARK;
+
+use super::backend::{LogFuture, LogLibraryBackend};
+use super::data::{LogEntry, find_tab_log, format_size};
+use super::model::{ReplayLoads, ReplayState, TextState};
+use super::{
+    ACTION_ERROR_ID, CONFIRM_ACCEPT_ID, CONFIRM_CANCEL_ID, CONFIRM_ID, DELETE_ID, EXPORT_ID,
+    LIST_ERROR_ID, LIST_RETRY_ID, LogCloseCallback, LogLibrary, REFRESH_ID, REVEAL_ID,
+    TEXT_ERROR_ID, TEXT_ID, TEXT_RETRY_ID, row_id,
+};
+use crate::locale::Locale;
+
+/// The sender that answers one recording read the test holds open.
+type HeldRecording = tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>;
+
+/// What the backend has read or changed so far.
+#[derive(Default)]
+struct MemoryState {
+    entries: Vec<LogEntry>,
+    texts: HashMap<String, String>,
+    recordings: HashMap<String, Vec<u8>>,
+    list_error: Option<String>,
+    text_errors: HashMap<String, String>,
+    recording_errors: HashMap<String, String>,
+    deleted: Vec<String>,
+    exports: Vec<(String, String)>,
+    revealed: Vec<String>,
+    /// The recording reads the library started, in the order it asked.
+    recording_reads: Vec<String>,
+    /// Whether a recording read waits for the test instead of answering.
+    holding_recordings: bool,
+    /// The held reads and the sender that answers one.
+    held_recordings: Vec<(String, HeldRecording)>,
+}
+
+/// The isolated backend every test injects in place of the log directory.
+#[derive(Default)]
+struct MemoryBackend {
+    state: Mutex<MemoryState>,
+}
+
+impl MemoryBackend {
+    fn with_entries(entries: Vec<LogEntry>) -> Self {
+        let backend = Self::default();
+        backend.state.lock().expect("the state lock").entries = entries;
+        backend
+    }
+
+    fn add(&self, entry: LogEntry) {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .entries
+            .push(entry);
+    }
+
+    fn set_text(&self, id: &str, text: &str) {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .texts
+            .insert(id.to_string(), text.to_string());
+    }
+
+    fn fail_list(&self, error: &str) {
+        self.state.lock().expect("the state lock").list_error = Some(error.to_string());
+    }
+
+    fn recover_list(&self) {
+        self.state.lock().expect("the state lock").list_error = None;
+    }
+
+    fn fail_text(&self, id: &str, error: &str) {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .text_errors
+            .insert(id.to_string(), error.to_string());
+    }
+
+    fn recover_text(&self, id: &str) {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .text_errors
+            .remove(id);
+    }
+
+    fn set_recording(&self, id: &str, bytes: &[u8]) {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .recordings
+            .insert(id.to_string(), bytes.to_vec());
+    }
+
+    fn fail_recording(&self, id: &str, error: &str) {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .recording_errors
+            .insert(id.to_string(), error.to_string());
+    }
+
+    /// Keeps every recording read open, so a selection can change while the
+    /// answer for the log before it is still on its way.
+    fn hold_recordings(&self) {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .holding_recordings = true;
+    }
+
+    /// Answers every held read in the order the library asked for one.
+    fn release_recordings(&self) {
+        let held = std::mem::take(&mut self.state.lock().expect("the state lock").held_recordings);
+        for (id, sender) in held {
+            let _ = sender.send(self.recording(&id));
+        }
+    }
+
+    fn recording_reads(&self) -> Vec<String> {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .recording_reads
+            .clone()
+    }
+
+    /// One session's recording as the backend holds it, or why it has none.
+    fn recording(&self, id: &str) -> Result<Vec<u8>, String> {
+        let state = self.state.lock().expect("the state lock");
+        match state.recording_errors.get(id) {
+            Some(error) => Err(error.clone()),
+            None => Ok(state.recordings.get(id).cloned().unwrap_or_default()),
+        }
+    }
+
+    fn deleted(&self) -> Vec<String> {
+        self.state.lock().expect("the state lock").deleted.clone()
+    }
+
+    fn exports(&self) -> Vec<(String, String)> {
+        self.state.lock().expect("the state lock").exports.clone()
+    }
+
+    fn revealed(&self) -> Vec<String> {
+        self.state.lock().expect("the state lock").revealed.clone()
+    }
+}
+
+impl LogLibraryBackend for MemoryBackend {
+    fn list(&self) -> LogFuture<'_, Vec<LogEntry>> {
+        let (result, entries) = {
+            let state = self.state.lock().expect("the state lock");
+            match &state.list_error {
+                Some(error) => (Err(error.clone()), Vec::new()),
+                None => (Ok(()), state.entries.clone()),
+            }
+        };
+        Box::pin(async move { result.map(|()| entries) })
+    }
+
+    fn load_text(&self, id: String) -> LogFuture<'_, String> {
+        let result = {
+            let state = self.state.lock().expect("the state lock");
+            match state.text_errors.get(&id) {
+                Some(error) => Err(error.clone()),
+                None => Ok(state.texts.get(&id).cloned().unwrap_or_default()),
+            }
+        };
+        Box::pin(async move { result })
+    }
+
+    fn load_recording(&self, id: String) -> LogFuture<'_, Vec<u8>> {
+        let held = {
+            let mut state = self.state.lock().expect("the state lock");
+            state.recording_reads.push(id.clone());
+            if state.holding_recordings {
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                state.held_recordings.push((id.clone(), sender));
+                Some(receiver)
+            } else {
+                None
+            }
+        };
+        if let Some(receiver) = held {
+            return Box::pin(async move {
+                receiver
+                    .await
+                    .map_err(|error| format!("the held recording read was dropped: {error}"))?
+            });
+        }
+        let result = self.recording(&id);
+        Box::pin(async move { result })
+    }
+
+    fn export_asciicast(&self, id: String, path: String) -> LogFuture<'_, ()> {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .exports
+            .push((id, path));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn delete(&self, id: String) -> LogFuture<'_, ()> {
+        {
+            let mut state = self.state.lock().expect("the state lock");
+            state.entries.retain(|entry| entry.id != id);
+            state.deleted.push(id);
+        }
+        Box::pin(async { Ok(()) })
+    }
+
+    fn reveal(&self, id: String) -> LogFuture<'_, ()> {
+        self.state.lock().expect("the state lock").revealed.push(id);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// The window's content: the library overlay.
+struct Harness {
+    library: Entity<LogLibrary>,
+}
+
+impl Render for Harness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.library.clone())
+    }
+}
+
+fn setup(
+    cx: &mut TestAppContext,
+    backend: Arc<MemoryBackend>,
+) -> (Entity<Harness>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_ui::init(cx);
+    });
+    let view_backend = Arc::clone(&backend);
+    cx.add_window_view(move |_, cx| {
+        let locale = cx.new(|_| Locale::new(Language::En));
+        let close: LogCloseCallback = Rc::new(|_, _| {});
+        let library = cx.new(|cx| {
+            LogLibrary::new(
+                view_backend as Arc<dyn LogLibraryBackend>,
+                locale,
+                DARK,
+                close,
+                cx,
+            )
+        });
+        Harness { library }
+    })
+}
+
+fn redraw(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+fn pump(visual: &mut VisualTestContext) {
+    for _ in 0..8 {
+        visual.run_until_parked();
+        redraw(visual);
+    }
+}
+
+fn open(harness: &Entity<Harness>, visual: &mut VisualTestContext, tab: Option<&str>) {
+    let tab = tab.map(str::to_owned);
+    visual.update(|_, cx| {
+        let library = harness.read(cx).library.clone();
+        library.update(cx, |library, cx| library.open(tab, cx));
+    });
+    pump(visual);
+}
+
+fn click(visual: &mut VisualTestContext, selector: &str) {
+    let selector: &'static str = Box::leak(selector.to_string().into_boxed_str());
+    let bounds = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is laid out"));
+    visual.simulate_click(bounds.center(), Modifiers::default());
+    redraw(visual);
+}
+
+/// A dynamic selector for [`VisualTestContext::debug_bounds`].
+fn selector(id: String) -> &'static str {
+    Box::leak(id.into_boxed_str())
+}
+
+fn library(harness: &Entity<Harness>, visual: &mut VisualTestContext) -> Entity<LogLibrary> {
+    visual.update(|_, cx| harness.read(cx).library.clone())
+}
+
+/// How many frames the library's player holds, while the test holds the app.
+fn player_frames(library: &Entity<LogLibrary>, visual: &mut VisualTestContext) -> Option<usize> {
+    visual.update(|_, cx| {
+        library.update(cx, |library, _cx| {
+            library.replay.player().map(|player| player.frame_count())
+        })
+    })
+}
+
+/// One output frame in the format the log service writes.
+fn output_frame(at_ms: f64, data: &str) -> Vec<u8> {
+    let mut bytes = vec![0];
+    bytes.extend(((at_ms * 1000.0).round() as u64).to_le_bytes());
+    bytes.extend((data.len() as u32).to_le_bytes());
+    bytes.extend(data.as_bytes());
+    bytes
+}
+
+/// A recording that prints one line, then a second one a second later.
+fn two_line_recording() -> Vec<u8> {
+    [
+        output_frame(0.0, "first"),
+        output_frame(1_000.0, "\r\nsecond"),
+    ]
+    .concat()
+}
+
+fn entry(id: &str, tab_id: &str, started_at_ms: u64) -> LogEntry {
+    LogEntry {
+        id: id.to_string(),
+        session_type: "ssh".to_string(),
+        profile: format!("profile-{id}"),
+        host: "host.example.com".to_string(),
+        port: 22,
+        username: "alice".to_string(),
+        tab_id: tab_id.to_string(),
+        started_at_ms,
+        modified_at_ms: started_at_ms,
+        raw_bytes: 1024,
+        plain_bytes: 2048,
+        has_raw: true,
+        has_plain: true,
+        recording: false,
+    }
+}
+
+#[test]
+fn a_size_is_printed_in_the_units_the_panel_uses() {
+    assert_eq!(format_size(0), "0 B");
+    assert_eq!(format_size(512), "512 B");
+    assert_eq!(format_size(2_048), "2.0 KiB");
+    assert_eq!(format_size(15 * 1024 * 1024), "15 MiB");
+    assert_eq!(format_size(3 * 1024 * 1024 * 1024), "3.0 GiB");
+}
+
+#[test]
+fn a_tab_log_is_the_newest_one_with_its_id() {
+    let entries = vec![
+        entry("older", "gpui-1", 10),
+        entry("other", "gpui-2", 30),
+        entry("newer", "gpui-1", 20),
+    ];
+    assert_eq!(
+        find_tab_log(&entries, "gpui-1").map(|entry| entry.id.as_str()),
+        Some("newer")
+    );
+    assert!(find_tab_log(&entries, "missing").is_none());
+}
+
+#[test]
+fn a_finished_replay_read_keeps_the_bytes_it_loaded() {
+    let mut replay = ReplayLoads::default();
+    let ticket = replay.begin("one".to_string());
+
+    assert_eq!(replay.id(), Some("one"));
+    assert!(matches!(replay.state(), Some(ReplayState::Loading)));
+
+    assert!(replay.apply(&ticket, Ok(vec![1, 2, 3])));
+    assert!(matches!(
+        replay.state(),
+        Some(ReplayState::Ready(bytes)) if bytes.as_slice() == [1, 2, 3]
+    ));
+}
+
+#[test]
+fn a_failed_replay_read_keeps_the_error() {
+    let mut replay = ReplayLoads::default();
+    let ticket = replay.begin("one".to_string());
+
+    assert!(replay.apply(&ticket, Err("this session has no raw log".to_string())));
+    assert!(matches!(
+        replay.state(),
+        Some(ReplayState::Failed(error)) if error == "this session has no raw log"
+    ));
+}
+
+#[test]
+fn another_log_makes_an_older_read_stale() {
+    let mut replay = ReplayLoads::default();
+    let older = replay.begin("one".to_string());
+    let newer = replay.begin("two".to_string());
+
+    assert!(!replay.apply(&older, Ok(vec![1])));
+    assert_eq!(replay.id(), Some("two"));
+    assert!(matches!(replay.state(), Some(ReplayState::Loading)));
+
+    assert!(replay.apply(&newer, Ok(vec![2])));
+    assert!(matches!(
+        replay.state(),
+        Some(ReplayState::Ready(bytes)) if bytes.as_slice() == [2]
+    ));
+}
+
+#[test]
+fn reading_the_same_log_again_makes_the_first_answer_stale() {
+    let mut replay = ReplayLoads::default();
+    let first = replay.begin("one".to_string());
+    let second = replay.begin("one".to_string());
+
+    assert!(!replay.apply(&first, Ok(vec![1])));
+    assert!(replay.apply(&second, Err("the log was removed".to_string())));
+    assert!(matches!(
+        replay.state(),
+        Some(ReplayState::Failed(error)) if error == "the log was removed"
+    ));
+}
+
+#[test]
+fn a_ready_recording_builds_a_paused_player() {
+    let mut replay = ReplayLoads::default();
+    let ticket = replay.begin("one".to_string());
+    assert!(replay.player().is_none());
+
+    assert!(replay.apply(&ticket, Ok(two_line_recording())));
+
+    let player = replay.player().expect("the recording has a player");
+    assert_eq!(player.frame_count(), 2);
+    assert!(!player.is_playing());
+    assert_eq!(player.position_ms(), 0.0);
+}
+
+#[test]
+fn a_new_recording_drops_the_player_of_the_last_one() {
+    let mut replay = ReplayLoads::default();
+    let first = replay.begin("one".to_string());
+    assert!(replay.apply(&first, Ok(two_line_recording())));
+    assert!(replay.player().is_some());
+
+    // The next selection forgets the old frames before its own arrive, and a
+    // recording that cannot be read leaves nothing to play.
+    let second = replay.begin("two".to_string());
+    assert!(replay.player().is_none());
+    assert!(replay.apply(&second, Err("this session has no raw log".to_string())));
+    assert!(replay.player().is_none());
+}
+
+#[test]
+fn a_stale_answer_builds_no_player() {
+    let mut replay = ReplayLoads::default();
+    let older = replay.begin("one".to_string());
+    let _ = replay.begin("two".to_string());
+
+    assert!(!replay.apply(&older, Ok(two_line_recording())));
+    assert!(replay.player().is_none());
+}
+
+#[test]
+fn clearing_a_recording_drops_its_player() {
+    let mut replay = ReplayLoads::default();
+    let ticket = replay.begin("one".to_string());
+    assert!(replay.apply(&ticket, Ok(two_line_recording())));
+    assert!(replay.player().is_some());
+
+    replay.clear();
+    assert!(replay.player().is_none());
+}
+
+#[gpui_kit::test]
+fn picking_another_log_reads_its_recording(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("one", "gpui-1", 10),
+        entry("two", "gpui-1", 20),
+    ]));
+    backend.set_recording("one", &[1, 2]);
+    backend.set_recording("two", &[3]);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let (id, state) = read.replay_snapshot().expect("the recording was read");
+        assert_eq!(id, "one");
+        assert!(matches!(state, ReplayState::Ready(bytes) if bytes.as_slice() == [1, 2]));
+    });
+
+    click(visual, &row_id("two"));
+    pump(visual);
+
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let (id, state) = read.replay_snapshot().expect("the recording was read");
+        assert_eq!(id, "two");
+        assert!(matches!(state, ReplayState::Ready(bytes) if bytes.as_slice() == [3]));
+    });
+    assert_eq!(
+        backend.recording_reads(),
+        vec!["one".to_string(), "two".to_string()]
+    );
+}
+
+#[gpui_kit::test]
+fn a_recording_read_for_a_log_the_user_left_does_not_land(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("one", "gpui-1", 10),
+        entry("two", "gpui-1", 20),
+    ]));
+    backend.hold_recordings();
+    backend.set_recording("one", &[1]);
+    backend.set_recording("two", &[2, 2]);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    click(visual, &row_id("two"));
+    pump(visual);
+
+    // Both answers arrive now, the one for `one` last read first.
+    backend.release_recordings();
+    pump(visual);
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let (id, state) = read.replay_snapshot().expect("the recording was read");
+        assert_eq!(id, "two");
+        assert!(matches!(state, ReplayState::Ready(bytes) if bytes.as_slice() == [2, 2]));
+    });
+}
+
+#[gpui_kit::test]
+fn a_failed_recording_read_keeps_the_reason(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.fail_recording("one", "this session has no raw log");
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let (id, state) = read.replay_snapshot().expect("the recording read started");
+        assert_eq!(id, "one");
+        assert!(
+            matches!(state, ReplayState::Failed(error) if error == "this session has no raw log")
+        );
+    });
+    // A recording that cannot be read leaves the plain text on screen.
+    assert!(visual.debug_bounds(TEXT_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn picking_a_log_builds_the_player_of_its_recording(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    assert_eq!(player_frames(&library, visual), Some(2));
+    let text =
+        visual.update(|_, cx| library.update(cx, |library, _| library.replay_text_for_render()));
+    assert_eq!(text.as_deref(), Some("first"));
+}
+
+#[gpui_kit::test]
+fn picking_another_log_drops_the_old_player(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("one", "gpui-1", 10),
+        entry("two", "gpui-1", 20),
+    ]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    let library = library(&harness, visual);
+    assert_eq!(player_frames(&library, visual), Some(2));
+
+    // `two` has no recording, so its read lands with nothing to play.
+    click(visual, &row_id("two"));
+    pump(visual);
+    assert_eq!(player_frames(&library, visual), Some(0));
+    let text =
+        visual.update(|_, cx| library.update(cx, |library, _| library.replay_text_for_render()));
+    assert!(text.is_none());
+}
+
+#[gpui_kit::test]
+fn the_replay_controls_drive_the_player(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        library.update(cx, |library, _| {
+            library.replay_toggle_playing();
+            assert!(library.replay.player().expect("a player").is_playing());
+
+            library.replay_set_speed(2.0);
+            library.replay_set_font_size(18.0);
+            let player = library.replay.player().expect("a player");
+            assert_eq!(player.speed(), 2.0);
+            assert_eq!(player.font_size(), 18.0);
+
+            library.replay_seek_fraction(0.5);
+            let position = library.replay.player().expect("a player").position_ms();
+            assert_eq!(position, 500.0);
+            assert_eq!(library.replay_text_for_render().as_deref(), Some("first"));
+
+            library.replay_seek_fraction(2.0);
+            let position = library.replay.player().expect("a player").position_ms();
+            assert_eq!(position, 1_000.0);
+            assert_eq!(
+                library.replay_text_for_render().as_deref(),
+                Some("first\nsecond")
+            );
+
+            // Playing a finished recording starts it over.
+            library.replay_toggle_playing();
+            assert!(!library.replay.player().expect("a player").is_playing());
+            library.replay_toggle_playing();
+            let player = library.replay.player().expect("a player");
+            assert!(player.is_playing());
+            assert_eq!(player.position_ms(), 0.0);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn closing_the_library_drops_the_recording(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.hold_recordings();
+    backend.set_recording("one", &[1]);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    visual.update(|window, cx| {
+        library.update(cx, |library, cx| library.close(window, cx));
+    });
+    pump(visual);
+
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(read.replay_snapshot().is_none());
+        assert!(read.replay_task.is_none());
+        assert!(read.replay.player().is_none());
+    });
+
+    // The answer the closed library stopped waiting for has nothing to fill.
+    backend.release_recordings();
+    pump(visual);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(read.replay_snapshot().is_none());
+        assert!(read.replay.player().is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn deleting_the_selected_log_drops_its_recording(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    let library = library(&harness, visual);
+    assert_eq!(player_frames(&library, visual), Some(2));
+
+    click(visual, DELETE_ID);
+    click(visual, CONFIRM_ACCEPT_ID);
+    pump(visual);
+
+    visual.update(|_, cx| assert!(library.read(cx).replay_snapshot().is_none()));
+    assert_eq!(player_frames(&library, visual), None);
+}
+
+#[gpui_kit::test]
+fn opening_a_tab_selects_its_newest_log_and_reads_the_text(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("older", "gpui-1", 10),
+        entry("newer", "gpui-1", 20),
+        entry("other", "gpui-2", 30),
+    ]));
+    backend.set_text("newer", "the newer text");
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, Some("gpui-1"));
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        let library = library.read(cx);
+        assert_eq!(library.selected.as_deref(), Some("newer"));
+        assert!(
+            matches!(&library.text, TextState::Loaded(text) if text.as_str() == "the newer text")
+        );
+    });
+    assert!(visual.debug_bounds(selector(row_id("newer"))).is_some());
+    assert!(visual.debug_bounds(selector(row_id("other"))).is_some());
+    assert!(visual.debug_bounds(TEXT_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn a_tab_without_logs_says_so(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-2", 10,
+    )]));
+    let (harness, visual) = setup(cx, backend);
+
+    open(&harness, visual, Some("gpui-1"));
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        let library = library.read(cx);
+        assert_eq!(library.selected, None);
+        assert_eq!(
+            library.notice.as_deref(),
+            Some("No logs found for this tab.")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn refresh_reads_the_list_again(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    backend.add(entry("two", "gpui-1", 20));
+    click(visual, REFRESH_ID);
+    pump(visual);
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| assert_eq!(library.read(cx).entries.len(), 2));
+    assert!(visual.debug_bounds(selector(row_id("two"))).is_some());
+}
+
+#[gpui_kit::test]
+fn a_failed_list_shows_the_error_and_retry_recovers(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.fail_list("the log directory is unavailable");
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    assert!(visual.debug_bounds(LIST_ERROR_ID).is_some());
+
+    backend.recover_list();
+    click(visual, LIST_RETRY_ID);
+    pump(visual);
+
+    assert!(visual.debug_bounds(LIST_ERROR_ID).is_none());
+    assert!(visual.debug_bounds(selector(row_id("one"))).is_some());
+}
+
+#[gpui_kit::test]
+fn a_failed_text_load_shows_the_error_and_retry_recovers(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.fail_text("one", "the log file was removed");
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    assert!(visual.debug_bounds(TEXT_ERROR_ID).is_some());
+
+    backend.recover_text("one");
+    backend.set_text("one", "restored");
+    click(visual, TEXT_RETRY_ID);
+    pump(visual);
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        assert!(
+            matches!(&library.read(cx).text, TextState::Loaded(text) if text.as_str() == "restored")
+        );
+    });
+    assert!(visual.debug_bounds(TEXT_ERROR_ID).is_none());
+}
+
+#[gpui_kit::test]
+fn deleting_asks_first_and_removes_the_row(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    click(visual, DELETE_ID);
+    assert!(visual.debug_bounds(CONFIRM_ID).is_some());
+
+    click(visual, CONFIRM_CANCEL_ID);
+    assert!(visual.debug_bounds(CONFIRM_ID).is_none());
+    assert!(backend.deleted().is_empty());
+
+    click(visual, DELETE_ID);
+    click(visual, CONFIRM_ACCEPT_ID);
+    pump(visual);
+
+    assert_eq!(backend.deleted(), vec!["one".to_string()]);
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        let library = library.read(cx);
+        assert!(library.entries.is_empty());
+        assert_eq!(library.selected, None);
+    });
+    assert!(visual.debug_bounds(selector(row_id("one"))).is_none());
+}
+
+#[gpui_kit::test]
+fn a_log_still_being_written_cannot_be_deleted(cx: &mut TestAppContext) {
+    let mut recording = entry("one", "gpui-1", 10);
+    recording.recording = true;
+    let backend = Arc::new(MemoryBackend::with_entries(vec![recording]));
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    click(visual, DELETE_ID);
+
+    assert!(visual.debug_bounds(CONFIRM_ID).is_none());
+    assert!(visual.debug_bounds(ACTION_ERROR_ID).is_some());
+    assert!(backend.deleted().is_empty());
+}
+
+#[gpui_kit::test]
+fn export_and_reveal_reach_the_backend(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        library.update(cx, |library, cx| {
+            library.export_to("one".to_string(), "/tmp/one.cast".to_string(), cx);
+            library.reveal("one".to_string(), cx);
+        });
+    });
+    pump(visual);
+
+    assert_eq!(
+        backend.exports(),
+        vec![("one".to_string(), "/tmp/one.cast".to_string())]
+    );
+    assert_eq!(backend.revealed(), vec!["one".to_string()]);
+    assert!(visual.debug_bounds(EXPORT_ID).is_some());
+    assert!(visual.debug_bounds(REVEAL_ID).is_some());
+}

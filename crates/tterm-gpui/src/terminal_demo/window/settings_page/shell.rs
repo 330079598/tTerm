@@ -275,6 +275,7 @@ fn content(
         SettingsTab::Highlight => panel.child(page.highlight_section(window, cx)),
         SettingsTab::Notifications => panel.child(page.notifications_section(window, cx)),
         SettingsTab::Keymap => panel.child(page.keymap_section(window, cx)),
+        SettingsTab::Logging => panel.child(page.logging_section(window, cx)),
         SettingsTab::Proxies => {
             if let Some(setting) = &page.proxies {
                 let section = setting.update(cx, |setting, cx| setting.render(cx));

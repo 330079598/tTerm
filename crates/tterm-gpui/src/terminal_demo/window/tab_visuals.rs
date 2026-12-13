@@ -193,7 +193,7 @@ impl Prototype {
     }
 
     /// The binding tab ids of a card's panes, the card's own tab first.
-    fn card_binding_ids(&self, id: usize, pane_ids: &[usize]) -> Vec<String> {
+    pub(super) fn card_binding_ids(&self, id: usize, pane_ids: &[usize]) -> Vec<String> {
         let mut panes = Vec::with_capacity(pane_ids.len() + 1);
         panes.push(id);
         panes.extend(pane_ids.iter().copied().filter(|pane| *pane != id));

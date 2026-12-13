@@ -11,6 +11,7 @@ use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use tterm_core::config::AppConfig;
 use tterm_core::config::tab_icons::TabIconConfig as SavedTabIconConfig;
+use tterm_core::events::session_log::TerminalLogStatus;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::workspace::tab::{Tab, TabType};
 use tterm_core::workspace::tab_attention::{
@@ -41,6 +42,18 @@ fn style(icon: &str, color: &str) -> TabIconStyle {
     TabIconStyle {
         icon: Some(icon.to_string()),
         color: Some(color.to_string()),
+    }
+}
+
+/// A status naming `ids` as the sessions being logged.
+fn recorded(ids: &[&str]) -> TerminalLogStatus {
+    TerminalLogStatus {
+        enabled: false,
+        directory: String::new(),
+        active_sessions: ids.len(),
+        recording_tab_ids: ids.iter().map(|id| (*id).to_string()).collect(),
+        total_size_bytes: 0,
+        last_error: None,
     }
 }
 
@@ -149,6 +162,40 @@ fn turning_tab_icons_off_hides_every_icon() {
 fn drawn(visual: &mut gpui_kit::VisualTestContext, selector: &'static str) -> bool {
     visual.update(|window, cx| window.render_frame(cx));
     visual.debug_bounds(selector).is_some()
+}
+
+#[gpui_kit::test]
+fn a_recording_tab_carries_the_log_mark(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        local_shell(),
+        AppConfig::default(),
+        |root, visual, _services| {
+            let mark = selector("tab-log-recording-1".to_string());
+            assert!(
+                !drawn(visual, mark),
+                "a tab that is not logged carries no mark"
+            );
+
+            let status = recorded(&["gpui-1"]);
+            visual.update(|_, cx| {
+                root.update(cx, |workspace, _| {
+                    assert!(workspace.ui.tab_log.apply(&status));
+                });
+            });
+            assert!(
+                drawn(visual, mark),
+                "the mark follows the status the backend reported"
+            );
+
+            visual.update(|_, cx| {
+                root.update(cx, |workspace, _| {
+                    assert!(workspace.ui.tab_log.apply(&recorded(&[])));
+                });
+            });
+            assert!(!drawn(visual, mark), "a log that stopped loses its mark");
+        },
+    );
 }
 
 #[gpui_kit::test]

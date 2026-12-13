@@ -1,0 +1,320 @@
+//! The library's window-level card, its header, and the delete confirmation.
+//!
+//! The list and the text pane live next to this file; this module owns the
+//! scrim, the title and the buttons that belong to neither.
+
+use gpui_kit::base::FocusTrapElement as _;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, Context, Div, MouseButton, Role, SharedString, Stateful, Window, div, px,
+};
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::ArgumentValue;
+use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::icons::{FILE, ROTATE_CCW, X, icon};
+use tterm_ui::tokens::gpui::hsla;
+
+use super::model::LogConfirm;
+use super::{
+    CLOSE_ID, CONFIRM_ACCEPT_ID, CONFIRM_CANCEL_ID, CONFIRM_CARD_ID, CONFIRM_ID, DIALOG_ID,
+    LogLibrary, REFRESH_ID, TRAP_ID, list_pane, text_pane,
+};
+
+/// The list column's width, as the WebView's `w-80` resolves to.
+const LIST_WIDTH: f32 = 320.0;
+/// The card keeps a margin around itself in a small window.
+const VIEWPORT_MARGIN: f32 = 48.0;
+
+/// The library card: header, list and text pane.
+pub(super) fn card(
+    library: &mut LogLibrary,
+    window: &Window,
+    cx: &mut Context<LogLibrary>,
+) -> AnyElement {
+    let theme = library.theme;
+    let viewport = window.viewport_size();
+    let width = (f32::from(viewport.width) - VIEWPORT_MARGIN).clamp(720.0, 1080.0);
+    let height = (f32::from(viewport.height) - VIEWPORT_MARGIN).clamp(420.0, 760.0);
+    let body = div()
+        .flex()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .w(px(LIST_WIDTH))
+                .flex_none()
+                .min_h(px(0.0))
+                .border_r(px(1.0))
+                .border_color(hsla(theme.colors.border, 0.8))
+                .child(list_pane::render(library, cx)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .child(text_pane::render(library, cx)),
+        );
+    let card = div()
+        .id(DIALOG_ID)
+        .debug_selector(|| DIALOG_ID.to_string())
+        .role(Role::Dialog)
+        .flex()
+        .flex_col()
+        .w(px(width))
+        .h(px(height))
+        .overflow_hidden()
+        .rounded(px(10.0))
+        .border(px(1.0))
+        .border_color(hsla(theme.colors.border, 1.0))
+        .bg(hsla(theme.colors.background, 1.0))
+        .text_color(hsla(theme.colors.foreground, 1.0))
+        .occlude()
+        .child(header(library, cx))
+        .child(body);
+    card.focus_trap(TRAP_ID, &library.focus).into_any_element()
+}
+
+/// The title, description, Refresh and Close.
+fn header(library: &LogLibrary, cx: &mut Context<LogLibrary>) -> Div {
+    let theme = library.theme;
+    let title = library.text(cx, keys::log_library::TITLE);
+    let description = library.text(cx, keys::log_library::DESCRIPTION);
+    let refresh = library.text(cx, keys::log_library::REFRESH);
+    let close = library.text(cx, keys::log_library::CLOSE);
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .px(px(16.0))
+        .py(px(10.0))
+        .border_b(px(1.0))
+        .border_color(hsla(theme.colors.border, 0.8))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .min_w(px(0.0))
+                .child(icon(FILE, hsla(theme.colors.muted_foreground, 1.0), 16.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .text_size(px(15.0))
+                                .line_height(px(20.0))
+                                .font_weight(gpui_kit::FontWeight(600.0))
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .line_height(px(16.0))
+                                .text_color(hsla(theme.colors.muted_foreground, 1.0))
+                                .child(description),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(labeled_button(
+                    REFRESH_ID,
+                    refresh,
+                    Some(ROTATE_CCW),
+                    Variant::Outline,
+                    theme,
+                    cx,
+                    |library, _, cx| library.refresh(cx),
+                ))
+                .child(icon_button(
+                    CLOSE_ID,
+                    close,
+                    X,
+                    Variant::Ghost,
+                    theme,
+                    cx,
+                    |library, window, cx| library.close(window, cx),
+                )),
+        )
+}
+
+/// One header button with a leading icon and a visible label.
+fn labeled_button(
+    id: &'static str,
+    label: String,
+    leading: Option<&'static [u8]>,
+    variant: Variant,
+    theme: tterm_ui::tokens::theme::Theme,
+    cx: &mut Context<LogLibrary>,
+    on_click: impl Fn(&mut LogLibrary, &mut Window, &mut Context<LogLibrary>) + 'static,
+) -> Stateful<Div> {
+    let mut view = button(
+        id,
+        "",
+        variant,
+        ButtonSize::Sm,
+        ButtonState::default(),
+        theme,
+    )
+    .debug_selector(move || id.to_string())
+    .role(Role::Button)
+    .aria_label(SharedString::from(label.clone()))
+    .on_click(cx.listener(move |library, _, window, cx| on_click(library, window, cx)));
+    if let Some(leading) = leading {
+        view = view.child(icon(leading, button_icon_color(variant, theme), 14.0));
+    }
+    view.child(label)
+}
+
+/// One icon-only header button whose label is its accessible name.
+fn icon_button(
+    id: &'static str,
+    label: String,
+    leading: &'static [u8],
+    variant: Variant,
+    theme: tterm_ui::tokens::theme::Theme,
+    cx: &mut Context<LogLibrary>,
+    on_click: impl Fn(&mut LogLibrary, &mut Window, &mut Context<LogLibrary>) + 'static,
+) -> Stateful<Div> {
+    button(
+        id,
+        "",
+        variant,
+        ButtonSize::IconSm,
+        ButtonState::default(),
+        theme,
+    )
+    .debug_selector(move || id.to_string())
+    .role(Role::Button)
+    .aria_label(SharedString::from(label))
+    .on_click(cx.listener(move |library, _, window, cx| on_click(library, window, cx)))
+    .child(icon(leading, button_icon_color(variant, theme), 14.0))
+}
+
+/// The colour an icon draws in for a button variant.
+fn button_icon_color(variant: Variant, theme: tterm_ui::tokens::theme::Theme) -> gpui_kit::Hsla {
+    let colors = theme.colors;
+    hsla(
+        if variant == Variant::Default {
+            colors.primary_foreground
+        } else {
+            colors.foreground
+        },
+        1.0,
+    )
+}
+
+/// The delete confirmation above the card, while one is open.
+pub(super) fn confirm(
+    library: &mut LogLibrary,
+    cx: &mut Context<LogLibrary>,
+) -> Option<AnyElement> {
+    let Some(LogConfirm::Delete(entry)) = library.confirm.clone() else {
+        return None;
+    };
+    let theme = library.theme;
+    let colors = theme.colors;
+    let local = library.text(cx, keys::log_library::LOCAL);
+    let name = entry.title(&local);
+    let title = library.text(cx, keys::log_library::DELETE_TITLE);
+    let description = library.text_args(
+        cx,
+        keys::log_library::DELETE_DESCRIPTION,
+        &[("name", ArgumentValue::Text(&name))],
+    );
+    let cancel = library.text(cx, keys::log_library::CANCEL);
+    let delete = library.text(cx, keys::log_library::DELETE);
+    let deleting = library.deleting;
+    let state = ButtonState {
+        disabled: deleting,
+        ..ButtonState::default()
+    };
+    let buttons = div()
+        .flex()
+        .justify_end()
+        .gap(px(8.0))
+        .child(
+            button(
+                CONFIRM_CANCEL_ID,
+                cancel.clone(),
+                Variant::Outline,
+                ButtonSize::Sm,
+                state,
+                theme,
+            )
+            .debug_selector(|| CONFIRM_CANCEL_ID.to_string())
+            .role(Role::Button)
+            .aria_label(SharedString::from(cancel))
+            .on_click(cx.listener(|library, _, _, cx| library.cancel_delete(cx))),
+        )
+        .child(
+            button(
+                CONFIRM_ACCEPT_ID,
+                delete.clone(),
+                Variant::Destructive,
+                ButtonSize::Sm,
+                state,
+                theme,
+            )
+            .debug_selector(|| CONFIRM_ACCEPT_ID.to_string())
+            .role(Role::Button)
+            .aria_label(SharedString::from(delete))
+            .on_click(cx.listener(|library, _, _, cx| library.confirm_delete(cx))),
+        );
+    let card = div()
+        .id(CONFIRM_CARD_ID)
+        .debug_selector(|| CONFIRM_CARD_ID.to_string())
+        .role(Role::AlertDialog)
+        .w(px(420.0))
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .p(px(20.0))
+        .rounded(px(10.0))
+        .border(px(1.0))
+        .border_color(hsla(colors.border, 1.0))
+        .bg(hsla(colors.background, 1.0))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .text_size(px(15.0))
+                .line_height(px(20.0))
+                .font_weight(gpui_kit::FontWeight(600.0))
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(description),
+        )
+        .child(buttons);
+    Some(
+        div()
+            .id(CONFIRM_ID)
+            .debug_selector(|| CONFIRM_ID.to_string())
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(colors.background, OVERLAY_OPACITY))
+            .occlude()
+            .child(card)
+            .into_any_element(),
+    )
+}

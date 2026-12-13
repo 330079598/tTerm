@@ -10,8 +10,9 @@ use tterm_core::i18n::translate::TranslationKey;
 
 use super::{
     APPEARANCE_PAGE_VALUE, CONNECTION_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, GENERAL_PAGE_VALUE,
-    HIGHLIGHT_PAGE_VALUE, KEYMAP_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, NOTIFICATIONS_PAGE_VALUE,
-    PROFILE_GROUPS_PAGE_VALUE, PROXIES_PAGE_VALUE, SECURITY_PAGE_VALUE, TERMINAL_PAGE_VALUE,
+    HIGHLIGHT_PAGE_VALUE, KEYMAP_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, LOGGING_PAGE_VALUE,
+    NOTIFICATIONS_PAGE_VALUE, PROFILE_GROUPS_PAGE_VALUE, PROXIES_PAGE_VALUE, SECURITY_PAGE_VALUE,
+    TERMINAL_PAGE_VALUE,
 };
 
 /// Settings that exist in this client, with the page that owns them.
@@ -400,6 +401,63 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
         keys::keymap::TITLE,
         Some(keys::keymap::DESCRIPTION),
     ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::ENABLED,
+        Some(keys::logging_settings::ENABLED_DESC),
+    ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::RECORD_INPUT,
+        Some(keys::logging_settings::RECORD_INPUT_DESC),
+    ),
+    (LOGGING_PAGE_VALUE, keys::logging_settings::STORAGE, None),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::DIRECTORY,
+        Some(keys::logging_settings::DIRECTORY_DESC),
+    ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::FORMAT,
+        Some(keys::logging_settings::FORMAT_DESC),
+    ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::PLAIN_TIMESTAMPS,
+        Some(keys::logging_settings::PLAIN_TIMESTAMPS_DESC),
+    ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::NAME_TEMPLATE,
+        Some(keys::logging_settings::NAME_TEMPLATE_DESC),
+    ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::MAX_FILE_SIZE,
+        Some(keys::logging_settings::MAX_FILE_SIZE_DESC),
+    ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::COMPRESS,
+        Some(keys::logging_settings::COMPRESS_DESC),
+    ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::CLEANUP,
+        Some(keys::logging_settings::CLEANUP_DESC),
+    ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::RETENTION_DAYS,
+        Some(keys::logging_settings::RETENTION_DAYS_DESC),
+    ),
+    (
+        LOGGING_PAGE_VALUE,
+        keys::logging_settings::MAX_TOTAL_SIZE,
+        Some(keys::logging_settings::MAX_TOTAL_SIZE_DESC),
+    ),
+    (LOGGING_PAGE_VALUE, keys::logging_settings::STATUS, None),
     (
         DATA_MIGRATION_PAGE_VALUE,
         keys::DATA_MIGRATION_AUTOMATIC_TITLE,

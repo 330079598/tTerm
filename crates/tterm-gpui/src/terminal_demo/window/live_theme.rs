@@ -11,7 +11,6 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 use std::sync::Arc;
-use tterm_core::events::session_log::SessionLogEvent;
 use tterm_core::services::AppServices;
 use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::components::toast::ToastVariant;
@@ -278,6 +277,8 @@ pub(super) struct WindowUi {
     pub(super) tunnel_page: TunnelPage,
     /// The tab strip's right-click menu, painted above the window frame.
     pub(super) tab_context_menu: TabContextMenu,
+    /// The tabs the session log service reports as recording.
+    pub(super) tab_log: super::tab_log::TabLogRecording,
     /// The rename dialog, the reopen history and the close confirmations.
     pub(super) lifecycle: TabLifecycleState,
     /// The SFTP drawer, drawn as a sheet over the active pane, installed once
@@ -326,6 +327,7 @@ impl WindowUi {
             saved_connections: pages.saved_connections,
             tunnel_page: pages.tunnel_page,
             tab_context_menu: TabContextMenu::new(),
+            tab_log: Default::default(),
             lifecycle: TabLifecycleState::default(),
             sftp_drawer: Some(surfaces.sftp_drawer),
             transfer_manager: surfaces.transfer_manager,
@@ -555,15 +557,6 @@ impl Prototype {
         });
     }
 
-    /// Surfaces a session-logging failure. The window has no other place for
-    /// it, and a log that stopped costs the user the history they asked for.
-    pub(super) fn report_session_log_event(&self, event: &SessionLogEvent, cx: &mut Context<Self>) {
-        let SessionLogEvent::Error(error) = event else {
-            return;
-        };
-        self.push_toast(ToastVariant::Destructive, error.message.clone(), None, cx);
-    }
-
     /// Builds the title bar for the frame being drawn, with the tab strip as
     /// its slot, the page tools on the right and the window controls wired to
     /// this window.
@@ -588,12 +581,14 @@ impl Prototype {
         // the page tools; the strip carries New Tab, Profiles, the command
         // library, the transfer trigger and the broadcast trigger, so only the
         // page buttons and the window controls stay on the right.
+        let log_library_button = self.log_library_button(cx);
         let settings_button = self.settings_button(cx);
         let tunnels_button = self.tunnel_page_button(cx);
         let tools = div()
             .flex()
             .items_center()
             .gap(px(4.0))
+            .child(log_library_button)
             .child(tunnels_button)
             .child(settings_button);
         let control_labels = ControlLabels::from_locale(self.ui.locale.read(cx));

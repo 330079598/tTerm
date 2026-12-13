@@ -44,6 +44,7 @@ fn middle_card() -> TabMenuState {
         live_default_shell: true,
         closable: true,
         ssh: false,
+        log_recording: Some(false),
         connection: None,
         header_pinned: true,
         close_others: true,
@@ -99,6 +100,8 @@ fn a_session_with_room_on_both_sides_offers_every_close_row() {
             ("Split Down".into(), "split-down".into()),
             ("Split Layout…".into(), "layout-templates".into()),
             ("Edit Tab…".into(), "rename".into()),
+            ("Start Logging".into(), "log-start".into()),
+            ("View Logs".into(), "log-view".into()),
             ("Close Tab".into(), "close".into()),
             ("Close Other Tabs".into(), "close-others".into()),
             ("Close Tabs to the Left".into(), "close-left".into()),
@@ -108,7 +111,7 @@ fn a_session_with_room_on_both_sides_offers_every_close_row() {
     // The divider sits between the layout rows and the closing rows.
     assert_eq!(
         actions.iter().position(|action| action.separator),
-        Some(7),
+        Some(9),
         "the separator only separates the closes"
     );
     assert_eq!(row(&actions, "new").icon, Some(MenuIcon::Plus));
@@ -168,6 +171,8 @@ fn a_split_card_offers_unsplit_and_moving_a_pane_out() {
             ("Move to New Tab".into(), "move-to-new-tab".into()),
             ("Split Layout…".into(), "layout-templates".into()),
             ("Edit Tab…".into(), "rename".into()),
+            ("Start Logging".into(), "log-start".into()),
+            ("View Logs".into(), "log-view".into()),
             ("Close Tab".into(), "close".into()),
             ("Close Other Tabs".into(), "close-others".into()),
             ("Close Tabs to the Left".into(), "close-left".into()),
@@ -217,6 +222,8 @@ fn an_ssh_tab_pins_and_unpins_its_connection_header() {
             "layout-templates",
             "rename",
             "unpin-header",
+            "log-start",
+            "log-view",
             "close",
             "close-others",
             "close-left",
@@ -280,6 +287,8 @@ fn a_quick_ssh_tab_offers_saving_its_connection_before_the_header_row() {
             "rename",
             "edit-connection",
             "unpin-header",
+            "log-start",
+            "log-view",
             "close",
             "close-others",
             "close-left",
@@ -318,6 +327,8 @@ fn a_saved_ssh_tab_offers_editing_its_connection_before_the_header_row() {
             "rename",
             "edit-connection",
             "unpin-header",
+            "log-start",
+            "log-view",
             "close",
             "close-others",
             "close-left",
@@ -380,6 +391,8 @@ fn a_program_pane_offers_no_split_rows() {
             "duplicate",
             "layout-templates",
             "rename",
+            "log-start",
+            "log-view",
             "close",
             "close-others",
             "close-left",
@@ -426,6 +439,8 @@ fn the_last_tab_in_the_window_cannot_be_closed() {
             "split-down",
             "layout-templates",
             "rename",
+            "log-start",
+            "log-view",
             "close",
             "close-others",
             "close-left",
@@ -462,6 +477,8 @@ fn the_first_and_last_cards_disable_the_closes_that_do_not_apply() {
             "split-down",
             "layout-templates",
             "rename",
+            "log-start",
+            "log-view",
             "close",
             "close-others",
             "close-left",
@@ -481,6 +498,52 @@ fn the_first_and_last_cards_disable_the_closes_that_do_not_apply() {
     );
     assert!(!row(&last, "close-left").disabled);
     assert!(row(&last, "close-right").disabled);
+}
+
+#[test]
+fn a_session_card_offers_the_log_row_that_matches_its_state() {
+    let idle = actions(&english(), TabMenuTarget::Session(2), middle_card());
+    let start = row(&idle, "log-start");
+    assert_eq!(start.label, "Start Logging");
+    assert_eq!(start.icon, None);
+    assert!(!start.disabled);
+    assert!(idle.iter().all(|action| action.action != "log-stop"));
+    assert_eq!(row(&idle, "log-view").label, "View Logs");
+    assert!(!row(&idle, "log-view").disabled);
+
+    let recording = actions(
+        &english(),
+        TabMenuTarget::Session(2),
+        TabMenuState {
+            log_recording: Some(true),
+            ..middle_card()
+        },
+    );
+    assert_eq!(row(&recording, "log-stop").label, "Stop Logging");
+    assert_eq!(row(&recording, "log-view").label, "View Logs");
+    assert!(
+        recording.iter().all(|action| action.action != "log-start"),
+        "a recording card offers the stop row instead of the start row"
+    );
+
+    // A page tab has no session, so it has no log row.
+    let page = actions(&english(), TabMenuTarget::Settings, TabMenuState::default());
+    assert!(page.iter().all(|action| !action.action.starts_with("log-")));
+
+    // A card whose session never opened has nothing to log either.
+    let failed = actions(
+        &english(),
+        TabMenuTarget::Session(2),
+        TabMenuState {
+            log_recording: None,
+            ..middle_card()
+        },
+    );
+    assert!(
+        failed
+            .iter()
+            .all(|action| !action.action.starts_with("log-"))
+    );
 }
 
 #[test]
@@ -504,6 +567,8 @@ fn every_label_comes_from_the_catalogue_in_both_languages() {
             "Split Down",
             "Split Layout…",
             "Edit Tab…",
+            "Start Logging",
+            "View Logs",
             "Close Tab",
             "Close Other Tabs",
             "Close Tabs to the Left",
@@ -529,6 +594,8 @@ fn every_label_comes_from_the_catalogue_in_both_languages() {
             "向下分屏",
             "分屏布局…",
             "编辑标签页…",
+            "开始记录日志",
+            "查看日志",
             "关闭标签页",
             "关闭其他标签页",
             "关闭左侧标签页",

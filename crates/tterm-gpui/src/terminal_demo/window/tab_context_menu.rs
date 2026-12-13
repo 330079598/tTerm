@@ -71,6 +71,9 @@ pub(super) struct TabMenuState {
     closable: bool,
     /// The clicked card is an SSH session, so it has a connection header.
     ssh: bool,
+    /// Whether the clicked card's session is being logged; `None` while it has
+    /// no session, which leaves the log rows out.
+    log_recording: Option<bool>,
     /// The saved-connection row an SSH card offers.
     connection: Option<TabConnectionAction>,
     /// The SSH header is pinned, which turns the pin row into its unpin form.
@@ -132,6 +135,7 @@ impl TabMenuState {
             live_default_shell: entry.is_some_and(super::WindowTab::live_default_shell),
             closable: prototype.tabs.len() > 1,
             ssh: entry.is_some_and(|entry| entry.saved.tab_type == TabType::Ssh),
+            log_recording: entry.and_then(|entry| super::tab_log::row_state(prototype, entry)),
             connection: entry.and_then(|entry| connection_action(entry.saved())),
             // A tab that never chose stays pinned, as the strip itself does.
             header_pinned: entry
@@ -345,7 +349,7 @@ impl Prototype {
             CLOSE_OTHERS => self.close_menu_cards(target, CloseRange::Others, window, cx),
             CLOSE_LEFT => self.close_menu_cards(target, CloseRange::Left, window, cx),
             CLOSE_RIGHT => self.close_menu_cards(target, CloseRange::Right, window, cx),
-            _ => {}
+            _ => self.run_tab_log_action(target, action, cx),
         }
     }
 
@@ -666,6 +670,9 @@ fn session_actions(locale: &Locale, state: TabMenuState) -> Vec<MenuAction> {
         };
         rows.push(row(label(locale, key), action, Some(MenuIcon::Link), None));
     }
+    if let Some(recording) = state.log_recording {
+        rows.extend(super::tab_log::menu_rows(locale, recording));
+    }
     rows.push(separator());
     // The close chord closes the focused pane, not the whole split, so a
     // split card shows no chord on its Close Tab row.
@@ -748,7 +755,7 @@ fn gated(label: SharedString, action: &str, disabled: bool) -> MenuAction {
 }
 
 /// One enabled row with its optional icon and shortcut.
-fn row(
+pub(super) fn row(
     label: SharedString,
     action: &str,
     icon: Option<MenuIcon>,
@@ -778,7 +785,7 @@ fn separator() -> MenuAction {
 
 /// Reads one label in the window's language. A missing catalogue entry falls
 /// back to the key name so the gap is visible instead of blank.
-fn label(locale: &Locale, key: TranslationKey) -> SharedString {
+pub(super) fn label(locale: &Locale, key: TranslationKey) -> SharedString {
     locale
         .text(key)
         .unwrap_or_else(|error| {

@@ -8,9 +8,8 @@
 //! [`tunnels`], [`security`], [`transfer`], [`window`], [`window_appearance`],
 //! [`tab_appearance`], [`keymap`], [`highlight`], [`command_library`],
 //! [`composer`], [`broadcast`], [`notifications`], [`system_integration`],
-//! [`profile_groups`], [`terminal_context`], [`zmodem`] and [`about`] hold the
-//! keys of the pages and panels they are named after.
-
+//! [`profile_groups`], [`terminal_context`], [`zmodem`], [`about`], [`logging_settings`] and
+//! [`log_library`] hold the keys of the pages and panels they are named after.
 use super::translate::TranslationKey;
 
 macro_rules! translation_keys {
@@ -32,6 +31,8 @@ pub mod connection;
 pub mod general;
 pub mod highlight;
 pub mod keymap;
+pub mod log_library;
+pub mod logging_settings;
 pub mod notifications;
 pub mod profile_groups;
 pub mod proxies;
@@ -42,6 +43,7 @@ pub mod startup;
 pub mod system_integration;
 pub mod tab_appearance;
 pub mod terminal_context;
+pub mod terminal_log;
 pub mod theme_editor;
 pub mod transfer;
 pub mod tunnels;

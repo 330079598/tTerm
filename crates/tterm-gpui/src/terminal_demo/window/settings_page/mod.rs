@@ -11,6 +11,8 @@ mod connection;
 mod data_migration;
 mod highlight;
 mod keymap;
+mod logging;
+mod logging_route;
 mod notifications;
 mod profile_groups;
 mod proxies;
@@ -79,6 +81,7 @@ pub(super) const SETTINGS_TAB_LOCAL_SHELLS_ID: &str = "settings-tab-local-shells
 pub(super) const SETTINGS_TAB_HIGHLIGHT_ID: &str = "settings-tab-highlight";
 pub(super) const SETTINGS_TAB_NOTIFICATIONS_ID: &str = "settings-tab-notifications";
 pub(super) const SETTINGS_TAB_KEYMAP_ID: &str = "settings-tab-keymap";
+pub(super) const SETTINGS_TAB_LOGGING_ID: &str = "settings-tab-logging";
 pub(super) const SETTINGS_TAB_DATA_MIGRATION_ID: &str = "settings-tab-data-migration";
 pub(super) const SETTINGS_TAB_SECURITY_ID: &str = "settings-tab-security";
 pub(super) const SETTINGS_TAB_GENERAL_ID: &str = "settings-tab-general";
@@ -146,6 +149,7 @@ pub(super) struct SettingsPage {
     highlight: Entity<HighlightSetting>,
     notification: Entity<NotificationSetting>,
     keymap: Entity<KeymapSetting>,
+    logging: Entity<logging::LoggingSetting>,
     general: Entity<GeneralSetting>,
     connection: Entity<ConnectionSetting>,
     profile_groups: Option<Entity<ProfileGroupsSetting>>,
@@ -154,7 +158,7 @@ pub(super) struct SettingsPage {
     security: Option<Entity<SecuritySetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 12],
+    tab_focus: [FocusHandle; 13],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -220,6 +224,15 @@ impl SettingsPage {
         let notification = cx.new(|cx| {
             NotificationSetting::new(config.clone(), locale.clone(), theme, services.clone(), cx)
         });
+        let logging = cx.new(|cx| {
+            logging::LoggingSetting::new(
+                config.clone(),
+                locale.clone(),
+                theme,
+                services.clone(),
+                cx,
+            )
+        });
         let profile_groups = services.as_ref().map(|services| {
             cx.new(|cx| ProfileGroupsSetting::live(Arc::clone(services), locale.clone(), theme, cx))
         });
@@ -271,6 +284,7 @@ impl SettingsPage {
         cx.observe(&highlight, |_, _, cx| cx.notify()).detach();
         cx.observe(&keymap, |_, _, cx| cx.notify()).detach();
         cx.observe(&notification, |_, _, cx| cx.notify()).detach();
+        cx.observe(&logging, |_, _, cx| cx.notify()).detach();
         Self {
             locale,
             theme,
@@ -288,6 +302,7 @@ impl SettingsPage {
             highlight,
             notification,
             keymap,
+            logging,
             general,
             connection,
             profile_groups,
@@ -296,6 +311,7 @@ impl SettingsPage {
             security,
             search_input: None,
             tab_focus: [
+                cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
                 cx.focus_handle(),
@@ -667,6 +683,11 @@ impl SettingsPage {
             // The permission and the agents' configs change outside the page,
             // so every visit reads them again.
             self.open_notifications(cx);
+        }
+        if tab == SettingsTab::Logging {
+            // The manager's status changes outside the page, so every visit
+            // reads it again.
+            self.open_logging(cx);
         }
         if tab == SettingsTab::DataMigration {
             self.open_data_migration(window, cx);

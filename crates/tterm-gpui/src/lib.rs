@@ -21,6 +21,7 @@ mod highlight_setting;
 mod keymap_setting;
 mod local_shells_setting;
 pub mod locale;
+pub mod logs_panel;
 pub mod notification_setting;
 mod pane_appearance_setting;
 mod profile_groups_setting;

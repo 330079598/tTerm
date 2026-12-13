@@ -31,6 +31,7 @@ mod link_open;
 mod live_settings;
 mod live_theme;
 mod local_shell_failed_bar;
+mod log_library;
 mod motion;
 pub(super) mod native_bridge;
 mod notifications;
@@ -92,6 +93,7 @@ mod tab_duplicate;
 mod tab_icons_sync;
 #[cfg(test)]
 mod tab_lifecycle_tests;
+mod tab_log;
 mod tab_rename;
 mod tab_reopen;
 mod tab_titles;
@@ -220,6 +222,8 @@ pub(super) struct Prototype {
     notifications: notifications::NotificationController,
     /// The agents on an SSH host, while their dialog is open.
     remote_agent_dialog: Option<Entity<remote_agent_dialog::RemoteAgentIntegrationDialog>>,
+    /// The session log library overlay, while it is open.
+    log_library: Option<Entity<log_library::LogLibrary>>,
     /// The user's home directory, which an automatically named local tab shows
     /// as `~`.
     home_directory: Option<String>,
@@ -398,6 +402,7 @@ impl Prototype {
             ui,
             notifications,
             remote_agent_dialog: None,
+            log_library: None,
             home_directory: tab_titles::home_directory(),
             running_commands: Default::default(),
             zmodem: Default::default(),
@@ -412,6 +417,7 @@ impl Prototype {
         #[cfg(not(test))]
         command_tools::load_recent_commands(&services, cx);
         prototype.spawn_event_loop(events, services, cx);
+        prototype.refresh_tab_log_status(cx);
         prototype
     }
 
@@ -464,7 +470,7 @@ impl Prototype {
                     // A failed session log has no surface of its own, so it
                     // reaches the user as a toast above the workspace.
                     if let AppEvent::SessionLog(event) = &event {
-                        prototype.report_session_log_event(event, cx);
+                        prototype.handle_session_log_event(event, cx);
                     }
                     // A host's distribution is a static event, not a
                     // tab-scoped one, so it is applied before the lookup.
@@ -766,12 +772,13 @@ impl Render for Prototype {
                 .into_any_element()
         };
         div()
-            .capture_key_down(cx.listener(Self::workspace_key))
+            .capture_key_down(cx.listener(Self::workspace_key_with_log_library))
             .on_modifiers_changed(cx.listener(Self::password_prompt_modifiers_changed))
             .size_full()
             .relative()
             .child(shell::styled_frame(titlebar, content, surface))
             .children(self.workspace_overlays(window, cx))
+            .children(self.log_library_overlay())
             .child(self.ui.toast_center.clone())
     }
 }

@@ -171,6 +171,9 @@ impl SettingsPage {
                 SettingsTab::Keymap => {
                     self.focus_keymap_search_result(&result.title, window, cx);
                 }
+                SettingsTab::Logging => {
+                    self.focus_logging_search_result(&result.title, window, cx);
+                }
                 SettingsTab::DataMigration => {
                     self.focus_data_migration(window, cx);
                 }

@@ -1,0 +1,358 @@
+//! Playback of a recorded terminal log.
+//!
+//! A raw recording is a sequence of output and resize frames, each stamped
+//! with when it happened. [`ReplayPlayer`] turns that into what the logs panel
+//! needs: play and pause, a playback rate, a playhead that seeks, a font size,
+//! and the screen the recording had drawn at the playhead.
+//!
+//! The screen is an ordinary [`Terminal`] model that only ever reads the
+//! recording. It has no PTY, no session and no writer behind it, and the
+//! player never drains its intents, so a recorded program's bells, clipboard
+//! stores and query replies have nobody to reach. Replay can show a recording;
+//! it can never act on one.
+//!
+//! Timing follows `src/hooks/useReplayPlayer.ts`: the timeline comes from
+//! core's [`session_log::replay`](tterm_core::session_log::replay), so a
+//! recording left open overnight collapses its idle gaps and does not take
+//! overnight to watch.
+
+use tterm_core::session_log::replay::{
+    ReplayFrame, ReplaySize, build_replay_timeline, clamp_replay_font_size, format_replay_time,
+    frames_played_by, initial_replay_size, parse_replay_frames, replay_duration,
+};
+use tterm_terminal::grid::{CellSize, GridSize};
+use tterm_terminal::snapshot::Row;
+use tterm_terminal::terminal::{Config, Terminal};
+
+/// The slowest playback rate the player accepts.
+pub const MIN_REPLAY_SPEED: f64 = 0.25;
+
+/// The fastest playback rate the player accepts.
+pub const MAX_REPLAY_SPEED: f64 = 4.0;
+
+/// The font size the player starts at.
+pub const DEFAULT_REPLAY_FONT_SIZE: f64 = 14.0;
+
+/// The narrowest grid a replay draws.
+///
+/// This is the model's own floor, repeated so the size the player reports is
+/// the grid it actually built.
+const MIN_REPLAY_COLUMNS: u16 = 2;
+
+/// The widest grid a replay draws.
+///
+/// A recording stores both sides as a `u16`, so a corrupt one can ask for
+/// 65535 by 65535 cells. The model would allocate a cell for every one of
+/// them and exhaust memory; 512 by 256 is far more than a replay needs.
+const MAX_REPLAY_COLUMNS: u16 = 512;
+
+/// The fewest rows a replay draws.
+///
+/// This is the model's own floor, repeated for the same reason as
+/// [`MIN_REPLAY_COLUMNS`].
+const MIN_REPLAY_ROWS: u16 = 1;
+
+/// The most rows a replay draws.
+const MAX_REPLAY_ROWS: u16 = 256;
+
+/// The cell the replay model measures with.
+///
+/// The panel draws text itself, so the size only has to satisfy the model's
+/// window-size queries; it is never used to lay out the panel.
+const REPLAY_CELL: CellSize = CellSize::new(8, 16);
+
+/// The playback state of one recorded log.
+///
+/// The player owns the parsed frames, the timeline they play on and the model
+/// that holds the screen. Every method is local: it changes the playhead, the
+/// rate or the font, and returns data the panel draws. Nothing is sent to a
+/// session, and nothing outside the recording is executed.
+pub struct ReplayPlayer {
+    frames: Vec<ReplayFrame>,
+    timeline: Vec<f64>,
+    duration_ms: f64,
+    position_ms: f64,
+    playing: bool,
+    speed: f64,
+    font_size: f64,
+    terminal: Terminal,
+    size: ReplaySize,
+    applied: usize,
+}
+
+impl ReplayPlayer {
+    /// Parses a raw recording and starts paused at its first frame.
+    ///
+    /// `idle_limit_ms` caps how long a pause between two frames plays, which
+    /// keeps a recording with a long idle stretch watchable. `None` keeps the
+    /// recorded gaps as they are.
+    pub fn from_recording(bytes: &[u8], idle_limit_ms: Option<f64>) -> Self {
+        Self::new(parse_replay_frames(bytes), idle_limit_ms)
+    }
+
+    /// Builds a player over frames that were already decoded.
+    ///
+    /// Every recorded size is bounded before it reaches the model, so a
+    /// corrupt recording cannot make the player allocate an enormous grid.
+    pub fn new(frames: Vec<ReplayFrame>, idle_limit_ms: Option<f64>) -> Self {
+        let size = initial_size(&frames);
+        let timeline = build_replay_timeline(&frames, idle_limit_ms);
+        let duration_ms = replay_duration(&timeline);
+        Self {
+            frames,
+            timeline,
+            duration_ms,
+            position_ms: 0.0,
+            playing: false,
+            speed: 1.0,
+            font_size: DEFAULT_REPLAY_FONT_SIZE,
+            terminal: model(size),
+            size,
+            applied: 0,
+        }
+    }
+
+    /// How many frames the recording has.
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// How long the recording plays, in ms.
+    pub fn duration_ms(&self) -> f64 {
+        self.duration_ms
+    }
+
+    /// Where the playhead is, in ms.
+    pub fn position_ms(&self) -> f64 {
+        self.position_ms
+    }
+
+    /// How much of the recording has played, from 0 to 1.
+    pub fn progress(&self) -> f64 {
+        if self.duration_ms <= 0.0 {
+            return 0.0;
+        }
+        (self.position_ms / self.duration_ms).clamp(0.0, 1.0)
+    }
+
+    /// The playhead as the panel shows it, such as `1:05`.
+    pub fn position_label(&self) -> String {
+        format_replay_time(self.position_ms)
+    }
+
+    /// The whole recording as the panel shows it, such as `4:20`.
+    pub fn duration_label(&self) -> String {
+        format_replay_time(self.duration_ms)
+    }
+
+    /// Whether the playhead moves on its own.
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
+    /// Whether the recording has played to its end and stopped.
+    pub fn is_finished(&self) -> bool {
+        !self.playing && self.position_ms >= self.duration_ms
+    }
+
+    /// The playback rate, where 1 is the recorded timing.
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    /// Changes the playback rate, keeping it inside the accepted range.
+    ///
+    /// A rate that is not a positive, finite number is ignored, so a bad
+    /// control value cannot stop the clock or make it run backwards.
+    pub fn set_speed(&mut self, speed: f64) {
+        if speed.is_finite() && speed > 0.0 {
+            self.speed = speed.clamp(MIN_REPLAY_SPEED, MAX_REPLAY_SPEED);
+        }
+    }
+
+    /// The font size the panel draws the recording at.
+    pub fn font_size(&self) -> f64 {
+        self.font_size
+    }
+
+    /// Changes the font size, keeping it inside the range a replay accepts.
+    ///
+    /// A size that is not finite is ignored, since it could not be drawn.
+    pub fn set_font_size(&mut self, font_size: f64) {
+        if font_size.is_finite() {
+            self.font_size = clamp_replay_font_size(font_size);
+        }
+    }
+
+    /// The grid the recorded terminal had at the playhead.
+    ///
+    /// It is always the grid the model is drawing on: a recorded size outside
+    /// the range the panel accepts is clamped when the player is built and
+    /// whenever a resize frame plays.
+    pub fn size(&self) -> ReplaySize {
+        self.size
+    }
+
+    /// Starts playing, from the beginning when the recording has finished.
+    pub fn play(&mut self) {
+        if self.is_finished() {
+            self.seek(0.0);
+        }
+        self.playing = true;
+    }
+
+    /// Stops the playhead where it is.
+    pub fn pause(&mut self) {
+        self.playing = false;
+    }
+
+    /// Starts playing, or stops if it already was.
+    pub fn toggle_playing(&mut self) {
+        if self.playing {
+            self.pause();
+        } else {
+            self.play();
+        }
+    }
+
+    /// Moves the playhead to `position_ms`, clamped to the recording.
+    pub fn seek(&mut self, position_ms: f64) {
+        if !position_ms.is_finite() {
+            return;
+        }
+        let position_ms = position_ms.clamp(0.0, self.duration_ms);
+        if position_ms == self.position_ms {
+            return;
+        }
+        self.position_ms = position_ms;
+        self.sync_to_playhead();
+    }
+
+    /// Moves the playhead by a fraction of the recording.
+    pub fn seek_fraction(&mut self, fraction: f64) {
+        if fraction.is_finite() {
+            self.seek(fraction.clamp(0.0, 1.0) * self.duration_ms);
+        }
+    }
+
+    /// Advances the playhead by `delta_ms` of wall time while playing.
+    ///
+    /// The playback rate decides how much of the recording that covers.
+    /// Returns whether anything moved, which lets the panel skip a redraw.
+    pub fn advance(&mut self, delta_ms: f64) -> bool {
+        if !self.playing || !delta_ms.is_finite() || delta_ms <= 0.0 {
+            return false;
+        }
+        if self.position_ms >= self.duration_ms {
+            self.playing = false;
+            return false;
+        }
+        self.position_ms = (self.position_ms + delta_ms * self.speed).min(self.duration_ms);
+        if self.position_ms >= self.duration_ms {
+            self.playing = false;
+        }
+        self.sync_to_playhead();
+        true
+    }
+
+    /// The visible rows of the screen at the playhead.
+    ///
+    /// Trailing blank rows are dropped, so a short recording is a short
+    /// screen. Wide characters keep their own column and lose their spacer.
+    pub fn screen_rows(&mut self) -> Vec<String> {
+        self.sync_to_playhead();
+        let snapshot = self.terminal.snapshot();
+        let mut rows: Vec<String> = snapshot.rows().iter().map(row_text).collect();
+        while rows.last().is_some_and(|row| row.is_empty()) {
+            rows.pop();
+        }
+        rows
+    }
+
+    /// The visible screen at the playhead as plain text, one line per row.
+    pub fn screen_text(&mut self) -> String {
+        self.screen_rows().join("\n")
+    }
+
+    /// Brings the model up to the playhead.
+    ///
+    /// Output only moves forward, so a frame that already played stays
+    /// applied. Seeking back rebuilds the model from the recording's first
+    /// size and replays it, which is the only way to forget output that a
+    /// later frame rewrote or cleared.
+    fn sync_to_playhead(&mut self) {
+        let target = frames_played_by(&self.timeline, self.position_ms);
+        if target < self.applied {
+            self.size = initial_size(&self.frames);
+            self.terminal = model(self.size);
+            self.applied = 0;
+        }
+        let Self {
+            frames,
+            terminal,
+            size,
+            applied,
+            ..
+        } = self;
+        while *applied < target {
+            match &frames[*applied] {
+                ReplayFrame::Output { data, .. } => terminal.write(data),
+                ReplayFrame::Resize { cols, rows, .. } => {
+                    *size = clamp_replay_size(ReplaySize {
+                        cols: *cols,
+                        rows: *rows,
+                    });
+                    terminal.resize(grid(*size), REPLAY_CELL);
+                }
+            }
+            *applied += 1;
+        }
+    }
+}
+
+impl Default for ReplayPlayer {
+    fn default() -> Self {
+        Self::new(Vec::new(), None)
+    }
+}
+
+/// Keeps one recorded size inside the grid a replay can draw.
+fn clamp_replay_size(size: ReplaySize) -> ReplaySize {
+    ReplaySize {
+        cols: size.cols.clamp(MIN_REPLAY_COLUMNS, MAX_REPLAY_COLUMNS),
+        rows: size.rows.clamp(MIN_REPLAY_ROWS, MAX_REPLAY_ROWS),
+    }
+}
+
+/// The size a replay starts on, kept inside the grid it can draw.
+fn initial_size(frames: &[ReplayFrame]) -> ReplaySize {
+    clamp_replay_size(initial_replay_size(frames))
+}
+
+/// A model for a replay, with no writer and no session behind it.
+fn model(size: ReplaySize) -> Terminal {
+    Terminal::new(Config::default(), grid(size), REPLAY_CELL)
+}
+
+/// The model's grid from a recording size.
+fn grid(size: ReplaySize) -> GridSize {
+    GridSize::new(usize::from(size.cols), usize::from(size.rows))
+}
+
+/// One row as text, without its trailing blanks.
+fn row_text(row: &Row) -> String {
+    let mut text = String::new();
+    for cell in row.cells() {
+        if cell.attributes.wide_spacer || cell.attributes.leading_wide_spacer {
+            continue;
+        }
+        text.push(cell.ch);
+        if let Some(zerowidth) = &cell.zerowidth {
+            text.extend(zerowidth);
+        }
+    }
+    text.trim_end().to_string()
+}
+
+#[cfg(test)]
+mod tests;

@@ -668,6 +668,10 @@ impl Prototype {
                     theme,
                 ))
             })
+            .when_some(
+                self.render_tab_log_indicator(id, &pane_ids, cx),
+                |item, indicator| item.child(indicator),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.activate_front_tab(FrontTab::Session(id), window, cx);
             }))
