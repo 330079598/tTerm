@@ -13,7 +13,7 @@
 use std::fmt;
 use std::rc::Rc;
 
-use crate::components::icons::X;
+use crate::components::icons::{CHECK_CIRCLE_2, CIRCLE_ALERT, X};
 use crate::components::surface::{css_opacity, shadow_lg};
 use crate::tokens::color::Hsl;
 use crate::tokens::gpui::hsla;
@@ -40,10 +40,8 @@ const ACTION_RADIUS: f32 = 6.0;
 /// rather than taking from the theme.
 const GREEN_700: Hsl = Hsl::new(142.0, 72.0, 29.0);
 const GREEN_800: Hsl = Hsl::new(143.0, 64.0, 24.0);
-/// `text-red-300`/`text-green-100` of the variant close buttons, and the
-/// `text-red-50` they hover to.
-const RED_300: Hsl = Hsl::new(0.0, 93.0, 82.0);
-const RED_50: Hsl = Hsl::new(0.0, 86.0, 97.0);
+/// `text-green-100`, the success close button's rest colour, and the white it
+/// hovers to.
 const GREEN_100: Hsl = Hsl::new(141.0, 84.0, 93.0);
 const WHITE: Hsl = Hsl::new(0.0, 0.0, 100.0);
 
@@ -330,31 +328,59 @@ fn stack(
     Some(viewport)
 }
 
-/// The fill, border, text and close colours of a variant.
-fn colors_for(variant: ToastVariant, theme: Theme) -> (Hsl, Hsl, Hsl, Hsl, Hsl) {
+/// The fill, border, text and close-button colours of one variant.
+struct ToastColors {
+    /// The card's background.
+    fill: Hsl,
+    /// The card's border, which matches the fill on the coloured variants.
+    border: Hsl,
+    /// The card's text, and the status icon at full alpha.
+    foreground: Hsl,
+    /// The close button's X at rest.
+    close: Hsla,
+    /// The close button's X under the pointer.
+    close_hover: Hsla,
+}
+
+/// The colours of a variant.
+///
+/// The X takes its own colours instead of the card's text colour: GPUI paints
+/// an SVG only from the colour on the SVG itself, and the close button is the
+/// one control each variant draws over its own saturated fill, so it needs a
+/// value that keeps its contrast there.
+fn colors_for(variant: ToastVariant, theme: Theme) -> ToastColors {
     let colors = theme.colors;
     match variant {
-        ToastVariant::Default => (
-            colors.popover,
-            colors.border,
-            colors.popover_foreground,
-            colors.foreground,
-            colors.foreground,
-        ),
-        ToastVariant::Destructive => (
-            colors.destructive,
-            colors.destructive,
-            colors.destructive_foreground,
-            RED_300,
-            RED_50,
-        ),
+        ToastVariant::Default => ToastColors {
+            fill: colors.popover,
+            border: colors.border,
+            foreground: colors.popover_foreground,
+            close: hsla(colors.popover_foreground, 0.7),
+            close_hover: hsla(colors.popover_foreground, 1.0),
+        },
+        // `destructive-foreground` is near white on every shipped and library
+        // theme, so it stays legible on the bright red fill where `red-300`
+        // did not.
+        ToastVariant::Destructive => ToastColors {
+            fill: colors.destructive,
+            border: colors.destructive,
+            foreground: colors.destructive_foreground,
+            close: hsla(colors.destructive_foreground, 0.85),
+            close_hover: hsla(colors.destructive_foreground, 1.0),
+        },
         ToastVariant::Success => {
-            let (fill, border) = if theme.uses_dark_variant() {
-                (GREEN_800, GREEN_800)
+            let fill = if theme.uses_dark_variant() {
+                GREEN_800
             } else {
-                (GREEN_700, GREEN_700)
+                GREEN_700
             };
-            (fill, border, WHITE, GREEN_100, WHITE)
+            ToastColors {
+                fill,
+                border: fill,
+                foreground: WHITE,
+                close: hsla(GREEN_100, 1.0),
+                close_hover: hsla(WHITE, 1.0),
+            }
         }
     }
 }
@@ -400,6 +426,75 @@ fn action_style(variant: ToastVariant, theme: Theme) -> ActionStyle {
     }
 }
 
+/// The `mt-0.5 size-4 shrink-0` status icon the React toaster shows for a
+/// variant. The selector names the toast it belongs to.
+///
+/// The colour goes on the SVG itself, because GPUI paints it only from its own
+/// `text.color` and never inherits one from an ancestor.
+fn status_icon(id: u64, data: &'static [u8], color: Hsla) -> gpui_kit::Svg {
+    let selector = format!("toast-icon-{id}");
+    svg()
+        .data(data)
+        .size(px(16.0))
+        .text_color(color)
+        .mt(px(2.0))
+        .flex_shrink_0()
+        .debug_selector(move || selector.clone())
+}
+
+/// The X of a toast's dismiss button, `size-4` as React's `XIcon`.
+///
+/// Both colours belong to the SVG for the same reason as [`status_icon`]: the
+/// icon cannot inherit either, and the hover rule therefore joins the button's
+/// group instead of restyling a parent.
+fn close_icon(id: u64, color: Hsla, hover_color: Hsla, group: SharedString) -> gpui_kit::Svg {
+    let selector = format!("toast-dismiss-icon-{id}");
+    svg()
+        .data(X)
+        .size(px(16.0))
+        .text_color(color)
+        .group_hover(group, move |style| style.text_color(hover_color))
+        .debug_selector(move || selector.clone())
+}
+
+/// The title and description column, React's `grid gap-1`.
+fn toast_text(title: &str, description: Option<&str>, typography: UiTypography) -> Div {
+    let (title_size, title_line) = typography.sm();
+    let mut column = div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .text_size(title_size)
+                .line_height(title_line)
+                .font_weight(FontWeight(600.0))
+                .child(title.to_string()),
+        );
+    if let Some(description) = description {
+        column = column.child(description_lines(description, typography));
+    }
+    column
+}
+
+/// A description body. React's text layout starts a new line at every `\n`;
+/// each one becomes its own row here so a startup warning keeps its shape
+/// instead of collapsing into one paragraph.
+fn description_lines(description: &str, typography: UiTypography) -> Div {
+    let (body_size, body_line) = typography.xs();
+    let lines = description.split('\n').map(|line| {
+        div()
+            .whitespace_normal()
+            .text_size(body_size)
+            .line_height(body_line)
+            .opacity(css_opacity(0.9))
+            .child(line.to_string())
+    });
+    div().flex().flex_col().gap(px(2.0)).children(lines)
+}
+
 fn toast_item(
     parts: ToastParts<'_>,
     theme: Theme,
@@ -414,37 +509,27 @@ fn toast_item(
         description,
         action,
     } = parts;
-    let (fill, border, foreground, close, close_hover) = colors_for(variant, theme);
-    let (title_size, title_line) = typography.sm();
-    let (body_size, body_line) = typography.xs();
+    let colors = colors_for(variant, theme);
     let item_selector = format!("toast-item-{id}");
     let dismiss_selector = format!("toast-dismiss-{id}");
+    let dismiss_group = SharedString::from(format!("toast-dismiss-{id}"));
     let close_label = close_label.to_string();
-    // The text column yields to the action button, so a long description
-    // wraps instead of pushing the action outside the card.
-    let mut content = div()
+    // The body yields to the action button, so a long description wraps
+    // instead of pushing the action outside the card. The status icon sits
+    // beside the text, aligned to its first line as React's `items-start`.
+    let mut body = div()
         .flex()
         .flex_1()
         .min_w(px(0.0))
-        .flex_col()
-        .gap(px(4.0))
-        .child(
-            div()
-                .text_size(title_size)
-                .line_height(title_line)
-                .font_weight(FontWeight(600.0))
-                .child(title.to_string()),
-        );
-    if let Some(description) = description {
-        content = content.child(
-            div()
-                .whitespace_normal()
-                .text_size(body_size)
-                .line_height(body_line)
-                .opacity(css_opacity(0.9))
-                .child(description.to_string()),
-        );
-    }
+        .items_start()
+        .gap(px(12.0));
+    let status = hsla(colors.foreground, 1.0);
+    body = match variant {
+        ToastVariant::Success => body.child(status_icon(id, CHECK_CIRCLE_2, status)),
+        ToastVariant::Destructive => body.child(status_icon(id, CIRCLE_ALERT, status)),
+        ToastVariant::Default => body,
+    };
+    let content = body.child(toast_text(title, description, typography));
     let mut row = div()
         .id(format!("toast-item-{id}"))
         .debug_selector(move || item_selector.clone())
@@ -457,11 +542,13 @@ fn toast_item(
         .overflow_hidden()
         .rounded(px(6.0))
         .border(px(1.0))
-        .border_color(hsla(border, 1.0))
+        .border_color(hsla(colors.border, 1.0))
         .p(px(16.0))
-        .pr(px(24.0))
-        .bg(hsla(fill, 1.0))
-        .text_color(hsla(foreground, 1.0))
+        // The close button is 24 px wide, 8 px from the right edge, so the text
+        // and the action stop short of it instead of running underneath.
+        .pr(px(36.0))
+        .bg(hsla(colors.fill, 1.0))
+        .text_color(hsla(colors.foreground, 1.0))
         .shadow(shadow_lg())
         .role(Role::Status)
         .aria_label(title.to_string())
@@ -480,20 +567,28 @@ fn toast_item(
         div()
             .id(format!("toast-dismiss-{id}"))
             .debug_selector(move || dismiss_selector.clone())
+            // The button names the hover group the X joins, so a pointer over
+            // the button recolours the icon even though the icon paints
+            // itself.
+            .group(dismiss_group.clone())
             .absolute()
             .top(px(8.0))
             .right(px(8.0))
+            .flex()
+            .items_center()
+            .justify_center()
             .p(px(4.0))
             .rounded(px(6.0))
             .cursor_pointer()
-            .text_color(hsla(close, 1.0))
-            .hover(move |style| style.text_color(hsla(close_hover, 1.0)))
             .role(Role::Button)
             .aria_label(close_label)
             .on_click(move |_, window, cx| on_dismiss(id, window, cx))
-            // The icon inherits the button's text colour, so hover recolours
-            // it with the same rule as the hit area.
-            .child(svg().data(X).size(px(16.0))),
+            .child(close_icon(
+                id,
+                colors.close,
+                colors.close_hover,
+                dismiss_group,
+            )),
     )
 }
 
@@ -545,179 +640,4 @@ fn action_button(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tokens::palette::DARK;
-    use gpui_kit::{
-        Context, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext, Window,
-    };
-    use std::cell::Cell;
-
-    fn titles(center: &ToastCenter) -> Vec<&str> {
-        center
-            .entries()
-            .iter()
-            .map(|entry| entry.item.title.as_str())
-            .collect()
-    }
-
-    #[test]
-    fn an_empty_stack_draws_nothing() {
-        let viewport = toast_viewport(
-            &[],
-            DARK,
-            UiTypography::default(),
-            "Close".into(),
-            |_, _, _| {},
-        );
-        assert!(viewport.is_none());
-        let entries = toast_entries_viewport(
-            &[],
-            DARK,
-            UiTypography::default(),
-            "Close".into(),
-            |_, _, _| {},
-        );
-        assert!(entries.is_none());
-    }
-
-    #[test]
-    fn variants_use_the_stylesheet_colours() {
-        let (fill, border, foreground, _, _) = colors_for(ToastVariant::Destructive, DARK);
-        assert_eq!(fill, DARK.colors.destructive);
-        assert_eq!(border, DARK.colors.destructive);
-        assert_eq!(foreground, DARK.colors.destructive_foreground);
-
-        let (fill, _, _, _, _) = colors_for(ToastVariant::Success, DARK);
-        assert_eq!(fill, GREEN_800);
-        let light = crate::tokens::palette::LIGHT;
-        let (fill, _, _, _, _) = colors_for(ToastVariant::Success, light);
-        assert_eq!(fill, GREEN_700);
-    }
-
-    #[test]
-    fn pushing_for_a_tab_replaces_that_tabs_earlier_toast() {
-        let mut center = ToastCenter::new();
-        let other = center.push(ToastVariant::Success, "elsewhere", None);
-        let first = center.push_for_tab(
-            "tab-a",
-            ToastVariant::Default,
-            "first",
-            Some("details".into()),
-            None,
-        );
-        let second = center.push_for_tab("tab-a", ToastVariant::Destructive, "second", None, None);
-
-        assert!(second > first);
-        assert_eq!(titles(&center), ["second", "elsewhere"]);
-        assert_eq!(center.entries()[0].item.id, second);
-        assert_eq!(center.entries()[0].tab_id.as_deref(), Some("tab-a"));
-        assert_eq!(center.entries()[1].item.id, other);
-        assert!(center.entries().iter().all(|entry| entry.item.id != first));
-    }
-
-    #[test]
-    fn the_limit_drops_the_oldest_toasts_as_the_window_does() {
-        let mut center = ToastCenter::with_max_visible(2);
-        center.push_for_tab("tab-a", ToastVariant::Default, "one", None, None);
-        center.push_for_tab("tab-b", ToastVariant::Default, "two", None, None);
-        center.push_for_tab("tab-c", ToastVariant::Default, "three", None, None);
-        assert_eq!(titles(&center), ["three", "two"]);
-
-        center.set_max_visible(99);
-        assert_eq!(center.max_visible(), MAX_VISIBLE_CEILING);
-        assert_eq!(center.entries().len(), 2);
-    }
-
-    #[test]
-    fn dismissing_a_tab_leaves_the_other_toasts_alone() {
-        let mut center = ToastCenter::new();
-        let plain = center.push(ToastVariant::Default, "plain", None);
-        center.push_for_tab("tab-a", ToastVariant::Default, "a", None, None);
-        center.push_for_tab("tab-b", ToastVariant::Default, "b", None, None);
-
-        assert!(center.dismiss_for_tab("tab-a"));
-        assert_eq!(titles(&center), ["b", "plain"]);
-        assert_eq!(center.entries()[1].item.id, plain);
-        // A tab without a toast, and a toast that belongs to no tab, stay put.
-        assert!(!center.dismiss_for_tab("tab-a"));
-        assert_eq!(center.entries().len(), 2);
-    }
-
-    struct Probe {
-        center: ToastCenter,
-    }
-
-    impl Render for Probe {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let probe = cx.entity().downgrade();
-            div()
-                .size_full()
-                .relative()
-                .children(toast_entries_viewport(
-                    self.center.entries(),
-                    DARK,
-                    UiTypography::default(),
-                    "Close".to_string(),
-                    move |id, _window, cx| {
-                        let _ = probe.update(cx, |probe, cx| {
-                            if probe.center.dismiss(id) {
-                                cx.notify();
-                            }
-                        });
-                    },
-                ))
-        }
-    }
-
-    fn redraw(visual: &mut VisualTestContext) {
-        visual.update(|window, cx| window.draw(cx).clear(cx));
-    }
-
-    #[gpui_kit::test]
-    fn the_action_button_runs_its_callback_and_dismisses_the_toast(cx: &mut TestAppContext) {
-        let clicks = Rc::new(Cell::new(0));
-        let mut center = ToastCenter::new();
-        let counter = clicks.clone();
-        let id = center.push_for_tab(
-            "tab-a",
-            ToastVariant::Default,
-            "Build finished",
-            Some("The build succeeded.".into()),
-            Some(ToastAction {
-                label: "Show tab".into(),
-                on_click: Rc::new(move |_, _| counter.set(counter.get() + 1)),
-            }),
-        );
-        let (probe, visual) = cx.add_window_view(move |_window, _cx| Probe { center });
-        visual.update(|window, _| window.activate_window());
-        redraw(visual);
-
-        // `debug_bounds` only looks selectors up by a static name, so the
-        // test interns the one this toast's action button was given.
-        let selector: &'static str = Box::leak(format!("toast-action-{id}").into_boxed_str());
-        let bounds = visual
-            .debug_bounds(selector)
-            .expect("the action button is drawn");
-        visual.simulate_click(bounds.center(), Modifiers::default());
-        redraw(visual);
-
-        visual.read(|cx| {
-            assert_eq!(clicks.get(), 1, "the action callback ran once");
-            assert!(probe.read(cx).center.is_empty(), "the toast went away");
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_toast_without_an_action_draws_no_button(cx: &mut TestAppContext) {
-        let mut center = ToastCenter::new();
-        let id = center.push(ToastVariant::Success, "Saved", None);
-        let (_, visual) = cx.add_window_view(move |_window, _cx| Probe { center });
-        visual.update(|window, _| window.activate_window());
-        redraw(visual);
-        let selector: &'static str = Box::leak(format!("toast-action-{id}").into_boxed_str());
-        assert!(visual.debug_bounds(selector).is_none());
-        let close: &'static str = Box::leak(format!("toast-dismiss-{id}").into_boxed_str());
-        assert!(visual.debug_bounds(close).is_some());
-    }
-}
+mod tests;
