@@ -460,10 +460,30 @@ impl SftpDrawerController {
     }
 
     /// Shows or clears the tab's status notice.
+    ///
+    /// A new notice is also queued as a window toast, so every report reaches
+    /// the toast stack whether the drawer is open, on a background tab or
+    /// already closed.
     pub fn set_status_notice(&self, tab_id: &str, notice: Option<SftpStatusNotice>) {
         if let Some(state) = self.shared().tabs.get_mut(tab_id) {
-            state.status_notice = notice;
+            match notice {
+                Some(notice) => state.push_status_notice(notice),
+                None => state.status_notice = None,
+            }
         }
+    }
+
+    /// Drains the notices every tab queued for the window's toast stack.
+    ///
+    /// Reading every tab, not only the one on screen, is what lets a finished
+    /// deletion on a background tab surface in ToastCenter.
+    pub fn take_pending_notices(&self) -> Vec<SftpStatusNotice> {
+        let mut shared = self.shared();
+        let mut notices = Vec::new();
+        for state in shared.tabs.values_mut() {
+            notices.append(&mut state.pending_notices);
+        }
+        notices
     }
 
     /// Shows or hides the path bar's input.

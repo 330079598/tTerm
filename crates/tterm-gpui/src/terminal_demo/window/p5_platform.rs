@@ -97,7 +97,7 @@ impl Prototype {
     }
 
     /// Reports a folder that a launch named but that no shell can start in.
-    fn report_missing_launch_directory(&self, path: &str, cx: &mut Context<Self>) {
+    pub(super) fn report_missing_launch_directory(&self, path: &str, cx: &mut Context<Self>) {
         let (title, description) = {
             let locale = self.ui.locale.read(cx);
             let title = locale

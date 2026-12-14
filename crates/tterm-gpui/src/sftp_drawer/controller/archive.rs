@@ -252,7 +252,7 @@ impl SftpDrawerController {
             .with_state_mut(tab_id, |state| {
                 state.dialog.set_busy(false);
                 state.error = Some(message.clone());
-                state.status_notice = Some(SftpStatusNotice::error(message.clone()));
+                state.push_status_notice(SftpStatusNotice::error(message.clone()));
             })
             .is_some();
         if reported {
@@ -284,7 +284,7 @@ pub(super) fn apply_archive_outcome(
                 state.dialog.set_busy(false);
                 state.dialog.set_error(Some(error.clone()));
                 state.error = Some(error.clone());
-                state.status_notice = Some(SftpStatusNotice::error(error));
+                state.push_status_notice(SftpStatusNotice::error(error));
                 return None;
             }
             Ok(true) => {
@@ -294,7 +294,7 @@ pub(super) fn apply_archive_outcome(
             Ok(_) => {
                 state.dialog = SftpDialogState::None;
                 state.error = None;
-                state.status_notice = Some(SftpStatusNotice::info(success));
+                state.push_status_notice(SftpStatusNotice::info(success));
             }
         }
     }

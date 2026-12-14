@@ -5,8 +5,8 @@
 //! still uses the shared catalogue, the UI theme and the platform opener, so
 //! it looks like the application and its buttons act like its buttons.
 //!
-//! The same module paints the dismissible banner for startup problems that
-//! were recovered from, which is why the warning list also lives here.
+//! The warnings for startup problems that were recovered from also reach the
+//! window's toast stack from here, which is why their toast lives here.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -26,6 +26,7 @@ use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
 use tterm_platform::native::open::url::NativeOpenTargets;
 use tterm_platform::open::OpenTargets;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -47,11 +48,8 @@ const ACTION_ERROR_ID: &str = "startup-error-action-error";
 const OPEN_DATA_ID: &str = "startup-error-open-data";
 const RETRY_ID: &str = "startup-error-retry";
 const QUIT_ID: &str = "startup-error-quit";
-/// The workspace banner that lists recovered startup problems.
-const WARNING_BANNER_ID: &str = "startup-warning-banner";
-const WARNING_TITLE_ID: &str = "startup-warning-title";
-const WARNING_SUMMARY_ID: &str = "startup-warning-summary";
-const WARNING_DISMISS_ID: &str = "startup-warning-dismiss";
+/// The persistent toast that lists recovered startup problems.
+pub(super) const STARTUP_WARNINGS_TOAST_KEY: &str = "__startup_warnings__";
 /// How often the window checks whether the background opener finished.
 ///
 /// The opener runs on its own thread, so the update has to come back on a
@@ -465,94 +463,35 @@ impl Render for StartupErrorView {
 }
 
 impl Prototype {
-    /// Replaces the non-fatal startup warnings the workspace banner lists.
-    pub(super) fn set_startup_warnings(&mut self, warnings: Vec<String>, cx: &mut Context<Self>) {
-        self.ui.startup_warnings = warnings;
-        cx.notify();
-    }
-
-    /// The dismissible bar that reports problems startup recovered from.
+    /// Replaces the non-fatal startup warnings the workspace toast lists.
     ///
-    /// It sits beside the missing-folder notice, because both describe a
-    /// launch that succeeded while losing something the user asked for.
-    pub(super) fn startup_warning_banner(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        if self.ui.startup_warnings.is_empty() {
-            return None;
+    /// The toast is persistent because it reports a loss the user may want to
+    /// act on, and an empty list takes it down again.
+    pub(super) fn set_startup_warnings(&mut self, warnings: Vec<String>, cx: &mut Context<Self>) {
+        if warnings.is_empty() {
+            self.ui.toast_center.update(cx, |center, cx| {
+                center.dismiss_persistent(STARTUP_WARNINGS_TOAST_KEY, cx);
+            });
+            return;
         }
-        let (title, summary, dismiss) = {
+        let (title, summary) = {
             let locale = self.ui.locale.read(cx);
             (
                 banner_text(locale, keys::startup::WARNING_TITLE),
-                banner_summary(locale, self.ui.startup_warnings.len()),
-                banner_text(locale, keys::startup::WARNING_DISMISS),
+                banner_summary(locale, warnings.len()),
             )
         };
-        let theme = self.ui.theme;
-        let colors = theme.colors;
-        let dismiss_button = button(
-            WARNING_DISMISS_ID,
-            dismiss,
-            Variant::Ghost,
-            ButtonSize::Xs,
-            ButtonState::default(),
-            theme,
-        )
-        .debug_selector(|| WARNING_DISMISS_ID.to_string())
-        .on_click(cx.listener(|prototype, _, _, cx| {
-            prototype.ui.startup_warnings.clear();
-            cx.notify();
-        }))
-        .test_support();
-        let mut bar = div()
-            .id(WARNING_BANNER_ID)
-            .debug_selector(|| WARNING_BANNER_ID.to_string())
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .px(px(12.0))
-            .py(px(8.0))
-            .border_b(px(1.0))
-            .border_color(hsla(colors.warning, 0.45))
-            .bg(hsla(colors.warning, 0.12))
-            .text_color(hsla(colors.foreground, 1.0))
-            .text_sm()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .id(WARNING_TITLE_ID)
-                            .aria_label(title.clone())
-                            .flex_1()
-                            .min_w_0()
-                            .child(title)
-                            .test_support(),
-                    )
-                    .child(dismiss_button),
-            )
-            .child(
-                div()
-                    .id(WARNING_SUMMARY_ID)
-                    .aria_label(summary.clone())
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(summary)
-                    .test_support(),
+        let description = format!("{summary}\n{}", warnings.join("\n"));
+        self.ui.toast_center.update(cx, |center, cx| {
+            center.push_persistent(
+                STARTUP_WARNINGS_TOAST_KEY.to_string(),
+                ToastVariant::Destructive,
+                title,
+                Some(description),
+                None,
+                cx,
             );
-        for (index, warning) in self.ui.startup_warnings.iter().enumerate() {
-            bar = bar.child(
-                div()
-                    .id(("startup-warning", index))
-                    .aria_label(warning.clone())
-                    .child(warning.clone())
-                    .test_support(),
-            );
-        }
-        Some(bar.test_support())
+        });
     }
 }
 
@@ -580,7 +519,7 @@ fn banner_summary(locale: &Locale, count: usize) -> String {
 
 /// Loads the settings and records a fallback to the defaults as a warning.
 ///
-/// The window still starts from the defaults, as it always has; the banner
+/// The window still starts from the defaults, as it always has; the toast
 /// only makes the loss visible and dismissible.
 pub(super) fn load_startup_config_with_warnings(warnings: &mut Vec<String>) -> AppConfig {
     let loaded = tterm_core::config::load_config_file();

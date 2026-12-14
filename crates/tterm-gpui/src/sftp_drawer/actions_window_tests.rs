@@ -1723,11 +1723,21 @@ fn copying_a_full_path_writes_it_to_the_clipboard(cx: &mut TestAppContext) {
         .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(clipboard.as_deref(), Some("/home/user/notes.txt"));
     assert!(
-        harness.shown(crate::sftp_drawer::status_notice::STATUS_NOTICE_ID),
-        "copying a path reports itself above the table"
+        !harness.shown("sftp-status-notice"),
+        "the drawer no longer renders a strip under the table"
     );
-    assert!(harness.click(crate::sftp_drawer::status_notice::STATUS_NOTICE_DISMISS_ID));
-    assert!(!harness.shown(crate::sftp_drawer::status_notice::STATUS_NOTICE_ID));
+    let toasts = harness.toasts();
+    let toast = toasts
+        .first()
+        .expect("copying a path reports itself in the window's toast stack");
+    assert_eq!(toast.item.variant, ToastVariant::Default);
+    assert_eq!(toast.item.title, "Full path copied.");
+    assert_eq!(toast.item.description, None);
+    assert!(harness.click(&format!("toast-dismiss-{}", toast.item.id)));
+    assert!(
+        harness.toasts().is_empty(),
+        "the toast closes from its own button"
+    );
 }
 
 #[gpui_kit::test]

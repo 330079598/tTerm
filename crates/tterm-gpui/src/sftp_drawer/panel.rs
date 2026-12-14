@@ -33,6 +33,7 @@ use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::view::paths::SftpBreadcrumb;
 use tterm_core::sftp::view::sort::SftpViewPreferences;
 use tterm_ui::components::spinner::WorkingStyle;
+use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -44,7 +45,6 @@ use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::dialogs::{self, DialogInput};
 use super::drag_out::DragOutPressState;
 use super::search_state::SftpSearchState;
-use super::state::SftpStatusNotice;
 use crate::locale::Locale;
 
 #[path = "pointer_selection.rs"]
@@ -75,6 +75,9 @@ pub const TABLE_HEADER_HEIGHT: f32 = 26.0;
 /// Runs when the drawer's own close button is pressed. The window restores
 /// the terminal pane's focus, which the drawer cannot reach itself.
 pub type CloseHook = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Shows one report in the window's toast stack, which owns the timer.
+pub type ToastHook = Rc<dyn Fn(ToastVariant, String, Option<String>, &mut App)>;
 
 /// Writes one directory into the active tab's terminal.
 ///
@@ -127,8 +130,6 @@ pub(super) struct DrawerSnapshot {
     pub(super) selection_mode: bool,
     /// Whether a conflict pre-flight check is in flight.
     pub(super) checking_conflicts: bool,
-    /// The newest report about a deletion, a copy or a transfer.
-    pub(super) status_notice: Option<SftpStatusNotice>,
     /// Whether the drawer has ever listed a directory.
     pub(super) has_listing: bool,
     /// Whether the drawer works on the host as root, through sudo.
@@ -237,6 +238,9 @@ pub struct SftpDrawerView {
     /// Opens a file in a workspace editor tab; `None` in a preview without a
     /// window behind the drawer.
     open_remote_file_hook: Option<OpenRemoteFileHook>,
+    /// Shows a report in the window's toast stack; `None` in a preview
+    /// without a window behind the drawer.
+    toast_hook: Option<ToastHook>,
 }
 
 impl SftpDrawerView {
@@ -311,13 +315,21 @@ impl SftpDrawerView {
             close_hook: None,
             cd_hook: None,
             open_remote_file_hook: None,
+            toast_hook: None,
         };
         // The controller runs its loads on the core runtime; this task brings
-        // each finished request back to the UI thread so the list repaints.
+        // each finished request back to the UI thread so the list repaints and
+        // the reports it queued reach the window's toast stack.
         cx.spawn(async move |this, cx| {
             let mut receiver = receiver;
             while receiver.recv().await.is_some() {
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                if this
+                    .update(cx, |view, cx| {
+                        view.flush_toasts(cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -367,6 +379,31 @@ impl SftpDrawerView {
     /// Records how a folder is written into the active tab's terminal.
     pub fn set_cd_hook(&mut self, hook: CdHook) {
         self.cd_hook = Some(hook);
+    }
+
+    /// Records where a report about a finished action is shown.
+    pub fn set_toast_hook(&mut self, hook: ToastHook) {
+        self.toast_hook = Some(hook);
+    }
+
+    /// Drains every tab's queued reports into the window's toast stack.
+    ///
+    /// The report's message becomes the toast title, a failure turns it
+    /// destructive, and nothing carries a description, matching the toast the
+    /// Tauri SFTP drawer raises.
+    pub(super) fn flush_toasts(&self, cx: &mut App) {
+        let notices = self.controller.take_pending_notices();
+        let Some(hook) = self.toast_hook.as_ref() else {
+            return;
+        };
+        for notice in notices {
+            let variant = if notice.is_error {
+                ToastVariant::Destructive
+            } else {
+                ToastVariant::Default
+            };
+            hook(variant, notice.message, None, cx);
+        }
     }
 
     /// Records where a file is opened as a workspace editor tab.
@@ -544,7 +581,6 @@ impl SftpDrawerView {
             breadcrumbs: state.breadcrumbs(),
             selection_mode: state.selection_mode,
             checking_conflicts: state.checking_conflicts,
-            status_notice: state.status_notice.clone(),
             has_listing: state.history.index >= 0,
             sudo_mode: state.sudo_mode,
             failed_path: state.failed_path.clone(),
@@ -750,7 +786,6 @@ impl Render for SftpDrawerView {
             .child(self.error_alert(&snapshot, cx))
             .child(self.search_status(&snapshot, cx))
             .child(self.table(&snapshot, cx))
-            .child(self.status_notice(&snapshot, cx))
             .into_any_element()
     }
 }

@@ -169,6 +169,7 @@ impl SftpDrawerView {
     /// tab it is not showing.
     pub fn handle_sftp_event(&mut self, event: &SftpEvent, cx: &mut Context<Self>) -> bool {
         let effect = self.controller.handle_sftp_event(event);
+        self.flush_toasts(cx);
         if effect.needs_refresh
             && let Some(tab_id) = event_tab_id(event)
             && self.active_tab_id.as_deref() == Some(tab_id)
@@ -273,6 +274,7 @@ impl SftpDrawerView {
             if let Some(tab_id) = self.active_tab_id.clone() {
                 self.controller
                     .set_status_notice(&tab_id, Some(SftpStatusNotice::error(error)));
+                self.flush_toasts(cx);
             }
             cx.notify();
             return false;
@@ -429,15 +431,6 @@ impl SftpDrawerView {
             return false;
         }
         self.start_upload_paths(paths, cx)
-    }
-
-    /// Closes the status notice under the table.
-    pub(super) fn dismiss_status_notice(&mut self, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.active_tab_id.clone() else {
-            return;
-        };
-        self.controller.set_status_notice(&tab_id, None);
-        cx.notify();
     }
 
     /// Clears the selection without deleting anything.

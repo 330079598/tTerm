@@ -20,6 +20,7 @@ use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::theme::Theme;
 
 use super::live_theme::WindowSurfaces;
+use super::toast::ToastCenter;
 use super::{Prototype, broadcast_panel, command_tools, sftp_panel};
 use crate::config_state::ConfigState;
 use crate::locale::Locale;
@@ -41,9 +42,16 @@ pub(super) fn new_surfaces(
     theme: Theme,
     services: Arc<AppServices>,
     config: &Entity<ConfigState>,
+    toast_center: Entity<ToastCenter>,
     cx: &mut Context<Prototype>,
 ) -> WindowSurfaces {
-    let sftp_drawer = sftp_panel::new_drawer(locale.clone(), theme, Arc::clone(&services), cx);
+    let sftp_drawer = sftp_panel::new_drawer(
+        locale.clone(),
+        theme,
+        Arc::clone(&services),
+        toast_center,
+        cx,
+    );
     cx.observe(&sftp_drawer, |_, _, cx| cx.notify()).detach();
     let transfer_manager = new_transfer_manager(locale.clone(), theme, &sftp_drawer, cx);
     cx.observe(&transfer_manager, |_, _, cx| cx.notify())

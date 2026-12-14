@@ -4,14 +4,9 @@
 //! local shell with that folder as its working directory. Folders are appended
 //! after the restored tabs in the order they were named, so a launch never
 //! replaces the saved workspace. A folder that does not exist is left out and
-//! stays visible in the window's notice bar.
+//! reported as a toast over the window.
 
-use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Entity, Stateful, div, px};
-use tterm_core::i18n::keys;
-use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
-use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::tokens::gpui::hsla;
+use gpui_kit::{Context, Entity};
 
 use super::super::command::{CommandSpec, TabLaunch};
 use super::session_workspace;
@@ -109,91 +104,5 @@ pub(super) fn build_startup_tabs(
         missing_folders,
         deferred_ssh,
         persistence,
-    }
-}
-
-/// The raw catalogue key shown when a translation lookup fails.
-fn untranslated(key: tterm_core::i18n::translate::TranslationKey) -> String {
-    key.as_str().to_string()
-}
-
-impl Prototype {
-    /// The bar that reports folders the command line named but that do not
-    /// exist. It lists every path, so the user can see what was not opened.
-    pub(super) fn launch_dir_notice(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.missing_folders.is_empty() {
-            return None;
-        }
-        let (title, close_label, messages) = {
-            let locale = self.ui.locale.read(cx);
-            let title = locale
-                .text(keys::LAUNCH_DIR_NOT_FOUND_TITLE)
-                .unwrap_or_else(|error| {
-                    eprintln!("tterm-gpui: failed to translate a folder notice: {error}");
-                    untranslated(keys::LAUNCH_DIR_NOT_FOUND_TITLE)
-                });
-            let close_label = locale.text(keys::COMMON_CLOSE).unwrap_or_else(|error| {
-                eprintln!("tterm-gpui: failed to translate a folder notice: {error}");
-                untranslated(keys::COMMON_CLOSE)
-            });
-            let messages: Vec<String> = self
-                .missing_folders
-                .iter()
-                .map(|path| {
-                    let arguments = [("path", ArgumentValue::Text(path))];
-                    locale
-                        .translate(
-                            TranslationRequest::new(keys::LAUNCH_DIR_NOT_FOUND_DESC)
-                                .arguments(&arguments),
-                        )
-                        .unwrap_or_else(|error| {
-                            eprintln!("tterm-gpui: failed to translate a folder notice: {error}");
-                            format!("{}: {path}", untranslated(keys::LAUNCH_DIR_NOT_FOUND_DESC))
-                        })
-                })
-                .collect();
-            (title, close_label, messages)
-        };
-
-        let theme = self.ui.theme;
-        let colors = theme.colors;
-        let close = button(
-            "launch-dir-notice-close",
-            close_label,
-            Variant::Ghost,
-            ButtonSize::Xs,
-            ButtonState::default(),
-            theme,
-        )
-        .debug_selector(|| "launch-dir-notice-close".to_string())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.missing_folders.clear();
-            cx.notify();
-        }));
-        let mut bar = div()
-            .id("launch-dir-notice")
-            .debug_selector(|| "launch-dir-notice".to_string())
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .px(px(12.0))
-            .py(px(8.0))
-            .border_b(px(1.0))
-            .border_color(hsla(colors.destructive, 0.45))
-            .bg(hsla(colors.destructive, 0.12))
-            .text_color(hsla(colors.foreground, 1.0))
-            .text_sm()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(div().flex_1().min_w_0().child(title))
-                    .child(close),
-            );
-        for message in messages {
-            bar = bar.child(div().child(message));
-        }
-        Some(bar)
     }
 }

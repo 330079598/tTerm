@@ -81,6 +81,8 @@ pub struct SftpDrawerState {
     pub checking_conflicts: bool,
     /// The newest report about a deletion or a transfer, while it is current.
     pub status_notice: Option<SftpStatusNotice>,
+    /// The reports the view has not shown as window toasts yet, oldest first.
+    pub pending_notices: Vec<SftpStatusNotice>,
     /// Whether a deletion batch is running for this drawer.
     pub is_deleting: bool,
     /// The deletion batch whose events this drawer follows.
@@ -141,6 +143,7 @@ impl SftpDrawerState {
             pending_transfer: None,
             checking_conflicts: false,
             status_notice: None,
+            pending_notices: Vec::new(),
             is_deleting: false,
             active_delete_batch_id: None,
             delete_progress: None,
@@ -553,18 +556,30 @@ impl SftpDrawerState {
                 match failure {
                     Some(message) => {
                         self.error = Some(message.clone());
-                        self.status_notice = Some(SftpStatusNotice::error(message));
+                        self.push_status_notice(SftpStatusNotice::error(message));
                     }
                     None => {
                         self.error = None;
-                        self.status_notice =
-                            Some(SftpStatusNotice::info(delete_success_message(payload)));
+                        self.push_status_notice(SftpStatusNotice::info(delete_success_message(
+                            payload,
+                        )));
                     }
                 }
                 true
             }
             _ => false,
         }
+    }
+
+    /// Shows `notice` as the newest report and queues it for the window's
+    /// toast stack.
+    ///
+    /// The notice stays on the state for the tests that read it, while the
+    /// view drains the queue into [`super::panel::SftpDrawerView`]'s toast
+    /// hook, so a completion on a background tab still surfaces.
+    pub fn push_status_notice(&mut self, notice: SftpStatusNotice) {
+        self.status_notice = Some(notice.clone());
+        self.pending_notices.push(notice);
     }
 
     /// Removes the entries a started deletion took, and everything beneath

@@ -1,8 +1,8 @@
-//! The startup error window and the workspace warning banner.
+//! The startup error window and the workspace warning toast.
 //!
 //! The error window is built without a database or services, so its tests
-//! only need a GPUI window and a fake platform opener. The banner test builds
-//! the production window, because that is where the banner lives.
+//! only need a GPUI window and a fake platform opener. The toast test builds
+//! the production window, because that is where the warnings are shown.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{Context, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Context, Entity, MouseButton, TestAppContext, VisualTestContext};
 use tterm_core::config::AppConfig;
 use tterm_core::events::AppEvent;
 use tterm_core::i18n::catalogue::CatalogueError;
@@ -19,6 +19,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::language::Language;
 use tterm_platform::PlatformFuture;
 use tterm_platform::open::{ApplicationChoice, OpenTargets};
+use tterm_ui::components::toast::ToastEntry;
 use tterm_ui::tokens::palette::DARK;
 
 use super::*;
@@ -225,6 +226,22 @@ fn pump_until(
     }
 }
 
+/// Clicks a toast button whose number is only known at run time.
+///
+/// `debug_bounds` needs a `'static` selector, so one string is leaked per
+/// click; the tests are short-lived processes.
+fn click_toast(visual: &mut VisualTestContext, id: u64) {
+    let selector: &'static str = Box::leak(format!("toast-dismiss-{id}").into_boxed_str());
+    visual.update(|window, cx| window.render_frame(cx));
+    let bounds = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be laid out"));
+    let center = bounds.center();
+    visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
 #[gpui_kit::test]
 fn every_failure_kind_renders_its_guidance_and_message(cx: &mut TestAppContext) {
     for kind in KINDS {
@@ -407,32 +424,61 @@ fn closing_the_error_window_is_clean(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_startup_warning_banner_lists_and_dismisses_warnings(cx: &mut TestAppContext) {
+fn the_startup_warning_toast_lists_and_dismisses_warnings(cx: &mut TestAppContext) {
     let mut harness = WorkspaceHarness::new(cx);
-    harness.set_warnings(vec![
+    let warnings = vec![
         "Failed to clear WebDAV downloads: disk full".to_string(),
         "The saved workspace could not be read: damaged file".to_string(),
-    ]);
+    ];
+    harness.set_warnings(warnings.clone());
 
     render(harness.visual);
-    assert!(shows(harness.visual, WARNING_BANNER_ID));
-    assert!(shows_label(harness.visual, "Startup warnings"));
-    assert!(shows_label(harness.visual, "2 startup warnings"));
-    assert!(shows_label(
-        harness.visual,
-        "Failed to clear WebDAV downloads: disk full"
-    ));
+    assert!(
+        !shows(harness.visual, "startup-warning-banner"),
+        "the warnings no longer draw a banner above the workspace"
+    );
+    let toast = harness
+        .startup_toast()
+        .expect("the warnings are listed in the toast stack");
+    assert_eq!(toast.item.variant, ToastVariant::Destructive);
+    assert_eq!(toast.item.title, "Startup warnings");
+    let description = toast
+        .item
+        .description
+        .as_deref()
+        .expect("the toast describes the warnings");
+    assert!(
+        description.contains("2 startup warnings"),
+        "the toast counts the warnings: {description}"
+    );
+    for warning in &warnings {
+        assert!(
+            description.contains(warning),
+            "the toast lists {warning}: {description}"
+        );
+    }
 
-    harness
-        .visual
-        .update(|window, cx| window.click(WARNING_DISMISS_ID, cx));
+    click_toast(harness.visual, toast.item.id);
 
     render(harness.visual);
-    assert!(!shows(harness.visual, WARNING_BANNER_ID));
-    assert!(harness.warnings().is_empty());
+    assert!(
+        harness.startup_toast().is_none(),
+        "the dismiss removes the toast"
+    );
+    assert!(!harness.has_startup_toast());
+
+    // Setting the list again shows the toast, and an empty list takes it down
+    // even though nobody pressed the button.
+    harness.set_warnings(warnings);
+    render(harness.visual);
+    assert!(harness.has_startup_toast());
+    harness.set_warnings(Vec::new());
+    render(harness.visual);
+    assert!(harness.startup_toast().is_none());
+    assert!(!harness.has_startup_toast());
 }
 
-/// The production window over a test runtime, for the banner test.
+/// The production window over a test runtime, for the warning toast test.
 struct WorkspaceHarness<'a> {
     _runtime: GpuiRuntime,
     _root: Entity<gpui_kit::base::Root>,
@@ -476,10 +522,33 @@ impl<'a> WorkspaceHarness<'a> {
         });
     }
 
-    fn warnings(&mut self) -> Vec<String> {
+    /// The startup-warnings toast, if the stack still shows it.
+    fn startup_toast(&mut self) -> Option<ToastEntry> {
         let workspace = self.workspace.clone();
-        self.visual
-            .update(|_, cx| workspace.read(cx).ui.startup_warnings.clone())
+        self.visual.update(|_, cx| {
+            workspace
+                .read(cx)
+                .ui
+                .toast_center
+                .read(cx)
+                .entries()
+                .iter()
+                .find(|entry| entry.tab_id.as_deref() == Some(STARTUP_WARNINGS_TOAST_KEY))
+                .cloned()
+        })
+    }
+
+    /// Whether the persistent startup-warnings toast is still up.
+    fn has_startup_toast(&mut self) -> bool {
+        let workspace = self.workspace.clone();
+        self.visual.update(|_, cx| {
+            workspace
+                .read(cx)
+                .ui
+                .toast_center
+                .read(cx)
+                .has_persistent(STARTUP_WARNINGS_TOAST_KEY)
+        })
     }
 }
 
@@ -533,7 +602,8 @@ fn test_shell() -> CommandSpec {
     }
 }
 
-/// The banner uses the same keys the report does, so a rename cannot drift.
+/// The warning toast uses the same keys the report does, so a rename cannot
+/// drift.
 #[test]
 fn the_banner_uses_the_registered_startup_keys() {
     assert_eq!(

@@ -621,11 +621,11 @@ fn finish_download_row(
     match failure {
         Some(error) => {
             state.error = Some(error.clone());
-            state.status_notice = Some(SftpStatusNotice::error(error));
+            state.push_status_notice(SftpStatusNotice::error(error));
         }
         None => {
             if let Some(name) = completed {
-                state.status_notice = Some(SftpStatusNotice::info(download_success_message(&name)));
+                state.push_status_notice(SftpStatusNotice::info(download_success_message(&name)));
             }
         }
     }
@@ -638,7 +638,7 @@ fn fail_transfer(shared: &Mutex<Shared>, tab_id: &str, error: String) {
         return;
     };
     state.error = Some(error.clone());
-    state.status_notice = Some(SftpStatusNotice::error(error));
+    state.push_status_notice(SftpStatusNotice::error(error));
 }
 
 /// Lists the tab's directory again after a transfer finished.
@@ -717,7 +717,7 @@ pub(super) fn fail_conflict_check(shared: &Mutex<Shared>, tab_id: &str, error: S
     state.checking_conflicts = false;
     state.pending_transfer = None;
     state.error = Some(error.clone());
-    state.status_notice = Some(SftpStatusNotice::error(error));
+    state.push_status_notice(SftpStatusNotice::error(error));
 }
 
 /// The label a download batch shows before the service names its files.

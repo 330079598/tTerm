@@ -425,12 +425,12 @@ pub(super) fn apply_save_outcome(
     match failure {
         Some(error) => {
             state.error = Some(error.clone());
-            state.status_notice = Some(SftpStatusNotice::error(error));
+            state.push_status_notice(SftpStatusNotice::error(error));
             false
         }
         None => {
             state.error = None;
-            state.status_notice = Some(SftpStatusNotice::info(format!("Saved {file_name}.")));
+            state.push_status_notice(SftpStatusNotice::info(format!("Saved {file_name}.")));
             parent_remote_path(path) == directory
         }
     }

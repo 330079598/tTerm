@@ -299,8 +299,6 @@ pub(super) struct WindowUi {
     pub(super) update_manager: Entity<UpdateManager>,
     /// The startup unlock prompt and the restored SSH tabs it holds.
     pub(super) startup_unlock: super::startup_unlock::StartupUnlockState,
-    /// Non-fatal startup problems, shown in the dismissible workspace banner.
-    pub(super) startup_warnings: Vec<String>,
     /// The settings page's window-level requests, forwarded while the window
     /// lives. It stays `None` until the first frame, because subscribing needs
     /// the window the page is mounted in.
@@ -313,11 +311,14 @@ impl WindowUi {
         locale: Entity<Locale>,
         geometry: Entity<WindowGeometry>,
         theme: &ResolvedTheme,
-        pages: WindowUiPages,
+        mut pages: WindowUiPages,
         surfaces: WindowSurfaces,
         toast_center: Entity<ToastCenter>,
         cx: &mut Context<Prototype>,
     ) -> Self {
+        // The page announces its card-action failures and copied addresses on
+        // the window's stack, matching the React client's `useTunnelActions`.
+        pages.tunnel_page.set_toast_center(toast_center.clone(), cx);
         let startup_unlock =
             super::startup_unlock::StartupUnlockState::new(theme.ui, &locale, &pages.services, cx);
         let update_manager = cx.new(|cx| {
@@ -350,7 +351,6 @@ impl WindowUi {
             about_dialog: pages.about_dialog,
             update_manager,
             startup_unlock,
-            startup_warnings: Vec::new(),
             settings_events: None,
         }
     }
@@ -608,15 +608,16 @@ impl Prototype {
         // Tauri's `AppTitleBar` keeps the drag space between the tab tools and
         // the page tools; the strip carries New Tab, Profiles, the command
         // library, the transfer trigger and the broadcast trigger, so only the
-        // page buttons and the window controls stay on the right.
-        let log_library_button = self.log_library_button(cx);
+        // page buttons and the window controls stay on the right. Like Tauri's
+        // `TitleBarActions`, the page buttons are Port Forwarding and Settings
+        // alone: the log library opens from a tab's View Logs row or from
+        // Settings, so it has no entry here.
         let settings_button = self.settings_button(cx);
         let tunnels_button = self.tunnel_page_button(cx);
         let tools = div()
             .flex()
             .items_center()
             .gap(px(4.0))
-            .child(log_library_button)
             .child(tunnels_button)
             .child(settings_button);
         let control_labels = ControlLabels::from_locale(self.ui.locale.read(cx));

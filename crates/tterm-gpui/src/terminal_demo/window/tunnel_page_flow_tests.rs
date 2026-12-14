@@ -16,6 +16,7 @@ use tterm_core::profiles::storage::upsert_profile;
 use tterm_core::profiles::types::SavedProfile;
 use tterm_core::tunnel::storage::{add_tunnel_traffic, list_tunnel_rules, tunnel_traffic};
 use tterm_core::tunnel::types::{TunnelKind, TunnelRule};
+use tterm_ui::components::toast::ToastVariant;
 
 use super::saved_connections_tests::ensure_storage;
 use super::split_session_tests::make_workspace_with;
@@ -28,10 +29,7 @@ use super::tunnel_page::editor_dialog::{
     EDITOR_BIND_PORT_ID, EDITOR_DEST_HOST_ID, EDITOR_DEST_PORT_ID, EDITOR_DIALOG_ID,
     EDITOR_KIND_PREFIX, EDITOR_NAME_ID, EDITOR_SAVE_ID,
 };
-use super::tunnel_page::view::{
-    TUNNEL_PAGE_ACTION_ERROR_DISMISS_ID, TUNNEL_PAGE_ACTION_ERROR_ID, TUNNEL_PAGE_ADD_ID,
-    TUNNEL_PAGE_ID,
-};
+use super::tunnel_page::view::{TUNNEL_PAGE_ADD_ID, TUNNEL_PAGE_ID};
 use super::tunnel_page::{OPEN_BUTTON_ID, TunnelPage};
 use super::*;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
@@ -406,6 +404,22 @@ fn copying_a_local_address_writes_host_and_port(cx: &mut TestAppContext) {
         .update(|_, cx| cx.read_from_clipboard())
         .and_then(|item| item.text());
     assert_eq!(clipboard.as_deref(), Some("127.0.0.1:5432"));
+    let root = harness.root.clone();
+    let copied = harness.visual.read(|cx| {
+        root.read(cx)
+            .ui
+            .toast_center
+            .read(cx)
+            .entries()
+            .iter()
+            .find(|entry| entry.item.variant == ToastVariant::Default)
+            .map(|entry| entry.item.title.clone())
+    });
+    assert_eq!(
+        copied.as_deref(),
+        Some("Copied 127.0.0.1:5432"),
+        "the copy is confirmed on the toast stack"
+    );
     harness.visual.update(|window, _| window.remove_window());
 }
 
@@ -473,7 +487,14 @@ fn resetting_traffic_totals_needs_confirmation_and_zeroes_them(cx: &mut TestAppC
         traffic.bytes_up == 0 && traffic.bytes_down == 0 && traffic.connections == 0
     });
     assert!(
-        !bound(harness.visual, TUNNEL_PAGE_ACTION_ERROR_ID),
+        !bound(harness.visual, "tunnel-page-action-error"),
+        "a successful reset draws no action error banner"
+    );
+    let root = harness.root.clone();
+    assert!(
+        harness
+            .visual
+            .read(|cx| root.read(cx).ui.toast_center.read(cx).entries().is_empty()),
         "a successful reset reports no error"
     );
     harness.visual.update(|window, _| window.remove_window());
@@ -567,7 +588,7 @@ fn escape_dismisses_the_editor_and_keeps_the_page_open(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn a_failed_start_reports_on_a_dismissible_banner(cx: &mut TestAppContext) {
+fn a_failed_start_reports_a_dismissible_toast(cx: &mut TestAppContext) {
     let profile_id = unique("p4-08b-broken-profile");
     seed_key_profile(&profile_id);
     let id = unique("p4-08b-broken-tunnel");
@@ -576,19 +597,46 @@ fn a_failed_start_reports_on_a_dismissible_banner(cx: &mut TestAppContext) {
     open_page(&mut harness);
     wait_for_card(&mut harness, &id);
 
+    let root = harness.root.clone();
     click(harness.visual, &format!("tunnel-toggle-{id}"));
-    wait_for(&mut harness, "the failure banner", |harness| {
-        bound(harness.visual, TUNNEL_PAGE_ACTION_ERROR_ID)
+    wait_for(&mut harness, "the failure toast", |harness| {
+        harness.visual.read(|cx| {
+            root.read(cx)
+                .ui
+                .toast_center
+                .read(cx)
+                .entries()
+                .iter()
+                .any(|entry| entry.item.variant == ToastVariant::Destructive)
+        })
     });
+    assert!(
+        !bound(harness.visual, "tunnel-page-action-error"),
+        "the page no longer draws a top-of-page error banner"
+    );
     assert!(
         !bound(harness.visual, CREDENTIALS_DIALOG_ID),
         "a missing key file is an error, not a credential prompt"
     );
 
-    click(harness.visual, TUNNEL_PAGE_ACTION_ERROR_DISMISS_ID);
+    let toast_id = harness.visual.read(|cx| {
+        root.read(cx)
+            .ui
+            .toast_center
+            .read(cx)
+            .entries()
+            .iter()
+            .find(|entry| entry.item.variant == ToastVariant::Destructive)
+            .expect("the failure toast is up")
+            .item
+            .id
+    });
+    click(harness.visual, &format!("toast-dismiss-{toast_id}"));
     assert!(
-        !bound(harness.visual, TUNNEL_PAGE_ACTION_ERROR_ID),
-        "the banner can be dismissed"
+        harness
+            .visual
+            .read(|cx| root.read(cx).ui.toast_center.read(cx).entries().is_empty()),
+        "the dismiss button takes the failure toast down"
     );
     harness.visual.update(|window, _| window.remove_window());
 }

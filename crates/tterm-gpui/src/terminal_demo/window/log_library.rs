@@ -17,21 +17,17 @@ use std::sync::Arc;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Stateful, Subscription, Task,
-    Window, div,
+    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Task, Window, div,
 };
-use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
-use tterm_ui::components::icons::FILE;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use self::data::LogEntry;
 use self::model::{LoadState, LogConfirm, LogViewMode, ReplayLoads, TextState};
 use super::Prototype;
-use crate::app_window::chrome::actions::action_button;
 use crate::locale::Locale;
 
 mod backend;
@@ -45,8 +41,6 @@ mod text_pane;
 #[cfg(test)]
 mod tests;
 
-/// The title-bar entry that opens the library without a session.
-pub(super) const BUTTON_ID: &str = "log-library-open";
 /// The overlay behind the card.
 pub(super) const OVERLAY_ID: &str = "log-library-overlay";
 /// The library card itself.
@@ -338,23 +332,5 @@ impl Prototype {
             window.prevent_default();
             cx.stop_propagation();
         }
-    }
-
-    /// The title-bar entry that opens the whole library without a session.
-    pub(super) fn log_library_button(&self, cx: &mut Context<Self>) -> Stateful<gpui_kit::Div> {
-        let label = self
-            .ui
-            .locale
-            .read(cx)
-            .text(keys::log_library::TITLE)
-            .unwrap_or_else(|error| {
-                eprintln!("tterm-gpui: failed to translate the log library title: {error}");
-                keys::log_library::TITLE.as_str().to_owned()
-            });
-        action_button(BUTTON_ID, label, FILE, self.ui.theme).on_click(cx.listener(
-            |prototype, _, _, cx| {
-                prototype.open_log_library(None, cx);
-            },
-        ))
     }
 }

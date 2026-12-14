@@ -13,12 +13,14 @@ use gpui_kit::{
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::config::AppConfig;
 use tterm_core::events::AppEvent;
+use tterm_core::i18n::keys;
 use tterm_core::i18n::language::Language;
 use tterm_core::launch_dir::{LaunchDir, resolve_dir};
 use tterm_core::session_restore::SessionData;
 use tterm_core::session_restore::scrollback::ScrollbackSnapshot;
 use tterm_core::session_restore::workspace::{WorkspaceLoad, WorkspaceSnapshot, decode_session};
 use tterm_core::workspace::tab::{Tab, TabType};
+use tterm_ui::components::toast::{ToastEntry, ToastVariant};
 
 use super::launch::launch_for_tab;
 use super::save::{
@@ -552,6 +554,37 @@ fn is_folder(reported: Option<String>, expected: &str) -> bool {
     std::fs::canonicalize(expected).is_ok_and(|expected| expected == reported)
 }
 
+/// The destructive toast that reports a launch folder no shell could open.
+fn missing_folder_toast(
+    root: &gpui_kit::Entity<Prototype>,
+    cx: &gpui_kit::App,
+) -> Option<ToastEntry> {
+    root.read(cx)
+        .ui
+        .toast_center
+        .read(cx)
+        .entries()
+        .iter()
+        .find(|entry| entry.item.variant == ToastVariant::Destructive)
+        .cloned()
+}
+
+/// Clicks a toast button whose number is only known at run time.
+///
+/// `debug_bounds` needs a `'static` selector, so one string is leaked per
+/// click; the tests are short-lived processes.
+fn click_toast(visual: &mut VisualTestContext, id: u64) {
+    let selector: &'static str = Box::leak(format!("toast-dismiss-{id}").into_boxed_str());
+    visual.update(|window, cx| window.render_frame(cx));
+    let bounds = visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be laid out"));
+    let center = bounds.center();
+    visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
 #[gpui_kit::test]
 fn folder_arguments_are_appended_after_the_restored_workspace(cx: &mut TestAppContext) {
     let (first_dir, first) = test_folder("first");
@@ -584,7 +617,24 @@ fn folder_arguments_are_appended_after_the_restored_workspace(cx: &mut TestAppCo
             .collect();
         assert_eq!(ids, ["tab-7", "tab-8", "tab-9"]);
         assert_eq!(workspace.tabs.len(), 3, "only openable folders get a tab");
-        assert_eq!(workspace.missing_folders, [missing]);
+        let toast = missing_folder_toast(&root, cx).expect("the missing folder is reported");
+        let expected_title = workspace
+            .ui
+            .locale
+            .read(cx)
+            .text(keys::LAUNCH_DIR_NOT_FOUND_TITLE)
+            .expect("the folder title is translated");
+        assert_eq!(toast.item.title, expected_title);
+        assert!(
+            toast
+                .item
+                .description
+                .as_deref()
+                .unwrap_or_default()
+                .contains(&missing),
+            "the toast names the missing folder: {:?}",
+            toast.item.description
+        );
         assert_eq!(workspace.tabs.active().saved_id(), "tab-9");
         let cwds: Vec<_> = workspace
             .tabs
@@ -613,7 +663,10 @@ fn openable_folders_alone_do_not_add_the_default_shell(cx: &mut TestAppContext) 
     visual.update(|window, cx| {
         let workspace = root.read(cx);
         assert_eq!(workspace.tabs.len(), 2);
-        assert!(workspace.missing_folders.is_empty());
+        assert!(
+            workspace.ui.toast_center.read(cx).entries().is_empty(),
+            "no folder is missing, so nothing is reported"
+        );
         let tabs: Vec<_> = workspace.tabs.ordered().map(|(_, tab)| tab).collect();
         assert!(is_folder(saved_cwd(tabs[0]), &first));
         assert!(is_folder(saved_cwd(tabs[1]), &second));
@@ -641,8 +694,31 @@ fn a_missing_folder_is_reported_and_the_normal_shell_opens(cx: &mut TestAppConte
         window.render_frame(cx);
     });
     assert!(
-        visual.debug_bounds("launch-dir-notice-close").is_some(),
-        "the missing folder is reported in the window"
+        visual.debug_bounds("launch-dir-notice").is_none()
+            && visual.debug_bounds("launch-dir-notice-close").is_none(),
+        "the old notice bar is gone; the toast carries the report"
+    );
+    let toast = visual
+        .update(|_, cx| missing_folder_toast(&root, cx))
+        .expect("the missing folder is reported as a toast");
+    let expected_title = visual.update(|_, cx| {
+        root.read(cx)
+            .ui
+            .locale
+            .read(cx)
+            .text(keys::LAUNCH_DIR_NOT_FOUND_TITLE)
+            .expect("the folder title is translated")
+    });
+    assert_eq!(toast.item.title, expected_title);
+    assert!(
+        toast
+            .item
+            .description
+            .as_deref()
+            .unwrap_or_default()
+            .contains(&missing),
+        "the toast names the missing folder: {:?}",
+        toast.item.description
     );
     visual.update(|_, cx| {
         let workspace = root.read(cx);
@@ -653,7 +729,6 @@ fn a_missing_folder_is_reported_and_the_normal_shell_opens(cx: &mut TestAppConte
             saved_cwd(workspace.tabs.active()).as_deref(),
             Some(missing.as_str())
         );
-        assert_eq!(workspace.missing_folders, [missing]);
         assert_eq!(
             workspace
                 .tabs
@@ -666,19 +741,15 @@ fn a_missing_folder_is_reported_and_the_normal_shell_opens(cx: &mut TestAppConte
             Some("auto")
         );
     });
-    let close = visual
-        .debug_bounds("launch-dir-notice-close")
-        .expect("the notice has a close button")
-        .center();
-    visual.simulate_mouse_down(close, MouseButton::Left, Default::default());
-    visual.simulate_mouse_up(close, MouseButton::Left, Default::default());
-    visual.update(|window, cx| window.render_frame(cx));
+    click_toast(visual, toast.item.id);
     assert!(
-        visual.debug_bounds("launch-dir-notice-close").is_none(),
-        "dismissing the notice removes it"
+        visual
+            .update(|_, cx| missing_folder_toast(&root, cx))
+            .is_none(),
+        "dismissing the toast takes the report down"
     );
     visual.update(|window, cx| {
-        assert!(root.read(cx).missing_folders.is_empty());
+        assert!(root.read(cx).ui.toast_center.read(cx).entries().is_empty());
         window.remove_window();
     });
 }

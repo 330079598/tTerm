@@ -1,19 +1,20 @@
 //! The Port Forwarding page's writes and its dialog state.
 //!
-//! Saving, deleting and resetting run on the shared runtime; the view keeps
-//! the last failure on a dismissible banner so a card action never fails
-//! silently. Starting a rule lives in [`super::start`] because it may need
-//! several rounds of credentials.
+//! Saving, deleting and resetting run on the shared runtime; a failure is
+//! reported on the window's toast stack, the way the React client's
+//! `useTunnelActions.ts` does, so a card action never fails silently. Starting
+//! a rule lives in [`super::start`] because it may need several rounds of
+//! credentials.
 
 use std::sync::Arc;
 
 use gpui_kit::{App, ClipboardItem, Context, Entity, Window};
 use tterm_core::events::tunnel::TunnelState;
 use tterm_core::i18n::keys;
-use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::services::AppServices;
 use tterm_core::tunnel::credentials::TunnelCredentials;
 use tterm_core::tunnel::types::{TunnelKind, TunnelRule};
+use tterm_ui::components::toast::ToastVariant;
 
 use super::actions;
 use super::confirm::{TunnelConfirmAction, TunnelConfirmState};
@@ -201,9 +202,7 @@ impl TunnelPageView {
             if let Err(error) = actions::stop_tunnel(&actions.services, rule.id.clone()).await {
                 let _ = cx.update(|_, app| {
                     let _ = this.update(app, |this, cx| {
-                        let message = this.failure(keys::tunnels::STOP_FAILED, &error, cx);
-                        this.action_error = Some(message);
-                        cx.notify();
+                        this.report_action_error(keys::tunnels::STOP_FAILED, &error, cx);
                     });
                 });
                 return;
@@ -337,19 +336,21 @@ impl TunnelPageView {
             } else {
                 keys::tunnels::STATS_RESET_FAILED
             };
-            let message = self.failure(key, &error, cx);
-            self.action_error = Some(message);
+            self.report_action_error(key, &error, cx);
         }
         self.refresh(cx);
         cx.notify();
     }
 
-    /// Puts a client address on the clipboard.
+    /// Puts a client address on the clipboard and confirms it, as the React
+    /// client's copy action does.
     pub(super) fn copy_address(&mut self, address: String, cx: &mut Context<Self>) {
         if address.is_empty() {
             return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(address));
+        cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
+        let title = self.text_arg(cx, keys::tunnels::COPIED, "address", &address);
+        self.push_toast(ToastVariant::Default, title, None, cx);
     }
 
     /// Hands a URL to the system browser and reports a failure it returns.
@@ -361,9 +362,7 @@ impl TunnelPageView {
             let open = Arc::clone(&actions.services.shared.platform.open);
             if let Err(error) = open.open_url(url).await {
                 let _ = this.update(cx, |this, cx| {
-                    let message = this.failure(keys::tunnels::OPEN_FAILED, &error, cx);
-                    this.action_error = Some(message);
-                    cx.notify();
+                    this.report_action_error(keys::tunnels::OPEN_FAILED, &error, cx);
                 });
             }
         })
@@ -376,12 +375,6 @@ impl TunnelPageView {
             return;
         };
         actions.data.update(cx, |data, cx| data.refresh(cx));
-    }
-
-    pub(super) fn dismiss_action_error(&mut self, cx: &mut Context<Self>) {
-        if self.action_error.take().is_some() {
-            cx.notify();
-        }
     }
 
     /// Closes the topmost dialog and reports whether one was open.
@@ -409,10 +402,5 @@ impl TunnelPageView {
             return true;
         }
         false
-    }
-
-    /// Formats a failed action's title with the service's own message.
-    pub(super) fn failure(&self, key: TranslationKey, error: &str, cx: &App) -> String {
-        format!("{}: {error}", self.text(cx, key))
     }
 }

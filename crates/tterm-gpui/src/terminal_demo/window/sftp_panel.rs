@@ -20,11 +20,12 @@ use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::tokens::theme::Theme;
 
 use crate::locale::Locale;
-use crate::sftp_drawer::panel::{CdHook, CloseHook, OpenRemoteFileHook, SftpDrawerView};
+use crate::sftp_drawer::panel::{CdHook, CloseHook, OpenRemoteFileHook, SftpDrawerView, ToastHook};
 use crate::terminal_demo::injection::{InjectionPayload, InjectionScope};
 
 use super::Prototype;
 use super::remote_editor_tabs::FrontTab;
+use super::toast::ToastCenter;
 
 /// The transparent strip of terminal left above an open drawer.
 pub const PEEK_BACKDROP_ID: &str = "sftp-peek-backdrop";
@@ -333,6 +334,7 @@ pub(super) fn new_drawer(
     locale: Entity<Locale>,
     theme: Theme,
     services: Arc<AppServices>,
+    toast_center: Entity<ToastCenter>,
     cx: &mut Context<Prototype>,
 ) -> Entity<SftpDrawerView> {
     let drawer = cx.new(|cx| SftpDrawerView::live(locale, theme, services, cx));
@@ -377,5 +379,13 @@ pub(super) fn new_drawer(
     drawer.update(cx, |drawer, _| {
         drawer.set_open_remote_file_hook(open_remote_file_hook)
     });
+    // The hook owns the window's toast stack rather than reaching back through
+    // the prototype, which is already borrowed while the drawer is built.
+    let toast_hook: ToastHook = Rc::new(move |variant, title, description, cx| {
+        toast_center.update(cx, |center, cx| {
+            center.push(variant, title, description, cx);
+        });
+    });
+    drawer.update(cx, |drawer, _| drawer.set_toast_hook(toast_hook));
     drawer
 }

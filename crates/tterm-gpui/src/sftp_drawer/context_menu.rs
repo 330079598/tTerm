@@ -531,6 +531,7 @@ impl SftpDrawerView {
         let message = self.text(cx, keys::sftp::COPY_PATH_SUCCESS);
         self.controller
             .set_status_notice(&tab_id, Some(SftpStatusNotice::info(message)));
+        self.flush_toasts(cx);
         cx.notify();
     }
 }

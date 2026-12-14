@@ -384,7 +384,7 @@ fn report_external_error(shared: &Arc<Mutex<Shared>>, tab_id: &str, error: Strin
         return false;
     };
     state.error = Some(error.clone());
-    state.status_notice = Some(SftpStatusNotice::error(error));
+    state.push_status_notice(SftpStatusNotice::error(error));
     true
 }
 
@@ -407,7 +407,7 @@ fn apply_upload_outcome(
         Ok(UploadOutcome::Uploaded { edit }) => {
             let in_directory = parent_remote_path(&edit.remote_path) == directory;
             state.error = None;
-            state.status_notice = Some(SftpStatusNotice::info(format!(
+            state.push_status_notice(SftpStatusNotice::info(format!(
                 "Saved {} to the server.",
                 edit.file_name
             )));
@@ -423,8 +423,9 @@ fn apply_upload_outcome(
                 }
                 None => {
                     state.error = Some(UNKNOWN_EXTERNAL_EDIT.to_owned());
-                    state.status_notice =
-                        Some(SftpStatusNotice::error(UNKNOWN_EXTERNAL_EDIT.to_owned()));
+                    state.push_status_notice(SftpStatusNotice::error(
+                        UNKNOWN_EXTERNAL_EDIT.to_owned(),
+                    ));
                 }
             }
             false
@@ -435,7 +436,7 @@ fn apply_upload_outcome(
                 edit.error = Some(error.clone());
             }
             state.error = Some(error.clone());
-            state.status_notice = Some(SftpStatusNotice::error(error));
+            state.push_status_notice(SftpStatusNotice::error(error));
             false
         }
     }

@@ -199,7 +199,6 @@ pub(super) struct Prototype {
     workspace: session_workspace::save::WorkspacePersistence,
     workspace_timer: Option<Task<()>>,
     next_saved_tab: u64,
-    missing_folders: Vec<String>,
     closing: bool,
     /// Why the last close attempt kept the window open, if it did.
     close_error: Option<String>,
@@ -334,8 +333,6 @@ impl Prototype {
         subscribe_history(cx, &config, &sessions).detach();
         let services = sessions.services();
         let about_dialog = live_theme::new_about_dialog(theme, &locale, &services, cx);
-        let surfaces =
-            transfer_panel::new_surfaces(locale.clone(), theme, Arc::clone(&services), &config, cx);
         let mut ui = WindowUi::new(
             locale.clone(),
             geometry,
@@ -348,7 +345,14 @@ impl Prototype {
                 about_dialog,
                 Arc::clone(&services),
             ),
-            surfaces,
+            transfer_panel::new_surfaces(
+                locale.clone(),
+                theme,
+                Arc::clone(&services),
+                &config,
+                toast_center.clone(),
+                cx,
+            ),
             toast_center,
             cx,
         );
@@ -387,7 +391,6 @@ impl Prototype {
             workspace: persistence,
             workspace_timer: None,
             next_saved_tab,
-            missing_folders,
             closing: false,
             close_error: None,
             settings_tab_open: false,
@@ -413,6 +416,11 @@ impl Prototype {
             running_commands: Default::default(),
             zmodem: Default::default(),
         };
+        // A folder the command line named but that is gone is reported once
+        // the toast stack exists, as the platform's later launch folders are.
+        for path in &missing_folders {
+            prototype.report_missing_launch_directory(path, cx);
+        }
         // A restored shell may already know its directory, which names its tab.
         prototype.refresh_local_titles(cx);
         prototype.publish_workspace(cx);
@@ -767,8 +775,6 @@ impl Render for Prototype {
                 .flex_col()
                 .min_h(px(0.0))
                 .children(self.agent_resume_notice(cx))
-                .children(self.launch_dir_notice(cx))
-                .children(self.startup_warning_banner(cx))
                 .child(
                     div()
                         .flex_1()

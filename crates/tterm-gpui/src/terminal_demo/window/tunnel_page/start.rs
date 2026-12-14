@@ -52,8 +52,7 @@ impl TunnelPageView {
     fn finish_stop(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         self.busy_rule_id = None;
         if let Err(error) = result {
-            let message = self.failure(keys::tunnels::STOP_FAILED, &error, cx);
-            self.action_error = Some(message);
+            self.report_action_error(keys::tunnels::STOP_FAILED, &error, cx);
         }
         self.refresh(cx);
         cx.notify();
@@ -74,7 +73,6 @@ impl TunnelPageView {
             return;
         }
         self.busy_rule_id = Some(rule.id.clone());
-        self.action_error = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let id = rule.id.clone();
@@ -130,8 +128,7 @@ impl TunnelPageView {
             }
             Err(error) => {
                 self.close_credentials(window, cx);
-                let message = self.failure(keys::tunnels::START_FAILED, &error, cx);
-                self.action_error = Some(message);
+                self.report_action_error(keys::tunnels::START_FAILED, &error, cx);
                 cx.notify();
             }
         }

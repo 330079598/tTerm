@@ -200,7 +200,7 @@ impl SftpDrawerController {
                     match shared.tabs.get_mut(&tab) {
                         Some(state) => {
                             state.error = Some(error.clone());
-                            state.status_notice = Some(SftpStatusNotice::error(error));
+                            state.push_status_notice(SftpStatusNotice::error(error));
                             true
                         }
                         None => false,

@@ -25,6 +25,7 @@ use tterm_core::events::sftp::upload::{
 };
 use tterm_core::sftp::conflict::ConflictPolicy;
 use tterm_core::sftp::internal::api::conflict::{ConflictReport, TransferConflict};
+use tterm_ui::components::toast::ToastVariant;
 
 use super::{
     BATCH_ID, Harness, MockSftp, START_DIR, complete_event, file, folder, select_all_chord,
@@ -38,7 +39,6 @@ use crate::sftp_drawer::header::{
 use crate::sftp_drawer::operations::{SftpUploadBatchOutcome, SftpUploadPaths};
 use crate::sftp_drawer::panel::DRAWER_ID;
 use crate::sftp_drawer::search_status::ERROR_ALERT_ID;
-use crate::sftp_drawer::status_notice::{STATUS_NOTICE_DISMISS_ID, STATUS_NOTICE_ID};
 use crate::sftp_drawer::table::LIST_ID;
 use crate::sftp_drawer::transfers::SftpTransferStatus;
 
@@ -240,8 +240,12 @@ fn assert_no_upload_report(harness: &mut Harness<'_>, tab_id: &str) {
         Some((false, None)),
         "a finished upload reports nothing"
     );
-    assert!(!harness.shown(STATUS_NOTICE_ID));
+    assert!(!harness.shown("sftp-status-notice"));
     assert!(!harness.shown(ERROR_ALERT_ID));
+    assert!(
+        harness.toasts().is_empty(),
+        "a finished upload pushes no toast"
+    );
 }
 
 /// Asserts the drawer shows no trace of the transfer bar it used to render.
@@ -417,10 +421,14 @@ fn a_failed_upload_raises_the_top_error_and_no_status_notice(cx: &mut TestAppCon
     assert_eq!(
         harness.state(&tab_id, |state| state.status_notice.is_none()),
         Some(true),
-        "a failed upload uses the top error, not the bottom strip"
+        "a failed upload uses the top error, not a toast"
     );
     assert!(harness.shown(ERROR_ALERT_ID));
-    assert!(!harness.shown(STATUS_NOTICE_ID));
+    assert!(!harness.shown("sftp-status-notice"));
+    assert!(
+        harness.toasts().is_empty(),
+        "a failed upload pushes no toast"
+    );
 
     // A partial failure names what landed and what did not.
     set_upload_outcome(
@@ -452,7 +460,11 @@ fn a_failed_upload_raises_the_top_error_and_no_status_notice(cx: &mut TestAppCon
         "a partial failure also stays at the top"
     );
     assert!(harness.shown(ERROR_ALERT_ID));
-    assert!(!harness.shown(STATUS_NOTICE_ID));
+    assert!(!harness.shown("sftp-status-notice"));
+    assert!(
+        harness.toasts().is_empty(),
+        "a partial failure pushes no toast"
+    );
 }
 
 #[gpui_kit::test]
@@ -719,10 +731,19 @@ fn a_finished_deletion_refreshes_and_reports_a_dismissible_notice(cx: &mut TestA
                 .state(&tab_id, |state| !state.loading)
                 .unwrap_or(false)
     });
-    assert!(harness.shown(STATUS_NOTICE_ID));
-
-    assert!(harness.click(STATUS_NOTICE_DISMISS_ID));
-    assert!(!harness.shown(STATUS_NOTICE_ID));
+    assert!(!harness.shown("sftp-status-notice"));
+    let toasts = harness.toasts();
+    let toast = toasts
+        .first()
+        .expect("the finished deletion reports itself in the window's toast stack");
+    assert_eq!(toast.item.variant, ToastVariant::Default);
+    assert_eq!(toast.item.title, "Deleted 2 item(s).");
+    assert_eq!(toast.item.description, None);
+    assert!(harness.click(&format!("toast-dismiss-{}", toast.item.id)));
+    assert!(
+        harness.toasts().is_empty(),
+        "the deletion's toast closes from its own button"
+    );
 }
 
 #[gpui_kit::test]

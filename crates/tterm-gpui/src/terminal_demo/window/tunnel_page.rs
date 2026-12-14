@@ -15,6 +15,7 @@ use tterm_core::events::tunnel::{TunnelEvent, TunnelState, TunnelStatus};
 use tterm_core::services::AppServices;
 use tterm_ui::tokens::theme::Theme;
 
+use super::toast::ToastCenter;
 use super::{Locale, Prototype};
 
 pub(super) mod actions;
@@ -138,6 +139,17 @@ impl TunnelPage {
     /// Replaces the page palette without rebuilding its data or route.
     pub(super) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Prototype>) {
         self.view.update(cx, |view, cx| view.set_theme(theme, cx));
+    }
+
+    /// Points the page at the window's toast stack, where its action failures
+    /// and copy confirmations appear.
+    pub(super) fn set_toast_center(
+        &mut self,
+        toast_center: Entity<ToastCenter>,
+        cx: &mut Context<Prototype>,
+    ) {
+        self.view
+            .update(cx, |view, _| view.set_toast_center(toast_center));
     }
 
     /// Applies a window event that belongs to the page, and consumes it.
