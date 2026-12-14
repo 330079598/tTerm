@@ -1,22 +1,27 @@
 //! The close, quit and final-save dialogs, their keyboard operation and focus.
 
 use gpui_kit::base::FocusTrapElement;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, KeyDownEvent, MouseButton, Role, Toggled, Window, div, px,
+    AnyElement, App, Context, Div, KeyDownEvent, MouseButton, Role, Stateful, Toggled, Window, div,
+    px,
 };
 use tterm_core::events::background::QuitBlockers;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::theme::Theme;
 
 use crate::locale::Locale;
 
 use super::{Action, Prototype, Request};
 
-const DIALOG_WIDTH: f32 = 480.0;
+const DIALOG_WIDTH: f32 = 448.0;
 const DIALOG_PADDING: f32 = 24.0;
 const DIALOG_RADIUS: f32 = 8.0;
 const NAMED_FILES: usize = 5;
@@ -40,6 +45,85 @@ fn translated(locale: &Locale, request: TranslationRequest<'_>) -> String {
         eprintln!("tterm-gpui: failed to translate a close or quit prompt: {error}");
         request.key.as_str().to_string()
     })
+}
+
+fn cancel_background_request(
+    this: &mut Prototype,
+    window: &mut Window,
+    cx: &mut Context<Prototype>,
+) {
+    if !this.background.saving {
+        this.answer_background_request(Action::Cancel, window, cx);
+    }
+}
+
+fn dismiss_close_error(this: &mut Prototype, window: &mut Window, cx: &mut Context<Prototype>) {
+    if !this.background.saving {
+        this.continue_after_failed_close(window, cx);
+    }
+}
+
+fn close_button(
+    theme: Theme,
+    id: String,
+    label: String,
+    cx: &mut Context<Prototype>,
+    on_click: impl Fn(&mut Prototype, &mut Window, &mut Context<Prototype>) + 'static,
+) -> Stateful<Div> {
+    let colors = theme.colors;
+    let hover = hsla(colors.accent, 0.7);
+    let icon_color = hsla(colors.foreground, 1.0);
+    let selector = id.clone();
+    let aria = label.clone();
+    let tooltip = label;
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .absolute()
+        .top(px(16.0))
+        .right(px(16.0))
+        .size(px(24.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .opacity(0.7)
+        .cursor_pointer()
+        .hover(move |style| style.opacity(1.0).bg(hover))
+        .role(Role::Button)
+        .aria_label(aria)
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .child(icon(X, icon_color, 16.0))
+}
+
+fn dialog_title(theme: Theme, title: String, destructive: bool) -> Div {
+    let colors = theme.colors;
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(18.0))
+        .line_height(px(22.0))
+        .font_weight(gpui_kit::FontWeight(600.0));
+    if destructive {
+        row = row.child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0));
+    }
+    row.child(title)
+}
+
+fn description_lines(theme: Theme, lines: Vec<String>) -> Div {
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(theme.colors.muted_foreground, 1.0));
+    for line in lines {
+        block = block.child(div().min_h(px(20.0)).whitespace_normal().child(line));
+    }
+    block
 }
 
 impl Prototype {
@@ -225,29 +309,84 @@ impl Prototype {
         let request = self.background.pending.request().unwrap_or(Request::Close);
         let theme = self.ui.theme;
         let colors = theme.colors;
-        let (dialog_id, cancel_id, quit_id, title_key, quit_key, quit_variant) = match request {
+        let (dialog_id, title_key) = match request {
+            Request::Close => (CLOSE_REQUEST_DIALOG_ID, keys::CLOSE_REQUEST_TITLE),
+            Request::Quit => (QUIT_GUARD_DIALOG_ID, keys::QUIT_GUARD_TITLE),
+        };
+        let title = self.background_text(title_key, cx);
+        let lines = self.background_lines(request, cx);
+        let close_label = self.background_text(keys::COMMON_CLOSE, cx);
+        let close = close_button(
+            theme,
+            format!("{dialog_id}-close"),
+            close_label,
+            cx,
+            cancel_background_request,
+        );
+        let mut dialog = div()
+            .id(dialog_id)
+            .debug_selector(move || dialog_id.to_string())
+            .role(Role::Dialog)
+            .aria_label(title.clone())
+            .relative()
+            .w(px(DIALOG_WIDTH))
+            .max_h(px(720.0))
+            .p(px(DIALOG_PADDING))
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .overflow_y_scroll()
+            .rounded(px(DIALOG_RADIUS))
+            .border(px(1.0))
+            .border_color(hsla(colors.border, 1.0))
+            .bg(hsla(colors.background, 1.0))
+            .text_color(hsla(colors.foreground, 1.0))
+            .shadow(shadow_lg())
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(dialog_title(theme, title, request == Request::Quit))
+            .child(description_lines(theme, lines));
+        if request == Request::Close {
+            dialog = dialog.child(self.remember_control(window, cx));
+        }
+        if let Some(error) = self.save_error_section(window, cx) {
+            dialog = dialog.child(error);
+        }
+        dialog = dialog
+            .child(self.background_footer(window, cx, request))
+            .child(close);
+        let trapped = dialog.focus_trap(
+            "background-request-focus-trap",
+            &self.background.focus.dialog,
+        );
+        self.background_overlay(
+            "background-request-overlay",
+            trapped,
+            cx,
+            cancel_background_request,
+            !self.background.saving,
+        )
+    }
+
+    /// The Cancel, Quit and optional Background buttons of the open prompt.
+    fn background_footer(&self, window: &Window, cx: &mut Context<Self>, request: Request) -> Div {
+        let theme = self.ui.theme;
+        let (cancel_id, quit_id, quit_key, quit_variant) = match request {
             Request::Close => (
-                CLOSE_REQUEST_DIALOG_ID,
                 CLOSE_REQUEST_CANCEL_ID,
                 CLOSE_REQUEST_QUIT_ID,
-                keys::CLOSE_REQUEST_TITLE,
                 keys::CLOSE_REQUEST_QUIT,
                 Variant::Default,
             ),
             Request::Quit => (
-                QUIT_GUARD_DIALOG_ID,
                 QUIT_GUARD_CANCEL_ID,
                 QUIT_GUARD_QUIT_ID,
-                keys::QUIT_GUARD_TITLE,
                 keys::QUIT_GUARD_QUIT,
                 Variant::Destructive,
             ),
         };
-        let title = self.background_text(title_key, cx);
         let cancel_label = self.background_text(keys::COMMON_CANCEL, cx);
         let quit_label = self.background_text(quit_key, cx);
-        let lines = self.background_lines(request, cx);
-
         let cancel = button(
             cancel_id,
             cancel_label.clone(),
@@ -280,48 +419,6 @@ impl Prototype {
         .on_click(cx.listener(|this, _, window, cx| {
             this.answer_background_request(Action::Quit, window, cx);
         }));
-
-        let mut dialog = div()
-            .id(dialog_id)
-            .debug_selector(move || dialog_id.to_string())
-            .role(Role::Dialog)
-            .aria_label(title.clone())
-            .w(px(DIALOG_WIDTH))
-            .max_h(px(720.0))
-            .p(px(DIALOG_PADDING))
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .overflow_y_scroll()
-            .rounded(px(DIALOG_RADIUS))
-            .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .text_size(px(18.0))
-                    .font_weight(gpui_kit::FontWeight(600.0))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .text_size(px(14.0))
-                    .line_height(px(19.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .children(lines),
-            );
-        if request == Request::Close {
-            dialog = dialog.child(self.remember_control(window, cx));
-        }
-        if let Some(error) = self.save_error_section(window, cx) {
-            dialog = dialog.child(error);
-        }
         let mut footer = div()
             .flex()
             .flex_wrap()
@@ -350,12 +447,7 @@ impl Prototype {
                 })),
             );
         }
-        dialog = dialog.child(footer);
-        let trapped = dialog.focus_trap(
-            "background-request-focus-trap",
-            &self.background.focus.dialog,
-        );
-        self.background_overlay("background-request-overlay", trapped)
+        footer
     }
 
     fn save_error_section(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -456,6 +548,7 @@ impl Prototype {
         let message = self.background_text(keys::CLOSE_REQUEST_SAVE_FAILED, cx);
         let retry_label = self.background_text(keys::COMMON_RETRY, cx);
         let cancel_label = self.background_text(keys::COMMON_CANCEL, cx);
+        let close_label = self.background_text(keys::COMMON_CLOSE, cx);
         let retry = button(
             CLOSE_ERROR_RETRY_ID,
             retry_label.clone(),
@@ -486,11 +579,29 @@ impl Prototype {
         .on_click(cx.listener(|this, _, window, cx| {
             this.continue_after_failed_close(window, cx);
         }));
+        let close = close_button(
+            theme,
+            format!("{CLOSE_ERROR_DIALOG_ID}-close"),
+            close_label,
+            cx,
+            dismiss_close_error,
+        );
+        let lines = message
+            .split('\n')
+            .map(|line| {
+                if line.is_empty() {
+                    " ".to_owned()
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect();
         let dialog = div()
             .id(CLOSE_ERROR_DIALOG_ID)
             .debug_selector(|| CLOSE_ERROR_DIALOG_ID.to_string())
             .role(Role::AlertDialog)
             .aria_label(title.clone())
+            .relative()
             .w(px(DIALOG_WIDTH))
             .p(px(DIALOG_PADDING))
             .flex()
@@ -501,21 +612,11 @@ impl Prototype {
             .border_color(hsla(colors.destructive, 0.45))
             .bg(hsla(colors.background, 1.0))
             .text_color(hsla(colors.foreground, 1.0))
+            .shadow(shadow_lg())
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .text_size(px(18.0))
-                    .font_weight(gpui_kit::FontWeight(600.0))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(px(14.0))
-                    .line_height(px(19.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(message),
-            )
+            .child(dialog_title(theme, title, true))
+            .child(description_lines(theme, lines))
             .child(
                 div()
                     .text_size(px(12.0))
@@ -529,12 +630,26 @@ impl Prototype {
                     .gap(px(8.0))
                     .child(cancel)
                     .child(retry),
-            );
+            )
+            .child(close);
         let trapped = dialog.focus_trap("close-error-focus-trap", &self.background.focus.dialog);
-        self.background_overlay("close-error-overlay", trapped)
+        self.background_overlay(
+            "close-error-overlay",
+            trapped,
+            cx,
+            dismiss_close_error,
+            !self.background.saving,
+        )
     }
 
-    fn background_overlay(&self, id: &'static str, dialog: impl IntoElement) -> AnyElement {
+    fn background_overlay(
+        &self,
+        id: &'static str,
+        dialog: impl IntoElement,
+        cx: &mut Context<Self>,
+        on_outside: fn(&mut Self, &mut Window, &mut Context<Self>),
+        can_dismiss: bool,
+    ) -> AnyElement {
         let colors = self.ui.theme.colors;
         div()
             .id(id)
@@ -546,6 +661,14 @@ impl Prototype {
             .flex()
             .items_center()
             .justify_center()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    if can_dismiss {
+                        on_outside(this, window, cx);
+                    }
+                }),
+            )
             .child(dialog)
             .into_any_element()
     }

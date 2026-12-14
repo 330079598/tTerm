@@ -285,3 +285,62 @@ fn react_variant_theme_hover_matrix() {
         }
     }
 }
+
+#[test]
+fn hover_overlay_follows_each_variant() {
+    use crate::components::surface::{css_backdrop_color, css_color};
+    use crate::tokens::palette::{DARK, LIGHT};
+    for theme in [LIGHT, DARK] {
+        let c = theme.colors;
+        let hovered = |variant| {
+            style(
+                variant,
+                ButtonSize::Default,
+                ButtonState {
+                    hovered: true,
+                    ..ButtonState::default()
+                },
+                theme,
+            )
+        };
+        // Each alpha is the stylesheet's hover alpha. Outline is flattened
+        // over the page so its border stays crisp, and Link only underlines.
+        let rows = if theme.uses_dark_variant() {
+            [
+                (Variant::Default, Some(css_color(c.primary, 0.9))),
+                (Variant::Destructive, Some(css_color(c.destructive, 0.9))),
+                (Variant::Secondary, Some(css_color(c.secondary, 0.8))),
+                (Variant::Ghost, Some(css_color(c.accent, 0.5))),
+                (
+                    Variant::Outline,
+                    Some(css_backdrop_color(c.input, 0.5, c.background)),
+                ),
+            ]
+        } else {
+            [
+                (Variant::Default, Some(css_color(c.primary, 0.9))),
+                (Variant::Destructive, Some(css_color(c.destructive, 0.9))),
+                (Variant::Secondary, Some(css_color(c.secondary, 0.8))),
+                (Variant::Ghost, Some(css_color(c.accent, 1.0))),
+                (
+                    Variant::Outline,
+                    Some(css_backdrop_color(c.accent, 1.0, c.background)),
+                ),
+            ]
+        };
+        for (variant, expected) in rows {
+            assert_eq!(
+                hover_background(variant, hovered(variant), theme),
+                expected,
+                "{variant:?} on {}",
+                theme.id
+            );
+        }
+        assert_eq!(
+            hover_background(Variant::Link, hovered(Variant::Link), theme),
+            None,
+            "Link on {} only underlines its label",
+            theme.id
+        );
+    }
+}

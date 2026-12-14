@@ -4,6 +4,7 @@
 //! scrim, the title and the buttons that belong to neither.
 
 use gpui_kit::base::FocusTrapElement as _;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Div, MouseButton, Role, SharedString, Stateful, Window, div, px,
@@ -12,8 +13,10 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
-use tterm_ui::components::icons::{FILE, ROTATE_CCW, X, icon};
+use tterm_ui::components::icons::{FILE, ROTATE_CCW, TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::theme::Theme;
 
 use super::model::LogConfirm;
 use super::{
@@ -236,73 +239,30 @@ pub(super) fn confirm(
     );
     let cancel = library.text(cx, keys::log_library::CANCEL);
     let delete = library.text(cx, keys::log_library::DELETE);
+    let close_label = library.text(cx, keys::COMMON_CLOSE);
     let deleting = library.deleting;
-    let state = ButtonState {
-        disabled: deleting,
-        ..ButtonState::default()
-    };
-    let buttons = div()
-        .flex()
-        .justify_end()
-        .gap(px(8.0))
-        .child(
-            button(
-                CONFIRM_CANCEL_ID,
-                cancel.clone(),
-                Variant::Outline,
-                ButtonSize::Sm,
-                state,
-                theme,
-            )
-            .debug_selector(|| CONFIRM_CANCEL_ID.to_string())
-            .role(Role::Button)
-            .aria_label(SharedString::from(cancel))
-            .on_click(cx.listener(|library, _, _, cx| library.cancel_delete(cx))),
-        )
-        .child(
-            button(
-                CONFIRM_ACCEPT_ID,
-                delete.clone(),
-                Variant::Destructive,
-                ButtonSize::Sm,
-                state,
-                theme,
-            )
-            .debug_selector(|| CONFIRM_ACCEPT_ID.to_string())
-            .role(Role::Button)
-            .aria_label(SharedString::from(delete))
-            .on_click(cx.listener(|library, _, _, cx| library.confirm_delete(cx))),
-        );
+    let buttons = confirm_buttons(library, &cancel, &delete, deleting, cx);
+    let close = confirm_close_button(theme, close_label, cx);
     let card = div()
         .id(CONFIRM_CARD_ID)
         .debug_selector(|| CONFIRM_CARD_ID.to_string())
         .role(Role::AlertDialog)
-        .w(px(420.0))
+        .relative()
+        .w(px(448.0))
         .flex()
         .flex_col()
-        .gap(px(12.0))
-        .p(px(20.0))
-        .rounded(px(10.0))
+        .gap(px(16.0))
+        .p(px(24.0))
+        .rounded(px(8.0))
         .border(px(1.0))
         .border_color(hsla(colors.border, 1.0))
         .bg(hsla(colors.background, 1.0))
+        .shadow(shadow_lg())
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            div()
-                .text_size(px(15.0))
-                .line_height(px(20.0))
-                .font_weight(gpui_kit::FontWeight(600.0))
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(px(12.0))
-                .line_height(px(18.0))
-                .text_color(hsla(colors.muted_foreground, 1.0))
-                .child(description),
-        )
-        .child(buttons);
+        .child(confirm_header(theme, title, description))
+        .child(buttons)
+        .child(close);
     Some(
         div()
             .id(CONFIRM_ID)
@@ -314,7 +274,125 @@ pub(super) fn confirm(
             .justify_center()
             .bg(hsla(colors.background, OVERLAY_OPACITY))
             .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|library, _, _, cx| library.cancel_delete(cx)),
+            )
             .child(card)
             .into_any_element(),
     )
+}
+
+/// The confirmation's warning title and multiline description.
+fn confirm_header(theme: Theme, title: String, description: String) -> Div {
+    let colors = theme.colors;
+    let title_row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(18.0))
+        .line_height(px(22.0))
+        .font_weight(gpui_kit::FontWeight(600.0))
+        .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0))
+        .child(title);
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(colors.muted_foreground, 1.0));
+    for line in description.split('\n') {
+        block = block.child(
+            div()
+                .min_h(px(20.0))
+                .whitespace_normal()
+                .child(line.to_owned()),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(title_row)
+        .child(block)
+}
+
+/// The Cancel and Delete buttons of the confirmation.
+fn confirm_buttons(
+    library: &LogLibrary,
+    cancel: &str,
+    delete: &str,
+    deleting: bool,
+    cx: &mut Context<LogLibrary>,
+) -> Div {
+    let theme = library.theme;
+    let state = ButtonState {
+        disabled: deleting,
+        ..ButtonState::default()
+    };
+    div()
+        .flex()
+        .justify_end()
+        .gap(px(8.0))
+        .child(
+            button(
+                CONFIRM_CANCEL_ID,
+                cancel.to_owned(),
+                Variant::Outline,
+                ButtonSize::Default,
+                state,
+                theme,
+            )
+            .debug_selector(|| CONFIRM_CANCEL_ID.to_string())
+            .role(Role::Button)
+            .aria_label(SharedString::from(cancel.to_owned()))
+            .on_click(cx.listener(|library, _, _, cx| library.cancel_delete(cx))),
+        )
+        .child(
+            button(
+                CONFIRM_ACCEPT_ID,
+                delete.to_owned(),
+                Variant::Destructive,
+                ButtonSize::Default,
+                state,
+                theme,
+            )
+            .debug_selector(|| CONFIRM_ACCEPT_ID.to_string())
+            .role(Role::Button)
+            .aria_label(SharedString::from(delete.to_owned()))
+            .on_click(cx.listener(|library, _, _, cx| library.confirm_delete(cx))),
+        )
+}
+
+/// The confirmation's top-right close button.
+fn confirm_close_button(
+    theme: Theme,
+    label: String,
+    cx: &mut Context<LogLibrary>,
+) -> Stateful<Div> {
+    let colors = theme.colors;
+    let hover = hsla(colors.accent, 0.7);
+    let icon_color = hsla(colors.foreground, 1.0);
+    let aria = label.clone();
+    let tooltip = label;
+    div()
+        .id("log-library-confirm-close")
+        .debug_selector(|| "log-library-confirm-close".to_string())
+        .absolute()
+        .top(px(16.0))
+        .right(px(16.0))
+        .size(px(24.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .opacity(0.7)
+        .cursor_pointer()
+        .hover(move |style| style.opacity(1.0).bg(hover))
+        .role(Role::Button)
+        .aria_label(aria)
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .on_click(cx.listener(|library, _, _, cx| library.cancel_delete(cx)))
+        .child(icon(X, icon_color, 16.0))
 }

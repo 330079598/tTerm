@@ -7,30 +7,38 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::tokens::theme::Theme;
 
 use super::ProxySetting;
-use super::dialog::{ModalParts, modal};
+use super::dialog::{ConfirmParts, confirm_modal};
 use super::{DELETE_CANCEL_ID, DELETE_CONFIRM_ID, DELETE_DIALOG_ID, DELETE_TRAP_ID};
 
 pub(super) fn render(page: &mut ProxySetting, cx: &mut Context<ProxySetting>) -> AnyElement {
     let theme = page.theme;
     let title = page.text(cx, keys::proxies::DELETE_TITLE);
     let description = page.delete_message(cx).unwrap_or_default();
-    let body = div().into_any_element();
+    let close_label = page.text(cx, keys::COMMON_CLOSE);
     let footer = footer(page, theme, cx);
     let focus = page.focus.clone();
-    modal(
+    confirm_modal(
         theme,
-        ModalParts {
+        ConfirmParts {
             id: DELETE_DIALOG_ID,
             trap_id: DELETE_TRAP_ID,
             title,
             description,
-            body,
             footer,
             focus: &focus,
         },
+        close_label,
         cx,
         ProxySetting::delete_key,
+        close_delete,
     )
+}
+
+/// Dismisses the delete confirmation unless its write is already running.
+fn close_delete(page: &mut ProxySetting, _window: &mut Window, cx: &mut Context<ProxySetting>) {
+    if page.state.deleting_id.is_none() {
+        page.cancel_delete(cx);
+    }
 }
 
 impl ProxySetting {
@@ -59,7 +67,7 @@ fn footer(page: &ProxySetting, theme: Theme, cx: &mut Context<ProxySetting>) -> 
         DELETE_CANCEL_ID,
         cancel.clone(),
         Variant::Outline,
-        ButtonSize::Sm,
+        ButtonSize::Default,
         ButtonState::default(),
         theme,
     )
@@ -71,7 +79,7 @@ fn footer(page: &ProxySetting, theme: Theme, cx: &mut Context<ProxySetting>) -> 
         DELETE_CONFIRM_ID,
         confirm.clone(),
         Variant::Destructive,
-        ButtonSize::Sm,
+        ButtonSize::Default,
         ButtonState::default(),
         theme,
     )
@@ -81,7 +89,7 @@ fn footer(page: &ProxySetting, theme: Theme, cx: &mut Context<ProxySetting>) -> 
     .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx)));
     div()
         .flex()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(cancel_button)
         .child(confirm_button)
 }

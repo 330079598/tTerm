@@ -6,7 +6,9 @@ use crate::tokens::gpui::hsla;
 use crate::tokens::palette::Colors;
 use crate::tokens::theme::Theme;
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::{ElementId, InteractiveElement, ParentElement, SharedString, Styled, div, px};
+use gpui_kit::{
+    ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div, px,
+};
 
 /// React's `text-white` destructive variant is independent of theme tokens.
 const WHITE: crate::tokens::color::Hsl = crate::tokens::color::Hsl::new(0.0, 0.0, 100.0);
@@ -131,9 +133,56 @@ pub fn style(variant: Variant, size: ButtonSize, state: ButtonState, theme: Them
     }
 }
 
+/// The fill a button's own hover overlay paints, if its variant fills at all.
+///
+/// `Link` only underlines its label. `Outline` composites its translucent
+/// accent over the page background, which keeps the 1 px border crisp; the
+/// other variants paint their hover fill directly.
+fn hover_background(variant: Variant, hovered: ButtonStyle, theme: Theme) -> Option<Hsla> {
+    match variant {
+        Variant::Link => None,
+        Variant::Outline => Some(css_backdrop_color(
+            hovered.background,
+            hovered.background_alpha,
+            theme.colors.background,
+        )),
+        _ => Some(css_color(hovered.background, hovered.background_alpha)),
+    }
+}
+
+/// Pointer feedback a resting button adds without its caller's help.
+struct HoverFeedback {
+    /// The group the overlay and label paint inside, named after the button's id.
+    group: SharedString,
+    /// The overlay fill, absent for variants that only restyle the label.
+    fill: Option<Hsla>,
+    /// The label colour the pointer switches to.
+    foreground: crate::tokens::color::Hsl,
+    /// Whether the pointer underlines the label.
+    underline: bool,
+}
+
+/// Paints the pointer fill just above the resting surface.
+///
+/// The overlay has no fill until its own group is hovered, so a resting button
+/// paints no extra quad. The radius follows the fill inside the button border.
+fn hover_overlay(feedback: &HoverFeedback, radius: f32) -> impl IntoElement {
+    let overlay = div().absolute().inset_0().rounded(px(radius.max(0.0)));
+    match feedback.fill {
+        Some(fill) => overlay.group_hover(feedback.group.clone(), move |style| style.bg(fill)),
+        None => overlay,
+    }
+}
+
 /// Builds a button. The result is a stateful `Div`, so callers attach
 /// `on_click` and icon children; an empty label adds no text node, which keeps
 /// icon-only buttons centred the way React's `size="icon*"` buttons are.
+///
+/// A button that reports a resting state adds its own pointer feedback: a
+/// cursor, a hover fill, and the label colour and underline that hover uses.
+/// The label takes them from the button's hover group rather than its hover
+/// style, because callers add a `.hover(...)` of their own to the returned
+/// element.
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -151,6 +200,28 @@ pub fn button(
         )
     } else {
         css_color(computed.background, computed.background_alpha)
+    };
+    let id: ElementId = id.into();
+    // A caller that tracks hover styles the resting surface itself, so the
+    // automatic feedback only exists for a button that reports no hover.
+    let feedback = if state.disabled || state.hovered {
+        None
+    } else {
+        let hovered = style(
+            variant,
+            size,
+            ButtonState {
+                hovered: true,
+                ..state
+            },
+            theme,
+        );
+        Some(HoverFeedback {
+            group: SharedString::from(format!("tterm-btn-hover-{id:?}")),
+            fill: hover_background(variant, hovered, theme),
+            foreground: hovered.foreground,
+            underline: hovered.underline,
+        })
     };
     let mut view = div()
         .id(id)
@@ -175,6 +246,10 @@ pub fn button(
         .line_height(px(computed.line_height))
         .font_weight(gpui_kit::FontWeight(f32::from(computed.weight)))
         .opacity(css_opacity(computed.opacity))
+        .when(!state.disabled, |this| this.cursor_pointer())
+        .when_some(feedback.as_ref(), |this, feedback| {
+            this.group(feedback.group.clone())
+        })
         .child(surface(
             background,
             css_color(computed.border, 1.0),
@@ -183,13 +258,40 @@ pub fn button(
             computed
                 .ring
                 .map(|ring| (css_color(ring, computed.ring_alpha), computed.ring_spread)),
-        ));
+        ))
+        .when_some(feedback.as_ref(), |this, feedback| {
+            this.child(hover_overlay(
+                feedback,
+                computed.radius - computed.border_width,
+            ))
+        });
     if computed.underline {
         view = view.underline();
     }
     let label = label.into();
     if label.is_empty() {
-        view
+        return view;
+    }
+    if let Some(HoverFeedback {
+        group,
+        foreground,
+        underline,
+        ..
+    }) = feedback
+    {
+        let foreground = hsla(foreground, 1.0);
+        // A keyed element keeps the group's hover state, which layout
+        // needs because the label's colour is shaped before paint.
+        let label_id = SharedString::from(format!("{group}-label"));
+        view.child(
+            div()
+                .id(label_id)
+                .child(label)
+                .group_hover(group, move |style| {
+                    let style = style.text_color(foreground);
+                    if underline { style.underline() } else { style }
+                }),
+        )
     } else {
         view.child(label)
     }

@@ -6,15 +6,18 @@
 //! running stays open until the write reports back.
 
 use gpui_kit::base::FocusTrapElement;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, FocusHandle, FontWeight, KeyDownEvent, Role, Stateful, Window,
-    div, px,
+    AnyElement, App, ClickEvent, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    Role, Stateful, Window, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -28,6 +31,8 @@ use super::{
 
 /// The dialog width Tauri's `sm:max-w-lg` resolves to.
 const CARD_WIDTH: f32 = 512.0;
+/// The confirmation width Tauri's `sm:max-w-md` resolves to.
+const CONFIRM_CARD_WIDTH: f32 = 448.0;
 /// Taller dialogs scroll their body instead of growing past the window.
 const CARD_MAX_HEIGHT: f32 = 560.0;
 
@@ -71,9 +76,16 @@ pub(super) fn modal(
     on_key: fn(&mut SecuritySetting, &KeyDownEvent, &mut Window, &mut Context<SecuritySetting>),
 ) -> AnyElement {
     let colors = theme.colors;
-    let id = parts.id;
-    let title = parts.title;
-    let description = parts.description;
+    let ModalParts {
+        id,
+        trap_id,
+        title,
+        description,
+        body,
+        footer,
+        focus,
+    } = parts;
+    let header = dialog_header(theme, title, description, false);
     let card = div()
         .id(id)
         .debug_selector(move || id.to_string())
@@ -87,30 +99,10 @@ pub(super) fn modal(
         .border_color(hsla(colors.border, 1.0))
         .bg(hsla(colors.background, 1.0))
         .text_color(hsla(colors.foreground, 1.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .px(px(20.0))
-                .py(px(16.0))
-                .border_b(px(1.0))
-                .border_color(hsla(colors.border, 1.0))
-                .child(
-                    div()
-                        .text_size(px(16.0))
-                        .line_height(px(20.0))
-                        .font_weight(FontWeight(600.0))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(18.0))
-                        .text_color(hsla(colors.muted_foreground, 1.0))
-                        .child(description),
-                ),
-        )
+        .shadow(shadow_lg())
+        .p(px(24.0))
+        .gap(px(16.0))
+        .child(header)
         .child(
             // Only the body scrolls, so a dialog whose fields do not fit
             // keeps its action buttons inside the card.
@@ -122,22 +114,10 @@ pub(super) fn modal(
                 .flex_1()
                 .overflow_y_scroll()
                 .gap(px(14.0))
-                .px(px(20.0))
-                .py(px(16.0))
-                .child(parts.body),
+                .child(body),
         )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(8.0))
-                .px(px(20.0))
-                .py(px(12.0))
-                .border_t(px(1.0))
-                .border_color(hsla(colors.border, 1.0))
-                .child(parts.footer),
-        );
-    let trapped = card.focus_trap(parts.trap_id, parts.focus);
+        .child(div().flex().justify_end().gap(px(8.0)).child(footer));
+    let trapped = card.focus_trap(trap_id, focus);
     div()
         .absolute()
         .inset_0()
@@ -160,23 +140,137 @@ pub(super) fn modal(
 /// The destructive change waiting for confirmation.
 fn confirm_dialog(page: &mut SecuritySetting, cx: &mut Context<SecuritySetting>) -> AnyElement {
     let theme = page.theme;
+    let colors = theme.colors;
     let (title, description) = confirm_text(page, cx);
+    let close_label = page.text(cx, keys::COMMON_CLOSE);
     let footer = confirm_footer(page, cx);
     let focus = page.focus.clone();
-    modal(
+    let header = dialog_header(theme, title, description, true);
+    let close_id = format!("{CONFIRM_DIALOG_ID}-close");
+    let close = close_button(
         theme,
-        ModalParts {
-            id: CONFIRM_DIALOG_ID,
-            trap_id: CONFIRM_TRAP_ID,
-            title,
-            description,
-            body: div().into_any_element(),
-            footer,
-            focus: &focus,
-        },
-        cx,
-        SecuritySetting::confirm_key,
-    )
+        close_id,
+        close_label,
+        cx.listener(|this, _, _, cx| {
+            if !this.state.busy() {
+                this.dismiss_confirm(cx);
+            }
+        }),
+    );
+    let card = div()
+        .id(CONFIRM_DIALOG_ID)
+        .debug_selector(|| CONFIRM_DIALOG_ID.to_string())
+        .relative()
+        .w(px(CONFIRM_CARD_WIDTH))
+        .flex()
+        .flex_col()
+        .rounded(px(8.0))
+        .border(px(1.0))
+        .border_color(hsla(colors.border, 1.0))
+        .bg(hsla(colors.background, 1.0))
+        .text_color(hsla(colors.foreground, 1.0))
+        .shadow(shadow_lg())
+        .p(px(24.0))
+        .gap(px(16.0))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(header)
+        .child(div().flex().justify_end().gap(px(8.0)).child(footer))
+        .child(close);
+    let trapped = card.focus_trap(CONFIRM_TRAP_ID, &focus);
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if !this.state.busy() {
+                    this.dismiss_confirm(cx);
+                }
+            }),
+        )
+        .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            this.confirm_key(event, window, cx);
+        }))
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(trapped),
+        )
+        .into_any_element()
+}
+
+fn dialog_header(theme: Theme, title: String, description: String, destructive: bool) -> Div {
+    let colors = theme.colors;
+    let mut title_row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(18.0))
+        .line_height(px(22.0))
+        .font_weight(FontWeight(600.0));
+    if destructive {
+        title_row = title_row.child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0));
+    }
+    let mut header = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(title_row.child(title));
+    if !description.is_empty() {
+        header = header.child(description_block(theme, description));
+    }
+    header
+}
+
+fn description_block(theme: Theme, description: String) -> Div {
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(theme.colors.muted_foreground, 1.0));
+    for line in description.split('\n') {
+        block = block.child(
+            div()
+                .min_h(px(20.0))
+                .whitespace_normal()
+                .child(line.to_owned()),
+        );
+    }
+    block
+}
+
+fn close_button(
+    theme: Theme,
+    id: String,
+    label: String,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let colors = theme.colors;
+    let selector = id.clone();
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .absolute()
+        .top(px(16.0))
+        .right(px(16.0))
+        .p(px(4.0))
+        .rounded(px(4.0))
+        .opacity(0.7)
+        .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .hover(move |style| style.opacity(1.0).bg(hsla(colors.accent, 0.7)))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .on_click(on_click)
+        .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
 }
 
 impl SecuritySetting {
@@ -206,7 +300,7 @@ fn confirm_footer(page: &SecuritySetting, cx: &mut Context<SecuritySetting>) -> 
         CONFIRM_CANCEL_ID,
         cancel.clone(),
         Variant::Outline,
-        ButtonSize::Sm,
+        ButtonSize::Default,
         ButtonState::default(),
         theme,
     )
@@ -218,7 +312,7 @@ fn confirm_footer(page: &SecuritySetting, cx: &mut Context<SecuritySetting>) -> 
         CONFIRM_ACCEPT_ID,
         accept.clone(),
         Variant::Destructive,
-        ButtonSize::Sm,
+        ButtonSize::Default,
         ButtonState::default(),
         theme,
     )
@@ -228,7 +322,7 @@ fn confirm_footer(page: &SecuritySetting, cx: &mut Context<SecuritySetting>) -> 
     .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)));
     div()
         .flex()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(cancel_button)
         .child(accept_button)
 }

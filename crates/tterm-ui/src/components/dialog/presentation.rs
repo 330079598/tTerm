@@ -8,6 +8,7 @@ use crate::tokens::color::Hsl;
 use crate::tokens::gpui::hsla;
 use crate::tokens::theme::Theme;
 use gpui_kit::base::FocusTrapElement;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Bounds, Context, Div, Focusable, FontWeight, InteractiveElement, IntoElement, MouseButton,
@@ -233,10 +234,13 @@ impl Dialog {
         let mut close_style = base;
         close_style.radius = 2.0;
         close_style.opacity = if self.hovered[2] { 1.0 } else { 0.7 };
+        let close_hover = hsla(self.theme.colors.accent, 1.0);
         let close = close_style
             .apply(div())
             .id("dialog-close")
             .size(px(16.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(close_hover))
             .track_focus(&self.controls[2])
             .tab_index(0)
             .on_hover(cx.listener(|this, hovered, _, cx| {
@@ -244,6 +248,7 @@ impl Dialog {
                 cx.notify();
             }))
             .on_click(cx.listener(|this, _, window, cx| this.close(None, window, cx)))
+            .tooltip(|window, cx| Tooltip::new("Close").build(window, cx))
             .child(icon(X, hsla(self.theme.colors.foreground, 1.0), 16.0));
         let close = self
             .part("dialog-close", close_style, close)

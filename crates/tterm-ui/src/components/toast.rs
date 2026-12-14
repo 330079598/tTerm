@@ -19,6 +19,7 @@ use crate::tokens::color::Hsl;
 use crate::tokens::gpui::hsla;
 use crate::tokens::theme::Theme;
 use crate::tokens::ui_scale::UiTypography;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Div, FontWeight, Hsla, InteractiveElement, ParentElement, Role, SharedString, Stateful,
@@ -340,6 +341,8 @@ struct ToastColors {
     close: Hsla,
     /// The close button's X under the pointer.
     close_hover: Hsla,
+    /// The subtle tint the close button paints under the pointer.
+    close_hover_background: Hsla,
 }
 
 /// The colours of a variant.
@@ -357,6 +360,7 @@ fn colors_for(variant: ToastVariant, theme: Theme) -> ToastColors {
             foreground: colors.popover_foreground,
             close: hsla(colors.popover_foreground, 0.7),
             close_hover: hsla(colors.popover_foreground, 1.0),
+            close_hover_background: hsla(colors.popover_foreground, 0.08),
         },
         // `destructive-foreground` is near white on every shipped and library
         // theme, so it stays legible on the bright red fill where `red-300`
@@ -367,6 +371,7 @@ fn colors_for(variant: ToastVariant, theme: Theme) -> ToastColors {
             foreground: colors.destructive_foreground,
             close: hsla(colors.destructive_foreground, 0.85),
             close_hover: hsla(colors.destructive_foreground, 1.0),
+            close_hover_background: hsla(colors.destructive_foreground, 0.14),
         },
         ToastVariant::Success => {
             let fill = if theme.uses_dark_variant() {
@@ -380,6 +385,7 @@ fn colors_for(variant: ToastVariant, theme: Theme) -> ToastColors {
                 foreground: WHITE,
                 close: hsla(GREEN_100, 1.0),
                 close_hover: hsla(WHITE, 1.0),
+                close_hover_background: hsla(WHITE, 0.14),
             }
         }
     }
@@ -513,7 +519,9 @@ fn toast_item(
     let item_selector = format!("toast-item-{id}");
     let dismiss_selector = format!("toast-dismiss-{id}");
     let dismiss_group = SharedString::from(format!("toast-dismiss-{id}"));
+    let close_hover_background = colors.close_hover_background;
     let close_label = close_label.to_string();
+    let tooltip_label = close_label.clone();
     // The body yields to the action button, so a long description wraps
     // instead of pushing the action outside the card. The status icon sits
     // beside the text, aligned to its first line as React's `items-start`.
@@ -580,8 +588,10 @@ fn toast_item(
             .p(px(4.0))
             .rounded(px(6.0))
             .cursor_pointer()
+            .hover(move |style| style.bg(close_hover_background))
             .role(Role::Button)
             .aria_label(close_label)
+            .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
             .on_click(move |_, window, cx| on_dismiss(id, window, cx))
             .child(close_icon(
                 id,

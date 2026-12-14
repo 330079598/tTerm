@@ -9,17 +9,20 @@
 
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Role, Stateful,
-    Subscription, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent,
+    MouseButton, Role, Stateful, Subscription, Window, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_core::theme::catalog::{THEME_CATALOG_SOURCE, load_theme_catalog};
 use tterm_core::theme::types::{CustomTheme, PRESET_THEME_IDS};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -84,7 +87,6 @@ pub(super) struct DuplicateTheme {
 /// The destructive confirmation for a custom theme.
 pub(super) struct DeleteTheme {
     pub(super) theme_id: String,
-    pub(super) name: String,
     pub(super) error: Option<String>,
     pub(super) submitting: bool,
 }
@@ -95,9 +97,11 @@ struct ModalParts<'a> {
     trap_id: &'static str,
     title: String,
     description: String,
-    body: AnyElement,
+    body: Option<AnyElement>,
     footer: Div,
     focus: &'a FocusHandle,
+    destructive: bool,
+    close_label: String,
 }
 
 impl ThemeSetting {
@@ -216,16 +220,8 @@ impl ThemeSetting {
         if self.saving || self.dialog_busy() {
             return;
         }
-        let name = self
-            .config
-            .read(cx)
-            .standalone_custom_themes()
-            .iter()
-            .find(|theme| theme.id == theme_id)
-            .map_or_else(|| theme_id.clone(), |theme| theme.name.clone());
         self.dialog = Some(ThemeDialog::Delete(DeleteTheme {
             theme_id,
-            name,
             error: None,
             submitting: false,
         }));
@@ -418,6 +414,7 @@ impl ThemeSetting {
     ) -> AnyElement {
         let title = self.text(cx, keys::theme_editor::THEME_EDITOR_DUPLICATE);
         let description = self.text(cx, keys::theme_editor::THEME_EDITOR_DUPLICATE_NAME);
+        let close_label = self.text(cx, keys::COMMON_CLOSE);
         let label = self.text(cx, keys::theme_editor::THEME_EDITOR_NAME);
         let mut body = div().flex().flex_col().gap(px(10.0)).child(
             div()
@@ -437,9 +434,11 @@ impl ThemeSetting {
                 trap_id: DUPLICATE_TRAP_ID,
                 title,
                 description,
-                body: body.into_any_element(),
+                body: Some(body.into_any_element()),
                 footer,
                 focus,
+                destructive: false,
+                close_label,
             },
             cx,
             ThemeSetting::dialog_key,
@@ -455,17 +454,15 @@ impl ThemeSetting {
     ) -> AnyElement {
         let title = self.text(cx, keys::theme_editor::THEME_EDITOR_DELETE);
         let description = self.text(cx, keys::theme_editor::THEME_EDITOR_CONFIRM_DELETE);
-        let mut body = div().flex().flex_col().gap(px(10.0)).child(
+        let close_label = self.text(cx, keys::COMMON_CLOSE);
+        let body = draft.error.as_ref().map(|error| {
             div()
-                .text_size(px(13.0))
-                .line_height(px(18.0))
-                .font_weight(FontWeight(500.0))
-                .text_color(hsla(theme.colors.foreground, 1.0))
-                .child(draft.name.clone()),
-        );
-        if let Some(error) = &draft.error {
-            body = body.child(alert(theme, DELETE_ERROR_ID, error));
-        }
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(alert(theme, DELETE_ERROR_ID, error))
+                .into_any_element()
+        });
         let footer = delete_footer(self, cx, theme, draft);
         modal(
             theme,
@@ -474,9 +471,11 @@ impl ThemeSetting {
                 trap_id: DELETE_TRAP_ID,
                 title,
                 description,
-                body: body.into_any_element(),
+                body,
                 footer,
                 focus,
+                destructive: true,
+                close_label,
             },
             cx,
             ThemeSetting::dialog_key,
@@ -544,7 +543,7 @@ fn footer(
     confirm_button: Stateful<Div>,
     submitting: bool,
 ) -> Div {
-    let mut footer = div().flex().gap(px(6.0));
+    let mut footer = div().flex().gap(px(8.0));
     if submitting {
         return footer.child(cancel_button).child(confirm_button);
     }
@@ -570,7 +569,7 @@ fn dialog_button(
         id,
         label.clone(),
         variant,
-        ButtonSize::Sm,
+        ButtonSize::Default,
         ButtonState {
             disabled,
             ..ButtonState::default()
@@ -614,32 +613,28 @@ fn modal(
     on_key: fn(&mut ThemeSetting, &KeyDownEvent, &mut Window, &mut Context<ThemeSetting>),
 ) -> AnyElement {
     let colors = theme.colors;
-    let id = parts.id;
-    let title = parts.title;
-    let description = parts.description;
-    let mut header = div()
-        .flex()
-        .flex_col()
-        .gap(px(4.0))
-        .px(px(20.0))
-        .py(px(16.0));
-    header = header.child(
-        div()
-            .text_size(px(16.0))
-            .line_height(px(20.0))
-            .font_weight(FontWeight(600.0))
-            .child(title),
+    let ModalParts {
+        id,
+        trap_id,
+        title,
+        description,
+        body,
+        footer,
+        focus,
+        destructive,
+        close_label,
+    } = parts;
+    let header = dialog_header(theme, title, description, destructive);
+    let close_id = format!("{id}-close");
+    let close = close_button(
+        theme,
+        close_id,
+        close_label,
+        cx.listener(|this, _, window, cx| {
+            this.dismiss_dialog(window, cx);
+        }),
     );
-    if !description.is_empty() {
-        header = header.child(
-            div()
-                .text_size(px(12.0))
-                .line_height(px(18.0))
-                .text_color(hsla(colors.muted_foreground, 1.0))
-                .child(description),
-        );
-    }
-    let card = div()
+    let mut card = div()
         .id(id)
         .debug_selector(move || id.to_string())
         .relative()
@@ -652,12 +647,14 @@ fn modal(
         .border_color(hsla(colors.border, 1.0))
         .bg(hsla(colors.background, 1.0))
         .text_color(hsla(colors.foreground, 1.0))
-        .child(
-            header
-                .border_b(px(1.0))
-                .border_color(hsla(colors.border, 1.0)),
-        )
-        .child(
+        .shadow(shadow_lg())
+        .p(px(24.0))
+        .gap(px(16.0))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(header);
+    if let Some(body) = body {
+        card = card.child(
             div()
                 .id("settings-theme-dialog-body")
                 .flex()
@@ -665,27 +662,24 @@ fn modal(
                 .flex_col()
                 .gap(px(14.0))
                 .overflow_y_scroll()
-                .px(px(20.0))
-                .py(px(16.0))
-                .child(parts.body),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(8.0))
-                .px(px(20.0))
-                .py(px(12.0))
-                .border_t(px(1.0))
-                .border_color(hsla(colors.border, 1.0))
-                .child(parts.footer),
+                .child(body),
         );
-    let trapped = card.focus_trap(parts.trap_id, parts.focus);
+    }
+    let card = card
+        .child(div().flex().justify_end().gap(px(8.0)).child(footer))
+        .child(close);
+    let trapped = card.focus_trap(trap_id, focus);
     div()
         .absolute()
         .inset_0()
         .occlude()
         .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                this.dismiss_dialog(window, cx);
+            }),
+        )
         .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             on_key(this, event, window, cx)
         }))
@@ -698,4 +692,72 @@ fn modal(
                 .child(trapped),
         )
         .into_any_element()
+}
+
+fn dialog_header(theme: Theme, title: String, description: String, destructive: bool) -> Div {
+    let colors = theme.colors;
+    let mut title_row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(18.0))
+        .line_height(px(22.0))
+        .font_weight(FontWeight(600.0));
+    if destructive {
+        title_row = title_row.child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0));
+    }
+    let mut header = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(title_row.child(title));
+    if !description.is_empty() {
+        header = header.child(description_block(theme, description));
+    }
+    header
+}
+
+fn description_block(theme: Theme, description: String) -> Div {
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(theme.colors.muted_foreground, 1.0));
+    for line in description.split('\n') {
+        block = block.child(
+            div()
+                .min_h(px(20.0))
+                .whitespace_normal()
+                .child(line.to_owned()),
+        );
+    }
+    block
+}
+
+fn close_button(
+    theme: Theme,
+    id: String,
+    label: String,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let colors = theme.colors;
+    let selector = id.clone();
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .absolute()
+        .top(px(16.0))
+        .right(px(16.0))
+        .p(px(4.0))
+        .rounded(px(4.0))
+        .opacity(0.7)
+        .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .hover(move |style| style.opacity(1.0).bg(hsla(colors.accent, 0.7)))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .on_click(on_click)
+        .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
 }

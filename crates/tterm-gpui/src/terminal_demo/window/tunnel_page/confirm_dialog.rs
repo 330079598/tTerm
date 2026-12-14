@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, Context, Div, KeyDownEvent, Role, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 
-use super::modal::{ModalParts, modal};
+use super::modal::{ConfirmModal, confirm_modal};
 use super::view::TunnelPageView;
 
 pub(crate) const CONFIRM_DIALOG_ID: &str = "tunnel-confirm-dialog";
@@ -41,20 +41,27 @@ pub(super) fn render(page: &TunnelPageView, cx: &mut Context<TunnelPageView>) ->
         state.action.rule().name.as_str(),
     );
     let footer = footer(page, deleting, cx);
+    let state = page.confirm.as_ref();
+    let busy = state.is_some_and(|state| state.busy);
+    let close_label = page.text(cx, keys::COMMON_CLOSE);
     let focus = page.focus.clone();
-    modal(
+    confirm_modal(
         theme,
-        ModalParts {
+        ConfirmModal {
             id: CONFIRM_DIALOG_ID,
             trap_id: CONFIRM_TRAP_ID,
             title,
             description,
-            body: div().into_any_element(),
+            body: None,
             footer,
             focus: &focus,
+            destructive: true,
+            close_label,
+            busy,
         },
         cx,
         TunnelPageView::confirm_key,
+        TunnelPageView::cancel_confirm,
     )
 }
 
@@ -96,7 +103,7 @@ fn footer(page: &TunnelPageView, deleting: bool, cx: &mut Context<TunnelPageView
         CONFIRM_CANCEL_ID,
         cancel.clone(),
         Variant::Outline,
-        ButtonSize::Sm,
+        ButtonSize::Default,
         ButtonState {
             disabled: busy,
             ..ButtonState::default()
@@ -114,7 +121,7 @@ fn footer(page: &TunnelPageView, deleting: bool, cx: &mut Context<TunnelPageView
         CONFIRM_ACCEPT_ID,
         accept.clone(),
         Variant::Destructive,
-        ButtonSize::Sm,
+        ButtonSize::Default,
         ButtonState {
             disabled: busy,
             ..ButtonState::default()
@@ -130,7 +137,8 @@ fn footer(page: &TunnelPageView, deleting: bool, cx: &mut Context<TunnelPageView
     }
     div()
         .flex()
-        .gap(px(6.0))
+        .justify_end()
+        .gap(px(8.0))
         .child(cancel_button)
         .child(accept_button)
 }

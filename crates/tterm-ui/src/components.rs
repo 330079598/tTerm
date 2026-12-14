@@ -18,7 +18,7 @@ pub mod select;
 pub mod settings_layout;
 pub mod slider;
 pub mod spinner;
-mod surface;
+pub mod surface;
 pub mod switch;
 pub mod tab_icons;
 pub mod tabs;

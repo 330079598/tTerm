@@ -9,9 +9,11 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent,
+    MouseButton, Role, Stateful, Window, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
@@ -22,7 +24,9 @@ use tterm_core::keyword_highlight::{
 use tterm_terminal::keyword_highlight::HighlightSet;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input as text_input};
+use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -34,7 +38,7 @@ pub(crate) const HIGHLIGHT_DIALOG_INPUT_ID: &str = "highlight-dialog-input";
 pub(crate) const HIGHLIGHT_DIALOG_ACCEPT_ID: &str = "highlight-dialog-accept";
 pub(crate) const HIGHLIGHT_DIALOG_CANCEL_ID: &str = "highlight-dialog-cancel";
 
-const CARD_WIDTH: f32 = 420.0;
+const CARD_WIDTH: f32 = 448.0;
 const CARD_MAX_HEIGHT: f32 = 560.0;
 
 /// One dialog's header, body and footer.
@@ -43,9 +47,11 @@ pub(super) struct ModalParts<'a> {
     pub(super) trap_id: &'static str,
     pub(super) title: String,
     pub(super) description: String,
-    pub(super) body: AnyElement,
+    pub(super) body: Option<AnyElement>,
     pub(super) footer: Div,
     pub(super) focus: &'a FocusHandle,
+    pub(super) destructive: bool,
+    pub(super) close_label: String,
 }
 
 /// The dialog that is open, if any.
@@ -57,24 +63,32 @@ pub(super) fn render(
     let dialog = page.dialog?;
     let theme = page.theme;
     let (title, description) = titles(page, dialog, cx);
-    let mut body = div().flex().flex_col().gap(px(10.0));
-    if dialog.is_name_prompt()
-        && let Some(input) = page.dialog_input.clone()
-    {
-        body = body.child(
-            text_input(
-                &input,
-                InputOptions {
-                    theme: Some(theme),
-                    height: 32.0,
-                    ..InputOptions::default()
-                },
-            )
-            .id(gpui_kit::ElementId::Name(HIGHLIGHT_DIALOG_INPUT_ID.into()))
-            .debug_selector(|| HIGHLIGHT_DIALOG_INPUT_ID.to_string())
-            .test_support(),
-        );
-    }
+    let close_label = page.text(cx, keys::COMMON_CLOSE);
+    let body = if dialog.is_name_prompt() {
+        let mut body = div().flex().flex_col().gap(px(10.0));
+        if let Some(input) = page.dialog_input.clone() {
+            body = body.child(
+                text_input(
+                    &input,
+                    InputOptions {
+                        theme: Some(theme),
+                        height: 32.0,
+                        ..InputOptions::default()
+                    },
+                )
+                .id(gpui_kit::ElementId::Name(HIGHLIGHT_DIALOG_INPUT_ID.into()))
+                .debug_selector(|| HIGHLIGHT_DIALOG_INPUT_ID.to_string())
+                .test_support(),
+            );
+        }
+        Some(body.into_any_element())
+    } else {
+        None
+    };
+    let destructive = matches!(
+        dialog,
+        HighlightDialog::DeleteSet | HighlightDialog::RestoreBuiltin
+    );
     let disabled = page.saving;
     let cancel_label = page.text(cx, keys::COMMON_CANCEL);
     let accept_label = page.text(cx, accept_key(dialog));
@@ -82,7 +96,7 @@ pub(super) fn render(
         HIGHLIGHT_DIALOG_CANCEL_ID,
         cancel_label,
         Variant::Outline,
-        ButtonSize::Sm,
+        ButtonSize::Default,
         ButtonState {
             disabled,
             ..ButtonState::default()
@@ -103,7 +117,7 @@ pub(super) fn render(
         } else {
             Variant::Default
         },
-        ButtonSize::Sm,
+        ButtonSize::Default,
         ButtonState {
             disabled,
             ..ButtonState::default()
@@ -123,9 +137,11 @@ pub(super) fn render(
             trap_id: HIGHLIGHT_DIALOG_TRAP_ID,
             title,
             description,
-            body: body.into_any_element(),
+            body,
             footer,
             focus: &focus,
+            destructive,
+            close_label,
         },
         cx,
         HighlightSetting::handle_dialog_key,
@@ -413,16 +429,35 @@ pub(super) fn modal(
     on_key: fn(&mut HighlightSetting, &KeyDownEvent, &mut Window, &mut Context<HighlightSetting>),
 ) -> AnyElement {
     let colors = theme.colors;
-    let id = parts.id;
-    let title = parts.title;
-    let description = parts.description;
-    let card = div()
+    let ModalParts {
+        id,
+        trap_id,
+        title,
+        description,
+        body,
+        footer,
+        focus,
+        destructive,
+        close_label,
+    } = parts;
+    let header = dialog_header(theme, title, description, destructive);
+    let close_id = format!("{id}-close");
+    let close = close_button(
+        theme,
+        close_id,
+        close_label,
+        cx.listener(|this, _, window, cx| {
+            if !this.saving {
+                this.dismiss_dialog(window, cx);
+            }
+        }),
+    );
+    let mut card = div()
         .id(id)
         .debug_selector(move || id.to_string())
         .relative()
         .w(px(CARD_WIDTH))
         .max_h(px(CARD_MAX_HEIGHT))
-        .overflow_y_scroll()
         .flex()
         .flex_col()
         .rounded(px(8.0))
@@ -430,57 +465,33 @@ pub(super) fn modal(
         .border_color(hsla(colors.border, 1.0))
         .bg(hsla(colors.background, 1.0))
         .text_color(hsla(colors.foreground, 1.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .px(px(20.0))
-                .py(px(16.0))
-                .border_b(px(1.0))
-                .border_color(hsla(colors.border, 1.0))
-                .child(
-                    div()
-                        .text_size(px(16.0))
-                        .line_height(px(20.0))
-                        .font_weight(gpui_kit::FontWeight(600.0))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(18.0))
-                        .text_color(hsla(colors.muted_foreground, 1.0))
-                        .child(description),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
-                .px(px(20.0))
-                .py(px(16.0))
-                .child(parts.body),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(8.0))
-                .px(px(20.0))
-                .py(px(12.0))
-                .border_t(px(1.0))
-                .border_color(hsla(colors.border, 1.0))
-                .child(parts.footer),
-        )
+        .shadow(shadow_lg())
+        .p(px(24.0))
+        .gap(px(16.0))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(header);
+    if let Some(body) = body {
+        card = card.child(div().flex().flex_col().gap(px(14.0)).child(body));
+    }
+    let card = card
+        .child(div().flex().justify_end().gap(px(8.0)).child(footer))
+        .child(close)
         .test_support();
-    let trapped = card.focus_trap(parts.trap_id, parts.focus);
+    let trapped = card.focus_trap(trap_id, focus);
     div()
         .absolute()
         .inset_0()
         .occlude()
         .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                if !this.saving {
+                    this.dismiss_dialog(window, cx);
+                }
+            }),
+        )
         .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             on_key(this, event, window, cx);
         }))
@@ -493,6 +504,74 @@ pub(super) fn modal(
                 .child(trapped),
         )
         .into_any_element()
+}
+
+fn dialog_header(theme: Theme, title: String, description: String, destructive: bool) -> Div {
+    let colors = theme.colors;
+    let mut title_row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(18.0))
+        .line_height(px(22.0))
+        .font_weight(FontWeight(600.0));
+    if destructive {
+        title_row = title_row.child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0));
+    }
+    let mut header = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(title_row.child(title));
+    if !description.is_empty() {
+        header = header.child(description_block(theme, description));
+    }
+    header
+}
+
+fn description_block(theme: Theme, description: String) -> Div {
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(theme.colors.muted_foreground, 1.0));
+    for line in description.split('\n') {
+        block = block.child(
+            div()
+                .min_h(px(20.0))
+                .whitespace_normal()
+                .child(line.to_owned()),
+        );
+    }
+    block
+}
+
+fn close_button(
+    theme: Theme,
+    id: String,
+    label: String,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let colors = theme.colors;
+    let selector = id.clone();
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .absolute()
+        .top(px(16.0))
+        .right(px(16.0))
+        .p(px(4.0))
+        .rounded(px(4.0))
+        .opacity(0.7)
+        .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .hover(move |style| style.opacity(1.0).bg(hsla(colors.accent, 0.7)))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .on_click(on_click)
+        .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
 }
 
 /// A modal the page renders above its sections.

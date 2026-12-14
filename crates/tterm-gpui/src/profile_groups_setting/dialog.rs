@@ -1,20 +1,27 @@
 //! The delete confirmation the groups page shows over its content.
 
 use gpui_kit::base::FocusTrapElement;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, KeyDownEvent, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, KeyDownEvent, MouseButton, Role,
+    Stateful, Window, div, px,
+};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::theme::Theme;
 
 use super::state::{PendingDelete, PendingGroupDelete, PendingProfileDelete, summarize_names};
 use super::{
     DELETE_CANCEL_ID, DELETE_CONFIRM_ID, DELETE_DIALOG_ID, DELETE_TRAP_ID, ProfileGroupsSetting,
 };
 
-const CARD_WIDTH: f32 = 512.0;
+const CARD_WIDTH: f32 = 448.0;
 
 pub(super) fn render(
     page: &mut ProfileGroupsSetting,
@@ -24,7 +31,20 @@ pub(super) fn render(
     let colors = theme.colors;
     let title = title(page, cx);
     let description = description(page, cx);
+    let close_label = page.text(cx, keys::COMMON_CLOSE);
+    let header = dialog_header(theme, title, description, true);
     let footer = footer(page, cx);
+    let close_id = format!("{DELETE_DIALOG_ID}-close");
+    let close = close_button(
+        theme,
+        close_id,
+        close_label,
+        cx.listener(|this, _, window, cx| {
+            if !this.state.group_busy && !this.state.selection_busy {
+                this.cancel_delete(window, cx);
+            }
+        }),
+    );
     let card = div()
         .id(DELETE_DIALOG_ID)
         .debug_selector(|| DELETE_DIALOG_ID.to_string())
@@ -39,41 +59,14 @@ pub(super) fn render(
         .border_color(hsla(colors.border, 1.0))
         .bg(hsla(colors.background, 1.0))
         .text_color(hsla(colors.foreground, 1.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .px(px(20.0))
-                .py(px(16.0))
-                .border_b(px(1.0))
-                .border_color(hsla(colors.border, 1.0))
-                .child(
-                    div()
-                        .text_size(px(16.0))
-                        .line_height(px(20.0))
-                        .font_weight(FontWeight(600.0))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(18.0))
-                        .text_color(hsla(colors.muted_foreground, 1.0))
-                        .child(description),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(8.0))
-                .px(px(20.0))
-                .py(px(12.0))
-                .border_t(px(1.0))
-                .border_color(hsla(colors.border, 1.0))
-                .child(footer),
-        );
+        .shadow(shadow_lg())
+        .p(px(24.0))
+        .gap(px(16.0))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(header)
+        .child(div().flex().justify_end().gap(px(8.0)).child(footer))
+        .child(close);
     let focus = page.focus.clone();
     let trapped = card.focus_trap(DELETE_TRAP_ID, &focus);
     div()
@@ -81,6 +74,14 @@ pub(super) fn render(
         .inset_0()
         .occlude()
         .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                if !this.state.group_busy && !this.state.selection_busy {
+                    this.cancel_delete(window, cx);
+                }
+            }),
+        )
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             this.delete_key(event, window, cx);
         }))
@@ -93,6 +94,74 @@ pub(super) fn render(
                 .child(trapped),
         )
         .into_any_element()
+}
+
+fn dialog_header(theme: Theme, title: String, description: String, destructive: bool) -> Div {
+    let colors = theme.colors;
+    let mut title_row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(18.0))
+        .line_height(px(22.0))
+        .font_weight(FontWeight(600.0));
+    if destructive {
+        title_row = title_row.child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0));
+    }
+    let mut header = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(title_row.child(title));
+    if !description.is_empty() {
+        header = header.child(description_block(theme, description));
+    }
+    header
+}
+
+fn description_block(theme: Theme, description: String) -> Div {
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(theme.colors.muted_foreground, 1.0));
+    for line in description.split('\n') {
+        block = block.child(
+            div()
+                .min_h(px(20.0))
+                .whitespace_normal()
+                .child(line.to_owned()),
+        );
+    }
+    block
+}
+
+fn close_button(
+    theme: Theme,
+    id: String,
+    label: String,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let colors = theme.colors;
+    let selector = id.clone();
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .absolute()
+        .top(px(16.0))
+        .right(px(16.0))
+        .p(px(4.0))
+        .rounded(px(4.0))
+        .opacity(0.7)
+        .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .hover(move |style| style.opacity(1.0).bg(hsla(colors.accent, 0.7)))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .on_click(on_click)
+        .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
 }
 
 impl ProfileGroupsSetting {
@@ -214,7 +283,7 @@ fn footer(page: &mut ProfileGroupsSetting, cx: &mut Context<ProfileGroupsSetting
             DELETE_CANCEL_ID,
             cancel.clone(),
             Variant::Outline,
-            ButtonSize::Sm,
+            ButtonSize::Default,
             ButtonState::default(),
             theme,
         )
@@ -228,7 +297,7 @@ fn footer(page: &mut ProfileGroupsSetting, cx: &mut Context<ProfileGroupsSetting
                 DELETE_CONFIRM_ID,
                 confirm.clone(),
                 Variant::Destructive,
-                ButtonSize::Sm,
+                ButtonSize::Default,
                 ButtonState {
                     disabled: true,
                     ..ButtonState::default()
@@ -244,7 +313,7 @@ fn footer(page: &mut ProfileGroupsSetting, cx: &mut Context<ProfileGroupsSetting
             DELETE_CONFIRM_ID,
             confirm.clone(),
             Variant::Destructive,
-            ButtonSize::Sm,
+            ButtonSize::Default,
             ButtonState::default(),
             theme,
         )

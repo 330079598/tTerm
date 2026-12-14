@@ -256,46 +256,29 @@ impl CommandLibraryView {
             ),
         };
         let body = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
+            .rounded(px(6.0))
+            .border(px(1.0))
+            .border_color(hsla(theme.colors.border, 0.8))
+            .bg(hsla(theme.colors.muted, 0.3))
+            .p(px(8.0))
             .child(
                 div()
+                    .font_family("monospace")
                     .text_size(px(12.0))
                     .line_height(px(18.0))
-                    .text_color(hsla(theme.colors.muted_foreground, 1.0))
-                    .child(description),
-            )
-            .child(
-                div()
-                    .rounded(px(6.0))
-                    .border(px(1.0))
-                    .border_color(hsla(theme.colors.border, 0.8))
-                    .bg(hsla(theme.colors.muted, 0.3))
-                    .p(px(8.0))
-                    .child(
-                        div()
-                            .font_family("monospace")
-                            .text_size(px(12.0))
-                            .line_height(px(18.0))
-                            .child(command.command_text.clone()),
-                    ),
+                    .child(command.command_text.clone()),
             )
             .into_any_element();
         let cancel = button(
             COMMAND_LIBRARY_CONFIRM_CANCEL_ID,
             self.text(cx, keys::COMMON_CANCEL),
             Variant::Outline,
-            ButtonSize::Sm,
+            ButtonSize::Default,
             ButtonState::default(),
             theme,
         )
         .debug_selector(|| COMMAND_LIBRARY_CONFIRM_CANCEL_ID.to_string())
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.confirm = None;
-            this.focus_search(window, cx);
-            cx.notify();
-        }));
+        .on_click(cx.listener(|this, _, window, cx| close_confirm(this, window, cx)));
         let accept = button(
             COMMAND_LIBRARY_CONFIRM_ACCEPT_ID,
             accept_label,
@@ -304,7 +287,7 @@ impl CommandLibraryView {
             } else {
                 Variant::Default
             },
-            ButtonSize::Sm,
+            ButtonSize::Default,
             ButtonState::default(),
             theme,
         )
@@ -317,19 +300,25 @@ impl CommandLibraryView {
                 this.confirm_insert(&command, window, cx);
             }
         }));
-        let footer = div().flex().gap(px(8.0)).child(cancel).child(accept);
-        let parts = dialog::ModalParts {
+        let footer = div()
+            .flex()
+            .justify_end()
+            .gap(px(8.0))
+            .child(cancel)
+            .child(accept);
+        let close_label = self.text(cx, keys::COMMON_CLOSE);
+        let parts = dialog::ConfirmModal {
             id: COMMAND_LIBRARY_CONFIRM_ID,
             trap_id: "command-library-confirm-trap",
             title,
-            description: None,
-            body,
+            description,
+            body: Some(body),
             footer,
-            width: 440.0,
-            max_height: 480.0,
             focus: &self.dialog_focus,
+            destructive: delete,
+            close_label,
         };
-        Some(dialog::modal(
+        Some(dialog::confirm_modal(
             theme,
             parts,
             cx,
@@ -337,11 +326,21 @@ impl CommandLibraryView {
                 if event.keystroke.key == "escape" {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.confirm = None;
-                    this.focus_search(window, cx);
-                    cx.notify();
+                    close_confirm(this, window, cx);
                 }
             },
+            close_confirm,
         ))
     }
+}
+
+/// Closes the confirmation and gives the keyboard back to the library search.
+fn close_confirm(
+    view: &mut CommandLibraryView,
+    window: &mut Window,
+    cx: &mut Context<CommandLibraryView>,
+) {
+    view.confirm = None;
+    view.focus_search(window, cx);
+    cx.notify();
 }
