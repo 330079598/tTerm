@@ -649,7 +649,7 @@ pub(super) fn set_connection_header_pinned(prototype: &mut Prototype, tab_id: us
 }
 
 /// The catalogue key for one connection state.
-fn connection_state_key(state: ConnectionState) -> TranslationKey {
+pub(super) fn connection_state_key(state: ConnectionState) -> TranslationKey {
     match state {
         ConnectionState::Connected => keys::sftp::SESSION_CONNECTED,
         ConnectionState::Connecting => keys::sftp::SESSION_CONNECTING,
@@ -660,7 +660,7 @@ fn connection_state_key(state: ConnectionState) -> TranslationKey {
 }
 
 /// The colour the WebView paints a connection state with.
-fn connection_state_color(state: ConnectionState, colors: Colors) -> Hsl {
+pub(super) fn connection_state_color(state: ConnectionState, colors: Colors) -> Hsl {
     match state {
         ConnectionState::Connected => colors.success,
         ConnectionState::Connecting | ConnectionState::Reconnecting => colors.warning,

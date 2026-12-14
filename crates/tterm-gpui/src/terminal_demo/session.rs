@@ -99,8 +99,11 @@ pub struct Session {
     resize_relay: ResizeRelay,
     refresh: Arc<RefreshSignal>,
     clipboard: Arc<ClipboardWrites>,
-    /// What a serial generation shows itself, `None` for every other kind.
-    serial: Option<Arc<SerialSessionDisplay>>,
+    /// What a serial generation shows itself; empty for every other kind.
+    ///
+    /// It is written once when the generation is built, so it never changes
+    /// under a running session.
+    serial: std::sync::OnceLock<Arc<SerialSessionDisplay>>,
 }
 
 impl Session {
@@ -123,7 +126,10 @@ impl Session {
         prepare_connection(&mut connection);
         // A serial generation shares its tab's display, so a control-bar
         // change reaches the running session without reopening the port.
-        let serial = serial_display.map(|display| Arc::new(SerialSessionDisplay::new(display)));
+        let serial = std::sync::OnceLock::new();
+        if let Some(display) = serial_display {
+            let _ = serial.set(Arc::new(SerialSessionDisplay::new(display)));
+        }
         // Only a local term session owns a process this client can inspect.
         // SSH, serial and unknown kinds must not run a host process check.
         let local = matches!(
@@ -203,7 +209,7 @@ impl Session {
         let pipeline =
             pipeline::start(state.clone(), write, acknowledge, Some(guard), ssh_queries)?;
         let output = TerminalOutput::new(
-            output_sender(pipeline.queue.clone(), serial.clone()),
+            output_sender(pipeline.queue.clone(), serial.get().cloned()),
             Arc::clone(&flow),
         );
         // An SSH or serial session is a connection the window draws itself,
@@ -264,6 +270,15 @@ impl Session {
             clipboard,
             serial,
         })
+    }
+
+    /// Gives a test's session the display a serial generation is built with,
+    /// for a tab that was opened as a local shell and marked serial after.
+    #[cfg(test)]
+    pub(crate) fn attach_test_serial_display(&self, display: Arc<SerialDisplayState>) {
+        let _ = self
+            .serial
+            .set(Arc::new(SerialSessionDisplay::new(display)));
     }
 
     /// The generation this session belongs to.
@@ -440,7 +455,7 @@ impl Session {
     /// [`Session::accept_output`] instead: they already sit where the display
     /// put them, so they must not be stamped a second time.
     pub fn accept_device_output(&self, session_nonce: u32, bytes: &[u8]) -> bool {
-        let Some(serial) = &self.serial else {
+        let Some(serial) = self.serial.get() else {
             return self.state.apply(session_nonce, bytes);
         };
         if !serial.timestamps() {
@@ -452,7 +467,7 @@ impl Session {
     /// Starts the next serial output at a new line, after a line the window
     /// wrote itself.
     pub(crate) fn start_timestamp_line(&self) {
-        if let Some(serial) = &self.serial {
+        if let Some(serial) = self.serial.get() {
             serial.start_timestamp_line();
         }
     }
@@ -461,7 +476,7 @@ impl Session {
     ///
     /// Returns whether the line reached a live generation.
     pub(crate) fn echo_serial_send(&self, sent: SentEcho<'_>) -> bool {
-        let Some(serial) = &self.serial else {
+        let Some(serial) = self.serial.get() else {
             return false;
         };
         let cursor_col = self.model().snapshot().cursor().point.column;

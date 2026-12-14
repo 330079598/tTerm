@@ -349,6 +349,8 @@ impl TabFactory {
             paste_controller: None,
             context_menu: None,
             server_monitor: None,
+            // A deferred tab has no session and so no serial bar.
+            serial_bar: None,
             password_prompt: password_prompt::idle_password_prompt(
                 format!("gpui-{id}"),
                 0,

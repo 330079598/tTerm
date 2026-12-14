@@ -104,7 +104,7 @@ impl Session {
         let model = self.model();
         // A serial device that does not echo typed text needs the display to
         // show it; the write to the port goes through the same input path.
-        let serial = self.serial.clone();
+        let serial = self.serial.get().cloned();
         let state = self.state.clone();
         let session_nonce = self.key.session_nonce;
         move |bytes| {

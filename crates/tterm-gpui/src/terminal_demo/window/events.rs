@@ -107,12 +107,18 @@ impl super::Prototype {
             return true;
         }
         let locale = self.ui.locale.read(cx);
+        let serial_event = binding.is_serial() && super::serial::is_serial_status_event(&event);
         if !handle_event(binding, event, services, locale) {
             return false;
         }
         // The monitor samples only a ready session, so every transition the
         // event caused reaches it here, whichever tab is in sight.
         self.sync_server_monitor_connection(binding, cx);
+        // A serial bar shows the state the event left behind, and unsets its
+        // line levels when the port reports new progress.
+        if serial_event {
+            self.notify_serial_bar(binding, cx);
+        }
         // Every visible pane draws the tab's connection state in its header,
         // so a split pane behind the focused one must repaint too.
         let visible = self.visible_ids().into_iter().find_map(|id| {

@@ -58,6 +58,7 @@ mod saved_connections_tests;
 pub(super) mod search;
 #[cfg(test)]
 mod search_workspace_tests;
+mod serial;
 #[cfg(test)]
 mod serial_tests;
 mod server_monitor_panel;
@@ -272,6 +273,8 @@ struct WindowTab {
     context_menu: Option<Entity<PaneContextMenu>>,
     /// The tab's SSH server monitor; `None` on a tab that has no SSH session.
     server_monitor: Option<Entity<crate::server_monitor::ServerMonitorView>>,
+    /// The tab's serial control and send bars; `None` on every other tab.
+    serial_bar: Option<Entity<serial::SerialTabBar>>,
     /// The tab's saved-password offers, feedback and Caps Lock notice.
     password_prompt: PasswordPromptController,
     /// The tab's predicted echo of typing at a remote shell.
@@ -705,6 +708,7 @@ impl TabFactory {
             view,
             search_bar: None,
             // Built before the binding moves into the tab.
+            serial_bar: self.serial_bar_for(&binding, id, locale, cx),
             password_prompt: self.password_prompt(id, &binding, session_nonce, &initial, cx),
             predictive_echo: attach_predictive_echo(id, &binding, is_ssh, &initial, cx),
             binding: Some(binding),

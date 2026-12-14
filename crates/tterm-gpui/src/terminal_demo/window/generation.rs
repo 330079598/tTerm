@@ -59,6 +59,7 @@ impl Prototype {
         };
         let session_nonce = attachment.session_nonce();
         let ssh = matches!(kind, GenerationKind::Ssh);
+        let serial = matches!(kind, GenerationKind::Serial);
         let paste_controller = cx.new(|cx| {
             PasteController::new(
                 cx,
@@ -120,10 +121,16 @@ impl Prototype {
         tab.predictive_echo =
             super::predictive_echo::attach_predictive_echo(tab_id, &binding, ssh, &initial, cx);
         spawn_output_wake(tab_id, attachment.subscribe(), title, cx);
+        let serial_bar = tab.serial_bar.clone();
         // The monitor follows the new generation only: the connection it
         // sampled ended with the previous one.
         if ssh {
             self.rebind_server_monitor(tab_id, session_nonce, cx);
+        }
+        // The levels and the repeat timer a serial bar held belong to the
+        // generation that ended, so the bar moves onto the new one here.
+        if serial && let Some(bar) = serial_bar {
+            bar.update(cx, |bar, cx| bar.on_reconnect(Rc::clone(&binding), cx));
         }
         cx.notify();
         true

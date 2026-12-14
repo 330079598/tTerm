@@ -96,6 +96,8 @@ pub(super) fn failed(
         context_menu: None,
         // A placeholder has no session to monitor.
         server_monitor: None,
+        // A placeholder has no serial session either.
+        serial_bar: None,
         password_prompt: password_prompt::idle_password_prompt(
             prompt_tab_id,
             prompt_nonce,
