@@ -29,6 +29,9 @@ flate2 = "=1.1.10"
 # rustls already link both.
 hmac = "=0.13.0"
 keyring = "=4.2.0"
+# Verifies the Minisign signature tauri-plugin-updater would check; both crates
+# already come in through the Tauri backend, so no new package is added.
+minisign-verify = "=0.2.5"
 num-bigint = "=0.5.1"
 percent-encoding = "=2.3.2"
 portable-pty = "=0.9.0"
@@ -43,6 +46,10 @@ rustls = { version = "=0.23.45", default-features = false, features = ["ring", "
 # key, and tTerm still signs with RSA keys through ring (ssh/rsa_signer.rs).
 russh = { version = "=0.63.3", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = "=3.0.1"
+# The pure-Rust updater compares release versions with the same semver crate the
+# Tauri plugin uses, and unpacks a downloaded macOS bundle with `tar`.
+semver = "=1.0.28"
+tar = "=0.4.46"
 sha1 = "=0.11.0"
 serialport = "=4.10.1"
 sha2 = "=0.11.0"

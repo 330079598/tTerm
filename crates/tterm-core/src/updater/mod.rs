@@ -1,4 +1,6 @@
 //! Update IPC keeps its wire DTOs and pending-channel map while using owned platform releases.
+pub mod native;
+
 use crate::paths::AppPaths;
 use crate::updates::{
     pending_update_download_path, remove_pending_update_file, update_endpoint,
@@ -22,10 +24,10 @@ pub struct PendingUpdateDownload {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppUpdateMetadata {
-    version: String,
-    current_version: String,
-    body: Option<String>,
-    date: Option<String>,
+    pub version: String,
+    pub current_version: String,
+    pub body: Option<String>,
+    pub date: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -161,7 +163,7 @@ fn current_macos_app_bundle_path() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_app_bundle_path_from_executable(executable: &Path) -> Option<PathBuf> {
+pub(crate) fn macos_app_bundle_path_from_executable(executable: &Path) -> Option<PathBuf> {
     let macos_dir = executable.parent()?;
     if macos_dir.file_name().and_then(|value| value.to_str()) != Some("MacOS") {
         return None;
@@ -226,5 +228,4 @@ pub fn cleanup_stale_pending_update_files(paths: &AppPaths) -> Result<(), String
 }
 
 #[cfg(test)]
-#[path = "updater_tests.rs"]
 mod tests;
