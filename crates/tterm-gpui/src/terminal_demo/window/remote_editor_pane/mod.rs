@@ -17,6 +17,10 @@ use gpui_kit::component::input::{EditorState, InputEvent};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, FocusHandle, Render, Subscription, Task, Window, div, px};
 use tterm_core::core::session::types::PtyConnectionOptions;
+use tterm_core::i18n::keys;
+use tterm_core::keymap::config::with_shortcut;
+use tterm_ui::components::spinner::WorkingStyle;
+use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -55,6 +59,13 @@ pub(super) struct RemoteFileEditorInit {
     pub file_name: String,
     /// Whether the file is read and saved as root.
     pub as_root: bool,
+    /// The label the editor's connection shows beside the path, when the
+    /// connection has one.
+    pub connection_label: Option<String>,
+    /// The spinner style the loading and saving marks animate with.
+    pub working_style: WorkingStyle,
+    /// The chord that saves the file, as the Save button's tooltip spells it.
+    pub save_shortcut: Option<String>,
     /// The window's language.
     pub locale: Entity<Locale>,
     /// The window's theme.
@@ -65,10 +76,17 @@ pub(super) struct RemoteFileEditorInit {
     pub close: RemoteEditorCloseHook,
     /// Tells the workspace what the tab's canonical metadata now says.
     pub metadata: RemoteEditorMetadataHook,
+    /// Shows the toasts a load or a save raises, and the one a refused open
+    /// raises before any tab exists.
+    pub toast: RemoteEditorToastHook,
 }
 
 /// Removes the editor tab the close question asked about.
 pub(super) type RemoteEditorCloseHook = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Shows one toast, so a tab never keeps the window strongly.
+pub(super) type RemoteEditorToastHook =
+    std::rc::Rc<dyn Fn(ToastVariant, String, Option<String>, &mut App)>;
 
 /// Writes one change of a tab's canonical metadata into the saved tab the
 /// workspace keeps.
@@ -123,6 +141,9 @@ pub(super) enum RemoteEditorMetadataUpdate {
 pub(super) struct RemoteFileEditorView {
     source_tab_id: String,
     connection: PtyConnectionOptions,
+    /// The label the editor's connection shows beside the path, when it has
+    /// one.
+    connection_label: Option<String>,
     state: RemoteFileEditState,
     /// The byte-order mark and line endings the file had when it was read,
     /// which a save writes back.
@@ -139,10 +160,16 @@ pub(super) struct RemoteFileEditorView {
     theme: Theme,
     /// The requests the tab runs, and the runtime they run on.
     operations: RemoteFileEditorOperations,
+    /// The spinner style the loading and saving marks animate with.
+    working_style: WorkingStyle,
+    /// The chord that saves the file, as the Save button's tooltip spells it.
+    save_shortcut: Option<String>,
     /// Removes this tab when the close question's Discard is chosen.
     close: RemoteEditorCloseHook,
     /// Writes the tab's canonical metadata in the workspace.
     metadata: RemoteEditorMetadataHook,
+    /// Shows the toasts a load or a save raises.
+    toast: RemoteEditorToastHook,
     /// The `isModified` the canonical tab already carries, so a keystroke
     /// that leaves the answer as it was publishes nothing.
     reported_dirty: bool,
@@ -166,11 +193,15 @@ impl RemoteFileEditorView {
             path,
             file_name,
             as_root,
+            connection_label,
+            working_style,
+            save_shortcut,
             locale,
             theme,
             operations,
             close,
             metadata,
+            toast,
         } = init;
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
@@ -197,6 +228,7 @@ impl RemoteFileEditorView {
         let mut view = Self {
             source_tab_id,
             connection,
+            connection_label,
             state: RemoteFileEditState::loading(path, file_name, as_root),
             format: DocumentFormat::default(),
             editor,
@@ -206,8 +238,11 @@ impl RemoteFileEditorView {
             locale,
             theme,
             operations,
+            working_style,
+            save_shortcut,
             close,
             metadata,
+            toast,
             reported_dirty: false,
             load_task: None,
             save_task: None,
@@ -225,6 +260,48 @@ impl RemoteFileEditorView {
     /// The file's own name, without its folder.
     pub(super) fn file_name(&self) -> &str {
         &self.state.file_name
+    }
+
+    /// The connection the file is read and saved over, which a refresh of the
+    /// source drawer repeats.
+    pub(super) fn connection(&self) -> &PtyConnectionOptions {
+        &self.connection
+    }
+
+    /// The second header line: the connection's label and the file's path,
+    /// or just the path when the connection has no label.
+    pub(super) fn subtitle(&self) -> String {
+        match self.connection_label.as_deref() {
+            Some(label) if !label.is_empty() => format!("{label} · {}", self.state.path),
+            _ => self.state.path.clone(),
+        }
+    }
+
+    /// The header's file name, marked when the tab holds changes the server
+    /// does not have.
+    pub(super) fn header_title(&self) -> String {
+        if self.state.is_dirty() {
+            format!("*{}", self.state.file_name)
+        } else {
+            self.state.file_name.clone()
+        }
+    }
+
+    /// The Save button's tooltip, with the chord the window binds to saving.
+    pub(super) fn save_tooltip(&self, cx: &App) -> String {
+        let label = self.text(cx, keys::sftp::REMOTE_EDITOR_SAVE);
+        with_shortcut(&label, self.save_shortcut.as_deref())
+    }
+
+    /// The root badge's label and tooltip, for the window tests.
+    #[cfg(test)]
+    pub(super) fn root_badge_labels(&self, cx: &App) -> Option<(String, String)> {
+        self.state.as_root.then(|| {
+            (
+                self.text(cx, keys::sftp::SUDO_ROOT),
+                self.text(cx, keys::sftp::REMOTE_EDITOR_AS_ROOT),
+            )
+        })
     }
 
     /// Whether the text has changes the server does not have.
@@ -359,6 +436,9 @@ impl RemoteFileEditorView {
                         view.format.mark_saved(&sent_normalized, &sent_raw);
                         view.state.apply_saved_version(version);
                         let is_modified = view.state.is_dirty();
+                        let title = view.text(cx, keys::sftp::REMOTE_EDITOR_SAVE_SUCCESS);
+                        let path = view.state.path.clone();
+                        (view.toast)(ToastVariant::Default, title, Some(path), cx);
                         view.publish(
                             RemoteEditorMetadataUpdate::Saved {
                                 modified_at: version.modified_at,
@@ -370,7 +450,11 @@ impl RemoteFileEditorView {
                     }
                     // A failed save leaves the changes unsaved, so the
                     // canonical tab keeps the marker the text already set.
-                    Err(error) => view.state.apply_save_error(error),
+                    Err(error) => {
+                        view.state.apply_save_error(error.clone());
+                        let title = view.text(cx, keys::sftp::REMOTE_EDITOR_SAVE_FAILED);
+                        (view.toast)(ToastVariant::Destructive, title, Some(error), cx);
+                    }
                 }
                 cx.notify();
             });
@@ -432,7 +516,11 @@ impl RemoteFileEditorView {
                     self.focus_editor(window, cx);
                 }
             }
-            Err(error) => self.state.apply_load_error(error),
+            Err(error) => {
+                self.state.apply_load_error(error.clone());
+                let title = self.text(cx, keys::sftp::REMOTE_EDITOR_OPEN_FAILED);
+                (self.toast)(ToastVariant::Destructive, title, Some(error), cx);
+            }
         }
         cx.notify();
     }

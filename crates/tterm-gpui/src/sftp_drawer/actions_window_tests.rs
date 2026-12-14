@@ -22,14 +22,18 @@ use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::events::sftp::delete::{DeleteBatchCompleteEvent, DeleteMethod};
 use tterm_core::keymap::actions::KeymapActionId;
-use tterm_core::keymap::config::{default_keymap_config, resolve_effective_keymap};
+use tterm_core::keymap::config::{
+    default_keymap_config, get_shortcut_label, resolve_effective_keymap,
+};
 use tterm_core::sftp::conflict::ConflictPolicy;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::internal::api::conflict::{ConflictReport, TransferConflict};
 use tterm_core::sftp::internal::api::delete::{DeleteBatchStartResult, DeletePreviewResult};
 use tterm_core::sftp::internal::types::SftpDirectoryListing;
+use tterm_core::sftp::view::format::{MAX_EDIT_FILE_BYTES, format_bytes};
 use tterm_core::sftp::view::paths::{join_remote_path, parent_remote_path};
 use tterm_core::workspace::tab::{Tab, TabType};
+use tterm_ui::components::toast::{ToastEntry, ToastVariant};
 
 use super::connection_header::SFTP_BUTTON_ID;
 use super::nudge::editor_flash_id;
@@ -443,6 +447,9 @@ struct MockEditor {
     saves: Mutex<Vec<SftpSaveEditedFileRequest>>,
     load_failure: Mutex<Option<EditorFailure>>,
     save_failure: Mutex<Option<EditorFailure>>,
+    /// A save waits for a permit from this gate, which lets a test hold one
+    /// in flight while it inspects the tab.
+    save_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
 }
 
 impl MockEditor {
@@ -453,8 +460,30 @@ impl MockEditor {
             saves: Mutex::new(Vec::new()),
             load_failure: Mutex::new(None),
             save_failure: Mutex::new(None),
+            save_gate: Mutex::new(None),
         }
         .into()
+    }
+
+    /// Makes every save wait until [`Self::release_saves`] allows one.
+    fn gate_saves(&self) {
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        *self
+            .save_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(gate);
+    }
+
+    /// Lets the save waiting at the gate answer.
+    fn release_saves(&self) {
+        let gate = self
+            .save_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(gate) = gate {
+            gate.add_permits(1);
+        }
     }
 
     /// The text every load answers with.
@@ -531,6 +560,11 @@ impl MockEditor {
         let saved = Arc::clone(self);
         let save: RemoteFileEditorSave = Arc::new(move |request: SftpSaveEditedFileRequest| {
             let failure = take_failure(&saved.save_failure);
+            let gate = saved
+                .save_gate
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
             let version = SavedFileVersion {
                 modified_at: Some(1_700_000_000_001),
                 size: request.content.len() as u64,
@@ -541,6 +575,9 @@ impl MockEditor {
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(request);
             Box::pin(async move {
+                if let Some(gate) = gate {
+                    let _ = gate.acquire().await;
+                }
                 if let Some(error) = failure {
                     return Err(error);
                 }
@@ -2395,6 +2432,72 @@ impl Harness<'_> {
                 .as_root()
         })
     }
+
+    /// The second header line of the remote editor in front.
+    fn editor_subtitle(&mut self) -> Option<String> {
+        self.read(|workspace, cx| {
+            workspace
+                .remote_editors
+                .active()
+                .map(|entry| entry.view.read(cx).subtitle())
+        })
+    }
+
+    /// The header's file name of the remote editor in front.
+    fn editor_header_title(&mut self) -> Option<String> {
+        self.read(|workspace, cx| {
+            workspace
+                .remote_editors
+                .active()
+                .map(|entry| entry.view.read(cx).header_title())
+        })
+    }
+
+    /// The Save button's tooltip of the remote editor in front.
+    fn editor_save_tooltip(&mut self) -> Option<String> {
+        self.read(|workspace, cx| {
+            workspace
+                .remote_editors
+                .active()
+                .map(|entry| entry.view.read(cx).save_tooltip(cx))
+        })
+    }
+
+    /// The root badge's label and tooltip of the remote editor in front.
+    fn editor_root_badge(&mut self) -> Option<(String, String)> {
+        self.read(|workspace, cx| {
+            workspace
+                .remote_editors
+                .active()
+                .and_then(|entry| entry.view.read(cx).root_badge_labels(cx))
+        })
+    }
+
+    /// Whether the remote editor in front has its own search panel open.
+    fn editor_search_open(&mut self) -> Option<bool> {
+        self.read(|workspace, cx| {
+            workspace
+                .remote_editors
+                .active()
+                .map(|entry| entry.view.read(cx).editor().read(cx).search_session().open)
+        })
+    }
+
+    /// Whether the session card `tab` still has its own search bar open.
+    fn session_search_open(&mut self, tab: usize) -> bool {
+        self.read(|workspace, cx| {
+            workspace
+                .tabs
+                .get(tab)
+                .and_then(|entry| entry.search_bar.as_ref())
+                .is_some_and(|bar| bar.read(cx).is_open())
+        })
+    }
+
+    /// The window's toast stack, newest first.
+    fn toasts(&mut self) -> Vec<ToastEntry> {
+        self.read(|workspace, cx| workspace.ui.toast_center.read(cx).entries().to_vec())
+    }
 }
 
 /// Opens `name` through the drawer's shared action and waits until its text
@@ -3336,5 +3439,469 @@ fn a_dirty_remote_editor_is_named_in_the_quit_blockers(cx: &mut TestAppContext) 
     assert!(
         !blockers.contains(&"b.txt".to_owned()),
         "a clean editor tab is not a quit blocker, got {blockers:?}"
+    );
+}
+
+// --- Header, toast, size and search parity --------------------------------
+
+/// The chord the code editor's own search panel listens for.
+fn editor_find_chord() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "cmd-f"
+    } else {
+        "ctrl-f"
+    }
+}
+
+/// The chord the Save button's tooltip appends, as the default keymap spells
+/// it.
+fn editor_save_chord_label() -> String {
+    let effective = resolve_effective_keymap(&default_keymap_config(), cfg!(target_os = "macos"));
+    get_shortcut_label(
+        &effective,
+        KeymapActionId::EditorSave,
+        cfg!(target_os = "macos"),
+    )
+    .expect("the default keymap binds saving the editor")
+}
+
+/// Opens `name` in an editor tab whose connection carries no label, through
+/// the same entry point the drawer's open hook uses.
+fn open_unlabelled_editor(harness: &mut Harness<'_>, tab_id: &str, name: &str) {
+    let entry = file(START_DIR, name, 7);
+    // An empty host and account are what a connection without a label
+    // carries, so the header falls back to the file's path alone.
+    let connection = PtyConnectionOptions {
+        connection_type: Some("ssh".to_string()),
+        host: Some(String::new()),
+        username: Some(String::new()),
+        ..PtyConnectionOptions::default()
+    };
+    let operations = harness.controller().editor_operations();
+    let opened = harness.update(|workspace, window, cx| {
+        workspace.open_remote_editor_tab(tab_id, &connection, &entry, operations, window, cx)
+    });
+    assert!(opened, "the editor tab opens");
+    harness.wait_editor_loaded();
+}
+
+/// The toast whose title is `title`, if the window shows one.
+fn toast_titled<'a>(toasts: &'a [ToastEntry], title: &str) -> Option<&'a ToastEntry> {
+    toasts.iter().find(|entry| entry.item.title == title)
+}
+
+#[gpui_kit::test]
+fn a_remote_editor_refuses_a_file_over_five_mib_without_opening_a_tab(cx: &mut TestAppContext) {
+    let oversized = MAX_EDIT_FILE_BYTES + 1;
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "huge.bin", oversized)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    assert!(harness.click_row(&tab_id, "huge.bin"));
+    harness.open_remote_editor();
+
+    assert_eq!(
+        harness.read(|workspace, _| workspace.remote_editors.len()),
+        0,
+        "an oversized file never becomes a tab"
+    );
+    assert!(
+        harness.dialog(&tab_id).is_none(),
+        "the window handled the request, so the drawer opens no fallback dialog"
+    );
+    assert!(
+        harness.editor.loads().is_empty(),
+        "an oversized file is never read"
+    );
+
+    let toasts = harness.toasts();
+    let toast = toast_titled(&toasts, "Failed to open remote file")
+        .expect("the refusal is announced with the open-failed title");
+    assert_eq!(toast.item.variant, ToastVariant::Destructive);
+    assert_eq!(
+        toast.item.description.as_deref(),
+        Some(
+            format!(
+                "Remote file is too large to edit in tTerm ({oversized} bytes, limit {MAX_EDIT_FILE_BYTES} bytes) ({}, limit {})",
+                format_bytes(Some(oversized)),
+                format_bytes(Some(MAX_EDIT_FILE_BYTES)),
+            )
+            .as_str()
+        ),
+        "the toast names the file's size and the editor's limit"
+    );
+}
+
+#[gpui_kit::test]
+fn a_remote_editor_opens_a_file_exactly_at_the_size_limit(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(
+        START_DIR,
+        vec![file(START_DIR, "limit.txt", MAX_EDIT_FILE_BYTES)],
+    );
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    assert!(harness.click_row(&tab_id, "limit.txt"));
+    harness.open_remote_editor();
+
+    assert_eq!(
+        harness.read(|workspace, _| workspace.remote_editors.len()),
+        1,
+        "a file at the limit is still editable"
+    );
+    assert!(harness.read(|workspace, _| workspace.remote_editor_in_front()));
+}
+
+#[gpui_kit::test]
+fn a_remote_editor_round_trips_a_bom_and_crlf_file_through_a_save(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 7)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let source = harness.active_id();
+    let raw = "\u{feff}first\r\nsecond\r\n";
+    let id = open_editor(&mut harness, &tab_id, source, "notes.txt", raw);
+
+    // The mark is hidden and the endings normalized, so the file as it
+    // arrived is clean and the editor never shows either.
+    let state = harness.editor_state().expect("the editor tab is open");
+    assert!(!state.is_dirty(), "the untouched file is clean");
+    assert_eq!(state.content, "first\nsecond\n");
+    assert_eq!(harness.editor_value().as_deref(), Some("first\nsecond\n"));
+
+    // An edit goes out in the file's own format: the mark first and CRLF
+    // between every line.
+    assert!(harness.click("remote-editor-editor"));
+    harness.type_text("more ");
+    let save = harness.chord(KeymapActionId::EditorSave);
+    harness.press(&save);
+    harness.wait_until("the save's answer", |harness| {
+        harness.read(|workspace, cx| {
+            workspace.remote_editors.get(id).is_some_and(|entry| {
+                let state = entry.view.read(cx).state();
+                !state.saving && state.error.is_none() && !state.is_dirty()
+            })
+        })
+    });
+
+    let saves = harness.editor.saves();
+    assert_eq!(saves.len(), 1, "the chord ran exactly one save");
+    let written = &saves[0].content;
+    assert!(
+        written.starts_with('\u{feff}'),
+        "the byte-order mark comes back: {written:?}"
+    );
+    assert!(
+        written.contains("first\r\nsecond\r\n"),
+        "the loaded lines keep their CRLF: {written:?}"
+    );
+    assert!(
+        written.ends_with("more "),
+        "the text typed after the last line is written as it is: {written:?}"
+    );
+    assert_eq!(
+        written.matches('\n').count(),
+        written.matches("\r\n").count(),
+        "every line break is the file's own CRLF: {written:?}"
+    );
+    assert!(
+        harness
+            .editor_value()
+            .is_some_and(|value| value.contains("more ")),
+        "the typed text reached the editor"
+    );
+}
+
+#[gpui_kit::test]
+fn a_remote_editor_header_shows_its_connection_path_and_dirty_name(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 7)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let source = harness.active_id();
+    open_editor(&mut harness, &tab_id, source, "notes.txt", "original\n");
+
+    assert!(harness.shown("remote-editor-title"));
+    assert!(harness.shown("remote-editor-path"));
+    assert_eq!(harness.editor_header_title().as_deref(), Some("notes.txt"));
+    assert_eq!(
+        harness.editor_subtitle().as_deref(),
+        Some("user@sftp.example.invalid · /home/user/notes.txt")
+    );
+    assert!(harness.editor_root_badge().is_none());
+    assert!(
+        !harness.shown("remote-editor-root-badge"),
+        "a file opened as the user carries no root badge"
+    );
+    let expected_tooltip = format!("Save ({})", editor_save_chord_label());
+    assert_eq!(
+        harness.editor_save_tooltip().as_deref(),
+        Some(expected_tooltip.as_str()),
+        "the Save tooltip names the chord the window binds"
+    );
+
+    // Typing marks the name the way the WebView does, and the subtitle keeps
+    // naming the connection and the path.
+    assert!(harness.click("remote-editor-editor"));
+    harness.type_text("x");
+    assert_eq!(
+        harness.editor_header_title().as_deref(),
+        Some("*notes.txt"),
+        "an unsaved file is marked with a leading star"
+    );
+    assert_eq!(
+        harness.editor_subtitle().as_deref(),
+        Some("user@sftp.example.invalid · /home/user/notes.txt")
+    );
+
+    // A connection without a label leaves the path alone on the second line.
+    open_unlabelled_editor(&mut harness, &tab_id, "plain.txt");
+    assert_eq!(
+        harness.editor_subtitle().as_deref(),
+        Some("/home/user/plain.txt")
+    );
+}
+
+#[gpui_kit::test]
+fn a_remote_editor_opened_as_root_shows_the_root_badge_and_its_tooltip(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 7)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let source = harness.active_id();
+    let controller = harness.controller();
+    assert!(controller.toggle_sudo_mode(&tab_id, ssh_options()));
+    harness.wait_until("the drawer to work as root", |harness| {
+        harness
+            .state(&tab_id, |state| state.sudo_mode && !state.loading)
+            .unwrap_or(false)
+    });
+    open_editor(&mut harness, &tab_id, source, "notes.txt", "original\n");
+    assert!(harness.active_editor_as_root());
+
+    let (label, tooltip) = harness
+        .editor_root_badge()
+        .expect("the root badge is shown in sudo mode");
+    assert_eq!(
+        label, "root",
+        "the badge uses the shared `sftp.sudo.root` label"
+    );
+    assert_eq!(
+        tooltip,
+        "Opened as root through sudo: it is read and saved as root."
+    );
+    assert!(
+        harness.shown("remote-editor-root-badge"),
+        "the badge is drawn beside the file's name"
+    );
+}
+
+#[gpui_kit::test]
+fn a_remote_editor_reload_waits_for_the_save_in_flight(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 7)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let source = harness.active_id();
+    let id = open_editor(&mut harness, &tab_id, source, "notes.txt", "original\n");
+    assert!(harness.click("remote-editor-editor"));
+    harness.type_text("x");
+    let loads_before = harness.editor.loads().len();
+
+    // The save waits at the gate, so the tab stays in its saving state while
+    // the reload button is pressed.
+    harness.editor.gate_saves();
+    let save = harness.chord(KeymapActionId::EditorSave);
+    harness.press(&save);
+    assert!(
+        harness.read(|workspace, cx| {
+            workspace
+                .remote_editors
+                .get(id)
+                .is_some_and(|entry| entry.view.read(cx).state().saving)
+        }),
+        "the save started and waits for the gate"
+    );
+
+    assert!(harness.click("remote-editor-reload"));
+    assert_eq!(
+        harness.editor.loads().len(),
+        loads_before,
+        "a reload never starts while the save is in flight"
+    );
+    assert!(
+        harness.read(|workspace, cx| {
+            workspace
+                .remote_editors
+                .get(id)
+                .is_some_and(|entry| entry.view.read(cx).state().saving)
+        }),
+        "the save is still the only request under way"
+    );
+
+    harness.editor.release_saves();
+    harness.wait_until("the save's answer", |harness| {
+        harness.read(|workspace, cx| {
+            workspace.remote_editors.get(id).is_some_and(|entry| {
+                let state = entry.view.read(cx).state();
+                !state.saving && !state.is_dirty()
+            })
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn a_remote_editor_save_announces_itself_and_refreshes_the_source_drawer(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 7)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let source = harness.active_id();
+    let loads_before = harness.fetch_count();
+    let id = open_editor(&mut harness, &tab_id, source, "notes.txt", "original\n");
+
+    assert!(harness.click("remote-editor-editor"));
+    harness.type_text("x");
+    let save = harness.chord(KeymapActionId::EditorSave);
+    harness.press(&save);
+    harness.wait_until("the save's answer", |harness| {
+        harness.read(|workspace, cx| {
+            workspace.remote_editors.get(id).is_some_and(|entry| {
+                let state = entry.view.read(cx).state();
+                !state.saving && !state.is_dirty()
+            })
+        })
+    });
+
+    let toasts = harness.toasts();
+    let toast = toast_titled(&toasts, "Remote file saved")
+        .expect("the save is announced with the save-success title");
+    assert_eq!(toast.item.variant, ToastVariant::Default);
+    assert_eq!(
+        toast.item.description.as_deref(),
+        Some("/home/user/notes.txt"),
+        "the toast names the file that was written"
+    );
+
+    // The drawer still shows the file's folder, so it lists it again to pick
+    // up the new size and time.
+    harness.wait_until("the drawer to list the saved file's folder", |harness| {
+        harness.fetch_count() > loads_before
+    });
+    assert_eq!(
+        harness.state(&tab_id, |state| state.current_path.clone()),
+        Some(START_DIR.to_string()),
+        "the refresh lists the folder the file is in"
+    );
+}
+
+#[gpui_kit::test]
+fn a_remote_editor_reports_an_open_failure_as_a_destructive_toast(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 7)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let message = "Permission denied";
+    harness
+        .editor
+        .fail_loads(message, EditorFailureScope::Every);
+    assert!(harness.click_row(&tab_id, "notes.txt"));
+    harness.open_remote_editor();
+    harness.wait_until("the failed load's answer", |harness| {
+        harness.read(|workspace, cx| {
+            workspace.remote_editors.active().is_some_and(|entry| {
+                let view = entry.view.read(cx);
+                !view.is_loading() && view.state().error.is_some()
+            })
+        })
+    });
+
+    let toasts = harness.toasts();
+    let toast = toast_titled(&toasts, "Failed to open remote file")
+        .expect("the failure is announced with the open-failed title");
+    assert_eq!(toast.item.variant, ToastVariant::Destructive);
+    assert_eq!(toast.item.description.as_deref(), Some(message));
+}
+
+#[gpui_kit::test]
+fn a_remote_editor_reports_a_save_failure_as_a_destructive_toast(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 7)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let source = harness.active_id();
+    let id = open_editor(&mut harness, &tab_id, source, "notes.txt", "original\n");
+
+    assert!(harness.click("remote-editor-editor"));
+    harness.type_text("x");
+    let message = "The remote disk is full";
+    harness
+        .editor
+        .fail_saves(message, EditorFailureScope::Every);
+    let save = harness.chord(KeymapActionId::EditorSave);
+    harness.press(&save);
+    harness.wait_until("the failed save's answer", |harness| {
+        harness.read(|workspace, cx| {
+            workspace.remote_editors.get(id).is_some_and(|entry| {
+                let view = entry.view.read(cx);
+                !view.state().saving && view.state().error.is_some()
+            })
+        })
+    });
+
+    let toasts = harness.toasts();
+    let toast = toast_titled(&toasts, "Failed to save remote file")
+        .expect("the failure is announced with the save-failed title");
+    assert_eq!(toast.item.variant, ToastVariant::Destructive);
+    assert_eq!(toast.item.description.as_deref(), Some(message));
+    assert!(
+        harness.editor_state().is_some_and(|state| state.is_dirty()),
+        "a failed save keeps the text unsaved"
+    );
+}
+
+#[gpui_kit::test]
+fn find_and_escape_reach_a_remote_editor_instead_of_the_hidden_session(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 7)]);
+    let mut harness = Harness::new(cx, &mock, small_preview());
+    let tab_id = harness.open_drawer();
+    let source = harness.active_id();
+    let id = open_editor(&mut harness, &tab_id, source, "notes.txt", "original\n");
+
+    // The session behind the editor keeps its own search open the whole time.
+    assert!(harness.click(&format!("session-tab-{source}")));
+    let session_find = harness.chord(KeymapActionId::TerminalFind);
+    harness.press(&session_find);
+    assert!(
+        harness.session_search_open(source),
+        "the source session's search is open before the editor takes the keyboard"
+    );
+
+    // Find in the editor opens the code editor's own panel, and the hidden
+    // session's search is neither reopened nor closed.
+    assert!(harness.click(&format!("remote-editor-tab-{id}")));
+    harness.press(editor_find_chord());
+    assert_eq!(
+        harness.editor_search_open(),
+        Some(true),
+        "the editor's own search panel opened"
+    );
+    assert!(
+        harness.session_search_open(source),
+        "the hidden session's search is left as it was"
+    );
+
+    // Escape closes the editor's panel first, and still leaves the session's
+    // search alone.
+    harness.press("escape");
+    assert_eq!(
+        harness.editor_search_open(),
+        Some(false),
+        "Escape closes the editor's search panel"
+    );
+    assert!(
+        harness.session_search_open(source),
+        "the hidden session's search is still open"
     );
 }

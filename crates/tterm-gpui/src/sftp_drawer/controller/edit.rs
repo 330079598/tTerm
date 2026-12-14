@@ -238,6 +238,45 @@ impl SftpDrawerController {
         true
     }
 
+    /// Lists the tab's directory again after an editor tab saved one of its
+    /// files, so the row's size and time follow the write.
+    ///
+    /// Nothing is listed when the drawer moved away in the meantime: the save
+    /// belongs to the folder the file was in, not to wherever the drawer now
+    /// looks.
+    pub fn refresh_directory_for_saved_file(
+        &self,
+        tab_id: &str,
+        connection: PtyConnectionOptions,
+        saved_path: &str,
+    ) {
+        let target_dir = parent_remote_path(saved_path);
+        let loader = self.loader_snapshot();
+        let shared = Arc::clone(&self.shared);
+        let wake = Arc::clone(&self.wake);
+        let tab = tab_id.to_owned();
+        let connection = self.connection_for(tab_id, &connection);
+        let request = {
+            let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let showing = shared
+                .tabs
+                .get(&tab)
+                .is_some_and(|state| state.open && state.current_path == target_dir);
+            if !showing {
+                return;
+            }
+            begin_refresh(&mut shared, &tab)
+        };
+        let Some((generation, path)) = request else {
+            return;
+        };
+        self.runtime.spawn(async move {
+            refresh_listing(&loader, &shared, &tab, connection, generation, path).await;
+            (wake)();
+        });
+        (self.wake)();
+    }
+
     /// Asks to close the editor: `true` when it may close, `false` when
     /// unsaved changes raised the question [`Self::cancel_close_remote_file_edit`]
     /// drops.

@@ -12,6 +12,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{ROTATE_CCW, SAVE, icon};
+use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{
@@ -28,7 +29,7 @@ const BADGE_TEXT: f32 = 11.0;
 
 impl RemoteFileEditorView {
     /// Translates one label in the window's current language.
-    fn text(&self, cx: &App, key: TranslationKey) -> String {
+    pub(super) fn text(&self, cx: &App, key: TranslationKey) -> String {
         self.locale
             .read(cx)
             .text(key)
@@ -50,21 +51,25 @@ impl RemoteFileEditorView {
         let reload_label = self.text(cx, keys::sftp::REMOTE_EDITOR_RELOAD);
         let save_label = self.text(cx, keys::sftp::REMOTE_EDITOR_SAVE);
         let save_allowed = self.can_save();
+        // A reload would race the save under way, so the button waits for it
+        // just as it waits for the load it would replace.
+        let reload_disabled = self.state.loading || self.state.saving;
         let mut reload = self
             .header_button(
                 REMOTE_EDITOR_RELOAD_ID,
                 &reload_label,
                 Variant::Outline,
-                self.state.loading,
+                reload_disabled,
             )
             .role(Role::Button)
             .aria_label(reload_label)
             .child(icon(ROTATE_CCW, hsla(colors.foreground, 1.0), ICON_SIZE));
-        if !self.state.loading {
+        if !reload_disabled {
             reload = reload
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx)));
         }
+        let save_tooltip = self.save_tooltip(cx);
         let mut save = self
             .header_button(
                 REMOTE_EDITOR_SAVE_ID,
@@ -74,7 +79,19 @@ impl RemoteFileEditorView {
             )
             .role(Role::Button)
             .aria_label(save_label)
-            .child(icon(SAVE, hsla(colors.primary_foreground, 1.0), ICON_SIZE));
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(save_tooltip.clone()).build(window, cx)
+            });
+        if self.state.saving {
+            save = save.child(spinner(
+                "remote-editor-save-spinner",
+                self.working_style,
+                ICON_SIZE,
+                hsla(colors.primary_foreground, 1.0),
+            ));
+        } else {
+            save = save.child(icon(SAVE, hsla(colors.primary_foreground, 1.0), ICON_SIZE));
+        }
         if save_allowed {
             save = save
                 .cursor_pointer()
@@ -167,10 +184,14 @@ impl RemoteFileEditorView {
                             .text_size(px(13.0))
                             .line_height(px(18.0))
                             .font_weight(FontWeight(600.0))
-                            .child(self.state.file_name.clone()),
+                            .child(self.header_title()),
                     )
                     .children(self.state.as_root.then(|| {
+                        let label = self.text(cx, keys::sftp::SUDO_ROOT);
+                        let tooltip = self.text(cx, keys::sftp::REMOTE_EDITOR_AS_ROOT);
                         div()
+                            .id("remote-editor-root-badge")
+                            .debug_selector(|| "remote-editor-root-badge".to_owned())
                             .flex_none()
                             .px(px(6.0))
                             .rounded(px(4.0))
@@ -178,18 +199,29 @@ impl RemoteFileEditorView {
                             .text_size(px(BADGE_TEXT))
                             .font_weight(FontWeight(600.0))
                             .text_color(hsla(colors.destructive, 1.0))
-                            .child(self.text(cx, keys::sftp::REMOTE_EDITOR_AS_ROOT))
+                            .child(label)
+                            .tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(tooltip.clone())
+                                    .build(window, cx)
+                            })
                     })),
             )
-            .child(
+            .child({
+                let subtitle = self.subtitle();
+                let tooltip = subtitle.clone();
                 div()
+                    .id("remote-editor-path")
                     .debug_selector(|| "remote-editor-path".to_owned())
                     .truncate()
                     .text_size(px(11.0))
                     .line_height(px(15.0))
                     .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(self.state.path.clone()),
-            );
+                    .child(subtitle)
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tooltip.clone())
+                            .build(window, cx)
+                    })
+            });
         div()
             .flex_none()
             .flex()
@@ -211,9 +243,21 @@ impl RemoteFileEditorView {
         if self.state.loading {
             return body.items_center().justify_center().child(
                 div()
-                    .text_size(px(CODE_TEXT_SIZE))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(self.text(cx, keys::sftp::REMOTE_EDITOR_LOADING)),
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(spinner(
+                        "remote-editor-loading-spinner",
+                        self.working_style,
+                        ICON_SIZE,
+                        hsla(colors.muted_foreground, 1.0),
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(CODE_TEXT_SIZE))
+                            .text_color(hsla(colors.muted_foreground, 1.0))
+                            .child(self.text(cx, keys::sftp::REMOTE_EDITOR_LOADING)),
+                    ),
             );
         }
         body.child(

@@ -4,6 +4,8 @@
 //! files and hides running transfers. Each of those asks first, in the order
 //! the WebView asks: the split, then the remote files, then the transfers.
 
+use std::collections::HashSet;
+
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -174,10 +176,18 @@ impl Prototype {
             .collect()
     }
 
+    /// How many distinct remote files with unsaved changes a close of `ids`
+    /// would drop.
+    ///
+    /// A file can be open both in the drawer's fallback dialog and in an
+    /// editor tab, so the pairs are collected in a set and counted once.
     fn unsaved_remote_edits(&self, ids: &[String], cx: &App) -> usize {
-        self.ui.sftp_drawer.as_ref().map_or(0, |drawer| {
-            drawer.read(cx).unsaved_remote_edit_count_for_tabs(ids)
-        })
+        let mut files = HashSet::new();
+        if let Some(drawer) = self.ui.sftp_drawer.as_ref() {
+            files.extend(drawer.read(cx).unsaved_remote_edit_entries_for_tabs(ids));
+        }
+        files.extend(self.remote_editors.dirty_entries_for_tabs(ids, cx));
+        files.len()
     }
 
     fn active_transfers(&self, ids: &[String], cx: &App) -> usize {
@@ -251,6 +261,17 @@ impl Prototype {
     pub(super) fn close_guard_stage(&self) -> Option<CloseStage> {
         let guard = self.ui.lifecycle.close.as_ref()?;
         guard.stages.get(guard.index).copied()
+    }
+
+    /// How many dirty files the question on screen would discard, for the
+    /// window tests.
+    #[cfg(test)]
+    pub(super) fn close_guard_unsaved_count(&self) -> Option<usize> {
+        self.ui
+            .lifecycle
+            .close
+            .as_ref()
+            .map(|guard| guard.unsaved_count)
     }
 
     /// The question on screen, while one is open.

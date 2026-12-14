@@ -299,14 +299,17 @@ impl Prototype {
         // Caps Lock can be turned on between two prompts; a key press is the
         // event that reveals it.
         self.sync_caps_lock_notice(window, cx);
-        if self.handle_sftp_key(event, window, cx) {
-            window.prevent_default();
-            cx.stop_propagation();
+        // A remote editor in front keeps the keyboard, so the chords it owns
+        // never reach the hidden session or SFTP drawer, and every other key
+        // (such as Find/Replace and Escape) flows straight into the editor.
+        if self.remote_editor_in_front() {
+            if self.handle_remote_editor_key(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
             return;
         }
-        // A remote editor in front keeps the keyboard, so the chords it owns
-        // never reach the session it was opened from.
-        if self.handle_remote_editor_key(event, window, cx) {
+        if self.handle_sftp_key(event, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -366,8 +369,8 @@ impl Prototype {
 
     /// The chords a remote editor in front owns: writing its file, closing
     /// its tab, walking the tab strip, and opening a new session or the
-    /// settings page. Every other chord keeps its existing route, so the
-    /// session behind the editor is never closed in its place.
+    /// settings page. Find, Replace and Escape are deliberately absent: they
+    /// belong to the code editor and its own search panel.
     fn handle_remote_editor_key(
         &mut self,
         event: &KeyDownEvent,
