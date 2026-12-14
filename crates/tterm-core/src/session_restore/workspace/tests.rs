@@ -30,6 +30,25 @@ fn readable(load: WorkspaceLoad) -> (WorkspaceSnapshot, bool) {
     }
 }
 
+/// A saved session whose two tabs share an id, to check the repair.
+fn duplicated_tab_session(layout: Value) -> SessionData {
+    serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "tab-25", "title": "First", "type": "terminal", "isActive": true},
+            {"id": "tab-25", "title": "Second", "type": "ssh", "isActive": false}
+        ],
+        "active_tab_id": "tab-25",
+        "layout": layout,
+        "schema_version": 1,
+        "last_saved": 1
+    }))
+    .expect("duplicated session")
+}
+
+fn saved_tab_ids(snapshot: &WorkspaceSnapshot) -> Vec<&str> {
+    snapshot.tabs.iter().map(|tab| tab.id.as_str()).collect()
+}
+
 #[test]
 fn reads_a_tauri_session_with_unknown_fields_and_non_numeric_ids() {
     let (snapshot, can_save) = readable(decode_session(fixture_session("tauri-v1-workspace.json")));
@@ -140,15 +159,145 @@ fn a_future_schema_is_not_decoded() {
 }
 
 #[test]
-fn duplicate_ids_and_malformed_tabs_fail_closed() {
-    assert!(matches!(
-        decode_session(fixture_session("duplicate-ids.json")),
-        WorkspaceLoad::Unreadable { .. }
-    ));
+fn duplicate_tab_ids_are_repaired_and_saveable() {
+    let (snapshot, can_save) = readable(decode_session(fixture_session("duplicate-ids.json")));
+    assert!(can_save);
+    assert_eq!(saved_tab_ids(&snapshot), ["same", "tab-1"]);
+    assert_eq!(snapshot.tabs[0].title, "First");
+    assert_eq!(snapshot.tabs[1].title, "Second");
+    assert_eq!(snapshot.active_tab_id.as_deref(), Some("same"));
+    assert!(snapshot.groups.is_empty());
+
+    // The repair is what makes saving possible, so the written row must be
+    // readable again without another repair.
+    let (round_tripped, can_save) = readable(decode_session(encode_session(snapshot, 2)));
+    assert!(can_save);
+    assert_eq!(saved_tab_ids(&round_tripped), ["same", "tab-1"]);
+    assert_eq!(round_tripped.active_tab_id.as_deref(), Some("same"));
+}
+
+#[test]
+fn malformed_tabs_fail_closed() {
     assert!(matches!(
         decode_session(fixture_session("malformed-tabs.json")),
         WorkspaceLoad::Unreadable { .. }
     ));
+}
+
+#[test]
+fn duplicate_tab_ids_in_two_groups_follow_the_repaired_layout() {
+    let session = duplicated_tab_session(serde_json::json!({
+        "version": 2,
+        "groups": [
+            {
+                "root": {"type": "pane", "tabId": "tab-25"},
+                "activeTabId": "tab-25"
+            },
+            {
+                "root": {"type": "pane", "tabId": "tab-25"},
+                "activeTabId": "tab-25",
+                "zoomedTabId": "tab-25"
+            }
+        ]
+    }));
+    let (snapshot, can_save) = readable(decode_session(session));
+    assert!(can_save);
+    assert_eq!(saved_tab_ids(&snapshot), ["tab-25", "tab-26"]);
+    assert_eq!(snapshot.groups.len(), 2);
+    assert_eq!(get_pane_ids(&snapshot.groups[0].root), vec!["tab-25"]);
+    assert_eq!(snapshot.groups[0].active_tab_id, "tab-25");
+    assert_eq!(get_pane_ids(&snapshot.groups[1].root), vec!["tab-26"]);
+    assert_eq!(snapshot.groups[1].active_tab_id, "tab-26");
+    assert_eq!(snapshot.groups[1].zoomed_tab_id.as_deref(), Some("tab-26"));
+
+    // Saving the repaired workspace must not bring the duplicates back.
+    let (round_tripped, can_save) = readable(decode_session(encode_session(snapshot, 2)));
+    assert!(can_save);
+    assert_eq!(saved_tab_ids(&round_tripped), ["tab-25", "tab-26"]);
+    assert_eq!(round_tripped.groups.len(), 2);
+    assert_eq!(
+        round_tripped.groups[1].zoomed_tab_id.as_deref(),
+        Some("tab-26")
+    );
+}
+
+#[test]
+fn duplicate_tab_ids_in_one_split_group_keep_the_first_pane_active() {
+    let session = duplicated_tab_session(serde_json::json!({
+        "version": 2,
+        "groups": [{
+            "root": {
+                "type": "split",
+                "orientation": "horizontal",
+                "children": [
+                    {"type": "pane", "tabId": "tab-25"},
+                    {"type": "pane", "tabId": "tab-25"}
+                ],
+                "sizes": [0.5, 0.5]
+            },
+            "activeTabId": "tab-25"
+        }]
+    }));
+    let (snapshot, can_save) = readable(decode_session(session));
+    assert!(can_save);
+    assert_eq!(snapshot.groups.len(), 1);
+    assert_eq!(
+        get_pane_ids(&snapshot.groups[0].root),
+        vec!["tab-25", "tab-26"]
+    );
+    assert_eq!(snapshot.groups[0].active_tab_id, "tab-25");
+}
+
+#[test]
+fn duplicate_tab_ids_in_a_legacy_dockview_layout_are_repaired() {
+    let session = duplicated_tab_session(serde_json::json!({
+        "grid": {
+            "orientation": "HORIZONTAL",
+            "root": {
+                "type": "branch",
+                "data": [
+                    {
+                        "type": "leaf",
+                        "data": {"id": "1", "views": ["tab-25"], "activeView": "tab-25"},
+                        "size": 500
+                    },
+                    {
+                        "type": "leaf",
+                        "data": {"id": "2", "views": ["tab-25"], "activeView": "tab-25"},
+                        "size": 500
+                    }
+                ]
+            }
+        },
+        "activeGroup": "2"
+    }));
+    let (snapshot, can_save) = readable(decode_session(session));
+    assert!(can_save);
+    assert_eq!(snapshot.groups.len(), 1);
+    assert_eq!(
+        get_pane_ids(&snapshot.groups[0].root),
+        vec!["tab-25", "tab-26"]
+    );
+    assert_eq!(snapshot.groups[0].active_tab_id, "tab-26");
+}
+
+#[test]
+fn a_reassigned_tab_id_skips_ids_the_session_already_uses() {
+    let session: SessionData = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "tab-25", "title": "First", "type": "terminal", "isActive": true},
+            {"id": "tab-25", "title": "Second", "type": "ssh", "isActive": false},
+            {"id": "tab-26", "title": "Third", "type": "ssh", "isActive": false}
+        ],
+        "active_tab_id": "tab-25",
+        "schema_version": 1,
+        "last_saved": 1
+    }))
+    .unwrap();
+    let (snapshot, can_save) = readable(decode_session(session));
+    assert!(can_save);
+    assert_eq!(saved_tab_ids(&snapshot), ["tab-25", "tab-27", "tab-26"]);
+    assert_eq!(snapshot.active_tab_id.as_deref(), Some("tab-25"));
 }
 
 #[test]

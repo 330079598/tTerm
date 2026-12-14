@@ -82,8 +82,15 @@ impl Prototype {
             connection.set_agent_resume(None);
             saved.set_connection(Some(connection));
         }
-        let launch = duplicate_launch(self, saved, cx);
+        // A bar with no room for another card must keep `next_saved_tab` where
+        // it is, so the check comes before any id is taken.
         self.tabs.next_id()?;
+        // The copy is a tab of its own in the saved workspace as well, so it
+        // takes an id no other tab owns; a save that wrote the source's id
+        // twice would leave the next restore unable to tell the two apart.
+        let saved_id = self.next_saved_id();
+        saved.set_id(saved_id);
+        let launch = duplicate_launch(self, saved, cx);
         let previous = self.visible_ids();
         self.tabs
             .push(|id| self.factory.open_launch(id, launch, &self.ui.locale, cx));

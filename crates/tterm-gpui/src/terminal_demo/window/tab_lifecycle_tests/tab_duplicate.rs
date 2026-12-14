@@ -1,8 +1,36 @@
 //! Copying a tab: automatic naming, numbering and session cloning.
 
+use std::collections::HashSet;
+
 use super::super::tab_duplicate::{DuplicateTitle, duplicate_title};
 use super::*;
 use tterm_core::keymap::actions::KeymapActionId;
+use tterm_core::session_restore::workspace::{WorkspaceLoad, decode_session, encode_session};
+
+/// The persisted id of every open tab, in bar order.
+///
+/// The helper also checks the two invariants a save depends on: each card's
+/// saved tab carries the id the card holds, and no two cards share one.
+fn tab_saved_ids(workspace: &Prototype) -> Vec<String> {
+    let ids = workspace
+        .tabs
+        .ordered()
+        .map(|(_, tab)| {
+            assert_eq!(
+                tab.saved().id,
+                tab.saved_id(),
+                "the saved tab and its card must name the same id"
+            );
+            tab.saved_id().to_string()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ids.iter().collect::<HashSet<_>>().len(),
+        ids.len(),
+        "the bar holds a persisted id more than once: {ids:?}"
+    );
+    ids
+}
 
 // --- Duplicate ------------------------------------------------------------
 
@@ -79,6 +107,146 @@ fn duplicating_an_ssh_tab_opens_another_ssh_tab(cx: &mut TestAppContext) {
             Some("Production")
         );
     });
+}
+
+#[gpui_kit::test]
+fn a_copied_local_tab_takes_a_saved_id_of_its_own(cx: &mut TestAppContext) {
+    let mut harness = harness_with(cx, local_shell());
+    let source_id = harness.read(|workspace, _| {
+        workspace
+            .tabs
+            .get(1)
+            .expect("the local tab is open")
+            .saved_id()
+            .to_string()
+    });
+    let copy = harness
+        .update(|workspace, window, cx| workspace.duplicate_tab(1, window, cx))
+        .expect("a local tab can be copied");
+    harness.read(|workspace, _| {
+        let ids = tab_saved_ids(workspace);
+        let copy_id = workspace.tabs.get(copy).expect("the copy opens").saved_id();
+        assert_eq!(ids.len(), 2, "the copy joins the bar");
+        assert_ne!(
+            copy_id, source_id,
+            "the copy reused the saved id of the tab it copied"
+        );
+        assert_eq!(ids, vec![source_id.clone(), copy_id.to_string()]);
+    });
+}
+
+#[gpui_kit::test]
+fn every_copy_of_a_named_tab_takes_a_fresh_saved_id(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    harness.update(|workspace, window, cx| {
+        workspace.open_tab_rename(1, window, cx);
+    });
+    harness.set_rename_value("web");
+    harness.visual.simulate_keystrokes("enter");
+    harness.render();
+
+    let second = harness
+        .update(|workspace, window, cx| workspace.duplicate_tab(1, window, cx))
+        .expect("the named tab can be copied");
+    let third = harness
+        .update(|workspace, window, cx| workspace.duplicate_tab(second, window, cx))
+        .expect("the copy can be copied again");
+    harness.read(|workspace, _| {
+        let ids = tab_saved_ids(workspace);
+        assert_eq!(ids.len(), 3, "both copies join the bar");
+        let source_id = workspace.tabs.get(1).expect("the source stays").saved_id();
+        let second_id = workspace
+            .tabs
+            .get(second)
+            .expect("the first copy opens")
+            .saved_id();
+        let third_id = workspace
+            .tabs
+            .get(third)
+            .expect("the second copy opens")
+            .saved_id();
+        assert_ne!(second_id, source_id, "the first copy reused the source id");
+        assert_ne!(third_id, source_id, "the second copy reused the source id");
+        assert_ne!(
+            third_id, second_id,
+            "the second copy reused the first copy id"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_copied_ssh_tab_takes_a_saved_id_of_its_own(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let ssh = add_ssh_tab(&mut harness);
+    let source_id = harness.read(|workspace, _| {
+        workspace
+            .tabs
+            .get(ssh)
+            .expect("the SSH tab is open")
+            .saved_id()
+            .to_string()
+    });
+    let copy = harness
+        .update(|workspace, window, cx| workspace.duplicate_tab(ssh, window, cx))
+        .expect("an SSH tab can be copied");
+    harness.read(|workspace, _| {
+        let ids = tab_saved_ids(workspace);
+        let copy_id = workspace.tabs.get(copy).expect("the copy opens").saved_id();
+        assert_eq!(ids.len(), 3, "the copy joins the SSH tab and the local tab");
+        assert_ne!(
+            copy_id, source_id,
+            "the copy reused the saved id of the SSH tab it copied"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_duplicated_workspace_saves_and_restores_with_unique_ids(cx: &mut TestAppContext) {
+    let mut harness = harness_with(cx, local_shell());
+    harness.update(|workspace, window, cx| {
+        workspace.open_tab_rename(1, window, cx);
+    });
+    harness.set_rename_value("web");
+    harness.visual.simulate_keystrokes("enter");
+    harness.render();
+
+    let second = harness
+        .update(|workspace, window, cx| workspace.duplicate_tab(1, window, cx))
+        .expect("the named tab can be copied");
+    harness
+        .update(|workspace, window, cx| workspace.duplicate_tab(second, window, cx))
+        .expect("the copy can be copied again");
+    let ssh = add_ssh_tab(&mut harness);
+    harness
+        .update(|workspace, window, cx| workspace.duplicate_tab(ssh, window, cx))
+        .expect("an SSH tab can be copied");
+
+    let (open_ids, snapshot) = harness.read(|workspace, cx| {
+        (
+            tab_saved_ids(workspace),
+            workspace
+                .workspace_snapshot(cx)
+                .expect("a workspace of copies stays savable"),
+        )
+    });
+    assert_eq!(open_ids.len(), 5, "the fixture opens five tabs");
+    assert_eq!(snapshot.tabs.len(), open_ids.len());
+
+    match decode_session(encode_session(snapshot, 1)) {
+        WorkspaceLoad::Readable { snapshot, can_save } => {
+            assert!(can_save, "the copies keep every field the session writes");
+            let restored_ids = snapshot
+                .tabs
+                .iter()
+                .map(|tab| tab.id.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                restored_ids, open_ids,
+                "the restore must see every copied tab and no repeated id"
+            );
+        }
+        other => panic!("the saved workspace of copies should decode, got {other:?}"),
+    }
 }
 
 #[gpui_kit::test]
