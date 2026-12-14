@@ -5,31 +5,38 @@
 //! to itself: the drawer's dialog state is not involved, so a tab switch
 //! leaves the file, its unsaved text and its caret exactly where they were.
 //! The tab starts no session, so reading or saving it never opens a PTY.
+//!
+//! The text the tab holds is normalized: no leading byte-order mark and `\n`
+//! between lines. A load records the format the file used, so the tab compares
+//! its text against the text the server sent without a `\r\n` file looking
+//! edited, and a save writes the file's own mark and endings back.
 
 use std::sync::Arc;
 
-use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::input::{EditorState, InputEvent};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Context, Div, Entity, FocusHandle, FontWeight, Render, Role, Stateful, Subscription, Task,
-    Window, div, px,
-};
+use gpui_kit::{App, Context, Entity, FocusHandle, Render, Subscription, Task, Window, div, px};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::keys;
-use tterm_core::i18n::translate::TranslationKey;
-use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{ROTATE_CCW, SAVE, icon};
+use tterm_core::keymap::config::with_shortcut;
+use tterm_ui::components::spinner::WorkingStyle;
+use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::Locale;
 use crate::sftp_drawer::controller::edit::RemoteFileEditorOperations;
-use crate::sftp_drawer::edit_state::{
-    LoadedRemoteFile, RemoteFileEditState, RemoteFileEditStatus, language_for,
-};
+use crate::sftp_drawer::edit_state::{LoadedRemoteFile, RemoteFileEditState, language_for};
 use crate::sftp_drawer::operations::extra::{
     SftpOpenFileForEditRequest, SftpSaveEditedFileRequest,
 };
+
+mod format;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use format::DocumentFormat;
 
 /// The editor pane's automation selector.
 pub(super) const REMOTE_EDITOR_PANE_ID: &str = "remote-editor-pane";
@@ -39,10 +46,6 @@ pub(super) const REMOTE_EDITOR_EDITOR_ID: &str = "remote-editor-editor";
 pub(super) const REMOTE_EDITOR_SAVE_ID: &str = "remote-editor-save";
 /// The pane's reload-button selector.
 pub(super) const REMOTE_EDITOR_RELOAD_ID: &str = "remote-editor-reload";
-
-const ICON_SIZE: f32 = 14.0;
-const CODE_TEXT_SIZE: f32 = 13.0;
-const BADGE_TEXT: f32 = 11.0;
 
 /// Everything a new editor tab needs before it can read its file.
 pub(super) struct RemoteFileEditorInit {
@@ -56,6 +59,13 @@ pub(super) struct RemoteFileEditorInit {
     pub file_name: String,
     /// Whether the file is read and saved as root.
     pub as_root: bool,
+    /// The label the editor's connection shows beside the path, when the
+    /// connection has one.
+    pub connection_label: Option<String>,
+    /// The spinner style the loading and saving marks animate with.
+    pub working_style: WorkingStyle,
+    /// The chord that saves the file, as the Save button's tooltip spells it.
+    pub save_shortcut: Option<String>,
     /// The window's language.
     pub locale: Entity<Locale>,
     /// The window's theme.
@@ -66,10 +76,17 @@ pub(super) struct RemoteFileEditorInit {
     pub close: RemoteEditorCloseHook,
     /// Tells the workspace what the tab's canonical metadata now says.
     pub metadata: RemoteEditorMetadataHook,
+    /// Shows the toasts a load or a save raises, and the one a refused open
+    /// raises before any tab exists.
+    pub toast: RemoteEditorToastHook,
 }
 
 /// Removes the editor tab the close question asked about.
 pub(super) type RemoteEditorCloseHook = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Shows one toast, so a tab never keeps the window strongly.
+pub(super) type RemoteEditorToastHook =
+    std::rc::Rc<dyn Fn(ToastVariant, String, Option<String>, &mut App)>;
 
 /// Writes one change of a tab's canonical metadata into the saved tab the
 /// workspace keeps.
@@ -124,7 +141,13 @@ pub(super) enum RemoteEditorMetadataUpdate {
 pub(super) struct RemoteFileEditorView {
     source_tab_id: String,
     connection: PtyConnectionOptions,
+    /// The label the editor's connection shows beside the path, when it has
+    /// one.
+    connection_label: Option<String>,
     state: RemoteFileEditState,
+    /// The byte-order mark and line endings the file had when it was read,
+    /// which a save writes back.
+    format: DocumentFormat,
     editor: Entity<EditorState>,
     /// The text last written into the code editor, so a frame that changed
     /// nothing copies nothing and the caret stays put.
@@ -137,10 +160,16 @@ pub(super) struct RemoteFileEditorView {
     theme: Theme,
     /// The requests the tab runs, and the runtime they run on.
     operations: RemoteFileEditorOperations,
+    /// The spinner style the loading and saving marks animate with.
+    working_style: WorkingStyle,
+    /// The chord that saves the file, as the Save button's tooltip spells it.
+    save_shortcut: Option<String>,
     /// Removes this tab when the close question's Discard is chosen.
     close: RemoteEditorCloseHook,
     /// Writes the tab's canonical metadata in the workspace.
     metadata: RemoteEditorMetadataHook,
+    /// Shows the toasts a load or a save raises.
+    toast: RemoteEditorToastHook,
     /// The `isModified` the canonical tab already carries, so a keystroke
     /// that leaves the answer as it was publishes nothing.
     reported_dirty: bool,
@@ -164,11 +193,15 @@ impl RemoteFileEditorView {
             path,
             file_name,
             as_root,
+            connection_label,
+            working_style,
+            save_shortcut,
             locale,
             theme,
             operations,
             close,
             metadata,
+            toast,
         } = init;
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
@@ -195,7 +228,9 @@ impl RemoteFileEditorView {
         let mut view = Self {
             source_tab_id,
             connection,
+            connection_label,
             state: RemoteFileEditState::loading(path, file_name, as_root),
+            format: DocumentFormat::default(),
             editor,
             synced: String::new(),
             focus,
@@ -203,8 +238,11 @@ impl RemoteFileEditorView {
             locale,
             theme,
             operations,
+            working_style,
+            save_shortcut,
             close,
             metadata,
+            toast,
             reported_dirty: false,
             load_task: None,
             save_task: None,
@@ -222,6 +260,48 @@ impl RemoteFileEditorView {
     /// The file's own name, without its folder.
     pub(super) fn file_name(&self) -> &str {
         &self.state.file_name
+    }
+
+    /// The connection the file is read and saved over, which a refresh of the
+    /// source drawer repeats.
+    pub(super) fn connection(&self) -> &PtyConnectionOptions {
+        &self.connection
+    }
+
+    /// The second header line: the connection's label and the file's path,
+    /// or just the path when the connection has no label.
+    pub(super) fn subtitle(&self) -> String {
+        match self.connection_label.as_deref() {
+            Some(label) if !label.is_empty() => format!("{label} · {}", self.state.path),
+            _ => self.state.path.clone(),
+        }
+    }
+
+    /// The header's file name, marked when the tab holds changes the server
+    /// does not have.
+    pub(super) fn header_title(&self) -> String {
+        if self.state.is_dirty() {
+            format!("*{}", self.state.file_name)
+        } else {
+            self.state.file_name.clone()
+        }
+    }
+
+    /// The Save button's tooltip, with the chord the window binds to saving.
+    pub(super) fn save_tooltip(&self, cx: &App) -> String {
+        let label = self.text(cx, keys::sftp::REMOTE_EDITOR_SAVE);
+        with_shortcut(&label, self.save_shortcut.as_deref())
+    }
+
+    /// The root badge's label and tooltip, for the window tests.
+    #[cfg(test)]
+    pub(super) fn root_badge_labels(&self, cx: &App) -> Option<(String, String)> {
+        self.state.as_root.then(|| {
+            (
+                self.text(cx, keys::sftp::SUDO_ROOT),
+                self.text(cx, keys::sftp::REMOTE_EDITOR_AS_ROOT),
+            )
+        })
     }
 
     /// Whether the text has changes the server does not have.
@@ -295,7 +375,7 @@ impl RemoteFileEditorView {
 
     /// Reads the file again, keeping whatever the tab shows until the answer
     /// arrives.
-    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.loading || self.state.saving {
             return;
         }
@@ -326,11 +406,15 @@ impl RemoteFileEditorView {
         let Some(baseline) = self.state.begin_save() else {
             return;
         };
+        // The editor holds normalized text, so the save writes the format the
+        // load recorded rather than the editor's own line endings.
+        let sent_normalized = self.state.content.clone();
+        let sent_raw = self.format.encode(&sent_normalized);
         let request = SftpSaveEditedFileRequest {
             tab_id: self.source_tab_id.clone(),
             connection: self.connection.clone(),
             path: self.state.path.clone(),
-            content: self.state.content.clone(),
+            content: sent_raw.clone(),
             baseline,
         };
         let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -346,8 +430,15 @@ impl RemoteFileEditorView {
             let _ = this.update_in(cx, |view, _, cx| {
                 match outcome {
                     Ok(version) => {
+                        // What the server holds is the bytes that were sent,
+                        // whatever the text says now, so the format follows
+                        // those bytes.
+                        view.format.mark_saved(&sent_normalized, &sent_raw);
                         view.state.apply_saved_version(version);
                         let is_modified = view.state.is_dirty();
+                        let title = view.text(cx, keys::sftp::REMOTE_EDITOR_SAVE_SUCCESS);
+                        let path = view.state.path.clone();
+                        (view.toast)(ToastVariant::Default, title, Some(path), cx);
                         view.publish(
                             RemoteEditorMetadataUpdate::Saved {
                                 modified_at: version.modified_at,
@@ -359,7 +450,11 @@ impl RemoteFileEditorView {
                     }
                     // A failed save leaves the changes unsaved, so the
                     // canonical tab keeps the marker the text already set.
-                    Err(error) => view.state.apply_save_error(error),
+                    Err(error) => {
+                        view.state.apply_save_error(error.clone());
+                        let title = view.text(cx, keys::sftp::REMOTE_EDITOR_SAVE_FAILED);
+                        (view.toast)(ToastVariant::Destructive, title, Some(error), cx);
+                    }
                 }
                 cx.notify();
             });
@@ -398,13 +493,19 @@ impl RemoteFileEditorView {
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok(file) => {
+            Ok(mut file) => {
                 let metadata = RemoteEditorFileMetadata {
                     file_name: file.file_name.clone(),
                     path: file.path.clone(),
                     modified_at: file.modified_at,
                     size: file.size,
                 };
+                // Both the shown text and the text a change is measured from
+                // are normalized, so the file's own line endings and mark
+                // never make an untouched file look edited.
+                let (format, normalized) = DocumentFormat::decode(&file.content);
+                self.format = format;
+                file.content = normalized;
                 self.state.apply_loaded_file(file);
                 self.publish(RemoteEditorMetadataUpdate::Loaded(metadata), cx);
                 let content = self.state.content.clone();
@@ -415,7 +516,11 @@ impl RemoteFileEditorView {
                     self.focus_editor(window, cx);
                 }
             }
-            Err(error) => self.state.apply_load_error(error),
+            Err(error) => {
+                self.state.apply_load_error(error.clone());
+                let title = self.text(cx, keys::sftp::REMOTE_EDITOR_OPEN_FAILED);
+                (self.toast)(ToastVariant::Destructive, title, Some(error), cx);
+            }
         }
         cx.notify();
     }
@@ -457,317 +562,6 @@ impl RemoteFileEditorView {
         let content = self.synced.clone();
         self.editor
             .update(cx, |editor, cx| editor.set_value(content, window, cx));
-    }
-
-    /// Translates one label in the window's current language.
-    fn text(&self, cx: &App, key: TranslationKey) -> String {
-        self.locale
-            .read(cx)
-            .text(key)
-            .unwrap_or_else(|_| key.as_str().to_owned())
-    }
-
-    /// Whether the save button may write the file: it needs changes the
-    /// server does not have and a version to write over.
-    fn can_save(&self) -> bool {
-        self.state.is_dirty()
-            && !self.state.loading
-            && !self.state.saving
-            && self.state.baseline.is_some()
-    }
-
-    /// The header's buttons, which start a request on the tab's own file.
-    fn tools(&self, cx: &mut Context<Self>) -> Div {
-        let colors = self.theme.colors;
-        let reload_label = self.text(cx, keys::sftp::REMOTE_EDITOR_RELOAD);
-        let save_label = self.text(cx, keys::sftp::REMOTE_EDITOR_SAVE);
-        let save_allowed = self.can_save();
-        let mut reload = self
-            .header_button(
-                REMOTE_EDITOR_RELOAD_ID,
-                &reload_label,
-                Variant::Outline,
-                self.state.loading,
-            )
-            .role(Role::Button)
-            .aria_label(reload_label)
-            .child(icon(ROTATE_CCW, hsla(colors.foreground, 1.0), ICON_SIZE));
-        if !self.state.loading {
-            reload = reload
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx)));
-        }
-        let mut save = self
-            .header_button(
-                REMOTE_EDITOR_SAVE_ID,
-                &save_label,
-                Variant::Default,
-                !save_allowed,
-            )
-            .role(Role::Button)
-            .aria_label(save_label)
-            .child(icon(SAVE, hsla(colors.primary_foreground, 1.0), ICON_SIZE));
-        if save_allowed {
-            save = save
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        }
-        div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(8.0))
-            .child(self.status_pill(cx))
-            .child(reload)
-            .child(save)
-    }
-
-    /// One header button, faded while it does nothing.
-    fn header_button(
-        &self,
-        id: &'static str,
-        label: &str,
-        variant: Variant,
-        disabled: bool,
-    ) -> Stateful<Div> {
-        button(
-            id,
-            label.to_owned(),
-            variant,
-            ButtonSize::Sm,
-            ButtonState {
-                disabled,
-                ..ButtonState::default()
-            },
-            self.theme,
-        )
-        .debug_selector(move || id.to_string())
-        .opacity(if disabled { 0.5 } else { 1.0 })
-    }
-
-    /// The line that says whether the server has what the tab holds.
-    fn status_pill(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let colors = self.theme.colors;
-        let (text, color) = match self.state.status() {
-            RemoteFileEditStatus::Saving => (
-                self.text(cx, keys::sftp::REMOTE_EDITOR_SAVING),
-                colors.primary,
-            ),
-            RemoteFileEditStatus::Loading => (
-                self.text(cx, keys::sftp::REMOTE_EDITOR_LOADING_SHORT),
-                colors.muted_foreground,
-            ),
-            RemoteFileEditStatus::Dirty => (
-                self.text(cx, keys::sftp::REMOTE_EDITOR_UNSAVED),
-                colors.warning,
-            ),
-            RemoteFileEditStatus::Saved => (
-                self.text(cx, keys::sftp::REMOTE_EDITOR_SAVED),
-                colors.success,
-            ),
-        };
-        div()
-            .id("remote-editor-status")
-            .debug_selector(|| "remote-editor-status".to_owned())
-            .flex_none()
-            .min_w(px(84.0))
-            .flex()
-            .justify_end()
-            .text_size(px(12.0))
-            .text_color(hsla(color, 1.0))
-            .child(text)
-    }
-
-    /// The file's name and path, the root badge and the tab's tools.
-    fn header(&self, cx: &mut Context<Self>) -> Div {
-        let colors = self.theme.colors;
-        let title = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .flex_1()
-            .min_w(px(0.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .debug_selector(|| "remote-editor-title".to_owned())
-                            .truncate()
-                            .text_size(px(13.0))
-                            .line_height(px(18.0))
-                            .font_weight(FontWeight(600.0))
-                            .child(self.state.file_name.clone()),
-                    )
-                    .children(self.state.as_root.then(|| {
-                        div()
-                            .flex_none()
-                            .px(px(6.0))
-                            .rounded(px(4.0))
-                            .bg(hsla(colors.destructive, 0.15))
-                            .text_size(px(BADGE_TEXT))
-                            .font_weight(FontWeight(600.0))
-                            .text_color(hsla(colors.destructive, 1.0))
-                            .child(self.text(cx, keys::sftp::REMOTE_EDITOR_AS_ROOT))
-                    })),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "remote-editor-path".to_owned())
-                    .truncate()
-                    .text_size(px(11.0))
-                    .line_height(px(15.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(self.state.path.clone()),
-            );
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .px(px(16.0))
-            .py(px(10.0))
-            .border_b(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .child(title)
-            .child(self.tools(cx))
-    }
-
-    /// The loading line, or the code itself.
-    fn body(&self, cx: &mut Context<Self>) -> Div {
-        let colors = self.theme.colors;
-        let body = div().min_h(px(0.0)).flex_1().flex().flex_col();
-        if self.state.loading {
-            return body.items_center().justify_center().child(
-                div()
-                    .text_size(px(CODE_TEXT_SIZE))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(self.text(cx, keys::sftp::REMOTE_EDITOR_LOADING)),
-            );
-        }
-        body.child(
-            div()
-                .id(REMOTE_EDITOR_EDITOR_ID)
-                .debug_selector(|| REMOTE_EDITOR_EDITOR_ID.to_owned())
-                .flex_1()
-                .min_h(px(0.0))
-                .child(
-                    Editor::new(&self.editor)
-                        .size_full()
-                        .appearance(false)
-                        .text_size(px(CODE_TEXT_SIZE)),
-                ),
-        )
-    }
-
-    /// The Keep/Discard question a close with unsaved changes shows below
-    /// the text, or `None` when no close waits for an answer.
-    fn close_guard(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if !self.state.confirm_close {
-            return None;
-        }
-        let colors = self.theme.colors;
-        let title = self.text(cx, keys::sftp::REMOTE_EDITOR_CLOSE_UNSAVED_TITLE);
-        let description = self.text(cx, keys::sftp::REMOTE_EDITOR_CLOSE_UNSAVED_DESCRIPTION);
-        let keep_label = self.text(cx, keys::sftp::REMOTE_EDITOR_CLOSE_UNSAVED_KEEP);
-        let discard_label = self.text(cx, keys::sftp::REMOTE_EDITOR_CLOSE_UNSAVED_CONFIRM);
-        let keep = button(
-            "remote-editor-close-keep",
-            keep_label.clone(),
-            Variant::Outline,
-            ButtonSize::Sm,
-            ButtonState::default(),
-            self.theme,
-        )
-        .debug_selector(|| "remote-editor-close-keep".to_owned())
-        .role(Role::Button)
-        .aria_label(keep_label)
-        .cursor_pointer()
-        .on_click(cx.listener(|this, _, _, cx| this.cancel_close(cx)));
-        let close = self.close.clone();
-        let discard = button(
-            "remote-editor-close-discard",
-            discard_label.clone(),
-            Variant::Destructive,
-            ButtonSize::Sm,
-            ButtonState::default(),
-            self.theme,
-        )
-        .debug_selector(|| "remote-editor-close-discard".to_owned())
-        .role(Role::Button)
-        .aria_label(discard_label)
-        .cursor_pointer()
-        .on_click(cx.listener(move |_, _, window, cx| (close)(window, cx)));
-        Some(
-            div()
-                .id("remote-editor-close-guard")
-                .debug_selector(|| "remote-editor-close-guard".to_owned())
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .px(px(16.0))
-                .py(px(10.0))
-                .border_t(px(1.0))
-                .border_color(hsla(colors.border, 1.0))
-                .bg(hsla(colors.warning, 0.12))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight(600.0))
-                                .text_color(hsla(colors.warning_foreground, 1.0))
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .line_height(px(16.0))
-                                .text_color(hsla(colors.muted_foreground, 1.0))
-                                .child(description),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(keep)
-                        .child(discard),
-                ),
-        )
-    }
-
-    /// The band that shows why the last load or save failed.
-    fn error_strip(&self) -> Option<Stateful<Div>> {
-        let message = self.state.error.clone()?;
-        let colors = self.theme.colors;
-        Some(
-            div()
-                .id("remote-editor-error")
-                .debug_selector(|| "remote-editor-error".to_owned())
-                .flex_none()
-                .role(Role::Alert)
-                .px(px(16.0))
-                .py(px(8.0))
-                .border_b(px(1.0))
-                .border_color(hsla(colors.border, 1.0))
-                .text_size(px(12.0))
-                .line_height(px(18.0))
-                .text_color(hsla(colors.destructive, 1.0))
-                .child(message),
-        )
     }
 }
 

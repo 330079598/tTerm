@@ -475,11 +475,29 @@ impl SftpDrawerController {
 
     /// How many of `tab_ids` keep a remote file with unsaved changes open.
     pub fn unsaved_remote_edit_count_for_tabs(&self, tab_ids: &[String]) -> usize {
+        self.unsaved_remote_edit_entries_for_tabs(tab_ids).len()
+    }
+
+    /// The `(tab, path)` of every remote file with unsaved changes that one
+    /// of `tab_ids` keeps open in its drawer dialog.
+    ///
+    /// The close guard counts these pairs together with the editor tabs' own,
+    /// so a file open in both places is still one file.
+    pub fn unsaved_remote_edit_entries_for_tabs(
+        &self,
+        tab_ids: &[String],
+    ) -> Vec<(String, String)> {
         let shared = self.shared();
         tab_ids
             .iter()
-            .filter(|tab_id| shared.tabs.get(*tab_id).is_some_and(unsaved_remote_edit))
-            .count()
+            .filter_map(|tab_id| {
+                let state = shared.tabs.get(tab_id)?;
+                let SftpDialogState::RemoteFileEdit(edit) = &state.dialog else {
+                    return None;
+                };
+                edit.is_dirty().then(|| (tab_id.clone(), edit.path.clone()))
+            })
+            .collect()
     }
 
     /// The names of every remote file with unsaved changes this window holds.
@@ -628,17 +646,22 @@ fn begin_refresh(shared: &mut Shared, tab_id: &str) -> Option<(u64, String)> {
     Some((generation, path))
 }
 
-/// Whether the tab holds a built-in editor with text the server does not have.
-fn unsaved_remote_edit(state: &SftpDrawerState) -> bool {
-    matches!(&state.dialog, SftpDialogState::RemoteFileEdit(edit) if edit.is_dirty())
-}
-
 // The view's forwarding methods live beside the controller they read, so the
 // drawer's layout file stays a layout.
 impl SftpDrawerView {
     /// How many of `tab_ids` keep a remote file with unsaved changes open.
     pub fn unsaved_remote_edit_count_for_tabs(&self, tab_ids: &[String]) -> usize {
         self.controller.unsaved_remote_edit_count_for_tabs(tab_ids)
+    }
+
+    /// The `(tab, path)` of every remote file with unsaved changes that one
+    /// of `tab_ids` keeps open.
+    pub fn unsaved_remote_edit_entries_for_tabs(
+        &self,
+        tab_ids: &[String],
+    ) -> Vec<(String, String)> {
+        self.controller
+            .unsaved_remote_edit_entries_for_tabs(tab_ids)
     }
 
     /// The names of every remote file with unsaved changes this window holds.

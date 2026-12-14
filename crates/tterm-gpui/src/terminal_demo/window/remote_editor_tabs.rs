@@ -12,28 +12,28 @@
 //! the keyboard all go through the collection's active tab, so an editor
 //! behaves like any other tab without pretending to be a `TerminalView`.
 
-use std::rc::Rc;
-
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, FontWeight, Stateful, Window, div, px};
+use gpui_kit::{App, Context, Entity, Window};
 use serde_json::{Map, Value};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::keys;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
-use tterm_core::workspace::remote_file_editor::{connection_key, is_editor_for, remote_file_tab};
+use tterm_core::sftp::view::format::{MAX_EDIT_FILE_BYTES, format_bytes};
+use tterm_core::workspace::remote_file_editor::{
+    connection_key, connection_label, is_editor_for, remote_file_tab,
+};
 use tterm_core::workspace::tab::{ConnectionType, Tab, TabConnection};
-use tterm_ui::components::icons::{FILE_PEN, icon};
-use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::theme::Theme;
 
 use super::Prototype;
-use super::nudge::TabFlash;
 use super::remote_editor_pane::{
-    RemoteEditorCloseHook, RemoteEditorMetadataHook, RemoteEditorMetadataUpdate,
-    RemoteFileEditorInit, RemoteFileEditorView,
+    RemoteEditorMetadataUpdate, RemoteFileEditorInit, RemoteFileEditorView,
 };
-use super::tab_card;
 use crate::sftp_drawer::controller::edit::RemoteFileEditorOperations;
+
+mod card;
+mod hooks;
 
 /// The tab that owns the window's content area and keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +54,12 @@ pub(super) struct RemoteEditorTab {
     pub(super) id: usize,
     /// The canonical tab, including its connection and `remoteFile` metadata.
     pub(super) saved: Tab,
+    /// The session the drawer opened the file from, which the close guard
+    /// counts the tab's unsaved text against.
+    pub(super) source_tab_id: String,
+    /// The connection the file is read and saved over, which the drawer's
+    /// refresh repeats after a save.
+    pub(super) connection: PtyConnectionOptions,
     /// The text, the code editor and the caret, which belong to this tab.
     pub(super) view: Entity<RemoteFileEditorView>,
 }
@@ -62,6 +68,14 @@ impl RemoteEditorTab {
     /// The file's path on the server, as the tab last named it.
     pub(super) fn path(&self, cx: &App) -> String {
         self.view.read(cx).path().to_owned()
+    }
+
+    /// The file's path as the canonical tab last named it.
+    ///
+    /// Reading the saved tab instead of the view keeps a hook that runs inside
+    /// the view's own update from borrowing the entity twice.
+    pub(super) fn saved_path(&self) -> Option<&str> {
+        self.saved.remote_file.as_ref()?.get("path")?.as_str()
     }
 }
 
@@ -103,8 +117,8 @@ impl RemoteEditorTabs {
     }
 
     /// Adds a reserved editor tab without changing which one is in front.
-    fn push(&mut self, id: usize, saved: Tab, view: Entity<RemoteFileEditorView>) {
-        self.entries.push(RemoteEditorTab { id, saved, view });
+    fn push(&mut self, entry: RemoteEditorTab) {
+        self.entries.push(entry);
     }
 
     /// Takes an editor out and answers what to show instead, or `None` when
@@ -130,7 +144,7 @@ impl RemoteEditorTabs {
         Some(RemovedEditor {
             next,
             left_front,
-            source_tab_id: source_tab_id(&removed.saved),
+            source_tab_id: Some(removed.source_tab_id),
         })
     }
 
@@ -142,6 +156,29 @@ impl RemoteEditorTabs {
             .filter_map(|entry| {
                 let view = entry.view.read(cx);
                 view.is_dirty().then(|| view.file_name().to_owned())
+            })
+            .collect()
+    }
+
+    /// The source session and path of every dirty editor tab opened from one
+    /// of `tab_ids`.
+    ///
+    /// The close guard compares these pairs with the drawer's own dirty
+    /// dialogs, so a file open in both places is still one file.
+    pub(super) fn dirty_entries_for_tabs(
+        &self,
+        tab_ids: &[String],
+        cx: &App,
+    ) -> Vec<(String, String)> {
+        self.entries
+            .iter()
+            .filter_map(|entry| {
+                if !tab_ids.contains(&entry.source_tab_id) {
+                    return None;
+                }
+                let view = entry.view.read(cx);
+                view.is_dirty()
+                    .then(|| (entry.source_tab_id.clone(), view.path().to_owned()))
             })
             .collect()
     }
@@ -315,6 +352,21 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // The WebView refuses a file the editor cannot hold, so an oversized
+        // file becomes no tab at all and the drawer does not fall back to its
+        // own dialog for it either.
+        let file_size = entry.size.unwrap_or(0);
+        if file_size > MAX_EDIT_FILE_BYTES {
+            let title = self.sftp_text(cx, keys::sftp::REMOTE_EDITOR_OPEN_FAILED);
+            let description = format!(
+                "Remote file is too large to edit in tTerm ({file_size} bytes, limit \
+                 {MAX_EDIT_FILE_BYTES} bytes) ({}, limit {})",
+                format_bytes(Some(file_size)),
+                format_bytes(Some(MAX_EDIT_FILE_BYTES)),
+            );
+            self.push_toast(ToastVariant::Destructive, title, Some(description), cx);
+            return true;
+        }
         let Some(source_connection) = self
             .tabs
             .ordered()
@@ -341,50 +393,39 @@ impl Prototype {
         let Some(id) = self.remote_editors.reserve_id() else {
             return false;
         };
-        // The answer to the close question's Discard removes this tab, which
-        // is the one thing a tab cannot do to its own collection.
-        let close: RemoteEditorCloseHook = {
-            let workspace = cx.weak_entity();
-            Rc::new(move |window, cx| {
-                let Some(workspace) = workspace.upgrade() else {
-                    return;
-                };
-                workspace.update(cx, |prototype, cx| {
-                    prototype.discard_remote_editor(id, window, cx);
-                });
-            })
-        };
+        let close = hooks::close_hook(cx.weak_entity(), id);
+        let metadata = hooks::metadata_hook(cx.weak_entity(), id);
+        let toast = hooks::toast_hook(cx.weak_entity());
         let locale = self.ui.locale.clone();
         let theme = self.ui.theme;
-        // The hook reaches the workspace weakly: the workspace owns this tab,
-        // so a strong handle back from the tab would never be dropped.
-        let metadata: RemoteEditorMetadataHook = {
-            let workspace = cx.weak_entity();
-            Rc::new(move |update, cx| {
-                let Some(workspace) = workspace.upgrade() else {
-                    return;
-                };
-                workspace.update(cx, |prototype, cx| {
-                    if prototype.remote_editors.apply_metadata(id, update) {
-                        cx.notify();
-                    }
-                });
-            })
-        };
+        let config = self.factory.config.read(cx).config();
         let init = RemoteFileEditorInit {
             source_tab_id: source_tab_id.to_owned(),
             connection: connection.clone(),
             path: entry.path.clone(),
             file_name: entry.name.clone(),
             as_root: tab_connection.sftp_sudo == Some(true),
+            connection_label: connection_label(&tab_connection),
+            working_style: hooks::working_style(config),
+            save_shortcut: hooks::save_shortcut(config),
             locale,
             theme,
             operations,
             close,
             metadata,
+            toast,
         };
         let view = cx.new(|cx| RemoteFileEditorView::new(init, window, cx));
-        self.remote_editors.push(id, saved, view);
+        // The tab records the connection its view saves over, so the refresh
+        // a save triggers never borrows the view while it is being updated.
+        let connection = view.read(cx).connection().clone();
+        self.remote_editors.push(RemoteEditorTab {
+            id,
+            saved,
+            source_tab_id: source_tab_id.to_owned(),
+            connection,
+            view,
+        });
         self.select_remote_editor(id, window, cx);
         true
     }
@@ -493,166 +534,6 @@ impl Prototype {
             view.update(cx, |view, cx| view.deactivate(cx));
         }
     }
-
-    /// Appends one card per remote editor after the session cards.
-    pub(super) fn remote_editor_cards(
-        &self,
-        mut strip: Div,
-        sessions: usize,
-        width: Option<u16>,
-        flash: &mut Option<TabFlash>,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let editor_ids = self.remote_editors.ids().collect::<Vec<_>>();
-        for (offset, id) in editor_ids.iter().copied().enumerate() {
-            let card_flash = flash
-                .as_mut()
-                .and_then(|flash| flash.take_for(FrontTab::RemoteEditor(id)));
-            if let Some(card) =
-                self.remote_editor_card(id, sessions + offset, width, card_flash, cx)
-            {
-                strip = strip.child(card);
-            }
-        }
-        strip
-    }
-
-    /// One editor's card in the tab strip, drawn with the session cards'
-    /// chrome.
-    pub(super) fn remote_editor_card(
-        &self,
-        id: usize,
-        position: usize,
-        width: Option<u16>,
-        flash: Option<Div>,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
-        let entry = self.remote_editors.get(id)?;
-        let page_open = self.settings_is_open() || self.tunnel_page_is_open();
-        let active = !page_open && self.remote_editors.active_id() == Some(id);
-        let colors = self.ui.theme.colors;
-        let title = entry.view.read(cx).file_name().to_owned();
-        let path = entry.path(cx);
-        let dirty = entry.view.read(cx).is_dirty();
-        let number = position + 1;
-        let title_selector = format!("tab-card-title-remote-editor-{id}-{title}");
-        let number_selector = format!("tab-card-number-{number}-remote-editor-{id}");
-        let foreground = hsla(colors.foreground, if active { 1. } else { 0.8 });
-        let close_label = self
-            .ui
-            .locale
-            .read(cx)
-            .text(keys::TAB_CLOSE)
-            .unwrap_or_else(|_| "×".into());
-        let group = format!("remote-editor-group-{id}");
-        let close = tab_card::tab_close_button(
-            tab_card::CloseButtonSpec {
-                id: ("close-remote-editor-tab", id).into(),
-                selector: format!("close-remote-editor-tab-{id}"),
-                active,
-                group,
-                label: close_label,
-            },
-            self.ui.theme,
-        )
-        .on_click(cx.listener(move |this, _, window, cx| {
-            cx.stop_propagation();
-            this.close_remote_editor(id, window, cx);
-        }));
-        let card = div()
-            .id(("remote-editor-tab", id))
-            .debug_selector(move || format!("remote-editor-tab-{id}"))
-            .group(format!("remote-editor-group-{id}"))
-            .relative()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(6.))
-            .h(px(30.))
-            .pl(px(9.))
-            .pr(px(7.))
-            .rounded(px(5.))
-            .border(px(1.))
-            .border_color(gpui_kit::transparent_black())
-            .min_w(px(96.))
-            .max_w(px(220.))
-            .text_color(foreground)
-            .cursor_pointer()
-            .bg(hsla(
-                if active {
-                    colors.tab_active
-                } else {
-                    colors.tab_background
-                },
-                1.,
-            ))
-            .when(!active, |card| {
-                card.hover(|style| style.bg(hsla(colors.tab_hover, 1.)))
-            })
-            .when_some(width, |card, width| {
-                let width = px(f32::from(width));
-                card.w(width).min_w(width).max_w(width)
-            })
-            .when(active, |card| {
-                card.children(flash).child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(5.))
-                        .right(px(5.))
-                        .h(px(2.5))
-                        .bg(hsla(colors.tab_active_border, 1.)),
-                )
-            })
-            .child(
-                div()
-                    .debug_selector(move || number_selector.clone())
-                    .min_w(px(12.))
-                    .text_size(px(11.))
-                    .opacity(if active { 0.72 } else { 0.55 })
-                    .child(number.to_string()),
-            )
-            .child(icon(FILE_PEN, foreground, 13.))
-            .child(
-                div()
-                    .debug_selector(move || title_selector.clone())
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(13.))
-                    .when(active, |label| label.font_weight(FontWeight(500.)))
-                    .child(title.clone()),
-            )
-            .when(dirty, |card| {
-                card.child(
-                    div()
-                        .debug_selector(move || format!("remote-editor-dirty-{id}"))
-                        .size(px(6.))
-                        .flex_shrink_0()
-                        .rounded(px(3.))
-                        .bg(hsla(colors.warning, 1.)),
-                )
-            })
-            .child(close)
-            .tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(path.clone()).build(window, cx)
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.activate_front_tab(FrontTab::RemoteEditor(id), window, cx);
-            }))
-            .aria_label(title);
-        Some(card)
-    }
-}
-
-/// The session a remote editor tab was opened from.
-fn source_tab_id(saved: &Tab) -> Option<String> {
-    saved
-        .remote_file
-        .as_ref()?
-        .get("sourceTabId")?
-        .as_str()
-        .map(str::to_owned)
 }
 
 /// Rewrites the fields of the tab's `remoteFile` object, keeping the source

@@ -51,7 +51,8 @@ pub struct SavedFileVersion {
 }
 
 /// The highlight language an editor is opened with, judged by the file's
-/// suffix. An unknown or absent suffix leaves the text unhighlighted.
+/// suffix, the way the WebView's `CodeMirrorEditor` judges it. An unknown or
+/// absent suffix leaves the text unhighlighted.
 pub fn language_for(file_name: &str) -> &'static str {
     let lower = file_name.to_lowercase();
     let Some((_, extension)) = lower.rsplit_once('.') else {
@@ -61,14 +62,14 @@ pub fn language_for(file_name: &str) -> &'static str {
         "rs" => "rust",
         "ts" | "tsx" => "typescript",
         "js" | "jsx" | "mjs" | "cjs" => "javascript",
-        "json" => "json",
+        "json" | "jsonc" => "json",
         "toml" => "toml",
         "yaml" | "yml" => "yaml",
         "sh" | "bash" | "zsh" => "bash",
         "py" => "python",
         "md" | "markdown" => "markdown",
-        "html" | "htm" => "html",
-        "css" => "css",
+        "html" | "htm" | "xml" => "html",
+        "css" | "scss" | "sass" | "less" => "css",
         _ => "",
     }
 }
@@ -284,6 +285,25 @@ mod tests {
         assert_eq!(language_for("compose.yml"), "yaml");
         assert_eq!(language_for("deploy.zsh"), "bash");
         assert_eq!(language_for("README.md"), "markdown");
+    }
+
+    #[test]
+    fn the_editor_highlights_every_suffix_the_web_view_does() {
+        assert_eq!(language_for("tsconfig.jsonc"), "json");
+        assert_eq!(language_for("layout.html"), "html");
+        assert_eq!(language_for("view.htm"), "html");
+        assert_eq!(language_for("page.xml"), "html");
+        assert_eq!(language_for("site.css"), "css");
+        assert_eq!(language_for("theme.scss"), "css");
+        assert_eq!(language_for("theme.sass"), "css");
+        assert_eq!(language_for("theme.less"), "css");
+    }
+
+    #[test]
+    fn a_suffix_is_read_regardless_of_its_case() {
+        assert_eq!(language_for("page.XML"), "html");
+        assert_eq!(language_for("theme.SCSS"), "css");
+        assert_eq!(language_for("theme.LESS"), "css");
     }
 
     #[test]
