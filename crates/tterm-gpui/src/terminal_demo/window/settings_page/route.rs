@@ -259,6 +259,9 @@ impl SettingsPage {
             self.open_logging(cx);
         }
         self.general.update(cx, |setting, cx| setting.open_page(cx));
+        if self.active_tab == SettingsTab::Updates {
+            self.open_updates(cx);
+        }
         self.open_connection(cx);
         if self.active_tab == SettingsTab::ProfileGroups {
             self.open_profile_groups(window, cx);
@@ -311,6 +314,7 @@ impl SettingsPage {
             || !self.keymap_can_close(cx)
             || !self.logging_can_close(cx)
             || !self.general.read(cx).can_close(cx)
+            || !self.updates_can_close(cx)
             || !self.connection_can_close(cx)
             || !self.profile_groups_can_close(cx)
             || !self.proxies_can_close(cx)
@@ -344,6 +348,7 @@ impl SettingsPage {
         let general_closed = self
             .general
             .update(cx, |setting, cx| setting.close_page(cx));
+        let updates_closed = self.close_updates(cx);
         let connection_closed = self.close_connection(cx);
         let highlight_closed = self.close_highlight(cx);
         let notifications_closed = self.close_notifications(cx);
@@ -367,6 +372,7 @@ impl SettingsPage {
             || !keymap_closed
             || !logging_closed
             || !general_closed
+            || !updates_closed
             || !profile_groups_closed
             || !proxies_closed
             || !data_migration_closed

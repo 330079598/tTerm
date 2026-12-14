@@ -36,4 +36,5 @@ pub(crate) mod tab_icon_picker;
 pub mod terminal_demo;
 mod theme_setting;
 pub mod transfer_manager;
+pub(crate) mod updates_setting;
 mod window_appearance_setting;

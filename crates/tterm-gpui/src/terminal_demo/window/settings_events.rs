@@ -7,10 +7,21 @@
 //! still being updated.
 
 use gpui_kit::{Context, Window};
+use tterm_core::update_state::UpdateChannel;
 use tterm_ui::components::toast::ToastVariant;
 
 use super::Prototype;
 use super::settings_page::SettingsPageEvent;
+
+/// One update operation the settings page asked the window to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpdateAction {
+    Check,
+    DownloadAndInstall,
+    Install(UpdateChannel),
+    Retry,
+    Restart,
+}
 
 impl Prototype {
     /// Subscribes the window to the settings page's window-level requests once.
@@ -74,7 +85,32 @@ impl Prototype {
             }
             SettingsPageEvent::OpenUrl(url) => (self.factory.link_opener)(url, cx),
             SettingsPageEvent::OpenLogLibrary => self.open_log_library(None, cx),
+            SettingsPageEvent::CheckForUpdates => {
+                self.request_update_action(UpdateAction::Check);
+            }
+            SettingsPageEvent::DownloadAndInstallUpdate => {
+                self.request_update_action(UpdateAction::DownloadAndInstall);
+            }
+            SettingsPageEvent::InstallDownloadedUpdate(channel) => {
+                self.request_update_action(UpdateAction::Install(channel));
+            }
+            SettingsPageEvent::RetryUpdate => {
+                self.request_update_action(UpdateAction::Retry);
+            }
+            SettingsPageEvent::RequestAppRestart => {
+                self.request_update_action(UpdateAction::Restart);
+            }
         }
+    }
+
+    /// Hands one update operation to the window's updater.
+    ///
+    /// The window owns the updater, so the settings page only forwards what
+    /// its buttons asked for. The updater is connected in the follow-up
+    /// subtask; until then the request is accepted and dropped, so the page
+    /// never waits on a manager this build does not mount.
+    fn request_update_action(&mut self, action: UpdateAction) {
+        let _ = action;
     }
 
     /// Opens a saved profile in a new tab and reports a failure as a toast.

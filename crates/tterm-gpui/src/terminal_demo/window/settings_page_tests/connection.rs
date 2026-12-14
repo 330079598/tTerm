@@ -88,6 +88,7 @@ fn the_sidebar_lists_connection_before_proxies(cx: &mut TestAppContext) {
         settings_page::SETTINGS_TAB_DATA_MIGRATION_ID,
         settings_page::SETTINGS_TAB_SECURITY_ID,
         settings_page::SETTINGS_TAB_GENERAL_ID,
+        settings_page::SETTINGS_TAB_UPDATES_ID,
     ] {
         assert!(
             harness.visual.debug_bounds(id).is_some(),
@@ -108,7 +109,7 @@ fn the_sidebar_lists_connection_before_proxies(cx: &mut TestAppContext) {
                 break;
             }
         }
-        assert_eq!(count, 13, "the sidebar lists all thirteen pages once");
+        assert_eq!(count, 14, "the sidebar lists all fourteen pages once");
     });
 
     harness.visual.update(|window, _| window.remove_window());

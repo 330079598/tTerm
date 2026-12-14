@@ -21,7 +21,7 @@ use super::{
     SETTINGS_TAB_DATA_MIGRATION_ID, SETTINGS_TAB_GENERAL_ID, SETTINGS_TAB_HIGHLIGHT_ID,
     SETTINGS_TAB_KEYMAP_ID, SETTINGS_TAB_LOCAL_SHELLS_ID, SETTINGS_TAB_LOGGING_ID,
     SETTINGS_TAB_NOTIFICATIONS_ID, SETTINGS_TAB_PROFILE_GROUPS_ID, SETTINGS_TAB_PROXIES_ID,
-    SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SettingsPage,
+    SETTINGS_TAB_SECURITY_ID, SETTINGS_TAB_TERMINAL_ID, SETTINGS_TAB_UPDATES_ID, SettingsPage,
 };
 
 /// The sidebar width, its padding and the space its scrollbar takes.
@@ -142,11 +142,18 @@ pub(super) fn sidebar(
             window,
             typography,
             keys::general::CATEGORIES_APPLICATION,
-            &[(
-                SETTINGS_TAB_GENERAL_ID,
-                SettingsTab::General,
-                keys::general::SIDEBAR,
-            )],
+            &[
+                (
+                    SETTINGS_TAB_GENERAL_ID,
+                    SettingsTab::General,
+                    keys::general::SIDEBAR,
+                ),
+                (
+                    SETTINGS_TAB_UPDATES_ID,
+                    SettingsTab::Updates,
+                    keys::updates::SETTINGS_UPDATES,
+                ),
+            ],
             cx,
         ));
     div()
@@ -269,7 +276,7 @@ fn sidebar_tab(
                     "down" => this.next_tab(tab, true),
                     "up" => this.next_tab(tab, false),
                     "home" => this.first_tab(),
-                    "end" => SettingsTab::General,
+                    "end" => SettingsTab::Updates,
                     _ => return,
                 };
                 this.select_tab(next, window, cx);

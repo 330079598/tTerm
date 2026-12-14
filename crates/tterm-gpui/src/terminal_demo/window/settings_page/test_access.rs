@@ -38,6 +38,12 @@ impl SettingsPage {
         &self.notification
     }
 
+    /// The Updates page, for the route tests' own assertions.
+    #[cfg(test)]
+    pub(crate) fn updates_setting(&self) -> &Entity<crate::updates_setting::UpdatesSetting> {
+        &self.updates
+    }
+
     #[cfg(test)]
     pub(crate) fn data_migration(&self) -> Option<&Entity<DataMigrationSetting>> {
         self.data_migration.as_ref()
