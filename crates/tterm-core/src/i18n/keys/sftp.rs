@@ -47,6 +47,7 @@ translation_keys! {
     REFRESHED => "sftp.refreshed",
     CONNECTION_REQUIRED => "sftp.errors.missingConnection",
     NOT_READY => "sftp.errors.notReady",
+    ERRORS_DRAG_OUT_UNKNOWN_TARGET => "sftp.errors.dragOutUnknownTarget",
     // Entry actions the context menu and the toolbar offer.
     NEW_FOLDER => "sftp.actions.newFolder",
     UPLOAD_FILES => "sftp.actions.uploadFiles",

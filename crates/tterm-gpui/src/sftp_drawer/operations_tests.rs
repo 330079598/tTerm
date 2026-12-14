@@ -1,5 +1,6 @@
 //! Behaviour tests for the drawer's asynchronous entry operations.
 
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
@@ -777,6 +778,10 @@ fn every_unavailable_extra_operation_reports_the_same_message() {
     let connection = ssh_connection();
     let tab_id = || "gpui-extra".to_owned();
     let path = || "/home/user/app.log".to_owned();
+    assert!(
+        !extra.supports_drag_out(),
+        "an operation set without a native backend cannot start a drag-out"
+    );
 
     let mut failures: Vec<Option<String>> = Vec::new();
     runtime.block_on(async {
@@ -879,11 +884,19 @@ fn every_unavailable_extra_operation_reports_the_same_message() {
         .await
         .err();
         failures.push(failure);
+
+        let failure = (extra.start_drag_out)(Vec::new()).await.err();
+        failures.push(failure);
+
+        let failure = (extra.refresh_drop_folder)(PathBuf::from("/local/drop"))
+            .await
+            .err();
+        failures.push(failure);
     });
 
     assert_eq!(
         failures.len(),
-        11,
+        13,
         "every extra operation that answers with a result was asked"
     );
     for failure in &failures {

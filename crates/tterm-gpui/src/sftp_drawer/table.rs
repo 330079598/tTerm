@@ -478,7 +478,7 @@ impl SftpDrawerView {
                     // A row started its own sweep and stopped no propagation,
                     // so the flag is what keeps this press from also
                     // clearing what the sweep is about to select.
-                    if this.pointer_sweep.is_some() {
+                    if this.pointer_sweep.is_some() || this.drag_out.has_pending() {
                         return;
                     }
                     if event.modifiers.shift || event.modifiers.platform || event.modifiers.control

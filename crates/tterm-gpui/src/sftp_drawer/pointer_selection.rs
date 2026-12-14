@@ -105,11 +105,19 @@ impl SftpDrawerView {
             move |bounds, _, _| measured.set(Some(bounds)),
             move |_, (), window, _| {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Capture
-                        || event.pressed_button != Some(MouseButton::Left)
-                    {
+                    if phase != DispatchPhase::Capture {
                         return;
                     }
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        let _ = sweeping.update(cx, |this, _| this.end_drag_out_press());
+                        return;
+                    }
+                    // The drag-out is advanced before the list's bounds are
+                    // read, because a press that leaves the list still has to
+                    // start its native drag.
+                    let _ = sweeping.update(cx, |this, cx| {
+                        this.advance_drag_out_press(event.position, cx);
+                    });
                     let Some(bounds) = room.get() else {
                         return;
                     };
@@ -122,7 +130,10 @@ impl SftpDrawerView {
                     if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
                         return;
                     }
-                    let _ = releasing.update(cx, |this, cx| this.end_pointer_sweep(cx));
+                    let _ = releasing.update(cx, |this, cx| {
+                        this.end_drag_out_press();
+                        this.end_pointer_sweep(cx);
+                    });
                 });
             },
         )
@@ -144,6 +155,9 @@ impl SftpDrawerView {
 
     /// Starts a sweep from the row at `path`.
     pub(crate) fn begin_row_pointer_sweep(&mut self, path: String, cx: &mut Context<Self>) {
+        // A sweep and a drag-out are alternatives for the same press, so
+        // starting one clears the other's pending press and suppression.
+        self.drag_out.cancel();
         self.pointer_sweep = Some(PointerSweep::from_row(path));
         self.pointer_moved = false;
         cx.notify();
@@ -156,6 +170,9 @@ impl SftpDrawerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A sweep and a drag-out are alternatives for the same press, so
+        // starting one clears the other's pending press and suppression.
+        self.drag_out.cancel();
         self.pointer_sweep = Some(PointerSweep::from_blank());
         self.pointer_moved = false;
         self.focus.focus(window, cx);
@@ -237,12 +254,14 @@ impl SftpDrawerView {
         cx.notify();
     }
 
-    /// Takes the suppression one sweep leaves for the click that ends it.
+    /// Takes the suppression a sweep or a drag-out leaves for the click that
+    /// ends it.
     ///
     /// The press starts a new sweep with the flag clear, so a stale flag can
     /// never swallow a later plain click even if the ending click landed
-    /// outside every row and so was never delivered.
+    /// outside every row and so was never delivered. The bitwise `|` consumes
+    /// both flags, so a drag-out's suppression cannot outlive the sweep's.
     pub(crate) fn take_pointer_suppression(&mut self) -> bool {
-        std::mem::take(&mut self.pointer_moved)
+        std::mem::take(&mut self.pointer_moved) | self.drag_out.take_click_suppression()
     }
 }

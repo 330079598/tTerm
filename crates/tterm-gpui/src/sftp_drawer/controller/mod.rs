@@ -8,6 +8,7 @@
 
 mod actions;
 mod archive;
+mod drag_out;
 pub mod edit;
 mod external;
 mod search;
@@ -19,6 +20,7 @@ pub mod transfers;
 mod extra_tests;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::runtime::Handle;
@@ -30,10 +32,12 @@ use tterm_core::sftp::view::sort::{SftpSortColumn, SftpViewPreferences};
 use self::edit::{RemoteFileEditorLoad, RemoteFileEditorSave};
 use self::transfer_retry::TransferObserver;
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
+use super::drag_out::DragOutActivity;
 use super::loader::{SftpDirectoryLoader, SftpListRequest, live_sftp_loader, release_tab_sftp};
 use super::operations::SftpOperations;
 use super::panel::SftpDrawerView;
 use super::state::{SftpDrawerState, SftpStatusNotice};
+use super::transfers::PendingTransfer;
 
 /// Notifies the view that a request finished, so it repaints.
 pub type SftpWake = Arc<dyn Fn() + Send + Sync>;
@@ -49,6 +53,8 @@ struct Shared {
     /// Who hears about every transfer the drawer starts, once the window
     /// installs its transfer manager.
     observer: Option<TransferObserver>,
+    /// The drag sessions in flight and the settle windows after them.
+    drag_out: DragOutActivity,
 }
 
 /// The SFTP drawers of one window.
@@ -118,6 +124,7 @@ impl SftpDrawerController {
                 tabs: HashMap::new(),
                 next_generation: 0,
                 observer: None,
+                drag_out: DragOutActivity::default(),
             })),
         }
     }
@@ -216,11 +223,24 @@ impl SftpDrawerController {
 
     /// Forgets a closed tab's drawer and releases its pooled SFTP channels.
     pub fn remove_tab(&self, tab_id: &str) {
-        let removed = self.shared().tabs.remove(tab_id).is_some();
+        let removed = self.shared().tabs.remove(tab_id);
+        let abandoned = removed
+            .as_ref()
+            .and_then(|state| match &state.pending_transfer {
+                Some(PendingTransfer::Download {
+                    local_parent_path,
+                    refresh_drop_folder: true,
+                    ..
+                }) => Some(PathBuf::from(local_parent_path)),
+                _ => None,
+            });
+        if let Some(directory) = abandoned {
+            self.spawn_refresh_drop_folder(directory);
+        }
         let Some(services) = self.services.clone() else {
             return;
         };
-        if removed {
+        if removed.is_some() {
             let tab_id = tab_id.to_owned();
             self.runtime.spawn(async move {
                 release_tab_sftp(services, tab_id).await;
@@ -418,8 +438,24 @@ impl SftpDrawerController {
 
     /// Closes the tab's dialog.
     pub fn close_dialog(&self, tab_id: &str) {
-        if let Some(state) = self.shared().tabs.get_mut(tab_id) {
-            state.dialog = SftpDialogState::None;
+        let abandoned = self
+            .with_state_mut(tab_id, |state| {
+                let was_conflict = matches!(state.dialog, SftpDialogState::Conflict { .. });
+                state.dialog = SftpDialogState::None;
+                if was_conflict {
+                    state.pending_transfer.take()
+                } else {
+                    None
+                }
+            })
+            .flatten();
+        if let Some(PendingTransfer::Download {
+            local_parent_path,
+            refresh_drop_folder: true,
+            ..
+        }) = abandoned
+        {
+            self.spawn_refresh_drop_folder(PathBuf::from(local_parent_path));
         }
     }
 

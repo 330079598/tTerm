@@ -20,8 +20,8 @@ use std::sync::Arc;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, DragMoveEvent, Entity, ExternalPaths, FocusHandle,
-    MouseMoveEvent, Pixels, Subscription, UniformListScrollHandle, Window, div, px,
+    AnyElement, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, MouseMoveEvent, Pixels,
+    Subscription, UniformListScrollHandle, Window, div, px,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::core::session::types::PtyConnectionOptions;
@@ -42,9 +42,9 @@ use super::controller::transfer_retry::TransferObserver;
 use super::controller::{SftpDrawerController, SftpWake};
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::dialogs::{self, DialogInput};
+use super::drag_out::DragOutPressState;
 use super::search_state::SftpSearchState;
 use super::state::SftpStatusNotice;
-use super::transfer_actions::external_paths;
 use crate::locale::Locale;
 
 #[path = "pointer_selection.rs"]
@@ -210,6 +210,9 @@ pub struct SftpDrawerView {
     pub(super) pointer_sweep: Option<PointerSweep>,
     /// Set once a sweep moved, so the click that ends it does nothing.
     pub(super) pointer_moved: bool,
+    /// The press that may become a drag out of the list, and the click that a
+    /// started drag must swallow.
+    pub(super) drag_out: DragOutPressState,
     /// The column divider a press is dragging, until the pointer comes up.
     pub(super) column_resize: Option<ColumnResizeDrag>,
     /// The table's width, measured on every paint so a divider drag can turn
@@ -297,6 +300,7 @@ impl SftpDrawerView {
             list_bounds: Rc::new(Cell::new(None)),
             pointer_sweep: None,
             pointer_moved: false,
+            drag_out: DragOutPressState::default(),
             column_resize: None,
             table_room: Rc::new(Cell::new(0.0)),
             drag_over: false,
@@ -333,6 +337,9 @@ impl SftpDrawerView {
     ) {
         let tab_id = tab.as_ref().map(|(id, _)| id.clone());
         if tab_id != self.active_tab_id {
+            // A press belongs to one tab's listing, so switching tabs drops it
+            // and the click suppression it may still carry.
+            self.drag_out.cancel();
             self.discard_path_input();
             self.discard_search_input();
             self.terminal_cwd = None;
@@ -451,6 +458,9 @@ impl SftpDrawerView {
     /// the pane. The drawer closes itself first: the hook must not update the
     /// drawer this listener is already updating.
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A press left over from a drag that ended outside the window must
+        // not act on a drawer that is gone.
+        self.drag_out.cancel();
         if let Some((tab_id, connection)) = self.active_target()
             && self.controller.is_open(&tab_id)
         {
@@ -468,6 +478,7 @@ impl SftpDrawerView {
     pub fn remove_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         self.controller.remove_tab(tab_id);
         if self.active_tab_id.as_deref() == Some(tab_id) {
+            self.drag_out.cancel();
             self.active_tab_id = None;
             self.active_connection = None;
             self.discard_path_input();
@@ -716,23 +727,16 @@ impl Render for SftpDrawerView {
             .border_color(hsla(colors.border, 1.0))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::list_key))
-            .on_drag_move::<ExternalPaths>(cx.listener(
-                |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
-                    // The listener hears every move of a local file drag in
-                    // the window, so the hint only shows while the pointer is
-                    // over the drawer's own bounds.
-                    let over = event.bounds.contains(&event.event.position);
-                    if this.drag_over != over {
-                        this.drag_over = over;
-                        cx.notify();
-                    }
-                },
-            ))
-            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
+            .on_drag_move::<ExternalPaths>(cx.listener(|this, event, _, cx| {
+                // The listener hears every move of a local file drag in the
+                // window, so the hint only shows while the pointer is over
+                // the drawer's own bounds.
+                this.handle_external_drag_move(event, cx);
+            }))
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths, _window, cx| {
                 // A file or folder dropped anywhere on the drawer lands in the
                 // directory on screen, like the WebView's drop target.
-                this.drag_over = false;
-                this.start_upload_paths(external_paths(paths), cx);
+                this.handle_external_drop(paths, cx);
             }))
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
                 // A drag released outside the drawer never reports a drop, so

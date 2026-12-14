@@ -6,6 +6,7 @@
 //! some of them stream, so a drawer can replace them one at a time.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -21,6 +22,7 @@ use tterm_core::sftp::internal::api::edit::{
 use tterm_core::sftp::internal::api::external::{OpenIn, OpenWithChoices, UploadOutcome};
 use tterm_core::sftp::internal::api::search::{SearchRequest, SearchSummary};
 use tterm_core::sftp::search::SearchResultSink;
+use tterm_platform::drag::{DragOutItem, DragOutResult};
 
 use super::extra_live as live;
 use super::unavailable;
@@ -265,6 +267,17 @@ pub type SftpSaveEditedFile = Arc<
         + Sync,
 >;
 
+/// Starts a native drag-out session while the initiating mouse button is held.
+pub type SftpStartDragOut = Arc<
+    dyn Fn(Vec<DragOutItem>) -> Pin<Box<dyn Future<Output = Result<DragOutResult, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Notifies the local file manager to refresh a drop target directory.
+pub type SftpRefreshDropFolder =
+    Arc<dyn Fn(PathBuf) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+
 /// The search, archive, external-editor and remote-file-edit operations one
 /// window's drawers run.
 ///
@@ -296,9 +309,19 @@ pub struct SftpExtraOperations {
     pub open_file_for_edit: SftpOpenFileForEdit,
     /// Saves the built-in editor's content over its remote file.
     pub save_edited_file: SftpSaveEditedFile,
+    /// Whether the platform can report the folder a drag-out was dropped on.
+    pub supports_drag_out: bool,
+    /// Starts a native drag of remote rows.
+    pub start_drag_out: SftpStartDragOut,
+    /// Lists a drop target again once a drag-out's download ends.
+    pub refresh_drop_folder: SftpRefreshDropFolder,
 }
 
 impl SftpExtraOperations {
+    /// Whether the platform can report the folder a drag-out was dropped on.
+    pub fn supports_drag_out(&self) -> bool {
+        self.supports_drag_out
+    }
     /// Builds the operations that talk to a real server.
     pub fn live(services: Arc<AppServices>) -> Self {
         Self {
@@ -315,7 +338,10 @@ impl SftpExtraOperations {
             external_edit_stop: live::live_external_edit_stop(Arc::clone(&services)),
             external_edit_reveal: live::live_external_edit_reveal(Arc::clone(&services)),
             open_file_for_edit: live::live_open_file_for_edit(Arc::clone(&services)),
-            save_edited_file: live::live_save_edited_file(services),
+            save_edited_file: live::live_save_edited_file(Arc::clone(&services)),
+            supports_drag_out: cfg!(any(target_os = "macos", target_os = "windows")),
+            start_drag_out: live::live_start_drag_out(Arc::clone(&services)),
+            refresh_drop_folder: live::live_refresh_drop_folder(Arc::clone(&services)),
         }
     }
 
@@ -338,6 +364,9 @@ impl SftpExtraOperations {
             external_edit_reveal: Arc::new(|_| unavailable::<()>()),
             open_file_for_edit: Arc::new(|_| unavailable::<SftpEditableFile>()),
             save_edited_file: Arc::new(|_| unavailable::<SftpSaveEditedFileResult>()),
+            supports_drag_out: false,
+            start_drag_out: Arc::new(|_| unavailable::<DragOutResult>()),
+            refresh_drop_folder: Arc::new(|_| unavailable::<()>()),
         }
     }
 }

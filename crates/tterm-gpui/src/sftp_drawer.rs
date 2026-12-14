@@ -14,6 +14,7 @@ pub mod controller;
 mod dialog_actions;
 pub mod dialog_state;
 pub mod dialogs;
+pub mod drag_out;
 pub mod edit_state;
 pub(crate) mod external_edits_menu;
 pub mod external_state;
