@@ -274,7 +274,7 @@ impl Prototype {
         let owner = cx.entity_id();
         let workspace = cx.weak_entity();
         let armed = source.is_some_and(|source| self.splits.can_split(source, tab_id));
-        let header = self.connection_header(tab_id, cx);
+        let header = self.connection_header(tab_id, frame.look.background_alpha, cx);
         let drawer_open = self.sftp_drawer_open_for(tab_id, cx);
         let restore = self
             .connection_header_restore(tab_id, cx)

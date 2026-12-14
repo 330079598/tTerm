@@ -17,6 +17,7 @@ use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::keymap::actions::KeymapActionId;
+use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_ui::components::icons::{ACTIVITY, GLOBE, PIN, PIN_OFF, ROTATE_CCW, ROUTE, icon};
 use tterm_ui::components::spinner::{WorkingStyle, spinner};
 use tterm_ui::tokens::color::Hsl;
@@ -28,6 +29,7 @@ use super::super::binding::scoped::ConnectionState;
 use super::connection_progress::{connection_display, progress_label};
 use super::generation::GenerationKind;
 use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab};
+use crate::app_window::theme;
 
 /// The pinned strip's root, whose background closes an open drawer.
 pub(super) const HEADER_ID: &str = "connection-header";
@@ -56,6 +58,62 @@ const HEADER_HEIGHT: f32 = 28.0;
 const ACTION_HEIGHT: f32 = 22.0;
 /// The size Lucide draws an action's icon at.
 const ACTION_ICON_SIZE: f32 = 14.0;
+
+/// The colors an SSH strip and its restore chip paint with, derived from the
+/// tab's terminal palette so the strip blends into the pane below it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct HeaderPalette {
+    /// The strip's background, the terminal background at the pane's alpha.
+    pub(super) background: Hsla,
+    /// The connection's primary text.
+    pub(super) foreground: Hsla,
+    /// Labels and icons that should recede behind the connection name.
+    pub(super) muted: Hsla,
+    /// The dot that separates two details.
+    pub(super) separator: Hsla,
+    /// The background an action takes under the pointer.
+    pub(super) action_hover: Hsla,
+    /// The border an action takes under the pointer.
+    pub(super) action_hover_border: Hsla,
+    /// The accent of an active action.
+    pub(super) primary: Hsla,
+    /// The status color of a connected session.
+    pub(super) success: Hsla,
+    /// The status color of a connecting session.
+    pub(super) warning: Hsla,
+    /// The status color of a disconnected or failed session.
+    pub(super) destructive: Hsla,
+}
+
+impl HeaderPalette {
+    /// Derives the strip's colors from a palette and the theme that supplies
+    /// its semantic status colors.
+    fn from_palette(palette: &TerminalPalette, colors: Colors, background_alpha: f32) -> Self {
+        let background = terminal_hsla(palette.background);
+        let foreground = terminal_hsla(palette.foreground);
+        Self {
+            background: background.alpha(background_alpha),
+            foreground,
+            muted: foreground.alpha(0.68),
+            separator: foreground.alpha(0.42),
+            action_hover: foreground.alpha(0.10),
+            action_hover_border: foreground.alpha(0.18),
+            primary: hsla(colors.primary, 1.0),
+            success: hsla(colors.success, 1.0),
+            warning: hsla(colors.warning, 1.0),
+            destructive: hsla(colors.destructive, 1.0),
+        }
+    }
+
+    /// The color the strip paints one connection state with.
+    fn state_color(&self, state: ConnectionState) -> Hsla {
+        match state {
+            ConnectionState::Connected => self.success,
+            ConnectionState::Connecting | ConnectionState::Reconnecting => self.warning,
+            ConnectionState::Disconnected | ConnectionState::Error => self.destructive,
+        }
+    }
+}
 
 /// The connection and generation kind a Reconnect press opens for a tab.
 ///
@@ -87,6 +145,7 @@ impl Prototype {
     pub(super) fn connection_header(
         &self,
         tab_id: usize,
+        background_alpha: f32,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let tab = self.tabs.get(tab_id)?;
@@ -95,7 +154,30 @@ impl Prototype {
             return None;
         }
         let connection = binding.sftp_connection()?;
-        Some(self.render_connection_header(tab_id, binding, &connection, cx))
+        let palette = self.connection_header_palette(tab, background_alpha, cx);
+        Some(self.render_connection_header(tab_id, binding, &connection, palette, cx))
+    }
+
+    /// The strip's colors, taken from the tab's terminal palette. A
+    /// connection theme that resolves also supplies the semantic status
+    /// colors, so an active action and the state dot belong to the same theme
+    /// as the pane; without one they stay on the window theme.
+    pub(super) fn connection_header_palette(
+        &self,
+        tab: &WindowTab,
+        background_alpha: f32,
+        cx: &App,
+    ) -> HeaderPalette {
+        let palette = self.tab_palette(&tab.saved, cx);
+        let config = self.factory.config.read(cx);
+        let resolved = tab
+            .saved
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.terminal_theme.as_deref())
+            .and_then(|theme_id| theme::resolve_theme_id(theme_id, config.custom_themes()));
+        let colors = resolved.map_or(self.ui.theme.colors, |resolved| resolved.ui.colors);
+        HeaderPalette::from_palette(&palette, colors, background_alpha)
     }
 
     /// The floating chip an unpinned SSH header leaves behind, which pins the
@@ -110,7 +192,7 @@ impl Prototype {
         if self.connection_header_pinned(tab) {
             return None;
         }
-        let colors = self.ui.theme.colors;
+        let palette = self.connection_header_palette(tab, 1.0, cx);
         let label: SharedString = self
             .header_text(cx, keys::sftp::SESSION_CONNECTION_INFO)
             .into();
@@ -128,20 +210,20 @@ impl Prototype {
                 .px(px(10.0))
                 .rounded_full()
                 .border(px(1.0))
-                .border_color(hsla(colors.border, 1.0))
-                .bg(hsla(colors.background, 0.88))
+                .border_color(palette.foreground.alpha(0.18))
+                .bg(palette.background.alpha(0.88))
                 .text_size(px(12.0))
                 .font_weight(FontWeight(500.0))
-                .text_color(hsla(colors.muted_foreground, 1.0))
+                .text_color(palette.foreground.alpha(0.72))
                 .cursor_pointer()
                 .role(Role::Button)
                 .aria_label(label.clone())
                 .hover(move |chip| {
-                    chip.bg(hsla(colors.background, 1.0))
-                        .text_color(hsla(colors.foreground, 1.0))
-                        .border_color(hsla(colors.muted_foreground, 0.45))
+                    chip.bg(palette.background)
+                        .text_color(palette.foreground)
+                        .border_color(palette.foreground.alpha(0.38))
                 })
-                .child(icon(PIN, hsla(colors.muted_foreground, 1.0), 14.0))
+                .child(icon(PIN, palette.foreground.alpha(0.72), 14.0))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -158,6 +240,7 @@ impl Prototype {
         tab_id: usize,
         binding: &Rc<TabBinding>,
         connection: &PtyConnectionOptions,
+        palette: HeaderPalette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let scoped = binding.scoped_state();
@@ -170,14 +253,15 @@ impl Prototype {
         div()
             .id(HEADER_ID)
             .debug_selector(|| HEADER_ID.to_string())
+            .bg(palette.background)
             .flex_none()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            // `TerminalShell.css` gives the strip a transparent background, no
-            // bottom border and a 28 px minimum height, inset 12 px left and
-            // 10 px right.
+            // `TerminalShell.css` gives the strip a 28 px minimum height and
+            // 12 px left and 10 px right insets. The background follows the
+            // tab's terminal palette so it meets the pane below without a seam.
             .min_h(px(HEADER_HEIGHT))
             .pl(px(12.0))
             .pr(px(10.0))
@@ -188,26 +272,26 @@ impl Prototype {
                 this.focus_pane(tab_id, window, cx);
                 this.close_active_sftp(window, cx);
             }))
-            .child(self.connection_summary(summary, cx))
-            .child(self.connection_actions(tab_id, connection, cx))
+            .child(self.connection_summary(summary, palette, cx))
+            .child(self.connection_actions(tab_id, connection, palette, cx))
     }
 
     /// The state mark and the connection's text: its protocol, address and
     /// state, then its details or the progress label while the connection
     /// opens.
-    fn connection_summary(&self, summary: ConnectionSummary<'_>, cx: &App) -> Div {
+    fn connection_summary(
+        &self,
+        summary: ConnectionSummary<'_>,
+        palette: HeaderPalette,
+        cx: &App,
+    ) -> Div {
         let ConnectionSummary {
             tab_id,
             connection,
             state,
             progress,
         } = summary;
-        let colors = self.ui.theme.colors;
-        let state_color = hsla(connection_state_color(state, colors), 1.0);
-        let muted = hsla(colors.muted_foreground, 1.0);
-        // React draws the separator with the neighbour's `::before` in the
-        // muted foreground at 55 %.
-        let separator = hsla(colors.muted_foreground, 0.55);
+        let state_color = palette.state_color(state);
         let state_label: SharedString = self.header_text(cx, connection_state_key(state)).into();
         let state_mark = self.connection_state_mark(tab_id, state, state_color, &state_label, cx);
         let latency = progress.and_then(|progress| progress.network_latency_ms);
@@ -222,7 +306,7 @@ impl Prototype {
                     .flex_none()
                     .text_size(px(10.0))
                     .font_weight(FontWeight(700.0))
-                    .text_color(muted)
+                    .text_color(palette.muted)
                     .child("SSH"),
             )
             .child(
@@ -231,7 +315,7 @@ impl Prototype {
                     .truncate()
                     .text_size(px(11.0))
                     .font_weight(FontWeight(500.0))
-                    .text_color(hsla(colors.foreground, 1.0))
+                    .text_color(palette.foreground)
                     .child(primary),
             )
             .child(
@@ -260,8 +344,13 @@ impl Prototype {
         for (index, detail) in details.into_iter().enumerate() {
             if index > 0 {
                 // React draws a 3 px dot before every detail after the first.
-                secondary_row = secondary_row
-                    .child(div().flex_none().size(px(3.0)).rounded_full().bg(separator));
+                secondary_row = secondary_row.child(
+                    div()
+                        .flex_none()
+                        .size(px(3.0))
+                        .rounded_full()
+                        .bg(palette.separator),
+                );
             }
             let showing_progress = progress_text.is_some();
             let selector = if showing_progress {
@@ -282,7 +371,7 @@ impl Prototype {
                     .max_w(px(max_width))
                     .truncate()
                     .text_size(px(10.0))
-                    .text_color(muted)
+                    .text_color(palette.muted)
                     .child(detail),
             );
         }
@@ -395,9 +484,9 @@ impl Prototype {
         &self,
         tab_id: usize,
         connection: &PtyConnectionOptions,
+        palette: HeaderPalette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let colors = self.ui.theme.colors;
         let jumps = connection.jump_hosts.len();
         let mut actions = div().flex_none().flex().items_center().gap(px(2.0));
         if jumps > 0 {
@@ -420,34 +509,48 @@ impl Prototype {
                     .px(px(5.0))
                     .text_size(px(10.0))
                     .font_weight(FontWeight(600.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .text_color(palette.muted)
                     .aria_label(route_label)
                     .tooltip(move |window, cx| {
                         Tooltip::new(route_tooltip.clone()).build(window, cx)
                     })
-                    .child(icon(ROUTE, hsla(colors.muted_foreground, 1.0), 13.0))
+                    .child(icon(ROUTE, palette.muted, 13.0))
                     .child(format!("{jumps}")),
             );
         }
         let reconnect_label = self.header_text(cx, keys::sftp::SESSION_RECONNECT);
         actions = actions.child(
-            self.connection_action(RECONNECT_ID, &reconnect_label, None, ROTATE_CCW, false)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.reconnect_tab(tab_id, cx);
-                })),
+            self.connection_action(
+                RECONNECT_ID,
+                &reconnect_label,
+                None,
+                ROTATE_CCW,
+                false,
+                palette,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.reconnect_tab(tab_id, cx);
+            })),
         );
         let sftp_label = self.header_text(cx, keys::sftp::TITLE);
         let sftp_hint = self.shortcut_hint(&sftp_label, KeymapActionId::SftpToggle);
         actions = actions.child(
             // React never marks SFTP as active: the drawer covers the pane,
             // and Monitor is the only action that keeps a pressed look.
-            self.connection_action(SFTP_BUTTON_ID, &sftp_label, Some(sftp_hint), GLOBE, false)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.focus_pane(tab_id, window, cx);
-                    this.toggle_active_sftp(window, cx);
-                })),
+            self.connection_action(
+                SFTP_BUTTON_ID,
+                &sftp_label,
+                Some(sftp_hint),
+                GLOBE,
+                false,
+                palette,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.focus_pane(tab_id, window, cx);
+                this.toggle_active_sftp(window, cx);
+            })),
         );
         // Only a tab that owns a monitor can show it; the button is the same
         // toggle the WebView's header offers between SFTP and Unpin.
@@ -465,6 +568,7 @@ impl Prototype {
                     None,
                     ACTIVITY,
                     monitor_visible,
+                    palette,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -474,7 +578,7 @@ impl Prototype {
         }
         let unpin_label = self.header_text(cx, keys::sftp::SESSION_UNPIN);
         actions.child(
-            self.connection_action(UNPIN_ID, &unpin_label, None, PIN_OFF, false)
+            self.connection_action(UNPIN_ID, &unpin_label, None, PIN_OFF, false, palette)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     set_connection_header_pinned(this, tab_id, false);
@@ -494,18 +598,15 @@ impl Prototype {
         hint: Option<String>,
         data: &'static [u8],
         active: bool,
+        palette: HeaderPalette,
     ) -> Stateful<Div> {
-        let colors = self.ui.theme.colors;
-        let primary = hsla(colors.primary, 1.0);
+        let primary = palette.primary;
         let tooltip = hint.unwrap_or_else(|| label.to_string());
         let label: SharedString = label.to_string().into();
         let (icon_color, text_color): (Hsla, Hsla) = if active {
             (primary, primary)
         } else {
-            (
-                hsla(colors.muted_foreground, 1.0),
-                hsla(colors.muted_foreground, 1.0),
-            )
+            (palette.muted, palette.muted)
         };
         let action = div()
             .id(id)
@@ -526,9 +627,9 @@ impl Prototype {
             // the foreground under the pointer.
             .hover(move |action| {
                 action
-                    .bg(hsla(colors.muted, 1.0))
-                    .border_color(hsla(colors.border, 1.0))
-                    .text_color(hsla(colors.foreground, 1.0))
+                    .bg(palette.action_hover)
+                    .border_color(palette.action_hover_border)
+                    .text_color(palette.foreground)
             })
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .child(
@@ -536,26 +637,22 @@ impl Prototype {
                     .data(data)
                     .size(px(ACTION_ICON_SIZE))
                     .text_color(icon_color)
-                    .group_hover(id, move |style| {
-                        style.text_color(hsla(colors.foreground, 1.0))
-                    }),
+                    .group_hover(id, move |style| style.text_color(palette.foreground)),
             )
             .child(
                 div()
                     .text_size(px(11.0))
                     .font_weight(FontWeight(500.0))
                     .text_color(text_color)
-                    .group_hover(id, move |label| {
-                        label.text_color(hsla(colors.foreground, 1.0))
-                    })
+                    .group_hover(id, move |label| label.text_color(palette.foreground))
                     .child(label),
             );
         if active {
             action
-                .bg(hsla(colors.primary, 0.12))
-                .border_color(hsla(colors.primary, 0.32))
+                .bg(primary.alpha(0.12))
+                .border_color(primary.alpha(0.32))
         } else {
-            action.border_color(hsla(colors.primary, 0.0))
+            action.border_color(primary.alpha(0.0))
         }
     }
 
@@ -639,6 +736,16 @@ struct ConnectionSummary<'a> {
     /// The latest SSH phase, which the secondary line renders while a
     /// connection opens.
     progress: Option<&'a SshConnectionProgressPayload>,
+}
+
+/// Converts a shared terminal palette color to GPUI's normalized color type.
+fn terminal_hsla(color: Rgba) -> Hsla {
+    Hsla::from(gpui_kit::Rgba {
+        r: f32::from(color.r) / 255.0,
+        g: f32::from(color.g) / 255.0,
+        b: f32::from(color.b) / 255.0,
+        a: f32::from(color.a) / 255.0,
+    })
 }
 
 /// Pins or unpins the strip of `tab_id` on its saved record.
