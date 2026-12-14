@@ -33,7 +33,7 @@
 
 ### 2.1 GPUI 当前页面集合
 
-当前工作树里有 12 个可操作的页签，都不等于整页对齐：
+当前工作树里**全部 14 个设置页**均已可操作并接入侧栏与设置搜索（都不等于整页视觉对齐）：
 
 | 页面           | GPUI 状态                                                          | 实际内容                                                                                                                                                                                                                                                                                                                                                                  | 说明                                                                                                                                                                                                                   |
 | -------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,11 +46,13 @@
 | highlight      | 局部（P4-19）                                                      | 启用/默认规则组/备用屏开关、规则组工具栏（选择、新建、重命名、复制、删除、恢复内置）、规则列表（选择、启停、上下移、删除、新增）、规则编辑（keyword/regex、区分大小写、全词、非法正则、None/16 色/hex）、使用当前终端调色板的可编辑实时预览                                                                                                                               | `keyword_highlight_file.rs` 单字段原子落盘并保留未知键；跨端桌面读写与整页视觉待补；见 [P4-19 / P2-16](reports/P4-19-P2-16.md)                                                                                         |
 | notifications  | 局部（P4-20、P4-26，`8d95a94e`）                                   | 通知总开关、声音开关与内置/自定义音频选择/导入/试听、提示框上限 1–5、发送测试通知、权限告警条、命令完成开关与最短时长 1–3600 s、本机命令标记警告与跳转、终端请求开关、铃声样式/通知、4 个 AI Agent 安装/卸载/配置目录与等待/完成开关                                                                                                                                      | `config/notification_file.rs` 13 字段原子落盘并保留未知键，接入 Experience 分组与 13 条设置搜索；跨端桌面互写、物理通知权限/音频与整页视觉待补；见 [P5-01 / P3-14 / P4-20 / P4-26](reports/P5-01-P3-14-P4-20-P4-26.md) |
 | keymap         | 局部（P4-21）                                                      | 6 个动作分组、逐项录制（录制时屏蔽全局分发）、Escape 取消、Backspace/Delete 解绑、冲突检测并指出占用动作、`tabs.switchToNth` 1–9 展开、CLI 冲突提示、清除/恢复单项/恢复全部                                                                                                                                                                                               | `keymap_file.rs` 单字段原子落盘并保留未知键；写入成功后路由器原位热更新；跨端桌面与整页视觉待补；见 [P4-21](reports/P4-21.md)                                                                                          |
+| logging        | 局部（P4-20、`e4f9d43f`、`a2033a02`）                              | 启用日志与记录输入开关、浏览日志入口、目录选择与打开、格式 raw/plain/both、纯文本时间戳、文件名模板与示例预览、单文件上限与压缩、保留天数与总容量清理、状态与磁盘占用刷新                                                                                                                                                                                                 | `config/logging_file.rs` 原子落盘并接入 Data & security 分组与设置搜索；跨端桌面互写与整页视觉待补                                                                                                                     |
 | data-migration | 局部（`7abd1fb7`）                                                 | 自动备份、导出、导入、历史、WebDAV 远程备份列表与操作、同步设置与密钥库解锁验证                                                                                                                                                                                                                                                                                           | 接入 Data & security 分组与设置搜索；真实旧数据升级与整页视觉待补                                                                                                                                                      |
 | security       | 局部（P4-18）                                                      | 存储模式直切、主密码/恢复密码、密钥库解锁/锁定/重试/重置、启动解锁开关、已保存密码 10 秒揭示与删除、统一身份验证重试、SSH 密钥 6 项行操作（含证书与 `usedBy` 删除警告）、已知主机搜索与删除、顶部操作反馈条                                                                                                                                                               | 见 [P4-18 记录](status.md)；真实旧数据升级、跨端系统钥匙串与整页视觉待补                                                                                                                                               |
 | general        | 局部（`8f310b72`、`8d95a94e`、`5b782cb5`、`222cb2ad`）             | 语言卡片与即时切换、SFTP 起始目录/粘贴上传/外部编辑器选择与清除/外部上传 ask/auto、并行传输通道 1–16、上传/下载限速（KB/s & MB/s，0 不限，保存与启动即时应用）、ZMODEM 自动检测与下载目录、启动恢复（全部会话/终端内容/AI 续接）、关闭行为 ask/tray/quit、macOS 后台策略与变更重启提示、系统集成（Shell 命令与文件夹右键菜单）、维护区（清除会话数据确认+重启、打开关于） | `config/general_file.rs` 单字段原子落盘并接入全部设置搜索；仅 WebView 专有开发者工具不适用，跨端桌面互写与整页视觉待补                                                                                                 |
+| updates        | 局部（P4-25、P5-03、`d69de8b8`、`d804a75b`）                       | 更新渠道（Stable / Beta Dev 与当前徽标）、自动下载开关、自动检查频率与上次检查时间、手动检查（版本徽标、状态文案、Release Notes 安全渲染、下载进度条与字节格式化、检查/下载安装/安装/重启/重试动作）                                                                                                                                                                      | `config/updates_file.rs` 原子落盘并接入 Application 分组与全部 4 条搜索，同步窗口级 `UpdateManager`；真实更新源、跨端桌面互写与整页视觉待补                                                                            |
 
-侧栏按已接入页面分组显示（Workspace 的 `profile-groups`、`connection`、`proxies`；Experience 的 `appearance`、`Terminal`、`shells`、`highlight`、`notifications`、`keymap`；Data & security 的 `data-migration`、`security`；Application 的 `general`）；搜索只列出已接入设置项。因此“搜索能打开某页”不能当作该页实现。
+侧栏现已完整呈现四组全部 14 行（Workspace 3、Experience 6、Data & security 3、Application 2），搜索索引已覆盖全部 14 页；可操作不等于跨端互写或整页视觉对齐。
 
 ## 3. 总览
 
@@ -65,11 +67,11 @@
 | 7   | `highlight`      | [`HighlightSettingsTab.tsx`](../../src/components/SettingsDialog/HighlightSettingsTab.tsx)         | P4-19               | config                      | 局部（P4-19）                              | 待补     |
 | 8   | `notifications`  | [`NotificationSettingsTab.tsx`](../../src/components/SettingsDialog/NotificationSettingsTab.tsx)   | P4-20、P4-26        | config + 应用数据           | 局部（`8d95a94e`）                         | 待补     |
 | 9   | `keymap`         | [`KeymapSettingsTab.tsx`](../../src/components/SettingsDialog/KeymapSettingsTab.tsx)               | P4-21               | config                      | 局部（P4-21）                              | 待补     |
-| 10  | `logging`        | [`LoggingSettingsTab.tsx`](../../src/components/SettingsDialog/LoggingSettingsTab.tsx)             | P4-20               | config + 日志目录           | 无                                         | 待补     |
+| 10  | `logging`        | [`LoggingSettingsTab.tsx`](../../src/components/SettingsDialog/LoggingSettingsTab.tsx)             | P4-20               | config + 日志目录           | 局部（`e4f9d43f`、`a2033a02`）             | 待补     |
 | 11  | `data-migration` | [`DataMigrationSettingsTab.tsx`](../../src/components/SettingsDialog/DataMigrationSettingsTab.tsx) | P4-22、P4-23、P4-24 | SQLite + config + WebDAV    | 局部                                       | 待补     |
 | 12  | `security`       | [`SecuritySettingsTab.tsx`](../../src/components/SettingsDialog/SecuritySettingsTab.tsx)           | P4-18               | 密钥库 + SQLite + config    | 局部（P4-18）                              | 待补     |
 | 13  | `general`        | [`GeneralSettingsTab.tsx`](../../src/components/SettingsDialog/GeneralSettingsTab.tsx)             | P4-16、P4-17、P4-26 | config                      | 局部（`8f310b72`、`8d95a94e`、`222cb2ad`） | 待补     |
-| 14  | `updates`        | [`UpdateSettingsTab.tsx`](../../src/components/SettingsDialog/UpdateSettingsTab.tsx)               | P4-25               | config + app state + 更新器 | 无                                         | 待补     |
+| 14  | `updates`        | [`UpdateSettingsTab.tsx`](../../src/components/SettingsDialog/UpdateSettingsTab.tsx)               | P4-25               | config + app state + 更新器 | 局部（`d69de8b8`、`d804a75b`）             | 待补     |
 
 ## 4. 逐页清单
 
@@ -241,8 +243,8 @@
 
 - **迁移卡**：P4-20。
 - **React**：[`LoggingSettingsTab.tsx`](../../src/components/SettingsDialog/LoggingSettingsTab.tsx)、[`logNameTemplate.ts`](../../src/components/SettingsDialog/logNameTemplate.ts)、[`useTerminalLogStatus.ts`](../../src/components/SettingsDialog/useTerminalLogStatus.ts)。
-- **GPUI 交互**：无。GPUI 不读 `terminal_log_*`。
-- **双端存储**：`config.json`：`terminal_log_enabled`、`terminal_log_record_input`、`terminal_log_directory`、`terminal_log_format`、`terminal_log_plain_timestamps`、`terminal_log_name_template`、`terminal_log_max_file_size_mb`、`terminal_log_compress`、`terminal_log_retention_days`、`terminal_log_max_total_mb`；日志文件在所选目录；状态用 `get_terminal_log_status` 读取，操作用 `open_terminal_log_directory`、`retry_terminal_logging`；“浏览日志”跳到日志页。
+- **GPUI 交互**：局部（`e4f9d43f`、`a2033a02`）。`crates/tterm-gpui/src/config_state/logging.rs` 与 `settings_page/logging/` 已接入启用日志、记录输入、浏览日志入口、目录选择与打开、格式/时间戳/命名模板/单文件上限/压缩、保留清理与状态刷新，并纳入设置侧栏与搜索。
+- **双端存储**：`config.json`：`terminal_log_enabled`、`terminal_log_record_input`、`terminal_log_directory`、`terminal_log_format`、`terminal_log_plain_timestamps`、`terminal_log_name_template`、`terminal_log_max_file_size_mb`、`terminal_log_compress`、`terminal_log_retention_days`、`terminal_log_max_total_mb`（通过 `config/logging_file.rs` 原子落盘）；日志文件在所选目录；状态用 `get_terminal_log_status` 读取，操作用 `open_terminal_log_directory`、`retry_terminal_logging`；“浏览日志”打开 `LogLibrary`。
 - **视觉/证据**：待补。
 
 控件与动作：
@@ -324,9 +326,9 @@
 
 - **迁移卡**：P4-25（依赖 P5-03 更新器接口）。
 - **React**：[`UpdateSettingsTab.tsx`](../../src/components/SettingsDialog/UpdateSettingsTab.tsx)、[`src/lib/updater.ts`](../../src/lib/updater.ts)、[`UpdateReleaseNotes.tsx`](../../src/components/UpdateReleaseNotes.tsx)、[`AboutDialog`](../../src/components/AboutDialog/index.tsx)。
-- **GPUI 交互**：无。GPUI 不读更新配置，也没有更新器界面。
-- **双端存储**：`config.json`：`update_channel`、`auto_download_updates`、`update_check_frequency`；上次检查时间在 app state（`lastUpdateCheckAt`）；下载/安装与发布说明由更新器运行时提供。
-- **视觉/证据**：待补。依赖真实更新源与签名，自动化只能覆盖状态机与文案。
+- **GPUI 交互**：局部（`d69de8b8`、`d804a75b`）。`crates/tterm-gpui/src/updates_setting/` 与 `settings_page/updates.rs` 已接入 4 张卡片（更新渠道切换、自动下载开关、自动检查频率与上次检查时间、手动检查/版本徽标/Release Notes 安全渲染/下载进度条/检查/下载安装/安装/重启/重试动作）及全部 4 条设置搜索，并与窗口级 `UpdateManager` 及托盘 `CheckUpdates` 同步。
+- **双端存储**：`config.json`：`update_channel`、`auto_download_updates`、`update_check_frequency`（通过 `config/updates_file.rs` 单字段原子落盘）；上次检查时间在 app state（`lastUpdateCheckAt`）；下载/安装与发布说明由 `tterm-core/src/updater/native/` 与 `update_state::Updater` 提供。
+- **视觉/证据**：待补。已有 61 项核心 + 67 项 GPUI update 与 214 项 `settings_page` 自动测试；尚无真实更新源演练与整页视觉截图。
 
 控件与动作：
 
@@ -355,7 +357,7 @@
 ## 6. 共同待补与风险
 
 1. **写整份配置会覆盖另一端的改动。** React 的 `saveConfig` 把内存中的整份 `AppConfig` 发给 `save_config`；GPUI 的回滚行数、Shell、布局模板保存则先读最新文件再只改自己负责的字段或条目。后者不会覆盖前者，但前者在旧快照上保存会覆盖 GPUI 刚写入的值。字体/终端页一次保存 18 个字段，最容易出现“改了终端回滚行数，另一端保存字体页又把它改回去”。每页验收时要包含一次跨端写入后重开的检查。
-2. **侧栏与搜索不是完整索引。** GPUI 侧栏只列已实现的 12 行（Workspace 3、Experience 6、Data & security 2、Application 1），搜索只列已实现条目；其余 2 页在 React 的搜索索引中可搜到，但 GPUI 不列。
+2. **全部 14 页已接入侧栏与搜索，但仍缺整页视觉与跨端互写实测。** GPUI 侧栏现已完整列出 14 行（Workspace 3、Experience 6、Data & security 3、Application 2）并覆盖共享搜索索引；但“可搜到、可操作”不等于跨端桌面读写与整页视觉通过。
 3. **Shell 页只交付自定义条目子集。** 已提交 `9eb24d8b`；双客户端桌面读写与同状态整页截图仍待补。
 4. **视觉证据只有一页且只是局部。** Terminal 页的对比只覆盖标题/搜索区与回滚字段，且已知侧栏集合、字体宽度、步进器、Save 位置差异；General 只有 React 参照屏，没有 GPUI 截图；其余 12 页连参照屏也没有。每页至少需要默认态 + 空/错误/禁用态 + 平台条件态，不能只截默认页。
 5. **平台专有条件没有自动证据。** 窗口模糊与材质、后台策略、系统钥匙串与系统解锁、系统集成菜单、目录/文件选择器、更新器、通知权限，都需要在 macOS 与 Windows 上人工核对；Linux 按项目现状另记。本文不把这些列为已验。
