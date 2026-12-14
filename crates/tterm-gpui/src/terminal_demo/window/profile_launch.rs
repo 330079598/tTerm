@@ -1,10 +1,11 @@
-//! Loads and opens confirmed saved SSH profiles without blocking the window.
+//! Loads and opens confirmed saved SSH and serial profiles without blocking
+//! the window.
 
 use gpui_kit::{Context, Task, Window};
 use tterm_core::connections::quick_connect::QuickConnection;
 use tterm_core::profiles::launch::{
-    SavedSshLaunch, SavedSshLaunchError, SavedSshProfileSummary, load_saved_ssh_launch,
-    load_saved_ssh_profile_summaries,
+    SavedProfileLaunch, SavedProfileLaunchError, SavedProfileSummary, load_saved_profile_launch,
+    load_saved_profile_summaries,
 };
 use tterm_core::services::AppServices;
 
@@ -13,15 +14,15 @@ use super::{Prototype, TabLaunch};
 const ALREADY_OPENING: &str = "That saved connection is already opening.";
 
 /// Reads only display metadata on the blocking pool.
-pub(super) async fn load_saved_ssh_profiles(
+pub(super) async fn load_saved_profiles(
     services: &AppServices,
-) -> Result<Vec<SavedSshProfileSummary>, String> {
+) -> Result<Vec<SavedProfileSummary>, String> {
     services
         .shared
         .runtime
-        .spawn_blocking(load_saved_ssh_profile_summaries)
+        .spawn_blocking(load_saved_profile_summaries)
         .await
-        .map_err(|error| format!("Failed to read saved SSH profiles: {error}"))?
+        .map_err(|error| format!("Failed to read saved connection profiles: {error}"))?
 }
 
 impl Prototype {
@@ -69,10 +70,11 @@ impl Prototype {
     /// Opens a prepared launch in one new tab without changing existing panes.
     pub(super) fn open_saved_profile_launch(
         &mut self,
-        launch: SavedSshLaunch,
+        launch: impl Into<SavedProfileLaunch>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<usize> {
+        let launch = launch.into();
         self.tabs.next_id()?;
         let previous = self.leave_overlay_pages(cx);
         let saved_id = self.next_saved_id();
@@ -117,39 +119,45 @@ impl Prototype {
     }
 }
 
-async fn load_launch(services: &AppServices, profile_id: String) -> Result<SavedSshLaunch, String> {
+async fn load_launch(
+    services: &AppServices,
+    profile_id: String,
+) -> Result<SavedProfileLaunch, String> {
     services
         .shared
         .runtime
-        .spawn_blocking(move || load_saved_ssh_launch(&profile_id))
+        .spawn_blocking(move || load_saved_profile_launch(&profile_id))
         .await
-        .map_err(|error| format!("Failed to read the saved SSH profile: {error}"))?
+        .map_err(|error| format!("Failed to read the saved connection profile: {error}"))?
         .map_err(saved_launch_error)
 }
 
-fn saved_launch_error(error: SavedSshLaunchError) -> String {
+fn saved_launch_error(error: SavedProfileLaunchError) -> String {
     match error {
-        SavedSshLaunchError::NotFound => {
+        SavedProfileLaunchError::NotFound => {
             "The saved connection no longer exists. Choose another saved connection.".to_string()
         }
-        SavedSshLaunchError::NotSsh => {
-            "The selected saved connection is not an SSH connection.".to_string()
+        SavedProfileLaunchError::UnsupportedType => {
+            "The selected saved connection is not an SSH or serial connection.".to_string()
         }
-        SavedSshLaunchError::Unavailable(error) => error,
+        SavedProfileLaunchError::Unavailable(error) => error,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::saved_launch_error;
-    use tterm_core::profiles::launch::SavedSshLaunchError;
+    use tterm_core::profiles::launch::SavedProfileLaunchError;
 
     #[test]
     fn launch_errors_say_what_the_user_can_do_next() {
-        assert!(saved_launch_error(SavedSshLaunchError::NotFound).contains("no longer exists"));
-        assert!(saved_launch_error(SavedSshLaunchError::NotSsh).contains("not an SSH"));
+        assert!(saved_launch_error(SavedProfileLaunchError::NotFound).contains("no longer exists"));
+        assert!(
+            saved_launch_error(SavedProfileLaunchError::UnsupportedType)
+                .contains("not an SSH or serial")
+        );
         assert_eq!(
-            saved_launch_error(SavedSshLaunchError::Unavailable(
+            saved_launch_error(SavedProfileLaunchError::Unavailable(
                 "profile data is corrupt".to_string()
             )),
             "profile data is corrupt"

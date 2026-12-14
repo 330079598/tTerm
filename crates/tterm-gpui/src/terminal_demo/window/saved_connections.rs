@@ -1,4 +1,4 @@
-//! The singleton saved-SSH profile picker and its connection editor.
+//! The singleton saved-connection profile picker and its connection editor.
 //!
 //! Reading and selecting only change this overlay. A profile connects when the
 //! user presses Open or Enter, clicks a row's Connect action or double-clicks
@@ -16,6 +16,8 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::profiles::launch::SavedProfileSummary;
+#[cfg(test)]
 use tterm_core::profiles::launch::SavedSshProfileSummary;
 use tterm_core::services::AppServices;
 use tterm_ui::tokens::theme::Theme;
@@ -79,11 +81,11 @@ pub(super) struct SavedConnectionsUi {
     workspace: WeakEntity<Prototype>,
     services: Arc<AppServices>,
     #[cfg(test)]
-    injected: Option<Result<Vec<SavedSshProfileSummary>, String>>,
+    injected: Option<Result<Vec<SavedProfileSummary>, String>>,
     locale: Entity<Locale>,
     theme: Theme,
     focus_handle: FocusHandle,
-    profiles: Vec<SavedSshProfileSummary>,
+    profiles: Vec<SavedProfileSummary>,
     selected_id: Option<String>,
     open: bool,
     loading: bool,
@@ -123,6 +125,10 @@ pub(super) struct SavedConnectionsUi {
     injected_editor_load: Option<Result<profile::ProfileDraft, String>>,
     #[cfg(test)]
     injected_editor_save: Option<Result<String, String>>,
+    /// The port list the next serial editor read delivers instead of the
+    /// machine's own, so a test needs no serial hardware.
+    #[cfg(test)]
+    injected_serial_ports: Option<Result<Vec<tterm_core::serial::SerialPortEntry>, String>>,
     /// The answer the next saved-profile open reports without dialling a host.
     #[cfg(test)]
     injected_profile_open: Option<Result<(), String>>,
@@ -199,6 +205,8 @@ impl SavedConnectionsUi {
             #[cfg(test)]
             injected_editor_save: None,
             #[cfg(test)]
+            injected_serial_ports: None,
+            #[cfg(test)]
             injected_profile_open: None,
             #[cfg(test)]
             last_opened_profile: None,
@@ -238,7 +246,7 @@ impl SavedConnectionsUi {
     }
 
     #[cfg(test)]
-    pub(super) fn profiles(&self) -> &[SavedSshProfileSummary] {
+    pub(super) fn profiles(&self) -> &[SavedProfileSummary] {
         &self.profiles
     }
 
@@ -383,7 +391,7 @@ impl SavedConnectionsUi {
             return;
         }
         let services = Arc::clone(&self.services);
-        let load = async move { profile_launch::load_saved_ssh_profiles(services.as_ref()).await };
+        let load = async move { profile_launch::load_saved_profiles(services.as_ref()).await };
         cx.spawn_in(window, async move |this, cx| {
             let result = load.await;
             let _ = cx.update(|window, app| {
@@ -398,7 +406,7 @@ impl SavedConnectionsUi {
     fn finish_load(
         &mut self,
         generation: u64,
-        result: Result<Vec<SavedSshProfileSummary>, String>,
+        result: Result<Vec<SavedProfileSummary>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -425,7 +433,7 @@ impl SavedConnectionsUi {
                 self.sync_group_focus(cx);
             }
             Err(error) => {
-                eprintln!("tterm-gpui: failed to read saved SSH profiles: {error}");
+                eprintln!("tterm-gpui: failed to read saved connection profiles: {error}");
                 self.profiles.clear();
                 self.listing.clear_profiles();
                 self.group_focus.clear();
@@ -615,7 +623,9 @@ impl SavedConnectionsUi {
                     }
                     this.opening = false;
                     if let Err(error) = result {
-                        eprintln!("tterm-gpui: failed to open the saved SSH profile: {error}");
+                        eprintln!(
+                            "tterm-gpui: failed to open the saved connection profile: {error}"
+                        );
                         this.error = Some(this.text(cx, keys::SAVED_CONNECTIONS_OPEN_FAILED));
                         if reload_on_failure {
                             this.loading = true;
@@ -643,13 +653,33 @@ impl SavedConnectionsUi {
         &mut self,
         result: Result<Vec<SavedSshProfileSummary>, String>,
     ) {
-        self.injected = Some(result);
+        self.injected = Some(as_connection_summaries(result));
     }
 
     #[cfg(test)]
     pub(super) fn set_profiles_for_test(
         &mut self,
         result: Result<Vec<SavedSshProfileSummary>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_connection_profiles_for_test(as_connection_summaries(result), cx);
+    }
+
+    /// Answers the next read with a list that already mixes SSH and serial
+    /// summaries, leaving the list in sight untouched.
+    #[cfg(test)]
+    pub(super) fn set_next_connection_load_for_test(
+        &mut self,
+        result: Result<Vec<SavedProfileSummary>, String>,
+    ) {
+        self.injected = Some(result);
+    }
+
+    /// Delivers a list that already mixes SSH and serial summaries.
+    #[cfg(test)]
+    pub(super) fn set_connection_profiles_for_test(
+        &mut self,
+        result: Result<Vec<SavedProfileSummary>, String>,
         cx: &mut Context<Self>,
     ) {
         self.injected = Some(result);
@@ -661,4 +691,18 @@ impl SavedConnectionsUi {
         self.opening = false;
         cx.notify();
     }
+}
+
+/// Turns the SSH-only summaries a test installs into the mixed list the
+/// picker reads.
+#[cfg(test)]
+fn as_connection_summaries(
+    result: Result<Vec<SavedSshProfileSummary>, String>,
+) -> Result<Vec<SavedProfileSummary>, String> {
+    result.map(|profiles| {
+        profiles
+            .into_iter()
+            .map(SavedProfileSummary::from)
+            .collect()
+    })
 }

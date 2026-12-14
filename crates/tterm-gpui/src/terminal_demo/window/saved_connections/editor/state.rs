@@ -10,17 +10,17 @@
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, Subscription, Window};
 use tterm_core::config::tab_icons::TabIconStyle as SavedTabIconStyle;
-use tterm_core::connections::profile_groups::normalize_group_path;
-use tterm_core::proxy::ProxyChoice;
 use tterm_core::workspace::tab_icons::TabIconStyle;
 
 use super::super::SavedConnectionsUi;
 use super::super::profile::{
     AuthKind, DEFAULT_ENCODING, DEFAULT_HIGHLIGHT_SET, DEFAULT_KEEPALIVE_COUNT_MAX,
-    DEFAULT_KEEPALIVE_INTERVAL_SECS, DEFAULT_PORT, JumpHostDraft, ProfileDraft, TERMINAL_ENCODINGS,
+    DEFAULT_KEEPALIVE_INTERVAL_SECS, DEFAULT_PORT, ProfileDraft, ProfileKind,
 };
+use super::draft::{EditorValues, group_path_changed, normalize_encoding};
 use super::jump_hosts::state::JumpHostsEditorState;
 use super::proxy::ProxyEditorState;
+use super::serial::SerialEditorState;
 use super::test_connection::ConnectionTestState;
 use super::vault_keys::VaultKeysEditorState;
 use crate::tab_icon_picker::TabIconPicker;
@@ -44,6 +44,8 @@ pub(crate) struct EditorPlaceholders {
     pub(crate) sudo_password_fallback: String,
     /// What the login-script field says while it is empty.
     pub(crate) login_script: String,
+    /// What the manual serial-port field says while it is empty.
+    pub(crate) serial_port: String,
 }
 
 /// A field the editor holds an input for, so validation can focus it.
@@ -62,54 +64,18 @@ pub(crate) enum EditorField {
     KeepaliveInterval,
     KeepaliveCount,
     LoginScript,
-}
-
-/// The editable text and chosen options at the moment Save is pressed.
-pub(crate) struct EditorValues {
-    pub(crate) name: String,
-    pub(crate) host: String,
-    pub(crate) port: String,
-    pub(crate) username: String,
-    pub(crate) auth: AuthKind,
-    /// Write-only: what the user typed in this edit, never read back.
-    pub(crate) password: String,
-    pub(crate) remember_password: bool,
-    pub(crate) saved_password_available: bool,
-    pub(crate) ignore_saved_password: bool,
-    pub(crate) key_path: String,
-    pub(crate) key_passphrase: String,
-    pub(crate) certificate_path: String,
-    pub(crate) agent_forward: bool,
-    pub(crate) sudo_autofill: bool,
-    pub(crate) sudo_password: String,
-    pub(crate) clear_sudo_password: bool,
-    pub(crate) saved_sudo_password_available: bool,
-    /// Whether the saved jump-host chain is used for connections.
-    pub(crate) use_jump_host: bool,
-    /// The chain's hops in connection order, kept even while it is off.
-    pub(crate) jump_hosts: Vec<JumpHostDraft>,
-    /// Which proxy the first host is reached through.
-    pub(crate) proxy: ProxyChoice,
-    pub(crate) keepalive_interval_secs: String,
-    pub(crate) keepalive_count_max: String,
-    pub(crate) encoding: String,
-    pub(crate) terminal_theme: String,
-    pub(crate) highlight_set: String,
-    pub(crate) login_script: String,
-    pub(crate) ssh_shell_integration: Option<bool>,
-    pub(crate) session_log: Option<String>,
-    pub(crate) sftp_start_directory: Option<String>,
-    /// The icon and color this connection's tabs show, as the profile stores
-    /// them.
-    pub(crate) tab_icon: Option<SavedTabIconStyle>,
-    pub(crate) group_path: String,
-    pub(crate) group_changed: bool,
+    SerialPort,
+    SerialBaudRate,
 }
 
 /// One open editor. Dropping it drops every field's input state.
 pub(crate) struct Editor {
     /// `None` creates a profile; `Some` edits that exact saved id.
     pub(super) id: Option<String>,
+    /// Whether the form edits an SSH host or a serial port.
+    pub(super) kind: ProfileKind,
+    /// The serial port picker and its line settings.
+    pub(super) serial: SerialEditorState,
     /// Whether the loaded draft is a copy, so saving always creates a profile.
     pub(super) duplicate: bool,
     pub(super) name: Entity<InputState>,
@@ -224,6 +190,7 @@ impl Editor {
             state.set_value(DEFAULT_KEEPALIVE_COUNT_MAX.to_string(), window, cx);
         });
         let session = SessionEditorState::new(placeholders.login_script.clone(), window, cx);
+        let serial = SerialEditorState::new(placeholders.serial_port.clone(), window, cx);
         let mut vault_keys = VaultKeysEditorState::default();
         vault_keys.watch_main_key_path(&key_path, cx);
         let password_observer = Some(cx.observe(&password, |_, _, cx| cx.notify()));
@@ -236,6 +203,8 @@ impl Editor {
             );
         let editor = Self {
             id,
+            kind: ProfileKind::Ssh,
+            serial,
             duplicate: false,
             name,
             group_path,
@@ -294,6 +263,8 @@ impl Editor {
             && (self.auth != AuthKind::Password || !password.is_empty() || !self.remember_password);
         let session = self.session.values(cx);
         EditorValues {
+            kind: self.kind,
+            serial: self.serial.options(cx),
             name: text(&self.name),
             host: text(&self.host),
             port: text(&self.port),
@@ -338,6 +309,8 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<SavedConnectionsUi>,
     ) {
+        self.kind = draft.kind;
+        self.serial.apply(&draft.serial, window, cx);
         self.set_field(&self.name, draft.name.clone(), window, cx);
         self.loaded_group_path = draft.group_path.clone();
         self.set_field(&self.group_path, draft.group_path.clone(), window, cx);
@@ -418,6 +391,8 @@ impl Editor {
             EditorField::KeepaliveInterval => &self.keepalive_interval,
             EditorField::KeepaliveCount => &self.keepalive_count,
             EditorField::LoginScript => &self.session.login_script,
+            EditorField::SerialPort => &self.serial.port_path,
+            EditorField::SerialBaudRate => &self.serial.baud_rate,
         }
     }
 
@@ -484,6 +459,25 @@ impl Editor {
     }
 }
 
+/// The field that shows a model validation error, when this form has one.
+pub(super) fn editor_field_for_draft_field(
+    field: &super::super::profile::DraftField,
+) -> Option<EditorField> {
+    use super::super::profile::DraftField;
+    match field {
+        DraftField::Name => None,
+        DraftField::Host => Some(EditorField::Host),
+        DraftField::Port => Some(EditorField::Port),
+        DraftField::Username => Some(EditorField::Username),
+        DraftField::KeyPath => Some(EditorField::KeyPath),
+        DraftField::CertificatePath => Some(EditorField::CertificatePath),
+        DraftField::SerialPort => Some(EditorField::SerialPort),
+        DraftField::SerialBaudRate => Some(EditorField::SerialBaudRate),
+        DraftField::SerialDataBits | DraftField::SerialStopBits => None,
+        DraftField::JumpHosts | DraftField::JumpHost { .. } => None,
+    }
+}
+
 impl SavedConnectionsUi {
     /// Shows a draft error and moves the keyboard to the control it names:
     /// a top-level field, or the exact hop and field inside the chain.
@@ -494,8 +488,13 @@ impl SavedConnectionsUi {
         cx: &mut Context<Self>,
     ) {
         let super::super::profile::ValidationError { field, message } = error;
-        if let Some(field) = super::editor_field_for_draft_field(&field) {
-            let message = self.editor_field_message(cx, field);
+        if let Some(field) = editor_field_for_draft_field(&field) {
+            let message = match field {
+                // A serial error's own text names the port or the baud rate
+                // precisely; the shared labels would blur the two.
+                EditorField::SerialPort | EditorField::SerialBaudRate => message,
+                _ => self.editor_field_message(cx, field),
+            };
             self.fail_editor_field(field, message, window, cx);
             return;
         }
@@ -516,109 +515,9 @@ impl SavedConnectionsUi {
     }
 }
 
-/// The first field that stops a save, in the order the model validates them.
-pub(crate) fn invalid_field(values: &EditorValues) -> Option<EditorField> {
-    if values.host.is_empty() || has_whitespace_or_at(&values.host) {
-        return Some(EditorField::Host);
-    }
-    if values.username.is_empty() || has_whitespace_or_at(&values.username) {
-        return Some(EditorField::Username);
-    }
-    let port = normalized_port(values);
-    if port.parse::<u16>().ok().filter(|port| *port > 0).is_none() {
-        return Some(EditorField::Port);
-    }
-    if values.auth == AuthKind::Key {
-        if values.key_path.is_empty() {
-            return Some(EditorField::KeyPath);
-        }
-        if values
-            .certificate_path
-            .chars()
-            .any(|character| character.is_control())
-        {
-            return Some(EditorField::CertificatePath);
-        }
-    }
-    None
-}
-
-/// Builds the model draft from the values the form read, defaulting the port.
-pub(crate) fn build_draft(id: Option<String>, values: EditorValues) -> ProfileDraft {
-    let port = normalized_port(&values);
-    ProfileDraft {
-        id,
-        name: values.name,
-        host: values.host,
-        port,
-        username: values.username,
-        auth: values.auth,
-        password: values.password,
-        remember_password: values.remember_password,
-        saved_password_available: values.saved_password_available,
-        ignore_saved_password: values.ignore_saved_password,
-        agent_forward: values.agent_forward,
-        key_path: values.key_path,
-        key_passphrase: values.key_passphrase,
-        certificate_path: values.certificate_path,
-        sudo_autofill: values.sudo_autofill,
-        sudo_password: values.sudo_password,
-        clear_sudo_password: values.clear_sudo_password,
-        saved_sudo_password_available: values.saved_sudo_password_available,
-        use_jump_host: values.use_jump_host,
-        jump_hosts: values.jump_hosts,
-        proxy: values.proxy,
-        keepalive_interval_secs: values.keepalive_interval_secs,
-        keepalive_count_max: values.keepalive_count_max,
-        encoding: values.encoding,
-        terminal_theme: values.terminal_theme,
-        highlight_set: values.highlight_set,
-        login_script: values.login_script,
-        ssh_shell_integration: values.ssh_shell_integration,
-        session_log: values.session_log,
-        sftp_start_directory: values.sftp_start_directory,
-        tab_icon: values.tab_icon,
-        group_path: values.group_path,
-        group_changed: values.group_changed,
-    }
-}
-
-/// A stored charset label as one the form offers; anything else is UTF-8.
-pub(crate) fn normalize_encoding(value: &str) -> String {
-    let label = value.trim().to_ascii_lowercase();
-    TERMINAL_ENCODINGS
-        .iter()
-        .copied()
-        .find(|encoding| *encoding == label)
-        .unwrap_or(DEFAULT_ENCODING)
-        .to_string()
-}
-
-/// Whether a typed path names a different group than the one editing loaded.
-/// The shared rules make ` Prod /Web ` and `Prod / Web` the same group.
-pub(crate) fn group_path_changed(path: &str, loaded: &str) -> bool {
-    normalize_group_path(path) != normalize_group_path(loaded)
-}
-
-fn normalized_port(values: &EditorValues) -> String {
-    if values.port.is_empty() {
-        DEFAULT_PORT.to_string()
-    } else {
-        values.port.clone()
-    }
-}
-
 /// A stored login script on one line, for the form's single-line field.
 fn single_line_script(script: &str) -> String {
     script.replace(['\r', '\n'], " ")
-}
-
-/// Whether a host or user name holds text the model rejects.
-fn has_whitespace_or_at(value: &str) -> bool {
-    value.contains('@')
-        || value
-            .chars()
-            .any(|character| character.is_whitespace() || character.is_control())
 }
 
 /// The seven session choices the form edits, at the moment it reads them.

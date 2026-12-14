@@ -14,7 +14,8 @@ use super::super::{
     EDITOR_KEY_PATH_ID, EDITOR_SAVE_ID, EMPTY_NEW_BUTTON_ID, NEW_BUTTON_ID, OPEN_BUTTON_ID,
     ROW_DUPLICATE_PREFIX, SavedConnectionsUi,
 };
-use super::state::{EditorField, EditorValues, build_draft, group_path_changed, invalid_field};
+use super::draft::{EditorValues, build_draft, group_path_changed, invalid_field};
+use super::state::EditorField;
 use super::{
     EDITOR_AGENT_FORWARD_ID, EDITOR_AGENT_HINT_ID, EDITOR_AUTH_AGENT_ID,
     EDITOR_AUTH_INTERACTIVE_ID, EDITOR_BROWSE_CERTIFICATE_ID, EDITOR_BROWSE_KEY_ID,
@@ -209,6 +210,8 @@ fn clear_sudo_password_flag(harness: &Harness<'_>) -> bool {
 
 fn blank_values() -> EditorValues {
     EditorValues {
+        kind: super::super::profile::ProfileKind::Ssh,
+        serial: tterm_core::serial::settings::default_serial_options(),
         name: "Box".to_string(),
         host: "example.com".to_string(),
         port: "22".to_string(),

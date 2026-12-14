@@ -17,12 +17,13 @@ use super::super::{
     EDIT_BUTTON_ID, EDITOR_CANCEL_ID, EMPTY_NEW_BUTTON_ID, NEW_BUTTON_ID, OPEN_BUTTON_ID,
 };
 use super::SavedConnectionsUi;
+use super::draft::{EditorValues, build_draft};
 use super::session_view::{
     EDITOR_HIGHLIGHT_SET_ID, EDITOR_LOGIN_SCRIPT_ID, EDITOR_SESSION_ID, EDITOR_SESSION_LOG_ID,
     EDITOR_SFTP_START_DIRECTORY_ID, EDITOR_SHELL_INTEGRATION_ID, EDITOR_TAB_ICON_ID,
     EDITOR_TAB_ICON_PICKER_ID, EDITOR_TAB_ICON_TOGGLE_ID, EDITOR_TERMINAL_THEME_ID, SessionOption,
 };
-use super::state::{EditorField, build_draft};
+use super::state::EditorField;
 use super::test_connection::{
     ConnectionTestOutcome, EDITOR_TEST_FAILURE_ID, EDITOR_TEST_ID, EDITOR_TEST_SUCCESS_ID,
 };
@@ -202,7 +203,7 @@ fn focus_field(harness: &mut Harness<'_>, field: EditorField) {
 }
 
 /// The values Save would read from the open form.
-fn editor_values(harness: &Harness<'_>) -> super::state::EditorValues {
+fn editor_values(harness: &Harness<'_>) -> EditorValues {
     harness.visual.read(|cx| {
         picker(&harness.root, cx)
             .editor_values_for_test(cx)
@@ -809,7 +810,7 @@ fn a_saved_icon_and_the_picker_icon_describe_the_same_choice() {
 
 #[test]
 fn a_draft_writes_the_session_choices_the_form_reads() {
-    let values = super::state::EditorValues {
+    let values = EditorValues {
         terminal_theme: "ocean".to_string(),
         highlight_set: "off".to_string(),
         login_script: "cd /srv\nsudo -i".to_string(),
@@ -861,8 +862,10 @@ fn a_test_target_names_the_port_the_form_holds() {
 }
 
 /// The minimum values Save accepts, so a unit test can change one field.
-fn blank_values() -> super::state::EditorValues {
-    super::state::EditorValues {
+fn blank_values() -> EditorValues {
+    EditorValues {
+        kind: super::super::profile::ProfileKind::Ssh,
+        serial: tterm_core::serial::settings::default_serial_options(),
         name: "Box".to_string(),
         host: "example.com".to_string(),
         port: "22".to_string(),

@@ -22,7 +22,7 @@ use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::super::profile::{
-    DEFAULT_KEEPALIVE_COUNT_MAX, DEFAULT_KEEPALIVE_INTERVAL_SECS, TERMINAL_ENCODINGS,
+    DEFAULT_KEEPALIVE_COUNT_MAX, DEFAULT_KEEPALIVE_INTERVAL_SECS, ProfileKind, TERMINAL_ENCODINGS,
 };
 use super::super::view::status_line;
 use super::super::{
@@ -65,7 +65,11 @@ impl SavedConnectionsUi {
         } else {
             self.text(cx, keys::PROFILES_NEW_CONNECTION)
         };
-        let description = self.text(cx, keys::SAVED_CONNECTIONS_EDITOR_DESCRIPTION);
+        let description = if editor.kind == ProfileKind::Serial {
+            self.text(cx, keys::serial::EDITOR_DESCRIPTION)
+        } else {
+            self.text(cx, keys::SAVED_CONNECTIONS_EDITOR_DESCRIPTION)
+        };
         let dialog = div()
             .id(EDITOR_DIALOG_ID)
             .debug_selector(|| EDITOR_DIALOG_ID.to_string())
@@ -132,24 +136,36 @@ impl SavedConnectionsUi {
     }
 
     /// The scrolling body, split into the connection and the sign-in column.
+    /// A serial form has one column: a port has no sign-in method.
     fn editor_body(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
         editor: &Editor,
     ) -> Stateful<Div> {
+        let columns = if editor.kind == ProfileKind::Serial {
+            self.serial_editor_columns(cx, editor).into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(COLUMN_GAP))
+                .child(self.editor_connection_column(window, cx, editor))
+                .child(self.editor_auth_column(window, cx, editor))
+                .into_any_element()
+        };
         div()
             .id(EDITOR_BODY_ID)
             .debug_selector(|| EDITOR_BODY_ID.to_string())
             .flex_1()
             .min_h_0()
             .flex()
-            .items_start()
-            .gap(px(COLUMN_GAP))
+            .flex_col()
+            .gap(px(ROW_GAP))
             .overflow_y_scroll()
             .track_scroll(&editor.body_scroll)
-            .child(self.editor_connection_column(window, cx, editor))
-            .child(self.editor_auth_column(window, cx, editor))
+            .child(self.editor_kind_switcher(cx, editor))
+            .child(columns)
     }
 
     /// The address, the group and the options every sign-in method shares.
@@ -209,7 +225,7 @@ impl SavedConnectionsUi {
     }
 
     /// The group path field and the existing groups that match what it holds.
-    fn group_field(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+    pub(super) fn group_field(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
         let theme = self.theme;
         let label = self.text(cx, keys::CONNECTION_GROUP);
         let mut field = div().flex().flex_col().gap(px(6.0)).child(labeled_input(
@@ -313,10 +329,20 @@ impl SavedConnectionsUi {
 
     /// One chip per charset the backend resolves, with the selected one filled.
     fn encoding_field(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+        let description = self.text(cx, keys::CONNECTION_ENCODING_DESC);
+        self.encoding_field_with(cx, editor, description)
+    }
+
+    /// The charset chips with the description the form's kind gives them.
+    pub(super) fn encoding_field_with(
+        &self,
+        cx: &mut Context<Self>,
+        editor: &Editor,
+        description: String,
+    ) -> Div {
         let theme = self.theme;
         let colors = theme.colors;
         let label = self.text(cx, keys::CONNECTION_ENCODING);
-        let description = self.text(cx, keys::CONNECTION_ENCODING_DESC);
         let disabled = editor.saving;
         let mut chips = div()
             .id(EDITOR_ENCODING_ID)
@@ -454,12 +480,19 @@ impl SavedConnectionsUi {
             });
             actions = actions.child(connect_button);
         }
+        // A serial port is tested by opening it; the SSH connection test has
+        // nothing to dial for a port.
+        let test = if editor.kind == ProfileKind::Serial {
+            div()
+        } else {
+            self.editor_test_button(cx, editor)
+        };
         div()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(8.0))
-            .child(self.editor_test_button(cx, editor))
+            .child(test)
             .child(actions)
     }
 }

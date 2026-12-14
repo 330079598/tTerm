@@ -12,7 +12,7 @@ use tterm_core::connections::quick_launch::connection_options_for_quick;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::launch_dir::{LaunchDir, resolve_dir};
 use tterm_core::profiles::connection::connection_options_for_profile;
-use tterm_core::profiles::launch::SavedSshLaunch;
+use tterm_core::profiles::launch::SavedProfileLaunch;
 use tterm_core::profiles::types::SavedProfile;
 use tterm_core::workspace::tab::{ConnectionType, Tab, TabConnection, TabType, TerminalShellType};
 
@@ -150,7 +150,7 @@ pub(super) enum LaunchSource {
     Command(CommandSpec),
     Local(Box<PtyConnectionOptions>),
     SshProfile { selector: SshProfileSelector },
-    SavedSshProfile(Box<SavedSshLaunch>),
+    SavedProfile(Box<SavedProfileLaunch>),
     QuickConnection(Box<QuickConnection>),
     Unsupported { reason: String },
 }
@@ -179,7 +179,7 @@ impl TabLaunch {
             source,
             LaunchSource::Local(_)
                 | LaunchSource::SshProfile { .. }
-                | LaunchSource::SavedSshProfile(_)
+                | LaunchSource::SavedProfile(_)
         );
         Self {
             saved_id,
@@ -200,14 +200,18 @@ impl TabLaunch {
 
     /// A profile confirmed in the picker, with its connection already built
     /// from the isolated profile database.
-    pub(super) fn saved_profile(saved_id: impl Into<String>, launch: SavedSshLaunch) -> Self {
+    pub(super) fn saved_profile(
+        saved_id: impl Into<String>,
+        launch: impl Into<SavedProfileLaunch>,
+    ) -> Self {
         let saved_id = saved_id.into();
+        let launch = launch.into();
         let mut saved = launch.saved_tab.clone();
         saved.set_id(saved_id.clone());
         Self {
             saved_id,
             saved,
-            source: LaunchSource::SavedSshProfile(Box::new(launch)),
+            source: LaunchSource::SavedProfile(Box::new(launch)),
             may_resume_agent: true,
             restored: false,
             restored_history: None,
@@ -273,27 +277,33 @@ impl TabLaunch {
         }
     }
 
+    /// Whether this launch opens an SSH session. A saved serial profile opens
+    /// a port instead, so it takes the serial session path.
     pub(super) fn is_ssh(&self) -> bool {
-        matches!(
-            self.source,
+        match &self.source {
             LaunchSource::Command(CommandSpec::SshProfile { .. })
-                | LaunchSource::SshProfile { .. }
-                | LaunchSource::SavedSshProfile(_)
-                | LaunchSource::QuickConnection(_)
-        )
+            | LaunchSource::SshProfile { .. }
+            | LaunchSource::QuickConnection(_) => true,
+            LaunchSource::SavedProfile(launch) => launch.summary.connection_type == "ssh",
+            LaunchSource::Command(_)
+            | LaunchSource::Local(_)
+            | LaunchSource::Unsupported { .. } => false,
+        }
     }
 
     /// The stable saved profile a successful connection should credit.
     ///
     /// `saved_id` is the workspace tab id, not a profile id, so it must not be
     /// used for recents. A restored tab that only knew its profile by name
-    /// still gets the real id from the options resolved for this launch.
+    /// still gets the real id from the options resolved for this launch. A
+    /// saved serial profile keeps its id too, so its recents and identity work
+    /// the same way an SSH profile's do.
     pub(super) fn saved_profile_id(&self, options: &PtyConnectionOptions) -> Option<String> {
-        if !self.is_ssh() || options.connection_type.as_deref() != Some("ssh") {
+        if !matches!(options.connection_type.as_deref(), Some("ssh" | "serial")) {
             return None;
         }
         let from_source = match &self.source {
-            LaunchSource::SavedSshProfile(launch) => Some(launch.summary.id.clone()),
+            LaunchSource::SavedProfile(launch) => Some(launch.summary.id.clone()),
             LaunchSource::SshProfile {
                 selector: SshProfileSelector::Id(id),
             } => Some(id.clone()),
@@ -308,7 +318,11 @@ impl TabLaunch {
     }
 
     pub(super) fn search_kind(&self) -> &'static str {
-        if self.is_ssh() { "ssh" } else { "terminal" }
+        match &self.source {
+            LaunchSource::SavedProfile(launch) if launch.summary.is_serial() => "serial",
+            _ if self.is_ssh() => "ssh",
+            _ => "terminal",
+        }
     }
 
     pub(super) fn may_resume_agent(&self) -> bool {
@@ -350,7 +364,7 @@ impl TabLaunch {
             LaunchSource::Command(command) => command.connection_options(),
             LaunchSource::Local(options) => Ok(options.as_ref().clone()),
             LaunchSource::SshProfile { selector } => saved_ssh_profile(selector),
-            LaunchSource::SavedSshProfile(launch) => Ok(launch.connection.clone()),
+            LaunchSource::SavedProfile(launch) => Ok(launch.connection.clone()),
             LaunchSource::QuickConnection(connection) => {
                 Ok(connection_options_for_quick(connection))
             }

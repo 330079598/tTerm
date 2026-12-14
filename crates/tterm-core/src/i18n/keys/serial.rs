@@ -13,6 +13,8 @@ translation_keys! {
     CONNECTION_TYPE_TERMINAL => "connection.types.terminal",
     CONNECTION_TYPE_SSH => "connection.types.ssh",
     CONNECTION_TYPE_SERIAL => "connection.types.serial",
+    // What the saved-connection editor says when it edits a port.
+    EDITOR_DESCRIPTION => "savedConnections.editorSerialDescription",
     // The port picker and its settings.
     PORT => "connection.serial.port",
     CHOOSE_PORT => "connection.serial.choosePort",

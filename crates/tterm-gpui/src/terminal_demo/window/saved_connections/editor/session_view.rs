@@ -250,6 +250,31 @@ impl SavedConnectionsUi {
             .child(self.session_tab_icon_field(cx, editor))
     }
 
+    /// The session choices a serial connection shares with an SSH one: its
+    /// own terminal colors, keyword highlights and logging. A port has no login
+    /// script, shell integration or SFTP directory.
+    pub(super) fn editor_serial_session_section(
+        &self,
+        cx: &mut Context<Self>,
+        editor: &Editor,
+    ) -> Stateful<Div> {
+        let theme = self.theme;
+        let colors = theme.colors;
+        div()
+            .id(EDITOR_SESSION_ID)
+            .debug_selector(|| EDITOR_SESSION_ID.to_string())
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .p(px(8.0))
+            .rounded(px(6.0))
+            .border(px(1.0))
+            .border_color(hsla(colors.border, 1.0))
+            .child(self.session_theme_field(cx, editor))
+            .child(self.session_highlight_field(cx, editor))
+            .child(self.session_option_field(cx, editor, &SESSION_LOG_FIELD))
+    }
+
     /// The connection's own terminal theme, or the app theme.
     fn session_theme_field(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
         let theme = self.theme;

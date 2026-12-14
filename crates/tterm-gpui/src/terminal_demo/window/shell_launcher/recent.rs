@@ -18,12 +18,12 @@ use tterm_core::i18n::{
     keys,
     translate::{TranslationKey, TranslationRequest},
 };
-use tterm_core::profiles::launch::SavedSshProfileSummary;
+use tterm_core::profiles::launch::SavedProfileSummary;
 use tterm_core::services::AppServices;
 
 use super::{Locale, Prototype};
 
-type Profiles = Vec<SavedSshProfileSummary>;
+type Profiles = Vec<SavedProfileSummary>;
 
 /// How many recents the launcher lists, matching `RECENT_ITEMS_LIMIT` in
 /// `src/components/NewTabLauncher/launcherItems.ts`.
@@ -33,7 +33,7 @@ const RECENT_ITEMS_LIMIT: usize = 8;
 #[derive(Debug, PartialEq, Eq)]
 enum RecentEntry {
     Quick(RecentQuickConnectTarget),
-    Saved(SavedSshProfileSummary),
+    Saved(SavedProfileSummary),
 }
 
 /// What one opening of the Recent submenu shows: the merged rows, and the
@@ -392,7 +392,7 @@ fn load_from_storage(
 ) -> Task<Result<RecentMenuData, String>> {
     use tterm_core::connections::profile_recents::read_recent_profiles;
     use tterm_core::connections::quick_connect_recents::load_recent_quick_connect_targets;
-    use tterm_core::profiles::launch::load_saved_ssh_profile_summaries;
+    use tterm_core::profiles::launch::load_saved_profile_summaries;
 
     let task = services.shared.runtime.spawn_blocking(|| {
         let recents = read_recent_profiles()?;
@@ -403,7 +403,7 @@ fn load_from_storage(
             Vec::new()
         });
         Ok(recent_menu_data(
-            load_saved_ssh_profile_summaries()?,
+            load_saved_profile_summaries()?,
             recents,
             quick,
         ))
@@ -532,9 +532,10 @@ impl Fixture {
 mod tests {
     use super::*;
     use tterm_core::connections::quick_connect_recents::RecentQuickConnectJump;
+    use tterm_core::profiles::launch::SavedSshProfileSummary;
 
-    fn saved(id: &str, name: &str, host: &str) -> SavedSshProfileSummary {
-        SavedSshProfileSummary {
+    fn saved(id: &str, name: &str, host: &str) -> SavedProfileSummary {
+        SavedProfileSummary::from(SavedSshProfileSummary {
             id: id.into(),
             name: name.into(),
             username: Some("deploy".into()),
@@ -544,7 +545,7 @@ mod tests {
             auth_method: None,
             use_jump_host: None,
             jump_hosts: Vec::new(),
-        }
+        })
     }
 
     fn quick(host: &str, last_used_at: i64) -> RecentQuickConnectTarget {
@@ -565,16 +566,18 @@ mod tests {
     #[test]
     fn newest_eight_surviving_distinct_profiles_keep_their_stable_ids() {
         let profiles = (0..12)
-            .map(|n| SavedSshProfileSummary {
-                id: n.to_string(),
-                name: "same".into(),
-                host: None,
-                port: None,
-                username: None,
-                group_path: None,
-                auth_method: None,
-                use_jump_host: None,
-                jump_hosts: Vec::new(),
+            .map(|n| {
+                SavedProfileSummary::from(SavedSshProfileSummary {
+                    id: n.to_string(),
+                    name: "same".into(),
+                    host: None,
+                    port: None,
+                    username: None,
+                    group_path: None,
+                    auth_method: None,
+                    use_jump_host: None,
+                    jump_hosts: Vec::new(),
+                })
             })
             .collect();
         let recent = |id: usize, time| RecentProfile {

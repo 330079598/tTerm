@@ -15,8 +15,8 @@ use tterm_core::profiles::types::{ProfileGroup, SavedProfile};
 use super::persist::NormalizedDraft;
 use super::{
     AuthKind, DEFAULT_ENCODING, DEFAULT_HIGHLIGHT_SET, DEFAULT_KEEPALIVE_COUNT_MAX,
-    DEFAULT_KEEPALIVE_INTERVAL_SECS, DraftField, JumpHostDraft, JumpHostErrorField, ProfileDraft,
-    TERMINAL_ENCODINGS, ValidationError,
+    DEFAULT_KEEPALIVE_INTERVAL_SECS, DEFAULT_PORT, DraftField, JumpHostDraft, JumpHostErrorField,
+    ProfileDraft, ProfileKind, TERMINAL_ENCODINGS, ValidationError,
 };
 
 /// The checked values the persistence code stores.
@@ -29,8 +29,17 @@ pub(super) struct ValidatedFields {
     pub(super) certificate_path: Option<String>,
 }
 
-/// Validates the address, the sign-in fields and the enabled jump-host chain.
+/// Validates the fields the draft's kind has: the address and sign-in fields
+/// of an SSH host, or a serial port and the framing it opens with.
 pub(super) fn validate_draft(draft: &ProfileDraft) -> Result<ValidatedFields, ValidationError> {
+    match draft.kind {
+        ProfileKind::Ssh => validate_ssh_draft(draft),
+        ProfileKind::Serial => validate_serial_draft(draft),
+    }
+}
+
+/// Validates the address, the sign-in fields and the enabled jump-host chain.
+fn validate_ssh_draft(draft: &ProfileDraft) -> Result<ValidatedFields, ValidationError> {
     let host = normalize_host(&draft.host)
         .map_err(|message| ValidationError::new(DraftField::Host, message))?;
     let username = normalize_username(&draft.username)
@@ -57,6 +66,45 @@ pub(super) fn validate_draft(draft: &ProfileDraft) -> Result<ValidatedFields, Va
         username,
         key_path,
         certificate_path,
+    })
+}
+
+/// Validates that a serial draft names a port and opens it with settings a
+/// serial port accepts. Host, user and key fields are not required: a serial
+/// connection has none of them.
+fn validate_serial_draft(draft: &ProfileDraft) -> Result<ValidatedFields, ValidationError> {
+    let port = draft.serial.port.trim();
+    if port.is_empty() {
+        return Err(ValidationError::new(
+            DraftField::SerialPort,
+            "Choose a serial port to connect to.",
+        ));
+    }
+    if draft.serial.baud_rate == 0 {
+        return Err(ValidationError::new(
+            DraftField::SerialBaudRate,
+            "Enter a baud rate greater than 0.",
+        ));
+    }
+    if !(5..=8).contains(&draft.serial.data_bits) {
+        return Err(ValidationError::new(
+            DraftField::SerialDataBits,
+            "Data bits must be 5, 6, 7 or 8.",
+        ));
+    }
+    if !matches!(draft.serial.stop_bits, 1 | 2) {
+        return Err(ValidationError::new(
+            DraftField::SerialStopBits,
+            "Stop bits must be 1 or 2.",
+        ));
+    }
+    Ok(ValidatedFields {
+        name: normalize_serial_name(&draft.name, port),
+        host: String::new(),
+        port: DEFAULT_PORT,
+        username: String::new(),
+        key_path: None,
+        certificate_path: None,
     })
 }
 
@@ -281,6 +329,16 @@ pub(super) fn normalize_name(raw: &str, username: &str, host: &str) -> String {
     let name = raw.trim();
     if name.is_empty() {
         format!("{username}@{host}")
+    } else {
+        name.to_string()
+    }
+}
+
+/// Uses the user's name, or the port's path when they left the name blank.
+pub(super) fn normalize_serial_name(raw: &str, port: &str) -> String {
+    let name = raw.trim();
+    if name.is_empty() {
+        port.to_string()
     } else {
         name.to_string()
     }

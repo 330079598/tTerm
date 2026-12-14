@@ -8,12 +8,16 @@ use rusqlite::Connection;
 
 use tterm_core::core::blocking::run_blocking;
 use tterm_core::db;
-use tterm_core::profiles::groups::list_groups;
+use tterm_core::profiles::groups::{list_groups, resolve_path};
 use tterm_core::profiles::service;
-use tterm_core::profiles::storage::{find_profile, get_profile, normalize_profile};
+use tterm_core::profiles::storage::{
+    find_profile, get_profile, normalize_profile, sanitize_profile, upsert_profile,
+};
 use tterm_core::profiles::types::{SavedJumpHost, SavedProfile};
 use tterm_core::proxy::ProxyServer;
 use tterm_core::proxy::storage::list_proxies;
+use tterm_core::serial::SerialOptions;
+use tterm_core::serial::settings::{default_serial_options, normalize_serial_settings};
 use tterm_core::services::AppServices;
 
 use super::validation::{
@@ -25,7 +29,8 @@ use super::validation::{
 };
 use super::{
     AuthKind, CONNECTION_TYPE, DEFAULT_KEEPALIVE_COUNT_MAX, DEFAULT_KEEPALIVE_INTERVAL_SECS,
-    DEFAULT_PORT, ERR_NOT_FOUND, JumpHostDraft, ProfileDraft, ValidationError,
+    DEFAULT_PORT, ERR_NOT_EDITABLE, ERR_NOT_FOUND, JumpHostDraft, ProfileDraft, ProfileKind,
+    SERIAL_CONNECTION_TYPE, ValidationError,
 };
 
 /// The trimmed and checked form, with the numbers and charset parsed once.
@@ -67,7 +72,8 @@ impl NormalizedDraft {
 }
 
 /// Loads one profile, then reads the saved-secret key names without the
-/// password itself.
+/// password itself. A serial profile has no secret, so its load reads only
+/// the profile.
 pub(super) async fn load(services: &AppServices, id: String) -> Result<ProfileDraft, String> {
     let id = normalized_id(Some(id)).ok_or_else(|| ERR_NOT_FOUND.to_string())?;
     let secrets = services.shared.secrets.clone();
@@ -80,6 +86,9 @@ pub(super) async fn load(services: &AppServices, id: String) -> Result<ProfileDr
         .runtime
         .spawn_blocking(move || {
             let profile = db::read(|connection| load_profile(connection, &id))?;
+            if profile.connection_type.trim() == SERIAL_CONNECTION_TYPE {
+                return Ok::<_, String>((profile, Vec::new()));
+            }
             let saved_keys = secrets.saved_keys()?;
             Ok::<_, String>((profile, saved_keys))
         })
@@ -118,6 +127,12 @@ pub(super) async fn save(services: &AppServices, draft: ProfileDraft) -> Result<
             .await?;
             let profile = build_profile(existing.as_ref(), draft)?;
             let id = profile.id.clone();
+            if profile.connection_type == SERIAL_CONNECTION_TYPE {
+                // A serial connection has no password, key or sudo secret, so
+                // saving it must not touch the vault at all.
+                save_serial_profile(profile).await?;
+                return Ok::<_, String>(id);
+            }
             service::save_profile(&secrets, profile, None)
                 .await
                 .map_err(|error| format!("Failed to save the SSH connection: {error}"))?;
@@ -125,6 +140,26 @@ pub(super) async fn save(services: &AppServices, draft: ProfileDraft) -> Result<
         })
         .await
         .map_err(|error| format!("Failed to save the SSH connection: {error}"))?
+}
+
+/// Writes a serial profile without reading or writing any secret.
+///
+/// The profile is filed in its group exactly as the profile service files an
+/// SSH one, but the vault is left alone: a serial port has no password.
+async fn save_serial_profile(profile: SavedProfile) -> Result<(), String> {
+    run_blocking(move || {
+        let mut profile = profile;
+        let group_path = profile.group_path.take();
+        normalize_profile(&mut profile);
+        sanitize_profile(&mut profile);
+        db::write(|transaction| {
+            if let Some(path) = group_path.as_deref() {
+                profile.group_id = resolve_path(transaction, path)?;
+            }
+            upsert_profile(transaction, &profile)
+        })
+    })
+    .await
 }
 
 /// Reads the saved proxy servers on the blocking worker.
@@ -142,18 +177,10 @@ pub(super) fn build_profile(
     existing: Option<&SavedProfile>,
     draft: NormalizedDraft,
 ) -> Result<SavedProfile, String> {
-    let existing = match (draft.draft.id.as_deref(), existing) {
-        (Some(id), Some(profile)) => {
-            if profile.id != id {
-                return Err(ERR_NOT_FOUND.to_string());
-            }
-            Some((profile, editable_auth(profile)?))
-        }
-        (Some(_), None) => return Err(ERR_NOT_FOUND.to_string()),
-        // A draft without an id is a new profile, even if an existing one is
-        // passed by mistake; it must never overwrite that profile.
-        (None, _) => None,
-    };
+    if draft.draft.kind == ProfileKind::Serial {
+        return build_serial_profile(existing, draft);
+    }
+    let existing = checked_existing(existing, &draft)?;
 
     let identity_changed = existing.is_some_and(|(profile, _)| endpoint_changed(profile, &draft));
     let distro =
@@ -239,11 +266,109 @@ pub(super) fn build_profile(
     Ok(profile)
 }
 
+/// The stored profile an editing draft refers to, with the sign-in method the
+/// form can show. A draft without an id is a new profile, even if an existing
+/// one is passed by mistake; it must never overwrite that profile.
+fn checked_existing<'a>(
+    existing: Option<&'a SavedProfile>,
+    draft: &NormalizedDraft,
+) -> Result<Option<(&'a SavedProfile, AuthKind)>, String> {
+    match (draft.draft.id.as_deref(), existing) {
+        (Some(id), Some(profile)) => {
+            if profile.id != id {
+                return Err(ERR_NOT_FOUND.to_string());
+            }
+            Ok(Some((profile, editable_auth(profile)?)))
+        }
+        (Some(_), None) => Err(ERR_NOT_FOUND.to_string()),
+        (None, _) => Ok(None),
+    }
+}
+
+/// Builds the profile a serial draft describes, clearing every SSH-only field
+/// so a profile that was SSH before cannot keep a stale host or secret choice.
+fn build_serial_profile(
+    existing: Option<&SavedProfile>,
+    draft: NormalizedDraft,
+) -> Result<SavedProfile, String> {
+    let mut profile = match (draft.draft.id.as_deref(), existing) {
+        (Some(id), Some(profile)) => {
+            if profile.id != id {
+                return Err(ERR_NOT_FOUND.to_string());
+            }
+            if profile.connection_type.trim() != SERIAL_CONNECTION_TYPE {
+                return Err(ERR_NOT_EDITABLE.to_string());
+            }
+            profile.clone()
+        }
+        (Some(_), None) => return Err(ERR_NOT_FOUND.to_string()),
+        (None, _) => new_profile(),
+    };
+    profile.name = draft.name;
+    profile.connection_type = ProfileKind::Serial.as_str().to_string();
+    profile.serial = Some(normalized_serial(&draft.draft.serial));
+    profile.remember_password = false;
+    profile.password = None;
+    profile.ignore_saved_password = false;
+    profile.keepalive_interval_secs = DEFAULT_KEEPALIVE_INTERVAL_SECS;
+    profile.keepalive_count_max = DEFAULT_KEEPALIVE_COUNT_MAX;
+    profile.encoding = storage_encoding(&draft.encoding);
+    profile.terminal_theme = normalize_theme(&draft.draft.terminal_theme);
+    profile.highlight_set = normalize_highlight_set(&draft.draft.highlight_set);
+    profile.session_log = normalize_session_log(draft.draft.session_log.as_deref());
+    profile.tab_icon = draft.draft.tab_icon.clone();
+    // Everything below belongs to an SSH host, not to a port.
+    profile.host = None;
+    profile.port = None;
+    profile.username = None;
+    profile.auth_method = None;
+    profile.agent_forward = false;
+    profile.private_key_path = None;
+    profile.private_key_passphrase = None;
+    profile.certificate_path = None;
+    profile.sudo_autofill = true;
+    profile.sudo_password = None;
+    profile.clear_sudo_password = false;
+    profile.server_monitor_visible = false;
+    profile.use_jump_host = Some(false);
+    profile.legacy_jump_host = None;
+    profile.jump_hosts = Vec::new();
+    profile.proxy = tterm_core::proxy::ProxyChoice::Default;
+    profile.login_script = None;
+    profile.ssh_shell_integration = None;
+    profile.legacy_shell_integration = false;
+    profile.sftp_start_directory = None;
+    profile.distro = None;
+    profile.local_terminal = None;
+    profile.group_path = draft
+        .draft
+        .group_changed
+        .then(|| draft.draft.group_path.clone());
+    Ok(profile)
+}
+
+/// The serial settings to store: the port trimmed and every value one the
+/// port can open with.
+fn normalized_serial(serial: &SerialOptions) -> SerialOptions {
+    match serde_json::to_value(serial) {
+        Ok(raw) => normalize_serial_settings(&raw),
+        Err(_) => {
+            let mut fallback = default_serial_options();
+            fallback.port = serial.port.trim().to_string();
+            fallback
+        }
+    }
+}
+
 /// Builds the unsaved profile a connection test dials.
 ///
 /// Unlike a save, the test profile carries the typed passwords and
-/// passphrases even when they will not be remembered.
+/// passphrases even when they will not be remembered. A serial connection has
+/// no connection test: its port is opened when the tab starts.
 pub(super) fn build_test_profile(draft: ProfileDraft) -> Result<SavedProfile, String> {
+    if draft.kind == ProfileKind::Serial {
+        return Err("A serial connection is tested by opening its port.".to_string());
+    }
     let draft = NormalizedDraft::parse(draft).map_err(String::from)?;
     let mut profile = new_profile();
     profile.id = draft.draft.id.clone().unwrap_or_else(super::new_profile_id);
@@ -400,6 +525,9 @@ pub(super) fn draft_from_profile(
     profile: &SavedProfile,
     saved_keys: &[String],
 ) -> Result<ProfileDraft, String> {
+    if profile.connection_type.trim() == SERIAL_CONNECTION_TYPE {
+        return Ok(serial_draft_from_profile(profile));
+    }
     let auth = editable_auth(profile)?;
     let name_key = profile.name.trim();
     let saved_password_available = saved_keys
@@ -413,6 +541,8 @@ pub(super) fn draft_from_profile(
         || jump_hosts.iter().any(|hop| hop.saved_password_available);
     Ok(ProfileDraft {
         id: Some(profile.id.clone()),
+        kind: ProfileKind::Ssh,
+        serial: default_serial_options(),
         name: profile.name.clone(),
         host: profile.host.clone().unwrap_or_default(),
         port: profile.port.unwrap_or(DEFAULT_PORT).to_string(),
@@ -454,6 +584,25 @@ pub(super) fn draft_from_profile(
         group_path: profile.group_path.clone().unwrap_or_default(),
         group_changed: false,
     })
+}
+
+/// The form for a saved serial profile: its port, framing and the session
+/// choices both kinds share. No SSH field is carried over.
+fn serial_draft_from_profile(profile: &SavedProfile) -> ProfileDraft {
+    let raw = serde_json::to_value(&profile.serial).unwrap_or(serde_json::Value::Null);
+    ProfileDraft {
+        id: Some(profile.id.clone()),
+        kind: ProfileKind::Serial,
+        name: profile.name.clone(),
+        serial: normalize_serial_settings(&raw),
+        encoding: normalize_encoding(profile.encoding.as_deref()),
+        terminal_theme: profile.terminal_theme.clone().unwrap_or_default(),
+        highlight_set: highlight_set_for_form(profile.highlight_set.as_deref()),
+        session_log: normalize_session_log(profile.session_log.as_deref()),
+        tab_icon: profile.tab_icon.clone(),
+        group_path: profile.group_path.clone().unwrap_or_default(),
+        ..ProfileDraft::default()
+    }
 }
 
 /// The form's hops, with a stable row id derived from the stored order and no
@@ -525,7 +674,7 @@ fn jump_host_password_saved(
 /// rejected instead of being rewritten as a password.
 fn editable_auth(profile: &SavedProfile) -> Result<AuthKind, String> {
     if profile.connection_type.trim() != CONNECTION_TYPE {
-        return Err(super::ERR_NOT_SSH.to_string());
+        return Err(super::ERR_NOT_EDITABLE.to_string());
     }
     AuthKind::from_stored(profile.auth_method.as_deref())
 }

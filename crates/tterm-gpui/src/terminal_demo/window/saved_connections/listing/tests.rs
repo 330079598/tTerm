@@ -6,7 +6,7 @@ use gpui_kit::{App, Entity, MouseButton, TestAppContext, VisualTestContext, px, 
 use tterm_core::config::AppConfig;
 use tterm_core::connections::profile_recents::RecentProfile;
 use tterm_core::i18n::keys;
-use tterm_core::profiles::launch::SavedSshProfileSummary;
+use tterm_core::profiles::launch::{SavedProfileSummary, SavedSshProfileSummary};
 use tterm_core::profiles::types::ProfileGroup;
 
 use super::super::delete_selected::{DELETE_BUTTON_ID, DELETE_CANCEL_ID, DELETE_CONFIRM_ID};
@@ -16,7 +16,7 @@ use super::super::{
     NEW_BUTTON_ID, OPEN_BUTTON_ID, ROW_CONNECT_PREFIX, ROW_DELETE_PREFIX, ROW_EDIT_PREFIX,
     ROW_ID_PREFIX, SavedConnectionsUi, TITLE_ID,
 };
-use super::row::ROW_METADATA_PREFIX;
+use super::row::{ROW_METADATA_PREFIX, row_icon};
 use super::{
     GROUP_ID_PREFIX, ListingOptions, ProfileListing, ProfileSort, SEARCH_EMPTY_ID, SORT_GROUP_ID,
     SORT_RECENT_ID, UNGROUPED_KEY,
@@ -46,10 +46,28 @@ fn summary(
     }
 }
 
-fn listing(profiles: &[SavedSshProfileSummary]) -> ProfileListing {
+fn listing<T: Clone + Into<SavedProfileSummary>>(profiles: &[T]) -> ProfileListing {
     let mut listing = ProfileListing::default();
     listing.replace_profiles(profiles);
     listing
+}
+
+/// A saved serial profile summary with its framing, as the picker reads it.
+fn serial_summary(id: &str, name: &str, port: &str) -> SavedProfileSummary {
+    SavedProfileSummary {
+        id: id.to_string(),
+        name: name.to_string(),
+        connection_type: "serial".to_string(),
+        username: None,
+        host: None,
+        port: None,
+        group_path: None,
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
+        serial_port: Some(port.to_string()),
+        serial_summary: Some("115200 8N1".to_string()),
+    }
 }
 
 fn ids(listing: &ProfileListing) -> Vec<&str> {
@@ -1126,4 +1144,96 @@ fn a_group_toggled_before_the_stored_groups_arrive_is_kept(cx: &mut TestAppConte
         );
         assert_eq!(picker.visible_ids_for_test(), vec!["loose".to_string()]);
     });
+}
+
+#[test]
+fn a_serial_profile_lists_its_port_and_framing_beside_ssh_rows() {
+    let listing = listing(&[
+        SavedProfileSummary::from(summary("web", "Web", "web.example", "deploy", None)),
+        serial_summary("console", "Console", "/dev/ttyUSB0"),
+    ]);
+    let console = listing
+        .profile("console")
+        .expect("the serial profile should be listed");
+    assert!(console.summary().is_serial());
+    assert_eq!(console.summary().endpoint(), "/dev/ttyUSB0");
+    assert_eq!(
+        console.summary().serial_summary.as_deref(),
+        Some("115200 8N1")
+    );
+    assert_eq!(console.summary().connection_type, "serial");
+    // The row chooses its icon and its search projection from the summary.
+    assert_eq!(
+        row_icon(console.summary()),
+        tterm_ui::components::icons::USB
+    );
+    let web = listing
+        .profile("web")
+        .expect("the SSH profile should be listed");
+    assert_eq!(row_icon(web.summary()), tterm_ui::components::icons::SERVER);
+}
+
+#[test]
+fn a_serial_profile_is_found_by_its_port_name_and_group() {
+    let mut item = serial_summary("console", "Console", "/dev/ttyUSB0");
+    item.group_path = Some("Field / Boards".to_string());
+    let mut listing = listing(&[
+        item,
+        SavedProfileSummary::from(summary("web", "Web", "web.example", "deploy", None)),
+    ]);
+
+    assert!(listing.set_query("ttyusb0".to_string()));
+    assert_eq!(ids(&listing), ["console"]);
+    assert!(listing.set_query("console".to_string()));
+    assert_eq!(ids(&listing), ["console"]);
+    assert!(listing.set_query("boards".to_string()));
+    assert_eq!(ids(&listing), ["console"]);
+    assert!(listing.set_query("missing".to_string()));
+    assert!(listing.visible_is_empty());
+}
+
+#[test]
+fn a_recent_serial_profile_leads_the_recent_order() {
+    let mut listing = listing(&[
+        SavedProfileSummary::from(summary("web", "Web", "web.example", "deploy", None)),
+        serial_summary("console", "Console", "/dev/ttyUSB0"),
+    ]);
+    assert!(listing.set_sort(ProfileSort::Recent));
+    listing.set_recents(&[
+        RecentProfile {
+            profile_id: "web".to_string(),
+            last_used_at: 1,
+        },
+        RecentProfile {
+            profile_id: "console".to_string(),
+            last_used_at: 5,
+        },
+    ]);
+    assert_eq!(listing.visible_ids()[0], "console");
+}
+
+#[gpui_kit::test]
+fn a_serial_row_shows_the_serial_badge_and_its_framing(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_connection_profiles_for_test(
+                Ok(vec![serial_summary("console", "Console", "/dev/ttyUSB0")]),
+                cx,
+            );
+        });
+    });
+    open_picker(&mut harness);
+
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert_eq!(picker.selected_profile_id(), Some("console"));
+        assert_eq!(
+            picker.metadata_items_for_test("console", cx),
+            ["Serial".to_string(), "115200 8N1".to_string()]
+        );
+    });
+    harness.visual.update(|window, _| window.remove_window());
 }

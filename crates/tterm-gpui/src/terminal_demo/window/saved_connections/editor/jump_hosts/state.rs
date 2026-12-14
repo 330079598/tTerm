@@ -5,7 +5,7 @@
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
-use tterm_core::profiles::launch::SavedSshProfileSummary;
+use tterm_core::profiles::launch::SavedProfileSummary;
 
 use super::super::super::SavedConnectionsUi;
 use super::super::super::profile::{AuthKind, DEFAULT_PORT, JumpHostDraft, JumpHostErrorField};
@@ -297,7 +297,7 @@ impl JumpHostsEditorState {
     pub(super) fn select_profile(
         &mut self,
         index: usize,
-        profile: &SavedSshProfileSummary,
+        profile: &SavedProfileSummary,
         window: &mut Window,
         cx: &mut Context<SavedConnectionsUi>,
     ) {
