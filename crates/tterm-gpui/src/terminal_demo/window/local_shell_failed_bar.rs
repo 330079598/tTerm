@@ -42,15 +42,18 @@ const ERROR_MAX_WIDTH: f32 = 360.0;
 impl Prototype {
     /// The alert a local pane shows while its shell failed to start.
     ///
-    /// Returns `None` for a pane whose shell started, for an SSH pane and for
-    /// a tab that never had a session to fail.
+    /// Returns `None` for a pane whose shell started, for an SSH or serial
+    /// pane and for a tab that never had a session to fail.
     pub(super) fn local_shell_failed_bar(
         &self,
         tab_id: usize,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let tab = self.tabs.get(tab_id)?;
-        let binding = tab.binding.as_ref().filter(|binding| !binding.is_ssh())?;
+        let binding = tab
+            .binding
+            .as_ref()
+            .filter(|binding| !binding.is_ssh() && !binding.is_serial())?;
         let error = binding.scoped_state().start_error()?.to_string();
         let (own, fallback) = {
             let config = self.factory.config.read(cx).config();

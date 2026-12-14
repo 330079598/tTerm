@@ -58,6 +58,8 @@ mod saved_connections_tests;
 pub(super) mod search;
 #[cfg(test)]
 mod search_workspace_tests;
+#[cfg(test)]
+mod serial_tests;
 mod server_monitor_panel;
 #[cfg(test)]
 mod server_monitor_tests;

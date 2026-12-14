@@ -698,23 +698,23 @@ fn tabs_missing_from_the_saved_layout_get_their_own_card() {
 #[test]
 fn an_unsupported_saved_tab_stays_inert_and_keeps_its_fields() {
     let tab: Tab = serde_json::from_value(serde_json::json!({
-        "id": "serial-1",
-        "title": "Serial",
-        "type": "serial",
+        "id": "future-1",
+        "title": "Future",
+        "type": "future-session",
         "futureTabField": {"kept": true},
         "connection": {
-            "type": "serial",
-            "port": "COM3",
+            "type": "future-session",
             "loginScript": "echo this must not run",
         },
     }))
-    .expect("serial tab");
+    .expect("future tab");
 
     let launch = launch_for_tab(&tab, &AppConfig::default());
 
     assert!(launch.is_restored());
     assert!(!launch.may_resume_agent());
-    assert_eq!(launch.saved().id, "serial-1");
+    assert!(!launch.is_serial());
+    assert_eq!(launch.saved().id, "future-1");
     assert_eq!(
         launch.saved().saved_field("futureTabField"),
         Some(&serde_json::json!({"kept": true}))

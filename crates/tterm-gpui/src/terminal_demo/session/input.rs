@@ -102,9 +102,19 @@ impl Session {
     pub fn input(&self) -> impl Fn(&[u8]) + 'static {
         let input_path = self.input_path.clone();
         let model = self.model();
+        // A serial device that does not echo typed text needs the display to
+        // show it; the write to the port goes through the same input path.
+        let serial = self.serial.clone();
+        let state = self.state.clone();
+        let session_nonce = self.key.session_nonce;
         move |bytes| {
             if bytes.contains(&b'\r') {
                 model.note_command_enter();
+            }
+            if let Some(serial) = &serial
+                && let Some(echoed) = serial.local_echo_bytes(bytes)
+            {
+                state.apply(session_nonce, &echoed);
             }
             let _ = input_path.deliver(bytes, InjectionScope::Interactive);
         }

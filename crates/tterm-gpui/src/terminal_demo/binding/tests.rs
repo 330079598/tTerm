@@ -781,3 +781,21 @@ fn ssh_bindings_keep_the_connection_for_sftp_and_local_ones_do_not() {
     );
     assert!(binding.sftp_connection().is_none());
 }
+
+mod cd_command {
+    use super::super::terminal_cd_command;
+
+    #[test]
+    fn a_directory_without_quotes_is_sent_single_quoted_with_enter() {
+        assert_eq!(terminal_cd_command("/var/log"), "cd '/var/log'\r");
+        assert_eq!(
+            terminal_cd_command("/srv/my app/$HOME"),
+            "cd '/srv/my app/$HOME'\r"
+        );
+    }
+
+    #[test]
+    fn a_quote_in_the_path_is_closed_escaped_and_reopened() {
+        assert_eq!(terminal_cd_command("/tmp/it's"), "cd '/tmp/it'\\''s'\r");
+    }
+}

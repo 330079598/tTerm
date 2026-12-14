@@ -15,6 +15,7 @@ use tterm_core::events::ssh::{SshConnectionProgressPayload, SshEvent};
 use tterm_core::events::terminal::TerminalEvent;
 use tterm_core::events::{AppEvent, EventSink};
 use tterm_core::prompts::SessionKey;
+use tterm_core::serial::echo::SentEcho;
 use tterm_core::services::AppServices;
 use tterm_core::session::sink::SessionSink;
 use tterm_core::terminal::io_batcher::OutputFlow;
@@ -28,13 +29,16 @@ use super::clipboard::store::ClipboardWrites;
 use super::injection::InputPath;
 use super::pipeline::mouse_guard::{ForegroundProbe, MouseGuard};
 use super::pipeline::{self, BellNotifier, QueueSender, RefreshSignal, SessionState};
+use crate::terminal_demo::binding::serial::SerialDisplayState;
 
 mod export;
 mod input;
 pub(crate) mod reports;
 mod resize;
+mod serial;
 use reports::Reports;
 use resize::ResizeRelay;
+use serial::SerialSessionDisplay;
 
 /// What the terminal shows when a program ends by itself.
 pub(super) const EXIT_NOTICE: &[u8] = b"\r\n\x1b[33m[Process exited]\x1b[0m\r\n";
@@ -72,6 +76,8 @@ pub(super) struct SessionOptions {
     pub(super) palette: TerminalPalette,
     /// A Tauri-era snapshot to replay before the transport starts.
     pub(super) restored: Option<RestoredHistory>,
+    /// The display a serial generation shares with its tab.
+    pub(super) serial_display: Option<Arc<SerialDisplayState>>,
 }
 
 /// A running core session, its model and the parser that feeds the model.
@@ -93,6 +99,8 @@ pub struct Session {
     resize_relay: ResizeRelay,
     refresh: Arc<RefreshSignal>,
     clipboard: Arc<ClipboardWrites>,
+    /// What a serial generation shows itself, `None` for every other kind.
+    serial: Option<Arc<SerialSessionDisplay>>,
 }
 
 impl Session {
@@ -109,9 +117,13 @@ impl Session {
             config,
             palette,
             restored,
+            serial_display,
         } = options;
         let WindowSize { grid, cell } = size;
         prepare_connection(&mut connection);
+        // A serial generation shares its tab's display, so a control-bar
+        // change reaches the running session without reopening the port.
+        let serial = serial_display.map(|display| Arc::new(SerialSessionDisplay::new(display)));
         // Only a local term session owns a process this client can inspect.
         // SSH, serial and unknown kinds must not run a host process check.
         let local = matches!(
@@ -128,15 +140,7 @@ impl Session {
             ClipboardPolicy::CopyOnly | ClipboardPolicy::CopyAndPaste
         )));
         let terminal = Arc::new(Terminal::new(config, grid, cell));
-        // Replay before the parser or transport exists, so the old content can
-        // never land below output from the new session.
-        if let Some(restored) = restored {
-            if cfg!(windows) && local {
-                terminal.restore_before_redraw(&restored.content, &restored.banner);
-            } else {
-                terminal.restore_legacy_history(&restored.content, &restored.banner);
-            }
-        }
+        replay_restored(&terminal, local, restored);
         let alive = Arc::new(AtomicBool::new(true));
         let visible = Arc::new(AtomicBool::new(false));
         let input_open = Arc::new(AtomicBool::new(true));
@@ -198,22 +202,24 @@ impl Session {
         let ssh_queries = is_ssh.then(Default::default);
         let pipeline =
             pipeline::start(state.clone(), write, acknowledge, Some(guard), ssh_queries)?;
-        let queue_for_output = pipeline.queue.clone();
         let output = TerminalOutput::new(
-            Arc::new(move |bytes| queue_for_output.send(bytes)),
+            output_sender(pipeline.queue.clone(), serial.clone()),
             Arc::clone(&flow),
         );
-        let sink: Arc<dyn SessionSink> = Arc::new(GpuiSessionSink {
-            tab_id: key.tab_id.clone(),
-            events: Arc::clone(&services.shared.events),
-            output: output.clone(),
-            queue: pipeline.queue.clone(),
-            input_open: Arc::clone(&input_open),
-            // An SSH session's exit is a disconnect the window draws itself,
-            // with the localized closed banner and the reconnect hint, so the
-            // raw notice must not land under it.
-            announces_exit: connection.connection_type.as_deref() != Some("ssh"),
-        });
+        // An SSH or serial session is a connection the window draws itself,
+        // with the localized closed banner and the reconnect hint, so the raw
+        // exit notice must not land under it.
+        let sink = session_sink(
+            &key,
+            &services,
+            &output,
+            pipeline.queue.clone(),
+            Arc::clone(&input_open),
+            !matches!(
+                connection.connection_type.as_deref(),
+                Some("ssh" | "serial")
+            ),
+        );
 
         if let Err(error) = services.create_pty_blocking(
             PtyIdentity {
@@ -256,6 +262,7 @@ impl Session {
             resize_relay,
             refresh,
             clipboard,
+            serial,
         })
     }
 
@@ -427,6 +434,45 @@ impl Session {
         self.state.apply(session_nonce, bytes)
     }
 
+    /// Applies device output, stamping a serial generation's lines first.
+    ///
+    /// The window's own lines (banners, send-bar echo, local echo) go through
+    /// [`Session::accept_output`] instead: they already sit where the display
+    /// put them, so they must not be stamped a second time.
+    pub fn accept_device_output(&self, session_nonce: u32, bytes: &[u8]) -> bool {
+        let Some(serial) = &self.serial else {
+            return self.state.apply(session_nonce, bytes);
+        };
+        if !serial.timestamps() {
+            return self.state.apply(session_nonce, bytes);
+        }
+        self.state.apply(session_nonce, &serial.stamp_output(bytes))
+    }
+
+    /// Starts the next serial output at a new line, after a line the window
+    /// wrote itself.
+    pub(crate) fn start_timestamp_line(&self) {
+        if let Some(serial) = &self.serial {
+            serial.start_timestamp_line();
+        }
+    }
+
+    /// Shows what the send bar sent in a serial generation's display.
+    ///
+    /// Returns whether the line reached a live generation.
+    pub(crate) fn echo_serial_send(&self, sent: SentEcho<'_>) -> bool {
+        let Some(serial) = &self.serial else {
+            return false;
+        };
+        let cursor_col = self.model().snapshot().cursor().point.column;
+        let line = serial.format_send_echo(sent, cursor_col, &chrono::Local::now());
+        let applied = self.accept_output(self.key.session_nonce, line.as_bytes());
+        if applied {
+            self.start_timestamp_line();
+        }
+        applied
+    }
+
     /// Stops the core session and the parser. Safe to call more than once.
     pub fn close(&self) {
         self.alive.store(false, Ordering::Release);
@@ -469,6 +515,55 @@ impl RefreshWatch {
     /// request another frame.
     pub fn acknowledge(&self) {
         self.refresh.acknowledge();
+    }
+}
+
+/// The sender a transport writes its output through.
+type OutputSender = Arc<dyn Fn(Vec<u8>) -> Result<(), String> + Send + Sync>;
+
+/// The sender the transport writes into, stamping serial lines when asked.
+///
+/// The serial display owns the timestamper, so the hot path only pays for a
+/// copy when timestamps are on; every other session sends the bytes through.
+fn output_sender(queue: QueueSender, serial: Option<Arc<SerialSessionDisplay>>) -> OutputSender {
+    Arc::new(move |bytes| {
+        let bytes = match &serial {
+            Some(serial) if serial.timestamps() => serial.stamp_output(&bytes),
+            _ => bytes,
+        };
+        queue.send(bytes)
+    })
+}
+
+/// The sink that reports one generation's output, exit and connection phases.
+fn session_sink(
+    key: &SessionKey,
+    services: &AppServices,
+    output: &TerminalOutput,
+    queue: QueueSender,
+    input_open: Arc<AtomicBool>,
+    announces_exit: bool,
+) -> Arc<dyn SessionSink> {
+    Arc::new(GpuiSessionSink {
+        tab_id: key.tab_id.clone(),
+        events: Arc::clone(&services.shared.events),
+        output: output.clone(),
+        queue,
+        input_open,
+        announces_exit,
+    })
+}
+
+/// Replays a Tauri-era snapshot before the parser or transport exists, so the
+/// old content can never land below output from the new session.
+fn replay_restored(terminal: &Terminal, local: bool, restored: Option<RestoredHistory>) {
+    let Some(restored) = restored else {
+        return;
+    };
+    if cfg!(windows) && local {
+        terminal.restore_before_redraw(&restored.content, &restored.banner);
+    } else {
+        terminal.restore_legacy_history(&restored.content, &restored.banner);
     }
 }
 

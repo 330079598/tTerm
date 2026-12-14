@@ -158,6 +158,7 @@ pub(super) fn session_launch(saved: Tab, restored: bool, config: &AppConfig) -> 
             Err(reason) => TabLaunch::unsupported(saved, reason),
         },
         TabType::Ssh => ssh_launch(saved),
+        TabType::Serial => session_workspace::launch::launch_for_tab(&saved, config),
         _ => TabLaunch::unsupported(
             saved,
             "The saved tab is not a session this window can open again.".to_string(),
