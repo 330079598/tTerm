@@ -4,12 +4,19 @@
 //! enough, and the click that ends the press must not act on the row again.
 //! The drawer also counts the drag sessions in flight, because the window's
 //! own file drop can see a drag pass over it, and a file manager can report a
-//! drop just after the native session returns.
+//! drop just after the native session returns. The view's wiring lives here
+//! too: the row asks what a press would drag, the pointer tracker advances the
+//! press, and the window's file drop ignores the drawer's own drag.
 
 use std::time::{Duration, Instant};
 
+use gpui_kit::{Context, DragMoveEvent, ExternalPaths, Pixels, Point};
+use tterm_core::i18n::keys;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_platform::drag::DragOutItem;
+
+use super::panel::SftpDrawerView;
+use super::transfer_actions::external_paths;
 
 /// How far a press must move before it becomes a drag, as in the browser.
 pub const DRAG_THRESHOLD_PX: f32 = 4.0;
@@ -142,6 +149,134 @@ impl DragOutActivity {
     /// Whether a drag is in flight or its settle window is still open.
     pub fn is_active(&self) -> bool {
         self.is_active_at(Instant::now())
+    }
+}
+
+impl SftpDrawerView {
+    /// The rows a press on `path` would drag out, or `None` for a plain press.
+    ///
+    /// In selection mode only a selected row starts a drag, and it carries the
+    /// whole selection so one press can drag every checked row at once.
+    /// Otherwise a drag starts only from the row a click already focused, so
+    /// pressing any other row still sweeps a range of rows instead.
+    pub(crate) fn drag_out_entries_for_press(&self, path: &str) -> Option<Vec<SftpDirectoryEntry>> {
+        let tab_id = self.active_tab_id.as_deref()?;
+        self.controller
+            .with_state(tab_id, |state| {
+                if state.selection_mode {
+                    if !state.selection.contains(path) {
+                        return None;
+                    }
+                    let entries = state.selection_entries();
+                    return (!entries.is_empty()).then_some(entries);
+                }
+                if state.selection.active_path.as_deref() != Some(path) {
+                    return None;
+                }
+                state
+                    .visible_entries
+                    .iter()
+                    .find(|entry| entry.path == path)
+                    .map(|entry| vec![entry.clone()])
+            })
+            .flatten()
+    }
+
+    /// Watches the press that may become a drag out of `entries`.
+    ///
+    /// The row it started on never sweeps a selection, so a sweep left by an
+    /// earlier press is dropped first.
+    pub(crate) fn begin_drag_out_press(
+        &mut self,
+        position: Point<Pixels>,
+        entries: Vec<SftpDirectoryEntry>,
+        cx: &mut Context<Self>,
+    ) {
+        self.pointer_sweep = None;
+        self.pointer_moved = false;
+        self.drag_out
+            .begin((position.x.into(), position.y.into()), entries);
+        cx.notify();
+    }
+
+    /// Starts the native drag once the press has moved far enough.
+    ///
+    /// The drag must start while the button is still held, which is why the
+    /// press is followed here rather than from the click that ends it.
+    pub(crate) fn advance_drag_out_press(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entries) = self
+            .drag_out
+            .advance((position.x.into(), position.y.into()))
+        else {
+            return;
+        };
+        let Some((tab_id, connection)) = self.active_target() else {
+            return;
+        };
+        let unknown_target = self.text(cx, keys::sftp::ERRORS_DRAG_OUT_UNKNOWN_TARGET);
+        self.controller
+            .start_drag_out(&tab_id, connection, entries, unknown_target);
+        cx.notify();
+    }
+
+    /// Ends the press, keeping the flag that suppresses its trailing click.
+    pub(crate) fn end_drag_out_press(&mut self) {
+        self.drag_out.end_press();
+    }
+
+    /// Forgets a suppression whose trailing click never arrived.
+    ///
+    /// A drag released outside the window sends no click, so the next press
+    /// clears the stale flag rather than swallowing that press's click.
+    pub(crate) fn clear_drag_out_suppression(&mut self) {
+        self.drag_out.clear_suppression();
+    }
+
+    /// Shows the drop hint while local paths hover the drawer.
+    ///
+    /// A drag-out of the drawer's own rows passes over the window as an
+    /// external drag, so it must not show the upload hint while its native
+    /// session runs or while the settle window after it is still open.
+    pub(super) fn handle_external_drag_move(
+        &mut self,
+        event: &DragMoveEvent<ExternalPaths>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.controller.is_drag_out_active() {
+            if self.drag_over {
+                self.drag_over = false;
+                cx.notify();
+            }
+            return;
+        }
+        let over = event.bounds.contains(&event.event.position);
+        if self.drag_over != over {
+            self.drag_over = over;
+            cx.notify();
+        }
+    }
+
+    /// Uploads local paths dropped on the drawer into the directory on screen.
+    ///
+    /// The drawer must ignore its own drag-out's drop, because the file
+    /// manager can report it to the window as an external drop a moment after
+    /// the native session returns.
+    pub(super) fn handle_external_drop(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        if self.controller.is_drag_out_active() {
+            if self.drag_over {
+                self.drag_over = false;
+                cx.notify();
+            }
+            return;
+        }
+        // A file or folder dropped anywhere on the drawer lands in the
+        // directory on screen, like the WebView's drop target.
+        self.drag_over = false;
+        self.start_upload_paths(external_paths(paths), cx);
     }
 }
 

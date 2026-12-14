@@ -156,16 +156,33 @@ impl SftpDrawerView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // A suppression left by a drag-out that was released
+                    // outside the window would otherwise swallow this press's
+                    // click, so every press drops it first.
+                    this.clear_drag_out_suppression();
                     // A modifier click decides the selection when it is
                     // released, so it starts no sweep and moves no focus.
                     if event.modifiers.shift || event.modifiers.platform || event.modifiers.control
                     {
                         return;
                     }
+                    // A press on a highlighted row drags it, or the whole
+                    // selection, out to the file manager; any other row
+                    // sweeps a range instead. The entries are read before the
+                    // press activates the row, as the WebView does.
+                    let drag_entries = this
+                        .controller
+                        .supports_drag_out()
+                        .then(|| this.drag_out_entries_for_press(&press_path))
+                        .flatten();
+                    if let Some(entries) = drag_entries {
+                        this.begin_drag_out_press(event.position, entries, cx);
+                    } else {
+                        this.begin_row_pointer_sweep(press_path.clone(), cx);
+                    }
                     // The press highlights the row before the click decides
                     // the selection, as the WebView's `onMouseDown` does.
                     this.activate_row(press_path.clone(), cx);
-                    this.begin_row_pointer_sweep(press_path.clone(), cx);
                     this.focus.focus(window, cx);
                 }),
             )

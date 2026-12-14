@@ -49,7 +49,7 @@ use crate::sftp_drawer::header::{
 };
 use crate::sftp_drawer::loader::{SftpDirectoryLoader, SftpListRequest};
 use crate::sftp_drawer::operations::extra::{
-    SftpOpenFileForEditRequest, SftpSaveEditedFileRequest,
+    SftpExtraOperations, SftpOpenFileForEditRequest, SftpSaveEditedFileRequest,
 };
 use crate::sftp_drawer::operations::{
     SftpCancelTransfer, SftpCancelTransferRequest, SftpCheckDownloadConflicts,
@@ -291,6 +291,8 @@ struct OperationLog {
     upload_report: Mutex<ConflictReport>,
     /// The collisions a download pre-flight reports.
     download_report: Mutex<ConflictReport>,
+    /// The error every download batch answers with, while one is set.
+    download_failure: Mutex<Option<String>>,
 }
 
 impl OperationLog {
@@ -381,6 +383,14 @@ impl OperationLog {
             .download_report
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = download;
+    }
+
+    /// Makes every download batch answer `error` instead of succeeding.
+    fn fail_downloads(&self, error: &str) {
+        *self
+            .download_failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(error.to_owned());
     }
 }
 
@@ -563,6 +573,13 @@ impl MockOps {
         Self { log, operations }
     }
 
+    /// Replaces the extra operations, which carry the drag-out answers, and
+    /// returns the set to install on the controller again.
+    fn set_extra(&mut self, extra: SftpExtraOperations) -> SftpOperations {
+        self.operations.extra = extra;
+        self.operations.clone()
+    }
+
     fn build(log: &Arc<OperationLog>, preview: DeletePreviewResult) -> SftpOperations {
         let creates = Arc::clone(log);
         let create_directory: SftpCreateDirectory = Arc::new(move |request| {
@@ -664,7 +681,17 @@ impl MockOps {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(request);
-            Box::pin(async { Ok(()) })
+            let failure = batches
+                .download_failure
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            Box::pin(async move {
+                match failure {
+                    Some(error) => Err(error),
+                    None => Ok(()),
+                }
+            })
         });
         let downloads = Arc::clone(log);
         let download_file: SftpDownloadFile = Arc::new(move |request| {
@@ -1002,6 +1029,12 @@ impl<'a> Harness<'a> {
     fn controller(&mut self) -> Arc<SftpDrawerController> {
         let drawer = self.drawer();
         self.visual.update(|_, cx| drawer.read(cx).controller())
+    }
+
+    /// Installs an operation set whose extra half answers drag-out requests.
+    fn set_extra_operations(&mut self, extra: SftpExtraOperations) {
+        let operations = self.ops.set_extra(extra);
+        self.controller().set_operations(operations);
     }
 
     fn state<T>(&mut self, tab_id: &str, f: impl FnOnce(&SftpDrawerState) -> T) -> Option<T> {
@@ -1998,6 +2031,10 @@ mod parity;
 #[cfg(test)]
 #[path = "pointer_selection_window_tests.rs"]
 mod pointer_selection_window;
+
+#[cfg(test)]
+#[path = "drag_out_tests.rs"]
+mod drag_out_window;
 
 #[gpui_kit::test]
 fn dragging_a_column_divider_moves_weight_between_its_pair(cx: &mut TestAppContext) {
