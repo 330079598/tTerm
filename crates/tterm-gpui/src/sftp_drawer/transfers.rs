@@ -81,6 +81,8 @@ pub enum PendingTransfer {
         remote_paths: Vec<String>,
         /// The local directory they land in.
         local_parent_path: String,
+        /// Whether the drop target must be refreshed once the download ends.
+        refresh_drop_folder: bool,
     },
 }
 

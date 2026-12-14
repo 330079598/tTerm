@@ -6,6 +6,7 @@
 //! them delegates to the same core service the Tauri command calls, so the two
 //! clients send identical requests to a server.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tterm_core::connection_context;
@@ -32,6 +33,7 @@ use tterm_core::sftp::internal::api::external::operations::{
 use tterm_core::sftp::internal::api::search::operations::{
     SftpSearchEntriesDependencies, SftpSearchEntriesInput, sftp_search_entries_service,
 };
+use tterm_platform::drag::DragOutItem;
 
 use super::extra::{
     SftpCancelRemoteOperation, SftpCancelRemoteOperationRequest, SftpCompressEntries,
@@ -40,8 +42,8 @@ use super::extra::{
     SftpExternalEditRevealRequest, SftpExternalEditStop, SftpExternalEditStopRequest,
     SftpExternalEditUpload, SftpExternalEditUploadRequest, SftpExternalOpenWithChoices,
     SftpExternalOpenWithChoicesRequest, SftpExtractArchive, SftpExtractArchiveRequest,
-    SftpOpenFileForEdit, SftpOpenFileForEditRequest, SftpSaveEditedFile, SftpSaveEditedFileRequest,
-    SftpSearchEntries, SftpSearchEntriesRequest,
+    SftpOpenFileForEdit, SftpOpenFileForEditRequest, SftpRefreshDropFolder, SftpSaveEditedFile,
+    SftpSaveEditedFileRequest, SftpSearchEntries, SftpSearchEntriesRequest, SftpStartDragOut,
 };
 
 pub(super) fn live_search_entries(services: Arc<AppServices>) -> SftpSearchEntries {
@@ -296,6 +298,27 @@ pub(super) fn live_save_edited_file(services: Arc<AppServices>) -> SftpSaveEdite
                 },
             )
             .await
+        })
+    })
+}
+
+pub(super) fn live_start_drag_out(services: Arc<AppServices>) -> SftpStartDragOut {
+    Arc::new(move |items: Vec<DragOutItem>| {
+        let services = Arc::clone(&services);
+        Box::pin(async move { services.shared.platform.file_drag.start(items).await })
+    })
+}
+
+pub(super) fn live_refresh_drop_folder(services: Arc<AppServices>) -> SftpRefreshDropFolder {
+    Arc::new(move |directory: PathBuf| {
+        let services = Arc::clone(&services);
+        Box::pin(async move {
+            services
+                .shared
+                .platform
+                .file_drag
+                .refresh_folder(directory)
+                .await
         })
     })
 }

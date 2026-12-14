@@ -6,6 +6,7 @@
 //! step. Deletions are routed here too, so one call decides what a finished
 //! event asks the view to do.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::runtime::Handle;
@@ -16,16 +17,18 @@ use tterm_core::sftp::internal::api::conflict::ConflictReport;
 
 use super::super::dialog_state::SftpConflictDirection;
 use super::super::loader::SftpDirectoryLoader;
+use super::super::operations::extra::SftpRefreshDropFolder;
 use super::super::operations::{
-    SftpCancelTransferRequest, SftpCheckDownloadConflictsRequest, SftpCheckUploadConflictsRequest,
-    SftpDownloadFileRequest, SftpDownloadPaths, SftpDownloadPathsRequest, SftpUploadBatchOutcome,
-    SftpUploadPaths, SftpUploadPathsRequest,
+    SftpCancelTransferRequest, SftpCheckUploadConflictsRequest, SftpDownloadFileRequest,
+    SftpDownloadPaths, SftpDownloadPathsRequest, SftpUploadBatchOutcome, SftpUploadPaths,
+    SftpUploadPathsRequest,
 };
 use super::super::state::{SftpDrawerState, SftpStatusNotice};
 use super::super::transfers::{
     PendingTransfer, SftpTransferDirection, SftpTransferItem, SftpTransferStatus,
 };
 use super::actions::refresh_listing;
+use super::drag_out::{DownloadPathsCheck, run_download_paths_check};
 use super::transfer_retry::{TransferLifecycleEvent, emit};
 use super::{SftpDrawerController, SftpWake, Shared, begin_refresh};
 use crate::transfer_manager::store::DownloadBatchRegistration;
@@ -203,7 +206,31 @@ impl SftpDrawerController {
         remote_paths: Vec<String>,
         local_parent_path: String,
     ) -> bool {
+        self.start_download_paths_with_refresh(
+            tab_id,
+            connection,
+            remote_paths,
+            local_parent_path,
+            false,
+        )
+    }
+
+    /// Downloads `remote_paths` into `local_parent_path`, refreshing the drop
+    /// target once the batch ends when `refresh_drop_folder` is set.
+    ///
+    /// Returns whether a request was started.
+    pub(super) fn start_download_paths_with_refresh(
+        &self,
+        tab_id: &str,
+        connection: PtyConnectionOptions,
+        remote_paths: Vec<String>,
+        local_parent_path: String,
+        refresh_drop_folder: bool,
+    ) -> bool {
         if remote_paths.is_empty() || local_parent_path.is_empty() {
+            if refresh_drop_folder && !local_parent_path.is_empty() {
+                self.spawn_refresh_drop_folder(PathBuf::from(local_parent_path));
+            }
             return false;
         }
         if self
@@ -213,47 +240,26 @@ impl SftpDrawerController {
             })
             .is_none()
         {
+            if refresh_drop_folder {
+                self.spawn_refresh_drop_folder(PathBuf::from(local_parent_path));
+            }
             return false;
         }
-        let connection = self.connection_for(tab_id, &connection);
-        let check = self.operations_snapshot().check_download_conflicts;
-        let download = self.operations_snapshot().download_paths;
-        let runtime = self.runtime.clone();
-        let shared = Arc::clone(&self.shared);
-        let wake = Arc::clone(&self.wake);
-        let tab = tab_id.to_owned();
-        let request = SftpCheckDownloadConflictsRequest {
-            tab_id: tab.clone(),
-            connection: connection.clone(),
-            remote_paths: remote_paths.clone(),
-            local_parent_path: local_parent_path.clone(),
-        };
-        self.runtime.spawn(async move {
-            match (check)(request).await {
-                Ok(report) if report.total > 0 => {
-                    hold_download(&shared, &tab, remote_paths, local_parent_path, report);
-                    (wake)();
-                }
-                Ok(_) => {
-                    stop_conflict_check(&shared, &tab);
-                    start_download_batch(DownloadBatch {
-                        runtime,
-                        shared,
-                        wake,
-                        download,
-                        tab_id: tab,
-                        connection,
-                        remote_paths,
-                        local_parent_path,
-                        policy: None,
-                    });
-                }
-                Err(error) => {
-                    fail_conflict_check(&shared, &tab, error);
-                    (wake)();
-                }
-            }
-        });
+        let operations = self.operations_snapshot();
+        self.runtime
+            .spawn(run_download_paths_check(DownloadPathsCheck {
+                runtime: self.runtime.clone(),
+                shared: Arc::clone(&self.shared),
+                wake: Arc::clone(&self.wake),
+                check: operations.check_download_conflicts,
+                download: operations.download_paths,
+                refresh: operations.extra.refresh_drop_folder,
+                tab_id: tab_id.to_owned(),
+                connection: self.connection_for(tab_id, &connection),
+                remote_paths,
+                local_parent_path,
+                refresh_drop_folder,
+            }));
         true
     }
 
@@ -271,7 +277,18 @@ impl SftpDrawerController {
         let pending = self
             .with_state_mut(tab_id, |state| state.pending_transfer.take())
             .flatten();
-        let (Some(policy), Some(pending)) = (policy, pending) else {
+        let Some(policy) = policy else {
+            if let Some(PendingTransfer::Download {
+                local_parent_path,
+                refresh_drop_folder: true,
+                ..
+            }) = pending
+            {
+                self.spawn_refresh_drop_folder(PathBuf::from(local_parent_path));
+            }
+            return false;
+        };
+        let Some(pending) = pending else {
             return false;
         };
         let connection = self.connection_for(tab_id, &connection);
@@ -301,6 +318,7 @@ impl SftpDrawerController {
             PendingTransfer::Download {
                 remote_paths,
                 local_parent_path,
+                refresh_drop_folder,
             } => start_download_batch(DownloadBatch {
                 runtime: self.runtime.clone(),
                 shared: Arc::clone(&self.shared),
@@ -311,6 +329,8 @@ impl SftpDrawerController {
                 remote_paths,
                 local_parent_path,
                 policy: Some(policy),
+                refresh_drop_folder: refresh_drop_folder
+                    .then(|| self.operations_snapshot().extra.refresh_drop_folder),
             }),
         }
     }
@@ -385,29 +405,31 @@ impl SftpDrawerController {
 }
 
 /// One download batch that is ready to run.
-struct DownloadBatch {
+pub(super) struct DownloadBatch {
     /// The runtime the request runs on.
-    runtime: Handle,
+    pub(super) runtime: Handle,
     /// The state every drawer of the window shares.
-    shared: Arc<Mutex<Shared>>,
+    pub(super) shared: Arc<Mutex<Shared>>,
     /// Notifies the view that a change is ready to draw.
-    wake: SftpWake,
+    pub(super) wake: SftpWake,
     /// The request that fetches the batch.
-    download: SftpDownloadPaths,
+    pub(super) download: SftpDownloadPaths,
     /// The tab whose drawer asked for the download.
-    tab_id: String,
+    pub(super) tab_id: String,
     /// The connection options the tab was opened with.
-    connection: PtyConnectionOptions,
+    pub(super) connection: PtyConnectionOptions,
     /// The remote files and folders to fetch.
-    remote_paths: Vec<String>,
+    pub(super) remote_paths: Vec<String>,
     /// The local directory they land in.
-    local_parent_path: String,
+    pub(super) local_parent_path: String,
     /// The policy the prompt chose, when there was one.
-    policy: Option<ConflictPolicy>,
+    pub(super) policy: Option<ConflictPolicy>,
+    /// Refreshes the drop target once the batch ends, for a drag-out.
+    pub(super) refresh_drop_folder: Option<SftpRefreshDropFolder>,
 }
 
 /// Registers a download batch's row and sends it under its policy.
-fn start_download_batch(batch: DownloadBatch) -> bool {
+pub(super) fn start_download_batch(batch: DownloadBatch) -> bool {
     let DownloadBatch {
         runtime,
         shared,
@@ -418,25 +440,38 @@ fn start_download_batch(batch: DownloadBatch) -> bool {
         remote_paths,
         local_parent_path,
         policy,
+        refresh_drop_folder,
     } = batch;
     let transfer_id = uuid::Uuid::new_v4().to_string();
     let file_name = download_batch_name(&remote_paths);
-    {
+    let registered = {
         let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(state) = shared.tabs.get_mut(&tab_id) else {
-            return false;
-        };
-        state.checking_conflicts = false;
-        state.register_transfer(SftpTransferItem {
-            id: transfer_id.clone(),
-            direction: SftpTransferDirection::Download,
-            file_name: file_name.clone(),
-            remote_path: local_parent_path.clone(),
-            transferred: 0,
-            total: 0,
-            status: SftpTransferStatus::Pending,
-            error: None,
-        });
+        match shared.tabs.get_mut(&tab_id) {
+            Some(state) => {
+                state.checking_conflicts = false;
+                state.register_transfer(SftpTransferItem {
+                    id: transfer_id.clone(),
+                    direction: SftpTransferDirection::Download,
+                    file_name: file_name.clone(),
+                    remote_path: local_parent_path.clone(),
+                    transferred: 0,
+                    total: 0,
+                    status: SftpTransferStatus::Pending,
+                    error: None,
+                });
+                true
+            }
+            None => false,
+        }
+    };
+    if !registered {
+        if let Some(refresh) = refresh_drop_folder {
+            let directory = PathBuf::from(local_parent_path);
+            runtime.spawn(async move {
+                let _ = (refresh)(directory).await;
+            });
+        }
+        return false;
     }
     emit(
         &shared,
@@ -449,6 +484,7 @@ fn start_download_batch(batch: DownloadBatch) -> bool {
             conflict_policy: policy,
         }),
     );
+    let refresh_directory = local_parent_path.clone();
     let request = SftpDownloadPathsRequest {
         tab_id: tab_id.clone(),
         connection,
@@ -474,6 +510,9 @@ fn start_download_batch(batch: DownloadBatch) -> bool {
             },
         );
         (wake)();
+        if let Some(refresh) = refresh_drop_folder {
+            let _ = (refresh)(PathBuf::from(&refresh_directory)).await;
+        }
     });
     true
 }
@@ -640,12 +679,13 @@ fn hold_upload(
 }
 
 /// Holds a download behind the conflict prompt.
-fn hold_download(
+pub(super) fn hold_download(
     shared: &Mutex<Shared>,
     tab_id: &str,
     remote_paths: Vec<String>,
     local_parent_path: String,
     report: ConflictReport,
+    refresh_drop_folder: bool,
 ) {
     let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(state) = shared.tabs.get_mut(tab_id) else {
@@ -655,12 +695,13 @@ fn hold_download(
     state.pending_transfer = Some(PendingTransfer::Download {
         remote_paths,
         local_parent_path,
+        refresh_drop_folder,
     });
     state.open_conflict(SftpConflictDirection::Download, report);
 }
 
 /// Marks a conflict pre-flight as finished.
-fn stop_conflict_check(shared: &Mutex<Shared>, tab_id: &str) {
+pub(super) fn stop_conflict_check(shared: &Mutex<Shared>, tab_id: &str) {
     let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(state) = shared.tabs.get_mut(tab_id) {
         state.checking_conflicts = false;
@@ -668,7 +709,7 @@ fn stop_conflict_check(shared: &Mutex<Shared>, tab_id: &str) {
 }
 
 /// Surfaces a failed conflict pre-flight without starting the transfer.
-fn fail_conflict_check(shared: &Mutex<Shared>, tab_id: &str, error: String) {
+pub(super) fn fail_conflict_check(shared: &Mutex<Shared>, tab_id: &str, error: String) {
     let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(state) = shared.tabs.get_mut(tab_id) else {
         return;
