@@ -3,10 +3,25 @@
 use crate::core::session::types::{JumpHostOptions, PtyConnectionOptions};
 use crate::profiles::types::SavedProfile;
 
-/// Builds the connection a saved SSH profile describes.
+/// Builds the connection a saved SSH or serial profile describes.
 ///
 /// Secrets are left unset; `resolve_ssh_password` fills them from the store.
 pub fn connection_options_for_profile(
+    profile: &SavedProfile,
+) -> Result<PtyConnectionOptions, String> {
+    match profile.connection_type.as_str() {
+        "ssh" => ssh_connection_options_for_profile(profile),
+        "serial" => Ok(serial_connection_options_for_profile(profile)),
+        _ => Err(format!(
+            "'{}' is not an SSH or serial connection",
+            profile.name
+        )),
+    }
+}
+
+/// Builds the connection a saved SSH profile describes, for callers that only
+/// work over SSH, such as tunnels.
+pub fn ssh_connection_options_for_profile(
     profile: &SavedProfile,
 ) -> Result<PtyConnectionOptions, String> {
     if profile.connection_type != "ssh" {
@@ -60,6 +75,24 @@ pub fn connection_options_for_profile(
     })
 }
 
+/// Builds the connection a saved serial profile describes.
+///
+/// Saved settings are normalized first, so a record written by an older
+/// version still opens with values the port accepts.
+fn serial_connection_options_for_profile(profile: &SavedProfile) -> PtyConnectionOptions {
+    let raw = serde_json::to_value(&profile.serial).unwrap_or(serde_json::Value::Null);
+    let serial = crate::serial::settings::normalize_serial_settings(&raw);
+    PtyConnectionOptions {
+        connection_type: Some("serial".to_string()),
+        profile_id: Some(profile.id.clone()),
+        profile_name: Some(profile.name.clone()),
+        encoding: profile.encoding.clone(),
+        session_log: profile.session_log.clone(),
+        serial: Some(serial),
+        ..PtyConnectionOptions::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,11 +133,76 @@ mod tests {
     }
 
     #[test]
-    fn non_ssh_profiles_are_rejected() {
+    fn non_ssh_and_non_serial_profiles_are_rejected() {
         let profile = profile(serde_json::json!({
             "id": "p1", "name": "local", "connection_type": "terminal"
         }));
-        assert!(connection_options_for_profile(&profile).is_err());
+        let error = connection_options_for_profile(&profile).expect_err("rejected");
+        assert_eq!(error, "'local' is not an SSH or serial connection");
+        assert!(ssh_connection_options_for_profile(&profile).is_err());
+    }
+
+    #[test]
+    fn serial_options_carry_the_saved_settings_encoding_and_session_log() {
+        let profile = profile(serde_json::json!({
+            "id": "p1", "name": "console", "connection_type": "serial",
+            "encoding": "gbk", "session_log": "always",
+            "serial": {
+                "port": " /dev/ttyUSB0 ", "baudRate": 9600, "dataBits": 7,
+                "parity": "even", "stopBits": 2, "flowControl": "hardware",
+                "lineEnding": "crlf", "receiveNewline": "lf",
+                "localEcho": true, "timestamps": true, "hexView": true
+            }
+        }));
+
+        let options = connection_options_for_profile(&profile).expect("connection options");
+        let serial = options.serial.expect("serial settings");
+
+        assert_eq!(options.connection_type.as_deref(), Some("serial"));
+        assert_eq!(options.profile_id.as_deref(), Some("p1"));
+        assert_eq!(options.profile_name.as_deref(), Some("console"));
+        assert_eq!(options.encoding.as_deref(), Some("gbk"));
+        assert_eq!(options.session_log.as_deref(), Some("always"));
+        assert_eq!(serial.port, "/dev/ttyUSB0");
+        assert_eq!(serial.baud_rate, 9600);
+        assert_eq!(serial.data_bits, 7);
+        assert_eq!(serial.parity, crate::serial::SerialParity::Even);
+        assert_eq!(serial.stop_bits, 2);
+        assert_eq!(
+            serial.flow_control,
+            crate::serial::SerialFlowControl::Hardware
+        );
+        assert_eq!(serial.line_ending, crate::serial::SerialLineEnding::Crlf);
+        assert_eq!(
+            serial.receive_newline,
+            crate::serial::SerialReceiveNewline::Lf
+        );
+        assert!(serial.local_echo);
+        assert!(serial.timestamps);
+        assert!(serial.hex_view);
+        assert!(options.host.is_none());
+        assert!(ssh_connection_options_for_profile(&profile).is_err());
+    }
+
+    #[test]
+    fn serial_profiles_without_saved_settings_open_with_the_defaults() {
+        let profile = profile(serde_json::json!({
+            "id": "p1", "name": "console", "connection_type": "serial"
+        }));
+
+        let options = connection_options_for_profile(&profile).expect("connection options");
+        let serial = options.serial.expect("serial settings");
+
+        assert_eq!(serial.port, "");
+        assert_eq!(serial.baud_rate, 115_200);
+        assert_eq!(serial.data_bits, 8);
+        assert_eq!(serial.stop_bits, 1);
+        assert_eq!(serial.parity, crate::serial::SerialParity::None);
+        assert!(!serial.local_echo);
+        assert!(!serial.timestamps);
+        assert!(!serial.hex_view);
+        assert!(options.encoding.is_none());
+        assert!(options.session_log.is_none());
     }
 
     #[test]

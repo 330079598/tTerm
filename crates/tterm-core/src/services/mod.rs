@@ -5,6 +5,7 @@ use crate::core::batch_write::{
 };
 
 pub mod app;
+pub mod serial;
 pub mod session;
 pub mod sftp;
 pub mod shared;

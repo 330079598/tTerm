@@ -103,6 +103,7 @@ fn every_gpui_key_exists_in_both_languages() {
         .chain(keys::profile_groups::ALL)
         .chain(keys::proxies::ALL)
         .chain(keys::security::ALL)
+        .chain(keys::serial::ALL)
         .chain(keys::server_monitor::ALL)
         .chain(keys::sftp::ALL)
         .chain(keys::startup::ALL)
@@ -115,6 +116,42 @@ fn every_gpui_key_exists_in_both_languages() {
         .chain(keys::window_appearance::ALL)
         .chain(keys::zmodem::ALL)
     {
+        assert!(
+            catalogue.contains(Language::En, *key),
+            "{} is missing from English",
+            key.as_str()
+        );
+        assert!(
+            catalogue.contains(Language::Zh, *key),
+            "{} is missing from Chinese",
+            key.as_str()
+        );
+    }
+}
+
+#[test]
+fn the_serial_keys_cover_every_serial_key_in_the_locale() {
+    let catalogue = Catalogue::embedded().expect("embedded catalogue");
+    let english = flatten(EN_JSON);
+    let serial_keys = english
+        .keys()
+        .filter(|key| {
+            key.starts_with("connection.serial.")
+                || key.starts_with("serialControls.")
+                || key.starts_with("serialSend.")
+        })
+        .collect::<Vec<_>>();
+    assert!(!serial_keys.is_empty(), "the locale has no serial keys");
+
+    for key in serial_keys {
+        assert!(
+            keys::serial::ALL
+                .iter()
+                .any(|candidate| candidate.as_str() == key),
+            "{key} has no serial catalogue entry"
+        );
+    }
+    for key in keys::serial::ALL {
         assert!(
             catalogue.contains(Language::En, *key),
             "{} is missing from English",

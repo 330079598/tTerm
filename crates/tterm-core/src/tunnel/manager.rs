@@ -1,6 +1,6 @@
 use crate::core::blocking::run_blocking;
 use crate::core::session::saved_hops::load_saved_hop_password;
-use crate::profiles::connection::connection_options_for_profile;
+use crate::profiles::connection::ssh_connection_options_for_profile;
 use crate::profiles::types::SavedProfile;
 use crate::ssh::context::ConnectionContext;
 use crate::ssh::secret_store::types::SecretStoreState;
@@ -230,7 +230,7 @@ pub async fn save_tunnel_service(
     let tunnel = tunnel.clone();
     let tunnel = run_blocking(move || {
         let profile = find_profile(&tunnel.profile_id)?;
-        connection_options_for_profile(&profile)?;
+        ssh_connection_options_for_profile(&profile)?;
         crate::db::write(|transaction| upsert_tunnel(transaction, &tunnel))?;
         Ok(tunnel)
     })
@@ -277,7 +277,7 @@ pub async fn start_rule(
         ));
     }
     let profile = find_profile(&rule.profile_id)?;
-    let mut options = connection_options_for_profile(&profile)?;
+    let mut options = ssh_connection_options_for_profile(&profile)?;
     apply_credentials(&mut options, credentials);
     let mut plan = normalize_connection(Some(options))?;
 
