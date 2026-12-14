@@ -9,7 +9,9 @@ use tterm_core::i18n::keys;
 use tterm_core::profiles::launch::{SavedProfileSummary, SavedSshProfileSummary};
 use tterm_core::profiles::types::ProfileGroup;
 
-use super::super::delete_selected::{DELETE_BUTTON_ID, DELETE_CANCEL_ID, DELETE_CONFIRM_ID};
+use super::super::delete_selected::{
+    DELETE_BUTTON_ID, DELETE_CANCEL_ID, DELETE_CLOSE_ID, DELETE_CONFIRM_ID, DELETE_PANEL_ID,
+};
 use super::super::move_to_group::{MOVE_BUTTON_ID, MOVE_GROUP_PREFIX, ROW_TOGGLE_PREFIX};
 use super::super::{
     CLOSE_BUTTON_ID, DESCRIPTION_ID, DIALOG_ID, EDIT_BUTTON_ID, FOOTER_ID, HEADER_ID, LIST_ID,
@@ -978,12 +980,75 @@ fn checked_rows_still_use_the_bulk_delete_question(cx: &mut TestAppContext) {
         let picker = picker(&root, cx);
         assert!(picker.delete_confirm_is_open());
         assert_eq!(picker.single_delete_target_for_test(), None);
+        assert_eq!(
+            picker.delete_title_for_test(cx),
+            picker.text(cx, keys::SAVED_CONNECTIONS_DELETE_SELECTED)
+        );
+        let description = picker.delete_description_for_test(cx);
+        assert!(description.contains("2 connections"), "{description}");
         assert_ne!(
             picker.delete_question_for_test(cx),
             picker.text(cx, keys::connection::PROFILES_DELETE_CONFIRM),
             "the bulk confirmation keeps its counted question"
         );
         assert_eq!(picker.checked_ids_for_test(), ["api", "web"]);
+    });
+}
+
+#[gpui_kit::test]
+fn the_delete_modal_warns_about_tunnels_using_the_profile(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(grouped_profiles()), cx);
+            picker.set_delete_result_for_test(Ok(()));
+            picker.set_delete_tunnels_for_test(vec![
+                "Web tunnel".to_string(),
+                "DB tunnel".to_string(),
+                "Metrics tunnel".to_string(),
+                "Extra tunnel".to_string(),
+            ]);
+        });
+    });
+    open_picker(&mut harness);
+
+    click(harness.visual, &format!("{ROW_DELETE_PREFIX}0"));
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(picker.delete_confirm_is_open());
+        assert_eq!(
+            picker.delete_title_for_test(cx),
+            picker.text(cx, keys::connection::PROFILES_DELETE)
+        );
+        let description = picker.delete_description_for_test(cx);
+        assert!(description.contains("API"), "{description}");
+        assert!(
+            description.contains("4 port-forwarding tunnel(s)"),
+            "{description}"
+        );
+        assert!(
+            description.contains("Web tunnel, DB tunnel, Metrics tunnel (+1)"),
+            "{description}"
+        );
+        assert_eq!(
+            picker.delete_tunnel_names_for_test(),
+            vec![
+                "Web tunnel".to_string(),
+                "DB tunnel".to_string(),
+                "Metrics tunnel".to_string(),
+                "Extra tunnel".to_string(),
+            ]
+        );
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(harness.visual.debug_bounds(DELETE_PANEL_ID).is_some());
+    assert!(harness.visual.debug_bounds(DELETE_CLOSE_ID).is_some());
+
+    click(harness.visual, DELETE_CANCEL_ID);
+    harness.visual.update(|_, cx| {
+        assert!(!picker(&root, cx).delete_confirm_is_open());
     });
 }
 

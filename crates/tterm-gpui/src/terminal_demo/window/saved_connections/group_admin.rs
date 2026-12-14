@@ -10,12 +10,14 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Window};
+use tterm_core::connections::profile_groups::normalize_group_path;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::profiles::group_service::{
     create_profile_group, delete_profile_group, list_profile_groups, move_profile_group,
     rename_profile_group,
 };
+use tterm_core::profiles::groups::group_paths;
 use tterm_core::profiles::types::ProfileGroup;
 
 use super::SavedConnectionsUi;
@@ -31,6 +33,10 @@ pub(super) const GROUP_ADMIN_CLEAR_PARENT_ID: &str = "saved-connections-groups-c
 pub(super) const GROUP_ADMIN_ROW_PREFIX: &str = "saved-connections-groups-row-";
 pub(super) const GROUP_ADMIN_RENAME_ID: &str = "saved-connections-groups-rename";
 pub(super) const GROUP_ADMIN_DELETE_ID: &str = "saved-connections-groups-delete";
+pub(super) const GROUP_ADMIN_DELETE_DIALOG_ID: &str = "saved-connections-groups-delete-dialog";
+pub(super) const GROUP_ADMIN_DELETE_CONFIRM_ID: &str = "saved-connections-groups-delete-confirm";
+pub(super) const GROUP_ADMIN_DELETE_CANCEL_ID: &str = "saved-connections-groups-delete-cancel";
+pub(super) const GROUP_ADMIN_DELETE_CLOSE_ID: &str = "saved-connections-groups-delete-close";
 pub(super) const GROUP_ADMIN_MOVE_ID: &str = "saved-connections-groups-move";
 pub(super) const GROUP_ADMIN_MOVE_PANEL_ID: &str = "saved-connections-groups-move-panel";
 pub(super) const GROUP_ADMIN_MOVE_TOP_ID: &str = "saved-connections-groups-move-top";
@@ -56,12 +62,24 @@ pub(super) enum GroupChange {
     },
 }
 
+/// A group delete waiting for the modal confirmation. The snapshot is taken
+/// when the delete is requested, so a reload cannot change what the dialog
+/// names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct GroupDeleteConfirm {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) parent_path: Option<String>,
+    pub(super) count: usize,
+}
+
 /// The group panel's state; dropping it drops its name field.
 #[derive(Default)]
 pub(super) struct GroupAdmin {
     /// Outlives one panel so a late read cannot write into a reopened panel.
     instance: u64,
     panel: Option<GroupPanel>,
+    delete_confirm: Option<GroupDeleteConfirm>,
     #[cfg(test)]
     injected_groups: Option<Result<Vec<ProfileGroup>, String>>,
     #[cfg(test)]
@@ -79,7 +97,6 @@ struct GroupPanel {
     name: Option<Entity<InputState>>,
     loading: bool,
     busy: bool,
-    confirming_delete: bool,
     /// Whether the move-target picker is open for the selected group.
     moving: bool,
     error: Option<String>,
@@ -112,6 +129,7 @@ impl GroupAdmin {
     /// Closes the panel and invalidates any request it already sent.
     pub(super) fn reset(&mut self) {
         self.panel = None;
+        self.delete_confirm = None;
         self.next_instance();
     }
 
@@ -263,6 +281,7 @@ impl SavedConnectionsUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.group_admin.delete_confirm = None;
         let Some(panel) = self.group_admin.panel.as_mut() else {
             return;
         };
@@ -272,7 +291,6 @@ impl SavedConnectionsUi {
         let (name, input) = (group.name.clone(), panel.name.clone());
         panel.selected = Some(id.to_string());
         panel.create_parent = None;
-        panel.confirming_delete = false;
         panel.moving = false;
         panel.error = None;
         panel.notice = None;
@@ -303,6 +321,7 @@ impl SavedConnectionsUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.group_admin.delete_confirm = None;
         let Some(panel) = self.group_admin.panel.as_mut() else {
             return;
         };
@@ -310,7 +329,6 @@ impl SavedConnectionsUi {
             return;
         };
         panel.create_parent = Some(parent);
-        panel.confirming_delete = false;
         panel.moving = false;
         panel.error = None;
         panel.notice = None;
@@ -347,21 +365,104 @@ impl SavedConnectionsUi {
         self.start_group_change(GroupChange::Rename { id, name }, window, cx);
     }
 
-    /// Deletes the selected group after a second click confirms it.
-    pub(super) fn delete_group_from_admin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.group_admin.panel.as_mut() else {
-            return;
+    /// Whether the group delete confirmation modal is open.
+    pub(super) fn group_admin_delete_is_open(&self) -> bool {
+        self.group_admin.delete_confirm.is_some()
+    }
+
+    /// Opens the destructive confirmation for the selected group, matching
+    /// Tauri's `useProfileGroupActions.deleteGroup`.
+    pub(super) fn delete_group_from_admin(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let pending = {
+            let Some(panel) = self.group_admin.panel.as_ref() else {
+                return;
+            };
+            if panel.loading || panel.busy {
+                return;
+            }
+            let Some(id) = panel.selected.as_deref() else {
+                return;
+            };
+            let Some(group) = panel.groups.iter().find(|group| group.id == id) else {
+                return;
+            };
+            let paths = group_paths(&panel.groups);
+            let path = paths
+                .get(&group.id)
+                .filter(|path| !path.is_empty())
+                .cloned()
+                .unwrap_or_else(|| group.name.clone());
+            let parent_path = group
+                .parent_id
+                .as_deref()
+                .and_then(|parent| paths.get(parent))
+                .filter(|path| !path.is_empty())
+                .cloned();
+            let count = self
+                .profiles
+                .iter()
+                .filter(|profile| {
+                    profile
+                        .group_path
+                        .as_deref()
+                        .is_some_and(|profile_path| normalize_group_path(profile_path) == path)
+                })
+                .count();
+            GroupDeleteConfirm {
+                id: group.id.clone(),
+                name: group.name.clone(),
+                parent_path,
+                count,
+            }
         };
-        let Some(id) = panel.selected.clone() else {
-            return;
-        };
-        if !panel.confirming_delete {
-            panel.confirming_delete = true;
+        self.group_admin.delete_confirm = Some(pending);
+        if let Some(panel) = self.group_admin.panel.as_mut() {
             panel.notice = None;
+            panel.error = None;
+        }
+        cx.notify();
+    }
+
+    /// Dismisses the group delete confirmation without changing anything.
+    pub(super) fn cancel_group_delete(&mut self, cx: &mut Context<Self>) {
+        if self.group_admin.delete_confirm.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Runs the group delete the modal confirmed.
+    pub(super) fn confirm_group_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.group_admin.delete_confirm.take() else {
+            return;
+        };
+        if self
+            .group_admin
+            .panel
+            .as_ref()
+            .is_none_or(|panel| panel.loading || panel.busy)
+        {
             cx.notify();
             return;
         }
-        self.start_group_change(GroupChange::Delete { id }, window, cx);
+        self.start_group_change(GroupChange::Delete { id: pending.id }, window, cx);
+    }
+
+    /// Whether the group delete modal consumes this key.
+    pub(super) fn group_admin_delete_key(
+        &mut self,
+        event: &gpui_kit::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.group_admin_delete_is_open() {
+            return false;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" => self.cancel_group_delete(cx),
+            "enter" => self.confirm_group_delete(window, cx),
+            _ => {}
+        }
+        true
     }
 
     /// Opens or closes the move-target picker for the selected group.
@@ -373,7 +474,6 @@ impl SavedConnectionsUi {
             return;
         }
         panel.moving = !panel.moving;
-        panel.confirming_delete = false;
         panel.error = None;
         panel.notice = None;
         cx.notify();
@@ -396,6 +496,16 @@ impl SavedConnectionsUi {
             return;
         }
         self.start_group_change(GroupChange::Move { id, parent_id }, window, cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn group_admin_delete_target_for_test(&self) -> Option<(&str, Option<&str>, usize)> {
+        let pending = self.group_admin.delete_confirm.as_ref()?;
+        Some((
+            pending.name.as_str(),
+            pending.parent_path.as_deref(),
+            pending.count,
+        ))
     }
 
     fn group_admin_name(&self, cx: &App) -> String {
@@ -422,6 +532,7 @@ impl SavedConnectionsUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.group_admin.delete_confirm = None;
         let Some(panel) = self.group_admin.panel.as_mut() else {
             return;
         };
@@ -429,7 +540,6 @@ impl SavedConnectionsUi {
             return;
         }
         panel.busy = true;
-        panel.confirming_delete = false;
         panel.error = None;
         cx.notify();
         let instance = self.group_admin.instance;
@@ -503,7 +613,6 @@ impl SavedConnectionsUi {
             return;
         };
         panel.busy = false;
-        panel.confirming_delete = false;
         match result {
             Ok(groups) => {
                 panel.groups = groups;

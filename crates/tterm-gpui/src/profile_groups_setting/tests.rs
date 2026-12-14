@@ -825,6 +825,35 @@ fn deletes_one_profile_and_warns_about_its_tunnel(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_successful_profile_delete_emits_profiles_deleted(cx: &mut TestAppContext) {
+    let mut harness = harness(
+        cx,
+        seeded(
+            &[],
+            &[profile("1", "alpha", None), profile("2", "beta", None)],
+        ),
+    );
+    harness.wait_loaded();
+
+    harness.click(&profile_delete_id("1"));
+    harness.wait("the delete confirmation", |harness| {
+        harness.read(|setting, _| setting.state.pending_delete.is_some())
+    });
+    harness.click(DELETE_CONFIRM_ID);
+    harness.wait("the profile to be deleted", |harness| {
+        harness.read(|setting, _| setting.state.profiles.len() == 1)
+    });
+    assert!(
+        harness
+            .events
+            .borrow()
+            .contains(&ProfileGroupsEvent::ProfilesDeleted(vec!["1".to_owned()])),
+        "the window must learn which profiles were deleted"
+    );
+    assert_eq!(harness.state().profiles[0].id, "2");
+}
+
+#[gpui_kit::test]
 fn deletes_the_selected_profiles_in_one_batch(cx: &mut TestAppContext) {
     let backend = seeded(
         &[group("p", "prod", None)],

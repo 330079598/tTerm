@@ -10,6 +10,7 @@ use tterm_core::profiles::types::ProfileGroup;
 use super::super::{OPEN_BUTTON_ID, SavedConnectionsUi};
 use super::{
     GROUP_ADMIN_BUTTON_ID, GROUP_ADMIN_CLEAR_PARENT_ID, GROUP_ADMIN_CREATE_ID,
+    GROUP_ADMIN_DELETE_CANCEL_ID, GROUP_ADMIN_DELETE_CONFIRM_ID, GROUP_ADMIN_DELETE_DIALOG_ID,
     GROUP_ADMIN_DELETE_ID, GROUP_ADMIN_MOVE_ID, GROUP_ADMIN_MOVE_PANEL_ID,
     GROUP_ADMIN_MOVE_TARGET_PREFIX, GROUP_ADMIN_MOVE_TOP_ID, GROUP_ADMIN_NEW_SUBGROUP_ID,
     GROUP_ADMIN_PANEL_ID, GROUP_ADMIN_PARENT_ID, GROUP_ADMIN_RENAME_ID, GROUP_ADMIN_ROW_PREFIX,
@@ -188,10 +189,7 @@ impl SavedConnectionsUi {
     }
 
     fn group_admin_confirming_delete_for_test(&self) -> bool {
-        self.group_admin
-            .panel
-            .as_ref()
-            .is_some_and(|panel| panel.confirming_delete)
+        self.group_admin_delete_is_open()
     }
 
     fn group_admin_error_for_test(&self) -> Option<&str> {
@@ -618,7 +616,7 @@ fn selecting_a_group_fills_the_name_field_and_rename_uses_it(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn deleting_a_group_needs_a_second_click(cx: &mut TestAppContext) {
+fn deleting_a_group_opens_a_confirmation_modal(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
     let root = harness.root.clone();
     open_group_panel(
@@ -634,10 +632,30 @@ fn deleting_a_group_needs_a_second_click(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let picker = picker(&root, cx);
         assert!(picker.group_admin_confirming_delete_for_test());
+        assert_eq!(
+            picker.group_admin_delete_target_for_test(),
+            Some(("Dev", None, 0))
+        );
         assert_eq!(picker.last_group_change_for_test(), None);
+    });
+    assert!(
+        harness
+            .visual
+            .debug_bounds(GROUP_ADMIN_DELETE_DIALOG_ID)
+            .is_some()
+    );
+
+    click(harness.visual, GROUP_ADMIN_DELETE_CANCEL_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(!picker.group_admin_confirming_delete_for_test());
+        assert_eq!(picker.last_group_change_for_test(), None);
+        assert!(picker.group_admin_is_open());
     });
 
     click(harness.visual, GROUP_ADMIN_DELETE_ID);
+    click(harness.visual, GROUP_ADMIN_DELETE_CONFIRM_ID);
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         let picker = picker(&root, cx);
@@ -650,6 +668,33 @@ fn deleting_a_group_needs_a_second_click(cx: &mut TestAppContext) {
         assert_eq!(picker.group_admin_names_for_test(), ["Prod"]);
         assert_eq!(picker.group_admin_selected_for_test(), None);
         assert!(!picker.group_admin_confirming_delete_for_test());
+    });
+}
+
+#[gpui_kit::test]
+fn a_nested_group_delete_modal_names_its_parent_path_and_profile_count(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    open_group_panel(
+        &mut harness,
+        tree_groups(),
+        vec![
+            summary("one", "One", Some("Prod / Api")),
+            summary("two", "Two", Some("Prod / Api")),
+            summary("three", "Three", Some("Prod")),
+        ],
+        tree_groups(),
+    );
+
+    click(harness.visual, &format!("{GROUP_ADMIN_ROW_PREFIX}api"));
+    click(harness.visual, GROUP_ADMIN_DELETE_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert_eq!(
+            picker.group_admin_delete_target_for_test(),
+            Some(("Api", Some("Prod"), 2))
+        );
     });
 }
 
@@ -688,4 +733,41 @@ fn escape_closes_the_group_panel_and_keeps_the_picker_open(cx: &mut TestAppConte
         assert!(picker.is_open());
     });
     assert!(harness.visual.debug_bounds(GROUP_ADMIN_PANEL_ID).is_none());
+}
+
+#[gpui_kit::test]
+fn escape_enters_and_confirm_dismiss_or_run_the_group_delete_modal(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    open_group_panel(
+        &mut harness,
+        vec![group("prod", "Prod"), group("dev", "Dev")],
+        Vec::new(),
+        vec![group("prod", "Prod")],
+    );
+
+    click(harness.visual, &format!("{GROUP_ADMIN_ROW_PREFIX}dev"));
+    click(harness.visual, GROUP_ADMIN_DELETE_ID);
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(!picker.group_admin_confirming_delete_for_test());
+        assert!(picker.group_admin_is_open());
+        assert_eq!(picker.last_group_change_for_test(), None);
+    });
+
+    click(harness.visual, GROUP_ADMIN_DELETE_ID);
+    harness.visual.simulate_keystrokes("enter");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert_eq!(
+            picker.last_group_change_for_test(),
+            Some(GroupChange::Delete {
+                id: "dev".to_string()
+            })
+        );
+        assert!(!picker.group_admin_confirming_delete_for_test());
+    });
 }

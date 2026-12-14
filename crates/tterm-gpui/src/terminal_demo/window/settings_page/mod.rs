@@ -59,7 +59,7 @@ use crate::local_shells_setting::LocalShellsSetting;
 use crate::locale::Locale;
 use crate::notification_setting::NotificationSetting;
 use crate::pane_appearance_setting::PaneAppearanceSetting;
-use crate::profile_groups_setting::{ProfileGroupsEvent, ProfileGroupsSetting};
+use crate::profile_groups_setting::ProfileGroupsSetting;
 use crate::proxy_setting::ProxySetting;
 use crate::scrollback_setting::{ScrollbackPageSubmit, ScrollbackSetting};
 use crate::security_setting::SecuritySetting;
@@ -116,6 +116,8 @@ pub(super) const SETTINGS_SCROLLBACK_ERROR_ID: &str = "settings-scrollback-error
 pub(super) enum SettingsPageEvent {
     /// The General page's About row asks for the window's About dialog.
     OpenAbout,
+    /// A page deleted saved profiles, so the window closes or unlinks their tabs.
+    ProfilesDeleted(Vec<String>),
     /// A groups row asks to open a saved SSH profile in a new tab.
     ConnectProfile(String),
     /// A groups row asks to edit a saved SSH profile.
@@ -489,33 +491,7 @@ impl SettingsPage {
         }
         self.ensure_logging_events(window, cx);
         self.ensure_updates_events(window, cx);
-        let Some(profile_groups) = self.profile_groups.clone() else {
-            return;
-        };
-        if self._profile_groups_events.is_none() {
-            self._profile_groups_events = Some(cx.subscribe_in(
-                &profile_groups,
-                window,
-                |_page, _, event: &ProfileGroupsEvent, _window, cx| {
-                    cx.emit(match event {
-                        ProfileGroupsEvent::ConnectProfile(id) => {
-                            SettingsPageEvent::ConnectProfile(id.clone())
-                        }
-                        ProfileGroupsEvent::EditProfile(id) => {
-                            SettingsPageEvent::EditProfile(id.clone())
-                        }
-                        ProfileGroupsEvent::Toast {
-                            message,
-                            destructive,
-                        } => SettingsPageEvent::Toast {
-                            message: message.clone(),
-                            description: None,
-                            destructive: *destructive,
-                        },
-                    });
-                },
-            ));
-        }
+        self.ensure_profile_groups_events(window, cx);
     }
 
     /// Saves every Terminal draft as one configuration edit.

@@ -1,11 +1,15 @@
 //! One saved connection's row: its identity, metadata and quick actions.
 //!
 //! The row mirrors the Tauri `ProfileRow`: one click selects, a double click
-//! connects, and the selected row grows Connect, Edit, Copy and Delete actions.
-//! The metadata line repeats the same items Tauri builds, in the same order.
+//! connects, and the selected or hovered row shows Connect, Edit, Copy and
+//! Delete actions. The metadata line repeats the same items Tauri builds, in
+//! the same order.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Context, Div, FontWeight, MouseButton, Role, Stateful, div, px};
+use gpui_kit::{
+    App, ClickEvent, Context, Div, FontWeight, MouseButton, Role, Stateful, div, px, svg,
+};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::profiles::launch::SavedProfileSummary;
@@ -51,9 +55,11 @@ impl SavedConnectionsUi {
         let idle_border = hsla(colors.border, 0.6);
         let selected_fill = hsla(colors.muted, 0.55);
         let hover_fill = hsla(colors.muted, 0.3);
+        let row_group = format!("saved-connections-row-group-{index}");
         let mut row = div()
             .id(("saved-connections-row", index))
             .debug_selector(move || selector)
+            .group(row_group.clone())
             .role(Role::ListBoxOption)
             .aria_label(select_label)
             .aria_selected(selected)
@@ -101,8 +107,13 @@ impl SavedConnectionsUi {
                     .self_center(),
             )
             .child(details);
-        if selected && !self.opening {
-            let actions = self.row_actions(index, id, &name, cx);
+        if !self.opening {
+            let mut actions = self.row_actions(index, id, &name, cx);
+            if !selected {
+                actions = actions
+                    .opacity(0.0)
+                    .group_hover(row_group, |style| style.opacity(1.0));
+            }
             row = row.child(actions.self_center());
         }
         Some(div().on_children_prepainted(measurement).child(row))
@@ -132,6 +143,7 @@ impl SavedConnectionsUi {
     ) -> Stateful<Div> {
         let debug_selector = selector.clone();
         let label = self.text(cx, keys::connection::PROFILES_CONNECT);
+        let tooltip_label = label.clone();
         let id = profile_id.to_string();
         button(
             selector,
@@ -144,6 +156,7 @@ impl SavedConnectionsUi {
         .debug_selector(move || debug_selector.clone())
         .role(Role::Button)
         .aria_label(label)
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
         .child(icon(
             PLUG_ZAP,
             hsla(self.theme.colors.foreground, 1.0),
@@ -168,6 +181,7 @@ impl SavedConnectionsUi {
     ) -> Stateful<Div> {
         let debug_selector = selector.clone();
         let aria_label = self.edit_label(name, cx);
+        let tooltip_label = aria_label.clone();
         let id = profile_id.to_string();
         button(
             selector,
@@ -180,6 +194,7 @@ impl SavedConnectionsUi {
         .debug_selector(move || debug_selector.clone())
         .role(Role::Button)
         .aria_label(aria_label)
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
         .child(icon(PENCIL, hsla(self.theme.colors.foreground, 1.0), 13.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -198,6 +213,7 @@ impl SavedConnectionsUi {
     ) -> Stateful<Div> {
         let debug_selector = selector.clone();
         let label = self.text(cx, keys::connection::PROFILES_COPY);
+        let tooltip_label = label.clone();
         let id = profile_id.to_string();
         button(
             selector,
@@ -210,6 +226,7 @@ impl SavedConnectionsUi {
         .debug_selector(move || debug_selector.clone())
         .role(Role::Button)
         .aria_label(label)
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
         .child(icon(COPY, hsla(self.theme.colors.foreground, 1.0), 13.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -228,6 +245,10 @@ impl SavedConnectionsUi {
     ) -> Stateful<Div> {
         let debug_selector = selector.clone();
         let label = self.text(cx, keys::connection::PROFILES_DELETE);
+        let tooltip_label = label.clone();
+        let colors = self.theme.colors;
+        let group = format!("saved-connections-row-delete-hover-{selector}");
+        let icon_group = group.clone();
         let id = profile_id.to_string();
         button(
             selector,
@@ -237,14 +258,21 @@ impl SavedConnectionsUi {
             ButtonState::default(),
             self.theme,
         )
+        .group(group)
         .debug_selector(move || debug_selector.clone())
         .role(Role::Button)
         .aria_label(label)
-        .child(icon(
-            TRASH_2,
-            hsla(self.theme.colors.muted_foreground, 1.0),
-            13.0,
-        ))
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
+        .hover(move |style| style.bg(hsla(colors.accent, 1.0)))
+        .child(
+            svg()
+                .data(TRASH_2)
+                .size(px(13.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .group_hover(icon_group, move |style| {
+                    style.text_color(hsla(colors.destructive, 1.0))
+                }),
+        )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();

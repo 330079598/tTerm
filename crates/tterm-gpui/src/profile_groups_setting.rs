@@ -121,6 +121,8 @@ pub(crate) enum ProfileGroupsEvent {
     ConnectProfile(String),
     /// Edit a saved profile in the connection dialog.
     EditProfile(String),
+    /// Saved profiles were deleted, so open tabs of them must close or unlink.
+    ProfilesDeleted(Vec<String>),
     /// A message the window's toast center should show.
     Toast { message: String, destructive: bool },
 }

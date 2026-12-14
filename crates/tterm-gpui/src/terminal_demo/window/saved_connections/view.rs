@@ -1,8 +1,9 @@
 //! The saved-profile dialog and its focus-trapping overlay.
 
 use gpui_kit::base::FocusTrapElement;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, MouseButton, Role, Stateful, Window, div, px};
+use gpui_kit::{AnyElement, Context, Div, MouseButton, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
@@ -62,7 +63,6 @@ impl SavedConnectionsUi {
             .child(self.header(cx))
             .child(self.search_section(cx))
             .children(self.move_picker_panel(cx))
-            .children(self.delete_confirm_panel(cx))
             .children(self.group_admin_panel(cx))
             .child(self.list_body(cx))
             .child(self.footer(cx))
@@ -75,6 +75,7 @@ impl SavedConnectionsUi {
         let title = self.text(cx, keys::PROFILES_TITLE);
         let description = self.text(cx, keys::PROFILES_DESCRIPTION);
         let close_label = self.text(cx, keys::COMMON_CLOSE);
+        let close_tooltip = close_label.clone();
         let import_button = self.import_config_button(cx);
         let new_button = self.new_connection_button(NEW_BUTTON_ID, true, cx);
         let close_button = button(
@@ -91,6 +92,7 @@ impl SavedConnectionsUi {
         .debug_selector(|| CLOSE_BUTTON_ID.to_string())
         .role(Role::Button)
         .aria_label(close_label)
+        .tooltip(move |window, cx| Tooltip::new(close_tooltip.clone()).build(window, cx))
         .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
         .when(!self.opening, |close| {
             close.on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
@@ -341,6 +343,7 @@ impl SavedConnectionsUi {
     /// The entry to the SSH config importer, beside the new-connection action.
     fn import_config_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let label = self.text(cx, keys::SSH_CONFIG_IMPORT_TITLE);
+        let tooltip_label = label.clone();
         let disabled = self.loading || self.opening;
         button(
             super::import::IMPORT_BUTTON_ID,
@@ -356,6 +359,7 @@ impl SavedConnectionsUi {
         .debug_selector(|| super::import::IMPORT_BUTTON_ID.to_string())
         .role(Role::Button)
         .aria_label(label)
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
         .when(!disabled, |import| {
             import.on_click(cx.listener(|this, _, window, cx| this.open_import(window, cx)))
         })
@@ -414,6 +418,7 @@ impl Render for SavedConnectionsUi {
         if !self.open {
             return div();
         }
+        let modal_open = self.delete_confirm_is_open() || self.group_admin_delete_is_open();
         let dialog = self.dialog(window, cx);
         let trap_id = if self.import.is_some() {
             "saved-connections-import-focus-trap"
@@ -422,7 +427,15 @@ impl Render for SavedConnectionsUi {
         } else {
             "saved-connections-focus-trap"
         };
-        let trapped = dialog.focus_trap(trap_id, &self.focus_handle);
+        let trapped: AnyElement = if modal_open {
+            dialog.into_any_element()
+        } else {
+            dialog
+                .focus_trap(trap_id, &self.focus_handle)
+                .into_any_element()
+        };
+        let delete_modal = self.delete_confirm_modal(cx);
+        let group_delete_modal = self.group_admin_delete_modal(cx);
         div()
             .absolute()
             .inset_0()
@@ -434,7 +447,11 @@ impl Render for SavedConnectionsUi {
                 }),
             )
             .on_any_mouse_down(cx.listener(|this, _, window, cx| {
-                if this.editor.is_none() && this.import.is_none() {
+                if this.editor.is_none()
+                    && this.import.is_none()
+                    && !this.delete_confirm_is_open()
+                    && !this.group_admin_delete_is_open()
+                {
                     this.close(window, cx);
                 }
             }))
@@ -446,5 +463,7 @@ impl Render for SavedConnectionsUi {
                     .justify_center()
                     .child(trapped),
             )
+            .children(delete_modal)
+            .children(group_delete_modal)
     }
 }

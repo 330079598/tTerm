@@ -3,24 +3,33 @@
 
 use std::collections::HashMap;
 
+use gpui_kit::base::FocusTrapElement;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, FontWeight, Role, Stateful, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, Context, Div, FontWeight, MouseButton, Role, Stateful, Window, div, px,
+};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::profiles::groups::group_paths;
 use tterm_core::profiles::types::ProfileGroup;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::SavedConnectionsUi;
 use super::super::view::status_line;
 use super::{
     GROUP_ADMIN_BUTTON_ID, GROUP_ADMIN_CLEAR_PARENT_ID, GROUP_ADMIN_CREATE_ID,
-    GROUP_ADMIN_DELETE_ID, GROUP_ADMIN_MOVE_ID, GROUP_ADMIN_MOVE_PANEL_ID,
-    GROUP_ADMIN_MOVE_TARGET_PREFIX, GROUP_ADMIN_MOVE_TOP_ID, GROUP_ADMIN_NEW_SUBGROUP_ID,
-    GROUP_ADMIN_PANEL_ID, GROUP_ADMIN_PARENT_ID, GROUP_ADMIN_RENAME_ID, GROUP_ADMIN_ROW_PREFIX,
-    GroupPanel, can_move_group_to, valid_move_parents,
+    GROUP_ADMIN_DELETE_CANCEL_ID, GROUP_ADMIN_DELETE_CLOSE_ID, GROUP_ADMIN_DELETE_CONFIRM_ID,
+    GROUP_ADMIN_DELETE_DIALOG_ID, GROUP_ADMIN_DELETE_ID, GROUP_ADMIN_MOVE_ID,
+    GROUP_ADMIN_MOVE_PANEL_ID, GROUP_ADMIN_MOVE_TARGET_PREFIX, GROUP_ADMIN_MOVE_TOP_ID,
+    GROUP_ADMIN_NEW_SUBGROUP_ID, GROUP_ADMIN_PANEL_ID, GROUP_ADMIN_PARENT_ID,
+    GROUP_ADMIN_RENAME_ID, GROUP_ADMIN_ROW_PREFIX, GroupDeleteConfirm, GroupPanel,
+    can_move_group_to, valid_move_parents,
 };
 
 const GROUP_ADMIN_NAME_ID: &str = "saved-connections-groups-name";
@@ -31,6 +40,7 @@ const GROUP_ADMIN_ERROR_ID: &str = "saved-connections-groups-error";
 const GROUP_ADMIN_NOTICE_ID: &str = "saved-connections-groups-notice";
 const GROUP_ADMIN_HINT_ID: &str = "saved-connections-groups-hint";
 const GROUP_ADMIN_MOVE_EMPTY_ID: &str = "saved-connections-groups-move-empty";
+const GROUP_ADMIN_DELETE_TRAP_ID: &str = "saved-connections-groups-delete-focus-trap";
 
 /// A group's display path, or its name when the path comes back empty.
 fn path_or_name(groups: &[ProfileGroup], paths: &HashMap<String, String>, id: &str) -> String {
@@ -449,14 +459,9 @@ impl SavedConnectionsUi {
             cx,
             |this, window, cx| this.rename_group_from_admin(window, cx),
         );
-        let delete_key = if panel.confirming_delete {
-            keys::SAVED_CONNECTIONS_GROUP_DELETE_CONFIRM
-        } else {
-            keys::SAVED_CONNECTIONS_GROUP_DELETE
-        };
         let delete = self.group_admin_action_button(
             GROUP_ADMIN_DELETE_ID,
-            delete_key,
+            keys::SAVED_CONNECTIONS_GROUP_DELETE,
             disabled || !has_selection,
             cx,
             |this, window, cx| this.delete_group_from_admin(window, cx),
@@ -495,6 +500,143 @@ impl SavedConnectionsUi {
             .child(cancel)
     }
 
+    /// The centered destructive confirmation for deleting the selected group.
+    pub(in crate::terminal_demo::window::saved_connections) fn group_admin_delete_modal(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let pending = self.group_admin.delete_confirm.as_ref()?;
+        let colors = self.theme.colors;
+        let title = self.text(cx, keys::profile_groups::DELETE);
+        let description = group_delete_description(self, pending, cx);
+        let title_row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .pr(px(20.0))
+            .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 18.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(18.0))
+                    .line_height(px(22.0))
+                    .font_weight(FontWeight(600.0))
+                    .child(title.clone()),
+            );
+        let card = div()
+            .id(GROUP_ADMIN_DELETE_DIALOG_ID)
+            .debug_selector(|| GROUP_ADMIN_DELETE_DIALOG_ID.to_string())
+            .relative()
+            .role(Role::AlertDialog)
+            .aria_label(title)
+            .aria_description(description.clone())
+            .w(px(448.0))
+            .p(px(24.0))
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .rounded(px(8.0))
+            .border(px(1.0))
+            .border_color(hsla(colors.border, 1.0))
+            .bg(hsla(colors.background, 1.0))
+            .text_color(hsla(colors.foreground, 1.0))
+            .shadow(shadow_lg())
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(title_row)
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .line_height(px(20.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(description),
+            )
+            .child(self.group_delete_footer(cx))
+            .child(self.group_delete_close_button(cx));
+        let trapped = card.focus_trap(GROUP_ADMIN_DELETE_TRAP_ID, &self.focus_handle);
+        Some(
+            div()
+                .id("saved-connections-groups-delete-overlay")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.cancel_group_delete(cx);
+                    }),
+                )
+                .child(trapped)
+                .into_any_element(),
+        )
+    }
+
+    fn group_delete_footer(&self, cx: &mut Context<Self>) -> Div {
+        let cancel_label = self.text(cx, keys::COMMON_CANCEL);
+        let confirm_label = self.text(cx, keys::profile_groups::DELETE);
+        let cancel = button(
+            GROUP_ADMIN_DELETE_CANCEL_ID,
+            cancel_label.clone(),
+            Variant::Outline,
+            ButtonSize::Default,
+            ButtonState::default(),
+            self.theme,
+        )
+        .debug_selector(|| GROUP_ADMIN_DELETE_CANCEL_ID.to_string())
+        .role(Role::Button)
+        .aria_label(cancel_label)
+        .on_click(cx.listener(|this, _, _, cx| this.cancel_group_delete(cx)));
+        let confirm = button(
+            GROUP_ADMIN_DELETE_CONFIRM_ID,
+            confirm_label.clone(),
+            Variant::Destructive,
+            ButtonSize::Default,
+            ButtonState::default(),
+            self.theme,
+        )
+        .debug_selector(|| GROUP_ADMIN_DELETE_CONFIRM_ID.to_string())
+        .role(Role::Button)
+        .aria_label(confirm_label)
+        .on_click(cx.listener(|this, _, window, cx| this.confirm_group_delete(window, cx)));
+        div()
+            .flex()
+            .justify_end()
+            .gap(px(8.0))
+            .child(cancel)
+            .child(confirm)
+    }
+
+    fn group_delete_close_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let close_label = self.text(cx, keys::COMMON_CLOSE);
+        let tooltip_label = close_label.clone();
+        div()
+            .id(GROUP_ADMIN_DELETE_CLOSE_ID)
+            .debug_selector(|| GROUP_ADMIN_DELETE_CLOSE_ID.to_string())
+            .role(Role::Button)
+            .aria_label(close_label)
+            .absolute()
+            .top(px(16.0))
+            .right(px(16.0))
+            .size(px(24.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .opacity(0.7)
+            .hover(move |style| style.bg(hsla(colors.accent, 1.0)).opacity(1.0))
+            .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
+            .on_click(cx.listener(|this, _, _, cx| this.cancel_group_delete(cx)))
+            .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
+    }
+
     fn group_admin_action_button(
         &self,
         id: &'static str,
@@ -524,4 +666,32 @@ impl SavedConnectionsUi {
             }))
         })
     }
+}
+
+/// The group delete sentence, naming the group, its profile count and the
+/// parent its contents move to.
+pub(super) fn group_delete_description(
+    page: &SavedConnectionsUi,
+    pending: &GroupDeleteConfirm,
+    cx: &App,
+) -> String {
+    if let Some(parent) = pending.parent_path.as_deref() {
+        let arguments = [
+            ("name", ArgumentValue::Text(pending.name.as_str())),
+            ("parent", ArgumentValue::Text(parent)),
+        ];
+        return page.translated(
+            cx,
+            TranslationRequest::new(keys::profile_groups::DELETE_CONFIRM_NESTED)
+                .count(pending.count as f64)
+                .arguments(&arguments),
+        );
+    }
+    let arguments = [("name", ArgumentValue::Text(pending.name.as_str()))];
+    page.translated(
+        cx,
+        TranslationRequest::new(keys::profile_groups::DELETE_CONFIRM)
+            .count(pending.count as f64)
+            .arguments(&arguments),
+    )
 }

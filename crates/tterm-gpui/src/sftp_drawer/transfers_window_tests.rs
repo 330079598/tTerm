@@ -737,7 +737,7 @@ fn a_finished_deletion_refreshes_and_reports_a_dismissible_notice(cx: &mut TestA
         .first()
         .expect("the finished deletion reports itself in the window's toast stack");
     assert_eq!(toast.item.variant, ToastVariant::Default);
-    assert_eq!(toast.item.title, "Deleted 2 item(s).");
+    assert_eq!(toast.item.title, "Deleted 2 items.");
     assert_eq!(toast.item.description, None);
     assert!(harness.click(&format!("toast-dismiss-{}", toast.item.id)));
     assert!(

@@ -26,6 +26,7 @@ use super::super::operations::{
     SftpCreateDirectoryRequest, SftpDeleteBatch, SftpDeleteBatchRequest, SftpDeletePreviewRequest,
     SftpRenameRequest, SftpSetPermissionsRequest, delete_entry_requests,
 };
+use super::super::state::{SftpNoticeKind, SftpStatusNotice};
 use super::{SftpDrawerController, SftpWake, Shared, apply_outcome, begin_refresh};
 
 impl SftpDrawerController {
@@ -461,6 +462,12 @@ fn fail_preview(shared: &Mutex<Shared>, tab_id: &str, error: String) {
         return;
     };
     state.is_deleting = false;
+    state.push_status_notice(SftpStatusNotice::error(error.clone()).with_kind(
+        SftpNoticeKind::DeleteFailure {
+            detail: Some(error.clone()),
+            failed_count: None,
+        },
+    ));
     if !matches!(state.dialog, SftpDialogState::Delete { .. }) {
         return;
     }
@@ -509,7 +516,13 @@ fn finish_delete_start(
         Err(error) => {
             state.is_deleting = false;
             state.active_delete_batch_id = None;
-            state.error = Some(error);
+            state.error = Some(error.clone());
+            state.push_status_notice(SftpStatusNotice::error(error.clone()).with_kind(
+                SftpNoticeKind::DeleteFailure {
+                    detail: Some(error),
+                    failed_count: None,
+                },
+            ));
         }
     }
 }

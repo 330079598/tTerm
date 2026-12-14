@@ -83,17 +83,15 @@ impl DataMigrationSetting {
         } else {
             self.text(cx, keys::DATA_MIGRATION_IMPORT_ACTION)
         };
-        card = card
-            .child(action_button(
-                self.theme,
-                IMPORT_BUTTON_ID,
-                import_label,
-                Variant::Default,
-                self.busy.is_some() || self.inspect_result.is_none() || !self.selection_any(),
-                cx,
-                |this, window, cx| this.request_import(window, cx),
-            ))
-            .children(self.confirmation_card(cx));
+        card = card.child(action_button(
+            self.theme,
+            IMPORT_BUTTON_ID,
+            import_label,
+            Variant::Default,
+            self.busy.is_some() || self.inspect_result.is_none() || !self.selection_any(),
+            cx,
+            |this, window, cx| this.request_import(window, cx),
+        ));
         if let Some(result) = &self.import_result {
             let arguments = [
                 (

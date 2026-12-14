@@ -815,6 +815,50 @@ fn the_row_connect_action_opens_the_saved_profile(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn deleting_a_profile_closes_its_ssh_tab_and_unlinks_its_local_tab(cx: &mut TestAppContext) {
+    let harness = harness(cx);
+    let root = harness.root.clone();
+    let profile_id = "deleted-profile-tabs";
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            let local = workspace.tabs.get_mut(1).expect("the initial local tab");
+            let mut connection = local.saved.connection.clone().unwrap_or_default();
+            connection.set_profile_id(Some(profile_id.to_string()));
+            connection.set_profile_name(Some("Deleted".to_string()));
+            local.saved.set_connection(Some(connection));
+
+            let saved = saved_tab(profile_id, "Deleted");
+            let launch = TabLaunch::unsupported(saved, "A test tab with no session.".to_string());
+            workspace.tabs.push(|id| {
+                workspace
+                    .factory
+                    .open_launch(id, launch, &workspace.ui.locale, cx)
+            });
+            let ssh_id = workspace.tabs.active_id();
+            workspace.splits.open(ssh_id);
+            workspace.tabs.select(1);
+
+            workspace.handle_deleted_profiles(&[profile_id.to_string()], window, cx);
+
+            assert_eq!(
+                workspace.tabs.len(),
+                1,
+                "the deleted profile's SSH tab closes"
+            );
+            let local = workspace.tabs.get(1).expect("the local tab stays open");
+            assert_eq!(local.saved.tab_type, TabType::Terminal);
+            let connection = local
+                .saved
+                .connection
+                .as_ref()
+                .expect("the local tab keeps its connection");
+            assert_eq!(connection.profile_id, None);
+            assert_eq!(connection.profile_name, None);
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn collapsing_a_group_stores_the_keys_in_the_app_state(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
     ensure_storage();

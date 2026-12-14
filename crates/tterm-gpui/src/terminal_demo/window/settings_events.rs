@@ -59,6 +59,9 @@ impl Prototype {
     ) {
         match event {
             SettingsPageEvent::OpenAbout => self.open_about_dialog(window, cx),
+            SettingsPageEvent::ProfilesDeleted(ids) => {
+                self.handle_deleted_profiles(&ids, window, cx);
+            }
             SettingsPageEvent::ConnectProfile(profile_id) => {
                 self.connect_saved_profile(profile_id, window, cx);
             }

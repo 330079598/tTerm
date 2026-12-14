@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Subscription, Window};
 use tterm_core::backup::AutomaticBackupSettings;
 use tterm_core::backup::BackupExportResult;
 use tterm_core::backup::BackupHistoryEntry;
@@ -49,6 +49,8 @@ pub(crate) const HISTORY_VIEW_ID: &str = "settings-data-migration-history-view";
 pub(crate) const NOTICE_ID: &str = "settings-data-migration-notice";
 pub(crate) const ERROR_ID: &str = "settings-data-migration-error";
 pub(crate) const CONFIRMATION_ID: &str = "settings-data-migration-confirmation";
+pub(crate) const CONFIRMATION_CLOSE_ID: &str = "settings-data-migration-confirmation-close";
+pub(crate) const CONFIRMATION_TRAP_ID: &str = "settings-data-migration-confirmation-trap";
 pub(crate) const EXPORT_BUTTON_ID: &str = "settings-data-migration-export";
 pub(crate) const AUTO_SAVE_BUTTON_ID: &str = "settings-data-migration-auto-save";
 pub(crate) const BACKUP_NOW_BUTTON_ID: &str = "settings-data-migration-backup-now";
@@ -410,6 +412,7 @@ pub(crate) struct DataMigrationSetting {
     pub(crate) notice: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) confirmation: Option<PendingConfirmation>,
+    pub(crate) confirmation_focus: FocusHandle,
     pub(crate) pending_verification: Option<PendingVerification>,
     /// The locked-vault state behind the WebDAV card's banner and prompt.
     pub(crate) vault: VaultUiState,
@@ -481,6 +484,7 @@ impl DataMigrationSetting {
             notice: None,
             error: None,
             confirmation: None,
+            confirmation_focus: cx.focus_handle(),
             pending_verification: None,
             vault: VaultUiState::default(),
             open: false,

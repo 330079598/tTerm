@@ -13,7 +13,9 @@ use tterm_ui::tokens::gpui::hsla;
 
 use super::super::dialog_state::SftpDialogState;
 use super::super::panel::{DrawerSnapshot, SftpDrawerView};
-use super::shell::{ModalParts, alert, field_label, footer_button, modal};
+use super::shell::{
+    ConfirmParts, ModalParts, alert, confirm_modal, field_label, footer_button, modal,
+};
 use super::{
     COMMAND_DELETE_DIALOG_ID, COMMAND_DELETE_INPUT_ID, CREATE_FOLDER_DIALOG_ID,
     CREATE_FOLDER_INPUT_ID, DELETE_DIALOG_ID, RENAME_DIALOG_ID, RENAME_INPUT_ID,
@@ -166,16 +168,13 @@ pub(super) fn delete(
             &[("name", ArgumentValue::Text(name))],
         )
     };
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .children(error.map(|error| alert(theme, format!("{DELETE_DIALOG_ID}-error"), &error)))
-        .into_any_element();
+    let close_label = view.text(cx, keys::COMMON_CLOSE);
+    let body = error
+        .map(|error| alert(theme, format!("{DELETE_DIALOG_ID}-error"), &error).into_any_element());
     let footer = delete_footer(view, busy, cx);
-    modal(
+    confirm_modal(
         theme,
-        ModalParts {
+        ConfirmParts {
             id: DELETE_DIALOG_ID,
             trap: true,
             trap_id: "sftp-delete-trap",
@@ -184,9 +183,13 @@ pub(super) fn delete(
             body,
             footer,
             focus: &view.dialog_focus,
+            destructive: true,
+            close_label,
+            busy,
         },
         cx,
         SftpDrawerView::dialog_key,
+        SftpDrawerView::cancel_dialog,
     )
 }
 
@@ -232,30 +235,34 @@ pub(super) fn command_delete(
             ("folders", ArgumentValue::Text(&folders)),
         ],
     );
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(
-            div()
-                .text_size(px(12.0))
-                .line_height(px(18.0))
-                .text_color(hsla(theme.colors.muted_foreground, 1.0))
-                .child(counts),
-        )
-        .children(
-            view.dialog_input
-                .as_ref()
-                .and_then(|held| held.text_field(COMMAND_DELETE_INPUT_ID, theme, busy)),
-        )
-        .children(
-            error.map(|error| alert(theme, format!("{COMMAND_DELETE_DIALOG_ID}-error"), &error)),
-        )
-        .into_any_element();
+    let close_label = view.text(cx, keys::COMMON_CLOSE);
+    let body = Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(18.0))
+                    .text_color(hsla(theme.colors.muted_foreground, 1.0))
+                    .child(counts),
+            )
+            .children(
+                view.dialog_input
+                    .as_ref()
+                    .and_then(|held| held.command_field(COMMAND_DELETE_INPUT_ID, theme, busy)),
+            )
+            .children(
+                error
+                    .map(|error| alert(theme, format!("{COMMAND_DELETE_DIALOG_ID}-error"), &error)),
+            )
+            .into_any_element(),
+    );
     let footer = command_footer(view, busy, cx);
-    modal(
+    confirm_modal(
         theme,
-        ModalParts {
+        ConfirmParts {
             id: COMMAND_DELETE_DIALOG_ID,
             trap: false,
             trap_id: "sftp-command-delete-trap",
@@ -264,9 +271,13 @@ pub(super) fn command_delete(
             body,
             footer,
             focus: &view.dialog_focus,
+            destructive: true,
+            close_label,
+            busy,
         },
         cx,
         SftpDrawerView::dialog_key,
+        SftpDrawerView::cancel_dialog,
     )
 }
 

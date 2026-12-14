@@ -15,7 +15,7 @@ use gpui_kit::{
     App, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, Subscription, WeakEntity, Window,
 };
 use tterm_core::i18n::keys;
-use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
 use tterm_core::profiles::launch::SavedProfileSummary;
 #[cfg(test)]
 use tterm_core::profiles::launch::SavedSshProfileSummary;
@@ -473,6 +473,13 @@ impl SavedConnectionsUi {
             return;
         }
         if self.group_admin_is_open() {
+            if self.group_admin_delete_is_open() {
+                if self.group_admin_delete_key(event, window, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                return;
+            }
             if event.keystroke.key == "escape" {
                 self.close_group_admin(cx);
                 window.prevent_default();
@@ -481,8 +488,18 @@ impl SavedConnectionsUi {
             return;
         }
         if self.delete_confirm_is_open() {
-            if event.keystroke.key == "escape" {
-                self.cancel_delete(cx);
+            let handled = match event.keystroke.key.as_str() {
+                "escape" => {
+                    self.cancel_delete(cx);
+                    true
+                }
+                "enter" => {
+                    self.confirm_delete(window, cx);
+                    true
+                }
+                _ => false,
+            };
+            if handled {
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -646,6 +663,18 @@ impl SavedConnectionsUi {
             eprintln!("tterm-gpui: failed to translate a saved-connections label: {error}");
             key.as_str().to_string()
         })
+    }
+
+    /// Translates a request with arguments, falling back to its key.
+    pub(super) fn translated(&self, cx: &App, request: TranslationRequest<'_>) -> String {
+        let key = request.key;
+        self.locale
+            .read(cx)
+            .translate(request)
+            .unwrap_or_else(|error| {
+                eprintln!("tterm-gpui: failed to translate a saved-connections message: {error}");
+                key.as_str().to_string()
+            })
     }
 
     #[cfg(test)]

@@ -8,6 +8,7 @@
 //! button is simply one the drawer could not act on: there is no history to
 //! step through or no parent folder to open.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
@@ -178,6 +179,7 @@ impl SftpDrawerView {
         } else {
             self.text(cx, keys::sftp::SUDO_ENABLE)
         };
+        let tooltip_label = label.clone();
         let text = if enabled {
             self.text(cx, keys::sftp::SUDO_ROOT)
         } else {
@@ -201,6 +203,7 @@ impl SftpDrawerView {
             .role(Role::Button)
             .aria_label(label)
             .aria_selected(enabled)
+            .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
             .opacity(if disabled { 0.4 } else { 1.0 })
             .when(enabled, |button| button.bg(hsla(colors.destructive, 0.15)))
             .when(!disabled, |button| {
@@ -294,6 +297,7 @@ impl SftpDrawerView {
         // Following waits for a report that may never come; the dot says so.
         let waiting = follows && snapshot.terminal_cwd.is_none();
         let follow_label = self.text(cx, keys::sftp::FOLLOW_LABEL);
+        let follow_tooltip = follow_label.clone();
         let follow = div()
             .id(FOLLOW_ID)
             .debug_selector(|| FOLLOW_ID.to_string())
@@ -307,6 +311,7 @@ impl SftpDrawerView {
             .role(Role::Button)
             .aria_label(follow_label)
             .aria_selected(follows)
+            .tooltip(move |window, cx| Tooltip::new(follow_tooltip.clone()).build(window, cx))
             .cursor_pointer()
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
             .when(follows, |button| button.bg(hsla(colors.secondary, 1.0)))
@@ -562,6 +567,7 @@ impl SftpDrawerView {
         if snapshot.loading {
             let colors = self.theme.colors;
             let label = self.text(cx, keys::sftp::REFRESH);
+            let tooltip_label = label.clone();
             return div()
                 .id(REFRESH_ID)
                 .debug_selector(|| REFRESH_ID.to_string())
@@ -573,6 +579,7 @@ impl SftpDrawerView {
                 .rounded(px(4.0))
                 .role(Role::Button)
                 .aria_label(label)
+                .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
                 .child(spinner(
                     format!("sftp-refresh-spinner-{}", snapshot.tab_id),
                     self.working_style,
@@ -651,6 +658,7 @@ impl SftpDrawerView {
         } else {
             hsla(colors.muted_foreground, 1.0)
         };
+        let tooltip_label = label.clone();
         let button = div()
             .id(id)
             .debug_selector(move || id.to_string())
@@ -663,6 +671,7 @@ impl SftpDrawerView {
             .role(Role::Button)
             .aria_label(label)
             .aria_selected(active)
+            .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
             .opacity(if enabled { 1.0 } else { 0.4 })
             .when(enabled, |button| {
                 button.cursor_pointer().hover(move |style| {

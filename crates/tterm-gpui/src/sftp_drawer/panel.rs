@@ -44,6 +44,7 @@ use super::controller::{SftpDrawerController, SftpWake};
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::dialogs::{self, DialogInput};
 use super::drag_out::DragOutPressState;
+use super::notices;
 use super::search_state::SftpSearchState;
 use crate::locale::Locale;
 
@@ -388,21 +389,16 @@ impl SftpDrawerView {
 
     /// Drains every tab's queued reports into the window's toast stack.
     ///
-    /// The report's message becomes the toast title, a failure turns it
-    /// destructive, and nothing carries a description, matching the toast the
-    /// Tauri SFTP drawer raises.
+    /// Deletions use localized wording; other reports use their own message.
     pub(super) fn flush_toasts(&self, cx: &mut App) {
         let notices = self.controller.take_pending_notices();
         let Some(hook) = self.toast_hook.as_ref() else {
             return;
         };
         for notice in notices {
-            let variant = if notice.is_error {
-                ToastVariant::Destructive
-            } else {
-                ToastVariant::Default
-            };
-            hook(variant, notice.message, None, cx);
+            let (variant, title, description) =
+                notices::format_notice_toast(self.locale.read(cx), notice);
+            hook(variant, title, description, cx);
         }
     }
 

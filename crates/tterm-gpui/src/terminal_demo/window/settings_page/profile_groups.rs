@@ -3,9 +3,9 @@
 use gpui_kit::{AnyElement, App, Context, Entity, Window};
 use tterm_ui::tokens::theme::Theme;
 
-use crate::profile_groups_setting::ProfileGroupsSetting;
+use crate::profile_groups_setting::{ProfileGroupsEvent, ProfileGroupsSetting};
 
-use super::SettingsPage;
+use super::{SettingsPage, SettingsPageEvent};
 
 impl SettingsPage {
     /// The groups page entity, so the window can subscribe to its events.
@@ -35,6 +35,46 @@ impl SettingsPage {
         if let Some(setting) = self.profile_groups_entity() {
             setting.update(cx, |setting, cx| setting.set_theme(theme, cx));
         }
+    }
+
+    /// Subscribes the page to the requests its groups editor raises, so the
+    /// window has one place to answer them.
+    pub(super) fn ensure_profile_groups_events(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self._profile_groups_events.is_some() {
+            return;
+        }
+        let Some(profile_groups) = self.profile_groups.clone() else {
+            return;
+        };
+        self._profile_groups_events = Some(cx.subscribe_in(
+            &profile_groups,
+            window,
+            |_page, _, event: &ProfileGroupsEvent, _window, cx| {
+                cx.emit(match event {
+                    ProfileGroupsEvent::ConnectProfile(id) => {
+                        SettingsPageEvent::ConnectProfile(id.clone())
+                    }
+                    ProfileGroupsEvent::EditProfile(id) => {
+                        SettingsPageEvent::EditProfile(id.clone())
+                    }
+                    ProfileGroupsEvent::ProfilesDeleted(ids) => {
+                        SettingsPageEvent::ProfilesDeleted(ids.clone())
+                    }
+                    ProfileGroupsEvent::Toast {
+                        message,
+                        destructive,
+                    } => SettingsPageEvent::Toast {
+                        message: message.clone(),
+                        description: None,
+                        destructive: *destructive,
+                    },
+                });
+            },
+        ));
     }
 
     /// Offers Escape to a profile groups dialog or inline draft. Returns

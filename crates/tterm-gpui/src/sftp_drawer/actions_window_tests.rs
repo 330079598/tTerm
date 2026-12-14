@@ -43,8 +43,8 @@ use crate::sftp_drawer::controller::SftpDrawerController;
 use crate::sftp_drawer::controller::edit::{RemoteFileEditorLoad, RemoteFileEditorSave};
 use crate::sftp_drawer::dialog_state::{SftpConflictDirection, SftpDialogState};
 use crate::sftp_drawer::dialogs::{
-    COMMAND_DELETE_DIALOG_ID, CONFLICT_DIALOG_ID, CREATE_FOLDER_DIALOG_ID, DELETE_DIALOG_ID,
-    PERMISSIONS_DIALOG_ID, RENAME_DIALOG_ID,
+    COMMAND_DELETE_DIALOG_ID, COMMAND_DELETE_INPUT_ID, CONFLICT_DIALOG_ID, CREATE_FOLDER_DIALOG_ID,
+    DELETE_DIALOG_ID, PERMISSIONS_DIALOG_ID, RENAME_DIALOG_ID,
 };
 use crate::sftp_drawer::edit_state::{LoadedRemoteFile, RemoteFileEditState, SavedFileVersion};
 use crate::sftp_drawer::header::{
@@ -1928,6 +1928,57 @@ fn a_large_folder_offers_both_deletion_methods(cx: &mut TestAppContext) {
     assert!(!deletes[1].options.use_command_delete);
     assert_eq!(deletes[1].options.command, None);
     assert_eq!(deletes[1].entries[0].path, "/home/user/huge");
+}
+
+#[gpui_kit::test]
+fn the_command_delete_textarea_edits_and_submits_a_multiline_command(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![folder(START_DIR, "big")]);
+    let mut harness = Harness::new(cx, &mock, large_preview());
+    let tab_id = harness.open_drawer();
+
+    assert!(harness.click_row(&tab_id, "big"));
+    harness.press("delete");
+    assert!(harness.click("sftp-delete-confirm"));
+    harness.wait_until("the command prompt", |harness| {
+        matches!(
+            harness.dialog(&tab_id),
+            SftpDialogState::CommandDelete { .. }
+        )
+    });
+    assert!(
+        harness.shown(COMMAND_DELETE_INPUT_ID),
+        "the command dialog shows its multiline textarea"
+    );
+
+    harness.press(&select_all_chord());
+    harness.type_text("rm -rf -- '/home/user/big'");
+    harness.press("shift-enter");
+    harness.type_text("echo done");
+    assert_eq!(
+        harness.dialog(&tab_id).command(),
+        "rm -rf -- '/home/user/big'\necho done",
+        "the textarea syncs its edited command into the dialog state"
+    );
+
+    let submit = format!(
+        "{}-enter",
+        if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        }
+    );
+    harness.press(&submit);
+    harness.wait_until("the command batch to start", |harness| {
+        !harness.ops.log.deletes().is_empty()
+    });
+    let deletes = harness.ops.log.deletes();
+    assert!(deletes[0].options.use_command_delete);
+    assert_eq!(
+        deletes[0].options.command.as_deref(),
+        Some("rm -rf -- '/home/user/big'\necho done")
+    );
 }
 
 #[gpui_kit::test]

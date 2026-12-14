@@ -16,9 +16,10 @@ pub(super) mod permissions_dialog;
 pub(super) mod remote_edit_dialog;
 pub(super) mod shell;
 
-use gpui_kit::component::input::{EditorState, InputState};
+use gpui_kit::component::input::{EditorState, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, Entity, Stateful, Subscription, Window};
+use gpui_kit::{AnyElement, Context, Div, Entity, Stateful, Subscription, Window, div, px};
+use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::dialog_state::SftpDialogState;
@@ -85,6 +86,8 @@ pub(super) enum DialogInputKind {
 pub(super) enum DialogField {
     /// A single-line text field.
     Text(Entity<InputState>),
+    /// A multiline command field.
+    Textarea(Entity<TextareaState>),
     /// A source-code editor, and the text last written into it, so a frame
     /// that changed nothing copies nothing.
     Code {
@@ -113,11 +116,30 @@ impl DialogInput {
             .map(|input| shell::field(id, shell::text_input(theme, input, disabled)))
     }
 
+    /// The command-delete field, when the dialog edits a remote command.
+    pub(super) fn command_field(
+        &self,
+        id: &'static str,
+        theme: Theme,
+        disabled: bool,
+    ) -> Option<Stateful<Div>> {
+        self.textarea_input()
+            .map(|input| shell::field(id, command_textarea(theme, input, disabled)))
+    }
+
     /// The single-line field, when the dialog edits text rather than code.
     pub(super) fn text_input(&self) -> Option<&Entity<InputState>> {
         match &self.field {
             DialogField::Text(input) => Some(input),
-            DialogField::Code { .. } => None,
+            DialogField::Textarea(_) | DialogField::Code { .. } => None,
+        }
+    }
+
+    /// The multiline field, when the dialog edits a command.
+    pub(super) fn textarea_input(&self) -> Option<&Entity<TextareaState>> {
+        match &self.field {
+            DialogField::Textarea(input) => Some(input),
+            DialogField::Text(_) | DialogField::Code { .. } => None,
         }
     }
 
@@ -125,7 +147,7 @@ impl DialogInput {
     pub(super) fn code_editor(&self) -> Option<&Entity<EditorState>> {
         match &self.field {
             DialogField::Code { editor, .. } => Some(editor),
-            DialogField::Text(_) => None,
+            DialogField::Text(_) | DialogField::Textarea(_) => None,
         }
     }
 }
@@ -226,6 +248,7 @@ fn sync_value(
     let desired = input_value(dialog, &kind);
     let stale = match view.dialog_input.as_ref().map(|held| &held.field) {
         Some(DialogField::Text(input)) => input.read(cx).value() != desired,
+        Some(DialogField::Textarea(input)) => input.read(cx).value() != desired,
         Some(DialogField::Code { synced, .. }) => synced.as_str() != desired,
         None => false,
     };
@@ -238,6 +261,9 @@ fn sync_value(
     };
     match &mut held.field {
         DialogField::Text(input) => {
+            input.update(cx, |input, cx| input.set_value(value, window, cx))
+        }
+        DialogField::Textarea(input) => {
             input.update(cx, |input, cx| input.set_value(value, window, cx))
         }
         DialogField::Code { editor, synced } => {
@@ -263,6 +289,7 @@ fn create_input(
                 .map_or("", |edit| super::edit_state::language_for(&edit.file_name));
             create_editor(language, value, window, cx)
         }
+        DialogInputKind::Command => create_textarea(value, window, cx),
         _ => create_text_input(value, select_all, window, cx),
     };
     view.dialog_input = Some(DialogInput {
@@ -270,8 +297,14 @@ fn create_input(
         field,
         _subscription: subscription,
     });
-    if let Some(input) = view.dialog_input.as_ref().and_then(DialogInput::text_input) {
-        input.update(cx, |input, cx| input.focus(window, cx));
+    if let Some(held) = view.dialog_input.as_ref() {
+        match &held.field {
+            DialogField::Text(input) => input.update(cx, |input, cx| input.focus(window, cx)),
+            DialogField::Textarea(input) => {
+                input.update(cx, |input, cx| input.focus(window, cx));
+            }
+            DialogField::Code { .. } => {}
+        }
     }
     cx.notify();
 }
@@ -295,6 +328,52 @@ fn create_text_input(
         this.dialog_input_event(input, event, window, cx);
     });
     (DialogField::Text(input), subscription)
+}
+
+/// Builds the command textarea and the listener that keeps the dialog in step
+/// with what is typed into it.
+fn create_textarea(
+    value: String,
+    window: &mut Window,
+    cx: &mut Context<SftpDrawerView>,
+) -> (DialogField, Subscription) {
+    let input = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true));
+    input.update(cx, |input, cx| {
+        input.set_value(value, window, cx);
+        input.focus(window, cx);
+    });
+    let subscription = cx.subscribe_in(&input, window, |this, input, event, _, cx| {
+        this.dialog_textarea_event(input, event, cx);
+    });
+    (DialogField::Textarea(input), subscription)
+}
+
+/// The bordered monospace field the command-delete dialog reviews its command
+/// in.
+fn command_textarea(theme: Theme, state: &Entity<TextareaState>, disabled: bool) -> Div {
+    let colors = theme.colors;
+    div()
+        .h(px(112.0))
+        .w_full()
+        .rounded(px(6.0))
+        .border(px(1.0))
+        .border_color(hsla(colors.input, 1.0))
+        .bg(hsla(
+            colors.input,
+            if theme.uses_dark_variant() { 0.3 } else { 0.0 },
+        ))
+        .opacity(if disabled { 0.5 } else { 1.0 })
+        .child(
+            Textarea::new(state)
+                .appearance(false)
+                .bordered(false)
+                .disabled(disabled)
+                .size_full()
+                .p(px(8.0))
+                .font_family("monospace")
+                .text_size(px(12.0))
+                .text_color(hsla(colors.foreground, 1.0)),
+        )
 }
 
 /// Builds the code editor and the listener that keeps the dialog in step with

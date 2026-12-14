@@ -11,7 +11,7 @@ use tterm_core::sftp::internal::api::conflict::{ConflictReport, TransferConflict
 use tterm_core::sftp::internal::api::delete::DeletePreviewResult;
 
 use super::dialog_state::{SftpConflictDirection, SftpDialogState, SftpNewerSide, newer_side};
-use super::state::SftpDrawerState;
+use super::state::{SftpDrawerState, SftpNoticeKind};
 use super::test_support::entry;
 
 fn entry_with_mode(name: &str, mode: u32) -> SftpDirectoryEntry {
@@ -331,6 +331,51 @@ fn a_batch_that_reports_only_failures_surfaces_their_count() {
         state.error.as_deref(),
         Some("Failed to delete 3 item(s)."),
         "a batch without a message still explains what it left behind"
+    );
+    assert_eq!(
+        state
+            .status_notice
+            .as_ref()
+            .and_then(|notice| notice.kind.clone()),
+        Some(SftpNoticeKind::DeleteFailure {
+            detail: None,
+            failed_count: Some(3),
+        })
+    );
+}
+
+#[test]
+fn a_finished_deletion_carries_its_structured_notice_kind() {
+    let mut state = SftpDrawerState::default();
+    assert!(state.apply_delete_event(&start_event("tab", "batch-1")));
+    assert!(state.apply_delete_event(&complete_event("tab", "batch-1", 0, None)));
+    assert_eq!(
+        state
+            .status_notice
+            .as_ref()
+            .and_then(|notice| notice.kind.clone()),
+        Some(SftpNoticeKind::DeleteSuccess {
+            count: 2,
+            used_command: false,
+        })
+    );
+
+    assert!(state.apply_delete_event(&start_event("tab", "batch-2")));
+    assert!(state.apply_delete_event(&complete_event(
+        "tab",
+        "batch-2",
+        2,
+        Some("Permission denied")
+    )));
+    assert_eq!(
+        state
+            .status_notice
+            .as_ref()
+            .and_then(|notice| notice.kind.clone()),
+        Some(SftpNoticeKind::DeleteFailure {
+            detail: Some("Permission denied".to_owned()),
+            failed_count: Some(2),
+        })
     );
 }
 

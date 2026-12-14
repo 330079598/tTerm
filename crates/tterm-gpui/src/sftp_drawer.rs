@@ -20,6 +20,7 @@ pub(crate) mod external_edits_menu;
 pub mod external_state;
 pub(crate) mod header;
 pub mod loader;
+pub(crate) mod notices;
 pub(crate) mod operations;
 pub mod panel;
 pub(crate) mod path_bar;

@@ -10,9 +10,9 @@ use std::collections::HashSet;
 use gpui_kit::{Context, Window};
 use tterm_core::i18n::keys;
 
-use super::ProfileGroupsSetting;
 use super::operations::GroupTask;
 use super::state::{PendingDelete, PendingGroupDelete, PendingProfileDelete};
+use super::{ProfileGroupsEvent, ProfileGroupsSetting};
 
 impl ProfileGroupsSetting {
     /// Opens the confirmation for deleting a group, counting the profiles
@@ -210,6 +210,7 @@ impl ProfileGroupsSetting {
                             this.state.selected_ids.remove(id);
                         }
                         this.state.prune_selection();
+                        cx.emit(ProfileGroupsEvent::ProfilesDeleted(ids.clone()));
                     }
                     Err(error) => {
                         let title_key = if single {

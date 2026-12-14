@@ -154,3 +154,166 @@ fn a_checked_set_with_other_names_never_reports_all_selected() {
         "an empty listing is never all selected"
     );
 }
+
+mod confirmation_modal {
+    use gpui_kit::prelude::*;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        Entity, IntoElement, MouseButton, Render, TestAppContext, VisualTestContext, Window,
+    };
+    use tterm_core::i18n::language::Language;
+    use tterm_ui::tokens::palette::DARK;
+
+    use crate::data_migration_setting::{
+        BusyAction, CONFIRMATION_CLOSE_ID, CONFIRMATION_ID, DataMigrationSetting,
+        PendingConfirmation,
+    };
+    use crate::locale::Locale;
+    use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+
+    struct Probe {
+        setting: Entity<DataMigrationSetting>,
+    }
+
+    impl Probe {
+        fn new(setting: Entity<DataMigrationSetting>, cx: &mut Context<Self>) -> Self {
+            cx.observe(&setting, |_, _, cx| cx.notify()).detach();
+            Self { setting }
+        }
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.setting.update(cx, |setting, cx| setting.render(cx))
+        }
+    }
+
+    fn setup(cx: &mut TestAppContext) -> (GpuiRuntime, Entity<DataMigrationSetting>) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let runtime = test_runtime();
+        let locale = cx.new(|_| Locale::new(Language::En));
+        let setting =
+            cx.new(|cx| DataMigrationSetting::new(runtime.services.clone(), locale, DARK, cx));
+        (runtime, setting)
+    }
+
+    fn show(
+        cx: &mut TestAppContext,
+        setting: Entity<DataMigrationSetting>,
+    ) -> &mut VisualTestContext {
+        let (_, visual) = cx.add_window_view(move |window, cx| {
+            let probe = cx.new(|cx| Probe::new(setting.clone(), cx));
+            gpui_kit::base::Root::new(probe, window, cx)
+        });
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(900.0)));
+        visual
+    }
+
+    fn set_confirmation(
+        visual: &mut VisualTestContext,
+        setting: &Entity<DataMigrationSetting>,
+        confirmation: Option<PendingConfirmation>,
+    ) {
+        visual.update(|_, cx| {
+            setting.update(cx, |setting, cx| {
+                setting.confirmation = confirmation;
+                cx.notify();
+            });
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+    }
+
+    fn click(visual: &mut VisualTestContext, id: &str) {
+        let id: &'static str = Box::leak(id.to_string().into_boxed_str());
+        visual.update(|window, cx| window.render_frame(cx));
+        let bounds = visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} should be laid out"));
+        let center = bounds.center();
+        visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
+        visual.update(|window, cx| window.render_frame(cx));
+    }
+
+    fn press(visual: &mut VisualTestContext, chord: &str) {
+        visual.update(|window, cx| window.render_frame(cx));
+        visual.simulate_keystrokes(chord);
+        visual.update(|window, cx| window.render_frame(cx));
+    }
+
+    #[gpui_kit::test]
+    fn confirmation_modal_opens_and_cancels_from_its_controls_and_escape(cx: &mut TestAppContext) {
+        let (_runtime, setting) = setup(cx);
+        let visual = show(cx, setting.clone());
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(CONFIRMATION_ID).is_none());
+
+        set_confirmation(visual, &setting, Some(PendingConfirmation::Import));
+        assert!(visual.debug_bounds(CONFIRMATION_ID).is_some());
+        assert!(
+            visual
+                .debug_bounds("settings-data-migration-confirm-cancel")
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds("settings-data-migration-confirm-ok")
+                .is_some()
+        );
+        assert!(visual.debug_bounds(CONFIRMATION_CLOSE_ID).is_some());
+
+        click(visual, "settings-data-migration-confirm-cancel");
+        assert!(visual.update(|_, cx| setting.read(cx).confirmation.is_none()));
+        assert!(visual.debug_bounds(CONFIRMATION_ID).is_none());
+
+        set_confirmation(visual, &setting, Some(PendingConfirmation::ClearWebDav));
+        click(visual, CONFIRMATION_CLOSE_ID);
+        assert!(visual.update(|_, cx| setting.read(cx).confirmation.is_none()));
+        assert!(visual.debug_bounds(CONFIRMATION_ID).is_none());
+
+        set_confirmation(visual, &setting, Some(PendingConfirmation::ResetSync));
+        press(visual, "escape");
+        assert!(visual.update(|_, cx| setting.read(cx).confirmation.is_none()));
+        assert!(visual.debug_bounds(CONFIRMATION_ID).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn confirmation_modal_confirms_from_the_ok_button_and_enter(cx: &mut TestAppContext) {
+        let (_runtime, setting) = setup(cx);
+        let visual = show(cx, setting.clone());
+
+        set_confirmation(visual, &setting, Some(PendingConfirmation::Import));
+        click(visual, "settings-data-migration-confirm-ok");
+        assert!(visual.update(|_, cx| setting.read(cx).confirmation.is_none()));
+        assert!(visual.debug_bounds(CONFIRMATION_ID).is_none());
+
+        set_confirmation(visual, &setting, Some(PendingConfirmation::Import));
+        press(visual, "enter");
+        assert!(visual.update(|_, cx| setting.read(cx).confirmation.is_none()));
+        assert!(visual.debug_bounds(CONFIRMATION_ID).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn a_busy_confirmation_ignores_escape_enter_and_the_controls(cx: &mut TestAppContext) {
+        let (_runtime, setting) = setup(cx);
+        let visual = show(cx, setting.clone());
+        set_confirmation(visual, &setting, Some(PendingConfirmation::Import));
+        visual.update(|_, cx| {
+            setting.update(cx, |setting, cx| {
+                setting.busy = Some(BusyAction::ListWebDav);
+                cx.notify();
+            });
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+
+        press(visual, "escape");
+        assert!(visual.update(|_, cx| setting.read(cx).confirmation.is_some()));
+        press(visual, "enter");
+        assert!(visual.update(|_, cx| setting.read(cx).confirmation.is_some()));
+        click(visual, CONFIRMATION_CLOSE_ID);
+        assert!(visual.update(|_, cx| setting.read(cx).confirmation.is_some()));
+        click(visual, "settings-data-migration-confirm-cancel");
+        assert!(visual.update(|_, cx| setting.read(cx).confirmation.is_some()));
+    }
+}

@@ -550,19 +550,31 @@ impl SftpDrawerState {
                 self.is_deleting = false;
                 self.active_delete_batch_id = None;
                 self.delete_progress = None;
-                let failure = payload.error.clone().or_else(|| {
-                    (payload.failed > 0).then(|| failed_delete_message(payload.failed))
-                });
+                let failed_count = (payload.failed > 0).then_some(payload.failed);
+                let failure = payload
+                    .error
+                    .clone()
+                    .or_else(|| failed_count.map(failed_delete_message));
                 match failure {
                     Some(message) => {
                         self.error = Some(message.clone());
-                        self.push_status_notice(SftpStatusNotice::error(message));
+                        self.push_status_notice(SftpStatusNotice::error(message).with_kind(
+                            SftpNoticeKind::DeleteFailure {
+                                detail: payload.error.clone(),
+                                failed_count,
+                            },
+                        ));
                     }
                     None => {
                         self.error = None;
-                        self.push_status_notice(SftpStatusNotice::info(delete_success_message(
-                            payload,
-                        )));
+                        self.push_status_notice(
+                            SftpStatusNotice::info(delete_success_message(payload)).with_kind(
+                                SftpNoticeKind::DeleteSuccess {
+                                    count: payload.deleted_files + payload.deleted_directories,
+                                    used_command: payload.method == DeleteMethod::Command,
+                                },
+                            ),
+                        );
                     }
                 }
                 true
@@ -675,6 +687,8 @@ pub struct SftpStatusNotice {
     pub message: String,
     /// Whether the report describes a failure.
     pub is_error: bool,
+    /// The structured detail a deletion carries, when there is one.
+    pub kind: Option<SftpNoticeKind>,
 }
 
 impl SftpStatusNotice {
@@ -683,6 +697,7 @@ impl SftpStatusNotice {
         Self {
             message,
             is_error: true,
+            kind: None,
         }
     }
 
@@ -691,8 +706,34 @@ impl SftpStatusNotice {
         Self {
             message,
             is_error: false,
+            kind: None,
         }
     }
+
+    /// Attaches the structured detail the localized view needs.
+    pub fn with_kind(mut self, kind: SftpNoticeKind) -> Self {
+        self.kind = Some(kind);
+        self
+    }
+}
+
+/// What a deletion notice says, before it is translated for the toast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SftpNoticeKind {
+    /// A finished batch deleted its entries.
+    DeleteSuccess {
+        /// How many files and folders the batch removed.
+        count: usize,
+        /// Whether the batch used the remote command instead of SFTP.
+        used_command: bool,
+    },
+    /// A batch or its pre-scan failed.
+    DeleteFailure {
+        /// The server's own message, when it gave one.
+        detail: Option<String>,
+        /// How many entries a finished batch left behind.
+        failed_count: Option<usize>,
+    },
 }
 
 impl Default for SftpDrawerState {

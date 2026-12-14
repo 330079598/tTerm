@@ -5,7 +5,7 @@
 //! controller holds. None of them waits for a response: the controller applies
 //! the answer on the runtime and the drawer's wake task repaints.
 
-use gpui_kit::component::input::{EditorState, InputEvent, InputState};
+use gpui_kit::component::input::{EditorState, InputEvent, InputState, TextareaState};
 use gpui_kit::{App, Context, Entity, KeyDownEvent, PathPromptOptions, Window};
 use tterm_core::i18n::keys;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
@@ -461,6 +461,25 @@ impl SftpDrawerView {
         cx.notify();
     }
 
+    /// Keeps the controller's command dialog in step with its textarea.
+    pub(super) fn dialog_textarea_event(
+        &mut self,
+        field: &Entity<TextareaState>,
+        event: &InputEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        let value = field.read(cx).value().to_string();
+        self.controller
+            .update_dialog(&tab_id, |dialog| dialog.set_command(&value));
+        cx.notify();
+    }
+
     /// Keeps the controller's dialog in step with its code editor.
     pub(super) fn dialog_editor_event(
         &mut self,
@@ -492,8 +511,10 @@ impl SftpDrawerView {
 
     /// Escape cancels the dialog and Enter confirms it.
     ///
-    /// The remote editor owns every other key: Enter inserts a line there and
-    /// Cmd/Ctrl+S writes the file, so only Escape is shared with the prompts.
+    /// Shift+Enter inserts a line in the command textarea, where Cmd/Ctrl+Enter
+    /// also confirms. The remote editor owns every other key: Enter inserts a
+    /// line there and Cmd/Ctrl+S writes the file, so only Escape is shared
+    /// with the prompts.
     pub(super) fn dialog_key(
         &mut self,
         event: &KeyDownEvent,
@@ -505,6 +526,7 @@ impl SftpDrawerView {
         };
         let busy = dialog.is_busy();
         let editor = matches!(dialog, SftpDialogState::RemoteFileEdit(_));
+        let command = matches!(dialog, SftpDialogState::CommandDelete { .. });
         match event.keystroke.key.as_str() {
             "escape" => {
                 if !busy {
@@ -519,6 +541,9 @@ impl SftpDrawerView {
                 self.save_remote_file_edit(window, cx);
             }
             "enter" if !editor => {
+                if command && event.keystroke.modifiers.shift {
+                    return;
+                }
                 if !busy {
                     self.submit_dialog(window, cx);
                 }
@@ -697,13 +722,13 @@ impl SftpDrawerView {
         cx.notify();
     }
 
-    /// The text the dialog's single-line field holds, or an empty string.
+    /// The text the dialog's field holds, or an empty string.
     fn entered_text(&self, cx: &App) -> String {
-        self.dialog_input
-            .as_ref()
-            .and_then(|held| held.text_input())
-            .map(|input| input.read(cx).value().to_string())
-            .unwrap_or_default()
+        match self.dialog_input.as_ref().map(|held| &held.field) {
+            Some(DialogField::Text(input)) => input.read(cx).value().to_string(),
+            Some(DialogField::Textarea(input)) => input.read(cx).value().to_string(),
+            Some(DialogField::Code { .. }) | None => String::new(),
+        }
     }
 
     /// Rebuilds the dialog's field from the controller's dialog.

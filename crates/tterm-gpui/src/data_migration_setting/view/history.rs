@@ -12,8 +12,7 @@ impl DataMigrationSetting {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(card_heading(self.theme, title, description))
-            .children(self.confirmation_card(cx));
+            .child(card_heading(self.theme, title, description));
         if self.history.is_empty() {
             view = view.child(
                 div()
