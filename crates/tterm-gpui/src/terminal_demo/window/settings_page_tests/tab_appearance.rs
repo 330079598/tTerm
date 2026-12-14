@@ -122,7 +122,7 @@ fn tab_width_changes_repaint_the_live_tab_strip(cx: &mut TestAppContext) {
     harness.visual.update(|window, _| window.remove_window());
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 #[gpui_kit::test]
 fn first_tab_aligns_with_the_left_pane_in_both_window_styles(cx: &mut TestAppContext) {
     for style in ["classic", "islands"] {
@@ -143,6 +143,33 @@ fn first_tab_aligns_with_the_left_pane_in_both_window_styles(cx: &mut TestAppCon
             .debug_bounds("workspace-pane-1")
             .expect("first pane");
         assert_eq!(tab.origin.x, pane.origin.x, "{style} layout");
+        harness.visual.update(|window, _| window.remove_window());
+    }
+}
+
+/// macOS reserves the traffic lights in the title bar, so the strip must not
+/// add a second inset in front of the first tab.
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn first_tab_starts_flush_with_the_macos_traffic_light_inset(cx: &mut TestAppContext) {
+    for style in ["classic", "islands"] {
+        let harness = harness(
+            cx,
+            AppConfig {
+                ui_style: style.into(),
+                ..english_config()
+            },
+        );
+        harness.visual.update(|window, cx| window.render_frame(cx));
+        let tab = harness
+            .visual
+            .debug_bounds("session-tab-1")
+            .expect("first session tab");
+        assert_eq!(
+            tab.origin.x,
+            px(crate::app_window::chrome::titlebar::TRAFFIC_LIGHT_INSET),
+            "{style} layout"
+        );
         harness.visual.update(|window, _| window.remove_window());
     }
 }

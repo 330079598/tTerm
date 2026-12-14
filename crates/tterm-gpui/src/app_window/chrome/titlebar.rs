@@ -1,11 +1,13 @@
 //! The top bar: slot content, drag space, tools and platform controls.
 //!
-//! macOS keeps its traffic lights and reserves the same 80 logical pixels as
-//! `layout.css`. Windows uses non-client hit testing so the OS provides
-//! minimize, toggle-maximize, close, double-click and Snap Layout. Linux
-//! draws and handles the buttons itself; when the compositor reports server
-//! decorations, the bar drops its title and buttons so the OS title is not
-//! duplicated.
+//! macOS keeps its traffic lights and reserves 78 logical pixels for them
+//! while the window is not fullscreen, which clears the native controls while
+//! staying tighter than the old 84 pixels. macOS fullscreen hides the lights,
+//! so the reserve drops to zero there. Windows uses non-client hit testing so
+//! the OS provides minimize, toggle-maximize, close, double-click and Snap
+//! Layout. Linux draws and handles the buttons itself; when the compositor
+//! reports server decorations, the bar drops its title and buttons so the OS
+//! title is not duplicated.
 
 use gpui_kit::{
     AnyElement, Decorations, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -17,7 +19,11 @@ use tterm_ui::tokens::theme::Theme;
 use super::super::Platform;
 use super::{ActionHandler, BAR_HEIGHT, buttons};
 
-const TRAFFIC_LIGHT_INSET: f32 = 80.0;
+/// The room macOS's traffic lights take at the left of the title bar.
+///
+/// The lights end at about 69 pixels, so 78 leaves a 9 pixel gap after the
+/// green button and still clears the native controls without dead space.
+pub(crate) const TRAFFIC_LIGHT_INSET: f32 = 78.0;
 const SIDE_PADDING: f32 = 12.0;
 
 /// The title bar's content. The slot is the P3-07 tab-bar hand-off; until
@@ -90,7 +96,7 @@ impl TitleBar {
         let platform = Platform::current();
         let server_decorations = matches!(platform, Platform::Linux)
             && matches!(window.window_decorations(), Decorations::Server);
-        let layout = layout(platform, server_decorations);
+        let layout = layout(platform, server_decorations, window.is_fullscreen());
 
         let mut left = div()
             .min_w_0()
@@ -100,7 +106,7 @@ impl TitleBar {
             .overflow_hidden();
         if layout.traffic_light_inset > 0.0 {
             left = left.pl(px(layout.traffic_light_inset));
-        } else if platform != Platform::Windows || slot.is_none() {
+        } else if slot.is_none() {
             left = left.pl(px(SIDE_PADDING));
         }
         if let Some(slot) = slot {
@@ -184,10 +190,16 @@ pub(crate) struct ChromeLayout {
     pub drag: bool,
 }
 
-pub(crate) fn layout(platform: Platform, server_decorations: bool) -> ChromeLayout {
+/// The bar's parts for a platform. macOS fullscreen hides the traffic lights,
+/// so its reserve is only taken while the window is not fullscreen.
+pub(crate) fn layout(
+    platform: Platform,
+    server_decorations: bool,
+    fullscreen: bool,
+) -> ChromeLayout {
     match platform {
         Platform::MacOs => ChromeLayout {
-            traffic_light_inset: TRAFFIC_LIGHT_INSET,
+            traffic_light_inset: if fullscreen { 0.0 } else { TRAFFIC_LIGHT_INSET },
             show_title: false,
             show_buttons: false,
             native_buttons: false,
@@ -249,7 +261,7 @@ mod tests {
 
     #[test]
     fn macos_reserves_the_traffic_lights_without_app_buttons() {
-        let chrome = layout(Platform::MacOs, false);
+        let chrome = layout(Platform::MacOs, false, false);
         assert_eq!(chrome.traffic_light_inset, TRAFFIC_LIGHT_INSET);
         assert!(!chrome.show_title);
         assert!(!chrome.show_buttons);
@@ -257,8 +269,17 @@ mod tests {
     }
 
     #[test]
+    fn macos_fullscreen_drops_the_traffic_light_inset() {
+        let chrome = layout(Platform::MacOs, false, true);
+        assert_eq!(chrome.traffic_light_inset, 0.0);
+        assert!(!chrome.show_title);
+        assert!(!chrome.show_buttons);
+        assert!(chrome.drag);
+    }
+
+    #[test]
     fn windows_shows_native_hit_test_buttons() {
-        let chrome = layout(Platform::Windows, false);
+        let chrome = layout(Platform::Windows, false, false);
         assert_eq!(chrome.traffic_light_inset, 0.0);
         assert!(chrome.show_title);
         assert!(chrome.show_buttons);
@@ -268,7 +289,7 @@ mod tests {
 
     #[test]
     fn linux_client_decorations_draw_app_buttons() {
-        let chrome = layout(Platform::Linux, false);
+        let chrome = layout(Platform::Linux, false, false);
         assert!(chrome.show_title);
         assert!(chrome.show_buttons);
         assert!(!chrome.native_buttons);
@@ -277,7 +298,7 @@ mod tests {
 
     #[test]
     fn linux_server_decorations_do_not_duplicate_the_title() {
-        let chrome = layout(Platform::Linux, true);
+        let chrome = layout(Platform::Linux, true, false);
         assert!(!chrome.show_title);
         assert!(!chrome.show_buttons);
         assert!(!chrome.drag);

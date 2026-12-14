@@ -485,15 +485,18 @@ impl Prototype {
             .flex()
             .items_center()
             .gap(px(4.))
-            .px(px(4.))
-            // The first Windows tab shares the content area's left edge.
-            .when(cfg!(target_os = "windows"), |strip| {
-                strip.pl(px(if self.uses_islands(cx) {
+            .pr(px(4.))
+            // The title bar reserves the macOS traffic lights while windowed,
+            // so the strip pads to the island margin only elsewhere.
+            .pl(px(
+                if cfg!(target_os = "macos") && !window.is_fullscreen() {
+                    0.
+                } else if self.uses_islands(cx) {
                     ISLAND_MARGIN
                 } else {
                     0.
-                }))
-            })
+                },
+            ))
             .py(px(3.))
             .text_sm()
             .text_color(hsla(colors.foreground, 1.));
