@@ -62,10 +62,6 @@ impl SettingsPage {
     /// The window opens Settings from a background event and needs the page to
     /// land on a specific tab, which the sidebar's private selection helper
     /// does once the page is mounted.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the updater subtask opens this tab directly")
-    )]
     pub(in super::super) fn open_tab(
         &mut self,
         tab: SettingsTab,
@@ -76,20 +72,12 @@ impl SettingsPage {
     }
 
     /// Hands the window the updater state it last read.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the updater subtask forwards its state here")
-    )]
     pub(in super::super) fn set_update_state(&self, state: UpdateState, cx: &mut Context<Self>) {
         self.updates
             .update(cx, |setting, cx| setting.set_update_state(state, cx));
     }
 
     /// Records when the last check finished, in milliseconds since the epoch.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the updater subtask forwards its last check here")
-    )]
     pub(in super::super) fn set_last_update_check_at(
         &self,
         at: Option<i64>,

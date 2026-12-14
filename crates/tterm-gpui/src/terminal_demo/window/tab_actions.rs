@@ -148,6 +148,15 @@ impl Prototype {
             overlays.push(dialog.into_any_element());
         }
         overlays.extend(self.tab_action_overlays(window, cx));
+        // The update modal floats above the pages and the workspace prompts,
+        // and below the toasts the window paints after every overlay.
+        if let Some(dialog) = self
+            .ui
+            .update_manager
+            .update(cx, |manager, cx| manager.modal_element(cx))
+        {
+            overlays.push(dialog);
+        }
         // The startup unlock prompt floats above the workspace modals but
         // below the About dialog, so opening About over it still works.
         overlays.extend(self.startup_unlock_overlay(window, cx));

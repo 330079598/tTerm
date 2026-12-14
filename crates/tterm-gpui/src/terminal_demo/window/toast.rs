@@ -111,6 +111,47 @@ impl ToastCenter {
         cx.notify();
     }
 
+    /// Shows a toast under `key` that stays until it is replaced or dismissed.
+    ///
+    /// A toast with the same key is replaced in place, so progress ticks do
+    /// not stack cards. Nothing schedules an auto-dismiss for it: a persistent
+    /// toast reports work the user still has to act on, such as an update that
+    /// is downloading or a release that waits for a restart.
+    pub(crate) fn push_persistent(
+        &mut self,
+        key: String,
+        variant: ToastVariant,
+        title: String,
+        description: Option<String>,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        // The replaced toast's timer must not outlive its entry.
+        let id = self
+            .stack
+            .push_for_tab(key, variant, title, description, action);
+        self.prune_timers();
+        cx.notify();
+        id
+    }
+
+    /// Removes the persistent toast under `key`, if it is still up.
+    pub(crate) fn dismiss_persistent(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.dismiss_for_tab(key, cx);
+    }
+
+    /// Whether the persistent toast under `key` is still on screen.
+    ///
+    /// The updater reads this to tell a toast the user closed from one it
+    /// never showed, matching `dismissedNotificationStatusRef` in
+    /// `AppUpdateManager.tsx`.
+    pub(crate) fn has_persistent(&self, key: &str) -> bool {
+        self.stack
+            .entries()
+            .iter()
+            .any(|entry| entry.tab_id.as_deref() == Some(key))
+    }
+
     /// Repaints the stack in `theme`. A theme change is rare, so it only
     /// notifies when the value differs from the one being drawn.
     pub(crate) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
@@ -223,7 +264,9 @@ impl Render for ToastCenter {
 
 #[cfg(test)]
 mod tests {
-    use super::{ToastCenter, ToastVariant};
+    use std::time::Duration;
+
+    use super::{AUTO_DISMISS, ToastCenter, ToastVariant};
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use tterm_core::i18n::language::Language;
     use tterm_ui::tokens::palette::{DARK, LIGHT};
@@ -398,5 +441,64 @@ mod tests {
             });
         });
         assert_eq!(titles(&center, cx), ["two"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_persistent_toast_replaces_itself_without_an_auto_dismiss(cx: &mut TestAppContext) {
+        let center = center(cx, 3);
+        cx.update(|cx| {
+            center.update(cx, |center, cx| {
+                center.push_persistent(
+                    "__app_update__".into(),
+                    ToastVariant::Default,
+                    "downloading".into(),
+                    None,
+                    None,
+                    cx,
+                );
+                center.push_persistent(
+                    "__app_update__".into(),
+                    ToastVariant::Default,
+                    "download finished".into(),
+                    Some("50%".into()),
+                    None,
+                    cx,
+                );
+            });
+        });
+        assert_eq!(titles(&center, cx), ["download finished"]);
+
+        cx.executor()
+            .advance_clock(AUTO_DISMISS + Duration::from_millis(1));
+        cx.run_until_parked();
+
+        assert_eq!(
+            titles(&center, cx),
+            ["download finished"],
+            "a persistent toast must outlive the five-second timer"
+        );
+        assert!(cx.read(|cx| center.read(cx).has_persistent("__app_update__")));
+    }
+
+    #[gpui_kit::test]
+    fn a_dismissed_persistent_toast_reports_that_it_is_gone(cx: &mut TestAppContext) {
+        let center = center(cx, 3);
+        cx.update(|cx| {
+            center.update(cx, |center, cx| {
+                center.push_persistent(
+                    "__app_update__".into(),
+                    ToastVariant::Success,
+                    "ready".into(),
+                    None,
+                    None,
+                    cx,
+                );
+                assert!(center.has_persistent("__app_update__"));
+                center.dismiss_persistent("__app_update__", cx);
+            });
+        });
+
+        assert!(cx.read(|cx| center.read(cx).entries().is_empty()));
+        assert!(!cx.read(|cx| center.read(cx).has_persistent("__app_update__")));
     }
 }

@@ -199,10 +199,14 @@ pub trait UpdateBackend: Send + Sync {
         channel: UpdateChannel,
     ) -> Result<Option<AppUpdateMetadata>, String>;
     /// Downloads the checked release, reporting progress.
+    ///
+    /// The callback is owned so a client can hand it to a platform adapter
+    /// that reports progress from its own context, such as the cache writer
+    /// in `tterm_core::updater`.
     async fn download_update(
         &self,
         channel: UpdateChannel,
-        progress: &(dyn Fn(UpdateDownloadEvent) + Send + Sync),
+        progress: Arc<dyn Fn(UpdateDownloadEvent) + Send + Sync>,
     ) -> Result<bool, String>;
     /// Installs the downloaded release; `false` means it is no longer cached.
     async fn install_downloaded_update(&self, channel: UpdateChannel) -> Result<bool, String>;
@@ -256,6 +260,33 @@ struct Shared {
 }
 
 type StateListener = Arc<dyn Fn(&UpdateState) + Send + Sync>;
+
+/// Publishes state changes without borrowing the updater that owns them.
+///
+/// A progress callback the backend keeps can outlive the operation that
+/// created it, so it captures this owned pair of handles.
+#[derive(Clone)]
+struct Publisher {
+    shared: Arc<Mutex<Shared>>,
+    listeners: Arc<Mutex<Listeners>>,
+}
+
+impl Publisher {
+    fn publish<F: FnOnce(&mut UpdateState)>(&self, change: F) {
+        let state = {
+            let mut shared = self
+                .shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            change(&mut shared.state);
+            shared.state.clone()
+        };
+        self.listeners
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .notify(&state);
+    }
+}
 
 #[derive(Default)]
 struct Listeners {
@@ -359,15 +390,18 @@ impl<B: UpdateBackend> Updater<B> {
     }
 
     fn publish<F: FnOnce(&mut UpdateState)>(&self, change: F) {
-        let state = {
-            let mut shared = self.lock();
-            change(&mut shared.state);
-            shared.state.clone()
-        };
-        self.listeners
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .notify(&state);
+        self.publisher().publish(change);
+    }
+
+    /// A state publisher that owns its handles.
+    ///
+    /// A backend's progress callback may outlive one `download_update` call,
+    /// so it cannot borrow the updater; it captures this clone instead.
+    fn publisher(&self) -> Publisher {
+        Publisher {
+            shared: Arc::clone(&self.shared),
+            listeners: Arc::clone(&self.listeners),
+        }
     }
 
     /// Checks `channel` for an update.

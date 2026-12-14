@@ -420,16 +420,25 @@ fn toast_item(
     let item_selector = format!("toast-item-{id}");
     let dismiss_selector = format!("toast-dismiss-{id}");
     let close_label = close_label.to_string();
-    let mut content = div().flex().flex_col().gap(px(4.0)).child(
-        div()
-            .text_size(title_size)
-            .line_height(title_line)
-            .font_weight(FontWeight(600.0))
-            .child(title.to_string()),
-    );
+    // The text column yields to the action button, so a long description
+    // wraps instead of pushing the action outside the card.
+    let mut content = div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .text_size(title_size)
+                .line_height(title_line)
+                .font_weight(FontWeight(600.0))
+                .child(title.to_string()),
+        );
     if let Some(description) = description {
         content = content.child(
             div()
+                .whitespace_normal()
                 .text_size(body_size)
                 .line_height(body_line)
                 .opacity(css_opacity(0.9))

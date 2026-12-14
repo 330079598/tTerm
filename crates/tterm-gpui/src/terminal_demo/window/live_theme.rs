@@ -25,6 +25,7 @@ use super::tab_context_menu::TabContextMenu;
 use super::template_ui::TemplateUi;
 use super::toast::ToastCenter;
 use super::tunnel_page::TunnelPage;
+use super::update_manager::UpdateManager;
 use super::{Prototype, TabFactory, broadcast_panel, command_tools};
 use crate::about_dialog::AboutDialog;
 use crate::app_window::Platform;
@@ -294,6 +295,8 @@ pub(super) struct WindowUi {
     pub(super) toast_center: Entity<ToastCenter>,
     /// The About dialog, painted above every page and prompt.
     pub(super) about_dialog: Entity<AboutDialog>,
+    /// The updater: background checks, the update toast and its modal.
+    pub(super) update_manager: Entity<UpdateManager>,
     /// The startup unlock prompt and the restored SSH tabs it holds.
     pub(super) startup_unlock: super::startup_unlock::StartupUnlockState,
     /// Non-fatal startup problems, shown in the dismissible workspace banner.
@@ -317,6 +320,16 @@ impl WindowUi {
     ) -> Self {
         let startup_unlock =
             super::startup_unlock::StartupUnlockState::new(theme.ui, &locale, &pages.services, cx);
+        let update_manager = cx.new(|cx| {
+            UpdateManager::new(
+                Arc::clone(&pages.services),
+                pages.settings_page.clone(),
+                toast_center.clone(),
+                locale.clone(),
+                theme.ui,
+                cx,
+            )
+        });
         Self {
             locale,
             geometry,
@@ -335,6 +348,7 @@ impl WindowUi {
             broadcast: surfaces.broadcast,
             toast_center,
             about_dialog: pages.about_dialog,
+            update_manager,
             startup_unlock,
             startup_warnings: Vec::new(),
             settings_events: None,
@@ -382,6 +396,9 @@ impl Prototype {
         self.ui
             .about_dialog
             .update(cx, |dialog, cx| dialog.set_theme(ui_theme, cx));
+        self.ui
+            .update_manager
+            .update(cx, |manager, cx| manager.set_theme(ui_theme, cx));
         self.ui
             .startup_unlock
             .dialog

@@ -118,6 +118,7 @@ pub(super) mod tunnel_page;
 mod tunnel_page_flow_tests;
 #[cfg(test)]
 mod tunnel_page_tests;
+mod update_manager;
 mod zmodem;
 use failed_tab::{FailedTab, failed, saved_agent_resume};
 use history::{history_capacity, subscribe_history};

@@ -252,8 +252,8 @@ pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
         events,
         runtime.handle().clone(),
         Some(adapters),
-        None,
         secrets.clone(),
+        ServiceOverrides::default(),
     );
     secrets.initialize(identity.as_ref(), &paths.data_dir);
     if let Err(error) = tterm_core::migrate::remove_retired_files(&paths.data_dir) {
@@ -337,8 +337,8 @@ fn build_services(
     events: Arc<dyn EventSink>,
     runtime: tokio::runtime::Handle,
     adapters: Option<PlatformAdapters>,
-    open: Option<Arc<dyn OpenTargets>>,
     secrets: tterm_core::ssh::secret_store::types::SecretStoreState,
+    overrides: ServiceOverrides,
 ) -> Arc<AppServices> {
     let prompts = Arc::new(tterm_core::prompts::PromptBroker::new(Arc::clone(&events)));
     tterm_core::ssh::key_vault::install(secrets.clone());
@@ -361,8 +361,11 @@ fn build_services(
             Arc::clone(&events),
         );
     }
-    if let Some(open) = open {
+    if let Some(open) = overrides.open {
         platform.open = open;
+    }
+    if let Some(updates) = overrides.updates {
+        platform.updates = updates;
     }
 
     let services = Arc::new(AppServices {
@@ -415,6 +418,18 @@ pub(crate) fn test_runtime() -> GpuiRuntime {
     test_runtime_with_secrets(tterm_core::ssh::secret_store::types::SecretStoreState::new())
 }
 
+/// What a caller replaces in the platform services the runtime builds.
+///
+/// Everything else keeps the adapter from
+/// [`platform::services`], so a test only names the capability it observes.
+#[derive(Default)]
+struct ServiceOverrides {
+    /// The handler links and files open through.
+    open: Option<Arc<dyn OpenTargets>>,
+    /// The updater a window checks and installs through.
+    updates: Option<Arc<dyn tterm_platform::updates::Updates>>,
+}
+
 /// A test runtime whose saved passwords use the given state, so a test can fix
 /// the credential store's availability instead of letting the page probe the
 /// machine's real one.
@@ -422,7 +437,7 @@ pub(crate) fn test_runtime() -> GpuiRuntime {
 pub(crate) fn test_runtime_with_secrets(
     secrets: tterm_core::ssh::secret_store::types::SecretStoreState,
 ) -> GpuiRuntime {
-    build_test_runtime(secrets, None)
+    build_test_runtime(secrets, ServiceOverrides::default())
 }
 
 /// A test runtime whose platform URL handler is supplied by the test, so a
@@ -431,14 +446,32 @@ pub(crate) fn test_runtime_with_secrets(
 pub(super) fn test_runtime_with_open(open: Arc<dyn OpenTargets>) -> GpuiRuntime {
     build_test_runtime(
         tterm_core::ssh::secret_store::types::SecretStoreState::new(),
-        Some(open),
+        ServiceOverrides {
+            open: Some(open),
+            ..ServiceOverrides::default()
+        },
+    )
+}
+
+/// A test runtime whose updater is supplied by the test, so the update window
+/// tests drive their own releases instead of asking GitHub.
+#[cfg(test)]
+pub(super) fn test_runtime_with_updates(
+    updates: Arc<dyn tterm_platform::updates::Updates>,
+) -> GpuiRuntime {
+    build_test_runtime(
+        tterm_core::ssh::secret_store::types::SecretStoreState::new(),
+        ServiceOverrides {
+            updates: Some(updates),
+            ..ServiceOverrides::default()
+        },
     )
 }
 
 #[cfg(test)]
 fn build_test_runtime(
     secrets: tterm_core::ssh::secret_store::types::SecretStoreState,
-    open: Option<Arc<dyn OpenTargets>>,
+    overrides: ServiceOverrides,
 ) -> GpuiRuntime {
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -462,14 +495,22 @@ fn build_test_runtime(
         .expect("build GPUI test runtime");
     let (sender, events) = mpsc::unbounded_channel();
     let sink: Arc<dyn EventSink> = Arc::new(GpuiEventSink { sender });
+    let ServiceOverrides { open, updates } = overrides;
     let services = build_services(
         paths,
         identity,
         sink,
         runtime.handle().clone(),
         None,
-        open,
         secrets,
+        ServiceOverrides {
+            open,
+            // A test that does not name an updater must not reach the
+            // network when a window starts its background checks.
+            updates: Some(updates.unwrap_or_else(|| {
+                Arc::new(platform::NoUpdates) as Arc<dyn tterm_platform::updates::Updates>
+            })),
+        },
     );
     GpuiRuntime {
         services,

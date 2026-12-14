@@ -86,19 +86,19 @@ impl Prototype {
             SettingsPageEvent::OpenUrl(url) => (self.factory.link_opener)(url, cx),
             SettingsPageEvent::OpenLogLibrary => self.open_log_library(None, cx),
             SettingsPageEvent::CheckForUpdates => {
-                self.request_update_action(UpdateAction::Check);
+                self.request_update_action(UpdateAction::Check, cx);
             }
             SettingsPageEvent::DownloadAndInstallUpdate => {
-                self.request_update_action(UpdateAction::DownloadAndInstall);
+                self.request_update_action(UpdateAction::DownloadAndInstall, cx);
             }
             SettingsPageEvent::InstallDownloadedUpdate(channel) => {
-                self.request_update_action(UpdateAction::Install(channel));
+                self.request_update_action(UpdateAction::Install(channel), cx);
             }
             SettingsPageEvent::RetryUpdate => {
-                self.request_update_action(UpdateAction::Retry);
+                self.request_update_action(UpdateAction::Retry, cx);
             }
             SettingsPageEvent::RequestAppRestart => {
-                self.request_update_action(UpdateAction::Restart);
+                self.request_update_action(UpdateAction::Restart, cx);
             }
         }
     }
@@ -106,11 +106,18 @@ impl Prototype {
     /// Hands one update operation to the window's updater.
     ///
     /// The window owns the updater, so the settings page only forwards what
-    /// its buttons asked for. The updater is connected in the follow-up
-    /// subtask; until then the request is accepted and dropped, so the page
-    /// never waits on a manager this build does not mount.
-    fn request_update_action(&mut self, action: UpdateAction) {
-        let _ = action;
+    /// its buttons asked for; the manager reports every result back to the
+    /// page through its own subscription.
+    fn request_update_action(&mut self, action: UpdateAction, cx: &mut Context<Self>) {
+        self.ui
+            .update_manager
+            .update(cx, |manager, cx| match action {
+                UpdateAction::Check => manager.check_now(cx),
+                UpdateAction::DownloadAndInstall => manager.download_and_install(cx),
+                UpdateAction::Install(channel) => manager.install_downloaded(channel, cx),
+                UpdateAction::Retry => manager.retry(cx),
+                UpdateAction::Restart => manager.request_restart(cx),
+            });
     }
 
     /// Opens a saved profile in a new tab and reports a failure as a toast.

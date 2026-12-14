@@ -1,7 +1,7 @@
 //! Downloading, installing and retrying updates; the state and the check
 //! live in the parent module.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 
@@ -83,43 +83,48 @@ impl<B: UpdateBackend> Updater<B> {
         });
         self.lock().download_in_flight = true;
 
-        let progress = Mutex::new((0_u64, None::<u64>));
-        let on_event = |event: UpdateDownloadEvent| match event {
-            UpdateDownloadEvent::Started { content_length } => {
-                if let Ok(mut progress) = progress.lock() {
-                    *progress = (0, content_length);
-                }
-                self.publish(|state| {
-                    state.downloaded_bytes = 0;
-                    state.total_bytes = content_length;
-                });
-            }
-            UpdateDownloadEvent::Progress { chunk_length } => {
-                let values = match progress.lock() {
-                    Ok(mut progress) => {
-                        progress.0 += chunk_length;
-                        *progress
+        let progress = Arc::new(Mutex::new((0_u64, None::<u64>)));
+        // The callback owns its handles because a backend may keep it for the
+        // whole download, which can outlast this borrow of the updater.
+        let publisher = self.publisher();
+        let tracker = Arc::clone(&progress);
+        let on_event: Arc<dyn Fn(UpdateDownloadEvent) + Send + Sync> =
+            Arc::new(move |event: UpdateDownloadEvent| match event {
+                UpdateDownloadEvent::Started { content_length } => {
+                    if let Ok(mut progress) = tracker.lock() {
+                        *progress = (0, content_length);
                     }
-                    Err(poisoned) => *poisoned.into_inner(),
-                };
-                self.publish(|state| {
-                    state.downloaded_bytes = values.0;
-                    state.total_bytes = values.1;
-                });
-            }
-            UpdateDownloadEvent::Finished => {
-                let values = match progress.lock() {
-                    Ok(progress) => *progress,
-                    Err(poisoned) => *poisoned.into_inner(),
-                };
-                self.publish(|state| {
-                    state.downloaded_bytes = values.0;
-                    state.total_bytes = values.1;
-                });
-            }
-        };
+                    publisher.publish(|state| {
+                        state.downloaded_bytes = 0;
+                        state.total_bytes = content_length;
+                    });
+                }
+                UpdateDownloadEvent::Progress { chunk_length } => {
+                    let values = match tracker.lock() {
+                        Ok(mut progress) => {
+                            progress.0 += chunk_length;
+                            *progress
+                        }
+                        Err(poisoned) => *poisoned.into_inner(),
+                    };
+                    publisher.publish(|state| {
+                        state.downloaded_bytes = values.0;
+                        state.total_bytes = values.1;
+                    });
+                }
+                UpdateDownloadEvent::Finished => {
+                    let values = match tracker.lock() {
+                        Ok(progress) => *progress,
+                        Err(poisoned) => *poisoned.into_inner(),
+                    };
+                    publisher.publish(|state| {
+                        state.downloaded_bytes = values.0;
+                        state.total_bytes = values.1;
+                    });
+                }
+            });
 
-        let result = self.backend.download_update(channel, &on_event).await;
+        let result = self.backend.download_update(channel, on_event).await;
         let (downloaded_bytes, total_bytes) = match progress.lock() {
             Ok(progress) => *progress,
             Err(poisoned) => *poisoned.into_inner(),
