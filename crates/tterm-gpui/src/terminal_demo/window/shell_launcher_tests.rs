@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::test::TestWindowExt as _;
@@ -18,7 +19,7 @@ use tterm_core::connections::quick_connect_recents::{
 use tterm_core::events::ssh::{AuthUsedPayload, SshConnectionProgressPayload, SshEvent};
 use tterm_core::events::terminal::TerminalEvent;
 use tterm_core::paths::AppPaths;
-use tterm_core::profiles::launch::SavedSshProfileSummary;
+use tterm_core::profiles::launch::{SavedProfileSummary, SavedSshProfileSummary};
 use tterm_core::profiles::storage::{get_profile, upsert_profile};
 use tterm_core::profiles::types::SavedProfile;
 use tterm_core::terminal::pty::TerminalShellProfile;
@@ -326,13 +327,13 @@ fn wait_for_first_recent(visual: &mut VisualTestContext, expected: &str) {
     }
 }
 
-fn install_recent(visual: &mut VisualTestContext, profiles: Vec<SavedSshProfileSummary>) {
+fn install_recent(visual: &mut VisualTestContext, profiles: Vec<SavedProfileSummary>) {
     visual.update(|_, cx| Fixture::install(cx, profiles));
 }
 
 fn install_recent_history(
     visual: &mut VisualTestContext,
-    profiles: Vec<SavedSshProfileSummary>,
+    profiles: Vec<SavedProfileSummary>,
     recents: Vec<RecentProfile>,
     quick: Vec<RecentQuickConnectTarget>,
 ) {
@@ -390,8 +391,8 @@ fn wait_for_confirmed(visual: &mut VisualTestContext, expected: &str) {
     }
 }
 
-fn ssh_summary(id: &str, name: &str) -> SavedSshProfileSummary {
-    SavedSshProfileSummary {
+fn ssh_summary(id: &str, name: &str) -> SavedProfileSummary {
+    SavedProfileSummary::from(SavedSshProfileSummary {
         id: id.to_string(),
         name: name.to_string(),
         username: Some("deploy".to_string()),
@@ -401,10 +402,10 @@ fn ssh_summary(id: &str, name: &str) -> SavedSshProfileSummary {
         auth_method: None,
         use_jump_host: None,
         jump_hosts: Vec::new(),
-    }
+    })
 }
 
-fn recent_item_label(profile: &SavedSshProfileSummary) -> String {
+fn recent_item_label(profile: &SavedProfileSummary) -> String {
     format!("{} · {}", profile.name, profile.endpoint())
 }
 
@@ -1356,14 +1357,14 @@ fn local_endpoint() -> (std::net::TcpListener, u16) {
 /// the saved profile named after the endpoint. Only the kind in the quick label
 /// keeps the two rows apart.
 struct SameEndpoint {
-    saved: SavedSshProfileSummary,
+    saved: SavedProfileSummary,
     quick: RecentQuickConnectTarget,
     quick_label: String,
 }
 
 fn same_endpoint_fixture(visual: &mut VisualTestContext, port: u16) -> SameEndpoint {
     let endpoint = format!("deploy@127.0.0.1:{port}");
-    let saved = SavedSshProfileSummary {
+    let saved = SavedProfileSummary::from(SavedSshProfileSummary {
         id: "shared".into(),
         name: endpoint.clone(),
         username: Some("deploy".into()),
@@ -1373,7 +1374,7 @@ fn same_endpoint_fixture(visual: &mut VisualTestContext, port: u16) -> SameEndpo
         auth_method: None,
         use_jump_host: None,
         jump_hosts: Vec::new(),
-    };
+    });
     let quick = RecentQuickConnectTarget::new("deploy", "127.0.0.1", port, 9);
     install_recent_history(
         visual,
@@ -1631,14 +1632,20 @@ struct HistoryRoot {
     path: PathBuf,
 }
 
+/// Distinguishes roots created in the same clock tick. Two tests starting
+/// together would otherwise receive one directory, and their child processes
+/// would open the same SQLite database and lock each other out.
+static NEXT_HISTORY_ROOT: AtomicU64 = AtomicU64::new(0);
+
 impl HistoryRoot {
     fn new() -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock after the Unix epoch")
             .as_nanos();
+        let serial = NEXT_HISTORY_ROOT.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "tterm-gpui-quick-history-{}-{nanos}",
+            "tterm-gpui-quick-history-{}-{nanos}-{serial}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create the isolated history root");
@@ -2748,4 +2755,59 @@ fn a_failed_quick_history_mutation_keeps_the_row_and_shows_the_failure(cx: &mut 
     close_open_menus(visual);
     visual.update(|window, _| window.remove_window());
     println!("{passed}");
+}
+
+/// A saved serial profile with the framing the launcher can search.
+fn serial_summary(id: &str, name: &str, port: &str) -> SavedProfileSummary {
+    SavedProfileSummary {
+        id: id.to_string(),
+        name: name.to_string(),
+        connection_type: "serial".to_string(),
+        username: None,
+        host: None,
+        port: None,
+        group_path: None,
+        auth_method: None,
+        use_jump_host: None,
+        jump_hosts: Vec::new(),
+        serial_port: Some(port.to_string()),
+        serial_summary: Some("115200 8N1".to_string()),
+    }
+}
+
+#[gpui_kit::test]
+fn launcher_search_finds_a_saved_serial_profile_by_its_port(cx: &mut TestAppContext) {
+    let harness = harness(cx, AppConfig::default());
+    let visual = harness.visual;
+    install_recent(
+        visual,
+        vec![serial_summary("console", "Console", "/dev/ttyUSB0")],
+    );
+    open_launcher_search(visual);
+    visual.simulate_input("ttyusb0");
+    visual.run_until_parked();
+    let labels = launcher_labels(&harness.root, visual);
+    assert!(
+        labels.iter().any(|row| row.starts_with("Console ·")),
+        "{labels:?}"
+    );
+    assert!(
+        labels.iter().any(|row| row.contains("/dev/ttyUSB0")),
+        "the serial row names its port: {labels:?}"
+    );
+    visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn the_recent_submenu_shows_a_serial_profiles_port(cx: &mut TestAppContext) {
+    let harness = harness(cx, AppConfig::default());
+    let visual = harness.visual;
+    install_recent(
+        visual,
+        vec![serial_summary("console", "Console", "/dev/ttyUSB0")],
+    );
+    click(visual, "new-shell-menu");
+    open_recent_submenu(visual);
+    wait_for_recent_labels(visual, &["Console · /dev/ttyUSB0"]);
+    visual.update(|window, _| window.remove_window());
 }

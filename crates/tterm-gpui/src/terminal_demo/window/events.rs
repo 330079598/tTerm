@@ -7,6 +7,7 @@ use tterm_core::connections::quick_connect_recents::{
 };
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::AppEvent;
+use tterm_core::events::serial::SerialEvent;
 use tterm_core::events::ssh::{SshConnectionProgressPayload, SshEvent};
 use tterm_core::events::terminal::TerminalEvent;
 use tterm_core::i18n::keys;
@@ -30,6 +31,11 @@ impl super::Prototype {
         services: &AppServices,
         cx: &mut Context<Self>,
     ) -> bool {
+        // A serial tab's file transfer belongs to the same panel as an SSH
+        // tab's ZMODEM one, so both directions reach one transfer manager.
+        if let AppEvent::Serial(SerialEvent::Transfer { tab_id, event }) = &event {
+            return self.handle_serial_transfer_event(tab_id, event, cx);
+        }
         // ZMODEM never reaches the pane's own model: a send request opens the
         // file picker, and every transfer update belongs to the window's
         // transfer panel, whichever tab is in sight.
@@ -101,12 +107,18 @@ impl super::Prototype {
             return true;
         }
         let locale = self.ui.locale.read(cx);
+        let serial_event = binding.is_serial() && super::serial::is_serial_status_event(&event);
         if !handle_event(binding, event, services, locale) {
             return false;
         }
         // The monitor samples only a ready session, so every transition the
         // event caused reaches it here, whichever tab is in sight.
         self.sync_server_monitor_connection(binding, cx);
+        // A serial bar shows the state the event left behind, and unsets its
+        // line levels when the port reports new progress.
+        if serial_event {
+            self.notify_serial_bar(binding, cx);
+        }
         // Every visible pane draws the tab's connection state in its header,
         // so a split pane behind the focused one must repaint too.
         let visible = self.visible_ids().into_iter().find_map(|id| {
@@ -196,18 +208,25 @@ pub(super) fn handle_event(
             session_nonce: output_nonce,
             text,
         }) if tab_id == target => {
-            let applied = session.accept_output(output_nonce, text.as_bytes());
+            // Device bytes are stamped here, so a serial tab's cold-path
+            // output gets its arrival time too; the window's own lines
+            // below go through `accept_output` unstamped.
+            let applied = session.accept_device_output(output_nonce, text.as_bytes());
             // The progress events can lag the stream, so the model's own
             // output decides the state too, as `ptySession.ts` does.
             let scanned = binding.record_output(output_nonce, &text);
             applied || scanned
         }
         AppEvent::Terminal(TerminalEvent::Exit { tab_id, reason }) if tab_id == target => {
-            // An SSH session is a connection: its pane says which one closed
-            // and how to open it again, and the next key reconnects it. A
-            // local session already showed the generic exit notice.
-            if binding.is_ssh() {
-                let banner = closed_banner(locale, binding.sftp_connection().as_ref());
+            // An SSH or serial session is a connection: its pane says which
+            // one closed and how to open it again, and the next key
+            // reconnects it. A local session already showed the generic exit
+            // notice.
+            if binding.is_ssh() || binding.is_serial() {
+                let connection = binding
+                    .sftp_connection()
+                    .or_else(|| binding.serial_connection());
+                let banner = closed_banner(locale, connection.as_ref());
                 write_display(&session, session_nonce, &banner);
                 binding.set_waiting_for_reconnect(session_nonce, true);
             }

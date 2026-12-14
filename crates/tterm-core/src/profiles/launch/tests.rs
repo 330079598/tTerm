@@ -1,10 +1,12 @@
 use super::{
-    SavedSshLaunchError, launch_from_lookup, launch_from_saved_profile,
-    list_saved_ssh_profile_summaries, summarize_profiles,
+    SavedProfileLaunch, SavedProfileLaunchError, SavedSshLaunchError, launch_from_lookup,
+    launch_from_saved_connection_profile, launch_from_saved_profile, list_saved_profile_summaries,
+    list_saved_ssh_profile_summaries, summarize_profiles, summarize_saved_profiles,
 };
 use crate::db::Database;
 use crate::profiles::groups::put_group;
 use crate::profiles::types::{ProfileGroup, SavedProfile};
+use crate::workspace::tab::TabType;
 use rusqlite::params;
 use serde_json::{Value, json};
 
@@ -388,4 +390,188 @@ fn sql_projection_reads_the_auth_method_and_jump_route_without_secrets() {
             Ok(())
         })
         .expect("projected summaries");
+}
+
+#[test]
+fn browsing_projects_ssh_and_serial_profiles_in_saved_order() {
+    let database = Database::open_in_memory().expect("isolated database");
+    database
+        .write(|connection| {
+            let insert = |id: &str, position: i64, data: Value| -> Result<(), String> {
+                connection
+                    .execute(
+                        "INSERT INTO profiles (id, position, data) VALUES (?1, ?2, ?3)",
+                        params![id, position, data.to_string()],
+                    )
+                    .map_err(|error| error.to_string())?;
+                Ok(())
+            };
+            insert(
+                "serial",
+                1,
+                json!({
+                    "id": "serial",
+                    "name": "Console",
+                    "connection_type": "serial",
+                    "serial": {
+                        "port": " /dev/ttyUSB0 ",
+                        "baudRate": 9600,
+                        "dataBits": 7,
+                        "parity": "even",
+                        "stopBits": 2
+                    }
+                }),
+            )?;
+            insert(
+                "ssh",
+                0,
+                json!({
+                    "id": "ssh",
+                    "name": "Server",
+                    "connection_type": "ssh",
+                    "host": "server.example.com",
+                    "port": 22,
+                    "username": "deploy"
+                }),
+            )?;
+            insert(
+                "local",
+                2,
+                json!({
+                    "id": "local",
+                    "name": "Local",
+                    "connection_type": "terminal"
+                }),
+            )?;
+            insert(
+                "defaults",
+                3,
+                json!({
+                    "id": "defaults",
+                    "name": "Defaults",
+                    "connection_type": "serial"
+                }),
+            )?;
+
+            let summaries = list_saved_profile_summaries(connection)?;
+
+            assert_eq!(
+                summaries
+                    .iter()
+                    .map(|entry| entry.id.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["ssh", "serial", "defaults"]
+            );
+            assert!(!summaries[0].is_serial());
+            assert_eq!(summaries[0].connection_type, "ssh");
+            assert_eq!(summaries[0].endpoint(), "deploy@server.example.com:22");
+            assert!(summaries[0].serial_port.is_none());
+            assert!(summaries[0].serial_summary.is_none());
+
+            let serial = &summaries[1];
+            assert!(serial.is_serial());
+            assert_eq!(serial.serial_port.as_deref(), Some("/dev/ttyUSB0"));
+            assert_eq!(serial.serial_summary.as_deref(), Some("9600 7E2"));
+            assert_eq!(serial.endpoint(), "/dev/ttyUSB0");
+
+            assert_eq!(summaries[2].serial_port, None);
+            assert_eq!(summaries[2].serial_summary.as_deref(), Some("115200 8N1"));
+            assert_eq!(summaries[2].endpoint(), "not configured");
+
+            let serialized = serde_json::to_value(serial).expect("serial summary");
+            assert_eq!(serialized["connectionType"], "serial");
+            assert_eq!(serialized["serialPort"], "/dev/ttyUSB0");
+            assert_eq!(serialized["serialSummary"], "9600 7E2");
+            Ok(())
+        })
+        .expect("projected summaries");
+}
+
+#[test]
+fn summarizing_saved_profiles_keeps_serial_metadata_and_skips_other_types() {
+    let serial = profile(json!({
+        "id": "console",
+        "name": "Console",
+        "connection_type": "serial",
+        "serial": { "port": "COM3" }
+    }));
+    let local = profile(json!({
+        "id": "local",
+        "name": "Local",
+        "connection_type": "terminal"
+    }));
+
+    let summaries = summarize_saved_profiles(&[profile(json!({})), serial, local]);
+
+    assert_eq!(summaries.len(), 2);
+    assert_eq!(summaries[0].id, "prod");
+    assert_eq!(summaries[0].connection_type, "ssh");
+    assert_eq!(summaries[0].endpoint(), "deploy@example.com:2222");
+    assert!(summaries[0].serial_port.is_none());
+    assert!(summaries[0].serial_summary.is_none());
+    assert_eq!(summaries[1].id, "console");
+    assert!(summaries[1].is_serial());
+    assert_eq!(summaries[1].serial_port.as_deref(), Some("COM3"));
+    assert_eq!(summaries[1].serial_summary.as_deref(), Some("115200 8N1"));
+
+    let serialized = serde_json::to_string(&summaries).expect("summaries");
+    assert!(!serialized.contains("stored-password"));
+    assert!(!serialized.contains("stored-passphrase"));
+}
+
+#[test]
+fn a_serial_profile_launches_a_serial_tab_with_its_settings() {
+    let profile = profile(json!({
+        "id": "console",
+        "name": "Console",
+        "connection_type": "serial",
+        "encoding": "gbk",
+        "session_log": "always",
+        "serial": { "port": "/dev/ttyUSB0", "baudRate": 9600 }
+    }));
+
+    let launch = launch_from_saved_connection_profile(&profile).expect("serial launch");
+
+    assert_eq!(launch.connection.connection_type.as_deref(), Some("serial"));
+    let serial = launch.connection.serial.expect("serial settings");
+    assert_eq!(serial.port, "/dev/ttyUSB0");
+    assert_eq!(serial.baud_rate, 9600);
+    assert_eq!(launch.connection.encoding.as_deref(), Some("gbk"));
+    assert_eq!(launch.connection.session_log.as_deref(), Some("always"));
+    assert_eq!(launch.saved_tab.tab_type, TabType::Serial);
+    assert_eq!(launch.summary.id, "console");
+    assert!(launch.summary.is_serial());
+    assert_eq!(launch.summary.serial_port.as_deref(), Some("/dev/ttyUSB0"));
+    assert_eq!(launch.summary.serial_summary.as_deref(), Some("9600 8N1"));
+    assert_eq!(launch.summary.endpoint(), "/dev/ttyUSB0");
+    let serialized = serde_json::to_string(&launch.saved_tab).expect("saved tab");
+    assert!(!serialized.contains("stored-password"));
+}
+
+#[test]
+fn an_ssh_launch_still_builds_an_ssh_tab_through_the_connection_api() {
+    let launch = launch_from_saved_profile(&profile(json!({}))).expect("ssh launch");
+
+    let converted = SavedProfileLaunch::from(launch);
+
+    assert_eq!(converted.connection.connection_type.as_deref(), Some("ssh"));
+    assert_eq!(converted.saved_tab.tab_type, TabType::Ssh);
+    assert_eq!(converted.summary.connection_type, "ssh");
+    assert_eq!(converted.summary.endpoint(), "deploy@example.com:2222");
+    assert!(converted.summary.serial_port.is_none());
+}
+
+#[test]
+fn other_connection_types_are_rejected_instead_of_guessed() {
+    let local = profile(json!({ "connection_type": "terminal" }));
+    let unknown = profile(json!({ "connection_type": "future-connection" }));
+
+    assert_eq!(
+        launch_from_saved_connection_profile(&local).unwrap_err(),
+        SavedProfileLaunchError::UnsupportedType
+    );
+    assert_eq!(
+        launch_from_saved_connection_profile(&unknown).unwrap_err(),
+        SavedProfileLaunchError::UnsupportedType
+    );
 }

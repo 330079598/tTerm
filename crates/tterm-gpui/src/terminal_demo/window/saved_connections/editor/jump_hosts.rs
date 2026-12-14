@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{App, ClickEvent, Context, PathPromptOptions, Window};
 use tterm_core::i18n::keys;
-use tterm_core::profiles::launch::SavedSshProfileSummary;
+use tterm_core::profiles::launch::SavedProfileSummary;
 
 use super::super::SavedConnectionsUi;
 use super::super::profile::AuthKind;
@@ -368,23 +368,25 @@ fn jump_host_route(picker: &SavedConnectionsUi, editor: &Editor, cx: &App) -> St
 }
 
 /// The saved connections a hop may log in as, excluding the connection being
-/// edited: it cannot be a jump host on its own way.
+/// edited: it cannot be a jump host on its own way. Only SSH connections can
+/// be jump hosts; a serial profile has no host to log in to.
 fn jump_host_candidates<'a>(
-    profiles: &'a [SavedSshProfileSummary],
+    profiles: &'a [SavedProfileSummary],
     edited_id: Option<&str>,
-) -> Vec<&'a SavedSshProfileSummary> {
+) -> Vec<&'a SavedProfileSummary> {
     profiles
         .iter()
+        .filter(|profile| !profile.is_serial())
         .filter(|profile| Some(profile.id.as_str()) != edited_id)
         .collect()
 }
 
 /// One candidate by id, from the same filtered list the chips show.
 fn jump_host_candidate<'a>(
-    profiles: &'a [SavedSshProfileSummary],
+    profiles: &'a [SavedProfileSummary],
     edited_id: Option<&str>,
     id: &str,
-) -> Option<&'a SavedSshProfileSummary> {
+) -> Option<&'a SavedProfileSummary> {
     jump_host_candidates(profiles, edited_id)
         .into_iter()
         .find(|profile| profile.id == id)

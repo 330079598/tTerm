@@ -17,8 +17,9 @@ use tterm_core::connections::profile_recents::{
     RecentProfile, profile_last_used, read_recent_profiles,
 };
 use tterm_core::connections::profile_search::{profile_matches_query, rank_profiles};
-use tterm_core::profiles::launch::SavedSshProfileSummary;
+use tterm_core::profiles::launch::SavedProfileSummary;
 use tterm_core::profiles::types::{ProfileGroup, SavedProfile};
+use tterm_core::serial::settings::default_serial_options;
 
 use super::SavedConnectionsUi;
 
@@ -88,13 +89,13 @@ pub(super) struct ListingOptions {
 
 /// One saved connection with the metadata-only projection the core rules use.
 struct ListedProfile {
-    summary: SavedSshProfileSummary,
+    summary: SavedProfileSummary,
     search: SavedProfile,
 }
 
 impl ListedProfile {
     /// Projects the summary without reading or holding any secret.
-    fn new(summary: SavedSshProfileSummary) -> Self {
+    fn new(summary: SavedProfileSummary) -> Self {
         let group_path = summary
             .group_path
             .as_deref()
@@ -106,7 +107,7 @@ impl ListedProfile {
             group_id: group_path.clone(),
             group_path: group_path.clone(),
             legacy_group: String::new(),
-            connection_type: "ssh".to_string(),
+            connection_type: summary.connection_type.clone(),
             host: summary.host.clone(),
             port: summary.port,
             username: summary.username.clone(),
@@ -138,13 +139,19 @@ impl ListedProfile {
             proxy: Default::default(),
             tab_icon: None,
             distro: None,
-            serial: None,
+            // A serial profile is found by its port as well as its name and
+            // group, as the launcher's search expects.
+            serial: summary.is_serial().then(|| {
+                let mut serial = default_serial_options();
+                serial.port = summary.serial_port.clone().unwrap_or_default();
+                serial
+            }),
             local_terminal: None,
         };
         Self { summary, search }
     }
 
-    fn summary(&self) -> &SavedSshProfileSummary {
+    fn summary(&self) -> &SavedProfileSummary {
         &self.summary
     }
 
@@ -183,8 +190,16 @@ impl Default for ProfileListing {
 impl ProfileListing {
     /// Replaces the profiles while keeping the search, order and collapsed
     /// groups, so an asynchronous reload does not reset the user's view.
-    pub(super) fn replace_profiles(&mut self, profiles: &[SavedSshProfileSummary]) {
-        self.entries = profiles.iter().cloned().map(ListedProfile::new).collect();
+    pub(super) fn replace_profiles<T>(&mut self, profiles: &[T])
+    where
+        T: Clone + Into<SavedProfileSummary>,
+    {
+        self.entries = profiles
+            .iter()
+            .cloned()
+            .map(Into::into)
+            .map(ListedProfile::new)
+            .collect();
         let groups = projected_groups(&self.entries);
         let searchable: Vec<SavedProfile> = self
             .entries

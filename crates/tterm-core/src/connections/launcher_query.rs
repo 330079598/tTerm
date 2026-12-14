@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::connections::profile_recents::RecentProfile;
-use crate::profiles::launch::SavedSshProfileSummary;
+use crate::profiles::launch::{SavedProfileSummary, SavedSshProfileSummary};
 
 /// The display-safe saved profile returned to the launcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +11,57 @@ pub struct LauncherProfile {
     pub id: String,
     pub name: String,
     pub endpoint: String,
+}
+
+/// The fields the launcher can match a saved profile on.
+trait SearchableProfile {
+    fn id(&self) -> &str;
+    fn name(&self) -> &str;
+    /// The words a query may match: name, group, host, user and, for a serial
+    /// profile, its port and framing.
+    fn search_fields(&self) -> [&str; 6];
+}
+
+impl SearchableProfile for SavedSshProfileSummary {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn search_fields(&self) -> [&str; 6] {
+        [
+            self.name.as_str(),
+            self.group_path.as_deref().unwrap_or_default(),
+            self.host.as_deref().unwrap_or_default(),
+            self.username.as_deref().unwrap_or_default(),
+            "",
+            "",
+        ]
+    }
+}
+
+impl SearchableProfile for SavedProfileSummary {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn search_fields(&self) -> [&str; 6] {
+        [
+            self.name.as_str(),
+            self.group_path.as_deref().unwrap_or_default(),
+            self.host.as_deref().unwrap_or_default(),
+            self.username.as_deref().unwrap_or_default(),
+            self.serial_port.as_deref().unwrap_or_default(),
+            self.serial_summary.as_deref().unwrap_or_default(),
+        ]
+    }
 }
 
 /// Filters and ranks saved SSH profiles without reading storage or opening a connection.
@@ -23,6 +74,51 @@ pub fn query_saved_profiles(
     if limit == 0 {
         return Vec::new();
     }
+    ranked_positions(query, profiles, recents)
+        .into_iter()
+        .take(limit)
+        .map(|index| {
+            let profile = &profiles[index];
+            LauncherProfile {
+                id: profile.id.clone(),
+                name: profile.name.clone(),
+                endpoint: endpoint(profile),
+            }
+        })
+        .collect()
+}
+
+/// Filters and ranks saved SSH and serial profiles, matching a serial
+/// profile's port and framing along with the SSH fields.
+pub fn query_saved_connection_profiles(
+    query: &str,
+    profiles: &[SavedProfileSummary],
+    recents: &[RecentProfile],
+    limit: usize,
+) -> Vec<LauncherProfile> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    ranked_positions(query, profiles, recents)
+        .into_iter()
+        .take(limit)
+        .map(|index| {
+            let profile = &profiles[index];
+            LauncherProfile {
+                id: profile.id.clone(),
+                name: profile.name.clone(),
+                endpoint: profile.endpoint(),
+            }
+        })
+        .collect()
+}
+
+/// The saved positions of the profiles matching `query`, best first.
+fn ranked_positions<T: SearchableProfile>(
+    query: &str,
+    profiles: &[T],
+    recents: &[RecentProfile],
+) -> Vec<usize> {
     let recent = recency(recents);
     let normalized = normalize(query);
     let mut ranked = profiles
@@ -30,26 +126,17 @@ pub fn query_saved_profiles(
         .enumerate()
         .filter_map(|(index, profile)| {
             let score = match_score(profile, &normalized)?;
-            Some((index, profile, score, recent.get(&profile.id).copied()))
+            Some((index, score, recent.get(profile.id()).copied()))
         })
         .collect::<Vec<_>>();
     ranked.sort_by(|left, right| {
-        let left_score = left.2;
-        let right_score = right.2;
-        right_score
-            .cmp(&left_score)
-            .then_with(|| right.3.cmp(&left.3))
+        right
+            .1
+            .cmp(&left.1)
+            .then_with(|| right.2.cmp(&left.2))
             .then_with(|| left.0.cmp(&right.0))
     });
-    ranked
-        .into_iter()
-        .take(limit)
-        .map(|(_, profile, _, _)| LauncherProfile {
-            id: profile.id.clone(),
-            name: profile.name.clone(),
-            endpoint: endpoint(profile),
-        })
-        .collect()
+    ranked.into_iter().map(|(index, _, _)| index).collect()
 }
 
 fn normalize(value: &str) -> String {
@@ -70,16 +157,11 @@ fn recency(recents: &[RecentProfile]) -> HashMap<String, i64> {
     })
 }
 
-fn match_score(profile: &SavedSshProfileSummary, query: &str) -> Option<u8> {
+fn match_score<T: SearchableProfile>(profile: &T, query: &str) -> Option<u8> {
     if query.is_empty() {
         return Some(0);
     }
-    let fields = [
-        profile.name.as_str(),
-        profile.group_path.as_deref().unwrap_or_default(),
-        profile.host.as_deref().unwrap_or_default(),
-        profile.username.as_deref().unwrap_or_default(),
-    ];
+    let fields = profile.search_fields();
     let words = query.split_whitespace();
     if !words
         .clone()
@@ -87,7 +169,7 @@ fn match_score(profile: &SavedSshProfileSummary, query: &str) -> Option<u8> {
     {
         return None;
     }
-    let name = normalize(&profile.name);
+    let name = normalize(profile.name());
     if name == query {
         Some(4)
     } else if name.starts_with(query) {
@@ -215,5 +297,55 @@ mod tests {
             query_saved_profiles("one", &[item], &[], 8)[0].endpoint,
             "root@[::1]:2200"
         );
+    }
+
+    fn connection_profile(id: &str, name: &str) -> SavedProfileSummary {
+        SavedProfileSummary::from(profile(id, name))
+    }
+
+    fn serial_profile(id: &str, name: &str, port: &str) -> SavedProfileSummary {
+        SavedProfileSummary {
+            connection_type: "serial".into(),
+            username: None,
+            host: None,
+            port: None,
+            serial_port: Some(port.into()),
+            serial_summary: Some("115200 8N1".into()),
+            ..connection_profile(id, name)
+        }
+    }
+
+    #[test]
+    fn serial_profiles_are_found_by_name_and_by_port() {
+        let profiles = vec![
+            serial_profile("console", "Console", "/dev/ttyUSB0"),
+            connection_profile("web", "Web"),
+        ];
+
+        let by_name = query_saved_connection_profiles("console", &profiles, &[], 8);
+        assert_eq!(by_name.len(), 1);
+        assert_eq!(by_name[0].id, "console");
+        assert_eq!(by_name[0].endpoint, "/dev/ttyUSB0");
+
+        let by_port = query_saved_connection_profiles("ttyusb0", &profiles, &[], 8);
+        assert_eq!(by_port.len(), 1);
+        assert_eq!(by_port[0].id, "console");
+
+        let by_framing = query_saved_connection_profiles("8n1", &profiles, &[], 8);
+        assert_eq!(by_framing.len(), 1);
+        assert_eq!(by_framing[0].id, "console");
+
+        assert!(query_saved_connection_profiles("missing", &profiles, &[], 8).is_empty());
+        assert!(query_saved_connection_profiles("console", &profiles, &[], 0).is_empty());
+    }
+
+    #[test]
+    fn a_serial_profile_without_a_port_shows_that_it_is_not_configured() {
+        let mut item = serial_profile("console", "Console", " /dev/ttyUSB0 ");
+        item.serial_port = None;
+
+        let result = query_saved_connection_profiles("console", &[item], &[], 8);
+
+        assert_eq!(result[0].endpoint, "not configured");
     }
 }

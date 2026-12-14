@@ -57,6 +57,24 @@ const ACTION_HEIGHT: f32 = 22.0;
 /// The size Lucide draws an action's icon at.
 const ACTION_ICON_SIZE: f32 = 14.0;
 
+/// The connection and generation kind a Reconnect press opens for a tab.
+///
+/// A serial tab reopens its port with the HEX, timestamp and echo choices the
+/// control bar last set; an SSH tab reopens the connection its drawer reused.
+/// A local tab has nothing to reconnect, so it returns none.
+pub(super) fn reconnect_plan(
+    binding: &TabBinding,
+) -> Option<(PtyConnectionOptions, GenerationKind)> {
+    if binding.is_serial() {
+        return binding
+            .serial_connection()
+            .map(|connection| (connection, GenerationKind::Serial));
+    }
+    binding
+        .sftp_connection()
+        .map(|connection| (connection, GenerationKind::Ssh))
+}
+
 impl Prototype {
     /// Whether `tab` shows its SSH header. A tab that never chose stays
     /// pinned, as `connectionHeaderPinned ?? true` does in the WebView.
@@ -541,8 +559,8 @@ impl Prototype {
         }
     }
 
-    /// Starts a fresh session generation for an SSH tab and swaps the pane's
-    /// view onto it.
+    /// Starts a fresh session generation for an SSH or serial tab and swaps
+    /// the pane's view onto it.
     ///
     /// The tab keeps its saved record, its card and its drawer; only the
     /// generation behind the view changes. Opening the new generation closes
@@ -551,11 +569,11 @@ impl Prototype {
     /// automatic retry policy stays with the core supervisor (P2-21); this is
     /// the explicit attempt the strip's Reconnect button starts.
     pub(super) fn reconnect_tab(&mut self, tab_id: usize, cx: &mut Context<Self>) {
-        let Some(connection) = self
+        let Some((connection, kind)) = self
             .tabs
             .get(tab_id)
             .and_then(|tab| tab.binding.as_ref())
-            .and_then(|binding| binding.sftp_connection())
+            .and_then(|binding| reconnect_plan(binding.as_ref()))
         else {
             return;
         };
@@ -576,7 +594,7 @@ impl Prototype {
         );
         // A generation that could not start leaves the pane on the view it
         // had, and the strip's state shows why the attempt failed.
-        self.install_generation(tab_id, binding, GenerationKind::Ssh, cx);
+        self.install_generation(tab_id, binding, kind, cx);
     }
 
     /// Translates one label of the strip, falling back to its catalogue key.
@@ -631,7 +649,7 @@ pub(super) fn set_connection_header_pinned(prototype: &mut Prototype, tab_id: us
 }
 
 /// The catalogue key for one connection state.
-fn connection_state_key(state: ConnectionState) -> TranslationKey {
+pub(super) fn connection_state_key(state: ConnectionState) -> TranslationKey {
     match state {
         ConnectionState::Connected => keys::sftp::SESSION_CONNECTED,
         ConnectionState::Connecting => keys::sftp::SESSION_CONNECTING,
@@ -642,7 +660,7 @@ fn connection_state_key(state: ConnectionState) -> TranslationKey {
 }
 
 /// The colour the WebView paints a connection state with.
-fn connection_state_color(state: ConnectionState, colors: Colors) -> Hsl {
+pub(super) fn connection_state_color(state: ConnectionState, colors: Colors) -> Hsl {
     match state {
         ConnectionState::Connected => colors.success,
         ConnectionState::Connecting | ConnectionState::Reconnecting => colors.warning,

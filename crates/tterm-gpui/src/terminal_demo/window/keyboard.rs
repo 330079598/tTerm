@@ -428,10 +428,11 @@ impl Prototype {
         }
     }
 
-    /// Reconnects the focused SSH tab when a key is pressed while it waits.
+    /// Reconnects the focused SSH or serial tab when a key is pressed while
+    /// it waits.
     ///
     /// The tab's session ended and its pane says so; the next real press opens
-    /// a fresh generation instead of reaching the dead shell's input path.
+    /// a fresh generation instead of reaching the dead session's input path.
     fn reconnect_waiting_tab(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         if !reconnects_on_key(key) {
             return false;
@@ -441,7 +442,7 @@ impl Prototype {
             return false;
         };
         let scoped = binding.scoped_state();
-        if !binding.is_ssh() || !scoped.waiting_for_reconnect() {
+        if !(binding.is_ssh() || binding.is_serial()) || !scoped.waiting_for_reconnect() {
             return false;
         }
         binding.set_waiting_for_reconnect(scoped.session_nonce(), false);

@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, KeyDownEvent, MouseButton, Subscription, WeakEntity, Window, div, px,
 };
-use tterm_core::connections::launcher_query::{LauncherProfile, query_saved_profiles};
+use tterm_core::connections::launcher_query::{LauncherProfile, query_saved_connection_profiles};
 use tterm_core::connections::profile_recents::RecentProfile;
 use tterm_core::connections::quick_connect::{
     QuickConnectEndpoint, QuickConnectTarget, QuickConnection, SshConfigHost,
@@ -24,7 +24,7 @@ use tterm_core::connections::quick_connect::{
 use tterm_core::connections::quick_launch::launcher_config_host;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
-use tterm_core::profiles::launch::SavedSshProfileSummary;
+use tterm_core::profiles::launch::SavedProfileSummary;
 use tterm_core::profiles::types::SavedProfile;
 use tterm_core::workspace::local_shells::types::LocalShellChoice;
 use tterm_ui::components::input::{InputOptions, input};
@@ -39,7 +39,7 @@ const PROFILE_MATCH_LIMIT: usize = 8;
 const CONFIG_MATCH_LIMIT: usize = 6;
 
 struct Catalog {
-    profiles: Vec<SavedSshProfileSummary>,
+    profiles: Vec<SavedProfileSummary>,
     recents: Vec<RecentProfile>,
     config_hosts: Vec<SshConfigHost>,
 }
@@ -139,7 +139,7 @@ impl Prototype {
                             })
                             .unwrap_or_default();
                     Ok(Catalog {
-                        profiles: tterm_core::profiles::launch::load_saved_ssh_profile_summaries()?,
+                        profiles: tterm_core::profiles::launch::load_saved_profile_summaries()?,
                         recents: tterm_core::connections::profile_recents::read_recent_profiles()?,
                         config_hosts,
                     })
@@ -201,9 +201,14 @@ impl LauncherSearch {
                 }
             }
             rows.extend(
-                query_saved_profiles(&normalized, profiles, recents, PROFILE_MATCH_LIMIT)
-                    .into_iter()
-                    .map(profile_row),
+                query_saved_connection_profiles(
+                    &normalized,
+                    profiles,
+                    recents,
+                    PROFILE_MATCH_LIMIT,
+                )
+                .into_iter()
+                .map(profile_row),
             );
             rows.extend(
                 config_hosts
@@ -264,7 +269,8 @@ impl LauncherSearch {
                 .iter()
                 .map(|recent| recent.profile_id.as_str())
                 .collect::<HashSet<_>>();
-            let recent_profiles = query_saved_profiles("", profiles, recents, PROFILE_MATCH_LIMIT);
+            let recent_profiles =
+                query_saved_connection_profiles("", profiles, recents, PROFILE_MATCH_LIMIT);
             rows.extend(
                 recent_profiles
                     .into_iter()

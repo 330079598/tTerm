@@ -1,4 +1,4 @@
-//! The saved SSH connection form's model, validation and persistence.
+//! The saved connection form's model, validation and persistence.
 //!
 //! The form edits the address, group path, sign-in method and the connection
 //! options a saved SSH profile can carry. Passwords, passphrases and sudo
@@ -16,9 +16,12 @@ use tterm_core::config::tab_icons::TabIconStyle;
 use tterm_core::profiles::types::{SavedProfile, TestConnectionResult};
 use tterm_core::proxy::ProxyChoice;
 use tterm_core::proxy::ProxyServer;
+use tterm_core::serial::SerialOptions;
+use tterm_core::serial::settings::default_serial_options;
 use tterm_core::services::AppServices;
 
 pub(crate) const CONNECTION_TYPE: &str = "ssh";
+pub(crate) const SERIAL_CONNECTION_TYPE: &str = "serial";
 pub(crate) const DEFAULT_PORT: u16 = 22;
 // Matches the core profile defaults and `normalize_connection`'s fallback.
 pub(crate) const DEFAULT_KEEPALIVE_INTERVAL_SECS: u32 = 15;
@@ -27,7 +30,7 @@ pub(crate) const DEFAULT_ENCODING: &str = "utf-8";
 pub(crate) const DEFAULT_HIGHLIGHT_SET: &str = "default";
 pub(crate) const ERR_NOT_FOUND: &str =
     "The saved connection no longer exists. Choose another saved connection.";
-pub(crate) const ERR_NOT_SSH: &str = "Only SSH connections can be edited here.";
+pub(crate) const ERR_NOT_EDITABLE: &str = "Only SSH and serial connections can be edited here.";
 pub(crate) const ERR_UNSUPPORTED_AUTH: &str =
     "This SSH connection uses an authentication method this form cannot edit.";
 
@@ -44,6 +47,26 @@ pub const TERMINAL_ENCODINGS: [&str; 10] = [
     "windows-1251",
     "koi8-r",
 ];
+
+/// The kind of connection the form creates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProfileKind {
+    /// An SSH connection with a host, a user and a sign-in method.
+    #[default]
+    Ssh,
+    /// A serial port with its line settings.
+    Serial,
+}
+
+impl ProfileKind {
+    /// The value a saved profile stores for this kind.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Ssh => CONNECTION_TYPE,
+            Self::Serial => SERIAL_CONNECTION_TYPE,
+        }
+    }
+}
 
 /// The sign-in method the form offers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -177,6 +200,14 @@ pub enum DraftField {
     KeyPath,
     /// The OpenSSH certificate path.
     CertificatePath,
+    /// The serial port's name or path.
+    SerialPort,
+    /// The serial port's baud rate.
+    SerialBaudRate,
+    /// The serial port's data-bit count.
+    SerialDataBits,
+    /// The serial port's stop-bit count.
+    SerialStopBits,
     /// The chain as a whole, such as when it is enabled but empty.
     JumpHosts,
     /// One hop, by its position in the chain and the field that failed.
@@ -221,8 +252,12 @@ impl From<ValidationError> for String {
 pub struct ProfileDraft {
     /// The exact profile being edited; `None` creates one.
     pub id: Option<String>,
+    /// Whether the draft describes an SSH host or a serial port.
+    pub kind: ProfileKind,
     /// The name shown in the picker; blank falls back to the endpoint.
     pub name: String,
+    /// The serial port and its line settings; unused for SSH drafts.
+    pub serial: SerialOptions,
     /// The target host name or IP address.
     pub host: String,
     /// The target port as typed.
@@ -298,7 +333,9 @@ impl Default for ProfileDraft {
     fn default() -> Self {
         Self {
             id: None,
+            kind: ProfileKind::Ssh,
             name: String::new(),
+            serial: default_serial_options(),
             host: String::new(),
             port: DEFAULT_PORT.to_string(),
             username: String::new(),
@@ -339,7 +376,7 @@ pub fn validate_draft(draft: &ProfileDraft) -> Result<(), ValidationError> {
     validation::validate_draft(draft).map(|_| ())
 }
 
-/// Loads one saved SSH profile into the form without reading any secret.
+/// Loads one saved SSH or serial profile into the form without reading any secret.
 pub async fn load(services: &AppServices, id: String) -> Result<ProfileDraft, String> {
     persist::load(services, id).await
 }
@@ -348,7 +385,7 @@ pub async fn load(services: &AppServices, id: String) -> Result<ProfileDraft, St
 ///
 /// The exact id that was saved is returned. A draft without an id always
 /// creates a new profile; a draft with an id updates only that profile and
-/// fails when it no longer exists or is not an SSH connection.
+/// fails when it no longer exists or is not an SSH or serial connection.
 pub async fn save(services: &AppServices, draft: ProfileDraft) -> Result<String, String> {
     persist::save(services, draft).await
 }

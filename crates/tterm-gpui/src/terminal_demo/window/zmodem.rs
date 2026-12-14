@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{Context, PathPromptOptions};
-use tterm_core::events::zmodem::ZmodemEvent;
+use tterm_core::events::zmodem::{TransferEvent, ZmodemEvent};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::services::AppServices;
@@ -166,6 +166,24 @@ impl Prototype {
                 cx.notify();
             }
         }
+        true
+    }
+
+    /// Folds one serial file-transfer update into the same panel ZMODEM uses.
+    ///
+    /// A serial tab's XMODEM/WXMODEM transfer reports through the shared
+    /// transfer contract, so it shows the same progress, cancel and retry
+    /// state as an SSH tab's ZMODEM transfer.
+    pub(super) fn handle_serial_transfer_event(
+        &mut self,
+        tab_id: &str,
+        event: &TransferEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.ui.transfer_manager.update(cx, |view, cx| {
+            view.handle_zmodem_event(tab_id, event, cx);
+        });
+        cx.notify();
         true
     }
 

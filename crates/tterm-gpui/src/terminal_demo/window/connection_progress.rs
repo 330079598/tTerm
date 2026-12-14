@@ -177,8 +177,19 @@ fn hop_label(locale: &Locale, progress: &SshConnectionProgressPayload) -> String
 }
 
 /// The address a connection is shown with: `user@host:port`, the port
-/// defaulting to 22 as `getConnectionDisplay` does.
+/// defaulting to 22 as `getConnectionDisplay` does. A serial connection shows
+/// its port path instead, and an unnamed port falls back to the unknown-host
+/// label.
 pub(super) fn connection_display(locale: &Locale, connection: &PtyConnectionOptions) -> String {
+    if connection.connection_type.as_deref() == Some("serial") {
+        return connection
+            .serial
+            .as_ref()
+            .map(|serial| serial.port.trim())
+            .filter(|port| !port.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| text(locale, keys::connection::SESSION_UNKNOWN_HOST));
+    }
     let host = connection
         .host
         .as_deref()

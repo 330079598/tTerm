@@ -212,3 +212,32 @@ fn every_shell_integration_reason_is_localized() {
         "The SSH channel failed"
     );
 }
+
+#[test]
+fn a_serial_connection_is_shown_by_its_port_path() {
+    let connection = PtyConnectionOptions {
+        connection_type: Some("serial".to_string()),
+        serial: Some(tterm_core::serial::SerialOptions {
+            port: " /dev/tty.usbserial-1410 ".to_string(),
+            ..tterm_core::serial::settings::default_serial_options()
+        }),
+        ..PtyConnectionOptions::default()
+    };
+    assert_eq!(
+        connection_display(&locale(), &connection),
+        "/dev/tty.usbserial-1410"
+    );
+}
+
+#[test]
+fn a_serial_connection_without_a_port_falls_back_to_the_unknown_host_label() {
+    let connection = PtyConnectionOptions {
+        connection_type: Some("serial".to_string()),
+        serial: Some(tterm_core::serial::SerialOptions {
+            port: "   ".to_string(),
+            ..tterm_core::serial::settings::default_serial_options()
+        }),
+        ..PtyConnectionOptions::default()
+    };
+    assert_eq!(connection_display(&locale(), &connection), "unknown-host");
+}

@@ -18,7 +18,8 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use super::super::SavedConnectionsUi;
 use super::super::profile::{DEFAULT_PORT, ProfileDraft};
 use super::super::view::status_line;
-use super::state::{Editor, build_draft, invalid_field};
+use super::draft::{build_draft, invalid_field};
+use super::state::Editor;
 
 pub(super) const EDITOR_TEST_ID: &str = "saved-connections-editor-test";
 pub(super) const EDITOR_TESTING_ID: &str = "saved-connections-editor-testing";

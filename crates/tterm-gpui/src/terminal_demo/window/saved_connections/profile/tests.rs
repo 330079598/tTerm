@@ -5,7 +5,8 @@ use super::persist::{
 };
 use super::validation::{check_duplicate_name, ensure_unique_name};
 use super::{
-    AuthKind, DraftField, JumpHostDraft, JumpHostErrorField, ProfileDraft, TERMINAL_ENCODINGS,
+    AuthKind, DEFAULT_KEEPALIVE_COUNT_MAX, DEFAULT_KEEPALIVE_INTERVAL_SECS, DraftField,
+    JumpHostDraft, JumpHostErrorField, ProfileDraft, ProfileKind, TERMINAL_ENCODINGS,
     ValidationError, validate_draft,
 };
 use rusqlite::Connection;
@@ -22,6 +23,11 @@ use tterm_core::profiles::storage::{encode_profile, get_profile, upsert_profile}
 use tterm_core::profiles::types::{SavedJumpHost, SavedProfile};
 use tterm_core::proxy::storage::{list_proxies, upsert_proxy};
 use tterm_core::proxy::{ProxyChoice, ProxyKind, ProxyServer};
+use tterm_core::serial::settings::default_serial_options;
+use tterm_core::serial::{
+    SerialFlowControl, SerialLineEnding, SerialOptions, SerialParity, SerialReceiveNewline,
+    SerialUsbId,
+};
 
 fn profile_json(id: &str) -> Value {
     json!({
@@ -1982,4 +1988,142 @@ fn the_launcher_draft_reads_an_alias_like_the_quick_row_does() {
 fn text_that_is_not_a_connection_has_no_launcher_draft() {
     assert!(draft_profile_from_input("prod db", &[]).is_none());
     assert!(draft_profile_from_input("", &[]).is_none());
+}
+
+fn serial_draft(id: Option<&str>) -> ProfileDraft {
+    ProfileDraft {
+        id: id.map(str::to_string),
+        kind: ProfileKind::Serial,
+        name: "Console".to_string(),
+        serial: SerialOptions {
+            port: " /dev/ttyUSB0 ".to_string(),
+            ..default_serial_options()
+        },
+        ..ProfileDraft::default()
+    }
+}
+
+/// A serial draft with every option the form can change set away from its
+/// default, so a round trip can prove each one survives.
+fn rich_serial_draft() -> ProfileDraft {
+    ProfileDraft {
+        name: "Console".to_string(),
+        serial: SerialOptions {
+            port: "/dev/ttyUSB0".to_string(),
+            baud_rate: 921_600,
+            data_bits: 7,
+            parity: SerialParity::Even,
+            stop_bits: 2,
+            flow_control: SerialFlowControl::Hardware,
+            line_ending: SerialLineEnding::Crlf,
+            receive_newline: SerialReceiveNewline::Lf,
+            local_echo: true,
+            timestamps: true,
+            hex_view: true,
+            usb: Some(SerialUsbId {
+                vid: 0x1a86,
+                pid: 0x7523,
+                serial_number: Some("A1".to_string()),
+            }),
+        },
+        encoding: "gbk".to_string(),
+        terminal_theme: "ocean".to_string(),
+        highlight_set: "warnings".to_string(),
+        session_log: Some("always".to_string()),
+        group_path: "Field / Boards".to_string(),
+        group_changed: true,
+        ..serial_draft(None)
+    }
+}
+
+#[test]
+fn a_serial_draft_needs_a_port_a_baud_rate_and_valid_framing() {
+    let mut missing_port = serial_draft(None);
+    missing_port.serial.port = "   ".to_string();
+    assert_eq!(validation_error(missing_port).field, DraftField::SerialPort);
+
+    let mut no_baud = serial_draft(None);
+    no_baud.serial.baud_rate = 0;
+    assert_eq!(validation_error(no_baud).field, DraftField::SerialBaudRate);
+
+    let mut bad_bits = serial_draft(None);
+    bad_bits.serial.data_bits = 9;
+    assert_eq!(validation_error(bad_bits).field, DraftField::SerialDataBits);
+
+    let mut bad_stop = serial_draft(None);
+    bad_stop.serial.stop_bits = 3;
+    assert_eq!(validation_error(bad_stop).field, DraftField::SerialStopBits);
+}
+
+#[test]
+fn a_serial_draft_needs_no_host_user_port_or_key() {
+    let draft = serial_draft(None);
+    assert!(draft.host.is_empty());
+    assert!(draft.username.is_empty());
+    assert!(draft.key_path.is_empty());
+    assert!(validate_draft(&draft).is_ok());
+
+    let mut blank_name = serial_draft(None);
+    blank_name.name = "   ".to_string();
+    let saved = saved_profile(None, blank_name);
+    assert_eq!(saved.name, "/dev/ttyUSB0");
+}
+
+#[test]
+fn a_serial_profile_round_trips_with_its_device_and_display_choices() {
+    let draft = rich_serial_draft();
+    let expected = draft.serial.clone();
+    let saved = saved_profile(None, draft);
+    assert_eq!(saved.connection_type, "serial");
+    assert!(saved.host.is_none());
+    assert!(saved.port.is_none());
+    assert!(saved.username.is_none());
+    assert!(saved.auth_method.is_none());
+    assert!(saved.private_key_path.is_none());
+    assert!(saved.certificate_path.is_none());
+    assert!(saved.jump_hosts.is_empty());
+    assert_eq!(saved.use_jump_host, Some(false));
+    assert!(!saved.remember_password);
+    assert_eq!(
+        saved.keepalive_interval_secs,
+        DEFAULT_KEEPALIVE_INTERVAL_SECS
+    );
+    assert_eq!(saved.keepalive_count_max, DEFAULT_KEEPALIVE_COUNT_MAX);
+    assert_eq!(saved.serial.as_ref(), Some(&expected));
+
+    let loaded = load_draft(&saved);
+    assert_eq!(loaded.kind, ProfileKind::Serial);
+    assert_eq!(loaded.name, "Console");
+    assert_eq!(loaded.serial, expected);
+    assert_eq!(loaded.encoding, "gbk");
+    assert_eq!(loaded.terminal_theme, "ocean");
+    assert_eq!(loaded.highlight_set, "warnings");
+    assert_eq!(loaded.session_log.as_deref(), Some("always"));
+    assert_eq!(loaded.group_path, "Field / Boards");
+    assert!(loaded.host.is_empty());
+    assert!(loaded.username.is_empty());
+    assert!(loaded.password.is_empty());
+}
+
+#[test]
+fn a_serial_profile_survives_the_database_as_serial() {
+    let expected = rich_serial_draft().serial;
+    with_database(|connection| {
+        let saved = write_profile(connection, saved_profile(None, rich_serial_draft()))?;
+        let stored = load_profile(connection, &saved.id)?;
+        assert_eq!(stored.connection_type, "serial");
+        assert!(stored.host.is_none());
+        let loaded = load_draft(&stored);
+        assert_eq!(loaded.kind, ProfileKind::Serial);
+        assert_eq!(loaded.serial, expected);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_serial_draft_does_not_overwrite_an_ssh_profile() {
+    let existing = profile();
+    let error = save_error(Some(&existing), serial_draft(Some("profile-1")));
+    assert!(error.contains("Only SSH"), "{error}");
+    assert_eq!(existing.connection_type, "ssh");
 }

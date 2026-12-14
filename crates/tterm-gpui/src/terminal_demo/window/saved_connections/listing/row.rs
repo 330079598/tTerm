@@ -8,9 +8,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Context, Div, FontWeight, MouseButton, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_core::profiles::launch::SavedSshProfileSummary;
+use tterm_core::profiles::launch::SavedProfileSummary;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{COPY, PENCIL, PLUG_ZAP, SERVER, TRASH_2, icon};
+use tterm_ui::components::icons::{COPY, PENCIL, PLUG_ZAP, SERVER, TRASH_2, USB, icon};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::move_to_group::ROW_TOGGLE_PREFIX;
@@ -21,6 +21,12 @@ use super::super::{
 
 /// The metadata line of a row, identified by the profile it describes.
 pub(super) const ROW_METADATA_PREFIX: &str = "saved-connections-row-meta-";
+
+/// The icon a row shows for its connection type: a port for serial, a server
+/// for SSH.
+pub(super) fn row_icon(summary: &SavedProfileSummary) -> &'static [u8] {
+    if summary.is_serial() { USB } else { SERVER }
+}
 
 impl SavedConnectionsUi {
     /// One profile row; the index is its position in the visible order so the
@@ -249,16 +255,18 @@ impl SavedConnectionsUi {
     /// The identity, address and metadata block shared by every row shape.
     fn row_details(
         &self,
-        summary: &SavedSshProfileSummary,
+        summary: &SavedProfileSummary,
         show_group: bool,
         group_path: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = self.theme.colors;
+        let serial = summary.is_serial();
         let endpoint = summary.endpoint();
         // React omits the default port from the address line while the core
-        // endpoint formatter always appends the stored port.
-        let endpoint = if summary.port == Some(22) {
+        // endpoint formatter always appends the stored port. A serial profile
+        // shows its port path as it is.
+        let endpoint = if !serial && summary.port == Some(22) {
             endpoint
                 .strip_suffix(":22")
                 .unwrap_or(&endpoint)
@@ -283,7 +291,11 @@ impl SavedConnectionsUi {
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0))
             .bg(hsla(colors.muted, 1.0))
-            .child(icon(SERVER, hsla(colors.muted_foreground, 1.0), 16.0));
+            .child(icon(
+                row_icon(summary),
+                hsla(colors.muted_foreground, 1.0),
+                16.0,
+            ));
         let badge = div()
             .flex_none()
             .flex()
@@ -296,7 +308,7 @@ impl SavedConnectionsUi {
             .text_size(px(12.0))
             .line_height(px(14.0))
             .font_weight(FontWeight(500.0))
-            .child("SSH");
+            .child(self.type_badge(summary, cx));
         let mut details = div()
             .min_w_0()
             .flex_1()
@@ -365,8 +377,20 @@ impl SavedConnectionsUi {
 
     /// The metadata items Tauri's `buildMetaItems` produces, in the same order:
     /// the connection type, the auth method, a non-default port and the jumps.
-    pub(super) fn metadata_items(&self, summary: &SavedSshProfileSummary, cx: &App) -> Vec<String> {
-        let mut items = vec!["SSH".to_string()];
+    /// A serial row names its framing where an SSH row names its sign-in.
+    pub(super) fn metadata_items(&self, summary: &SavedProfileSummary, cx: &App) -> Vec<String> {
+        let mut items = vec![self.type_badge(summary, cx)];
+        if summary.is_serial() {
+            if let Some(framing) = summary
+                .serial_summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|framing| !framing.is_empty())
+            {
+                items.push(framing.to_string());
+            }
+            return items;
+        }
         let auth_key = match summary.auth_method.as_deref() {
             Some("key") => Some(keys::connection::PROFILES_AUTH_METHOD_KEY),
             Some("agent") => Some(keys::connection::PROFILES_AUTH_METHOD_AGENT),
@@ -388,6 +412,15 @@ impl SavedConnectionsUi {
             }
         }
         items
+    }
+
+    /// The badge a row shows for its connection type.
+    fn type_badge(&self, summary: &SavedProfileSummary, cx: &App) -> String {
+        if summary.is_serial() {
+            self.text(cx, keys::profile_groups::SERIAL_BADGE)
+        } else {
+            "SSH".to_string()
+        }
     }
 
     /// The translated port label shown in a row's metadata line.

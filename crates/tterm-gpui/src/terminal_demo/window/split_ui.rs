@@ -334,6 +334,7 @@ impl Prototype {
         }
         pane = pane
             .children(header)
+            .children(tab.serial_bar.clone())
             .children(self.broadcast_source_controls(tab_id, cx))
             .child(surface)
             // The monitor bar and its panel sit under the pane's terminal, drawn

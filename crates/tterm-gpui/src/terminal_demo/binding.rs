@@ -9,6 +9,7 @@ mod input;
 pub mod jump_route;
 pub mod scoped;
 mod scrollback;
+pub(crate) mod serial;
 
 #[cfg(test)]
 mod tests;
@@ -32,6 +33,7 @@ use tterm_terminal::terminal::{Config, Terminal};
 
 use self::jump_route::JumpHostRouteInfo;
 use self::scoped::{ConnectionState, SessionScopedState};
+use self::serial::SerialBinding;
 use super::session::{RefreshWatch, RestoredHistory, Session, SessionOptions};
 
 /// The application-owned sessions, one binding per tab.
@@ -165,6 +167,8 @@ impl SessionManager {
         // never asks for the password again. It stays in memory with the
         // binding and is never written to the workspace.
         binding.set_sftp_connection(&connection);
+        binding.set_serial_connection(&connection);
+        let serial_display = binding.serial_display();
         let session_nonce = self.next_nonce.fetch_add(1, Ordering::Relaxed);
         binding.begin_session(session_nonce);
         if let Some(previous) = binding.take_session() {
@@ -181,6 +185,7 @@ impl SessionManager {
                 config,
                 palette,
                 restored,
+                serial_display,
             },
         ) {
             Ok(session) => binding.set_session(Arc::new(session)),
@@ -297,6 +302,8 @@ pub struct TabBinding {
     jump_host_route: Mutex<Option<JumpHostRouteInfo>>,
     /// The live SSH connection SFTP operations reuse; `None` for local tabs.
     sftp_connection: Mutex<Option<PtyConnectionOptions>>,
+    /// The serial connection and display, kept across the tab's reconnects.
+    serial: SerialBinding,
 }
 
 impl TabBinding {
@@ -313,6 +320,7 @@ impl TabBinding {
             quick_connect_target: Mutex::new(None),
             jump_host_route: Mutex::new(None),
             sftp_connection: Mutex::new(None),
+            serial: SerialBinding::default(),
         }
     }
 
@@ -769,24 +777,5 @@ impl SessionAttachment {
     /// Applies already-routed output only from this live generation.
     pub fn accept_output(&self, session_nonce: u32, bytes: &[u8]) -> bool {
         self.session.accept_output(session_nonce, bytes)
-    }
-}
-
-#[cfg(test)]
-mod cd_command_tests {
-    use super::terminal_cd_command;
-
-    #[test]
-    fn a_directory_without_quotes_is_sent_single_quoted_with_enter() {
-        assert_eq!(terminal_cd_command("/var/log"), "cd '/var/log'\r");
-        assert_eq!(
-            terminal_cd_command("/srv/my app/$HOME"),
-            "cd '/srv/my app/$HOME'\r"
-        );
-    }
-
-    #[test]
-    fn a_quote_in_the_path_is_closed_escaped_and_reopened() {
-        assert_eq!(terminal_cd_command("/tmp/it's"), "cd '/tmp/it'\\''s'\r");
     }
 }

@@ -1,4 +1,4 @@
-//! Display-safe saved SSH profiles and launches for the native picker.
+//! Display-safe saved profiles and launches for the native picker.
 //!
 //! Browsing reads only profile metadata. Secrets are resolved later by the
 //! existing session authentication path when a confirmed tab starts.
@@ -10,6 +10,7 @@ use crate::profiles::connection::connection_options_for_profile;
 use crate::profiles::groups::{group_paths, list_groups};
 use crate::profiles::storage::{find_profile, normalize_profile};
 use crate::profiles::types::SavedProfile;
+use crate::serial::settings::{normalize_serial_settings, serial_summary};
 use crate::workspace::tab::Tab;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -43,33 +44,32 @@ pub struct SavedSshProfileSummary {
 impl SavedSshProfileSummary {
     /// The `user@host:port` label shown in the picker, without secrets.
     pub fn endpoint(&self) -> String {
-        let mut endpoint = String::new();
-        if let Some(username) = self
-            .username
-            .as_deref()
-            .filter(|username| !username.trim().is_empty())
-        {
-            endpoint.push_str(username);
-            endpoint.push('@');
-        }
-        let host = self
-            .host
-            .as_deref()
-            .filter(|host| !host.trim().is_empty())
-            .unwrap_or("not configured");
-        if host.contains(':') && !host.starts_with('[') {
-            endpoint.push('[');
-            endpoint.push_str(host);
-            endpoint.push(']');
-        } else {
-            endpoint.push_str(host);
-        }
-        if let Some(port) = self.port {
-            endpoint.push(':');
-            endpoint.push_str(&port.to_string());
-        }
-        endpoint
+        ssh_endpoint(self.username.as_deref(), self.host.as_deref(), self.port)
     }
+}
+
+/// The `user@host:port` label of an SSH target, without secrets.
+fn ssh_endpoint(username: Option<&str>, host: Option<&str>, port: Option<u16>) -> String {
+    let mut endpoint = String::new();
+    if let Some(username) = username.filter(|username| !username.trim().is_empty()) {
+        endpoint.push_str(username);
+        endpoint.push('@');
+    }
+    let host = host
+        .filter(|host| !host.trim().is_empty())
+        .unwrap_or("not configured");
+    if host.contains(':') && !host.starts_with('[') {
+        endpoint.push('[');
+        endpoint.push_str(host);
+        endpoint.push(']');
+    } else {
+        endpoint.push_str(host);
+    }
+    if let Some(port) = port {
+        endpoint.push(':');
+        endpoint.push_str(&port.to_string());
+    }
+    endpoint
 }
 
 /// A confirmed saved profile together with the tab and connection to open.
@@ -242,6 +242,265 @@ fn launch_from_lookup(
         Ok(Some(_)) | Ok(None) => Err(SavedSshLaunchError::NotFound),
         Err(error) => Err(SavedSshLaunchError::Unavailable(error)),
     }
+}
+
+/// The metadata shown for a saved SSH or serial profile before it is opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedProfileSummary {
+    pub id: String,
+    pub name: String,
+    /// `ssh` or `serial`; other profile kinds never reach the picker.
+    pub connection_type: String,
+    pub username: Option<String>,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    /// The names of the group and the groups above it, from the top, joined
+    /// by ` / `; `None` when the profile is ungrouped or its group is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_path: Option<String>,
+    /// How the profile signs in: `key`, `agent`, `interactive` or `password`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_method: Option<String>,
+    /// Whether the saved jump-host chain is used; `None` for a profile from
+    /// before the chain could be switched off, which uses it when it has hops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_jump_host: Option<bool>,
+    /// The hop hosts in order, so the picker can say `via <host>` or
+    /// `via <count> jumps` without loading the chain's saved secrets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jump_hosts: Vec<String>,
+    /// A serial profile's port, trimmed; `None` when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_port: Option<String>,
+    /// A serial profile's framing, such as `115200 8N1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_summary: Option<String>,
+}
+
+impl SavedProfileSummary {
+    /// Whether the profile opens a serial port instead of an SSH session.
+    pub fn is_serial(&self) -> bool {
+        self.connection_type == "serial"
+    }
+
+    /// The label shown in the picker, without secrets.
+    pub fn endpoint(&self) -> String {
+        if self.is_serial() {
+            return self
+                .serial_port
+                .as_deref()
+                .map(str::trim)
+                .filter(|port| !port.is_empty())
+                .unwrap_or("not configured")
+                .to_string();
+        }
+        ssh_endpoint(self.username.as_deref(), self.host.as_deref(), self.port)
+    }
+}
+
+impl From<SavedSshProfileSummary> for SavedProfileSummary {
+    fn from(summary: SavedSshProfileSummary) -> Self {
+        Self {
+            id: summary.id,
+            name: summary.name,
+            connection_type: "ssh".to_string(),
+            username: summary.username,
+            host: summary.host,
+            port: summary.port,
+            group_path: summary.group_path,
+            auth_method: summary.auth_method,
+            use_jump_host: summary.use_jump_host,
+            jump_hosts: summary.jump_hosts,
+            serial_port: None,
+            serial_summary: None,
+        }
+    }
+}
+
+/// A confirmed saved profile together with the tab and connection to open.
+#[derive(Debug, Clone)]
+pub struct SavedProfileLaunch {
+    pub summary: SavedProfileSummary,
+    pub connection: PtyConnectionOptions,
+    /// The saved tab fields; its id is assigned by the window.
+    pub saved_tab: Tab,
+}
+
+impl From<SavedSshLaunch> for SavedProfileLaunch {
+    fn from(launch: SavedSshLaunch) -> Self {
+        Self {
+            summary: SavedProfileSummary::from(launch.summary),
+            connection: launch.connection,
+            saved_tab: launch.saved_tab,
+        }
+    }
+}
+
+/// Why a saved profile could not become a launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedProfileLaunchError {
+    /// The exact saved id no longer exists.
+    NotFound,
+    /// The exact saved id names a connection that is neither SSH nor serial.
+    UnsupportedType,
+    /// The saved profile could not be read or prepared for a connection.
+    Unavailable(String),
+}
+
+/// Reads the safe metadata of every saved SSH and serial profile.
+///
+/// This only reads the isolated profile database: it does not touch the
+/// keychain, resolve secrets, or open a network connection.
+pub fn load_saved_profile_summaries() -> Result<Vec<SavedProfileSummary>, String> {
+    crate::db::read(list_saved_profile_summaries)
+}
+
+/// Projects only the display fields of SSH and serial profiles, in their
+/// saved order.
+///
+/// The query keeps the rest of each JSON document, including secrets and
+/// connection options, out of memory. Other record types are filtered in SQL
+/// so a malformed or future record type cannot break browsing.
+pub fn list_saved_profile_summaries(
+    connection: &Connection,
+) -> Result<Vec<SavedProfileSummary>, String> {
+    let paths = group_paths(&list_groups(connection)?);
+    let mut statement = connection
+        .prepare(
+            "SELECT id, \
+                    COALESCE(json_extract(data, '$.name'), id), \
+                    json_extract(data, '$.connection_type'), \
+                    json_extract(data, '$.username'), \
+                    json_extract(data, '$.host'), \
+                    json_extract(data, '$.port'), \
+                    COALESCE(json_extract(data, '$.group_id'), json_extract(data, '$.group')), \
+                    json_extract(data, '$.auth_method'), \
+                    json_extract(data, '$.use_jump_host'), \
+                    json_extract(data, '$.jump_hosts'), \
+                    json_extract(data, '$.serial') \
+             FROM profiles \
+             WHERE json_extract(data, '$.connection_type') IN ('ssh', 'serial') \
+             ORDER BY position, rowid",
+        )
+        .map_err(sql_error("Failed to read saved connection profiles"))?;
+    let rows = statement
+        .query_map([], |row| {
+            let connection_type: String = row.get(2)?;
+            let (serial_port, serial_summary) = if connection_type == "serial" {
+                stored_serial_fields(row.get(10)?)
+            } else {
+                (None, None)
+            };
+            let group_path = row
+                .get::<_, Option<String>>(6)?
+                .and_then(|id| paths.get(id.trim()).cloned());
+            Ok(SavedProfileSummary {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                connection_type,
+                username: row.get(3)?,
+                host: row.get(4)?,
+                port: row
+                    .get::<_, Option<i64>>(5)?
+                    .and_then(|port| u16::try_from(port).ok()),
+                group_path,
+                auth_method: row.get(7)?,
+                use_jump_host: stored_bool(row.get(8)?),
+                jump_hosts: jump_host_labels(row.get(9)?),
+                serial_port,
+                serial_summary,
+            })
+        })
+        .map_err(sql_error("Failed to read saved connection profiles"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(sql_error("Failed to read saved connection profiles"))
+}
+
+/// Keeps SSH and serial profiles in their saved order and maps only
+/// display-safe fields.
+pub fn summarize_saved_profiles(profiles: &[SavedProfile]) -> Vec<SavedProfileSummary> {
+    profiles
+        .iter()
+        .filter(|profile| matches!(profile.connection_type.as_str(), "ssh" | "serial"))
+        .map(summarize_connection_profile)
+        .collect()
+}
+
+/// Builds the launch for one exact saved profile id.
+///
+/// There is deliberately no name fallback here. A caller that already knows
+/// a profile id must never open a different profile after a rename or delete.
+pub fn load_saved_profile_launch(
+    profile_id: &str,
+) -> Result<SavedProfileLaunch, SavedProfileLaunchError> {
+    launch_profile_from_lookup(profile_id, find_profile(profile_id))
+}
+
+/// Builds a launch from a profile that was already read from storage.
+///
+/// Only SSH and serial profiles open a tab; every other connection type is
+/// rejected instead of being guessed at.
+pub fn launch_from_saved_connection_profile(
+    profile: &SavedProfile,
+) -> Result<SavedProfileLaunch, SavedProfileLaunchError> {
+    match profile.connection_type.as_str() {
+        "ssh" | "serial" => {}
+        _ => return Err(SavedProfileLaunchError::UnsupportedType),
+    }
+    let mut normalized = profile.clone();
+    normalize_profile(&mut normalized);
+    let connection = connection_options_for_profile(&normalized)
+        .map_err(SavedProfileLaunchError::Unavailable)?;
+    Ok(SavedProfileLaunch {
+        summary: summarize_connection_profile(&normalized),
+        connection,
+        saved_tab: build_connection_from_profile(&normalized),
+    })
+}
+
+fn launch_profile_from_lookup(
+    profile_id: &str,
+    lookup: Result<Option<SavedProfile>, String>,
+) -> Result<SavedProfileLaunch, SavedProfileLaunchError> {
+    match lookup {
+        Ok(Some(profile)) if profile.id == profile_id => {
+            launch_from_saved_connection_profile(&profile)
+        }
+        Ok(Some(_)) | Ok(None) => Err(SavedProfileLaunchError::NotFound),
+        Err(error) => Err(SavedProfileLaunchError::Unavailable(error)),
+    }
+}
+
+fn summarize_connection_profile(profile: &SavedProfile) -> SavedProfileSummary {
+    let mut summary = SavedProfileSummary::from(summarize_profile(profile));
+    summary.connection_type = profile.connection_type.clone();
+    if summary.is_serial() {
+        let raw = serde_json::to_value(&profile.serial).unwrap_or(serde_json::Value::Null);
+        (summary.serial_port, summary.serial_summary) = serial_fields(&raw);
+    }
+    summary
+}
+
+/// The port and framing of a stored serial record.
+///
+/// Settings a port cannot open fall back to their defaults, so a damaged
+/// record still lists instead of failing the whole picker.
+fn stored_serial_fields(raw: Option<String>) -> (Option<String>, Option<String>) {
+    let raw = raw
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .unwrap_or(serde_json::Value::Null);
+    serial_fields(&raw)
+}
+
+fn serial_fields(raw: &serde_json::Value) -> (Option<String>, Option<String>) {
+    let settings = normalize_serial_settings(raw);
+    let port = settings.port.trim().to_string();
+    (
+        (!port.is_empty()).then_some(port),
+        Some(serial_summary(&settings)),
+    )
 }
 
 #[cfg(test)]

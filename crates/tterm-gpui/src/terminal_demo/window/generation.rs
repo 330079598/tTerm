@@ -20,9 +20,12 @@ use crate::terminal_demo::keymap::route_keymap;
 use crate::terminal_demo::session::RefreshWatch;
 
 /// What the new generation resumes, and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum GenerationKind {
     /// An SSH generation, whose remote shell may resume an agent.
     Ssh,
+    /// A serial generation, which has no shell and so no agent to resume.
+    Serial,
     /// A local generation restarted after its shell failed to start.
     Local {
         shell: Option<String>,
@@ -56,6 +59,7 @@ impl Prototype {
         };
         let session_nonce = attachment.session_nonce();
         let ssh = matches!(kind, GenerationKind::Ssh);
+        let serial = matches!(kind, GenerationKind::Serial);
         let paste_controller = cx.new(|cx| {
             PasteController::new(
                 cx,
@@ -117,10 +121,16 @@ impl Prototype {
         tab.predictive_echo =
             super::predictive_echo::attach_predictive_echo(tab_id, &binding, ssh, &initial, cx);
         spawn_output_wake(tab_id, attachment.subscribe(), title, cx);
+        let serial_bar = tab.serial_bar.clone();
         // The monitor follows the new generation only: the connection it
         // sampled ended with the previous one.
         if ssh {
             self.rebind_server_monitor(tab_id, session_nonce, cx);
+        }
+        // The levels and the repeat timer a serial bar held belong to the
+        // generation that ended, so the bar moves onto the new one here.
+        if serial && let Some(bar) = serial_bar {
+            bar.update(cx, |bar, cx| bar.on_reconnect(Rc::clone(&binding), cx));
         }
         cx.notify();
         true
@@ -139,6 +149,8 @@ fn attach_agent(
     let session = binding.session()?;
     let (is_ssh, local_shell, local_custom_path) = match kind {
         GenerationKind::Ssh => (true, None, None),
+        // A serial port carries no shell, so there is no agent to resume.
+        GenerationKind::Serial => return None,
         GenerationKind::Local { shell, custom_path } => (false, shell, custom_path),
     };
     Controller::attach(

@@ -15,14 +15,19 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 
 use super::SavedConnectionsUi;
-use super::profile::{AuthKind, DraftField, ProfileDraft};
+use super::profile::{AuthKind, ProfileDraft, ProfileKind};
 
 mod auth_view;
+mod draft;
 mod duplicate;
 mod jump_hosts;
 #[cfg(test)]
 mod jump_proxy_tests;
 mod proxy;
+mod serial;
+#[cfg(test)]
+mod serial_tests;
+mod serial_view;
 #[cfg(test)]
 mod session_test_tests;
 pub(super) mod session_view;
@@ -37,7 +42,8 @@ mod vault_keys;
 mod vault_keys_tests;
 mod view;
 
-use self::state::{Editor, EditorField, build_draft, invalid_field, normalize_encoding};
+use self::draft::{build_draft, invalid_field, normalize_encoding};
+use self::state::{Editor, EditorField};
 
 pub(super) const EDITOR_GROUP_ID: &str = "saved-connections-editor-group";
 pub(super) const EDITOR_GROUP_OPTION_PREFIX: &str = "saved-connections-editor-group-option-";
@@ -188,6 +194,7 @@ impl SavedConnectionsUi {
                 keys::connection::CONNECTION_SUDO_PASSWORD_LOGIN_FALLBACK_PLACEHOLDER,
             ),
             login_script: self.text(cx, keys::CONNECTION_LOGIN_SCRIPT_PLACEHOLDER),
+            serial_port: self.text(cx, keys::serial::PORT_PLACEHOLDER),
         };
         let editing = id.is_some();
         let mut editor = Editor::new(id.clone(), placeholders, window, cx);
@@ -247,11 +254,15 @@ impl SavedConnectionsUi {
         };
         match result {
             Ok(draft) => {
+                let serial = draft.kind == ProfileKind::Serial;
                 if duplicate {
                     self.apply_duplicate_draft(draft, window, cx);
                 } else if let Some(editor) = self.editor.as_mut() {
                     editor.error = None;
                     editor.apply_draft(draft, window, cx);
+                }
+                if serial {
+                    self.load_editor_serial_ports(window, cx);
                 }
             }
             Err(message) => {
@@ -619,7 +630,9 @@ impl SavedConnectionsUi {
             | EditorField::SudoPassword
             | EditorField::KeepaliveInterval
             | EditorField::KeepaliveCount
-            | EditorField::LoginScript => keys::SAVED_CONNECTIONS_HOST_REQUIRED,
+            | EditorField::LoginScript
+            | EditorField::SerialPort
+            | EditorField::SerialBaudRate => keys::SAVED_CONNECTIONS_HOST_REQUIRED,
         };
         self.text(cx, key)
     }
@@ -709,7 +722,7 @@ impl SavedConnectionsUi {
     pub(in crate::terminal_demo::window) fn editor_values_for_test(
         &self,
         cx: &App,
-    ) -> Option<state::EditorValues> {
+    ) -> Option<draft::EditorValues> {
         self.editor.as_ref().map(|editor| editor.values(cx))
     }
 
@@ -777,18 +790,5 @@ impl SavedConnectionsUi {
         };
         editor.body_scroll.set_offset(point(px(0.0), px(offset)));
         cx.notify();
-    }
-}
-
-/// The field that shows a model validation error, when this form has one.
-fn editor_field_for_draft_field(field: &DraftField) -> Option<EditorField> {
-    match field {
-        DraftField::Name => None,
-        DraftField::Host => Some(EditorField::Host),
-        DraftField::Port => Some(EditorField::Port),
-        DraftField::Username => Some(EditorField::Username),
-        DraftField::KeyPath => Some(EditorField::KeyPath),
-        DraftField::CertificatePath => Some(EditorField::CertificatePath),
-        DraftField::JumpHosts | DraftField::JumpHost { .. } => None,
     }
 }

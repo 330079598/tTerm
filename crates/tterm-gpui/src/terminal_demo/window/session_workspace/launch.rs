@@ -2,6 +2,7 @@
 
 use tterm_core::config::AppConfig;
 use tterm_core::core::session::types::PtyConnectionOptions;
+use tterm_core::profiles::storage::find_profile;
 use tterm_core::workspace::local_shells::connections::{
     local_shell_connection, with_current_local_shell,
 };
@@ -9,6 +10,9 @@ use tterm_core::workspace::local_shells::default_shell::default_shell_choice;
 use tterm_core::workspace::local_shells::types::{LocalShellChoice, ShellConfig};
 use tterm_core::workspace::tab::{ConnectionType, Tab, TabConnection, TabType};
 
+use crate::terminal_demo::command::serial::{
+    ProfileLookup, SerialTabSettings, serial_launch_options,
+};
 use crate::terminal_demo::command::{LaunchSource, SshProfileSelector, TabLaunch};
 
 const SHELL_FIELD: &str = "terminalShell";
@@ -23,6 +27,16 @@ const SESSION_LOG_FIELD: &str = "sessionLog";
 /// A saved tab as a safe launch, or as an inert placeholder that keeps its
 /// saved fields for the next save.
 pub(crate) fn launch_for_tab(tab: &Tab, config: &AppConfig) -> TabLaunch {
+    launch_for_tab_with_profile_source(tab, config, &find_profile)
+}
+
+/// The launch for a saved tab, with saved serial connections looked up
+/// through `find_serial_profile`, so a test can answer without the database.
+pub(crate) fn launch_for_tab_with_profile_source(
+    tab: &Tab,
+    config: &AppConfig,
+    find_serial_profile: &ProfileLookup<'_>,
+) -> TabLaunch {
     match tab.tab_type {
         TabType::Terminal => match local_options(tab, config) {
             Ok(options) => {
@@ -39,6 +53,10 @@ pub(crate) fn launch_for_tab(tab: &Tab, config: &AppConfig) -> TabLaunch {
                 "The saved SSH tab has no saved connection to reopen safely.".to_string(),
             ),
         },
+        TabType::Serial => match serial_launch(tab, find_serial_profile) {
+            Ok(options) => TabLaunch::serial(tab.clone(), options),
+            Err(reason) => TabLaunch::unsupported(tab.clone(), reason),
+        },
         _ => TabLaunch::unsupported(
             tab.clone(),
             format!(
@@ -47,6 +65,25 @@ pub(crate) fn launch_for_tab(tab: &Tab, config: &AppConfig) -> TabLaunch {
             ),
         ),
     }
+}
+
+/// The connection a saved serial tab reopens, from its saved connection or
+/// from the port it copied into the workspace.
+fn serial_launch(
+    tab: &Tab,
+    find_serial_profile: &ProfileLookup<'_>,
+) -> Result<PtyConnectionOptions, String> {
+    let connection = tab
+        .connection
+        .as_ref()
+        .ok_or_else(|| "The saved serial tab has no connection fields.".to_string())?;
+    if connection.connection_type != Some(ConnectionType::Serial) {
+        return Err("The saved serial tab is not a serial port.".to_string());
+    }
+    serial_launch_options(
+        &SerialTabSettings::from_connection(connection),
+        find_serial_profile,
+    )
 }
 
 pub(in crate::terminal_demo::window) fn local_options(
@@ -277,12 +314,13 @@ mod tests {
     use tterm_terminal::terminal::Terminal;
 
     use super::{
-        SshProfileSelector, folder_launch, launch_for_tab, local_options, local_options_for_choice,
-        ssh_selector,
+        SshProfileSelector, folder_launch, launch_for_tab, launch_for_tab_with_profile_source,
+        local_options, local_options_for_choice, ssh_selector,
     };
     use crate::terminal_demo::binding::SessionManager;
     use crate::terminal_demo::runtime::test_runtime;
     use tterm_core::connections::quick_connect::{QuickConnection, build_quick_connect_tab};
+    use tterm_core::profiles::types::SavedProfile;
     use tterm_core::workspace::local_shells::connections::local_shell_connection;
     use tterm_core::workspace::local_shells::types::LocalShellChoice;
     use tterm_core::workspace::tab::{ConnectionType, Tab, TabConnection, TabType};
@@ -563,6 +601,106 @@ mod tests {
         assert!(
             launch.quick_connection_target().is_none(),
             "restoring a temporary tab never records another use"
+        );
+    }
+
+    fn serial_tab(connection: serde_json::Value) -> Tab {
+        serde_json::from_value(serde_json::json!({
+            "id": "tab-serial",
+            "title": "Console",
+            "type": "serial",
+            "connection": connection,
+        }))
+        .expect("saved serial tab")
+    }
+
+    fn serial_profile(port: &str) -> SavedProfile {
+        serde_json::from_value(serde_json::json!({
+            "id": "console",
+            "name": "Console",
+            "connection_type": "serial",
+            "serial": { "port": port, "baudRate": 9600 },
+        }))
+        .expect("saved serial profile")
+    }
+
+    #[test]
+    fn a_restored_serial_tab_reopens_its_saved_profile() {
+        let tab = serial_tab(serde_json::json!({
+            "type": "serial",
+            "profileId": "console",
+            "profileName": "Console",
+            "serial": { "port": "/dev/ttyOLD" },
+        }));
+
+        let launch = launch_for_tab_with_profile_source(&tab, &AppConfig::default(), &|id| {
+            Ok((id == "console").then(|| serial_profile("/dev/ttyUSB0")))
+        });
+
+        assert!(launch.is_serial());
+        assert!(!launch.is_ssh());
+        assert!(
+            !launch.may_resume_agent(),
+            "a serial port has no shell agent to resume"
+        );
+        let options = launch
+            .connection_options()
+            .expect("the saved profile opens");
+        let serial = options.serial.expect("serial settings");
+        assert_eq!(serial.port, "/dev/ttyUSB0");
+        assert_eq!(serial.baud_rate, 9600);
+    }
+
+    #[test]
+    fn a_restored_serial_tab_without_a_profile_opens_its_own_connection() {
+        let tab = serial_tab(serde_json::json!({
+            "type": "serial",
+            "serial": { "port": " /dev/ttyUSB0 ", "baudRate": 57600 },
+        }));
+
+        let launch = launch_for_tab_with_profile_source(&tab, &AppConfig::default(), &|_| Ok(None));
+
+        assert!(launch.is_serial());
+        let options = launch.connection_options().expect("the saved port opens");
+        assert_eq!(options.connection_type.as_deref(), Some("serial"));
+        let serial = options.serial.expect("serial settings");
+        assert_eq!(serial.port, "/dev/ttyUSB0");
+        assert_eq!(serial.baud_rate, 57_600);
+    }
+
+    #[test]
+    fn a_deleted_saved_serial_connection_falls_back_to_the_tabs_port() {
+        let tab = serial_tab(serde_json::json!({
+            "type": "serial",
+            "profileId": "deleted",
+            "serial": { "port": "/dev/ttyUSB9" },
+        }));
+
+        let launch = launch_for_tab_with_profile_source(&tab, &AppConfig::default(), &|_| Ok(None));
+
+        assert!(launch.is_serial());
+        let options = launch.connection_options().expect("the tab's port opens");
+        let serial = options.serial.expect("serial settings");
+        assert_eq!(serial.port, "/dev/ttyUSB9");
+    }
+
+    #[test]
+    fn a_serial_tab_without_a_port_stays_inert() {
+        let tab = serial_tab(serde_json::json!({
+            "type": "serial",
+            "profileId": "deleted",
+            "serial": { "port": "   " },
+        }));
+
+        let launch = launch_for_tab_with_profile_source(&tab, &AppConfig::default(), &|_| Ok(None));
+
+        assert!(launch.is_restored());
+        assert!(!launch.is_serial());
+        assert!(
+            launch
+                .connection_options()
+                .expect_err("no port to reopen")
+                .contains("no port to reopen")
         );
     }
 }

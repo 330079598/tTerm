@@ -182,6 +182,7 @@
     "select": "Select {{name}}",
     "editNamed": "Edit {{name}}",
     "editorDescription": "Save the address and sign-in method. Passwords are requested when you connect and are never stored here.",
+    "editorSerialDescription": "Save the port and its line settings. The port opens when you connect.",
     "passwordHint": "Your password is requested when the connection opens. This form never stores it.",
     "hostRequired": "Enter the host to connect to.",
     "usernameRequired": "Enter the user name.",

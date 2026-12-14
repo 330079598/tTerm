@@ -455,6 +455,9 @@ impl Prototype {
             if let Some(search_bar) = &tab.search_bar {
                 search_bar.update(cx, |bar, cx| bar.set_theme(ui_theme, cx));
             }
+            if let Some(serial_bar) = &tab.serial_bar {
+                serial_bar.update(cx, |bar, cx| bar.set_theme(ui_theme, cx));
+            }
         }
         // The monitor bars draw with the window palette, so a preview or an
         // accepted theme repaints them in place too.

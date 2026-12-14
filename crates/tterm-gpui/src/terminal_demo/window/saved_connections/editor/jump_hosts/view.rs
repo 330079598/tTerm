@@ -552,7 +552,7 @@ impl SavedConnectionsUi {
 }
 
 /// Whether a saved hop also has its own jump hosts, which this chain ignores.
-fn saved_hop_has_own_jumps(profile: &tterm_core::profiles::launch::SavedSshProfileSummary) -> bool {
+fn saved_hop_has_own_jumps(profile: &tterm_core::profiles::launch::SavedProfileSummary) -> bool {
     profile
         .use_jump_host
         .unwrap_or(!profile.jump_hosts.is_empty())
