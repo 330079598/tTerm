@@ -11010,6 +11010,7 @@ dependencies = [
  "indexmap 2.14.2",
  "keyring",
  "libc",
+ "minisign-verify",
  "num-bigint 0.5.1",
  "percent-encoding",
  "portable-pty",
@@ -11024,12 +11025,14 @@ dependencies = [
  "russh-sftp",
  "rustls",
  "security-framework",
+ "semver",
  "serde",
  "serde_json",
  "serialport",
  "sha1",
  "sha2 0.11.0",
  "sys-locale",
+ "tar",
  "tempfile",
  "tokio",
  "tterm-platform",
@@ -11047,6 +11050,7 @@ dependencies = [
 name = "tterm-gpui"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "embed-resource",
  "gpui-kit",

@@ -130,6 +130,17 @@ impl Prototype {
             cx.stop_propagation();
             return true;
         }
+        // The update modal sits below About but above the pages and prompts,
+        // so it answers Escape before whatever it covers.
+        if self
+            .ui
+            .update_manager
+            .update(cx, |manager, cx| manager.handle_modal_key(event, cx))
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            return true;
+        }
         // The startup unlock prompt holds the keyboard while it is open, so
         // nothing reaches the restored SSH tabs it waits for.
         if self.startup_unlock_modal_key(event, window, cx) {

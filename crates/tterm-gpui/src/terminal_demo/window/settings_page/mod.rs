@@ -26,6 +26,7 @@ pub(super) mod tabs;
 #[cfg(test)]
 mod test_access;
 mod theme;
+mod updates;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -35,6 +36,7 @@ use gpui_kit::{
 use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::i18n::keys;
 use tterm_core::settings::search::SettingsSearchResult;
+use tterm_core::update_state::UpdateChannel;
 use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::tokens::theme::Theme;
 
@@ -63,6 +65,7 @@ use crate::scrollback_setting::{ScrollbackPageSubmit, ScrollbackSetting};
 use crate::security_setting::SecuritySetting;
 use crate::tab_appearance_setting::TabAppearanceSetting;
 use crate::theme_setting::{ThemeSetting, ThemeSettingEvent};
+use crate::updates_setting::UpdatesSetting;
 use crate::window_appearance_setting::WindowAppearanceSetting;
 
 pub(super) const SETTINGS_PAGE_ID: &str = "settings-page";
@@ -85,6 +88,7 @@ pub(super) const SETTINGS_TAB_LOGGING_ID: &str = "settings-tab-logging";
 pub(super) const SETTINGS_TAB_DATA_MIGRATION_ID: &str = "settings-tab-data-migration";
 pub(super) const SETTINGS_TAB_SECURITY_ID: &str = "settings-tab-security";
 pub(super) const SETTINGS_TAB_GENERAL_ID: &str = "settings-tab-general";
+pub(super) const SETTINGS_TAB_UPDATES_ID: &str = "settings-tab-updates";
 pub(super) const SETTINGS_PANEL_ID: &str = "settings-panel";
 pub(super) const SETTINGS_SEARCH_FIELD_ID: &str = "settings-search-field";
 pub(super) const SETTINGS_SEARCH_CLEAR_ID: &str = "settings-search-clear";
@@ -126,6 +130,16 @@ pub(super) enum SettingsPageEvent {
     OpenUrl(String),
     /// The Logging page asks for the saved-log library.
     OpenLogLibrary,
+    /// The Updates page asks the window's updater for a check.
+    CheckForUpdates,
+    /// The Updates page asks for the release a check found.
+    DownloadAndInstallUpdate,
+    /// The Updates page asks to install the release downloaded for a channel.
+    InstallDownloadedUpdate(UpdateChannel),
+    /// The Updates page asks to repeat the operation that failed.
+    RetryUpdate,
+    /// The Updates page asks for the relaunch that applies the new release.
+    RequestAppRestart,
 }
 
 impl EventEmitter<SettingsPageEvent> for SettingsPage {}
@@ -153,6 +167,7 @@ pub(super) struct SettingsPage {
     keymap: Entity<KeymapSetting>,
     logging: Entity<logging::LoggingSetting>,
     general: Entity<GeneralSetting>,
+    updates: Entity<UpdatesSetting>,
     connection: Entity<ConnectionSetting>,
     profile_groups: Option<Entity<ProfileGroupsSetting>>,
     proxies: Option<Entity<ProxySetting>>,
@@ -160,7 +175,7 @@ pub(super) struct SettingsPage {
     security: Option<Entity<SecuritySetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 13],
+    tab_focus: [FocusHandle; 14],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -181,6 +196,7 @@ pub(super) struct SettingsPage {
     _profile_groups_events: Option<Subscription>,
     _theme_events: Option<Subscription>,
     _logging_events: Option<Subscription>,
+    _updates_events: Option<Subscription>,
 }
 
 impl SettingsPage {
@@ -218,6 +234,7 @@ impl SettingsPage {
         let general = cx.new(|cx| {
             GeneralSetting::new(config.clone(), locale.clone(), theme, services.clone(), cx)
         });
+        let updates = cx.new(|cx| UpdatesSetting::new(config.clone(), locale.clone(), theme, cx));
         let connection =
             cx.new(|cx| ConnectionSetting::new(config.clone(), locale.clone(), theme, cx));
         let highlight = cx.new(|cx| {
@@ -269,6 +286,7 @@ impl SettingsPage {
         cx.observe(&clipboard, |_, _, cx| cx.notify()).detach();
         cx.observe(&command_marks, |_, _, cx| cx.notify()).detach();
         cx.observe(&general, |_, _, cx| cx.notify()).detach();
+        cx.observe(&updates, |_, _, cx| cx.notify()).detach();
         cx.observe(&connection, |_, _, cx| cx.notify()).detach();
         if let Some(profile_groups) = &profile_groups {
             cx.observe(profile_groups, |_, _, cx| cx.notify()).detach();
@@ -307,27 +325,14 @@ impl SettingsPage {
             keymap,
             logging,
             general,
+            updates,
             connection,
             profile_groups,
             proxies,
             data_migration,
             security,
             search_input: None,
-            tab_focus: [
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-            ],
+            tab_focus: std::array::from_fn(|_| cx.focus_handle()),
             _search_events: None,
             _search_observer: None,
             query: String::new(),
@@ -346,6 +351,7 @@ impl SettingsPage {
             _profile_groups_events: None,
             _theme_events: None,
             _logging_events: None,
+            _updates_events: None,
         }
     }
 
@@ -482,6 +488,7 @@ impl SettingsPage {
             ));
         }
         self.ensure_logging_events(window, cx);
+        self.ensure_updates_events(window, cx);
         let Some(profile_groups) = self.profile_groups.clone() else {
             return;
         };
@@ -702,6 +709,9 @@ impl SettingsPage {
         }
         if tab == SettingsTab::Security {
             self.open_security(window, cx);
+        }
+        if tab == SettingsTab::Updates {
+            self.open_updates(cx);
         }
     }
 

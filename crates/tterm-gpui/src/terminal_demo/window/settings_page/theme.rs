@@ -64,6 +64,7 @@ impl SettingsPage {
         self.set_connection_theme(theme, cx);
         self.set_highlight_theme(theme, cx);
         self.set_notifications_theme(theme, cx);
+        self.set_updates_theme(theme, cx);
         self.set_keymap_theme(theme, cx);
         self.set_logging_theme(theme, cx);
         self.set_profile_groups_theme(theme, cx);

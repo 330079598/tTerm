@@ -148,7 +148,7 @@ impl UpdateBackend for FakeBackend {
     async fn download_update(
         &self,
         channel: UpdateChannel,
-        progress: &(dyn Fn(UpdateDownloadEvent) + Send + Sync),
+        progress: Arc<dyn Fn(UpdateDownloadEvent) + Send + Sync>,
     ) -> Result<bool, String> {
         if let Ok(mut calls) = self.calls.lock() {
             calls.push(format!("download:{}", channel.as_str()));

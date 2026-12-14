@@ -111,6 +111,7 @@ fn every_gpui_key_exists_in_both_languages() {
         .chain(keys::theme_editor::ALL)
         .chain(keys::transfer::ALL)
         .chain(keys::tunnels::ALL)
+        .chain(keys::updates::ALL)
         .chain(keys::window::ALL)
         .chain(keys::window_appearance::ALL)
         .chain(keys::zmodem::ALL)

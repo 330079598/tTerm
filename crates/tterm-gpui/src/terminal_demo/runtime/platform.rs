@@ -12,6 +12,7 @@ use std::sync::Arc;
 use tterm_core::identity::AppIdentity;
 use tterm_core::paths::AppPaths;
 use tterm_core::services::shared::PlatformServices;
+use tterm_core::updater::native::{DEFAULT_UPDATER_PUBKEY, NativeUpdates};
 use tterm_platform::PlatformFuture;
 use tterm_platform::clipboard::Clipboard;
 use tterm_platform::drag::{DragOutItem, DragOutResult, FileDrag};
@@ -48,7 +49,12 @@ pub(super) fn services(
         main_window: unavailable.clone(),
         process,
         verification: unavailable.clone(),
-        updates: unavailable.clone(),
+        // The native updater signs and installs the same releases
+        // `tauri-plugin-updater` does, so the window can check on its own.
+        updates: Arc::new(NativeUpdates::with_config(
+            identity.version.clone(),
+            DEFAULT_UPDATER_PUBKEY,
+        )),
         open: Arc::new(NativeOpenTargets),
         clipboard: Arc::new(NativeClipboard),
     }
@@ -68,6 +74,21 @@ fn integration_context(
         identifier: identity.identifier.clone(),
         home_dir,
     })
+}
+
+/// The updater the test runtime installs unless a test names its own.
+///
+/// A window starts its background checks as soon as it opens, so the default
+/// has to answer without a request: a test must never ask GitHub for a
+/// release it did not script.
+#[cfg(test)]
+pub(super) struct NoUpdates;
+
+#[cfg(test)]
+impl Updates for NoUpdates {
+    fn check(&self, _: String) -> PlatformFuture<'_, Option<Box<dyn AvailableUpdate>>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 struct Unavailable;
@@ -225,5 +246,27 @@ mod tests {
         // unavailable fallback the test runtime still uses for window-bound
         // capabilities.
         let _: Arc<dyn Clipboard> = services.clipboard;
+    }
+
+    #[test]
+    fn the_update_capability_is_the_native_updater() {
+        let identity = AppIdentity {
+            identifier: "com.stone.tTerm.gpui-test".to_string(),
+            name: "tTerm GPUI test".to_string(),
+            version: "0.0.0".to_string(),
+        };
+        let services = services(&identity, &test_paths(), Arc::new(NoProcess));
+
+        // Every window-bound capability still shares the one zero-sized
+        // `Unavailable` stub. The updater is a separate, non-zero-sized
+        // adapter, so neither the data address nor the size can match the
+        // stub.
+        let stub = Arc::as_ptr(&services.verification) as *const ();
+        let updates = Arc::as_ptr(&services.updates) as *const ();
+        assert_ne!(
+            updates, stub,
+            "the updates capability must be NativeUpdates, not the shared Unavailable stub"
+        );
+        assert_ne!(std::mem::size_of_val(services.updates.as_ref()), 0);
     }
 }

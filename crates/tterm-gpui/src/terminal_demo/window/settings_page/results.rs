@@ -180,14 +180,35 @@ impl SettingsPage {
                 SettingsTab::Security => {
                     self.focus_security(window, cx);
                 }
-                SettingsTab::General => {
-                    self.general.update(cx, |setting, cx| {
-                        setting.focus_search_result(&result.title, window, cx);
-                    });
+                SettingsTab::General | SettingsTab::Updates => {
+                    self.focus_named_result(tab, &result.title, window, cx);
                 }
             }
         }
         cx.notify();
+    }
+
+    /// Focuses the settings control one page's search result names.
+    ///
+    /// The General and Updates pages both own a list of labelled controls and
+    /// report whether one matched, so the result opens on the control itself.
+    fn focus_named_result(
+        &mut self,
+        tab: SettingsTab,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match tab {
+            SettingsTab::General => {
+                self.general.update(cx, |setting, cx| {
+                    setting.focus_search_result(title, window, cx);
+                });
+            }
+            _ => {
+                self.focus_updates_search_result(title, window, cx);
+            }
+        }
     }
 
     /// Scrolls a section to the top using the shared section order, never a

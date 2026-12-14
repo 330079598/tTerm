@@ -12,7 +12,7 @@ use super::{
     APPEARANCE_PAGE_VALUE, CONNECTION_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, GENERAL_PAGE_VALUE,
     HIGHLIGHT_PAGE_VALUE, KEYMAP_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, LOGGING_PAGE_VALUE,
     NOTIFICATIONS_PAGE_VALUE, PROFILE_GROUPS_PAGE_VALUE, PROXIES_PAGE_VALUE, SECURITY_PAGE_VALUE,
-    TERMINAL_PAGE_VALUE,
+    TERMINAL_PAGE_VALUE, UPDATES_PAGE_VALUE,
 };
 
 /// Settings that exist in this client, with the page that owns them.
@@ -624,4 +624,24 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
         Some(keys::about::SETTINGS_CLEAR_SESSION_DESC),
     ),
     (GENERAL_PAGE_VALUE, keys::about::SETTINGS_ABOUT, None),
+    (
+        UPDATES_PAGE_VALUE,
+        keys::updates::CHANNEL,
+        Some(keys::updates::CHANNEL_DESC),
+    ),
+    (
+        UPDATES_PAGE_VALUE,
+        keys::updates::AUTO_DOWNLOAD,
+        Some(keys::updates::AUTO_DOWNLOAD_DESC),
+    ),
+    (
+        UPDATES_PAGE_VALUE,
+        keys::updates::CHECK_FREQUENCY,
+        Some(keys::updates::CHECK_FREQUENCY_DESC),
+    ),
+    (
+        UPDATES_PAGE_VALUE,
+        keys::updates::MANUAL_CHECK,
+        Some(keys::updates::MANUAL_CHECK_DESC),
+    ),
 ];

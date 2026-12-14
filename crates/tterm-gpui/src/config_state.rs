@@ -186,6 +186,7 @@ pub struct ConfigState {
     keyword_highlight_writer: keyword_highlight::KeywordHighlightWriter,
     keymap_writer: keymap::KeymapWriter,
     general_settings_writer: general::GeneralSettingsWriter,
+    update_settings_writer: updates::UpdateSettingsWriter,
     tab_appearance_writer: tab_appearance::TabAppearanceWriter,
     window_appearance_writer: window_appearance::WindowAppearanceWriter,
     detected_shells: Vec<TerminalShellProfile>,
@@ -253,6 +254,7 @@ impl ConfigState {
         state.keymap_writer = Arc::new(tterm_core::config::keymap_file::save_keymap_settings);
         state.general_settings_writer =
             Arc::new(tterm_core::config::general_file::save_general_settings);
+        state.update_settings_writer = updates::production_update_settings_writer();
         state.tab_appearance_writer =
             Arc::new(tterm_core::config::tab_appearance_file::save_tab_appearance);
         state.window_appearance_writer =
@@ -474,6 +476,7 @@ impl ConfigState {
             // Tests and captures must never write the user's config file.
             keymap_writer: keymap::normalized_keymap_writer(),
             general_settings_writer: Arc::new(|_| Ok(())),
+            update_settings_writer: updates::isolated_update_settings_writer(),
             tab_appearance_writer: Arc::new(|_| Ok(())),
             window_appearance_writer: Arc::new(|_| Ok(())),
             detected_shells: Vec::new(),
@@ -784,6 +787,7 @@ pub mod notifications;
 mod security;
 pub mod tab_appearance;
 mod theme;
+pub mod updates;
 pub mod window_appearance;
 
 #[cfg(test)]

@@ -29,6 +29,7 @@ mod theme_import;
 mod theme_library;
 mod theme_library_smoke;
 mod theme_page;
+mod updates;
 mod webdav_form;
 mod webdav_sync;
 mod window_appearance;

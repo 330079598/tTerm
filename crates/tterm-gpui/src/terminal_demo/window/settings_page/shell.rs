@@ -321,6 +321,7 @@ fn content(
                 .update(cx, |setting, cx| setting.section(window, cx));
             panel.child(section)
         }
+        SettingsTab::Updates => panel.child(page.updates_section(window, cx)),
     }
 }
 

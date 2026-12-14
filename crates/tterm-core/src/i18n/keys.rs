@@ -4,12 +4,7 @@
 //! cannot miss a production reference added to this registry. Each submodule
 //! also declares its own `ALL`, which the catalogue test checks with this one.
 //!
-//! [`general`], [`connection`], [`server_monitor`], [`proxies`], [`sftp`],
-//! [`tunnels`], [`security`], [`transfer`], [`window`], [`window_appearance`],
-//! [`tab_appearance`], [`keymap`], [`highlight`], [`command_library`],
-//! [`composer`], [`broadcast`], [`notifications`], [`system_integration`],
-//! [`profile_groups`], [`terminal_context`], [`zmodem`], [`about`], [`logging_settings`] and
-//! [`log_library`] hold the keys of the pages and panels they are named after.
+//! Submodules below hold the keys of the pages and panels they are named after.
 use super::translate::TranslationKey;
 
 macro_rules! translation_keys {
@@ -47,6 +42,7 @@ pub mod terminal_log;
 pub mod theme_editor;
 pub mod transfer;
 pub mod tunnels;
+pub mod updates;
 pub mod window;
 pub mod window_appearance;
 pub mod zmodem;

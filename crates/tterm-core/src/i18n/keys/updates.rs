@@ -1,0 +1,50 @@
+//! Catalogue keys for the Updates settings page and its update banner.
+//!
+//! These keys sit in their own module because the registry in [`super`] is at
+//! its size limit; the catalogue test checks both lists.
+
+use super::super::translate::TranslationKey;
+
+translation_keys! {
+    SETTINGS_UPDATES => "settings.updates",
+    CHANNEL => "updates.channel",
+    CHANNEL_DESC => "updates.channelDesc",
+    STABLE => "updates.stable",
+    BETA_DEV => "updates.betaDev",
+    AUTO_DOWNLOAD => "updates.autoDownload",
+    AUTO_DOWNLOAD_DESC => "updates.autoDownloadDesc",
+    MANUAL_CHECK => "updates.manualCheck",
+    MANUAL_CHECK_DESC => "updates.manualCheckDesc",
+    CHECK_NOW => "updates.checkNow",
+    AVAILABLE_TITLE => "updates.availableTitle",
+    AVAILABLE_DESC => "updates.availableDesc",
+    DOWNLOAD_INSTALL => "updates.downloadInstall",
+    DOWNLOADING_TITLE => "updates.downloadingTitle",
+    DOWNLOADING_DESC => "updates.downloadingDesc",
+    DOWNLOADING_PROGRESS => "updates.downloadingProgress",
+    DOWNLOADED_TITLE => "updates.downloadedTitle",
+    DOWNLOADED_DESC => "updates.downloadedDesc",
+    INSTALL => "updates.install",
+    INSTALLING => "updates.installing",
+    INSTALLING_TITLE => "updates.installingTitle",
+    INSTALLING_DESC => "updates.installingDesc",
+    READY_TITLE => "updates.readyTitle",
+    READY_DESC => "updates.readyDesc",
+    RESTART => "updates.restart",
+    FAILED_TITLE => "updates.failedTitle",
+    DOWNLOADED_UNAVAILABLE => "updates.downloadedUnavailable",
+    RESTART_SESSIONS_TITLE => "updates.restartSessionsTitle",
+    RESTART_SESSIONS_DESC => "updates.restartSessionsDesc",
+    RESTART_ANYWAY => "updates.restartAnyway",
+    NO_UPDATE => "updates.noUpdate",
+    LATEST => "updates.latest",
+    BETA_HINT => "updates.betaHint",
+    CHECK_FREQUENCY => "updates.checkFrequency",
+    CHECK_FREQUENCY_DESC => "updates.checkFrequencyDesc",
+    LAST_CHECKED => "updates.lastChecked",
+    FREQUENCY_DAILY => "updates.frequencyDaily",
+    FREQUENCY_EVERY_3_DAYS => "updates.frequencyEvery3Days",
+    FREQUENCY_WEEKLY => "updates.frequencyWeekly",
+    FREQUENCY_NEVER => "updates.frequencyNever",
+    RELEASE_NOTES => "updates.releaseNotes",
+}

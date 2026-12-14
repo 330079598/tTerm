@@ -18,6 +18,7 @@ use tterm_core::services::AppServices;
 use tterm_core::workspace::tab::TabType;
 
 use super::session_workspace;
+use super::settings_page::tabs::SettingsTab;
 use super::*;
 use crate::app_window::state::{SaveQueue, WindowGeometry};
 use crate::app_window::theme;
@@ -282,10 +283,12 @@ fn tray_page_requests_open_port_forwarding_and_then_settings(cx: &mut TestAppCon
         &services,
         AppEvent::Background(BackgroundEvent::CheckUpdates),
     );
-    pump_until(visual, "the Settings page", |visual| {
+    pump_until(visual, "the Updates settings page", |visual| {
         visual.update(|_, cx| {
             let prototype = root.read(cx);
-            prototype.settings_is_open() && !prototype.tunnel_page_is_open()
+            prototype.settings_is_open()
+                && !prototype.tunnel_page_is_open()
+                && prototype.ui.settings_page.read(cx).active_tab() == SettingsTab::Updates
         })
     });
 }

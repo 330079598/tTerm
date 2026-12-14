@@ -43,6 +43,7 @@ pub mod terminal_font;
 pub mod terminal_font_file;
 pub mod theme_file;
 pub mod update_channel;
+pub mod updates_file;
 pub mod window_appearance_file;
 pub mod window_background;
 

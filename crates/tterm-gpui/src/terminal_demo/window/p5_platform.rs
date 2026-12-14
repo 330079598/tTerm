@@ -17,6 +17,7 @@ use tterm_ui::components::toast::ToastVariant;
 
 use super::Prototype;
 use super::session_workspace::launch::folder_launch;
+use super::settings_page::tabs::SettingsTab;
 
 impl Prototype {
     /// Applies the platform events that do not name an existing tab.
@@ -50,7 +51,15 @@ impl Prototype {
                 true
             }
             AppEvent::Background(BackgroundEvent::CheckUpdates) => {
+                // The tray's update item lands on the page that owns the
+                // controls, then starts the check it stands for.
                 self.open_settings(window, cx);
+                self.ui.settings_page.update(cx, |page, cx| {
+                    page.open_tab(SettingsTab::Updates, window, cx)
+                });
+                self.ui
+                    .update_manager
+                    .update(cx, |manager, cx| manager.check_now(cx));
                 true
             }
             _ => false,
