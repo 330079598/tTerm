@@ -1,0 +1,283 @@
+#!/usr/bin/env bash
+#
+# Builds the macOS GPUI application, its DMG and the updater archive.
+#
+#   ./scripts/packaging/gpui/build-macos.sh --arch aarch64 --version 0.8.3
+#
+# The product identity, the cargo-packager configuration and the artifact
+# names come from packager-config.mjs, so the files this script produces are
+# the files .github/scripts/build-updater-manifest.mjs looks for.
+set -euo pipefail
+
+REPOSITORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+cd "$REPOSITORY_ROOT"
+
+PLATFORM="macos"
+
+fail() {
+  printf '[build-macos] %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  cat <<'USAGE'
+Usage: scripts/packaging/gpui/build-macos.sh [options]
+
+Options:
+  --arch aarch64|x86_64   Target architecture (default: the host architecture).
+  --version <ver>         Package version (default: package.json).
+  --channel <name>        production or gpui-dev (default: production).
+  --stage-dir <dir>       Where the binary and the notices are staged.
+  --out-dir <dir>         Where the .app, .dmg and .app.tar.gz are written.
+  --packager-bin <path>   cargo-packager binary (default: cargo-packager).
+  --skip-build            Package the binary that is already built or staged.
+  --help                  Print this help and exit.
+
+Updater signing uses TAURI_SIGNING_PRIVATE_KEY or TAURI_SIGNING_PRIVATE_KEY_PATH
+and TAURI_SIGNING_PRIVATE_KEY_PASSWORD and never prints their values.
+Notarization runs only when the Apple credentials listed in README.md are set.
+USAGE
+}
+
+while (( $# > 0 )); do
+  case "$1" in
+    --arch)
+      (( $# >= 2 )) || fail '--arch needs a value'
+      ARCH="$2"
+      shift 2
+      ;;
+    --arch=*)
+      ARCH="${1#*=}"
+      shift
+      ;;
+    --version)
+      (( $# >= 2 )) || fail '--version needs a value'
+      VERSION="$2"
+      shift 2
+      ;;
+    --version=*)
+      VERSION="${1#*=}"
+      shift
+      ;;
+    --channel)
+      (( $# >= 2 )) || fail '--channel needs a value'
+      CHANNEL="$2"
+      shift 2
+      ;;
+    --channel=*)
+      CHANNEL="${1#*=}"
+      shift
+      ;;
+    --stage-dir)
+      (( $# >= 2 )) || fail '--stage-dir needs a value'
+      STAGE_DIR="$2"
+      shift 2
+      ;;
+    --stage-dir=*)
+      STAGE_DIR="${1#*=}"
+      shift
+      ;;
+    --out-dir)
+      (( $# >= 2 )) || fail '--out-dir needs a value'
+      OUT_DIR="$2"
+      shift 2
+      ;;
+    --out-dir=*)
+      OUT_DIR="${1#*=}"
+      shift
+      ;;
+    --packager-bin)
+      (( $# >= 2 )) || fail '--packager-bin needs a value'
+      PACKAGER_BIN="$2"
+      shift 2
+      ;;
+    --packager-bin=*)
+      PACKAGER_BIN="${1#*=}"
+      shift
+      ;;
+    --skip-build)
+      SKIP_BUILD=1
+      shift
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    *)
+      fail "Unknown option: $1"
+      ;;
+  esac
+done
+
+if [[ -z "${ARCH:-}" ]]; then
+  case "$(uname -m)" in
+    arm64|aarch64) ARCH="aarch64" ;;
+    x86_64|amd64) ARCH="x86_64" ;;
+    *) fail "Unsupported host architecture $(uname -m); pass --arch." ;;
+  esac
+fi
+case "$ARCH" in
+  aarch64|x86_64) ;;
+  *) fail "--arch must be aarch64 or x86_64, got $ARCH." ;;
+esac
+
+CHANNEL="${CHANNEL:-production}"
+case "$CHANNEL" in
+  production|gpui-dev) ;;
+  *) fail "--channel must be production or gpui-dev, got $CHANNEL." ;;
+esac
+
+if [[ -z "${VERSION:-}" ]]; then
+  VERSION="$(node -p "require('./package.json').version")" || fail 'Could not read the version from package.json.'
+fi
+
+PACKAGER_BIN="${PACKAGER_BIN:-cargo-packager}"
+SKIP_BUILD="${SKIP_BUILD:-0}"
+
+# The macOS target triple follows the architecture; the product identity and
+# artifact names still come from packager-config.mjs.
+case "$ARCH" in
+  aarch64) TARGET_TRIPLE="aarch64-apple-darwin" ;;
+  x86_64) TARGET_TRIPLE="x86_64-apple-darwin" ;;
+esac
+
+node_identity() {
+  GPUI_CHANNEL="$CHANNEL" node --input-type=module -e '
+    import { CHANNELS } from "./scripts/packaging/gpui/packager-config.mjs"
+    const identity = CHANNELS[process.env.GPUI_CHANNEL]
+    process.stdout.write([identity.mainBinary, identity.productName].join("\n"))
+  '
+}
+
+expected_artifact() {
+  GPUI_PRODUCT_NAME="$PRODUCT_NAME" GPUI_PACKAGE_VERSION="$VERSION" GPUI_ARCH="$ARCH" \
+    GPUI_FORMAT="$1" node --input-type=module -e '
+      import { expectedUpdaterArtifactName } from "./scripts/packaging/gpui/packager-config.mjs"
+      process.stdout.write(expectedUpdaterArtifactName({
+        productName: process.env.GPUI_PRODUCT_NAME,
+        version: process.env.GPUI_PACKAGE_VERSION,
+        platform: "macos",
+        arch: process.env.GPUI_ARCH,
+        format: process.env.GPUI_FORMAT,
+      }))
+    '
+}
+
+IDENTITY="$(node_identity)" || fail 'Could not read the packaging identity from packager-config.mjs.'
+MAIN_BINARY="$(printf '%s\n' "$IDENTITY" | sed -n '1p')"
+PRODUCT_NAME="$(printf '%s\n' "$IDENTITY" | sed -n '2p')"
+
+BUILD_ROOT="$REPOSITORY_ROOT/target/gpui-packaging/$PLATFORM-$ARCH"
+STAGE_DIR="${STAGE_DIR:-$BUILD_ROOT/stage}"
+OUT_DIR="${OUT_DIR:-$BUILD_ROOT/out}"
+CONFIG_PATH="$BUILD_ROOT/packager-$CHANNEL.json"
+TARGET_ROOT="${CARGO_TARGET_DIR:-$REPOSITORY_ROOT/target}"
+BUILT_BINARY="$TARGET_ROOT/$TARGET_TRIPLE/release/tterm-gpui"
+STAGED_BINARY="$STAGE_DIR/$MAIN_BINARY"
+
+printf '[build-macos] %s %s, channel %s, target %s.\n' "$PRODUCT_NAME" "$VERSION" "$CHANNEL" "$TARGET_TRIPLE"
+
+mkdir -p "$STAGE_DIR" "$OUT_DIR" "$(dirname "$CONFIG_PATH")"
+
+if (( SKIP_BUILD )); then
+  printf '[build-macos] Skipping cargo build (--skip-build).\n'
+else
+  printf '[build-macos] Building tterm-gpui.\n'
+  cargo build --workspace --release --target "$TARGET_TRIPLE" --bin tterm-gpui
+fi
+
+if [[ -f "$BUILT_BINARY" ]]; then
+  install -m 0755 "$BUILT_BINARY" "$STAGED_BINARY"
+elif (( SKIP_BUILD )) && [[ -f "$STAGED_BINARY" ]]; then
+  printf '[build-macos] Reusing the staged binary at %s.\n' "$STAGED_BINARY"
+else
+  fail "No built binary at $BUILT_BINARY. Build it first or stage one for --skip-build."
+fi
+chmod +x "$STAGED_BINARY"
+
+printf '[build-macos] Writing THIRD-PARTY-NOTICES.txt.\n'
+node scripts/packaging/gpui/gen-third-party-notices.mjs --out "$STAGE_DIR/THIRD-PARTY-NOTICES.txt"
+
+printf '[build-macos] Writing the cargo-packager configuration.\n'
+node scripts/packaging/gpui/packager-config.mjs \
+  --platform "$PLATFORM" \
+  --arch "$ARCH" \
+  --version "$VERSION" \
+  --stage-dir "$STAGE_DIR" \
+  --out-dir "$OUT_DIR" \
+  --channel "$CHANNEL" \
+  --out "$CONFIG_PATH"
+
+printf '[build-macos] Running %s.\n' "$PACKAGER_BIN"
+"$PACKAGER_BIN" --config "$CONFIG_PATH" --verbose
+
+APP_BUNDLE="$OUT_DIR/$PRODUCT_NAME.app"
+[[ -d "$APP_BUNDLE" ]] || fail "cargo-packager did not produce $APP_BUNDLE."
+DMG_NAME="$(expected_artifact dmg)" || fail 'Could not compute the DMG name.'
+[[ -f "$OUT_DIR/$DMG_NAME" ]] || fail "cargo-packager did not produce the expected DMG $OUT_DIR/$DMG_NAME."
+
+# Notarization needs a complete credential set. A partial set is a
+# configuration mistake rather than a request to skip, so it fails loudly.
+apple_id_ready=0
+api_key_ready=0
+credentials_partial=0
+if [[ -n "${APPLE_ID:-}" && -n "${APPLE_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+  apple_id_ready=1
+fi
+if [[ -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_ISSUER:-}" && -n "${APPLE_API_KEY_PATH:-}" ]]; then
+  api_key_ready=1
+fi
+if [[ -n "${APPLE_ID:-}${APPLE_PASSWORD:-}${APPLE_TEAM_ID:-}${APPLE_API_KEY:-}${APPLE_API_ISSUER:-}${APPLE_API_KEY_PATH:-}" ]]; then
+  credentials_partial=1
+fi
+
+if (( apple_id_ready || api_key_ready )); then
+  NOTARY_ARGS=()
+  if (( apple_id_ready )); then
+    NOTARY_ARGS=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+  else
+    NOTARY_ARGS=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+  fi
+  for artifact in "$OUT_DIR/$DMG_NAME" "$APP_BUNDLE"; do
+    printf '[build-macos] Submitting %s for notarization.\n' "$(basename "$artifact")"
+    if [[ -d "$artifact" ]]; then
+      # notarytool takes an archive, so bundle the .app for the submission and
+      # staple the .app itself afterwards.
+      NOTARY_STAGING="$(mktemp -d "${TMPDIR:-/tmp}/gpui-notarize.XXXXXX")"
+      ditto -c -k --keepParent "$artifact" "$NOTARY_STAGING/$(basename "$artifact").zip"
+      xcrun notarytool submit "$NOTARY_STAGING/$(basename "$artifact").zip" "${NOTARY_ARGS[@]}" --wait
+      rm -rf "$NOTARY_STAGING"
+      xcrun stapler staple "$artifact"
+    else
+      xcrun notarytool submit "$artifact" "${NOTARY_ARGS[@]}" --wait
+      xcrun stapler staple "$artifact"
+    fi
+  done
+elif (( credentials_partial )); then
+  fail 'Incomplete Apple notarization credentials: set APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID, or APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_PATH.'
+else
+  printf '[build-macos] Apple notarization credentials are not set; skipping notarization.\n'
+fi
+
+# Build the updater archive after notarization so the stapled .app is what the
+# updater downloads, not a copy that predates the staple.
+UPDATER_ARCHIVE="$(expected_artifact app.tar.gz)" || fail 'Could not compute the updater archive name.'
+printf '[build-macos] Writing %s.\n' "$UPDATER_ARCHIVE"
+tar -czf "$OUT_DIR/$UPDATER_ARCHIVE" -C "$(dirname "$APP_BUNDLE")" "$(basename "$APP_BUNDLE")"
+
+sign_artifact() {
+  local artifact="$1"
+  [[ -f "$artifact" ]] || fail "Cannot sign the missing artifact $artifact."
+  printf '[build-macos] Signing %s with the updater key.\n' "$(basename "$artifact")"
+  # The key and its password come from the environment; never echo them.
+  pnpm tauri signer sign --app-version "$VERSION" "$artifact"
+}
+
+if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" || -n "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then
+  sign_artifact "$OUT_DIR/$UPDATER_ARCHIVE"
+  [[ -f "$OUT_DIR/$UPDATER_ARCHIVE.sig" ]] || fail "The updater signature $OUT_DIR/$UPDATER_ARCHIVE.sig was not written."
+else
+  printf '[build-macos] TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PATH are not set; skipping updater signing.\n'
+fi
+
+printf '[build-macos] Packages are in %s.\n' "$OUT_DIR"

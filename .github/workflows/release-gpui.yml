@@ -1,0 +1,340 @@
+name: Release GPUI (isolated beta)
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel for the isolated GPUI build
+        type: choice
+        options:
+          - gpui-beta
+          - gpui-dev
+        default: gpui-beta
+      version:
+        description: Version to release; empty computes the next GPUI beta
+        type: string
+        required: false
+        default: ''
+      dry_run:
+        description: Build and package every target without publishing
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-gpui
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      packager_channel: ${{ steps.version.outputs.packager_channel }}
+      release_notes: ${{ steps.version.outputs.release_notes }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+
+      - name: Test the GPUI packaging scripts
+        run: node --test scripts/migration/gpui-packaging.test.mjs
+
+      - name: Test the updater manifest builder
+        run: node --test .github/scripts/build-updater-manifest.test.mjs
+
+      - name: Resolve the release version
+        id: version
+        shell: bash
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          packager_channel="production"
+          if [ "$INPUT_CHANNEL" = "gpui-dev" ]; then
+            packager_channel="gpui-dev"
+          fi
+
+          version="$INPUT_VERSION"
+          if [ -z "$version" ]; then
+            if [ "$INPUT_CHANNEL" = "gpui-dev" ]; then
+              # The dev candidate keeps the package version and only gets the
+              # isolated tag and identity.
+              base="$(node -p "require('./package.json').version.split('-')[0]")"
+            else
+              base="$(node -p "const parts = require('./package.json').version.split('-')[0].split('.').map(Number); if (parts.length !== 3 || parts.some(Number.isNaN)) throw new Error('Invalid package version'); [parts[0], parts[1], parts[2] + 1].join('.')")"
+            fi
+            latest="$(
+              git ls-remote --refs --tags origin "v${base}-gpui-beta.*" |
+                while read -r _ ref; do
+                  number="${ref#refs/tags/v${base}-gpui-beta.}"
+                  if [[ "$number" =~ ^[0-9]+$ ]]; then
+                    echo "$number"
+                  fi
+                done |
+                sort -n |
+                tail -1
+            )"
+            version="${base}-gpui-beta.$(( ${latest:-0} + 1 ))"
+          fi
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version: $version" >&2
+            exit 1
+          fi
+
+          {
+            echo "version=${version}"
+            echo "release_tag=v${version}"
+            echo "packager_channel=${packager_channel}"
+            echo "release_notes<<RELEASE_NOTES_EOF"
+            echo "GPUI ${packager_channel} build ${version} for macOS (arm64 and x64), Windows x64 and Linux x64."
+            echo
+            echo "This is an isolated GPUI beta: installing or updating from this release does not touch the Tauri release channels."
+            echo "RELEASE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: prepare
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            platform: macos
+            arch: aarch64
+            target: aarch64-apple-darwin
+          - runner: macos-latest
+            platform: macos
+            arch: x86_64
+            target: x86_64-apple-darwin
+          - runner: ubuntu-24.04
+            platform: linux
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+          - runner: windows-latest
+            platform: windows
+            arch: x86_64
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install Rust
+        run: rustup show
+
+      - name: Add the macOS build targets
+        if: matrix.platform == 'macos'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Install GPUI build dependencies (Ubuntu only)
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev patchelf rpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install cargo-packager 0.11.8
+        run: cargo install --locked --version 0.11.8 cargo-packager
+
+      - name: Build and package (macOS)
+        if: matrix.platform == 'macos'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          ./scripts/packaging/gpui/build-macos.sh \
+            --arch ${{ matrix.arch }} \
+            --version ${{ needs.prepare.outputs.version }} \
+            --channel ${{ needs.prepare.outputs.packager_channel }} \
+            --stage-dir gpui-stage \
+            --out-dir gpui-packages
+
+      - name: Build and package (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          ./scripts/packaging/gpui/build-linux.sh \
+            --arch ${{ matrix.arch }} \
+            --version ${{ needs.prepare.outputs.version }} \
+            --channel ${{ needs.prepare.outputs.packager_channel }} \
+            --stage-dir gpui-stage \
+            --out-dir gpui-packages
+
+      - name: Build and package (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          ./scripts/packaging/gpui/build-windows.ps1 `
+            -Version "${{ needs.prepare.outputs.version }}" `
+            -Channel "${{ needs.prepare.outputs.packager_channel }}" `
+            -Arch ${{ matrix.arch }} `
+            -StageDir gpui-stage `
+            -OutDir gpui-packages
+
+      - name: Upload the installers and updater signatures
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-${{ matrix.platform }}-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            gpui-packages/*.dmg
+            gpui-packages/*.app.tar.gz
+            gpui-packages/*.exe
+            gpui-packages/*.AppImage
+            gpui-packages/*.deb
+            gpui-packages/*.rpm
+            gpui-packages/*.sig
+
+      # Only the built packages and their signatures are published; the staged
+      # binary, the generated configuration and the signing environment stay on
+      # the runner.
+      - name: Publish the build to the GPUI prerelease
+        if: ${{ !inputs.dry_run }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          RELEASE_NOTES: ${{ needs.prepare.outputs.release_notes }}
+          PACKAGE_DIR: gpui-packages
+        run: |
+          gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:RELEASE_TAG `
+              --repo $env:GITHUB_REPOSITORY `
+              --title $env:RELEASE_TAG `
+              --notes $env:RELEASE_NOTES `
+              --prerelease
+            if ($LASTEXITCODE -ne 0) {
+              # Another matrix job may have created the release first.
+              gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY *> $null
+              if ($LASTEXITCODE -ne 0) { throw 'Could not create the GPUI prerelease.' }
+            }
+          }
+
+          $packages = @(
+            Get-ChildItem -LiteralPath $env:PACKAGE_DIR -File -ErrorAction SilentlyContinue |
+              Where-Object {
+                $_.Extension -in @('.dmg', '.exe', '.AppImage', '.deb', '.rpm', '.sig') -or
+                $_.Name -like '*.app.tar.gz'
+              }
+          )
+          if ($packages.Count -eq 0) {
+            throw "No packages were produced in $env:PACKAGE_DIR."
+          }
+          $arguments = @('release', 'upload', $env:RELEASE_TAG, '--repo', $env:GITHUB_REPOSITORY, '--clobber') + $packages.FullName
+          & gh @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'Uploading the GPUI release assets failed.' }
+
+  publish-gpui-manifest:
+    needs:
+      - prepare
+      - package
+    if: ${{ !inputs.dry_run && inputs.channel == 'gpui-beta' }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: github-pages-updater-manifest
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Test the updater manifest builder
+        run: node --test .github/scripts/build-updater-manifest.test.mjs
+
+      - name: Build the GPUI updater manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: node .github/scripts/build-updater-manifest.mjs updater-manifest/latest.json
+
+      - name: Upload the manifest to the GPUI prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          gh release upload "$RELEASE_TAG" updater-manifest/latest.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
+
+      - name: Checkout the GitHub Pages branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$REMOTE" github-pages >/dev/null 2>&1; then
+            git clone --branch github-pages --depth 1 "$REMOTE" pages
+          else
+            git clone --depth 1 "$REMOTE" pages
+            cd pages
+            git checkout --orphan github-pages
+            git rm -rf .
+            touch .nojekyll
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .nojekyll
+            git commit -m "Initialize GitHub Pages branch"
+            git push origin github-pages
+          fi
+
+      - name: Publish the gpui-beta updater manifest
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        shell: bash
+        run: |
+          mkdir -p pages/update/gpui-beta
+          cp updater-manifest/latest.json pages/update/gpui-beta/latest.json
+          cd pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add update/gpui-beta/latest.json
+          if git diff --cached --quiet; then
+            echo "The gpui-beta updater manifest is already up to date."
+            exit 0
+          fi
+          git commit -m "Update the gpui-beta updater manifest to ${RELEASE_TAG}"
+          git push origin github-pages
