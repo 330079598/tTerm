@@ -2,21 +2,24 @@ name: Sudo mode
 
 # The file manager's sudo mode runs sudo on the host, and sudo 1.9 and sudo-rs
 # word their refusals and read their input differently, which only a real
-# sudo shows. The tests in src-tauri/src/sftp/internal/sudo/host_tests.rs run
-# against both, in the containers scripts/sudo-test-host builds. That takes
-# images from Docker Hub and packages from Ubuntu's mirrors, so it runs only
-# when a change can affect how a connection gets through sudo.
+# sudo shows. The host tests in
+# crates/tterm-core/src/sftp/internal/sudo/host_tests.rs run against both, in the
+# containers scripts/sudo-test-host builds. That takes images from Docker Hub
+# and packages from Ubuntu's mirrors, so it runs only when a change can affect
+# how a connection gets through sudo.
 on:
   push:
     branches:
       - dev
       - main
+      - GPUI
     paths:
+      - 'crates/tterm-core/src/sftp/**'
+      - 'crates/tterm-core/src/ssh/auth.rs'
+      - 'crates/tterm-core/src/ssh/auth/**'
+      - 'crates/tterm-core/src/core/session/**'
+      - 'crates/tterm-core/Cargo.toml'
       - 'src-tauri/src/sftp/**'
-      - 'src-tauri/src/ssh/auth.rs'
-      - 'src-tauri/src/ssh/auth/**'
-      - 'src-tauri/src/core/session/**'
-      - 'src-tauri/Cargo.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -24,11 +27,12 @@ on:
       - '.github/workflows/sudo-mode.yml'
   pull_request:
     paths:
+      - 'crates/tterm-core/src/sftp/**'
+      - 'crates/tterm-core/src/ssh/auth.rs'
+      - 'crates/tterm-core/src/ssh/auth/**'
+      - 'crates/tterm-core/src/core/session/**'
+      - 'crates/tterm-core/Cargo.toml'
       - 'src-tauri/src/sftp/**'
-      - 'src-tauri/src/ssh/auth.rs'
-      - 'src-tauri/src/ssh/auth/**'
-      - 'src-tauri/src/core/session/**'
-      - 'src-tauri/Cargo.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -79,9 +83,9 @@ jobs:
         env:
           TTERM_SUDO_TEST_HOST: 127.0.0.1:2222
           TTERM_SUDO_TEST_REQUIRETTY: 1
-        run: cargo test --lib -- --ignored real_sudo
+        run: cargo test -p tterm-core --lib -- --ignored real_sudo
 
       - name: Test against sudo-rs
         env:
           TTERM_SUDO_TEST_HOST: 127.0.0.1:2223
-        run: cargo test --lib -- --ignored real_sudo
+        run: cargo test -p tterm-core --lib -- --ignored real_sudo

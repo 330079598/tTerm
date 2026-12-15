@@ -5,6 +5,7 @@ on:
     branches:
       - dev
       - main
+      - GPUI
     paths-ignore:
       - '**.md'
       - 'docs/screenshot/**'
@@ -49,6 +50,12 @@ jobs:
       # src/styles/tokens.json; this fails when either drifts from it.
       - name: Design tokens
         run: pnpm check:tokens
+
+      # The P2-24 terminal replay fixtures in
+      # crates/tterm-terminal/tests/fixtures/replay/ are generated from pinned
+      # xterm.js; this fails when the committed fixtures drift.
+      - name: Terminal reference fixtures
+        run: node scripts/terminal-reference/generate.mjs --check
 
       - name: Type check
         run: pnpm typecheck
@@ -119,6 +126,10 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # The workspace suite covers tterm-terminal's P2-24 compatibility
+      # (crates/tterm-terminal/tests/compatibility.rs) and sustained-memory
+      # (crates/tterm-terminal/tests/sustained_memory_self_check.rs) tests on all
+      # three platforms.
       - name: Test
         run: cargo test --workspace
 
@@ -128,7 +139,7 @@ jobs:
       - name: Test RSA against a real sshd (Ubuntu only)
         if: matrix.platform == 'ubuntu-24.04'
         run: >-
-          cargo test --lib -- --ignored
+          cargo test -p tterm-core --lib -- --ignored
           real_sshd_with_only_an_rsa_host_key
           real_sshd_accepts_an_rsa_key_file
           real_sshd_accepts_a_pem_rsa_key_file
@@ -138,7 +149,7 @@ jobs:
       - name: Test server monitoring and OS detection against a real sshd (Ubuntu and macOS)
         if: matrix.platform == 'ubuntu-24.04' || matrix.platform == 'macos-latest'
         run: >-
-          cargo test --lib -- --ignored
+          cargo test -p tterm-core --lib -- --ignored
           real_sshd_collects_metrics_for_this_system
           real_sshd_names_this_system
 
@@ -147,13 +158,13 @@ jobs:
       # runner has all three plus sshd, where the runner's login shell is bash.
       - name: Test shell integration with real shells (Ubuntu only)
         if: matrix.platform == 'ubuntu-24.04'
-        run: cargo test --lib -- --ignored real_shell_integration
+        run: cargo test -p tterm-core --lib -- --ignored real_shell_integration
 
       # macOS's own bash takes a path of its own in unix/start.sh.
       - name: Test shell integration with real shells (macOS only)
         if: matrix.platform == 'macos-latest'
         run: >-
-          cargo test --lib -- --ignored
+          cargo test -p tterm-core --lib -- --ignored
           real_shell_integration_marks_commands_in_each_shell
           real_shell_integration_reports_the_directory_with_marks_off
 
