@@ -11,7 +11,6 @@ use crate::sync::status;
 use crate::sync::sync;
 use crate::sync::write_settings;
 use crate::tunnel::manager::TunnelManager;
-use serde_json::Value;
 
 pub async fn get_sync_status() -> Result<SyncStatus, String> {
     run_blocking(status).await
@@ -38,7 +37,6 @@ pub async fn reset_sync() -> Result<SyncStatus, String> {
 
 pub async fn run_sync(
     app_version: String,
-    frontend_state: Option<Value>,
     check_remote: bool,
     secret_state: &SecretStoreState,
     tunnels: &TunnelManager,
@@ -46,14 +44,7 @@ pub async fn run_sync(
     let Ok(_guard) = SYNC_LOCK.try_lock() else {
         return Ok(SyncOutcome::skipped("busy"));
     };
-    let result = sync(
-        &app_version,
-        frontend_state,
-        check_remote,
-        secret_state,
-        tunnels,
-    )
-    .await;
+    let result = sync(&app_version, check_remote, secret_state, tunnels).await;
     match &result {
         Ok(outcome) if matches!(outcome.state, "synced" | "unchanged") => set_last_error(None),
         Ok(_) => {}

@@ -53,6 +53,8 @@ pub mod events;
 pub mod external_editor;
 /// The fonts installed on this computer, and their families.
 pub mod fonts;
+/// The user data the web view moved from localStorage into `app_meta`.
+pub mod frontend_state;
 /// The shared translation catalogue, language rules and interpolation.
 pub mod i18n;
 /// Application identity supplied by the client.

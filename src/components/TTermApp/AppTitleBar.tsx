@@ -10,6 +10,8 @@ import type { useTransferManager } from "@/contexts/TransferContext"
 import type { Tab } from "@/types/tab"
 import type { TabGroup } from "@/lib/tabGroups"
 import { BroadcastManager } from "@/components/BroadcastManager"
+import { CollapsedTabs } from "@/components/CollapsedTabs"
+import type { CollapsedTabs as CollapsedTabsState } from "@/components/TTermApp/useCollapsedTabs"
 import { TransferManager } from "@/components/TransferManager"
 import { TitleBarActions } from "@/components/TTermApp/TitleBarActions"
 import { TitleBarTabs } from "@/components/TTermApp/TitleBarTabs"
@@ -47,6 +49,7 @@ interface AppTitleBarProps {
   runtime: BroadcastRuntime
   titleBar: ReturnType<typeof useTitleBarPages>
   commandLibrary: ReturnType<typeof useCommandLibraryActions>
+  collapsed: CollapsedTabsState
 }
 
 /** The title bar: the tabs, the tools beside them, and the page and window buttons. */
@@ -81,6 +84,7 @@ export function AppTitleBar({
   runtime,
   titleBar,
   commandLibrary,
+  collapsed,
 }: AppTitleBarProps) {
   return (
     <div className="title-bar">
@@ -99,6 +103,7 @@ export function AppTitleBar({
         setShowProfilesPanel={setShowProfilesPanel}
         onOpenCommandLibrary={commandLibrary.handleOpenCommandLibrary}
       >
+        <CollapsedTabs collapsed={collapsed} />
         <TransferManager
           transfers={transfers}
           onCancel={cancelTransfer}

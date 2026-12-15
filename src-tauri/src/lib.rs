@@ -12,6 +12,7 @@ mod core;
 mod drag_out;
 mod event_sink;
 mod fonts;
+mod frontend_state;
 mod ime_focus;
 mod launch_dir;
 mod main_window;
@@ -196,6 +197,10 @@ pub fn run() {
             config::commands::save_config,
             app_state::commands::load_app_state,
             app_state::commands::save_app_state,
+            frontend_state::load_frontend_state,
+            frontend_state::write_frontend_state,
+            frontend_state::acknowledge_frontend_state_sync,
+            frontend_state::migrate_frontend_state,
             themes::commands::load_custom_themes,
             themes::commands::save_custom_themes,
             proxy::commands::list_proxies,
@@ -227,6 +232,10 @@ pub fn run() {
             session::commands::load_session,
             session::commands::save_session,
             session::commands::clear_session,
+            session::collapsed::load_collapsed_tabs,
+            session::collapsed::save_collapsed_tabs,
+            session::collapsed::save_collapsed_content,
+            session::collapsed::take_collapsed_content,
             session::scrollback_commands::save_scrollback_snapshots,
             session::scrollback_commands::load_scrollback_snapshots,
             session::scrollback_commands::clear_scrollback_snapshots,

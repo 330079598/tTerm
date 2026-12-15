@@ -161,8 +161,6 @@ export function startPtySession(ctx: TerminalSessionContext, deps: PtySessionDep
     })
   }
 
-  const outputChannel = new Channel<ArrayBuffer>(handleTerminalOutput)
-
   Promise.all([
     listen<string>(`pty-output-${tabId}`, (event) => {
       handleTerminalOutput(event.payload)
@@ -278,8 +276,9 @@ export function startPtySession(ctx: TerminalSessionContext, deps: PtySessionDep
 
       creatingPtyRef.current = true
       return waitForStableFit().then(() => {
+        if (session.disposed) return null
         // The last launch's content goes above the session, at the size it settled on.
-        if (!session.disposed) savedContent.showSaved(translationRef.current)
+        savedContent.showSaved(translationRef.current)
         createdPtySize = { rows: term.rows, cols: term.cols }
         const connection = connectionRef.current
         return invoke<number>("create_pty", {
@@ -297,7 +296,7 @@ export function startPtySession(ctx: TerminalSessionContext, deps: PtySessionDep
                   },
                 }
               : connection,
-          outputChannel,
+          outputChannel: new Channel<ArrayBuffer>(handleTerminalOutput),
         })
       })
     })

@@ -366,16 +366,15 @@ fn export_backup_blocking(
     secret_state: &SecretStoreState,
 ) -> Result<BackupExportResult, String> {
     validate_export_options(&options)?;
+    // The field stays in the command for older callers; the backend now
+    // reads this data from app_meta.
+    let _legacy_frontend_state = options.frontend_state.take();
     // The file is readable by whoever chose its password.
     if options.selection.secrets {
         secret_state.require_verification(VerificationPurpose::Sensitive)?;
     }
     let output = normalized_backup_path(&output_path)?;
-    let mut payload = collect_payload(
-        &options.selection,
-        options.frontend_state.take(),
-        secret_state,
-    )?;
+    let mut payload = collect_payload(&options.selection, secret_state)?;
     let profile_count = value_array_len(payload.profiles.as_ref());
     let command_count = payload.commands.as_ref().map_or(0, Vec::len);
     let secret_count = payload.secrets.len();

@@ -28,6 +28,7 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+__pycache__/
 
 .kiro
 .claude
@@ -39,3 +40,5 @@ src-tauri/target*
 .codex
 .agents
 .pnpm-store/*
+
+target/*

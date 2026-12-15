@@ -67,10 +67,11 @@ pub async fn run_webdav_backup(
     force: bool,
     services: tauri::State<'_, std::sync::Arc<tterm_core::services::AppServices>>,
 ) -> Result<Option<WebDavUploadResult>, String> {
+    // Kept for older callers; backups read the frontend state from the database.
+    let _legacy_frontend_state = frontend_state;
     let app_version = services.shared.identity.version.clone();
     tterm_core::backup::remote::service::run_webdav_backup(
         app_version,
-        frontend_state,
         force,
         &services.shared.secrets,
     )

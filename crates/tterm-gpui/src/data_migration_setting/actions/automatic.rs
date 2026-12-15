@@ -147,7 +147,7 @@ impl DataMigrationSetting {
         let is_open = self.open;
         let task = self.run_service(async move {
             backup_service::save_automatic_backup_settings(settings).await?;
-            backup_service::run_due_automatic_backup(app_version, None, true, &secrets)
+            backup_service::run_due_automatic_backup(app_version, true, &secrets)
                 .await
                 .map(|_| ())
         });

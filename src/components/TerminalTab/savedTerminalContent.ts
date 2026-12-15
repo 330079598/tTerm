@@ -165,6 +165,26 @@ export async function loadSavedTerminalContent(tabIds: string[]): Promise<void> 
   }
 }
 
+/**
+ * What the terminal of `tabId` shows now, as {@link serializeTerminal} keeps
+ * it, whether or not the setting is on; null when it shows nothing.
+ */
+export function captureTerminalContent(tabId: string): string | null {
+  const entry = tracked.get(tabId)
+  if (!entry) return null
+  const content = serializeTerminal(entry.term, entry.serializer)
+  return content.trim() ? content : null
+}
+
+/**
+ * Has the terminal of `tabId`, not yet made, show `saved` when it opens, as
+ * a restored launch does. A collapsed tab opened again is given its content
+ * this way.
+ */
+export function showContentWhenOpened(tabId: string, saved: Omit<SavedTerminalContent, "tabId">) {
+  restored.set(tabId, { ...saved, tabId })
+}
+
 /** A terminal tracked for the next save, which can show the tab's saved content. */
 export interface TrackedTerminalContent extends IDisposable {
   /**
@@ -181,9 +201,18 @@ export function trackTerminalContent(tabId: string, term: Terminal): TrackedTerm
   const serializer = new SerializeAddon()
   term.loadAddon(serializer)
   const entry: TrackedTerminal = { term, serializer, dirty: false }
-  const writes = term.onWriteParsed(() => {
+  const markDirty = () => {
     entry.dirty = true
+  }
+  const writes = term.onWriteParsed(() => {
+    // Full-screen redraws leave the saved main buffer alone. Avoid repeatedly
+    // serializing thousands of unchanged lines while a program like top runs.
+    if (term.buffer.active.type === "normal") markDirty()
   })
+  // A write can change the main screen and enter the alternate one in the same
+  // chunk. Resizing can also reflow the main buffer while it is out of sight.
+  const switches = term.buffer.onBufferChange(markDirty)
+  const resizes = term.onResize(markDirty)
   tracked.set(tabId, entry)
   return {
     showSaved(t) {
@@ -198,6 +227,8 @@ export function trackTerminalContent(tabId: string, term: Terminal): TrackedTerm
     },
     dispose() {
       writes.dispose()
+      switches.dispose()
+      resizes.dispose()
       if (tracked.get(tabId) === entry) tracked.delete(tabId)
     },
   }

@@ -7,6 +7,7 @@ import { fitReplayToViewport, type ReplayFontFit } from "@/components/LogsPanel/
 import { writeFrames } from "@/components/LogsPanel/replayWriter"
 import type { AppConfig } from "@/lib/appConfig"
 import { installOscLinkDedupe } from "@/lib/oscLinkDedupe"
+import { disposeTerminal } from "@/lib/disposeTerminal"
 import {
   framesPlayedBy,
   initialReplaySize,
@@ -248,7 +249,7 @@ export function useReplayPlayer({
       container.classList.remove(REPLAY_SCROLLBACK_CLASS)
       termRef.current = null
       searchRef.current = null
-      term.dispose()
+      disposeTerminal(term)
     }
   }, [containerRef, frames, seek, stopLoop])
 

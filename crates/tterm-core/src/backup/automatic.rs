@@ -15,7 +15,6 @@ use crate::backup::remote;
 use crate::db::meta;
 use crate::ssh::secret_store::types::SecretStoreState;
 use chrono::Utc;
-use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fs;
@@ -23,7 +22,6 @@ use std::path::{Path, PathBuf};
 
 pub(super) fn run_due_automatic_backup_blocking(
     app_version: String,
-    frontend_state: Option<Value>,
     force: bool,
     secret_state: &SecretStoreState,
 ) -> Result<Option<BackupExportResult>, String> {
@@ -39,7 +37,7 @@ pub(super) fn run_due_automatic_backup_blocking(
         "automatic-{}.tterm-backup",
         Utc::now().format("%Y%m%d-%H%M%S-%3f")
     ));
-    let payload = collect_payload(&settings.selection, frontend_state, secret_state)?;
+    let payload = collect_payload(&settings.selection, secret_state)?;
     let profile_count = value_array_len(payload.profiles.as_ref());
     let command_count = payload.commands.as_ref().map_or(0, Vec::len);
     let archive = build_archive_for_version(&app_version, &settings.selection, &payload, None)?;
@@ -164,7 +162,7 @@ pub(super) fn create_pre_import_backup(
         Utc::now().format("%Y%m%d-%H%M%S-%3f")
     ));
     let safe_selection = selection.without_secrets();
-    let payload = collect_payload(&safe_selection, None, secret_state)?;
+    let payload = collect_payload(&safe_selection, secret_state)?;
     let archive = build_archive_for_version(app_version, &safe_selection, &payload, None)?;
     crate::config::atomic::atomic_write_private(&path, archive)?;
     Ok(path)
@@ -176,7 +174,6 @@ pub(super) fn create_pre_import_backup(
 pub(crate) fn create_recovery_backup(
     app_version: &str,
     prefix: &str,
-    frontend_state: Option<Value>,
     secret_state: &SecretStoreState,
     keep: usize,
 ) -> Result<PathBuf, String> {
@@ -195,7 +192,7 @@ pub(crate) fn create_recovery_backup(
         themes: true,
         ..BackupSelection::default()
     };
-    let payload = collect_payload(&selection, frontend_state, secret_state)?;
+    let payload = collect_payload(&selection, secret_state)?;
     let archive = build_archive_for_version(app_version, &selection, &payload, None)?;
     crate::config::atomic::atomic_write_private(&path, archive)?;
     enforce_retention(&backup_dir, &format!("{prefix}-"), keep)?;

@@ -61,7 +61,7 @@ impl DataMigrationSetting {
                 &secrets,
             )
             .await?;
-            let upload = remote_service::run_webdav_backup(app_version, None, true, &secrets).await;
+            let upload = remote_service::run_webdav_backup(app_version, true, &secrets).await;
             let status = remote_service::get_webdav_backup_status(&secrets).await;
             Ok(UploadRun {
                 saved,

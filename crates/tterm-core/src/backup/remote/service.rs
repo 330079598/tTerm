@@ -30,7 +30,6 @@ use crate::core::blocking::run_blocking;
 use crate::ssh::secret_store::{
     store::put_secret, types::SecretStoreState, verification::VerificationPurpose,
 };
-use serde_json::Value;
 use std::{fs, sync::atomic::Ordering};
 use zeroize::Zeroizing;
 
@@ -140,7 +139,6 @@ pub async fn test_webdav_connection(
 
 pub async fn run_webdav_backup(
     app_version: String,
-    frontend_state: Option<Value>,
     force: bool,
     secret_state: &SecretStoreState,
 ) -> Result<Option<WebDavUploadResult>, String> {
@@ -159,7 +157,7 @@ pub async fn run_webdav_backup(
         };
     }
     let _uploading = Uploading;
-    run_webdav_backup_locked(app_version, frontend_state, force, secret_state).await
+    run_webdav_backup_locked(app_version, force, secret_state).await
 }
 
 pub async fn list_webdav_backups(

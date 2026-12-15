@@ -22,7 +22,6 @@ use crate::ssh::secret_store::types::SecretStoreState;
 use chrono::Utc;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::fs;
 use std::sync::atomic::AtomicBool;
 use zeroize::Zeroizing;
@@ -158,7 +157,6 @@ pub struct RemoteBackupEntry {
 
 async fn run_webdav_backup_locked(
     app_version: String,
-    frontend_state: Option<Value>,
     force: bool,
     secret_state: &SecretStoreState,
 ) -> Result<Option<WebDavUploadResult>, String> {
@@ -176,7 +174,7 @@ async fn run_webdav_backup_locked(
     if !force && secret_state.data_key().is_err() {
         return Ok(None);
     }
-    let result = upload(&app_version, &settings, frontend_state, secret_state).await;
+    let result = upload(&app_version, &settings, secret_state).await;
     let message = result.as_ref().err().cloned();
     run_blocking(move || {
         crate::db::write(|transaction| match message {
@@ -194,7 +192,6 @@ async fn run_webdav_backup_locked(
 async fn upload(
     app_version: &str,
     settings: &WebDavBackupSettings,
-    frontend_state: Option<Value>,
     secret_state: &SecretStoreState,
 ) -> Result<WebDavUploadResult, String> {
     let settings = normalized_settings(settings.clone())?;
@@ -208,7 +205,7 @@ async fn upload(
                 .ok_or_else(|| "The WebDAV password is not saved.".to_string())?;
             let backup_password = saved_secret(&secret_state, BACKUP_PASSWORD_KEY)?
                 .ok_or_else(|| "The WebDAV backup password is not saved.".to_string())?;
-            let payload = collect_payload(&selection, frontend_state, &secret_state)?;
+            let payload = collect_payload(&selection, &secret_state)?;
             let archive = build_archive_for_version(
                 &app_version,
                 &selection,

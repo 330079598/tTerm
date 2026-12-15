@@ -14,7 +14,7 @@ use crate::sync::snapshot::SECRETS;
 use crate::sync::snapshot::SERIAL_SENDS;
 use crate::sync::snapshot::THEMES;
 use crate::sync::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const CATEGORIES: [&str; 9] = [
     PROFILES,

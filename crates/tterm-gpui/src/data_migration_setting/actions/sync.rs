@@ -186,7 +186,6 @@ impl DataMigrationSetting {
         let task = self.run_service(async move {
             let result = sync_service::run_sync(
                 app_version,
-                None,
                 true,
                 &services.shared.secrets,
                 &services.app.tunnels,

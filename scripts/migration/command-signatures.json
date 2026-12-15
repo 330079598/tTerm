@@ -21,6 +21,21 @@
       "returns": "Result<(), String>"
     },
     {
+      "name": "acknowledge_frontend_state_sync",
+      "attributes": {},
+      "params": [
+        {
+          "name": "key",
+          "type": "String"
+        },
+        {
+          "name": "value",
+          "type": "Value"
+        }
+      ],
+      "returns": "Result<(), String>"
+    },
+    {
       "name": "agent_integration_status",
       "attributes": {},
       "params": [],
@@ -870,6 +885,12 @@
       "returns": "Result<AppState, String>"
     },
     {
+      "name": "load_collapsed_tabs",
+      "attributes": {},
+      "params": [],
+      "returns": "Result<Value, String>"
+    },
+    {
       "name": "load_config",
       "attributes": {},
       "params": [],
@@ -885,6 +906,12 @@
         }
       ],
       "returns": "Result<Vec<Value>, String>"
+    },
+    {
+      "name": "load_frontend_state",
+      "attributes": {},
+      "params": [],
+      "returns": "Result<BTreeMap<String, Value>, String>"
     },
     {
       "name": "load_scrollback_snapshots",
@@ -945,6 +972,17 @@
       "attributes": {},
       "params": [],
       "returns": "Result<SecretBackendStatus, String>"
+    },
+    {
+      "name": "migrate_frontend_state",
+      "attributes": {},
+      "params": [
+        {
+          "name": "legacy",
+          "type": "HashMap<String, String>"
+        }
+      ],
+      "returns": "Result<BTreeMap<String, Value>, String>"
     },
     {
       "name": "move_profile_group",
@@ -1406,6 +1444,28 @@
         }
       ],
       "returns": "Result<AutomaticBackupSettings, String>"
+    },
+    {
+      "name": "save_collapsed_content",
+      "attributes": {},
+      "params": [
+        {
+          "name": "snapshots",
+          "type": "Vec<ScrollbackSnapshot>"
+        }
+      ],
+      "returns": "Result<(), String>"
+    },
+    {
+      "name": "save_collapsed_tabs",
+      "attributes": {},
+      "params": [
+        {
+          "name": "sets",
+          "type": "Value"
+        }
+      ],
+      "returns": "Result<(), String>"
     },
     {
       "name": "save_config",
@@ -2512,6 +2572,17 @@
       "returns": "Option<bool>"
     },
     {
+      "name": "take_collapsed_content",
+      "attributes": {},
+      "params": [
+        {
+          "name": "keys",
+          "type": "Vec<String>"
+        }
+      ],
+      "returns": "Result<Vec<SavedScrollback>, String>"
+    },
+    {
       "name": "take_launch_dirs",
       "attributes": {},
       "params": [],
@@ -2604,6 +2675,21 @@
         {
           "name": "input",
           "type": "VerifyUserInput"
+        }
+      ],
+      "returns": "Result<(), String>"
+    },
+    {
+      "name": "write_frontend_state",
+      "attributes": {},
+      "params": [
+        {
+          "name": "key",
+          "type": "String"
+        },
+        {
+          "name": "value",
+          "type": "Value"
         }
       ],
       "returns": "Result<(), String>"
@@ -2744,6 +2830,7 @@
   ],
   "handlers": [
     "ack_pty_output",
+    "acknowledge_frontend_state_sync",
     "agent_integration_status",
     "auto_start_tunnels",
     "build_agent_resume_command",
@@ -2824,14 +2911,17 @@
     "list_vault_keys",
     "list_webdav_backups",
     "load_app_state",
+    "load_collapsed_tabs",
     "load_config",
     "load_custom_themes",
+    "load_frontend_state",
     "load_scrollback_snapshots",
     "load_session",
     "load_terminal_log_recording",
     "load_terminal_log_text",
     "local_terminal_shell_name",
     "lock_secret_vault",
+    "migrate_frontend_state",
     "move_profile_group",
     "move_profiles_to_group",
     "notification_permission",
@@ -2871,6 +2961,8 @@
     "run_webdav_backup",
     "save_app_state",
     "save_automatic_backup_settings",
+    "save_collapsed_content",
+    "save_collapsed_tabs",
     "save_config",
     "save_custom_themes",
     "save_profile",
@@ -2937,6 +3029,7 @@
     "start_tunnel",
     "stop_tunnel",
     "system_prefers_dark",
+    "take_collapsed_content",
     "take_launch_dirs",
     "take_tray_update_check",
     "terminal_log_ids_for_tab",
@@ -2946,6 +3039,7 @@
     "uninstall_agent_integration",
     "unlock_secret_vault",
     "verify_user",
+    "write_frontend_state",
     "write_pty",
     "write_pty_batch",
     "write_saved_password_for_sudo",

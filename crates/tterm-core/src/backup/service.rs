@@ -18,7 +18,6 @@ use crate::backup::import_backup_blocking;
 use crate::backup::inspect_backup_blocking;
 use crate::core::blocking::run_blocking;
 use crate::ssh::secret_store::types::SecretStoreState;
-use serde_json::Value;
 
 pub async fn export_backup(
     app_version: String,
@@ -52,15 +51,11 @@ pub async fn import_backup(
 
 pub async fn run_due_automatic_backup(
     app_version: String,
-    frontend_state: Option<Value>,
     force: bool,
     secret_state: &SecretStoreState,
 ) -> Result<Option<BackupExportResult>, String> {
     let secret_state = secret_state.clone();
-    run_blocking(move || {
-        run_due_automatic_backup_blocking(app_version, frontend_state, force, &secret_state)
-    })
-    .await
+    run_blocking(move || run_due_automatic_backup_blocking(app_version, force, &secret_state)).await
 }
 
 pub async fn get_automatic_backup_settings() -> Result<AutomaticBackupSettings, String> {

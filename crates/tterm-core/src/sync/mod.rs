@@ -30,7 +30,6 @@ use crate::sync::snapshot::TUNNELS;
 use crate::sync::snapshot::removed_ids;
 use crate::tunnel::manager::TunnelManager;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::sync::Mutex;
 
 use crate::sync::snapshot::SyncSelection;
@@ -122,7 +121,6 @@ impl SyncOutcome {
 
 async fn sync(
     app_version: &str,
-    frontend_state: Option<Value>,
     check_remote: bool,
     secret_state: &SecretStoreState,
     tunnels: &TunnelManager,
@@ -193,7 +191,6 @@ async fn sync(
             local,
             union: exchanged.union,
             agreed: exchanged.agreed,
-            frontend_state,
         },
     )
     .await?;
@@ -345,7 +342,6 @@ struct ApplyInput {
     /// Merged without a base (first sync or broken lineage).
     union: bool,
     agreed: state::SyncBase,
-    frontend_state: Option<Value>,
 }
 
 /// Writes the merge result locally and saves it as the new base.
@@ -362,7 +358,6 @@ async fn apply(
         local,
         union,
         agreed,
-        frontend_state,
     } = input;
     let mut normalized = Collections::new();
     for &category in &categories {
@@ -403,7 +398,6 @@ async fn apply(
             crate::backup::automatic::create_recovery_backup(
                 &app_version,
                 RECOVERY_PREFIX,
-                frontend_state,
                 &secret_state,
                 RECOVERY_KEEP,
             )
