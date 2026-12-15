@@ -4,12 +4,13 @@ use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, Window, div, px};
+use gpui_kit::{Context, Div, MouseButton, MouseDownEvent, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::workspace::local_shells::default_shell::default_shell_choice;
 use tterm_core::workspace::local_shells::types::ShellConfig;
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::keyboard::tab_position;
 use super::nudge::TabFlash;
@@ -574,7 +575,8 @@ impl Prototype {
         let active = !page_open && self.tabs.active_id() == id;
         let group = format!("session-tab-{id}");
         let number_selector = format!("tab-card-number-{number}-{id}");
-        let title_selector = format!("tab-card-title-{id}-{label}");
+        let typography =
+            UiTypography::for_scale(self.factory.config.read(cx).config().ui_scale_percent);
         let pane_ids = self.splits.card_panes(id);
         let pane_count = pane_ids.len();
         let zoomed = self
@@ -607,7 +609,6 @@ impl Prototype {
             .border(px(1.))
             .border_color(gpui_kit::transparent_black())
             .min_w(px(96.))
-            .max_w(px(220.))
             .text_color(hsla(colors.foreground, if active { 1. } else { 0.8 }))
             .cursor_pointer()
             .bg(hsla(
@@ -644,7 +645,7 @@ impl Prototype {
                 div()
                     .debug_selector(move || number_selector.clone())
                     .min_w(px(12.))
-                    .text_size(px(11.))
+                    .text_size(typography.px(11.))
                     .opacity(if active { 0.72 } else { 0.55 })
                     .child(number.to_string()),
             )
@@ -652,16 +653,12 @@ impl Prototype {
                 self.render_tab_icon(id, &pane_ids, icon_color, 13., cx),
                 |item, icon| item.child(icon),
             )
-            .child(
-                div()
-                    .debug_selector(move || title_selector.clone())
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(13.))
-                    .when(active, |label| label.font_weight(FontWeight(500.)))
-                    .child(label.clone()),
-            )
+            .child(tab_card::session_title(
+                id,
+                label.clone(),
+                active,
+                typography,
+            ))
             .when(pane_count > 1, move |item| {
                 item.child(tab_card::pane_count_badge(
                     id,

@@ -49,6 +49,27 @@ pub(super) fn starts_named(tab: &Tab) -> bool {
     !tab.title.trim().is_empty() && tab.auto_title != Some(true)
 }
 
+/// Older versions numbered automatic tabs after their shell. A manual rename
+/// cleared the duplicate base, so a matching name alone is insufficient.
+fn has_shell_generated_title(tab: &Tab) -> bool {
+    let Some(base) = tab
+        .duplicate_base_title
+        .as_deref()
+        .filter(|base| !base.is_empty())
+    else {
+        return false;
+    };
+    if tab.shell_name.as_deref() != Some(base) {
+        return false;
+    }
+    tab.title == base
+        || tab
+            .title
+            .strip_prefix(base)
+            .and_then(|suffix| suffix.strip_prefix('-'))
+            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The saved tab a launch opens, named the way Tauri names it.
 ///
 /// A local tab nobody named follows its shell: it takes the directory it
@@ -60,7 +81,9 @@ pub(super) fn named_local_tab(mut tab: Tab, restored: bool) -> Tab {
     if tab.tab_type != TabType::Terminal {
         return tab;
     }
-    let legacy = restored && tab.auto_title != Some(true) && has_legacy_local_title(&tab);
+    let legacy = restored
+        && tab.auto_title != Some(true)
+        && (has_legacy_local_title(&tab) || has_shell_generated_title(&tab));
     if !tab.title.trim().is_empty() && !legacy {
         return tab;
     }
@@ -153,7 +176,7 @@ pub(super) fn tab_title(
 /// command's title, followed by the tab's own title while another tab runs a
 /// command of the same title, as several agents at once do (`claude · web`).
 pub(super) fn running_title(tab: &Tab, commands: &HashMap<String, String>) -> Option<String> {
-    if tab.auto_title != Some(true) {
+    if tab.tab_type != TabType::Terminal || tab.auto_title != Some(true) {
         return None;
     }
     let title = command_title(commands.get(&tab.id)?)?;
@@ -167,7 +190,7 @@ pub(super) fn running_title(tab: &Tab, commands: &HashMap<String, String>) -> Op
     })
 }
 
-/// The command each automatically named local tab runs, as its card shows it.
+/// All running commands participate in disambiguation, including those in named tabs.
 ///
 /// A shell reports its command line (OSC 633 E) before the mark that starts the
 /// command, and both must arrive before a card changes its title; a prompt or a
@@ -294,11 +317,10 @@ impl Prototype {
         if entry.saved.tab_type != TabType::Terminal || cwd.trim().is_empty() {
             return false;
         }
-        let before = entry.saved.clone();
-        let updated = with_local_cwd(&before, cwd, self.home_directory.as_deref());
-        if updated.title == before.title && saved_cwd(&updated) == saved_cwd(&before) {
+        if saved_cwd(&entry.saved) == Some(cwd) {
             return false;
         }
+        let updated = with_local_cwd(&entry.saved, cwd, self.home_directory.as_deref());
         if let Some(entry) = self.tabs.get_mut(tab) {
             entry.saved = updated;
         }
@@ -345,7 +367,9 @@ impl Prototype {
         if !current {
             return false;
         }
-        self.apply_local_cwd_report(tab_id, &payload.cwd, cx);
+        if self.apply_local_cwd_report(tab_id, &payload.cwd, cx) {
+            cx.notify();
+        }
         true
     }
 
@@ -415,45 +439,32 @@ impl Prototype {
             SessionReport::CommandLine(_)
             | SessionReport::CommandStarted
             | SessionReport::CommandDone { .. }
-            | SessionReport::Prompt => self.apply_running_command(tab_id, report, cx),
+            | SessionReport::Prompt => self.apply_running_command(tab_id, report),
             _ => false,
         }
     }
 
     /// Applies a command mark to the command its tab shows.
-    fn apply_running_command(
-        &mut self,
-        tab_id: &str,
-        report: &SessionReport,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn apply_running_command(&mut self, tab_id: &str, report: &SessionReport) -> bool {
         let Some(tab) = self.tab_index_for(tab_id) else {
             return false;
         };
         let Some(entry) = self.tabs.get(tab) else {
             return false;
         };
-        // Only a local tab nobody named shows its command instead of its name.
-        if entry.saved.tab_type != TabType::Terminal || entry.saved.auto_title != Some(true) {
-            return false;
-        }
-        // The command map is keyed by the saved tab's own id, which is the id
-        // `running_title` reads back.
-        let saved_id = entry.saved.id.clone();
-        let changed = match report {
+        // A rename can happen midway through a command. Keep tracking it so
+        // returning to automatic naming always uses the current command.
+        let saved_id = entry.saved.id.as_str();
+        match report {
             SessionReport::CommandLine(line) => {
-                self.running_commands.set_command_line(&saved_id, line)
+                self.running_commands.set_command_line(saved_id, line)
             }
-            SessionReport::CommandStarted => self.running_commands.start(&saved_id),
+            SessionReport::CommandStarted => self.running_commands.start(saved_id),
             SessionReport::CommandDone { .. } | SessionReport::Prompt => {
-                self.running_commands.clear(&saved_id)
+                self.running_commands.clear(saved_id)
             }
             _ => false,
-        };
-        if changed {
-            cx.notify();
         }
-        changed
     }
 }
 

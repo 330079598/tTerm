@@ -91,6 +91,25 @@ fn renaming_a_local_tab_keeps_its_name_over_the_shells_own_title(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn renaming_one_of_two_matching_directories_shortens_the_other(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let web = harness.add_placeholder_tab("");
+    let api = harness.add_placeholder_tab("");
+    harness.update(|workspace, window, cx| {
+        workspace.apply_local_cwd(web, "/work/web/src", cx);
+        workspace.apply_local_cwd(api, "/work/api/src", cx);
+        assert!(workspace.open_tab_rename(api, window, cx));
+    });
+    harness.render();
+    assert_eq!(harness.tab_title(web), "web/src");
+    harness.set_rename_value("Backend");
+    harness.visual.simulate_keystrokes("enter");
+    harness.render();
+    assert_eq!(harness.tab_title(api), "Backend");
+    assert_eq!(harness.tab_title(web), "src");
+}
+
+#[gpui_kit::test]
 fn use_automatic_name_gives_a_local_tab_its_shell_title_back(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
     harness.update(|workspace, window, cx| {

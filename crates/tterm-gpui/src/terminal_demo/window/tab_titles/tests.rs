@@ -199,6 +199,21 @@ fn a_name_the_user_gave_a_tab_outranks_its_shell() {
 }
 
 #[test]
+fn restored_numbered_shell_titles_follow_the_directory_again() {
+    let mut saved = Tab::new("1", "zsh-2", TabType::Terminal);
+    saved.set_connection(Some(local_connection(Some("/work/web"))));
+    saved.set_shell_name(Some("zsh".into()));
+    assert_eq!(named_local_tab(saved.clone(), true).title, "zsh-2");
+    saved.set_duplicate_base_title(Some("zsh".into()));
+    let restored = named_local_tab(saved.clone(), true);
+    assert_eq!(restored.title, "web");
+    assert_eq!(restored.auto_title, Some(true));
+    assert_eq!(restored.duplicate_base_title, None);
+    saved.set_title("zsh-dev".into());
+    assert_eq!(named_local_tab(saved, true).title, "zsh-dev");
+}
+
+#[test]
 fn a_tooltip_names_what_a_tab_reaches() {
     let mut local = named_local_tab(automatic("1", ""), false);
     local.set_shell_name(Some("zsh".to_string()));
@@ -258,6 +273,28 @@ fn add_placeholder(
     let id = workspace.tabs.active_id();
     workspace.splits.open(id);
     id
+}
+
+#[gpui_kit::test]
+fn adaptive_session_cards_fit_long_titles(cx: &mut TestAppContext) {
+    let mut runtime = test_runtime();
+    let (root, visual) = open(&mut runtime, cx);
+    visual.update(|_, cx| {
+        root.update(cx, |workspace, cx| {
+            let tab = Tab::new(
+                "named",
+                "production-database-migration-workspace",
+                TabType::Terminal,
+            );
+            assert_eq!(add_placeholder(workspace, tab, cx), 2);
+        });
+    });
+    render(visual);
+    let card = visual
+        .debug_bounds("session-tab-2")
+        .expect("long session tab");
+    assert!(card.size.width.as_f32() > 220., "{card:?}");
+    visual.update(|window, _| window.remove_window());
 }
 
 #[gpui_kit::test]
@@ -330,6 +367,7 @@ fn a_local_tabs_card_follows_its_directory_and_sets_tabs_apart(cx: &mut TestAppC
             assert!(workspace.apply_local_cwd(api, "/b/api/src", cx));
             assert_eq!(workspace.tabs.get(web).expect("web").saved.title, "web/src");
             assert_eq!(workspace.tabs.get(api).expect("api").saved.title, "api/src");
+            assert!(!workspace.apply_local_cwd(api, "/b/api/src", cx));
 
             // An automatic card shows the command its shell runs until the
             // prompt comes back.

@@ -15,9 +15,28 @@ use tterm_core::i18n::translate::TranslationRequest;
 use tterm_ui::components::icons::{MAXIMIZE_2, X, icon};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
+use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::remote_editor_tabs::FrontTab;
 use super::{Locale, Prototype, WindowTab};
+
+/// Adaptive tabs measure the full title. A fixed card lets it shrink to an ellipsis.
+pub(super) fn session_title(
+    id: usize,
+    label: String,
+    active: bool,
+    typography: UiTypography,
+) -> Div {
+    let selector = format!("tab-card-title-{id}-{label}");
+    div()
+        .debug_selector(move || selector.clone())
+        .min_w_0()
+        .flex_grow(1.)
+        .truncate()
+        .text_size(typography.body().0)
+        .when(active, |label| label.font_weight(FontWeight(500.)))
+        .child(label)
+}
 
 /// The per-card values a close button needs from the tab that owns it.
 pub(super) struct CloseButtonSpec {

@@ -1,8 +1,7 @@
 //! The tab rename dialog and the title precedence a rename changes.
 //!
-//! A tab's title has two sources: the shell's OSC title and the name the user
-//! gave it. Renaming marks the tab as named by hand, so the OSC title no
-//! longer replaces it; "Use automatic name" drops that mark again.
+//! A manual name takes precedence over the shell's directory and running
+//! command until the user chooses "Use automatic name".
 
 use std::rc::Rc;
 
@@ -221,6 +220,7 @@ impl Prototype {
         entry.saved.set_auto_title(Some(false));
         entry.saved.set_duplicate_base_title(None);
         entry.custom_title = true;
+        self.refresh_local_titles(cx);
         self.mark_workspace_dirty(cx);
         cx.notify();
     }
