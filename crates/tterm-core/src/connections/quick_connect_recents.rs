@@ -4,12 +4,16 @@
 //! module keeps what `ssh` needs to rebuild it: the endpoint, any jump host
 //! endpoints and the time of use. The typed input, key paths, passwords,
 //! passphrases, authentication methods and saved profiles never reach the
-//! file.
+//! database row or the history file.
 //!
 //! The rules match `src/lib/quickConnect.ts`: the last used target is first, a
 //! reused target moves to the front instead of repeating, and the list keeps
-//! [`QUICK_CONNECT_RECENTS_LIMIT`] entries. The WebView still owns its own copy
-//! in `localStorage`; this file belongs to the native clients.
+//! [`QUICK_CONNECT_RECENTS_LIMIT`] entries. The list lives in the shared
+//! `frontend.recent_quick_connections` row, in the same `RecentQuickConnection`
+//! shape the WebView keeps in `localStorage`, so an upgraded Tauri client reads
+//! what a native client recorded and the other way around. A history file
+//! written before the move to the database is read until the first new write
+//! replaces it.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -25,9 +29,16 @@ use crate::connections::quick_connect::{
     JumpHostConnection, QUICK_CONNECT_RECENTS_LIMIT, QuickConnectEndpoint, QuickConnection,
     format_endpoint,
 };
+use crate::db::Database;
+use crate::db::meta;
+use crate::frontend_state::FRONTEND_RECENT_QUICK_CONNECTIONS_KEY;
+use rusqlite::Connection;
 
-/// The history file, beside the app's other persisted files.
+/// The history file older versions wrote, read until the shared row exists.
 pub const QUICK_CONNECT_RECENTS_FILE: &str = "quick-connect-recents.json";
+
+/// The command key of the shared frontend-state contract that holds the list.
+const FRONTEND_RECENT_QUICK_CONNECTIONS_STATE_KEY: &str = "recentQuickConnections";
 
 /// Serializes the read-modify-write of the one file. Concurrent records,
 /// forgets and clears must not lose each other's updates, and a reader must
@@ -41,6 +52,33 @@ pub struct RecentQuickConnectJump {
     pub username: String,
     pub host: String,
     pub port: u16,
+}
+
+/// A jump host of a remembered target, in the WebView's
+/// `RecentQuickConnection` shape. Only the endpoint is kept; the authentication
+/// starts at `auto` every time.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentQuickConnectionJumpRow {
+    host: String,
+    port: u16,
+    username: String,
+    auth_method: String,
+}
+
+/// One remembered target in the WebView's `RecentQuickConnection` shape: the
+/// title the launcher shows, the endpoint, the jump endpoints and the time,
+/// without any credential.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentQuickConnectionRow {
+    title: String,
+    username: String,
+    host: String,
+    port: u16,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    jump_hosts: Vec<RecentQuickConnectionJumpRow>,
+    last_used_at: i64,
 }
 
 /// A temporary SSH target the launcher offers again.
@@ -133,6 +171,34 @@ impl RecentQuickConnectTarget {
         }
     }
 
+    /// The entry the WebView's `RecentQuickConnection` list keeps. The title
+    /// is formatted from the endpoint, and the jump hosts carry the `auto`
+    /// method the launcher will try again.
+    fn stored_row(&self) -> RecentQuickConnectionRow {
+        let endpoint = QuickConnectEndpoint {
+            username: Some(self.username.clone()),
+            host: self.host.clone(),
+            port: Some(self.port),
+        };
+        RecentQuickConnectionRow {
+            title: format_endpoint(&endpoint),
+            username: self.username.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            jump_hosts: self
+                .jump_hosts
+                .iter()
+                .map(|jump| RecentQuickConnectionJumpRow {
+                    host: jump.host.clone(),
+                    port: jump.port,
+                    username: jump.username.clone(),
+                    auth_method: "auto".to_owned(),
+                })
+                .collect(),
+            last_used_at: self.last_used_at,
+        }
+    }
+
     /// The identity `recentKey` uses: the endpoint and the jump endpoints.
     fn key(&self) -> String {
         let jumps = self
@@ -218,31 +284,168 @@ pub fn add_recent_quick_connect_target(
 
 /// Reads the remembered targets, newest first.
 ///
-/// A missing file is an empty history. An unreadable file is an error. A file
-/// that is not the expected array, or that holds entries this version cannot
-/// use, contributes only its usable entries.
+/// The shared `app_meta` row wins. When it was never written, the history
+/// file older versions kept is read instead. A missing row and a missing file
+/// are an empty history; entries this version cannot use are dropped.
 pub fn load_recent_quick_connect_targets() -> Result<Vec<RecentQuickConnectTarget>, String> {
-    load_at(&history_path()?)
+    match crate::db::get() {
+        Ok(database) => {
+            load_recent_quick_connect_targets_from_db(database, history_path().ok().as_deref())
+        }
+        Err(_) => load_at(&history_path()?),
+    }
+}
+
+/// Reads the remembered targets from `database`, newest first, falling back to
+/// `legacy_path` when the shared row was never written.
+pub fn load_recent_quick_connect_targets_from_db(
+    database: &Database,
+    legacy_path: Option<&Path>,
+) -> Result<Vec<RecentQuickConnectTarget>, String> {
+    database.read(|connection| read_from_db(connection, legacy_path))
 }
 
 /// Records `target` as just used and returns the stored list.
 pub fn record_recent_quick_connect_target(
     target: &RecentQuickConnectTarget,
 ) -> Result<Vec<RecentQuickConnectTarget>, String> {
-    record_at(&history_path()?, target)
+    match crate::db::get() {
+        Ok(database) => record_recent_quick_connect_target_in_db(
+            database,
+            target,
+            history_path().ok().as_deref(),
+        ),
+        Err(_) => record_at(&history_path()?, target),
+    }
+}
+
+/// Records `target` in `database` as just used and returns the stored list.
+///
+/// The read, the update and the write share one transaction. A legacy file is
+/// read only when the shared row does not exist yet, and the merged list is
+/// then stored under the shared key.
+pub fn record_recent_quick_connect_target_in_db(
+    database: &Database,
+    target: &RecentQuickConnectTarget,
+    legacy_path: Option<&Path>,
+) -> Result<Vec<RecentQuickConnectTarget>, String> {
+    ensure_recordable(target)?;
+    database.write(|transaction| record_in_db(transaction, target, legacy_path))
 }
 
 /// Forgets one remembered target and returns the stored list.
 pub fn forget_recent_quick_connect_target(
     target: &RecentQuickConnectTarget,
 ) -> Result<Vec<RecentQuickConnectTarget>, String> {
-    forget_at(&history_path()?, target)
+    match crate::db::get() {
+        Ok(database) => forget_recent_quick_connect_target_in_db(
+            database,
+            target,
+            history_path().ok().as_deref(),
+        ),
+        Err(_) => forget_at(&history_path()?, target),
+    }
+}
+
+/// Forgets one remembered target in `database` and returns the stored list.
+pub fn forget_recent_quick_connect_target_in_db(
+    database: &Database,
+    target: &RecentQuickConnectTarget,
+    legacy_path: Option<&Path>,
+) -> Result<Vec<RecentQuickConnectTarget>, String> {
+    database.write(|transaction| forget_in_db(transaction, target, legacy_path))
 }
 
 /// Forgets every remembered target, leaving saved profiles and saved recents
 /// alone.
 pub fn clear_recent_quick_connect_targets() -> Result<(), String> {
-    clear_at(&history_path()?)
+    match crate::db::get() {
+        Ok(database) => {
+            clear_recent_quick_connect_targets_in_db(database, history_path().ok().as_deref())
+        }
+        Err(_) => clear_at(&history_path()?),
+    }
+}
+
+/// Forgets every remembered target in `database` by storing the empty list.
+///
+/// The shared row is written, never deleted, so a later read cannot fall back
+/// to a stale history file. `legacy_path` is accepted for symmetry with the
+/// other helpers: clearing does not depend on the file, so a missing or
+/// unreadable one cannot block it.
+pub fn clear_recent_quick_connect_targets_in_db(
+    database: &Database,
+    legacy_path: Option<&Path>,
+) -> Result<(), String> {
+    database.write(|transaction| clear_in_db(transaction, legacy_path))
+}
+
+/// Reads the shared row, or the history file when the row was never written.
+///
+/// A row that exists but does not parse is an empty list: it is not a reason
+/// to resurrect the stale file it replaced.
+fn read_from_db(
+    connection: &Connection,
+    legacy_path: Option<&Path>,
+) -> Result<Vec<RecentQuickConnectTarget>, String> {
+    let Some(raw) = meta::get_raw(connection, FRONTEND_RECENT_QUICK_CONNECTIONS_KEY)? else {
+        return match legacy_path {
+            Some(path) => load_at(path),
+            None => Ok(Vec::new()),
+        };
+    };
+    Ok(match serde_json::from_str::<Value>(&raw) {
+        Ok(value) => parse_value(&value),
+        Err(_) => Vec::new(),
+    })
+}
+
+/// Writes the list as the WebView's `RecentQuickConnection` array under the
+/// shared key. Clearing writes the empty array instead of deleting the row.
+fn save_to_db(connection: &Connection, recents: &[RecentQuickConnectTarget]) -> Result<(), String> {
+    let value = serde_json::to_value(
+        recents
+            .iter()
+            .map(RecentQuickConnectTarget::stored_row)
+            .collect::<Vec<RecentQuickConnectionRow>>(),
+    )
+    .map_err(|error| format!("Failed to serialize the recent quick connections: {error}"))?;
+    crate::frontend_state::write_value(
+        connection,
+        FRONTEND_RECENT_QUICK_CONNECTIONS_STATE_KEY,
+        &value,
+    )
+}
+
+fn record_in_db(
+    connection: &Connection,
+    target: &RecentQuickConnectTarget,
+    legacy_path: Option<&Path>,
+) -> Result<Vec<RecentQuickConnectTarget>, String> {
+    let recents = read_from_db(connection, legacy_path)?;
+    let next = add_recent_quick_connect_target(&recents, target);
+    save_to_db(connection, &next)?;
+    Ok(next)
+}
+
+fn forget_in_db(
+    connection: &Connection,
+    target: &RecentQuickConnectTarget,
+    legacy_path: Option<&Path>,
+) -> Result<Vec<RecentQuickConnectTarget>, String> {
+    let recents = read_from_db(connection, legacy_path)?;
+    let next = remove_recent_quick_connect_target(&recents, target);
+    // A target that was already gone needs no rewrite, so a stale read cannot
+    // replace an entry another writer stored in the meantime.
+    if next.len() == recents.len() {
+        return Ok(next);
+    }
+    save_to_db(connection, &next)?;
+    Ok(next)
+}
+
+fn clear_in_db(connection: &Connection, _legacy_path: Option<&Path>) -> Result<(), String> {
+    save_to_db(connection, &[])
 }
 
 /// Removes the entry with the same endpoint and jump endpoints. The label and
@@ -350,12 +553,22 @@ fn ensure_recordable(target: &RecentQuickConnectTarget) -> Result<(), String> {
 }
 
 fn parse(bytes: &[u8]) -> Vec<RecentQuickConnectTarget> {
-    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(bytes) else {
+    match serde_json::from_slice::<Value>(bytes) {
+        Ok(value) => parse_value(&value),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Reads the usable entries out of a JSON array, whether the WebView or an
+/// older history file wrote it. Extra fields such as `title`, `authMethod` and
+/// `privateKeyPath` are ignored, so nothing secret survives the conversion.
+fn parse_value(value: &Value) -> Vec<RecentQuickConnectTarget> {
+    let Value::Array(items) = value else {
         return Vec::new();
     };
     items
-        .into_iter()
-        .filter_map(|item| serde_json::from_value(item).ok())
+        .iter()
+        .filter_map(|item| serde_json::from_value(item.clone()).ok())
         .filter(RecentQuickConnectTarget::is_valid)
         .take(QUICK_CONNECT_RECENTS_LIMIT)
         .collect()

@@ -1,9 +1,12 @@
 //! The recent-command list kept in `app_meta`, for the clients that have no
 //! `localStorage`.
 //!
-//! The row holds the same camelCase JSON array the WebView writes under
-//! [`RECENT_COMMANDS_STORAGE_KEY`], so an upgraded Tauri client reads what a
-//! native client recorded and the backup and sync code keeps working.
+//! The row holds the same camelCase JSON array the WebView writes, under the
+//! `frontend.recent_commands` key of the shared frontend-state contract, so an
+//! upgraded Tauri client reads what a native client recorded and the backup
+//! and sync code keeps working. A row written under the old
+//! [`RECENT_COMMANDS_STORAGE_KEY`] is read until the first new write replaces
+//! it.
 
 use super::recent::{
     ExecutedCommand, RECENT_COMMANDS_STORAGE_KEY, RecentCommand, add_recent_command,
@@ -11,6 +14,7 @@ use super::recent::{
 };
 use crate::db::Database;
 use crate::db::meta;
+use crate::frontend_state::FRONTEND_RECENT_COMMANDS_KEY;
 use rusqlite::Connection;
 
 /// Reads the recent commands as the database keeps them.
@@ -34,7 +38,12 @@ pub fn record_recent_command_in_db(
 /// This is synchronous and reads the shared database, so callers on the UI
 /// thread must move it to a blocking worker; [`load_recent_commands`] does.
 fn read_recent_commands(connection: &Connection) -> Result<Vec<RecentCommand>, String> {
-    let raw = meta::get_raw(connection, RECENT_COMMANDS_STORAGE_KEY)?;
+    let raw = match meta::get_raw(connection, FRONTEND_RECENT_COMMANDS_KEY)? {
+        Some(raw) => Some(raw),
+        // A row an older native client wrote stays readable until the next
+        // write moves the list to the shared key.
+        None => meta::get_raw(connection, RECENT_COMMANDS_STORAGE_KEY)?,
+    };
     Ok(parse_recent_commands(raw.as_deref()))
 }
 
@@ -51,13 +60,9 @@ fn record_recent_command_at(
     // A run without a command text leaves the stored list alone, as the
     // WebView's version does.
     if next != current {
-        let encoded = serde_json::to_string(&next)
+        let value = serde_json::to_value(&next)
             .map_err(|error| format!("Failed to encode recent commands: {error}"))?;
-        meta::put_raw(
-            connection,
-            RECENT_COMMANDS_STORAGE_KEY,
-            Some(encoded.as_str()),
-        )?;
+        crate::frontend_state::write_value(connection, "recentCommands", &value)?;
     }
     Ok(next)
 }
@@ -80,7 +85,8 @@ pub async fn record_recent_command(
 #[cfg(test)]
 mod tests {
     use super::{
-        RECENT_COMMANDS_STORAGE_KEY, load_recent_commands_from_db, record_recent_command_in_db,
+        FRONTEND_RECENT_COMMANDS_KEY, RECENT_COMMANDS_STORAGE_KEY, load_recent_commands_from_db,
+        record_recent_command_in_db,
     };
     use crate::command_library::recent::{ExecutedCommand, RECENT_COMMANDS_LIMIT};
     use crate::db::Database;
@@ -126,7 +132,7 @@ mod tests {
         // A fresh read sees the same camelCase JSON the WebView writes.
         assert_eq!(load_recent_commands_from_db(&database).unwrap(), saved);
         let raw = database
-            .read(|connection| meta::get_raw(connection, RECENT_COMMANDS_STORAGE_KEY))
+            .read(|connection| meta::get_raw(connection, FRONTEND_RECENT_COMMANDS_KEY))
             .unwrap()
             .expect("a stored list");
         assert!(raw.contains("\"commandText\":\"git status\""), "{raw}");
@@ -217,6 +223,72 @@ mod tests {
         let before = load_recent_commands_from_db(&database).unwrap();
         let after = record_recent_command_in_db(&database, executed("   ", None, 20)).unwrap();
         assert_eq!(after, before);
+    }
+
+    #[test]
+    fn a_legacy_row_is_read_until_the_next_write_moves_the_list() {
+        let database = database();
+        database
+            .write(|connection| {
+                meta::put_raw(
+                    connection,
+                    RECENT_COMMANDS_STORAGE_KEY,
+                    Some(
+                        r#"[{"id":"legacy","commandText":"uptime","lastUsedAt":10,"useCount":1}]"#,
+                    ),
+                )
+            })
+            .unwrap();
+
+        let commands = load_recent_commands_from_db(&database).unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].command_text, "uptime");
+
+        let saved = record_recent_command_in_db(&database, executed("whoami", None, 20)).unwrap();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].command_text, "whoami");
+        assert_eq!(saved[1].command_text, "uptime");
+
+        let raw = database
+            .read(|connection| meta::get_raw(connection, FRONTEND_RECENT_COMMANDS_KEY))
+            .unwrap()
+            .expect("the merged list is stored under the shared key");
+        assert!(raw.contains("\"uptime\""), "{raw}");
+        assert!(raw.contains("\"whoami\""), "{raw}");
+    }
+
+    #[test]
+    fn the_shared_row_wins_over_the_legacy_row_even_when_it_is_empty() {
+        let database = database();
+        database
+            .write(|connection| {
+                meta::put_raw(
+                    connection,
+                    RECENT_COMMANDS_STORAGE_KEY,
+                    Some(
+                        r#"[{"id":"legacy","commandText":"uptime","lastUsedAt":10,"useCount":1}]"#,
+                    ),
+                )?;
+                meta::put_raw(
+                    connection,
+                    FRONTEND_RECENT_COMMANDS_KEY,
+                    Some(
+                        r#"[{"id":"shared","commandText":"whoami","lastUsedAt":20,"useCount":1}]"#,
+                    ),
+                )
+            })
+            .unwrap();
+
+        let commands = load_recent_commands_from_db(&database).unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].command_text, "whoami");
+
+        // An empty shared list is a deliberate clear, not a missing row, so
+        // the legacy list must not come back.
+        database
+            .write(|connection| meta::put_raw(connection, FRONTEND_RECENT_COMMANDS_KEY, Some("[]")))
+            .unwrap();
+        assert_eq!(load_recent_commands_from_db(&database).unwrap(), Vec::new());
     }
 
     #[test]

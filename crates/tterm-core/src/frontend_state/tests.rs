@@ -353,3 +353,136 @@ fn values_that_no_longer_parse_read_as_missing() {
         .unwrap();
     assert!(!database.read(read_all).unwrap().contains_key("sftpView"));
 }
+
+#[test]
+fn read_value_uses_the_whitelisted_key_and_reports_an_unknown_one() {
+    let database = Database::open_in_memory().unwrap();
+    let stored = json!([{"host": "db"}]);
+    database
+        .write(|connection| meta::set(connection, FRONTEND_RECENT_QUICK_CONNECTIONS_KEY, &stored))
+        .unwrap();
+
+    let value = database
+        .read(|connection| read_value(connection, "recentQuickConnections"))
+        .unwrap();
+    assert_eq!(value, Some(stored));
+
+    let missing = database
+        .read(|connection| read_value(connection, "recentCommands"))
+        .unwrap();
+    assert_eq!(missing, None);
+
+    let error = database
+        .read(|connection| read_value(connection, "anything"))
+        .unwrap_err();
+    assert!(error.contains("anything"), "{error}");
+}
+
+#[test]
+fn read_value_reports_a_stored_value_with_the_wrong_shape_as_missing() {
+    let database = Database::open_in_memory().unwrap();
+    database
+        .write(|connection| {
+            meta::set(
+                connection,
+                FRONTEND_RECENT_COMMANDS_KEY,
+                &json!("not a list"),
+            )
+        })
+        .unwrap();
+
+    assert_eq!(
+        database
+            .read(|connection| read_value(connection, "recentCommands"))
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn write_value_replaces_the_row_and_leaves_the_migration_markers_alone() {
+    let database = Database::open_in_memory().unwrap();
+    database
+        .write(|connection| write_value(connection, "recentCommands", &json!([{"id": "one"}])))
+        .unwrap();
+    database
+        .write(|connection| write_value(connection, "recentCommands", &json!([{"id": "two"}])))
+        .unwrap();
+
+    let stored = database
+        .read(|connection| meta::get_raw(connection, FRONTEND_RECENT_COMMANDS_KEY))
+        .unwrap()
+        .expect("the row is still there");
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).unwrap(),
+        json!([{"id": "two"}])
+    );
+    database
+        .read(|connection| {
+            assert!(!meta::contains(connection, MIGRATED_KEY)?);
+            assert!(!meta::contains(
+                connection,
+                "frontend.synced.recent_commands"
+            )?);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn write_value_rejects_an_unknown_key_and_a_value_with_the_wrong_shape() {
+    let database = Database::open_in_memory().unwrap();
+    let error = database
+        .write(|connection| write_value(connection, "anything", &json!(1)))
+        .unwrap_err();
+    assert!(error.contains("anything"), "{error}");
+
+    let error = database
+        .write(|connection| write_value(connection, "recentCommands", &json!({"not": "a list"})))
+        .unwrap_err();
+    assert!(error.contains("recentCommands"), "{error}");
+    assert!(
+        database
+            .read(|connection| meta::get_raw(connection, FRONTEND_RECENT_COMMANDS_KEY))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn is_migrated_follows_the_marker() {
+    let database = Database::open_in_memory().unwrap();
+    assert!(!database.read(is_migrated).unwrap());
+
+    database
+        .write(|connection| migrate(connection, &HashMap::new()))
+        .unwrap();
+    assert!(database.read(is_migrated).unwrap());
+}
+
+#[test]
+fn has_legacy_user_data_needs_a_row_in_one_of_the_older_stores() {
+    let database = Database::open_in_memory().unwrap();
+    assert!(!database.read(has_legacy_user_data).unwrap());
+
+    for statement in [
+        "INSERT INTO profiles (id, position, data) VALUES ('p1', 0, '{\"name\":\"db\"}')",
+        "INSERT INTO saved_commands (id, name, command_text, created_at, updated_at) \
+         VALUES ('c1', 'ls', 'ls', 0, 0)",
+        "INSERT INTO custom_themes (id, position, data) VALUES ('t1', 0, '{}')",
+        "INSERT INTO proxies (id, position, data) VALUES ('x1', 0, '{}')",
+    ] {
+        let seeded = Database::open_in_memory().unwrap();
+        seeded
+            .write(|connection| {
+                connection
+                    .execute(statement, [])
+                    .map_err(|error| format!("Failed to seed a test row: {error}"))?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(seeded.read(has_legacy_user_data).unwrap(), "{statement}");
+    }
+
+    assert!(!database.read(has_legacy_user_data).unwrap());
+}

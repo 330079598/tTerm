@@ -30,16 +30,21 @@ use std::collections::{BTreeMap, HashMap};
 const MIGRATED_KEY: &str = "frontend.migrated";
 const MIGRATION_VERSION: u32 = 1;
 
+/// The `app_meta` key the WebView keeps the recent commands under.
+pub const FRONTEND_RECENT_COMMANDS_KEY: &str = "frontend.recent_commands";
+/// The `app_meta` key the WebView keeps the recent quick connections under.
+pub const FRONTEND_RECENT_QUICK_CONNECTIONS_KEY: &str = "frontend.recent_quick_connections";
+
 /// The command key, its `app_meta` key and the row last synced to localStorage.
 const STATE_KEYS: [(&str, &str, &str); 9] = [
     (
         "recentCommands",
-        "frontend.recent_commands",
+        FRONTEND_RECENT_COMMANDS_KEY,
         "frontend.synced.recent_commands",
     ),
     (
         "recentQuickConnections",
-        "frontend.recent_quick_connections",
+        FRONTEND_RECENT_QUICK_CONNECTIONS_KEY,
         "frontend.synced.recent_quick_connections",
     ),
     (
@@ -82,10 +87,10 @@ const STATE_KEYS: [(&str, &str, &str); 9] = [
 /// The keys an old or new backup's `frontendState` carries. The backup format
 /// keeps only these five; the other user data is stored but not backed up.
 pub(crate) const BACKUP_KEYS: [(&str, &str); 5] = [
-    ("recentCommands", "frontend.recent_commands"),
+    ("recentCommands", FRONTEND_RECENT_COMMANDS_KEY),
     (
         "recentQuickConnections",
-        "frontend.recent_quick_connections",
+        FRONTEND_RECENT_QUICK_CONNECTIONS_KEY,
     ),
     ("recentProfiles", "frontend.recent_profiles"),
     ("sftpColumnWidths", "frontend.sftp_column_widths"),
@@ -298,6 +303,54 @@ fn acknowledge_synced_value(
         ));
     }
     store_fingerprint(connection, key, value)
+}
+
+/// Reads one value by its command key, for the clients that share these rows
+/// instead of going through the WebView's sync commands.
+pub fn read_value(connection: &Connection, key: &str) -> Result<Option<Value>, String> {
+    let storage_key =
+        state_key(key).ok_or_else(|| format!("Unknown frontend state key '{key}'."))?;
+    stored_value(connection, key, storage_key)
+}
+
+/// Writes one value by its command key.
+///
+/// This is the same whitelist and shape check the WebView's write command
+/// uses: a key outside the whitelist or a value of the wrong type is rejected,
+/// an existing row is replaced in place and never deleted, and neither
+/// `frontend.migrated` nor a `frontend.synced.*` fingerprint is touched.
+pub fn write_value(connection: &Connection, key: &str, value: &Value) -> Result<(), String> {
+    write_synced_value(connection, key, value)
+}
+
+/// Reads one value from the app database.
+pub fn load_value(key: &str) -> Result<Option<Value>, String> {
+    crate::db::read(|connection| read_value(connection, key))
+}
+
+/// Writes one value to the app database.
+pub fn save_value(key: &str, value: &Value) -> Result<(), String> {
+    crate::db::write(|transaction| write_value(transaction, key, value))
+}
+
+/// Whether the localStorage values were already handed over.
+pub fn is_migrated(connection: &Connection) -> Result<bool, String> {
+    meta::contains(connection, MIGRATED_KEY)
+}
+
+/// Whether the database holds user data an older version wrote, so a first
+/// start cannot assume an empty install.
+pub fn has_legacy_user_data(connection: &Connection) -> Result<bool, String> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM profiles) \
+             OR EXISTS(SELECT 1 FROM saved_commands) \
+             OR EXISTS(SELECT 1 FROM custom_themes) \
+             OR EXISTS(SELECT 1 FROM proxies)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(crate::db::sql_error("Failed to read user data"))
 }
 
 pub(crate) fn backup_state_for_app() -> Result<Value, String> {

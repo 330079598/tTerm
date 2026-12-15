@@ -5,10 +5,15 @@ use serde_json::Value;
 
 use super::{
     QUICK_CONNECT_RECENTS_FILE, QUICK_CONNECT_RECENTS_LIMIT, RecentQuickConnectJump,
-    RecentQuickConnectTarget, add_recent_quick_connect_target, clear_at, clear_with, forget_at,
-    forget_with, load_at, record_at, remove_recent_quick_connect_target, save_with,
+    RecentQuickConnectTarget, add_recent_quick_connect_target, clear_at,
+    clear_recent_quick_connect_targets_in_db, clear_with, forget_at, forget_with, load_at,
+    load_recent_quick_connect_targets_from_db, record_at, record_recent_quick_connect_target_in_db,
+    remove_recent_quick_connect_target, save_with,
 };
 use crate::connections::quick_connect::{JumpHostConnection, QuickConnection};
+use crate::db::Database;
+use crate::db::meta;
+use crate::frontend_state::FRONTEND_RECENT_QUICK_CONNECTIONS_KEY;
 
 /// A unique directory under the system temporary directory, removed on drop.
 struct TestDirectory {
@@ -512,4 +517,210 @@ fn an_invalid_first_target_does_not_create_the_history() {
         record_at(&path, &rejected).expect_err("the endpoint is not usable");
         assert!(!path.exists(), "{} created the history", rejected.label());
     }
+}
+
+#[test]
+fn the_database_keeps_the_web_views_recent_quick_connection_shape() {
+    let database = Database::open_in_memory().expect("open an in-memory database");
+    let connection = QuickConnection {
+        title: "root@db".to_owned(),
+        username: "root".to_owned(),
+        host: "db".to_owned(),
+        port: 2222,
+        private_key_path: Some("~/.ssh/id_ed25519".to_owned()),
+        agent_forward: Some(true),
+        keepalive_interval_secs: Some(30),
+        keepalive_count_max: Some(4),
+        jump_hosts: Some(vec![JumpHostConnection {
+            host: "bastion".to_owned(),
+            port: 2200,
+            username: "ops".to_owned(),
+            auth_method: "key".to_owned(),
+            private_key_path: Some("~/.ssh/bastion".to_owned()),
+        }]),
+    };
+    let target = RecentQuickConnectTarget::from_connection(&connection, 7);
+
+    let stored = record_recent_quick_connect_target_in_db(&database, &target, None)
+        .expect("record the target");
+    assert_eq!(stored, vec![target.clone()]);
+
+    let raw = database
+        .read(|connection| meta::get_raw(connection, FRONTEND_RECENT_QUICK_CONNECTIONS_KEY))
+        .expect("read the shared row")
+        .expect("the shared row exists");
+    let value: Value = serde_json::from_str(&raw).expect("parse the shared row");
+    let item = &value[0];
+    assert_eq!(item["title"], "root@db:2222");
+    assert_eq!(item["lastUsedAt"], 7);
+    let mut keys: Vec<&str> = item
+        .as_object()
+        .expect("an entry object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "host",
+            "jumpHosts",
+            "lastUsedAt",
+            "port",
+            "title",
+            "username"
+        ]
+    );
+    let jump = &item["jumpHosts"][0];
+    let mut jump_keys: Vec<&str> = jump
+        .as_object()
+        .expect("a jump host object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    jump_keys.sort_unstable();
+    assert_eq!(jump_keys, ["authMethod", "host", "port", "username"]);
+    assert_eq!(jump["authMethod"], "auto");
+    for forbidden in [
+        "privateKey",
+        "private_key",
+        "password",
+        "passphrase",
+        "keepalive",
+        "agentForward",
+        "~/.ssh",
+    ] {
+        assert!(
+            !raw.contains(forbidden),
+            "{forbidden} reached the shared row"
+        );
+    }
+    database
+        .read(|connection| {
+            assert!(!meta::contains(connection, "frontend.migrated")?);
+            assert!(!meta::contains(
+                connection,
+                "frontend.synced.recent_quick_connections"
+            )?);
+            Ok(())
+        })
+        .expect("read the migration markers");
+
+    assert_eq!(
+        load_recent_quick_connect_targets_from_db(&database, None).expect("read the list back"),
+        vec![target]
+    );
+}
+
+#[test]
+fn reading_the_database_accepts_web_view_entries_without_their_extra_fields() {
+    let database = Database::open_in_memory().expect("open an in-memory database");
+    let authored = serde_json::json!([
+        {
+            "title": "root@db",
+            "username": "root",
+            "host": "db",
+            "port": 22,
+            "privateKeyPath": "~/.ssh/id_ed25519",
+            "agentForward": true,
+            "keepaliveIntervalSecs": 30,
+            "keepaliveCountMax": 4,
+            "jumpHosts": [{
+                "host": "bastion",
+                "port": 2200,
+                "username": "ops",
+                "authMethod": "key",
+                "privateKeyPath": "~/.ssh/bastion"
+            }],
+            "lastUsedAt": 7
+        },
+        {"title": "bad", "username": "", "host": "bad", "port": 22, "lastUsedAt": 1},
+        {"username": "root", "host": "web", "port": 22, "lastUsedAt": 3}
+    ]);
+    database
+        .write(|connection| meta::set(connection, FRONTEND_RECENT_QUICK_CONNECTIONS_KEY, &authored))
+        .expect("store the WebView's list");
+
+    let loaded = load_recent_quick_connect_targets_from_db(&database, None)
+        .expect("read the WebView's list");
+    let bastion = jump("ops", "bastion", 2200);
+    assert_eq!(
+        loaded,
+        vec![
+            target_via_jump("root", "db", 22, &bastion, 7),
+            target("root", "web", 22, 3),
+        ],
+        "the unusable entry is dropped and the extra fields are ignored"
+    );
+
+    let jump_host = &loaded[0]
+        .connection()
+        .jump_hosts
+        .expect("the jump host is kept")[0];
+    assert_eq!(jump_host.auth_method, "auto");
+    assert_eq!(jump_host.private_key_path, None);
+}
+
+#[test]
+fn a_legacy_history_file_is_read_until_the_first_database_write() {
+    let directory = TestDirectory::new();
+    let path = directory.history();
+    record_at(&path, &target("root", "legacy", 22, 1)).expect("seed the history file");
+    let database = Database::open_in_memory().expect("open an in-memory database");
+
+    assert_eq!(
+        load_recent_quick_connect_targets_from_db(&database, Some(&path))
+            .expect("read the fallback file"),
+        vec![target("root", "legacy", 22, 1)]
+    );
+
+    let stored = record_recent_quick_connect_target_in_db(
+        &database,
+        &target("root", "db", 22, 2),
+        Some(&path),
+    )
+    .expect("record into the database");
+    assert_eq!(
+        stored,
+        vec![target("root", "db", 22, 2), target("root", "legacy", 22, 1)],
+        "recording keeps the entry the file supplied"
+    );
+
+    let raw = database
+        .read(|connection| meta::get_raw(connection, FRONTEND_RECENT_QUICK_CONNECTIONS_KEY))
+        .expect("read the shared row")
+        .expect("recording writes the shared row");
+    assert!(raw.contains("\"legacy\""), "{raw}");
+    assert!(raw.contains("\"db\""), "{raw}");
+
+    assert_eq!(
+        load_recent_quick_connect_targets_from_db(&database, Some(&path))
+            .expect("read the shared row"),
+        stored,
+        "the shared row wins over the file it replaced"
+    );
+}
+
+#[test]
+fn clearing_the_database_stores_an_empty_list_and_does_not_fall_back() {
+    let directory = TestDirectory::new();
+    let path = directory.history();
+    record_at(&path, &target("root", "legacy", 22, 1)).expect("seed the history file");
+    let database = Database::open_in_memory().expect("open an in-memory database");
+    record_recent_quick_connect_target_in_db(&database, &target("root", "db", 22, 2), Some(&path))
+        .expect("record into the database");
+
+    clear_recent_quick_connect_targets_in_db(&database, Some(&path)).expect("clear the list");
+
+    let raw = database
+        .read(|connection| meta::get_raw(connection, FRONTEND_RECENT_QUICK_CONNECTIONS_KEY))
+        .expect("read the shared row")
+        .expect("clearing keeps the row");
+    assert_eq!(raw, "[]", "clearing writes the empty array");
+    assert!(
+        load_recent_quick_connect_targets_from_db(&database, Some(&path))
+            .expect("read the cleared list")
+            .is_empty(),
+        "the legacy file must not come back after a clear"
+    );
 }
