@@ -15,6 +15,7 @@ translation_keys! {
     WORKSPACE_PANE_ZOOMED => "workspace.paneZoomed",
     WORKSPACE_UNSPLIT => "workspace.unsplit",
     CONTEXT_NEW_TAB => "contextMenu.newTab",
+    CONTEXT_COLLAPSE_TAB => "contextMenu.collapseTab",
     CONTEXT_SPLIT_RIGHT => "contextMenu.splitRight",
     CONTEXT_SPLIT_DOWN => "contextMenu.splitDown",
     CONTEXT_CLOSE_TAB => "contextMenu.closeTab",

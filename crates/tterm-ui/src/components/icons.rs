@@ -150,3 +150,5 @@ pub const PLUG_ZAP: &[u8] = include_bytes!("../../assets/icons/plug-zap.svg");
 pub const USB: &[u8] = include_bytes!("../../assets/icons/usb.svg");
 pub const WRENCH: &[u8] = include_bytes!("../../assets/icons/wrench.svg");
 pub const GITHUB: &[u8] = include_bytes!("../../assets/icons/github.svg");
+/// OneTab-style funnel icon (`funnel` in lucide-react), used for collapsed tabs.
+pub const FUNNEL: &[u8] = include_bytes!("../../assets/icons/funnel.svg");

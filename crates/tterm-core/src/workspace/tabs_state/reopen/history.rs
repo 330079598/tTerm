@@ -2,7 +2,7 @@
 
 use super::{ClosedLayout, PaneAnchor};
 use crate::workspace::pane_templates::shape_of_tree;
-use crate::workspace::tab::{Tab, is_session_tab};
+use crate::workspace::tab::{Tab, TabType, is_session_tab};
 use crate::workspace::tab_groups::{
     PaneNode, SplitDirection, SplitOrientation, TabGroup, get_pane_ids, remove_panes,
 };
@@ -12,13 +12,35 @@ use serde_json::{Map, Value};
 pub const CLOSED_TABS_LIMIT: usize = 20;
 
 /// A session snapshot without an allocated id or active flag.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ClosedTab(Map<String, Value>);
 
 impl ClosedTab {
     /// Reads a snapshot field without exposing mutable duplicate state.
     pub fn field(&self, key: &str) -> Option<&Value> {
         self.0.get(key)
+    }
+
+    /// Wraps fields read back from storage, whether this client wrote them.
+    pub fn from_map(map: Map<String, Value>) -> Self {
+        Self(map)
+    }
+
+    /// The tab this snapshot opens again, without its id and nothing focused.
+    pub fn to_tab(&self) -> Option<Tab> {
+        let mut tab: Tab = serde_json::from_value(Value::Object(self.0.clone())).ok()?;
+        tab.set_is_active(false);
+        Some(tab)
+    }
+
+    /// The title the user saw when the tab closed, or an empty one it never had.
+    pub fn title(&self) -> &str {
+        self.field("title").and_then(Value::as_str).unwrap_or("")
+    }
+
+    /// The kind of tab the snapshot holds, or `None` when it saved none.
+    pub fn tab_type(&self) -> Option<TabType> {
+        serde_json::from_value(self.field("type")?.clone()).ok()
     }
 }
 

@@ -6,6 +6,8 @@
 
 /// Requests that open a singleton app page, from `src/lib/appNavigation.ts`.
 pub mod app_navigation;
+/// Collapsed tab sets, from `src/lib/collapsedTabs.ts`.
+pub mod collapsed_tabs;
 /// The shells a local tab can start, the default among them and the lists a
 /// new tab shows, from `src/lib/localShells.ts`.
 pub mod local_shells;

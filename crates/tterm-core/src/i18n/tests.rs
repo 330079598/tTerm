@@ -89,6 +89,7 @@ fn every_gpui_key_exists_in_both_languages() {
         .iter()
         .chain(keys::about::ALL)
         .chain(keys::broadcast::ALL)
+        .chain(keys::collapsed_tabs::ALL)
         .chain(keys::command_library::ALL)
         .chain(keys::composer::ALL)
         .chain(keys::connection::ALL)

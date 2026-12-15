@@ -9,6 +9,7 @@
 use super::scrollback::{self, SavedScrollback, ScrollbackSnapshot};
 use crate::core::blocking::run_blocking;
 use crate::db::meta;
+use crate::workspace::collapsed_tabs::{self, CollapsedSet};
 use rusqlite::Connection;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -70,9 +71,25 @@ fn write(connection: &Connection, sets: Value) -> Result<(), String> {
     }
 }
 
+/// The sets a stored value holds, with whatever no longer makes sense left out.
+pub fn read_collapsed_tabs(value: &Value) -> Vec<CollapsedSet> {
+    collapsed_tabs::parse_collapsed_sets(value)
+}
+
+/// The value stored for `sets`, in the JSON shape both clients read.
+pub fn write_collapsed_tabs(sets: &[CollapsedSet]) -> Value {
+    serde_json::to_value(sets).unwrap_or_else(|_| Value::Array(Vec::new()))
+}
+
 /// The tabs put away, the newest set first; an empty list when there are none.
 pub async fn load_collapsed_tabs_service() -> Result<Value, String> {
     run_blocking(|| crate::db::read(read)).await
+}
+
+/// The tabs put away as typed sets, the newest set first; empty when there are
+/// none, and without the sets that no longer make sense.
+pub async fn load_collapsed_sets_service() -> Result<Vec<CollapsedSet>, String> {
+    Ok(read_collapsed_tabs(&load_collapsed_tabs_service().await?))
 }
 
 /// Replaces the tabs put away with `sets`, and deletes the terminal content
@@ -84,6 +101,12 @@ pub async fn save_collapsed_tabs_service(sets: Value) -> Result<(), String> {
         scrollback::prune(&content_dir()?, &keep)
     })
     .await
+}
+
+/// Replaces the tabs put away with `sets`, and deletes the terminal content
+/// of the tabs no longer among them.
+pub async fn save_collapsed_sets_service(sets: Vec<CollapsedSet>) -> Result<(), String> {
+    save_collapsed_tabs_service(write_collapsed_tabs(&sets)).await
 }
 
 /// Keeps what the terminals of tabs being put away showed, each under its key.
@@ -154,6 +177,25 @@ mod tests {
         let keys = content_keys(&sets);
         assert_eq!(keys.len(), 2);
         assert!(keys.contains("a") && keys.contains("b"));
+    }
+
+    #[test]
+    fn typed_sets_read_and_write_the_stored_shape() {
+        let saved = json!([{
+            "id": "s",
+            "collapsedAt": 3,
+            "groups": [{
+                "id": "g",
+                "tabs": [{ "type": "terminal", "title": "a" }],
+                "contentKeys": [null],
+                "shape": { "type": "pane" },
+                "activeIndex": 0,
+            }],
+        }]);
+        let sets = read_collapsed_tabs(&saved);
+        assert_eq!(sets.len(), 1);
+        assert_eq!(write_collapsed_tabs(&sets), saved);
+        assert_eq!(read_collapsed_tabs(&json!("not a list")), Vec::new());
     }
 
     #[test]

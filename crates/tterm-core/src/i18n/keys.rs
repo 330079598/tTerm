@@ -20,6 +20,7 @@ macro_rules! translation_keys {
 
 pub mod about;
 pub mod broadcast;
+pub mod collapsed_tabs;
 pub mod command_library;
 pub mod composer;
 pub mod connection;

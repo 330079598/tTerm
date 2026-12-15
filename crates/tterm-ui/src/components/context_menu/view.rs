@@ -1,8 +1,8 @@
 use super::placement::PlacedMenu;
 use super::{ContextMenu, MenuIcon, PartStyle};
 use crate::components::icons::{
-    BOT, CLIPBOARD_PASTE, COPY, DOWNLOAD, EXTERNAL_LINK, FILE_DOWN, HIGHLIGHTER, LINK, PENCIL,
-    PLUS, ROTATE_CCW, SEARCH, STAR, UPLOAD, X, icon,
+    BOT, CLIPBOARD_PASTE, COPY, DOWNLOAD, EXTERNAL_LINK, FILE_DOWN, FUNNEL, HIGHLIGHTER, LINK,
+    PENCIL, PLUS, ROTATE_CCW, SEARCH, STAR, UPLOAD, X, icon,
 };
 use crate::components::surface::{css_color, css_opacity, shadow_lg, surface};
 use gpui_kit::{
@@ -147,6 +147,7 @@ impl ContextMenu {
                 MenuIcon::Link => LINK,
                 MenuIcon::Upload => UPLOAD,
                 MenuIcon::Download => DOWNLOAD,
+                MenuIcon::CollapseTab => FUNNEL,
             };
             row = row.child(
                 self.part(

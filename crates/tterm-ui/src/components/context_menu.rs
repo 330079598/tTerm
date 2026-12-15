@@ -39,6 +39,7 @@ pub enum MenuIcon {
     Link,
     Upload,
     Download,
+    CollapseTab,
 }
 
 /// A menu row or separator. Shortcut labels are supplied by the caller's keymap.

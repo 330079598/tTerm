@@ -6,6 +6,7 @@ use gpui_kit::{
     VisualTestContext, div, point, px, size,
 };
 use std::cell::RefCell;
+use std::sync::Arc;
 
 fn actions() -> Vec<MenuAction> {
     (0..5)
@@ -484,7 +485,7 @@ fn chinese_label_wraps_and_expands_row_from_its_minimum_height(cx: &mut TestAppC
 
 /// Every variant a row can name. A new icon that lands without a glyph, or
 /// without a row that reserves space for it, fails the test below.
-const EVERY_MENU_ICON: [MenuIcon; 16] = [
+const EVERY_MENU_ICON: [MenuIcon; 17] = [
     MenuIcon::Plus,
     MenuIcon::Reopen,
     MenuIcon::Close,
@@ -501,6 +502,7 @@ const EVERY_MENU_ICON: [MenuIcon; 16] = [
     MenuIcon::Link,
     MenuIcon::Upload,
     MenuIcon::Download,
+    MenuIcon::CollapseTab,
 ];
 
 #[gpui_kit::test]
@@ -535,4 +537,28 @@ fn every_menu_icon_variant_reserves_a_drawn_glyph_in_its_row(cx: &mut TestAppCon
         assert_eq!(glyph.size.width, px(16.0), "{icon:?} must draw at 16px");
         assert_eq!(glyph.size.height, px(16.0), "{icon:?} must draw at 16px");
     }
+}
+
+/// The collapse row draws the one glyph this crate owns, so a missing or
+/// malformed funnel document would leave that row's icon slot blank.
+#[test]
+fn funnel_icon_is_a_parseable_lucide_svg() {
+    let bytes = crate::components::icons::FUNNEL;
+    assert!(!bytes.is_empty(), "the funnel icon is not empty");
+    let text = std::str::from_utf8(bytes).expect("the funnel icon is UTF-8");
+    assert!(
+        text.starts_with("<!-- lucide-react 1.48.0 -->"),
+        "the funnel icon keeps its lucide-react provenance"
+    );
+    assert!(
+        text.contains("<path d=\"M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7"),
+        "the funnel icon keeps the lucide path"
+    );
+    assert!(
+        text.contains("stroke=\"currentColor\"") && text.trim_end().ends_with("</svg>"),
+        "the funnel icon is a one-color SVG document"
+    );
+    gpui_kit::SvgRenderer::new(Arc::new(()))
+        .parse_svg(bytes)
+        .expect("the funnel icon parses");
 }
