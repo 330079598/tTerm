@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::sync::mpsc::{self, UnboundedReceiver};
+use tterm_core::db::client_lock::ClientLockGuard;
 use tterm_core::events::{AppEvent, EventSink};
 use tterm_core::identity::AppIdentity;
 use tterm_core::paths::AppPaths;
@@ -12,6 +13,7 @@ use tterm_core::services::app::AppLevelServices;
 use tterm_core::services::session::SessionServices;
 use tterm_core::services::sftp::SftpServices;
 use tterm_core::services::shared::SharedServices;
+use tterm_core::ssh::secret_store::types::SecretStoreState;
 use tterm_platform::launch::LaunchRequest;
 use tterm_platform::native::badge::NativeAppBadge;
 use tterm_platform::native::drag::NativeFileDrag;
@@ -32,6 +34,7 @@ use crate::terminal_demo::window::native_bridge::{self, PlatformAdapters, Produc
 
 pub(super) mod exit;
 mod platform;
+pub(super) mod startup_checks;
 
 /// Services and the runtime that keeps their background work alive.
 pub(crate) struct GpuiRuntime {
@@ -45,6 +48,9 @@ pub(crate) struct GpuiRuntime {
     pub(super) _runtime: tokio::runtime::Runtime,
     /// The single-instance lock and listener, kept for the whole process.
     pub(super) _instance: Option<SingleInstanceGuard>,
+    /// The config directory's client lock, held for the whole process so the
+    /// Tauri build cannot open the same database.
+    pub(super) _client_lock: Option<ClientLockGuard>,
 }
 
 /// Whether this process owns the application or handed its launch to the owner.
@@ -68,6 +74,9 @@ pub(super) enum StartupFailureKind {
     /// Another copy already owns the application and the lock could not be
     /// taken or reached.
     SingleInstance,
+    /// Another client, such as the Tauri version, holds the config
+    /// directory's lock and has to be closed before this version can start.
+    OtherClientRunning,
 }
 
 /// A startup failure, with the folders the error window offers to open.
@@ -128,44 +137,18 @@ impl EventSink for GpuiEventSink {
 /// launch claims the identifier before the database or migrations are touched.
 pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
     tterm_core::identity::install_app_version(env!("CARGO_PKG_VERSION"));
-    #[cfg(debug_assertions)]
-    let identifier = debug_identifier(std::env::var_os("TTERM_GPUI_CHECK_INSTANCE"))?;
-    #[cfg(not(debug_assertions))]
-    let identifier = IDENTIFIER.to_owned();
-    let paths = match runtime_paths(&identifier) {
-        Ok(paths) => Arc::new(paths),
-        Err(message) => {
-            return Ok(Startup::Failed(StartupFailure::without_paths(
-                StartupFailureKind::ConfigDir,
-                message,
-            )));
-        }
+    let identifier = launch_identifier()?;
+    let paths = match resolve_paths(&identifier) {
+        Ok(paths) => paths,
+        Err(failure) => return Ok(Startup::Failed(failure)),
     };
-    // Installed before anything can panic, so the report already names the log
-    // folder the error window shows.
-    tterm_core::crash_log::install_panic_hook(paths.log_dir.clone());
-    let (instance, second_launch) = if single_instance {
-        match acquire_single_instance(
-            &identifier,
-            &paths.cache_dir,
-            launch_arguments(),
-            launch_directory(),
-        ) {
-            Ok(SingleInstanceOutcome::Forwarded) => return Ok(Startup::Forwarded),
-            Ok(SingleInstanceOutcome::Primary(mut guard)) => {
-                let receiver = guard.take_receiver();
-                (Some(guard), receiver)
-            }
-            Err(message) => {
-                return Ok(Startup::Failed(StartupFailure::at_paths(
-                    StartupFailureKind::SingleInstance,
-                    message,
-                    &paths,
-                )));
-            }
-        }
-    } else {
-        (None, None)
+    let (instance, second_launch) = match claim_identifier(&identifier, &paths, single_instance) {
+        Ok(InstanceClaim::Forwarded) => return Ok(Startup::Forwarded),
+        Ok(InstanceClaim::Claimed {
+            guard,
+            second_launch,
+        }) => (guard, second_launch),
+        Err(failure) => return Ok(Startup::Failed(failure)),
     };
     if let Err(message) = tterm_core::config::paths::init_config_dir(&paths) {
         return Ok(Startup::Failed(StartupFailure::at_paths(
@@ -174,25 +157,21 @@ pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
             &paths,
         )));
     }
-
+    let mut startup_warnings = Vec::new();
+    // The lock follows the config directory and precedes the database, so the
+    // two clients can never open one database at the same time.
+    let client_lock = match startup_checks::acquire_gpui_client_lock(
+        &paths,
+        single_instance,
+        &mut startup_warnings,
+    ) {
+        Ok(lock) => lock,
+        Err(failure) => return Ok(Startup::Failed(failure)),
+    };
     // The order below matches the Tauri client's setup hook: the maintenance
     // passes recoverable problems record a warning, and only a database that
     // cannot open stops the launch.
-    let mut startup_warnings = Vec::new();
-    if let Err(error) = tterm_core::updater::cleanup_stale_pending_update_files(paths.as_ref()) {
-        record_startup_warning(
-            &mut startup_warnings,
-            "Failed to clean stale update cache files",
-            &error,
-        );
-    }
-    if let Err(error) = tterm_core::backup::remote::clear_downloads() {
-        record_startup_warning(
-            &mut startup_warnings,
-            "Failed to clear WebDAV downloads",
-            &error,
-        );
-    }
+    recover_before_database(&paths, &mut startup_warnings);
     if let Err(message) = tterm_core::db::init() {
         return Ok(Startup::Failed(StartupFailure::at_paths(
             StartupFailureKind::Database,
@@ -200,62 +179,26 @@ pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
             &paths,
         )));
     }
-    if let Err(error) = tterm_core::migrate::migrate_legacy_config_files(&paths.data_dir) {
-        record_startup_warning(
-            &mut startup_warnings,
-            "Failed to migrate legacy config files",
-            &error,
-        );
-    }
-    if let Err(error) = tterm_core::db::legacy_import::import_legacy_json_files() {
-        record_startup_warning(
-            &mut startup_warnings,
-            "Failed to import JSON data into the database",
-            &error,
-        );
-    }
-    if let Err(error) = tterm_core::db::legacy_import::import_settings_files() {
-        record_startup_warning(
-            &mut startup_warnings,
-            "Failed to move settings files into the database",
-            &error,
-        );
-    }
+    import_legacy_data(&paths, &mut startup_warnings);
 
     let identity = Arc::new(AppIdentity {
         identifier,
         name: "tTerm GPUI Dev".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     });
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(tterm_core::core::runtime::tokio_worker_threads())
-        .enable_all()
-        .build()
-    {
+    let runtime = match background_runtime(&paths) {
         Ok(runtime) => runtime,
-        Err(error) => {
-            return Ok(Startup::Failed(StartupFailure::at_paths(
-                StartupFailureKind::Runtime,
-                format!("Failed to start the background runtime: {error}"),
-                &paths,
-            )));
-        }
+        Err(failure) => return Ok(Startup::Failed(failure)),
     };
 
     let (sender, event_rx) = mpsc::unbounded_channel();
     let events: Arc<dyn EventSink> = Arc::new(GpuiEventSink { sender });
-    let (adapters, bridge) = native_bridge::production_platform();
-    let secrets = tterm_core::ssh::secret_store::types::SecretStoreState::new();
-    let services = build_services(
-        Arc::clone(&paths),
-        Arc::clone(&identity),
-        events,
-        runtime.handle().clone(),
-        Some(adapters),
-        secrets.clone(),
-        ServiceOverrides::default(),
-    );
+    let secrets = SecretStoreState::new();
+    let (services, bridge) = production_services(&paths, &identity, events, &runtime, &secrets);
     secrets.initialize(identity.as_ref(), &paths.data_dir);
+    // The database is open and the secret store is ready, so the one-time
+    // recovery point and the transition warning can run.
+    startup_checks::run_post_db_startup_checks(&secrets, &mut startup_warnings);
     if let Err(error) = tterm_core::migrate::remove_retired_files(&paths.data_dir) {
         record_startup_warning(
             &mut startup_warnings,
@@ -276,7 +219,160 @@ pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
         startup_warnings,
         _runtime: runtime,
         _instance: instance,
+        _client_lock: client_lock,
     })))
+}
+
+/// The application identifier this launch uses.
+///
+/// Debug builds read `TTERM_GPUI_CHECK_INSTANCE`, so a numbered test instance
+/// never shares the installed application's single-instance lock.
+#[cfg(debug_assertions)]
+fn launch_identifier() -> Result<String, String> {
+    debug_identifier(std::env::var_os("TTERM_GPUI_CHECK_INSTANCE"))
+}
+
+/// The application identifier this launch uses. A release build has no
+/// override, so it always names the installed application.
+#[cfg(not(debug_assertions))]
+fn launch_identifier() -> Result<String, String> {
+    Ok(IDENTIFIER.to_owned())
+}
+
+/// Resolves the folders this launch uses and installs the panic hook, which
+/// runs before anything else can panic so the report already names the log
+/// folder the error window shows.
+fn resolve_paths(identifier: &str) -> Result<Arc<AppPaths>, StartupFailure> {
+    let paths = Arc::new(runtime_paths(identifier).map_err(|message| {
+        StartupFailure::without_paths(StartupFailureKind::ConfigDir, message)
+    })?);
+    tterm_core::crash_log::install_panic_hook(paths.log_dir.clone());
+    Ok(paths)
+}
+
+/// What the single-instance handshake decided for this launch.
+enum InstanceClaim {
+    /// A running copy owns the identifier; this launch's request went to it.
+    Forwarded,
+    /// This launch owns the identifier and keeps the guard for its lifetime.
+    Claimed {
+        guard: Option<SingleInstanceGuard>,
+        second_launch: Option<UnboundedReceiver<SecondInstanceMessage>>,
+    },
+}
+
+/// Claims the identifier for an ordinary launch, or forwards the request to
+/// the copy that already owns it.
+fn claim_identifier(
+    identifier: &str,
+    paths: &AppPaths,
+    single_instance: bool,
+) -> Result<InstanceClaim, StartupFailure> {
+    if !single_instance {
+        return Ok(InstanceClaim::Claimed {
+            guard: None,
+            second_launch: None,
+        });
+    }
+    match acquire_single_instance(
+        identifier,
+        &paths.cache_dir,
+        launch_arguments(),
+        launch_directory(),
+    ) {
+        Ok(SingleInstanceOutcome::Forwarded) => Ok(InstanceClaim::Forwarded),
+        Ok(SingleInstanceOutcome::Primary(mut guard)) => {
+            let second_launch = guard.take_receiver();
+            Ok(InstanceClaim::Claimed {
+                guard: Some(guard),
+                second_launch,
+            })
+        }
+        Err(message) => Err(StartupFailure::at_paths(
+            StartupFailureKind::SingleInstance,
+            message,
+            paths,
+        )),
+    }
+}
+
+/// Runs the maintenance passes that only touch files, recording every problem
+/// they recover from.
+fn recover_before_database(paths: &AppPaths, startup_warnings: &mut Vec<String>) {
+    if let Err(error) = tterm_core::updater::cleanup_stale_pending_update_files(paths) {
+        record_startup_warning(
+            startup_warnings,
+            "Failed to clean stale update cache files",
+            &error,
+        );
+    }
+    if let Err(error) = tterm_core::backup::remote::clear_downloads() {
+        record_startup_warning(startup_warnings, "Failed to clear WebDAV downloads", &error);
+    }
+}
+
+/// Moves the files and settings an older version kept outside the database
+/// into it, so every later pass reads one source.
+fn import_legacy_data(paths: &AppPaths, startup_warnings: &mut Vec<String>) {
+    if let Err(error) = tterm_core::migrate::migrate_legacy_config_files(&paths.data_dir) {
+        record_startup_warning(
+            startup_warnings,
+            "Failed to migrate legacy config files",
+            &error,
+        );
+    }
+    if let Err(error) = tterm_core::db::legacy_import::import_legacy_json_files() {
+        record_startup_warning(
+            startup_warnings,
+            "Failed to import JSON data into the database",
+            &error,
+        );
+    }
+    if let Err(error) = tterm_core::db::legacy_import::import_settings_files() {
+        record_startup_warning(
+            startup_warnings,
+            "Failed to move settings files into the database",
+            &error,
+        );
+    }
+}
+
+/// The multi-threaded runtime every service and the window's background work
+/// run on.
+fn background_runtime(paths: &AppPaths) -> Result<tokio::runtime::Runtime, StartupFailure> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(tterm_core::core::runtime::tokio_worker_threads())
+        .enable_all()
+        .build()
+        .map_err(|error| {
+            StartupFailure::at_paths(
+                StartupFailureKind::Runtime,
+                format!("Failed to start the background runtime: {error}"),
+                paths,
+            )
+        })
+}
+
+/// Builds the service graph with the production platform adapters, together
+/// with the bridge the application thread owns.
+fn production_services(
+    paths: &Arc<AppPaths>,
+    identity: &Arc<AppIdentity>,
+    events: Arc<dyn EventSink>,
+    runtime: &tokio::runtime::Runtime,
+    secrets: &SecretStoreState,
+) -> (Arc<AppServices>, ProductionBridge) {
+    let (adapters, bridge) = native_bridge::production_platform();
+    let services = build_services(
+        Arc::clone(paths),
+        Arc::clone(identity),
+        events,
+        runtime.handle().clone(),
+        Some(adapters),
+        secrets.clone(),
+        ServiceOverrides::default(),
+    );
+    (services, bridge)
 }
 
 /// Records a non-fatal startup problem in the log and in the window's warning
@@ -519,6 +615,7 @@ fn build_test_runtime(
         startup_warnings: Vec::new(),
         _runtime: runtime,
         _instance: None,
+        _client_lock: None,
     }
 }
 

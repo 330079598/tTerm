@@ -97,6 +97,7 @@ pub fn run() {
         startup_warnings,
         _runtime,
         _instance,
+        _client_lock,
     } = match runtime::start(single_instance) {
         Ok(Startup::Forwarded) => return,
         Ok(Startup::Ready(runtime)) => *runtime,
@@ -121,6 +122,9 @@ pub fn run() {
     window::production::run_window(command, services, events, bridge, startup_warnings);
     tterm_core::session_log::shutdown(&session_log);
     drop(_runtime);
+    // Release the client lock before the single-instance lock, so a relaunch
+    // of either build can take both again.
+    drop(_client_lock);
     // Release the single-instance lock before a relaunch tries to take it.
     drop(_instance);
     if runtime::exit::restart_requested() {

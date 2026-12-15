@@ -10,6 +10,7 @@
     "configDirDesc": "The configuration folder could not be created or read.",
     "runtimeDesc": "The app's background services could not start.",
     "singleInstanceDesc": "Another copy of tTerm is already running.",
+    "otherClientRunningDesc": "Another tTerm client is already using this data folder. Close it (such as the Tauri version) before starting this version.",
     "dataDir": "Data folder",
     "logDir": "Log folder",
     "openDataDir": "Open data folder",
@@ -18,7 +19,8 @@
     "warningTitle": "Startup warnings",
     "warningDismiss": "Dismiss",
     "warningsSummary_one": "{{count}} startup warning",
-    "warningsSummary_other": "{{count}} startup warnings"
+    "warningsSummary_other": "{{count}} startup warnings",
+    "transitionSkippedWarning": "Some UI preferences stored in browser localStorage from a pre-transition Tauri version have not been migrated yet. You can run the transition Tauri release once to carry them over, or continue with defaults for those preferences."
   },
   "scrollbackSetting": {
     "open": "Scrollback settings",

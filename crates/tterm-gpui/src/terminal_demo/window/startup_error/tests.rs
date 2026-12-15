@@ -13,10 +13,14 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{Context, Entity, MouseButton, TestAppContext, VisualTestContext};
 use tterm_core::config::AppConfig;
+use tterm_core::db::Database;
+use tterm_core::db::client_lock::{ClientKind, acquire_client_lock};
+use tterm_core::db::meta;
 use tterm_core::events::AppEvent;
 use tterm_core::i18n::catalogue::CatalogueError;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::language::Language;
+use tterm_core::paths::AppPaths;
 use tterm_platform::PlatformFuture;
 use tterm_platform::open::{ApplicationChoice, OpenTargets};
 use tterm_ui::components::toast::ToastEntry;
@@ -30,17 +34,21 @@ use crate::locale::{Locale, LocaleGlobal};
 use crate::terminal_demo::binding::SessionManager;
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::keymap::{KeymapRouter, encoder_config};
+use crate::terminal_demo::runtime::startup_checks::{
+    TRANSITION_NOTICE_DISMISSED_KEY, acquire_gpui_client_lock, check_transition_migration_warning,
+};
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 use crate::terminal_demo::window::Prototype;
 use crate::terminal_demo::window::launch::PrototypeStartup;
 use crate::terminal_demo::window::session_workspace;
 
 /// Every step a failed launch can report, so the loop below cannot miss one.
-const KINDS: [StartupFailureKind; 4] = [
+const KINDS: [StartupFailureKind; 5] = [
     StartupFailureKind::ConfigDir,
     StartupFailureKind::Database,
     StartupFailureKind::Runtime,
     StartupFailureKind::SingleInstance,
+    StartupFailureKind::OtherClientRunning,
 ];
 
 fn failure(kind: StartupFailureKind) -> StartupFailure {
@@ -115,6 +123,182 @@ fn the_banner_summary_counts_the_warnings() {
 
     let chinese = Locale::new(Language::Zh);
     assert_eq!(banner_summary(&chinese, 2), "2 条启动警告");
+}
+
+#[test]
+fn the_other_client_guidance_says_which_folder_is_busy_in_both_languages() {
+    let english = StartupErrorText::resolve(Language::En);
+    let chinese = StartupErrorText::resolve(Language::Zh);
+
+    let english_guidance = english.guidance(StartupFailureKind::OtherClientRunning);
+    let chinese_guidance = chinese.guidance(StartupFailureKind::OtherClientRunning);
+    assert!(
+        english_guidance.contains("data folder"),
+        "the guidance says which folder is busy: {english_guidance}"
+    );
+    assert!(
+        english_guidance.contains("Tauri"),
+        "the guidance names the client to close: {english_guidance}"
+    );
+    assert!(
+        chinese_guidance.contains("数据文件夹"),
+        "the Chinese guidance says which folder is busy: {chinese_guidance}"
+    );
+    assert_ne!(
+        english_guidance, chinese_guidance,
+        "the guidance follows the interface language"
+    );
+}
+
+/// The folders one test owns, without the process-wide configuration.
+fn temp_paths(root: &std::path::Path) -> AppPaths {
+    AppPaths {
+        config_dir: root.join("config"),
+        data_dir: root.join("data"),
+        local_data_dir: root.join("local"),
+        cache_dir: root.join("cache"),
+        log_dir: root.join("logs"),
+        download_dir: None,
+        temp_dir: root.join("temp"),
+    }
+}
+
+#[test]
+fn a_held_config_lock_is_the_other_client_failure() {
+    let root = tempfile::tempdir().expect("create a temporary directory");
+    let paths = temp_paths(root.path());
+    let mut warnings = Vec::new();
+    let tauri_lock = acquire_client_lock(&paths.config_dir, ClientKind::Tauri, "0.8.2")
+        .expect("locking a writable directory is not an I/O error")
+        .expect("the Tauri client takes the free lock");
+
+    let failure = acquire_gpui_client_lock(&paths, true, &mut warnings)
+        .expect_err("a held lock must stop the GPUI client");
+
+    assert_eq!(failure.kind, StartupFailureKind::OtherClientRunning);
+    assert_eq!(failure.data_dir.as_deref(), Some(paths.data_dir.as_path()));
+    assert!(
+        failure.message.contains("tauri"),
+        "the message names the running client: {}",
+        failure.message
+    );
+    assert!(
+        warnings.is_empty(),
+        "a conflict is the window's message, not a warning"
+    );
+
+    drop(tauri_lock);
+    let gpui_lock = acquire_gpui_client_lock(&paths, true, &mut warnings)
+        .expect("a free lock is not a failure")
+        .expect("the GPUI client takes the lock once it is free");
+    assert!(
+        gpui_lock
+            .path()
+            .ends_with(tterm_core::db::client_lock::CLIENT_LOCK_FILE),
+        "the guard holds the shared lock file: {:?}",
+        gpui_lock.path()
+    );
+}
+
+#[test]
+fn a_disposable_run_takes_no_client_lock() {
+    let root = tempfile::tempdir().expect("create a temporary directory");
+    let paths = temp_paths(root.path());
+    let mut warnings = Vec::new();
+
+    let lock = acquire_gpui_client_lock(&paths, false, &mut warnings)
+        .expect("a disposable run never fails on the lock");
+
+    assert!(lock.is_none());
+    assert!(
+        !paths.config_dir.exists(),
+        "the lock must not create the config directory"
+    );
+    assert!(warnings.is_empty());
+}
+
+/// A database that holds one saved profile, the user data an older Tauri
+/// version left behind.
+fn database_with_profile() -> Database {
+    let database = Database::open_in_memory().expect("open the in-memory database");
+    database
+        .write(|connection| {
+            connection
+                .execute(
+                    "INSERT INTO profiles (id, position, data) VALUES ('p1', 0, '{}')",
+                    [],
+                )
+                .map(|_| ())
+                .map_err(|error| format!("insert the profile: {error}"))
+        })
+        .expect("the fixture profile is stored");
+    database
+}
+
+#[test]
+fn a_fresh_database_has_no_transition_warning() {
+    let database = Database::open_in_memory().expect("open the in-memory database");
+
+    let warning = database
+        .read(|connection| check_transition_migration_warning(connection, Language::En))
+        .expect("the check reads a fresh database");
+
+    assert_eq!(warning, None, "a fresh install has nothing to migrate");
+}
+
+#[test]
+fn user_data_without_the_migration_marker_warns_in_both_languages() {
+    let database = database_with_profile();
+
+    let english = database
+        .read(|connection| check_transition_migration_warning(connection, Language::En))
+        .expect("the check reads the database")
+        .expect("user data without the marker needs the transition release");
+    let chinese = database
+        .read(|connection| check_transition_migration_warning(connection, Language::Zh))
+        .expect("the check reads the database")
+        .expect("user data without the marker needs the transition release");
+
+    assert!(english.contains("localStorage"), "{english}");
+    assert!(chinese.contains("localStorage"), "{chinese}");
+    assert_ne!(
+        english, chinese,
+        "the warning follows the interface language"
+    );
+}
+
+#[test]
+fn a_migrated_database_has_no_transition_warning() {
+    let database = database_with_profile();
+    database
+        .write(|connection| {
+            meta::set(
+                connection,
+                "frontend.migrated",
+                &serde_json::json!({ "version": 1 }),
+            )
+        })
+        .expect("mark the frontend state migrated");
+
+    let warning = database
+        .read(|connection| check_transition_migration_warning(connection, Language::En))
+        .expect("the check reads the database");
+
+    assert_eq!(warning, None, "the transition release already ran");
+}
+
+#[test]
+fn a_dismissed_transition_notice_has_no_warning() {
+    let database = database_with_profile();
+    database
+        .write(|connection| meta::set(connection, TRANSITION_NOTICE_DISMISSED_KEY, &true))
+        .expect("record the dismissed notice");
+
+    let warning = database
+        .read(|connection| check_transition_migration_warning(connection, Language::En))
+        .expect("the check reads the database");
+
+    assert_eq!(warning, None, "the user acknowledged the notice");
 }
 
 /// The platform opener a test controls: it records paths, or fails on purpose.

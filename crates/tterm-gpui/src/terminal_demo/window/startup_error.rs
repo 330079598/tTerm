@@ -112,6 +112,7 @@ struct StartupErrorText {
     database: String,
     runtime: String,
     single_instance: String,
+    other_client_running: String,
     data_dir: String,
     log_dir: String,
     open_data_dir: String,
@@ -166,6 +167,12 @@ impl StartupErrorText {
                 keys::startup::SINGLE_INSTANCE_DESC,
                 &text.single_instance,
             ),
+            other_client_running: translated(
+                catalogue,
+                language,
+                keys::startup::OTHER_CLIENT_RUNNING_DESC,
+                &text.other_client_running,
+            ),
             data_dir: translated(catalogue, language, keys::startup::DATA_DIR, &text.data_dir),
             log_dir: translated(catalogue, language, keys::startup::LOG_DIR, &text.log_dir),
             open_data_dir: translated(
@@ -188,6 +195,8 @@ impl StartupErrorText {
                 .to_string(),
             runtime: "The app's background services could not start.".to_string(),
             single_instance: "Another copy of tTerm is already running.".to_string(),
+            other_client_running: "Another tTerm client is already using this data folder. Close it (such as the Tauri version) before starting this version."
+                .to_string(),
             data_dir: "Data folder".to_string(),
             log_dir: "Log folder".to_string(),
             open_data_dir: "Open data folder".to_string(),
@@ -203,6 +212,7 @@ impl StartupErrorText {
             StartupFailureKind::Database => &self.database,
             StartupFailureKind::Runtime => &self.runtime,
             StartupFailureKind::SingleInstance => &self.single_instance,
+            StartupFailureKind::OtherClientRunning => &self.other_client_running,
         }
     }
 }
