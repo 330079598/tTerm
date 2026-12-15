@@ -16,8 +16,10 @@ use tterm_core::connections::quick_connect::{
 use tterm_core::connections::quick_connect_recents::{
     QUICK_CONNECT_RECENTS_FILE, RecentQuickConnectJump, RecentQuickConnectTarget,
 };
+use tterm_core::db::meta;
 use tterm_core::events::ssh::{AuthUsedPayload, SshConnectionProgressPayload, SshEvent};
 use tterm_core::events::terminal::TerminalEvent;
+use tterm_core::frontend_state::FRONTEND_RECENT_QUICK_CONNECTIONS_KEY;
 use tterm_core::paths::AppPaths;
 use tterm_core::profiles::launch::{SavedProfileSummary, SavedSshProfileSummary};
 use tterm_core::profiles::storage::{get_profile, upsert_profile};
@@ -1719,23 +1721,37 @@ fn write_disk_history(config_dir: &std::path::Path, history: &str) {
         .expect("write the synthetic quick-connect history");
 }
 
+/// The history file older versions wrote. Only the fallback tests seed it.
 fn quick_history_path(config_dir: &std::path::Path) -> PathBuf {
     config_dir.join(QUICK_CONNECT_RECENTS_FILE)
 }
 
-fn read_quick_history(path: &std::path::Path) -> Option<Vec<RecentQuickConnectTarget>> {
+/// Reads the legacy history an isolated run falls back to while the shared row
+/// is absent.
+fn read_legacy_quick_history(path: &std::path::Path) -> Option<Vec<RecentQuickConnectTarget>> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
-/// Waits until the isolated history file lists exactly `expected`
-/// `(host, port)` pairs in that order, and returns what was stored.
-fn wait_for_quick_history(
-    path: &std::path::Path,
-    expected: &[(&str, u16)],
-) -> Vec<RecentQuickConnectTarget> {
+/// The raw shared `app_meta` row, or `None` when no write reached the database.
+fn read_quick_history_raw() -> Option<String> {
+    tterm_core::db::read(|connection| {
+        meta::get_raw(connection, FRONTEND_RECENT_QUICK_CONNECTIONS_KEY)
+    })
+    .expect("read the shared quick history row")
+}
+
+/// Reads the quick history the launcher stores in `app_meta`. A missing row
+/// and unusable JSON are `None`.
+fn read_quick_history() -> Option<Vec<RecentQuickConnectTarget>> {
+    serde_json::from_str(&read_quick_history_raw()?).ok()
+}
+
+/// Waits until the shared row lists exactly `expected` `(host, port)` pairs in
+/// that order, and returns what was stored.
+fn wait_for_quick_history(expected: &[(&str, u16)]) -> Vec<RecentQuickConnectTarget> {
     let deadline = Instant::now() + RECENT_WAIT;
     loop {
-        if let Some(targets) = read_quick_history(path)
+        if let Some(targets) = read_quick_history()
             && targets
                 .iter()
                 .map(|target| (target.host.as_str(), target.port))
@@ -1746,36 +1762,85 @@ fn wait_for_quick_history(
         assert!(
             Instant::now() < deadline,
             "quick history never became {expected:?}; it stores {:?}",
-            read_quick_history(path)
+            read_quick_history()
         );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
 
-/// The history may hold an endpoint and its jump endpoints, never a key path,
+/// The shared row holds the WebView's `RecentQuickConnection` shape: the
+/// endpoint, its title, its jump endpoints and the time, never a key path,
 /// password or authentication method.
-fn assert_quick_history_is_whitelisted(path: &std::path::Path) {
-    let bytes = fs::read(path).expect("read the quick history file");
-    let text = String::from_utf8_lossy(&bytes);
-    assert!(
-        !text.contains("never-stored"),
-        "a quick history must not carry a key path"
-    );
-    let entries: serde_json::Value =
-        serde_json::from_slice(&bytes).expect("the quick history is JSON");
-    for entry in entries.as_array().expect("the quick history is an array") {
-        let mut keys: Vec<String> = entry
-            .as_object()
-            .expect("a quick history entry is an object")
-            .keys()
-            .cloned()
-            .collect();
-        keys.sort();
-        assert_eq!(
-            keys,
-            ["host", "lastUsedAt", "port", "username"].map(String::from),
-            "only whitelisted fields are stored"
+fn assert_quick_history_is_whitelisted() {
+    let raw = read_quick_history_raw().expect("the shared quick history row exists");
+    for forbidden in [
+        "never-stored",
+        "privateKeyPath",
+        "private_key_path",
+        "password",
+        "passphrase",
+        "keepalive",
+        "agentForward",
+    ] {
+        assert!(
+            !raw.contains(forbidden),
+            "{forbidden} reached the shared quick history row"
         );
+    }
+    let entries: serde_json::Value =
+        serde_json::from_str(&raw).expect("the shared quick history row is JSON");
+    for entry in entries
+        .as_array()
+        .expect("the shared quick history row is an array")
+    {
+        let object = entry
+            .as_object()
+            .expect("a shared quick history entry is an object");
+        for key in object.keys() {
+            assert!(
+                [
+                    "host",
+                    "jumpHosts",
+                    "lastUsedAt",
+                    "port",
+                    "title",
+                    "username"
+                ]
+                .contains(&key.as_str()),
+                "only the WebView's fields are stored, not {key}"
+            );
+        }
+        let endpoint = QuickConnectEndpoint {
+            username: object["username"].as_str().map(str::to_owned),
+            host: object["host"]
+                .as_str()
+                .expect("the entry names its host")
+                .to_owned(),
+            port: object["port"].as_u64().map(|port| port as u16),
+        };
+        let title = object["title"].as_str().expect("the entry carries a title");
+        assert_eq!(
+            title,
+            format_endpoint(&endpoint),
+            "the entry's title matches its endpoint"
+        );
+        assert!(
+            object["lastUsedAt"].is_i64(),
+            "the entry carries the time it was used"
+        );
+        if let Some(jumps) = object.get("jumpHosts") {
+            for jump in jumps.as_array().expect("the jump hosts are an array") {
+                let jump = jump.as_object().expect("a jump host is an object");
+                let mut keys: Vec<&str> = jump.keys().map(String::as_str).collect();
+                keys.sort_unstable();
+                assert_eq!(
+                    keys,
+                    ["authMethod", "host", "port", "username"],
+                    "only the jump endpoint is stored"
+                );
+                assert_eq!(jump["authMethod"], "auto");
+            }
+        }
     }
 }
 
@@ -1947,10 +2012,10 @@ fn reopening_recent_reads_the_replaced_history_from_the_isolated_config_director
 }
 
 /// Drives the production window handler from synthetic progress events to the
-/// real quick-history file, then reads that file back through the Recent menu.
-/// The endpoints are bound loopback ports that never answer, so no remote host
-/// is contacted and neither the personal config nor the personal database is
-/// read.
+/// shared `frontend.recent_quick_connections` row, then reads that row back
+/// through the Recent menu. The endpoints are bound loopback ports that never
+/// answer, so no remote host is contacted and neither the personal config nor
+/// the personal database is read.
 #[gpui_kit::test]
 fn a_ready_quick_connection_is_written_once_and_reappears_in_the_recent_menu(
     cx: &mut TestAppContext,
@@ -1966,10 +2031,10 @@ fn a_ready_quick_connection_is_written_once_and_reappears_in_the_recent_menu(
     tterm_core::config::paths::init_config_dir(&paths)
         .expect("initialize the isolated config directory");
     tterm_core::db::init().expect("open the isolated database");
-    let config_dir = tterm_core::config::paths::ensure_config_dir()
-        .expect("create the isolated config directory");
-    let history = quick_history_path(&config_dir);
-    assert!(!history.exists(), "the child starts with no quick history");
+    assert!(
+        read_quick_history_raw().is_none(),
+        "the child starts with no shared quick history row"
+    );
 
     let (_failed_listener, failed_port) = local_endpoint();
     let (_cancelled_listener, cancelled_port) = local_endpoint();
@@ -1984,7 +2049,6 @@ fn a_ready_quick_connection_is_written_once_and_reappears_in_the_recent_menu(
         visual,
         &harness.root,
         harness._runtime.services.as_ref(),
-        &history,
         failed_port,
         cancelled_port,
     );
@@ -1992,14 +2056,12 @@ fn a_ready_quick_connection_is_written_once_and_reappears_in_the_recent_menu(
         visual,
         &harness.root,
         harness._runtime.services.as_ref(),
-        &history,
         first_port,
     );
     assert_reused_target_moves_to_front(
         visual,
         &harness.root,
         harness._runtime.services.as_ref(),
-        &history,
         second_port,
         first_port,
     );
@@ -2019,7 +2081,7 @@ fn a_ready_quick_connection_is_written_once_and_reappears_in_the_recent_menu(
 /// A failed, ended or automatically retried quick attempt keeps no claim, so a
 /// ready that arrives afterwards neither adds a row nor reorders the stored
 /// ones. A fresh explicit connection afterwards still writes and still lands
-/// first, which proves the untouched file was the one the recorder would have
+/// first, which proves the untouched row was the one the recorder would have
 /// changed.
 #[gpui_kit::test]
 fn a_failed_or_retried_quick_attempt_cannot_write_a_late_ready(cx: &mut TestAppContext) {
@@ -2034,10 +2096,10 @@ fn a_failed_or_retried_quick_attempt_cannot_write_a_late_ready(cx: &mut TestAppC
     tterm_core::config::paths::init_config_dir(&paths)
         .expect("initialize the isolated config directory");
     tterm_core::db::init().expect("open the isolated database");
-    let config_dir = tterm_core::config::paths::ensure_config_dir()
-        .expect("create the isolated config directory");
-    let history = quick_history_path(&config_dir);
-    assert!(!history.exists(), "the child starts with no quick history");
+    assert!(
+        read_quick_history_raw().is_none(),
+        "the child starts with no shared quick history row"
+    );
 
     let (_failed_listener, failed_port) = local_endpoint();
     let (_ended_listener, ended_port) = local_endpoint();
@@ -2054,7 +2116,6 @@ fn a_failed_or_retried_quick_attempt_cannot_write_a_late_ready(cx: &mut TestAppC
         visual,
         &harness.root,
         services,
-        &history,
         failed_port,
         ended_port,
     );
@@ -2062,7 +2123,6 @@ fn a_failed_or_retried_quick_attempt_cannot_write_a_late_ready(cx: &mut TestAppC
         visual,
         &harness.root,
         services,
-        &history,
         first_port,
         second_port,
         control_port,
@@ -2073,12 +2133,11 @@ fn a_failed_or_retried_quick_attempt_cannot_write_a_late_ready(cx: &mut TestAppC
 }
 
 /// A failure and an exit both consume the claim, so their late readies write
-/// no history file at all.
+/// no shared history row at all.
 fn assert_failed_and_ended_attempts_keep_no_claim(
     visual: &mut VisualTestContext,
     root: &Entity<Prototype>,
     services: &AppServices,
-    history: &std::path::Path,
     failed_port: u16,
     ended_port: u16,
 ) {
@@ -2110,8 +2169,8 @@ fn assert_failed_and_ended_attempts_keep_no_claim(
         SshConnectionProgressPayload::new("ready", "ready"),
     );
     assert!(
-        !history.exists(),
-        "a failed attempt's late ready writes nothing"
+        read_quick_history_raw().is_none(),
+        "a failed attempt's late ready writes no shared row"
     );
 
     // An exit ends the session before any ready as well.
@@ -2129,20 +2188,19 @@ fn assert_failed_and_ended_attempts_keep_no_claim(
         SshConnectionProgressPayload::new("ready", "ready"),
     );
     assert!(
-        !history.exists(),
-        "an ended session's late ready writes nothing"
+        read_quick_history_raw().is_none(),
+        "an ended session's late ready writes no shared row"
     );
 }
 
 /// Ordinary progress keeps the claim, so two fresh connections write in use
-/// order. A retry on the first endpoint then keeps no claim, leaving the file
+/// order. A retry on the first endpoint then keeps no claim, leaving the row
 /// byte for byte unchanged; the control tab's write afterwards is the barrier
 /// that proves the recorder still runs.
 fn assert_retried_attempt_cannot_reorder(
     visual: &mut VisualTestContext,
     root: &Entity<Prototype>,
     services: &AppServices,
-    history: &std::path::Path,
     first_port: u16,
     second_port: u16,
     control_port: u16,
@@ -2170,7 +2228,7 @@ fn assert_retried_attempt_cannot_reorder(
         &first_tab,
         SshConnectionProgressPayload::new("ready", "ready"),
     );
-    wait_for_quick_history(history, &[("127.0.0.1", first_port)]);
+    wait_for_quick_history(&[("127.0.0.1", first_port)]);
 
     let second_tab = open_quick_tab(visual, root, quick_connection("127.0.0.1", second_port));
     send_progress(
@@ -2180,12 +2238,9 @@ fn assert_retried_attempt_cannot_reorder(
         &second_tab,
         SshConnectionProgressPayload::new("ready", "ready"),
     );
-    wait_for_quick_history(
-        history,
-        &[("127.0.0.1", second_port), ("127.0.0.1", first_port)],
-    );
-    let stored = fs::read(history).expect("read the history before the late ready");
-    let before = read_quick_history(history).expect("parse the history before the late ready");
+    wait_for_quick_history(&[("127.0.0.1", second_port), ("127.0.0.1", first_port)]);
+    let stored = read_quick_history_raw().expect("read the shared row before the late ready");
+    let before = read_quick_history().expect("parse the shared row before the late ready");
 
     // Entering an automatic retry on the same endpoint ends this attempt too.
     let retried_tab = open_quick_tab(visual, root, quick_connection("127.0.0.1", first_port));
@@ -2213,9 +2268,9 @@ fn assert_retried_attempt_cannot_reorder(
         SshConnectionProgressPayload::new("ready", "ready"),
     );
     assert_eq!(
-        fs::read(history).expect("read the history after the late ready"),
-        stored,
-        "a retried attempt's late ready leaves the file byte for byte unchanged"
+        read_quick_history_raw().as_deref(),
+        Some(stored.as_str()),
+        "a retried attempt's late ready leaves the shared row byte for byte unchanged"
     );
 
     // The positive control: any write the late readies had queued would have
@@ -2228,20 +2283,17 @@ fn assert_retried_attempt_cannot_reorder(
         &control_tab,
         SshConnectionProgressPayload::new("ready", "ready"),
     );
-    let after = wait_for_quick_history(
-        history,
-        &[
-            ("127.0.0.1", control_port),
-            ("127.0.0.1", second_port),
-            ("127.0.0.1", first_port),
-        ],
-    );
+    let after = wait_for_quick_history(&[
+        ("127.0.0.1", control_port),
+        ("127.0.0.1", second_port),
+        ("127.0.0.1", first_port),
+    ]);
     assert_eq!(
         &after[1..],
         before.as_slice(),
         "the stored order and lastUsedAt values are untouched"
     );
-    assert_quick_history_is_whitelisted(history);
+    assert_quick_history_is_whitelisted();
 }
 
 fn quick_label_for(port: u16) -> String {
@@ -2256,7 +2308,6 @@ fn assert_failed_and_cancelled_attempts_write_nothing(
     visual: &mut VisualTestContext,
     root: &Entity<Prototype>,
     services: &AppServices,
-    history: &std::path::Path,
     failed_port: u16,
     cancelled_port: u16,
 ) {
@@ -2298,8 +2349,8 @@ fn assert_failed_and_cancelled_attempts_write_nothing(
     );
     std::thread::sleep(Duration::from_millis(150));
     assert!(
-        !history.exists(),
-        "authentication, failure and its late ready must not write the history"
+        read_quick_history_raw().is_none(),
+        "authentication, failure and its late ready must not write the shared row"
     );
 
     let cancelled_tab = open_quick_tab(visual, root, quick_connection("127.0.0.1", cancelled_port));
@@ -2318,8 +2369,8 @@ fn assert_failed_and_cancelled_attempts_write_nothing(
     );
     std::thread::sleep(Duration::from_millis(150));
     assert!(
-        !history.exists(),
-        "cancelling before ready must not write the history"
+        read_quick_history_raw().is_none(),
+        "cancelling before ready must not write the shared row"
     );
 }
 
@@ -2330,7 +2381,6 @@ fn assert_first_ready_writes_once(
     visual: &mut VisualTestContext,
     root: &Entity<Prototype>,
     services: &AppServices,
-    history: &std::path::Path,
     first_port: u16,
 ) {
     let first_tab = open_quick_tab(visual, root, quick_connection("127.0.0.1", first_port));
@@ -2341,9 +2391,9 @@ fn assert_first_ready_writes_once(
         &first_tab,
         SshConnectionProgressPayload::new("ready", "ready"),
     );
-    wait_for_quick_history(history, &[("127.0.0.1", first_port)]);
-    assert_quick_history_is_whitelisted(history);
-    let written = fs::read(history).expect("read the written history");
+    wait_for_quick_history(&[("127.0.0.1", first_port)]);
+    assert_quick_history_is_whitelisted();
+    let written = read_quick_history_raw().expect("read the shared row the first ready wrote");
 
     std::thread::sleep(Duration::from_millis(20));
     send_progress(
@@ -2377,8 +2427,8 @@ fn assert_first_ready_writes_once(
     );
     std::thread::sleep(Duration::from_millis(150));
     assert_eq!(
-        fs::read(history).expect("read the history"),
-        written,
+        read_quick_history_raw(),
+        Some(written),
         "only the first ready transition writes a target"
     );
 }
@@ -2390,7 +2440,6 @@ fn assert_reused_target_moves_to_front(
     visual: &mut VisualTestContext,
     root: &Entity<Prototype>,
     services: &AppServices,
-    history: &std::path::Path,
     second_port: u16,
     first_port: u16,
 ) {
@@ -2403,12 +2452,9 @@ fn assert_reused_target_moves_to_front(
         &second_tab,
         SshConnectionProgressPayload::new("ready", "ready"),
     );
-    wait_for_quick_history(
-        history,
-        &[("127.0.0.1", second_port), ("127.0.0.1", first_port)],
-    );
+    wait_for_quick_history(&[("127.0.0.1", second_port), ("127.0.0.1", first_port)]);
 
-    // The launcher reads the file back: the second target is newest.
+    // The launcher reads the shared row back: the second target is newest.
     click(visual, "new-shell-menu");
     open_recent_submenu(visual);
     wait_for_recent_labels(
@@ -2426,16 +2472,13 @@ fn assert_reused_target_moves_to_front(
         &reopened_tab,
         SshConnectionProgressPayload::new("ready", "ready"),
     );
-    let targets = wait_for_quick_history(
-        history,
-        &[("127.0.0.1", first_port), ("127.0.0.1", second_port)],
-    );
+    let targets = wait_for_quick_history(&[("127.0.0.1", first_port), ("127.0.0.1", second_port)]);
     assert_eq!(
         targets.len(),
         2,
         "a reused target moves rather than repeats"
     );
-    assert_quick_history_is_whitelisted(history);
+    assert_quick_history_is_whitelisted();
 }
 
 /// Every labelled item in the open Recent submenu with the index a click uses.
@@ -2498,18 +2541,17 @@ fn wait_for_prompt(visual: &mut VisualTestContext, title: &str) -> (String, Stri
     }
 }
 
-/// Waits until the quick history satisfies `predicate`, driving the foreground
-/// task that follows a prompt answer as well as the blocking write.
+/// Waits until the shared quick history row satisfies `predicate`, driving the
+/// foreground task that follows a prompt answer as well as the blocking write.
 fn wait_for_quick_history_where(
     visual: &mut VisualTestContext,
-    path: &std::path::Path,
     expectation: &str,
     predicate: impl Fn(&[RecentQuickConnectTarget]) -> bool,
 ) -> Vec<RecentQuickConnectTarget> {
     let deadline = Instant::now() + RECENT_WAIT;
     loop {
         visual.run_until_parked();
-        if let Some(targets) = read_quick_history(path)
+        if let Some(targets) = read_quick_history()
             && predicate(&targets)
         {
             return targets;
@@ -2517,7 +2559,7 @@ fn wait_for_quick_history_where(
         assert!(
             Instant::now() < deadline,
             "quick history never {expectation}: {:?}",
-            read_quick_history(path)
+            read_quick_history()
         );
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -2553,10 +2595,11 @@ fn saved_recent_exists(id: &str) -> bool {
         .any(|recent| recent.profile_id == id)
 }
 
-/// Forgets one quick target at a time and then clears the rest. Each action
-/// goes through the menu to the isolated file and back into a reopened menu.
-/// A saved profile whose name is the quick row's label, and a second target on
-/// the same endpoint behind a jump host, must keep their rows.
+/// Forgets one quick target at a time and then clears the rest. The history
+/// starts in the legacy file, and each action goes through the menu to the
+/// shared row and back into a reopened menu. A saved profile whose name is the
+/// quick row's label, and a second target on the same endpoint behind a jump
+/// host, must keep their rows.
 #[gpui_kit::test]
 fn forgetting_and_clearing_quick_recents_touch_only_the_quick_history(cx: &mut TestAppContext) {
     let passed = "quick history forget and clear regression passed";
@@ -2592,11 +2635,8 @@ fn forgetting_and_clearing_quick_recents_touch_only_the_quick_history(cx: &mut T
         visual,
         "Remove from recent · deploy@disk-forget.example:2222",
     );
-    let after_forget = wait_for_quick_history_where(
-        visual,
-        &history,
-        "dropped the forgotten target only",
-        |targets| {
+    let after_forget =
+        wait_for_quick_history_where(visual, "dropped the forgotten target only", |targets| {
             targets.len() == 3
                 && targets
                     .iter()
@@ -2609,14 +2649,19 @@ fn forgetting_and_clearing_quick_recents_touch_only_the_quick_history(cx: &mut T
                     .filter(|target| target.host == "disk-jump.example")
                     .count()
                     == 2
-        },
-    );
+        });
     let route = after_forget
         .iter()
         .find(|target| !target.jump_hosts.is_empty())
         .expect("the jump route survives forgetting the direct target");
     assert_eq!(route.jump_hosts[0].host, "disk-bastion.example");
     assert_eq!(route.jump_hosts[0].username, "bastion");
+    assert_eq!(
+        read_legacy_quick_history(&history).map(|targets| targets.len()),
+        Some(4),
+        "the shared row replaced the legacy file without rewriting it"
+    );
+    assert_quick_history_is_whitelisted();
     assert!(saved_profile_exists("saved-twin"));
     assert!(saved_recent_exists("saved-twin"));
 
@@ -2626,7 +2671,6 @@ fn forgetting_and_clearing_quick_recents_touch_only_the_quick_history(cx: &mut T
     click_submenu_label(visual, "Remove from recent · ops@disk-jump.example");
     let after_direct = wait_for_quick_history_where(
         visual,
-        &history,
         "kept the same endpoint behind its jump host",
         |targets| {
             targets.len() == 2
@@ -2654,13 +2698,11 @@ fn forgetting_and_clearing_quick_recents_touch_only_the_quick_history(cx: &mut T
         "the confirmation counts only the quick history: {detail}"
     );
     visual.simulate_prompt_answer("Clear");
-    wait_for_quick_history_where(visual, &history, "became empty", |targets| {
-        targets.is_empty()
-    });
+    wait_for_quick_history_where(visual, "became empty", |targets| targets.is_empty());
     assert_eq!(
-        read_quick_history(&history),
-        Some(Vec::new()),
-        "clearing leaves the empty file behind"
+        read_quick_history_raw().as_deref(),
+        Some("[]"),
+        "clearing writes the empty array instead of deleting the row"
     );
     assert!(saved_profile_exists("saved-twin"));
     assert!(saved_recent_exists("saved-twin"));
@@ -2691,9 +2733,9 @@ fn forgetting_and_clearing_quick_recents_touch_only_the_quick_history(cx: &mut T
     println!("{passed}");
 }
 
-/// A failed history mutation shows the store's error and leaves the file
-/// alone. The row is still listed by the next opening, so the menu never
-/// reports a removal that did not reach the disk.
+/// A failed history mutation shows the store's error and leaves the legacy
+/// file alone. The fallback row is still listed by the next opening, so the
+/// menu never reports a removal that did not reach the disk.
 #[gpui_kit::test]
 fn a_failed_quick_history_mutation_keeps_the_row_and_shows_the_failure(cx: &mut TestAppContext) {
     let passed = "quick history failed-mutation regression passed";
@@ -2711,6 +2753,10 @@ fn a_failed_quick_history_mutation_keeps_the_row_and_shows_the_failure(cx: &mut 
         .expect("create the isolated config directory");
     let history = quick_history_path(&config_dir);
     write_disk_history(&config_dir, HISTORY_FAILED_WRITE);
+    assert!(
+        read_quick_history_raw().is_none(),
+        "the fallback applies only before the shared row exists"
+    );
     const LABEL: &str = "deploy@disk-fail.example:2222 · Quick connection";
 
     let harness = harness(cx, AppConfig::default());
@@ -2748,9 +2794,13 @@ fn a_failed_quick_history_mutation_keeps_the_row_and_shows_the_failure(cx: &mut 
     open_recent_submenu(visual);
     wait_for_recent_labels(visual, &[LABEL]);
     assert_eq!(
-        read_quick_history(&history).map(|targets| targets.len()),
+        read_legacy_quick_history(&history).map(|targets| targets.len()),
         Some(1),
         "the failed action forgot nothing"
+    );
+    assert!(
+        read_quick_history_raw().is_none(),
+        "the failed action wrote no shared row"
     );
     close_open_menus(visual);
     visual.update(|window, _| window.remove_window());
