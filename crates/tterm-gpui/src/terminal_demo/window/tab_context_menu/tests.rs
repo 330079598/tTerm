@@ -102,6 +102,7 @@ fn a_session_with_room_on_both_sides_offers_every_close_row() {
             ("Edit Tab…".into(), "rename".into()),
             ("Start Logging".into(), "log-start".into()),
             ("View Logs".into(), "log-view".into()),
+            ("Collapse Tab".into(), "collapse-tab".into()),
             ("Close Tab".into(), "close".into()),
             ("Close Other Tabs".into(), "close-others".into()),
             ("Close Tabs to the Left".into(), "close-left".into()),
@@ -127,6 +128,16 @@ fn a_session_with_room_on_both_sides_offers_every_close_row() {
     assert_eq!(row(&actions, "split-down").icon, Some(MenuIcon::Copy));
     assert_eq!(row(&actions, "layout-templates").icon, Some(MenuIcon::Star));
     assert_eq!(row(&actions, "close-others").icon, None);
+    assert_eq!(
+        row(&actions, "collapse-tab").icon,
+        Some(MenuIcon::CollapseTab),
+        "the collapse row carries the funnel the panel's trigger shows"
+    );
+    assert_eq!(
+        shortcut(&actions, "collapse-tab"),
+        None,
+        "no chord puts a card away yet"
+    );
 }
 
 #[test]
@@ -173,6 +184,7 @@ fn a_split_card_offers_unsplit_and_moving_a_pane_out() {
             ("Edit Tab…".into(), "rename".into()),
             ("Start Logging".into(), "log-start".into()),
             ("View Logs".into(), "log-view".into()),
+            ("Collapse Tab".into(), "collapse-tab".into()),
             ("Close Tab".into(), "close".into()),
             ("Close Other Tabs".into(), "close-others".into()),
             ("Close Tabs to the Left".into(), "close-left".into()),
@@ -224,6 +236,7 @@ fn an_ssh_tab_pins_and_unpins_its_connection_header() {
             "unpin-header",
             "log-start",
             "log-view",
+            "collapse-tab",
             "close",
             "close-others",
             "close-left",
@@ -289,6 +302,7 @@ fn a_quick_ssh_tab_offers_saving_its_connection_before_the_header_row() {
             "unpin-header",
             "log-start",
             "log-view",
+            "collapse-tab",
             "close",
             "close-others",
             "close-left",
@@ -329,6 +343,7 @@ fn a_saved_ssh_tab_offers_editing_its_connection_before_the_header_row() {
             "unpin-header",
             "log-start",
             "log-view",
+            "collapse-tab",
             "close",
             "close-others",
             "close-left",
@@ -393,6 +408,7 @@ fn a_program_pane_offers_no_split_rows() {
             "rename",
             "log-start",
             "log-view",
+            "collapse-tab",
             "close",
             "close-others",
             "close-left",
@@ -441,6 +457,7 @@ fn the_last_tab_in_the_window_cannot_be_closed() {
             "rename",
             "log-start",
             "log-view",
+            "collapse-tab",
             "close",
             "close-others",
             "close-left",
@@ -479,6 +496,7 @@ fn the_first_and_last_cards_disable_the_closes_that_do_not_apply() {
             "rename",
             "log-start",
             "log-view",
+            "collapse-tab",
             "close",
             "close-others",
             "close-left",
@@ -569,6 +587,7 @@ fn every_label_comes_from_the_catalogue_in_both_languages() {
             "Edit Tab…",
             "Start Logging",
             "View Logs",
+            "Collapse Tab",
             "Close Tab",
             "Close Other Tabs",
             "Close Tabs to the Left",
@@ -596,6 +615,7 @@ fn every_label_comes_from_the_catalogue_in_both_languages() {
             "编辑标签页…",
             "开始记录日志",
             "查看日志",
+            "收起标签页",
             "关闭标签页",
             "关闭其他标签页",
             "关闭左侧标签页",
@@ -653,6 +673,10 @@ fn a_page_tab_offers_the_same_closes_as_a_session_card() {
         assert_eq!(actions[0].icon, Some(MenuIcon::Plus));
         assert_eq!(actions[1].icon, Some(MenuIcon::Reopen));
         assert_eq!(actions[3].icon, Some(MenuIcon::Close));
+        assert!(
+            actions.iter().all(|action| action.action != "collapse-tab"),
+            "a page tab holds no session the panel could keep"
+        );
         assert!(!actions[1].disabled);
         assert!(!actions[3].disabled);
         assert!(!row(&actions, "close-others").disabled);

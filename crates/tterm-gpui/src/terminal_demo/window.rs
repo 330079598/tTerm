@@ -11,6 +11,9 @@ use agent_resume::controller::{AttachOptions, Controller};
 mod automation;
 mod background;
 mod broadcast_panel;
+mod collapsed_panel;
+#[cfg(test)]
+mod collapsed_panel_tests;
 #[cfg(test)]
 mod command_broadcast_tests;
 mod command_tools;
@@ -300,6 +303,7 @@ impl Prototype {
         } = startup;
         let theme = app_theme.ui;
         tterm_ui::sync_toolkit_theme(theme, cx);
+        let can_save = workspace.can_save();
         let toast_center = live_theme::new_toast_center(theme, &config, &locale, cx);
         let setting =
             cx.new(|cx| ScrollbackSetting::new(config.clone(), locale.clone(), theme, cx));
@@ -351,6 +355,7 @@ impl Prototype {
                 Arc::clone(&services),
                 &config,
                 toast_center.clone(),
+                can_save,
                 cx,
             ),
             toast_center,
@@ -431,6 +436,7 @@ impl Prototype {
         #[cfg(not(test))]
         command_tools::load_recent_commands(&services, cx);
         prototype.spawn_event_loop(events, services, cx);
+        prototype.start_collapsed_load(cx);
         prototype.refresh_tab_log_status(cx);
         prototype
     }
@@ -729,18 +735,6 @@ impl TabFactory {
     }
 }
 
-impl Prototype {
-    /// Switches the shared locale for this session only. Persisting the
-    /// choice stays with the configuration settings (P3-02).
-    #[cfg(all(feature = "automation", debug_assertions))]
-    pub(super) fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
-        self.ui
-            .locale
-            .update(cx, |locale, cx| locale.set_language(language, cx));
-        cx.notify();
-    }
-}
-
 impl Render for Prototype {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_keymap_suppression(cx);
@@ -750,6 +744,7 @@ impl Render for Prototype {
         self.subscribe_settings_page(window, cx);
         self.sync_layout_template_target(cx);
         self.sync_broadcast_tabs(cx);
+        self.sync_collapsed_tabs(cx);
         self.sync_command_tools(cx);
         let settings_open = self.settings_is_open();
         let tunnel_page_open = self.tunnel_page_is_open();

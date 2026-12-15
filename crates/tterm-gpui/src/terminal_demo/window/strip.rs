@@ -765,18 +765,17 @@ impl Prototype {
                     .items_center()
                     .gap(px(2.))
                     .px(px(4.))
-                    // React keeps the plus and the saved-connections entry in
-                    // one `.tab-add-button`; the selector stays on the plus
-                    // alone so the launcher tests keep clicking the button.
+                    // React keeps the plus and the saved entry in one
+                    // `.tab-add-button`; the selector stays on the plus.
                     .child(
                         div()
                             .debug_selector(|| "new-shell-menu".into())
                             .child(self.shell_launcher(new, cx)),
                     )
                     .child(self.saved_connections_button(cx))
-                    // The title bar keeps these next to the tabs and before
-                    // the drag space, as `TitleBarTabs.tsx` does.
+                    // As `TitleBarTabs.tsx` does, these sit before the drag space.
                     .child(self.command_library_button(cx))
+                    .child(self.collapsed_tabs_trigger(cx))
                     .children(self.transfer_trigger(cx))
                     .child(self.broadcast_trigger(cx)),
             )

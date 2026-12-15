@@ -136,6 +136,10 @@ impl Prototype {
                 self.transfer_overlay(window, cx),
                 self.broadcast_overlay(window, cx),
                 self.command_library_overlay(window, cx),
+                // The panel sits above the other floating surfaces, so the
+                // drawer and the transfer list never cover it, and below every
+                // prompt, so a password question is never behind its backdrop.
+                self.collapsed_tabs_overlay(window, cx),
                 self.background_prompt(window, cx),
                 self.proxy_command_prompt(window, cx),
                 self.tunnel_host_key_prompt(window, cx),

@@ -5,7 +5,9 @@
 //! single boundary that translates between the two.
 
 pub(super) mod launch;
-mod legacy;
+// The collapsed tabs reopen with the same restore banner a workspace
+// restore shows, so the reader is shared with the window.
+pub(super) mod legacy;
 pub(super) mod restore;
 pub(super) mod save;
 #[cfg(test)]
@@ -84,6 +86,16 @@ pub(super) struct StartupWorkspace {
     /// Whether a restored SSH tab waits for saved passwords to unlock before
     /// it connects. Production startup defers them; a test may open one now.
     pub defer_ssh: bool,
+}
+
+impl StartupWorkspace {
+    /// Whether this window may write the workspace it was loaded from.
+    ///
+    /// A window that may not write it keeps surfaces that outlive the tabs,
+    /// such as the collapsed ones, in memory for the same reason.
+    pub(super) fn can_save(&self) -> bool {
+        self.persistence.can_save()
+    }
 }
 
 /// Loads the saved workspace for a bare launch, or disables persistence for
@@ -212,6 +224,20 @@ impl Prototype {
         self.factory
             .sessions
             .scrollback_snapshots(|tab_id| saved_ids.get(tab_id).map(|id| (*id).to_string()))
+    }
+
+    /// The snapshots of the live sessions, keyed by the ids the collapsed
+    /// tabs keep their content under.
+    ///
+    /// A pane being put away has no saved workspace id of its own, so the
+    /// caller passes the content key it chose for each session's binding.
+    pub(super) fn scrollback_snapshots_for(
+        &self,
+        keys: &HashMap<String, String>,
+    ) -> Vec<ScrollbackSnapshot> {
+        self.factory
+            .sessions
+            .scrollback_snapshots(|tab_id| keys.get(tab_id).cloned())
     }
 
     /// Mirrors the latest snapshot and scrollback for the quit fallback.

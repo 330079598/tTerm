@@ -20,9 +20,11 @@ use tterm_ui::tokens::theme::Theme;
 
 use crate::locale::Locale;
 
-mod panel;
-mod set_item;
-mod trigger;
+// The window mounts these three beside its own tabs, so the selector
+// constants the integration tests look for stay reachable from outside.
+pub mod panel;
+pub mod set_item;
+pub mod trigger;
 
 #[cfg(test)]
 mod tests;

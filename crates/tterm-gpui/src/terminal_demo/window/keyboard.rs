@@ -75,6 +75,13 @@ impl Prototype {
             }
             return;
         }
+        // The collapsed-tabs panel occludes the window while it is open, so
+        // Escape closes it before any surface it covers sees the key.
+        if event.keystroke.key == "escape" && self.dismiss_collapsed_tabs_overlay(window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         // The broadcast panel floats above every page, so Escape closes its
         // confirmation first and the panel second.
         if event.keystroke.key == "escape" && self.dismiss_broadcast_escape(window, cx) {

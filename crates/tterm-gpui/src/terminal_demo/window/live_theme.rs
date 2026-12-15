@@ -26,7 +26,7 @@ use super::template_ui::TemplateUi;
 use super::toast::ToastCenter;
 use super::tunnel_page::TunnelPage;
 use super::update_manager::UpdateManager;
-use super::{Prototype, TabFactory, broadcast_panel, command_tools};
+use super::{Prototype, TabFactory, broadcast_panel, collapsed_panel, command_tools};
 use crate::about_dialog::AboutDialog;
 use crate::app_window::Platform;
 use crate::app_window::chrome::buttons::ControlLabels;
@@ -148,6 +148,13 @@ pub(super) fn subscribe_language_changes(
         prototype.refresh_link_open_hint(cx);
         // The toast stack translates its own close label, so it repaints too.
         prototype.ui.toast_center.update(cx, |_, cx| cx.notify());
+        // The collapsed tabs read every label from the same locale, so they
+        // repaint in the new language as well.
+        prototype
+            .ui
+            .collapsed_tabs
+            .view
+            .update(cx, |_, cx| cx.notify());
         cx.notify();
     })
 }
@@ -262,6 +269,8 @@ pub(super) struct WindowSurfaces {
     pub(super) command_tools: command_tools::CommandTools,
     /// The broadcast panel, its trigger and the live-input relay.
     pub(super) broadcast: broadcast_panel::BroadcastUi,
+    /// The collapsed tabs, their title-bar trigger and their panel.
+    pub(super) collapsed_tabs: collapsed_panel::CollapsedTabsUi,
 }
 
 /// Every surface the window owns besides its session tabs.
@@ -291,6 +300,8 @@ pub(super) struct WindowUi {
     pub(super) command_tools: command_tools::CommandTools,
     /// The broadcast manager and the live broadcast it installed.
     pub(super) broadcast: broadcast_panel::BroadcastUi,
+    /// The tabs put away, the trigger beside the strip and their panel.
+    pub(super) collapsed_tabs: collapsed_panel::CollapsedTabsUi,
     /// The window's toasts, painted above every other surface.
     pub(super) toast_center: Entity<ToastCenter>,
     /// The About dialog, painted above every page and prompt.
@@ -347,6 +358,7 @@ impl WindowUi {
             transfer_manager: surfaces.transfer_manager,
             command_tools: surfaces.command_tools,
             broadcast: surfaces.broadcast,
+            collapsed_tabs: surfaces.collapsed_tabs,
             toast_center,
             about_dialog: pages.about_dialog,
             update_manager,
@@ -423,6 +435,10 @@ impl Prototype {
             .broadcast
             .manager
             .update(cx, |manager, cx| manager.set_theme(ui_theme, cx));
+        self.ui
+            .collapsed_tabs
+            .view
+            .update(cx, |view, cx| view.set_theme(ui_theme, cx));
         if let Some(drawer) = self.ui.sftp_drawer.clone() {
             drawer.update(cx, |drawer, cx| drawer.set_theme(ui_theme, cx));
         }

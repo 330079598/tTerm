@@ -90,7 +90,10 @@ fn normalize_saved_text(content: String) -> String {
 }
 
 /// Builds the model input for one tab, or `None` when it showed nothing.
-pub(super) fn restored_history(
+///
+/// The collapsed tabs reopen with this too, so a group put away and opened
+/// again shows the same banner a restored workspace does.
+pub(in crate::terminal_demo::window) fn restored_history(
     locale: &Locale,
     snapshot: SavedScrollback,
 ) -> Option<RestoredHistory> {

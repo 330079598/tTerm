@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
+use tterm_core::workspace::tab_groups::get_pane_ids;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::tokens::gpui::hsla;
@@ -53,8 +54,24 @@ pub(super) enum CloseStage {
     Transfers,
 }
 
+/// What a guarded close does once the last question passes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ClosePurpose {
+    /// Closes the panes and records them for Reopen Closed Tab.
+    Close,
+    /// Puts the panes of these cards away as a collapsed set.
+    ///
+    /// Collapsing keeps the split it puts away, so it never asks about it,
+    /// and it never refuses the window's last tab: a fresh one opens first.
+    /// The panes are not recorded for Reopen Closed Tab, because the set
+    /// already keeps them.
+    Collapse { groups: Vec<String> },
+}
+
 /// A close waiting for the user's answer.
 pub(super) struct CloseGuard {
+    /// What the close does once every question passes.
+    purpose: ClosePurpose,
     /// The panes the close would remove.
     panes: Vec<usize>,
     /// The questions to answer, in order.
@@ -111,19 +128,69 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.request_close(ClosePurpose::Close, kind, panes, window, cx)
+    }
+
+    /// Puts the cards `groups` away after asking what the close would destroy.
+    ///
+    /// The set keeps the split it puts away, so that is the one question this
+    /// close never asks. Returns whether the collapse or its first question
+    /// started.
+    pub(super) fn request_collapse_groups(
+        &mut self,
+        groups: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let panes = self.groups_panes(&groups);
+        self.request_close(
+            ClosePurpose::Collapse { groups },
+            CloseKind::Batch,
+            panes,
+            window,
+            cx,
+        )
+    }
+
+    /// Every pane of the cards whose ids are `groups`, in strip order.
+    fn groups_panes(&self, groups: &[String]) -> Vec<usize> {
+        self.splits
+            .groups()
+            .iter()
+            .filter(|group| groups.contains(&group.id))
+            .flat_map(|group| get_pane_ids(&group.root))
+            .filter_map(|id| id.parse().ok())
+            .collect()
+    }
+
+    /// Runs one close or collapse after the questions it needs.
+    fn request_close(
+        &mut self,
+        purpose: ClosePurpose,
+        kind: CloseKind,
+        panes: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let panes = panes
             .into_iter()
             .filter(|id| self.tabs.get(*id).is_some())
             .collect::<Vec<_>>();
-        if panes.is_empty() || self.tabs.len() <= 1 || self.ui.lifecycle.close.is_some() {
+        if panes.is_empty() || self.ui.lifecycle.close.is_some() {
             return false;
         }
-        let (stages, unsaved_count, transfer_count) = self.close_stages(kind, &panes, cx);
+        // Collapsing the last tab opens a fresh one first, so only a plain
+        // close has to keep the window's tab collection non-empty here.
+        if purpose == ClosePurpose::Close && self.tabs.len() <= 1 {
+            return false;
+        }
+        let (stages, unsaved_count, transfer_count) = self.close_stages(&purpose, kind, &panes, cx);
         if stages.is_empty() {
-            return self.finalize_close_panes(&panes, window, cx);
+            return self.run_guarded_close(&purpose, &panes, window, cx);
         }
         let restore_focus = window.focused(cx);
         self.ui.lifecycle.close = Some(CloseGuard {
+            purpose,
             panes,
             stages,
             index: 0,
@@ -139,15 +206,36 @@ impl Prototype {
         true
     }
 
+    /// Carries out one answered close or collapse.
+    fn run_guarded_close(
+        &mut self,
+        purpose: &ClosePurpose,
+        panes: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match purpose {
+            ClosePurpose::Close => self.finalize_close_panes(panes, window, cx),
+            ClosePurpose::Collapse { groups } => {
+                self.finalize_collapse_groups(groups, window, cx);
+                true
+            }
+        }
+    }
+
     /// The questions a close has to ask, and the counts they name.
     fn close_stages(
         &self,
+        purpose: &ClosePurpose,
         kind: CloseKind,
         panes: &[usize],
         cx: &App,
     ) -> (Vec<CloseStage>, usize, usize) {
         let mut stages = Vec::new();
-        if kind == CloseKind::Card && panes.len() >= 2 {
+        if !matches!(purpose, ClosePurpose::Collapse { .. })
+            && kind == CloseKind::Card
+            && panes.len() >= 2
+        {
             stages.push(CloseStage::Split);
         }
         let ids = self.binding_ids(panes);
@@ -211,7 +299,7 @@ impl Prototype {
         let Some(guard) = self.ui.lifecycle.close.take() else {
             return;
         };
-        self.finalize_close_panes(&guard.panes, window, cx);
+        self.run_guarded_close(&guard.purpose, &guard.panes, window, cx);
         cx.notify();
     }
 

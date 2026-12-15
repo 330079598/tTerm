@@ -21,7 +21,7 @@ use tterm_ui::tokens::theme::Theme;
 
 use super::live_theme::WindowSurfaces;
 use super::toast::ToastCenter;
-use super::{Prototype, broadcast_panel, command_tools, sftp_panel};
+use super::{Prototype, broadcast_panel, collapsed_panel, command_tools, sftp_panel};
 use crate::config_state::ConfigState;
 use crate::locale::Locale;
 use crate::sftp_drawer::controller::transfer_retry::{TransferLifecycleEvent, TransferObserver};
@@ -33,16 +33,19 @@ use crate::transfer_manager::{
 };
 
 /// Builds the window's SFTP drawer, the transfer manager that listens on it,
-/// the command library and compose bar, and the broadcast manager.
+/// the command library and compose bar, the broadcast manager and the
+/// collapsed tabs.
 ///
 /// Every surface outlives the workspace tabs, so it is installed once here
-/// with weak handles back to the window.
+/// with weak handles back to the window. `can_save` tells the collapsed tabs
+/// whether they may write the database this window was opened from.
 pub(super) fn new_surfaces(
     locale: Entity<Locale>,
     theme: Theme,
     services: Arc<AppServices>,
     config: &Entity<ConfigState>,
     toast_center: Entity<ToastCenter>,
+    can_save: bool,
     cx: &mut Context<Prototype>,
 ) -> WindowSurfaces {
     let sftp_drawer = sftp_panel::new_drawer(
@@ -58,6 +61,9 @@ pub(super) fn new_surfaces(
         .detach();
     let broadcast =
         broadcast_panel::new_surfaces(Arc::clone(&services), locale.clone(), theme, config, cx);
+    let tab_icons = config.read(cx).config().tab_icons.clone();
+    let collapsed_tabs =
+        collapsed_panel::new_surfaces(locale.clone(), theme, tab_icons, &services, can_save, cx);
     let command_tools =
         command_tools::new_surfaces(locale, theme, services, broadcast.manager.clone(), cx);
     WindowSurfaces {
@@ -65,6 +71,7 @@ pub(super) fn new_surfaces(
         transfer_manager,
         command_tools,
         broadcast,
+        collapsed_tabs,
     }
 }
 

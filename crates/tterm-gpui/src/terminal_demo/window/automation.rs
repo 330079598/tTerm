@@ -5,10 +5,19 @@
 //! automation build, so the methods below exist in no shipping binary.
 
 use gpui_kit::{App, Context, Window};
+use tterm_core::i18n::language::Language;
 
 use super::Prototype;
 
 impl Prototype {
+    /// Switches the shared locale for this session only. Persisting the
+    /// choice stays with the configuration settings (P3-02).
+    pub(super) fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
+        self.ui
+            .locale
+            .update(cx, |locale, cx| locale.set_language(language, cx));
+        cx.notify();
+    }
     #[cfg(all(feature = "automation", debug_assertions))]
     pub(in crate::terminal_demo) fn automation_state(&self, cx: &App) -> String {
         format!("title={}", self.logical_window_title(cx))
