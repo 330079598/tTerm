@@ -207,8 +207,19 @@ fn output(model: &Terminal) -> String {
         .collect()
 }
 
-fn click(visual: &mut VisualTestContext, id: &'static str) {
+/// Renders once the window has no pending work left.
+///
+/// The strip's cards take their width from a shell's title, so the entries
+/// beside them move when a shell reports one after the window first draws.
+/// Measuring the target before that work lands would click the spot the entry
+/// has already left.
+fn render_settled(visual: &mut VisualTestContext) {
+    visual.run_until_parked();
     visual.update(|window, cx| window.render_frame(cx));
+}
+
+fn click(visual: &mut VisualTestContext, id: &'static str) {
+    render_settled(visual);
     let bounds = visual
         .debug_bounds(id)
         .unwrap_or_else(|| panic!("{id} should be laid out"));
@@ -226,7 +237,7 @@ fn click_and_read<R>(
     id: &'static str,
     read: impl FnOnce(&Prototype) -> R,
 ) -> R {
-    visual.update(|window, cx| window.render_frame(cx));
+    render_settled(visual);
     let bounds = visual
         .debug_bounds(id)
         .unwrap_or_else(|| panic!("{id} should be laid out"));
@@ -661,7 +672,8 @@ fn the_titlebar_badge_follows_running_tunnels_and_keeps_saved_connections(cx: &m
     );
 
     // Tauri's `.tab-add-button` holds the plus and the saved-connections
-    // entry, and the title bar's tools stay at the right end.
+    // entry; the strip also carries Port Forwarding, after the command
+    // library, while Settings stays at the title bar's right end.
     let saved = harness
         .visual
         .debug_bounds("saved-connections-open")
@@ -673,7 +685,7 @@ fn the_titlebar_badge_follows_running_tunnels_and_keeps_saved_connections(cx: &m
     let tunnels = harness
         .visual
         .debug_bounds(OPEN_BUTTON_ID)
-        .expect("the tunnels entry is in the title bar");
+        .expect("the tunnels entry is in the strip");
     assert!(saved.left() > plus.left(), "saved connections follow +");
     assert_eq!(
         saved.center().y,

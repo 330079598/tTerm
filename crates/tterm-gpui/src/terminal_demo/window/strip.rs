@@ -775,7 +775,7 @@ impl Prototype {
                     .child(self.saved_connections_button(cx))
                     // As `TitleBarTabs.tsx` does, these sit before the drag space.
                     .child(self.command_library_button(cx))
-                    .child(self.collapsed_tabs_trigger(cx))
+                    .child(self.tunnel_page_button(cx))
                     .children(self.transfer_trigger(cx))
                     .child(self.broadcast_trigger(cx)),
             )

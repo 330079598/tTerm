@@ -1,4 +1,4 @@
-//! Connects the Port Forwarding page to the title bar.
+//! Connects the Port Forwarding page to the title bar's tab strip.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Stateful, div, px};
@@ -15,7 +15,8 @@ use crate::terminal_demo::window::Prototype;
 use crate::terminal_demo::window::remote_editor_tabs::FrontTab;
 
 impl Prototype {
-    /// The Waypoints entry Tauri places before Settings in the title bar.
+    /// The Waypoints entry that opens the page, which sits in the strip beside
+    /// the tabs and before the transfer and broadcast triggers.
     pub(in crate::terminal_demo::window) fn tunnel_page_button(
         &self,
         cx: &mut Context<Self>,

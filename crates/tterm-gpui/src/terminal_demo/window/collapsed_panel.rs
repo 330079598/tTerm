@@ -169,7 +169,8 @@ fn hooks_for(cx: &Context<Prototype>) -> CollapsedTabsHooks {
 }
 
 impl Prototype {
-    /// The title-bar trigger, which sits beside the tabs they put away.
+    /// The trigger among the title-bar's right tools, directly above the
+    /// right-anchored panel it opens.
     pub(super) fn collapsed_tabs_trigger(&self, cx: &mut Context<Self>) -> AnyElement {
         self.ui
             .collapsed_tabs

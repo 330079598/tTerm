@@ -300,7 +300,8 @@ pub(super) struct WindowUi {
     pub(super) command_tools: command_tools::CommandTools,
     /// The broadcast manager and the live broadcast it installed.
     pub(super) broadcast: broadcast_panel::BroadcastUi,
-    /// The tabs put away, the trigger beside the strip and their panel.
+    /// The tabs put away, the trigger among the title bar's right tools and
+    /// their panel.
     pub(super) collapsed_tabs: collapsed_panel::CollapsedTabsUi,
     /// The window's toasts, painted above every other surface.
     pub(super) toast_center: Entity<ToastCenter>,
@@ -602,8 +603,8 @@ impl Prototype {
     }
 
     /// Builds the title bar for the frame being drawn, with the tab strip as
-    /// its slot, the page tools on the right and the window controls wired to
-    /// this window.
+    /// its slot, the collapsed-tabs trigger and Settings on the right and the
+    /// window controls wired to this window.
     pub(super) fn title_bar(
         &self,
         strip: impl IntoElement,
@@ -622,19 +623,19 @@ impl Prototype {
             }
         });
         // Tauri's `AppTitleBar` keeps the drag space between the tab tools and
-        // the page tools; the strip carries New Tab, Profiles, the command
-        // library, the transfer trigger and the broadcast trigger, so only the
-        // page buttons and the window controls stay on the right. Like Tauri's
-        // `TitleBarActions`, the page buttons are Port Forwarding and Settings
-        // alone: the log library opens from a tab's View Logs row or from
-        // Settings, so it has no entry here.
+        // the window tools; the strip carries New Tab, Profiles, the command
+        // library, Port Forwarding, the transfer trigger and the broadcast
+        // trigger, so only the collapsed-tabs trigger and Settings stay on the
+        // right. The funnel sits directly above the right-anchored panel it
+        // opens. A tab's View Logs row or Settings opens the log library, so
+        // that library has no entry here.
         let settings_button = self.settings_button(cx);
-        let tunnels_button = self.tunnel_page_button(cx);
+        let collapsed_tabs_button = self.collapsed_tabs_trigger(cx);
         let tools = div()
             .flex()
             .items_center()
             .gap(px(4.0))
-            .child(tunnels_button)
+            .child(collapsed_tabs_button)
             .child(settings_button);
         let control_labels = ControlLabels::from_locale(self.ui.locale.read(cx));
         TitleBar::new(self.current_title.clone(), self.ui.theme)

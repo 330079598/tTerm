@@ -1,10 +1,10 @@
 //! The collapsed tabs over a real workspace window.
 //!
-//! Each test drives the production window: the funnel beside the strip, the
-//! menu row that puts a card away, the set the panel lists, and the content a
-//! reopened card replays. The window in these tests cannot save its workspace,
-//! so the panel keeps its sets in memory and never reads or writes the user's
-//! database.
+//! Each test drives the production window: the funnel among the title bar's
+//! right tools, the menu row that puts a card away, the set the panel lists, and
+//! the content a reopened card replays. The window in these tests cannot save
+//! its workspace, so the panel keeps its sets in memory and never reads or
+//! writes the user's database.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,9 +21,12 @@ use tterm_core::workspace::tab::{Tab, TabType};
 use tterm_terminal::terminal::Terminal;
 
 use super::Prototype;
+use super::command_tools::COMMAND_LIBRARY_BUTTON_ID;
+use super::settings_page::SETTINGS_OPEN_BUTTON_ID;
 use super::split_session_tests::make_workspace_with;
 use super::split_state::Edge;
 use super::tab_context_menu::{TabMenuState, TabMenuTarget, actions};
+use super::tunnel_page::OPEN_BUTTON_ID as TUNNEL_PAGE_OPEN_BUTTON_ID;
 use crate::collapsed_tabs::panel::{COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_PANEL_ID};
 use crate::collapsed_tabs::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX, COLLAPSED_SET_DELETE_PREFIX,
@@ -297,21 +300,55 @@ impl Harness<'_> {
 }
 
 #[gpui_kit::test]
-fn the_funnel_trigger_sits_beside_the_tabs_and_counts_what_is_put_away(cx: &mut TestAppContext) {
+fn the_funnel_trigger_sits_among_the_title_bar_tools_and_counts_what_is_put_away(
+    cx: &mut TestAppContext,
+) {
     let mut harness = harness(cx);
     harness.render();
     assert!(
         harness.shown(COLLAPSED_TABS_TRIGGER_ID),
-        "the trigger is in the strip"
+        "the trigger is in the title bar"
     );
     assert!(
         !harness.shown(COLLAPSED_TABS_TRIGGER_BADGE_ID),
         "an empty list shows no badge"
     );
 
+    // Port Forwarding moved out of the title bar's right tools into the strip,
+    // and the funnel took its old slot, so the row reads saved connections,
+    // command library, Port Forwarding, the funnel, Settings.
+    let saved = harness
+        .bounds("saved-connections-open")
+        .expect("the saved-connections entry is laid out");
+    let library = harness
+        .bounds(COMMAND_LIBRARY_BUTTON_ID)
+        .expect("the command library entry is laid out");
+    let tunnels = harness
+        .bounds(TUNNEL_PAGE_OPEN_BUTTON_ID)
+        .expect("the Port Forwarding entry is laid out");
     let trigger = harness
         .bounds(COLLAPSED_TABS_TRIGGER_ID)
         .expect("the trigger is laid out");
+    let settings = harness
+        .bounds(SETTINGS_OPEN_BUTTON_ID)
+        .expect("the Settings entry is laid out");
+    assert!(
+        tunnels.left() > saved.left(),
+        "Port Forwarding follows saved connections"
+    );
+    assert!(
+        tunnels.left() > library.left(),
+        "Port Forwarding follows the command library"
+    );
+    assert!(
+        trigger.left() > tunnels.right(),
+        "the funnel sits to the right of Port Forwarding"
+    );
+    assert!(
+        settings.left() > trigger.right(),
+        "Settings follows the funnel"
+    );
+
     let last_card = *harness.card_ids().last().expect("the window has a card");
     let card = harness
         .bounds(&format!("session-tab-{last_card}"))
@@ -319,6 +356,30 @@ fn the_funnel_trigger_sits_beside_the_tabs_and_counts_what_is_put_away(cx: &mut 
     assert!(
         trigger.origin.x >= card.origin.x + card.size.width,
         "the trigger sits to the right of the tabs"
+    );
+
+    assert!(
+        harness.click(COLLAPSED_TABS_TRIGGER_ID),
+        "the trigger is hittable"
+    );
+    let panel = harness
+        .bounds(COLLAPSED_TABS_PANEL_ID)
+        .expect("the panel opens");
+    assert!(
+        panel.top() >= trigger.bottom(),
+        "the right-anchored panel drops below the row that holds the funnel"
+    );
+    assert!(
+        trigger.center().x > panel.left() && trigger.center().x < panel.right(),
+        "the funnel sits over the panel it opens"
+    );
+    assert!(
+        harness.click(COLLAPSED_TABS_TRIGGER_ID),
+        "the trigger closes it"
+    );
+    assert!(
+        !harness.shown(COLLAPSED_TABS_PANEL_ID),
+        "a second click puts the panel away"
     );
 
     let active = harness.active_id();
