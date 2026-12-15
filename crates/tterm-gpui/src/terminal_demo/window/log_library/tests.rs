@@ -27,6 +27,7 @@ use super::{
     REPLAY_SKIP_IDLE_ID, REPLAY_SLOWER_ID, REVEAL_ID, TEXT_ERROR_ID, TEXT_ID, TEXT_RETRY_ID,
     VIEW_REPLAY_ID, VIEW_TEXT_ID, row_id,
 };
+use crate::frontend_state::ReplayViewPreferences;
 use crate::locale::Locale;
 
 /// The sender that answers one recording read the test holds open.
@@ -427,7 +428,7 @@ fn a_finished_replay_read_keeps_the_bytes_it_loaded() {
     assert_eq!(replay.id(), Some("one"));
     assert!(matches!(replay.state(), Some(ReplayState::Loading)));
 
-    assert!(replay.apply(&ticket, Ok(vec![1, 2, 3])));
+    assert!(replay.apply(&ticket, Ok(vec![1, 2, 3]), None));
     assert!(matches!(
         replay.state(),
         Some(ReplayState::Ready(bytes)) if bytes.as_slice() == [1, 2, 3]
@@ -439,7 +440,11 @@ fn a_failed_replay_read_keeps_the_error() {
     let mut replay = ReplayLoads::default();
     let ticket = replay.begin("one".to_string());
 
-    assert!(replay.apply(&ticket, Err("this session has no raw log".to_string())));
+    assert!(replay.apply(
+        &ticket,
+        Err("this session has no raw log".to_string()),
+        None
+    ));
     assert!(matches!(
         replay.state(),
         Some(ReplayState::Failed(error)) if error == "this session has no raw log"
@@ -452,11 +457,11 @@ fn another_log_makes_an_older_read_stale() {
     let older = replay.begin("one".to_string());
     let newer = replay.begin("two".to_string());
 
-    assert!(!replay.apply(&older, Ok(vec![1])));
+    assert!(!replay.apply(&older, Ok(vec![1]), None));
     assert_eq!(replay.id(), Some("two"));
     assert!(matches!(replay.state(), Some(ReplayState::Loading)));
 
-    assert!(replay.apply(&newer, Ok(vec![2])));
+    assert!(replay.apply(&newer, Ok(vec![2]), None));
     assert!(matches!(
         replay.state(),
         Some(ReplayState::Ready(bytes)) if bytes.as_slice() == [2]
@@ -469,8 +474,8 @@ fn reading_the_same_log_again_makes_the_first_answer_stale() {
     let first = replay.begin("one".to_string());
     let second = replay.begin("one".to_string());
 
-    assert!(!replay.apply(&first, Ok(vec![1])));
-    assert!(replay.apply(&second, Err("the log was removed".to_string())));
+    assert!(!replay.apply(&first, Ok(vec![1]), None));
+    assert!(replay.apply(&second, Err("the log was removed".to_string()), None));
     assert!(matches!(
         replay.state(),
         Some(ReplayState::Failed(error)) if error == "the log was removed"
@@ -483,7 +488,7 @@ fn a_ready_recording_builds_a_paused_player() {
     let ticket = replay.begin("one".to_string());
     assert!(replay.player().is_none());
 
-    assert!(replay.apply(&ticket, Ok(two_line_recording())));
+    assert!(replay.apply(&ticket, Ok(two_line_recording()), None));
 
     let player = replay.player().expect("the recording has a player");
     assert_eq!(player.frame_count(), 2);
@@ -495,14 +500,18 @@ fn a_ready_recording_builds_a_paused_player() {
 fn a_new_recording_drops_the_player_of_the_last_one() {
     let mut replay = ReplayLoads::default();
     let first = replay.begin("one".to_string());
-    assert!(replay.apply(&first, Ok(two_line_recording())));
+    assert!(replay.apply(&first, Ok(two_line_recording()), None));
     assert!(replay.player().is_some());
 
     // The next selection forgets the old frames before its own arrive, and a
     // recording that cannot be read leaves nothing to play.
     let second = replay.begin("two".to_string());
     assert!(replay.player().is_none());
-    assert!(replay.apply(&second, Err("this session has no raw log".to_string())));
+    assert!(replay.apply(
+        &second,
+        Err("this session has no raw log".to_string()),
+        None
+    ));
     assert!(replay.player().is_none());
 }
 
@@ -512,7 +521,7 @@ fn a_stale_answer_builds_no_player() {
     let older = replay.begin("one".to_string());
     let _ = replay.begin("two".to_string());
 
-    assert!(!replay.apply(&older, Ok(two_line_recording())));
+    assert!(!replay.apply(&older, Ok(two_line_recording()), None));
     assert!(replay.player().is_none());
 }
 
@@ -520,7 +529,7 @@ fn a_stale_answer_builds_no_player() {
 fn clearing_a_recording_drops_its_player() {
     let mut replay = ReplayLoads::default();
     let ticket = replay.begin("one".to_string());
-    assert!(replay.apply(&ticket, Ok(two_line_recording())));
+    assert!(replay.apply(&ticket, Ok(two_line_recording()), None));
     assert!(replay.player().is_some());
 
     replay.clear();
@@ -1085,5 +1094,63 @@ fn cancel_delete_is_ignored_while_deleting_and_tab_ids_pick_matching_log(cx: &mu
             library.cancel_delete(cx);
             assert!(library.confirm.is_none());
         });
+    });
+}
+
+#[test]
+fn a_ready_recording_adopts_the_restored_font_size() {
+    let mut replay = ReplayLoads::default();
+    let ticket = replay.begin("one".to_string());
+
+    assert!(replay.apply(&ticket, Ok(two_line_recording()), Some(20.0)));
+    let player = replay.player().expect("the recording has a player");
+    assert_eq!(
+        player.font_size(),
+        20.0,
+        "the size restored from Tauri applies as soon as the player exists"
+    );
+}
+
+#[gpui_kit::test]
+fn a_restored_replay_view_sets_the_font_and_keeps_fit_panel(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        library.update(cx, |library, _| {
+            library.restore_replay_view_for_test(ReplayViewPreferences {
+                font_size: Some(20.0),
+                fit_panel: true,
+            });
+        });
+    });
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    visual.update(|_, cx| {
+        let library = library.read(cx);
+        let player = library.replay.player().expect("a player");
+        assert_eq!(player.font_size(), 20.0);
+        assert!(library.replay_view.fit_panel);
+    });
+
+    visual.update(|_, cx| {
+        library.update(cx, |library, _| library.replay_set_font_size(24.0));
+    });
+    visual.update(|_, cx| {
+        let library = library.read(cx);
+        let player = library.replay.player().expect("a player");
+        assert_eq!(player.font_size(), 24.0);
+        assert_eq!(library.replay_view.font_size, Some(24.0));
+        assert!(
+            library.replay_view.fit_panel,
+            "changing the font keeps a Tauri-set fitPanel"
+        );
     });
 }

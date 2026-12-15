@@ -1347,3 +1347,24 @@ fn dragging_a_divider_moves_weight_between_two_columns() {
         "a divider without a right neighbour changes nothing"
     );
 }
+
+#[test]
+fn a_resized_layout_reaches_a_drawer_opened_later() {
+    let runtime = runtime();
+    let fixture = Fixture::new(&runtime, ExtraAnswers::default());
+    let controller = &fixture.controller;
+
+    controller.resize_column_pair(TAB_ID, 0, -40.0);
+    let resized = fixture.state(|state| state.column_widths);
+    assert_ne!(resized.weights(), SFTP_COLUMN_DEFAULT_WEIGHTS);
+
+    let later_tab = "gpui-extra-later";
+    open_drawer(controller, later_tab, &fixture.notifications);
+    let opened = controller
+        .with_state(later_tab, |state| state.column_widths)
+        .expect("the later drawer is open");
+    assert_eq!(
+        opened, resized,
+        "a drawer opened after a drag starts with the layout just sized"
+    );
+}

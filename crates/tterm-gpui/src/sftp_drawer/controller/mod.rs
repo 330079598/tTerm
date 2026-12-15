@@ -27,10 +27,13 @@ use tokio::runtime::Handle;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::services::AppServices;
 use tterm_core::sftp::internal::types::SftpDirectoryListing;
-use tterm_core::sftp::view::sort::{SftpSortColumn, SftpViewPreferences};
+use tterm_core::sftp::view::sort::{
+    DEFAULT_SFTP_VIEW_PREFERENCES, SftpSortColumn, SftpViewPreferences,
+};
 
 use self::edit::{RemoteFileEditorLoad, RemoteFileEditorSave};
 use self::transfer_retry::TransferObserver;
+use super::column_widths::SftpColumnWidths;
 use super::dialog_state::{SftpContextMenuState, SftpDialogState};
 use super::drag_out::DragOutActivity;
 use super::loader::{SftpDirectoryLoader, SftpListRequest, live_sftp_loader, release_tab_sftp};
@@ -38,6 +41,7 @@ use super::operations::SftpOperations;
 use super::panel::SftpDrawerView;
 use super::state::{SftpDrawerState, SftpStatusNotice};
 use super::transfers::PendingTransfer;
+use crate::frontend_state;
 
 /// Notifies the view that a request finished, so it repaints.
 pub type SftpWake = Arc<dyn Fn() + Send + Sync>;
@@ -46,6 +50,8 @@ pub type SftpWake = Arc<dyn Fn() + Send + Sync>;
 struct Shared {
     /// The preferences a new drawer starts with.
     preferences: SftpViewPreferences,
+    /// The column widths a new drawer starts with.
+    column_widths: SftpColumnWidths,
     /// One drawer per tab, kept while the tab is open.
     tabs: HashMap<String, SftpDrawerState>,
     /// The newest generation handed to any tab.
@@ -82,7 +88,15 @@ impl SftpDrawerController {
         let loader = live_sftp_loader(Arc::clone(&services));
         let operations = SftpOperations::live(Arc::clone(&services));
         let runtime = services.shared.runtime.clone();
-        Self::create(loader, operations, runtime, Some(services), wake)
+        Self::create(
+            loader,
+            operations,
+            runtime,
+            Some(services),
+            wake,
+            frontend_state::load_sftp_view(),
+            frontend_state::load_sftp_column_widths(),
+        )
     }
 
     /// Builds a controller whose directory requests use `loader`, as tests
@@ -91,7 +105,15 @@ impl SftpDrawerController {
     /// Its entry operations fail with a plain message, since no server is
     /// configured; `set_operations` installs the ones a test needs.
     pub fn with_loader(loader: SftpDirectoryLoader, runtime: Handle, wake: SftpWake) -> Self {
-        Self::create(loader, SftpOperations::unavailable(), runtime, None, wake)
+        Self::create(
+            loader,
+            SftpOperations::unavailable(),
+            runtime,
+            None,
+            wake,
+            DEFAULT_SFTP_VIEW_PREFERENCES,
+            SftpColumnWidths::default(),
+        )
     }
 
     /// Builds a controller whose directory requests and entry operations are
@@ -102,7 +124,15 @@ impl SftpDrawerController {
         runtime: Handle,
         wake: SftpWake,
     ) -> Self {
-        Self::create(loader, operations, runtime, None, wake)
+        Self::create(
+            loader,
+            operations,
+            runtime,
+            None,
+            wake,
+            DEFAULT_SFTP_VIEW_PREFERENCES,
+            SftpColumnWidths::default(),
+        )
     }
 
     fn create(
@@ -111,6 +141,8 @@ impl SftpDrawerController {
         runtime: Handle,
         services: Option<Arc<AppServices>>,
         wake: SftpWake,
+        preferences: SftpViewPreferences,
+        column_widths: SftpColumnWidths,
     ) -> Self {
         Self {
             loader: Mutex::new(loader),
@@ -120,7 +152,8 @@ impl SftpDrawerController {
             services,
             wake,
             shared: Arc::new(Mutex::new(Shared {
-                preferences: tterm_core::sftp::view::sort::DEFAULT_SFTP_VIEW_PREFERENCES,
+                preferences,
+                column_widths,
                 tabs: HashMap::new(),
                 next_generation: 0,
                 observer: None,
@@ -139,12 +172,14 @@ impl SftpDrawerController {
         let (open, load) = {
             let mut shared = self.shared();
             let preferences = shared.preferences;
+            let column_widths = shared.column_widths;
             let seed = shared.next_generation;
             let (open, load) = {
-                let state = shared
-                    .tabs
-                    .entry(tab_id.to_owned())
-                    .or_insert_with(|| SftpDrawerState::with_generation(preferences, seed));
+                let state = shared.tabs.entry(tab_id.to_owned()).or_insert_with(|| {
+                    let mut state = SftpDrawerState::with_generation(preferences, seed);
+                    state.column_widths = column_widths;
+                    state
+                });
                 state.open = !state.open;
                 let open = state.open;
                 let load =
@@ -287,23 +322,31 @@ impl SftpDrawerController {
 
     /// Sorts the table and remembers the choice for drawers opened later.
     pub fn toggle_sort(&self, tab_id: &str, column: SftpSortColumn) {
-        let mut shared = self.shared();
-        let Some(state) = shared.tabs.get_mut(tab_id) else {
-            return;
+        let preferences = {
+            let mut shared = self.shared();
+            let Some(state) = shared.tabs.get_mut(tab_id) else {
+                return;
+            };
+            state.toggle_sort(column);
+            shared.preferences = state.preferences;
+            shared.preferences
         };
-        state.toggle_sort(column);
-        shared.preferences = state.preferences;
+        self.persist_view_preferences(preferences);
     }
 
     /// Shows or hides dotfiles and remembers the choice for drawers opened
     /// later.
     pub fn toggle_show_hidden(&self, tab_id: &str) {
-        let mut shared = self.shared();
-        let Some(state) = shared.tabs.get_mut(tab_id) else {
-            return;
+        let preferences = {
+            let mut shared = self.shared();
+            let Some(state) = shared.tabs.get_mut(tab_id) else {
+                return;
+            };
+            state.toggle_show_hidden();
+            shared.preferences = state.preferences;
+            shared.preferences
         };
-        state.toggle_show_hidden();
-        shared.preferences = state.preferences;
+        self.persist_view_preferences(preferences);
     }
 
     /// Moves the highlighted row by `delta` rows.
@@ -632,6 +675,30 @@ impl SftpDrawerController {
 
     fn shared(&self) -> MutexGuard<'_, Shared> {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Saves the listing preferences without blocking the window.
+    fn persist_view_preferences(&self, preferences: SftpViewPreferences) {
+        if self.services.is_none() {
+            return;
+        }
+        drop(self.runtime.spawn_blocking(move || {
+            if let Err(error) = frontend_state::save_sftp_view(preferences) {
+                eprintln!("tterm-gpui: failed to save the SFTP view: {error}");
+            }
+        }));
+    }
+
+    /// Saves the column widths without blocking the window.
+    fn persist_column_widths(&self, widths: SftpColumnWidths) {
+        if self.services.is_none() {
+            return;
+        }
+        drop(self.runtime.spawn_blocking(move || {
+            if let Err(error) = frontend_state::save_sftp_column_widths(widths) {
+                eprintln!("tterm-gpui: failed to save the SFTP column widths: {error}");
+            }
+        }));
     }
 }
 

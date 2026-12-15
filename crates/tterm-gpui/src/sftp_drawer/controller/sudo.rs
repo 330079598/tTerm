@@ -138,15 +138,22 @@ impl SftpDrawerController {
     /// Drags the divider after the column at `index`, moving weight between
     /// it and its right neighbour.
     pub fn resize_column_pair(&self, tab_id: &str, index: usize, delta_weight: f32) {
-        let resized = self
-            .with_state_mut(tab_id, |state| {
-                let before = state.column_widths.weights();
-                state.column_widths.resize_pair(index, delta_weight);
-                state.column_widths.weights() != before
-            })
-            .unwrap_or(false);
+        let (resized, widths) = {
+            let mut shared = self.shared();
+            let Some(state) = shared.tabs.get_mut(tab_id) else {
+                return;
+            };
+            let before = state.column_widths.weights();
+            state.column_widths.resize_pair(index, delta_weight);
+            let resized = state.column_widths.weights() != before;
+            let widths = state.column_widths;
+            // A drawer opened later starts with the layout just sized.
+            shared.column_widths = widths;
+            (resized, widths)
+        };
         if resized {
             (self.wake)();
+            self.persist_column_widths(widths);
         }
     }
 

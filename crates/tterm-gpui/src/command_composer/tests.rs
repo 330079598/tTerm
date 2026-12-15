@@ -185,6 +185,24 @@ impl<'a> Harness<'a> {
         self.render();
     }
 
+    /// Restores the flags a previous session left, without saving them.
+    fn restore_flags(&mut self, open: bool, line_by_line: bool) {
+        let composer = self.composer.clone();
+        self.visual.update(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.restore_flags_for_test(open, line_by_line)
+            })
+        });
+    }
+
+    fn set_line_by_line(&mut self, checked: bool) {
+        let composer = self.composer.clone();
+        self.visual.update(|_, cx| {
+            composer.update(cx, |composer, cx| composer.set_line_by_line(checked, cx))
+        });
+        self.render();
+    }
+
     fn read<R>(&mut self, f: impl FnOnce(&CommandComposerView) -> R) -> R {
         self.composer
             .read_with(self.visual, |composer, _| f(composer))
@@ -514,4 +532,39 @@ fn injection_prompt_events_translate_to_the_core_events() {
         None,
         "the start of a command is not the prompt that ends one"
     );
+}
+
+#[gpui_kit::test]
+fn a_bar_restored_open_builds_its_field_on_the_first_frame(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.restore_flags(true, false);
+
+    assert!(harness.find(COMMAND_COMPOSER_ID), "the restored bar draws");
+    assert!(
+        harness.find(COMMAND_COMPOSER_INPUT_ID),
+        "a bar restored open has its text field before the first frame finishes"
+    );
+}
+
+#[gpui_kit::test]
+fn the_line_by_line_switch_and_setter_update_the_flag(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.open();
+
+    harness.click_or_panic(COMMAND_COMPOSER_LINE_BY_LINE_ID);
+    assert!(
+        harness.read(|composer| composer.line_by_line),
+        "clicking the switch turns line-by-line on"
+    );
+
+    harness.click_or_panic(COMMAND_COMPOSER_LINE_BY_LINE_ID);
+    assert!(
+        !harness.read(|composer| composer.line_by_line),
+        "clicking it again turns line-by-line off"
+    );
+
+    harness.set_line_by_line(true);
+    assert!(harness.read(|composer| composer.line_by_line));
+    harness.set_line_by_line(false);
+    assert!(!harness.read(|composer| composer.line_by_line));
 }

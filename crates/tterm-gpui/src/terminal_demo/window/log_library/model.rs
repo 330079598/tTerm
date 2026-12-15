@@ -11,6 +11,7 @@ use tterm_core::i18n::keys;
 
 use super::LogLibrary;
 use super::data::{LogEntry, find_tab_log};
+use crate::frontend_state;
 use crate::logs_panel::ReplayPlayer;
 
 /// What the list has read from the log service.
@@ -102,14 +103,24 @@ impl ReplayLoads {
 
     /// Applies one answer, dropping it when another read replaced its target.
     ///
-    /// Returns whether the answer was used.
-    pub(super) fn apply(&mut self, ticket: &ReplayTicket, result: Result<Vec<u8>, String>) -> bool {
+    /// `font_size` is the restored replay size, applied as soon as the player
+    /// exists so the first frame already draws at it. Returns whether the
+    /// answer was used.
+    pub(super) fn apply(
+        &mut self,
+        ticket: &ReplayTicket,
+        result: Result<Vec<u8>, String>,
+        font_size: Option<f64>,
+    ) -> bool {
         if ticket.generation != self.generation || self.id.as_deref() != Some(ticket.id.as_str()) {
             return false;
         }
         self.state = Some(match result {
             Ok(bytes) => {
                 let mut player = ReplayPlayer::from_recording(&bytes, Some(REPLAY_IDLE_LIMIT_MS));
+                if let Some(font_size) = font_size {
+                    player.set_font_size(font_size);
+                }
                 let end = player.duration_ms();
                 player.seek(end);
                 self.player = Some(player);
@@ -426,7 +437,10 @@ impl LogLibrary {
         result: Result<Vec<u8>, String>,
         cx: &mut Context<Self>,
     ) {
-        if self.replay.apply(ticket, result) {
+        if self
+            .replay
+            .apply(ticket, result, self.replay_view.font_size)
+        {
             cx.notify();
         }
     }
@@ -487,10 +501,16 @@ impl LogLibrary {
     }
 
     /// Changes the size the replay draws at, inside the range it accepts.
+    ///
+    /// The clamped size is remembered for the next replay, and the restored
+    /// fit choice stays as Tauri left it.
     pub(super) fn replay_set_font_size(&mut self, font_size: f64) {
-        if let Some(player) = self.replay.player.as_mut() {
-            player.set_font_size(font_size);
-        }
+        let Some(player) = self.replay.player.as_mut() else {
+            return;
+        };
+        player.set_font_size(font_size);
+        self.replay_view.font_size = Some(player.font_size());
+        frontend_state::persist_replay_view(self.replay_view);
     }
 
     /// Seeks to the beginning and starts playing from `0:00`.

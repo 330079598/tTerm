@@ -21,7 +21,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
@@ -44,6 +44,7 @@ use self::state::SerialBarState;
 use super::super::binding::TabBinding;
 use super::super::binding::scoped::ConnectionState;
 use super::{Prototype, TabFactory};
+use crate::frontend_state;
 use crate::locale::Locale;
 
 /// The bar's root, mounted under the pane's header.
@@ -125,6 +126,22 @@ thread_local! {
     /// Connections whose send bar hides its echo. The WebView keeps this list
     /// in the browser; the desktop window keeps it for the process.
     static HIDDEN_ECHO: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Whether [`HIDDEN_ECHO`] was read from the shared frontend state.
+    static HYDRATED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Reads the stored hidden-echo list once, before the first send bar asks
+/// about it. The whole window shares one list, so the read happens here and
+/// not in every bar.
+fn hydrate_hidden_echo() {
+    HYDRATED.with(|hydrated| {
+        if hydrated.get() {
+            return;
+        }
+        hydrated.set(true);
+        let loaded = frontend_state::load_serial_send_echo();
+        HIDDEN_ECHO.with(|hidden| *hidden.borrow_mut() = loaded);
+    });
 }
 
 /// Whether an event carries news a serial bar has to follow: the progress
@@ -140,13 +157,16 @@ pub(super) fn is_serial_status_event(event: &AppEvent) -> bool {
 
 /// Whether a connection's send bar echoes what it sends.
 fn echo_visible(key: &str) -> bool {
+    hydrate_hidden_echo();
     HIDDEN_ECHO.with(|hidden| load_serial_send_echo(key, &hidden.borrow()))
 }
 
 /// Records whether a connection's send bar echoes what it sends.
 fn set_echo_visible(key: &str, echo: bool) {
+    hydrate_hidden_echo();
     let next = HIDDEN_ECHO.with(|hidden| save_serial_send_echo(&hidden.borrow(), key, echo));
-    HIDDEN_ECHO.with(|hidden| *hidden.borrow_mut() = next);
+    HIDDEN_ECHO.with(|hidden| *hidden.borrow_mut() = next.clone());
+    frontend_state::persist_serial_send_echo(next);
 }
 
 /// Shows one of the window's toasts above the workspace.

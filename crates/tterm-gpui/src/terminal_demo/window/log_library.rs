@@ -28,6 +28,7 @@ use tterm_ui::tokens::theme::Theme;
 use self::data::LogEntry;
 use self::model::{LoadState, LogConfirm, LogViewMode, ReplayLoads, TextState};
 use super::Prototype;
+use crate::frontend_state::{self, ReplayViewPreferences};
 use crate::locale::Locale;
 
 mod backend;
@@ -128,6 +129,8 @@ pub(super) struct LogLibrary {
     text: TextState,
     /// The selected log's recording, read for the replay view.
     replay: ReplayLoads,
+    /// The replay's font size and fit choice, shared with Tauri.
+    replay_view: ReplayViewPreferences,
     /// The recording read still expected; dropping it cancels the wait.
     replay_task: Option<Task<()>>,
     replay_tick_task: Option<Task<()>>,
@@ -176,6 +179,7 @@ impl LogLibrary {
             view_mode: LogViewMode::Replay,
             text: TextState::None,
             replay: ReplayLoads::default(),
+            replay_view: frontend_state::load_replay_view(),
             replay_task: None,
             replay_tick_task: None,
             generation: 0,
@@ -188,6 +192,13 @@ impl LogLibrary {
             focus_pending: false,
             return_focus: None,
         }
+    }
+
+    /// Replaces the restored replay view, for tests that would otherwise
+    /// read a default from the process-wide database.
+    #[cfg(test)]
+    pub(super) fn restore_replay_view_for_test(&mut self, preferences: ReplayViewPreferences) {
+        self.replay_view = preferences;
     }
 
     /// Updates the theme and terminal palette while the library is open.

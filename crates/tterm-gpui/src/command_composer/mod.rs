@@ -20,6 +20,7 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequ
 use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::tokens::theme::Theme;
 
+use crate::frontend_state;
 use crate::locale::Locale;
 
 mod keyboard;
@@ -160,9 +161,9 @@ impl CommandComposerView {
             locale,
             theme,
             hooks,
-            open: false,
+            open: frontend_state::load_command_composer_open(),
             text: String::new(),
-            line_by_line: false,
+            line_by_line: frontend_state::load_command_composer_line_by_line(),
             guarded: Vec::new(),
             target: None,
             broadcast_target_count: 0,
@@ -195,11 +196,15 @@ impl CommandComposerView {
 
     /// Shows the bar and puts the keyboard in it.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_open = self.open;
         self.open = true;
         self.notice = None;
         self.ensure_input(window, cx);
         self.ensure_key_interceptor(window, cx);
         self.focus(window, cx);
+        if !was_open {
+            frontend_state::persist_command_composer_open(true);
+        }
         cx.notify();
     }
 
@@ -211,6 +216,7 @@ impl CommandComposerView {
         self.open = false;
         self.confirm_send = false;
         self.notice = None;
+        frontend_state::persist_command_composer_open(false);
         cx.notify();
         if let Some(hook) = self.hooks.on_close.clone() {
             hook(window, cx);
@@ -231,6 +237,21 @@ impl CommandComposerView {
     /// Whether the bar is on screen.
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Sets whether a multi-line command runs one line at a time.
+    pub fn set_line_by_line(&mut self, checked: bool, cx: &mut Context<Self>) {
+        self.line_by_line = checked;
+        frontend_state::persist_command_composer_line_by_line(checked);
+        cx.notify();
+    }
+
+    /// Restores the flags a previous session left, for the restored-open
+    /// rendering test. Saves nothing, so a test never reaches the database.
+    #[cfg(test)]
+    pub(crate) fn restore_flags_for_test(&mut self, open: bool, line_by_line: bool) {
+        self.open = open;
+        self.line_by_line = line_by_line;
     }
 
     /// Whether the bar or its text field holds the keyboard.
@@ -265,6 +286,9 @@ impl CommandComposerView {
         };
         if guarded && !self.guarded.contains(&text) {
             self.guarded.push(text);
+        }
+        if !self.open {
+            frontend_state::persist_command_composer_open(true);
         }
         self.open = true;
         self.notice = None;

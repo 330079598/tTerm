@@ -34,6 +34,12 @@ impl Render for CommandComposerView {
         if !self.open || self.target.is_none() {
             return div().into_any_element();
         }
+        // A bar restored open has no field yet, so the first frame builds it
+        // and installs its key handling before the field is drawn.
+        if self.input.is_none() {
+            self.ensure_input(window, cx);
+            self.ensure_key_interceptor(window, cx);
+        }
         let theme = self.theme;
         let colors = theme.colors;
         let mut bar = div()
@@ -163,8 +169,7 @@ impl CommandComposerView {
             theme,
             move |checked, _, _, app| {
                 let _ = entity.update(app, |this, cx| {
-                    this.line_by_line = checked;
-                    cx.notify();
+                    this.set_line_by_line(checked, cx);
                 });
             },
         )

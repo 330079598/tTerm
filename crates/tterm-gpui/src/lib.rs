@@ -17,6 +17,7 @@ mod config_state;
 mod connection_setting;
 mod data_migration_setting;
 mod font_setting;
+pub(crate) mod frontend_state;
 mod general_setting;
 mod highlight_setting;
 mod keymap_setting;
