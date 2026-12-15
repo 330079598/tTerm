@@ -200,7 +200,7 @@ pub fn parse_collapsed_sets(value: &Value) -> Vec<CollapsedSet> {
         .collect()
 }
 
-/// How many sessions the sets hold, for the badge on the button.
+/// Counts the sessions across all sets, including split panes.
 pub fn count_collapsed_tabs(sets: &[CollapsedSet]) -> usize {
     sets.iter()
         .flat_map(|set| set.groups.iter())

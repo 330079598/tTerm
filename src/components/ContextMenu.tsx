@@ -26,7 +26,7 @@ import {
   ArrowUpFromLine,
   ArrowDownToLine,
   RotateCcw,
-  SendToBack,
+  Funnel,
   CircleDot,
   Square,
   FileDown,
@@ -109,7 +109,7 @@ const getActionIcon = (icon?: string) => {
     case "rotate-ccw":
       return <RotateCcw size={14} aria-hidden="true" />
     case "collapse-tab":
-      return <SendToBack size={14} aria-hidden="true" />
+      return <Funnel size={14} aria-hidden="true" />
     case "download":
       return <ArrowDownToLine size={14} aria-hidden="true" />
     case "record":

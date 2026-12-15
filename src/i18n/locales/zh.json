@@ -109,7 +109,8 @@
     "deleteSet": "删除这一组",
     "setTitle_one": "{{count}} 个标签页 · {{time}}",
     "setTitle_other": "{{count}} 个标签页 · {{time}}",
-    "empty": "没有收起的标签页。收起会断开它们的会话，之后可以在这里重新打开。",
+    "empty": "还没有收起的标签页",
+    "emptyDescription": "收起标签页会断开会话。\n之后可以在这里重新打开标签页。",
     "loadFailed": "无法读取已收起的标签页",
     "saveFailed": "无法保存已收起的标签页"
   },

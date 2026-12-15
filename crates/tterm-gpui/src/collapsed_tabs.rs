@@ -29,6 +29,8 @@ pub mod trigger;
 #[cfg(test)]
 mod tests;
 
+const COLLAPSED_TABS_ICON: &[u8] = include_bytes!("../../../src/assets/collapsed-tabs.svg");
+
 /// Puts every tab of the bar away, as the Collapse All button asks.
 pub type CollapseAllHook = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 /// Re-opens the tabs of one group.

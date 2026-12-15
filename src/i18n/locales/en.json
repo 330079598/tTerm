@@ -109,7 +109,8 @@
     "deleteSet": "Delete this group",
     "setTitle_one": "{{count}} tab · {{time}}",
     "setTitle_other": "{{count}} tabs · {{time}}",
-    "empty": "No collapsed tabs. Collapsing closes their sessions; reopen them here later.",
+    "empty": "No collapsed tabs yet",
+    "emptyDescription": "Collapsing tabs ends their sessions.\nYou can reopen the tabs here later.",
     "loadFailed": "Couldn't load collapsed tabs",
     "saveFailed": "Couldn't save collapsed tabs"
   },

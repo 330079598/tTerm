@@ -1,17 +1,27 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { SendToBack, X } from "lucide-react"
+import { X } from "lucide-react"
 
+import collapsedTabsIcon from "@/assets/collapsed-tabs.svg"
 import { CollapsedSetItem } from "@/components/CollapsedTabs/CollapsedSetItem"
 import type { CollapsedTabs as CollapsedTabsState } from "@/components/TTermApp/useCollapsedTabs"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { countCollapsedTabs } from "@/lib/collapsedTabs"
 import { keepFocusOnMouseDown, refocusTerminalIfFocusLost } from "@/lib/terminalFocus"
 
 const PANEL_WIDTH = 380
 const PANEL_MARGIN = 12
+
+function CollapsedTabsIcon({ className }: { className: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`shrink-0 bg-current ${className}`}
+      style={{ mask: `url("${collapsedTabsIcon}") center / contain no-repeat` }}
+    />
+  )
+}
 
 /** The panel's offset from its button that keeps it inside the window. */
 function panelLeft(trigger: DOMRect, width: number): number {
@@ -30,7 +40,6 @@ export function CollapsedTabs({ collapsed }: { collapsed: CollapsedTabsState }) 
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const [panelStyle, setPanelStyle] = useState<React.CSSProperties>({ left: 0, width: PANEL_WIDTH })
-  const count = countCollapsedTabs(collapsed.sets)
   const label = t("collapsedTabs.title")
 
   useEffect(() => {
@@ -74,14 +83,14 @@ export function CollapsedTabs({ collapsed }: { collapsed: CollapsedTabsState }) 
       <button
         type="button"
         className="tab-action"
+        style={isOpen ? { backgroundColor: "hsl(var(--primary) / 0.12)" } : undefined}
         onMouseDown={keepFocusOnMouseDown}
         onClick={() => setIsOpen((open) => !open)}
         aria-expanded={isOpen}
         aria-label={label}
         title={label}
       >
-        <SendToBack size={16} />
-        {count > 0 && <span className="tunnels-running-badge">{count > 99 ? "99+" : count}</span>}
+        <CollapsedTabsIcon className="size-4" />
       </button>
 
       {isOpen && (
@@ -95,7 +104,7 @@ export function CollapsedTabs({ collapsed }: { collapsed: CollapsedTabsState }) 
                 disabled={!collapsed.canCollapse}
                 onClick={handleCollapseAll}
               >
-                <SendToBack className="size-3" />
+                <CollapsedTabsIcon className="size-3" />
                 {t("collapsedTabs.collapseAll")}
               </Button>
               <Button
@@ -111,9 +120,12 @@ export function CollapsedTabs({ collapsed }: { collapsed: CollapsedTabsState }) 
           </CardHeader>
           <CardContent className="border-border border-t p-0">
             {collapsed.sets.length === 0 ? (
-              <p className="text-muted-foreground px-4 py-6 text-center text-xs">
-                {t("collapsedTabs.empty")}
-              </p>
+              <div className="space-y-1 px-4 py-6 text-center text-xs leading-[18px] whitespace-normal">
+                <p className="font-medium">{t("collapsedTabs.empty")}</p>
+                <p className="text-muted-foreground whitespace-pre-line">
+                  {t("collapsedTabs.emptyDescription")}
+                </p>
+              </div>
             ) : (
               <ScrollArea className="max-h-[60vh]">
                 {collapsed.sets.map((set) => (

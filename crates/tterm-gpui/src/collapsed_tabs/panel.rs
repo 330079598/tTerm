@@ -13,10 +13,10 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_ui::components::card::card;
-use tterm_ui::components::icons::{FUNNEL, X, icon};
+use tterm_ui::components::icons::{X, icon};
 use tterm_ui::tokens::gpui::hsla;
 
-use super::CollapsedTabsView;
+use super::{COLLAPSED_TABS_ICON, CollapsedTabsView};
 
 /// The full-window layer the panel and its backdrop live in.
 pub const COLLAPSED_TABS_OVERLAY_ID: &str = "collapsed-tabs-overlay";
@@ -173,7 +173,11 @@ impl CollapsedTabsView {
                 1.0,
             ))
             .opacity(if enabled { 1.0 } else { 0.5 })
-            .child(icon(FUNNEL, hsla(colors.muted_foreground, 1.0), 12.0))
+            .child(icon(
+                COLLAPSED_TABS_ICON,
+                hsla(colors.muted_foreground, 1.0),
+                12.0,
+            ))
             .child(label);
         if !enabled {
             return button;
@@ -249,13 +253,22 @@ impl CollapsedTabsView {
             .id(COLLAPSED_TABS_EMPTY_ID)
             .debug_selector(|| COLLAPSED_TABS_EMPTY_ID.to_string())
             .flex()
-            .items_center()
-            .justify_center()
+            .flex_col()
+            .w_full()
+            .gap(px(4.0))
             .px(px(16.0))
             .py(px(24.0))
+            .whitespace_normal()
+            .text_center()
             .text_size(px(12.0))
             .line_height(px(18.0))
             .text_color(hsla(self.theme.colors.muted_foreground, 1.0))
-            .child(self.text(cx, keys::collapsed_tabs::EMPTY))
+            .child(
+                div()
+                    .font_weight(FontWeight(500.0))
+                    .text_color(hsla(self.theme.colors.foreground, 1.0))
+                    .child(self.text(cx, keys::collapsed_tabs::EMPTY)),
+            )
+            .child(div().child(self.text(cx, keys::collapsed_tabs::EMPTY_DESCRIPTION)))
     }
 }

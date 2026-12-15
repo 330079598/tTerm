@@ -166,7 +166,7 @@ export function parseCollapsedSets(value: unknown): CollapsedSet[] {
   })
 }
 
-/** How many sessions the sets hold, for the badge on the button. */
+/** Counts the sessions across all sets, including split panes. */
 export function countCollapsedTabs(sets: readonly CollapsedSet[]): number {
   return sets.reduce(
     (sum, set) => sum + set.groups.reduce((inner, group) => inner + group.tabs.length, 0),

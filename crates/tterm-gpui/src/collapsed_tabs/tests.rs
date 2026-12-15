@@ -20,7 +20,7 @@ use super::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_PANES_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX,
     COLLAPSED_SET_DELETE_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
 };
-use super::trigger::{COLLAPSED_TABS_TRIGGER_BADGE_ID, COLLAPSED_TABS_TRIGGER_ID};
+use super::trigger::COLLAPSED_TABS_TRIGGER_ID;
 use super::{CollapsedTabsHooks, CollapsedTabsView, format_collapsed_at};
 use crate::locale::Locale;
 use tterm_core::config::tab_icons::TabIconConfig;
@@ -298,41 +298,41 @@ impl<'a> Harness<'a> {
 }
 
 #[gpui_kit::test]
-fn the_trigger_renders_and_its_badge_counts_the_collapsed_tabs(cx: &mut TestAppContext) {
+fn the_trigger_keeps_saved_tabs_in_the_panel(cx: &mut TestAppContext) {
     let mut harness = Harness::new(cx);
-    harness.render();
-    assert!(harness.shown(COLLAPSED_TABS_TRIGGER_ID));
-    assert!(
-        !harness.shown(COLLAPSED_TABS_TRIGGER_BADGE_ID),
-        "an empty set list shows no badge"
-    );
-
+    let trigger = harness.bounds(COLLAPSED_TABS_TRIGGER_ID).expect("trigger");
     harness.sets(vec![single_set()]);
-    assert!(harness.shown(COLLAPSED_TABS_TRIGGER_BADGE_ID));
-    assert_eq!(
-        harness.label(COLLAPSED_TABS_TRIGGER_BADGE_ID).as_deref(),
-        Some("1")
-    );
+    assert_eq!(harness.bounds(COLLAPSED_TABS_TRIGGER_ID), Some(trigger));
+    assert!(!harness.shown("collapsed-tabs-trigger-badge"));
+    assert!(!harness.shown(COLLAPSED_TABS_LIST_ID));
+    harness.open();
+    assert!(harness.shown(COLLAPSED_TABS_LIST_ID));
+}
 
-    let many = set(
-        "set-many",
-        1_700_000_000_000,
-        (0..100)
-            .map(|index| {
-                group(
-                    &format!("group-{index}"),
-                    vec![local_tab("work", "/home/me")],
-                    pane_shape(),
-                )
-            })
-            .collect(),
-    );
-    harness.sets(vec![many]);
-    assert_eq!(
-        harness.label(COLLAPSED_TABS_TRIGGER_BADGE_ID).as_deref(),
-        Some("99+"),
-        "the badge caps at 99+"
-    );
+#[gpui_kit::test]
+fn the_empty_message_fits_a_narrow_panel_in_both_languages(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(px(300.0), px(400.0)));
+    harness.open();
+    for language in [Language::En, Language::Zh] {
+        harness.update(|view, _, cx| {
+            view.locale
+                .update(cx, |locale, cx| locale.set_language(language, cx));
+            cx.notify();
+        });
+        let panel = harness.bounds(COLLAPSED_TABS_PANEL_ID).expect("open panel");
+        let message = harness
+            .bounds(COLLAPSED_TABS_EMPTY_ID)
+            .expect("empty message");
+        assert!(message.left() >= panel.left() && message.right() <= panel.right());
+        assert!(message.bottom() <= panel.bottom());
+        assert!(
+            message.size.height >= px(48.0 + 4.0 + 3.0 * 18.0),
+            "room for a heading and a wrapped message in {language:?}: {message:?}"
+        );
+    }
 }
 
 #[gpui_kit::test]

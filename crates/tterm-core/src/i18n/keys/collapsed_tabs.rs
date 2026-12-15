@@ -16,6 +16,7 @@ translation_keys! {
     // The count is a plural form; the catalogue resolves it from this base.
     SET_TITLE => "collapsedTabs.setTitle",
     EMPTY => "collapsedTabs.empty",
+    EMPTY_DESCRIPTION => "collapsedTabs.emptyDescription",
     LOAD_FAILED => "collapsedTabs.loadFailed",
     SAVE_FAILED => "collapsedTabs.saveFailed",
 }

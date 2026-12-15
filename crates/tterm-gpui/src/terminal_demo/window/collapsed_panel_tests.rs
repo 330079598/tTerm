@@ -32,7 +32,7 @@ use crate::collapsed_tabs::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX, COLLAPSED_SET_DELETE_PREFIX,
     COLLAPSED_SET_RESTORE_PREFIX,
 };
-use crate::collapsed_tabs::trigger::{COLLAPSED_TABS_TRIGGER_BADGE_ID, COLLAPSED_TABS_TRIGGER_ID};
+use crate::collapsed_tabs::trigger::COLLAPSED_TABS_TRIGGER_ID;
 use crate::terminal_demo::command::{CommandSpec, TabLaunch};
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 
@@ -102,17 +102,6 @@ impl Harness<'_> {
 
     fn shown(&mut self, id: &str) -> bool {
         self.bounds(id).is_some()
-    }
-
-    /// The accessibility label of one debug-selected element.
-    fn label(&mut self, id: &str) -> Option<String> {
-        self.render();
-        let id = id.to_owned();
-        self.visual.update(|window, _| {
-            window
-                .try_find(id)
-                .and_then(|found| found.label().map(str::to_owned))
-        })
     }
 
     fn click(&mut self, id: &str) -> bool {
@@ -300,20 +289,13 @@ impl Harness<'_> {
 }
 
 #[gpui_kit::test]
-fn the_funnel_trigger_sits_among_the_title_bar_tools_and_counts_what_is_put_away(
-    cx: &mut TestAppContext,
-) {
+fn the_funnel_trigger_stays_among_the_title_bar_tools_after_collapsing(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
     harness.render();
     assert!(
         harness.shown(COLLAPSED_TABS_TRIGGER_ID),
         "the trigger is in the title bar"
     );
-    assert!(
-        !harness.shown(COLLAPSED_TABS_TRIGGER_BADGE_ID),
-        "an empty list shows no badge"
-    );
-
     // Port Forwarding moved out of the title bar's right tools into the strip,
     // and the funnel took its old slot, so the row reads saved connections,
     // command library, Port Forwarding, the funnel, Settings.
@@ -384,14 +366,9 @@ fn the_funnel_trigger_sits_among_the_title_bar_tools_and_counts_what_is_put_away
 
     let active = harness.active_id();
     harness.update(|workspace, window, cx| workspace.collapse_tab(active, window, cx));
-    assert!(
-        harness.shown(COLLAPSED_TABS_TRIGGER_BADGE_ID),
-        "the badge appears once a card is put away"
-    );
-    assert_eq!(
-        harness.label(COLLAPSED_TABS_TRIGGER_BADGE_ID).as_deref(),
-        Some("1")
-    );
+    assert_eq!(harness.bounds(COLLAPSED_TABS_TRIGGER_ID), Some(trigger));
+    assert!(!harness.shown(COLLAPSED_TABS_PANEL_ID));
+    assert_eq!(harness.sets().len(), 1);
     assert_eq!(
         harness.tab_count(),
         1,
