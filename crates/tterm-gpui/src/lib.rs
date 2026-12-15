@@ -9,6 +9,7 @@ pub mod check_instance;
 #[cfg(not(debug_assertions))]
 mod check_instance;
 mod clipboard_setting;
+pub mod collapsed_tabs;
 pub mod command_composer;
 pub mod command_library;
 mod command_marks_setting;

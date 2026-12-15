@@ -1,0 +1,510 @@
+//! Collapsed-tabs tests: the trigger, the panel, its empty state and its set
+//! rows over a real GPUI window, then the timestamp helper.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use chrono::{Local, TimeZone};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    AppContext as _, Context, Entity, KeyDownEvent, Keystroke, MouseButton, TestAppContext,
+    VisualTestContext, Window, px,
+};
+use serde_json::{Value, json};
+
+use super::panel::{
+    COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLOSE_ID, COLLAPSED_TABS_COLLAPSE_ALL_ID,
+    COLLAPSED_TABS_EMPTY_ID, COLLAPSED_TABS_LIST_ID, COLLAPSED_TABS_PANEL_ID,
+};
+use super::set_item::{
+    COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_PANES_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX,
+    COLLAPSED_SET_DELETE_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
+};
+use super::trigger::{COLLAPSED_TABS_TRIGGER_BADGE_ID, COLLAPSED_TABS_TRIGGER_ID};
+use super::{CollapsedTabsHooks, CollapsedTabsView, format_collapsed_at};
+use crate::locale::Locale;
+use tterm_core::config::tab_icons::TabIconConfig;
+use tterm_core::i18n::language::Language;
+use tterm_core::workspace::collapsed_tabs::{CollapsedGroup, CollapsedSet};
+use tterm_core::workspace::pane_templates::LayoutShape;
+use tterm_core::workspace::tab_groups::SplitOrientation;
+use tterm_core::workspace::tabs_state::reopen::history::ClosedTab;
+use tterm_ui::tokens::palette::DARK;
+
+/// A snapshot of one tab of the bar, as storage would have it written.
+fn closed_tab(title: &str, kind: &str, connection: Value) -> ClosedTab {
+    let fields = json!({
+        "title": title,
+        "type": kind,
+        "connection": connection,
+    });
+    ClosedTab::from_map(fields.as_object().cloned().unwrap_or_default())
+}
+
+/// A local tab that reached `cwd`.
+fn local_tab(title: &str, cwd: &str) -> ClosedTab {
+    closed_tab(title, "terminal", json!({ "type": "terminal", "cwd": cwd }))
+}
+
+/// An SSH tab connected to `user@host:port`.
+fn ssh_tab(title: &str, user: &str, host: &str, port: u16) -> ClosedTab {
+    closed_tab(
+        title,
+        "ssh",
+        json!({ "type": "ssh", "username": user, "host": host, "port": port }),
+    )
+}
+
+fn pane_shape() -> LayoutShape {
+    LayoutShape::Pane
+}
+
+fn split_shape() -> LayoutShape {
+    LayoutShape::Split {
+        orientation: SplitOrientation::Horizontal,
+        children: vec![LayoutShape::Pane, LayoutShape::Pane],
+        sizes: vec![0.5, 0.5],
+    }
+}
+
+fn group(id: &str, tabs: Vec<ClosedTab>, shape: LayoutShape) -> CollapsedGroup {
+    let content_keys = vec![None; tabs.len()];
+    CollapsedGroup {
+        id: id.to_owned(),
+        tabs,
+        content_keys,
+        shape,
+        active_index: 0,
+    }
+}
+
+fn set(id: &str, collapsed_at: i64, groups: Vec<CollapsedGroup>) -> CollapsedSet {
+    CollapsedSet {
+        id: id.to_owned(),
+        collapsed_at,
+        groups,
+    }
+}
+
+/// One set holding a single local tab.
+fn single_set() -> CollapsedSet {
+    set(
+        "set-1",
+        1_700_000_000_000,
+        vec![group(
+            "group-1",
+            vec![local_tab("work", "/home/me/work")],
+            pane_shape(),
+        )],
+    )
+}
+
+/// The hooks a window test records calls through.
+struct HookLog {
+    collapses: Rc<Cell<usize>>,
+    restored_groups: Rc<RefCell<Vec<(String, String)>>>,
+    restored_sets: Rc<RefCell<Vec<String>>>,
+    deleted_groups: Rc<RefCell<Vec<(String, String)>>>,
+    deleted_sets: Rc<RefCell<Vec<String>>>,
+    closes: Rc<Cell<usize>>,
+}
+
+impl HookLog {
+    fn new() -> (Self, CollapsedTabsHooks) {
+        let collapses = Rc::new(Cell::new(0));
+        let restored_groups = Rc::new(RefCell::new(Vec::new()));
+        let restored_sets = Rc::new(RefCell::new(Vec::new()));
+        let deleted_groups = Rc::new(RefCell::new(Vec::new()));
+        let deleted_sets = Rc::new(RefCell::new(Vec::new()));
+        let closes = Rc::new(Cell::new(0));
+        let hooks = CollapsedTabsHooks {
+            on_collapse_all: {
+                let collapses = Rc::clone(&collapses);
+                Rc::new(move |_window, _cx| collapses.set(collapses.get() + 1))
+            },
+            on_restore_group: {
+                let restored_groups = Rc::clone(&restored_groups);
+                Rc::new(move |set_id: String, group: CollapsedGroup, _window, _cx| {
+                    restored_groups.borrow_mut().push((set_id, group.id));
+                })
+            },
+            on_restore_set: {
+                let restored_sets = Rc::clone(&restored_sets);
+                Rc::new(move |set: CollapsedSet, _window, _cx| {
+                    restored_sets.borrow_mut().push(set.id);
+                })
+            },
+            on_delete_group: {
+                let deleted_groups = Rc::clone(&deleted_groups);
+                Rc::new(move |set_id: String, group_id: String, _window, _cx| {
+                    deleted_groups.borrow_mut().push((set_id, group_id));
+                })
+            },
+            on_delete_set: {
+                let deleted_sets = Rc::clone(&deleted_sets);
+                Rc::new(move |set_id: String, _window, _cx| {
+                    deleted_sets.borrow_mut().push(set_id);
+                })
+            },
+            on_close: {
+                let closes = Rc::clone(&closes);
+                Some(Rc::new(move |_window, _cx| {
+                    closes.set(closes.get() + 1);
+                }))
+            },
+        };
+        (
+            Self {
+                collapses,
+                restored_groups,
+                restored_sets,
+                deleted_groups,
+                deleted_sets,
+                closes,
+            },
+            hooks,
+        )
+    }
+}
+
+/// The window: the view under the root, and the hooks it recorded.
+struct Harness<'a> {
+    _root: Entity<gpui_kit::base::Root>,
+    view: Entity<CollapsedTabsView>,
+    visual: &'a mut VisualTestContext,
+    log: HookLog,
+}
+
+impl<'a> Harness<'a> {
+    fn new(cx: &'a mut TestAppContext) -> Self {
+        let (log, hooks) = HookLog::new();
+        cx.update(gpui_kit::init);
+        let mut built = None;
+        let (root, visual) = cx.add_window_view(|window, cx| {
+            let locale = cx.new(|_| Locale::new(Language::En));
+            let view = cx.new(|cx| {
+                CollapsedTabsView::new(locale, DARK, TabIconConfig::default(), hooks, cx)
+            });
+            built = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        Self {
+            _root: root,
+            view: built.expect("the collapsed-tabs view is built with the window"),
+            visual,
+            log,
+        }
+    }
+
+    fn render(&mut self) {
+        self.visual.update(|window, cx| window.render_frame(cx));
+    }
+
+    fn bounds(&mut self, id: &str) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        let selector: &'static str = Box::leak(id.to_string().into_boxed_str());
+        self.render();
+        self.visual.debug_bounds(selector)
+    }
+
+    fn shown(&mut self, id: &str) -> bool {
+        self.bounds(id).is_some()
+    }
+
+    /// The accessibility label of one debug-selected element.
+    fn label(&mut self, id: &str) -> Option<String> {
+        self.render();
+        let id = id.to_owned();
+        self.visual.update(|window, _| {
+            window
+                .try_find(id)
+                .and_then(|found| found.label().map(str::to_owned))
+        })
+    }
+
+    fn click(&mut self, id: &str) -> bool {
+        let Some(bounds) = self.bounds(id) else {
+            return false;
+        };
+        let center = bounds.center();
+        self.visual
+            .simulate_mouse_down(center, MouseButton::Left, Default::default());
+        self.visual
+            .simulate_mouse_up(center, MouseButton::Left, Default::default());
+        self.visual.run_until_parked();
+        self.render();
+        true
+    }
+
+    fn click_backdrop(&mut self) -> bool {
+        let Some(bounds) = self.bounds(COLLAPSED_TABS_BACKDROP_ID) else {
+            return false;
+        };
+        let target = gpui_kit::point(
+            bounds.origin.x + px(8.0),
+            bounds.origin.y + bounds.size.height - px(8.0),
+        );
+        self.visual
+            .simulate_mouse_down(target, MouseButton::Left, Default::default());
+        self.visual
+            .simulate_mouse_up(target, MouseButton::Left, Default::default());
+        self.visual.run_until_parked();
+        self.render();
+        true
+    }
+
+    fn update<R>(
+        &mut self,
+        f: impl FnOnce(&mut CollapsedTabsView, &mut Window, &mut Context<CollapsedTabsView>) -> R,
+    ) -> R {
+        let view = self.view.clone();
+        self.visual
+            .update(|window, cx| view.update(cx, |view, cx| f(view, window, cx)))
+    }
+
+    fn sets(&mut self, sets: Vec<CollapsedSet>) {
+        self.update(|view, _, cx| view.set_sets(sets, cx));
+        self.render();
+    }
+
+    fn can_collapse(&mut self, can_collapse: bool) {
+        self.update(|view, _, cx| view.set_can_collapse(can_collapse, cx));
+        self.render();
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.visual.update(|_, cx| self.view.read(cx).is_open())
+    }
+
+    fn open(&mut self) {
+        assert!(
+            self.click(COLLAPSED_TABS_TRIGGER_ID),
+            "the trigger is shown"
+        );
+        assert!(self.is_open(), "the panel opens");
+    }
+
+    fn sets_len(&mut self) -> usize {
+        self.visual.update(|_, cx| self.view.read(cx).sets().len())
+    }
+
+    fn escape(&mut self) -> bool {
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse("escape").expect("escape parses"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        self.update(|view, window, cx| view.handle_key_down(&event, window, cx))
+    }
+}
+
+#[gpui_kit::test]
+fn the_trigger_renders_and_its_badge_counts_the_collapsed_tabs(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.render();
+    assert!(harness.shown(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(
+        !harness.shown(COLLAPSED_TABS_TRIGGER_BADGE_ID),
+        "an empty set list shows no badge"
+    );
+
+    harness.sets(vec![single_set()]);
+    assert!(harness.shown(COLLAPSED_TABS_TRIGGER_BADGE_ID));
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_TRIGGER_BADGE_ID).as_deref(),
+        Some("1")
+    );
+
+    let many = set(
+        "set-many",
+        1_700_000_000_000,
+        (0..100)
+            .map(|index| {
+                group(
+                    &format!("group-{index}"),
+                    vec![local_tab("work", "/home/me")],
+                    pane_shape(),
+                )
+            })
+            .collect(),
+    );
+    harness.sets(vec![many]);
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_TRIGGER_BADGE_ID).as_deref(),
+        Some("99+"),
+        "the badge caps at 99+"
+    );
+}
+
+#[gpui_kit::test]
+fn the_trigger_opens_the_empty_panel_and_close_backdrop_escape_hide_it(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.open();
+    assert!(harness.shown(COLLAPSED_TABS_PANEL_ID));
+    assert!(harness.shown(COLLAPSED_TABS_EMPTY_ID));
+    assert!(
+        !harness.shown(COLLAPSED_TABS_LIST_ID),
+        "an empty set list draws no scrolling list"
+    );
+
+    assert!(harness.click(COLLAPSED_TABS_CLOSE_ID));
+    assert!(!harness.is_open());
+    assert!(!harness.shown(COLLAPSED_TABS_PANEL_ID));
+    assert_eq!(harness.log.closes.get(), 1);
+
+    harness.open();
+    assert!(harness.click_backdrop());
+    assert!(!harness.is_open());
+    assert_eq!(harness.log.closes.get(), 2);
+
+    harness.open();
+    assert!(harness.escape());
+    assert!(!harness.is_open());
+    assert_eq!(harness.log.closes.get(), 3);
+    assert!(
+        !harness.escape(),
+        "escape is left to the window while the panel is closed"
+    );
+    assert_eq!(harness.log.closes.get(), 3);
+}
+
+#[gpui_kit::test]
+fn collapse_all_is_disabled_without_a_tab_to_put_away(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.open();
+    assert!(harness.shown(COLLAPSED_TABS_COLLAPSE_ALL_ID));
+    assert!(harness.click(COLLAPSED_TABS_COLLAPSE_ALL_ID));
+    assert_eq!(
+        harness.log.collapses.get(),
+        0,
+        "a disabled button does nothing"
+    );
+    assert!(harness.is_open(), "a disabled button leaves the panel open");
+
+    harness.can_collapse(true);
+    assert!(harness.click(COLLAPSED_TABS_COLLAPSE_ALL_ID));
+    assert_eq!(harness.log.collapses.get(), 1);
+    assert!(!harness.is_open(), "Collapse All closes the panel");
+    assert_eq!(harness.log.closes.get(), 1);
+}
+
+#[gpui_kit::test]
+fn a_populated_panel_lists_its_sets_and_forwards_every_button(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    let split = set(
+        "set-2",
+        1_700_000_000_000,
+        vec![
+            group(
+                "group-split",
+                vec![local_tab("a", "/work/a"), local_tab("b", "/work/b")],
+                split_shape(),
+            ),
+            group(
+                "group-ssh",
+                vec![ssh_tab("server", "user", "host", 2222)],
+                pane_shape(),
+            ),
+        ],
+    );
+    harness.sets(vec![split]);
+    harness.can_collapse(true);
+    harness.open();
+    assert!(harness.shown(COLLAPSED_TABS_LIST_ID));
+    assert!(!harness.shown(COLLAPSED_TABS_EMPTY_ID));
+
+    assert!(
+        harness.shown(&format!("{COLLAPSED_SET_RESTORE_PREFIX}set-2")),
+        "the set's Restore All is shown"
+    );
+    assert!(
+        harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-2")),
+        "the set's Delete is shown"
+    );
+    assert_eq!(
+        harness.label(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-split")),
+        Some("a | b /work/a".to_owned()),
+        "a split group joins its titles and names its focused pane"
+    );
+    assert_eq!(
+        harness.label(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-ssh")),
+        Some("server user@host:2222".to_owned()),
+        "an SSH group names its destination"
+    );
+    assert_eq!(
+        harness.label(&format!("{COLLAPSED_GROUP_PANES_PREFIX}group-split")),
+        Some("2 panes".to_owned())
+    );
+    assert!(
+        !harness.shown(&format!("{COLLAPSED_GROUP_PANES_PREFIX}group-ssh")),
+        "a single-pane group shows no pane count"
+    );
+
+    assert!(harness.click(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-split")));
+    assert_eq!(
+        harness.log.restored_groups.borrow().as_slice(),
+        [("set-2".to_owned(), "group-split".to_owned())]
+    );
+
+    assert!(harness.click(&format!("{COLLAPSED_GROUP_DELETE_PREFIX}group-ssh")));
+    assert_eq!(
+        harness.log.deleted_groups.borrow().as_slice(),
+        [("set-2".to_owned(), "group-ssh".to_owned())]
+    );
+
+    assert!(harness.click(&format!("{COLLAPSED_SET_RESTORE_PREFIX}set-2")));
+    assert_eq!(
+        harness.log.restored_sets.borrow().as_slice(),
+        ["set-2".to_owned()]
+    );
+
+    assert!(harness.click(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-2")));
+    assert_eq!(
+        harness.log.deleted_sets.borrow().as_slice(),
+        ["set-2".to_owned()]
+    );
+}
+
+#[gpui_kit::test]
+fn set_theme_and_tab_icons_repaint_the_open_panel(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![single_set()]);
+    harness.open();
+    assert!(harness.shown(COLLAPSED_TABS_PANEL_ID));
+
+    harness.update(|view, _, cx| {
+        view.set_theme(tterm_ui::tokens::palette::LIGHT, cx);
+        view.set_tab_icons(
+            TabIconConfig {
+                enabled: false,
+                ..TabIconConfig::default()
+            },
+            cx,
+        );
+    });
+    harness.render();
+    assert!(harness.shown(COLLAPSED_TABS_PANEL_ID));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-1")));
+    assert_eq!(harness.sets_len(), 1);
+}
+
+#[test]
+fn collapsed_times_carry_the_year_only_outside_the_current_year() {
+    let now = Local
+        .with_ymd_and_hms(2025, 8, 14, 9, 30, 0)
+        .single()
+        .expect("a fixed local time");
+    let now = now.timestamp_millis();
+    let same_year = Local
+        .with_ymd_and_hms(2025, 3, 2, 7, 5, 0)
+        .single()
+        .expect("a fixed local time")
+        .timestamp_millis();
+    assert_eq!(format_collapsed_at(same_year, now), "03-02 07:05");
+
+    let earlier_year = Local
+        .with_ymd_and_hms(2024, 12, 31, 23, 59, 0)
+        .single()
+        .expect("a fixed local time")
+        .timestamp_millis();
+    assert_eq!(format_collapsed_at(earlier_year, now), "2024-12-31 23:59");
+}
