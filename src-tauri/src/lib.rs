@@ -456,6 +456,30 @@ pub fn run() {
             });
             services.validate_wiring();
             app.manage(services.clone());
+
+            // Both clients share the database, so only one may have it open
+            // for writing. The guard stays in the app state until the process
+            // exits, which keeps the lock for the whole session.
+            match tterm_core::db::client_lock::acquire_client_lock(
+                &services.shared.paths.config_dir,
+                tterm_core::db::client_lock::ClientKind::Tauri,
+                env!("CARGO_PKG_VERSION"),
+            ) {
+                Ok(Ok(guard)) => {
+                    app.manage(guard);
+                }
+                Ok(Err(conflict)) => {
+                    eprintln!(
+                        "Another tTerm client is already using this data directory: {}",
+                        conflict.summary()
+                    );
+                    return Err(Box::<dyn std::error::Error>::from(conflict.summary()));
+                }
+                Err(error) => {
+                    eprintln!("Failed to acquire client lock: {error}");
+                }
+            }
+
             tterm_core::launch_dir::open_from_startup(
                 &services.app.launch_dirs,
                 services.shared.events.as_ref(),
