@@ -7,8 +7,6 @@
 //! that says "every key you type reaches these tabs" is visible while it is
 //! true without widening the title bar's row.
 
-use std::rc::Rc;
-
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, Role, div, px};
@@ -100,21 +98,7 @@ impl BroadcastManagerView {
                     .child(selected.to_string()),
             );
         }
-        let view = cx.entity().downgrade();
-        let measured = Rc::clone(&self.trigger_bounds);
-        div()
-            .on_children_prepainted(move |children, _, cx| {
-                let next = children.first().copied();
-                if measured.replace(next) != next {
-                    let _ = view.update(cx, |view, cx| {
-                        if view.open {
-                            cx.notify();
-                        }
-                    });
-                }
-            })
-            .child(trigger)
-            .into_any_element()
+        trigger.into_any_element()
     }
 
     /// The trigger's accessible name and tooltip, with its shortcut if known.

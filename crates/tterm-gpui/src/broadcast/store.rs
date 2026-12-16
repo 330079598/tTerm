@@ -370,7 +370,7 @@ impl BroadcastStore {
     /// The live source is never a target of its own broadcast, so it cannot be
     /// selected while the broadcast runs.
     pub fn toggle_target(&mut self, tab_id: &str) -> bool {
-        if self.tab(tab_id).is_none() || self.is_primary_input(tab_id) {
+        if self.preparing || self.tab(tab_id).is_none() || self.is_primary_input(tab_id) {
             return false;
         }
         match self.selected_tab_ids.iter().position(|id| id == tab_id) {
@@ -389,6 +389,9 @@ impl BroadcastStore {
 
     /// Replaces the selection with the visible tabs.
     pub fn select_visible(&mut self) {
+        if self.preparing {
+            return;
+        }
         let primary = self.primary_to_exclude();
         let visible: Vec<String> = self
             .tabs
@@ -401,6 +404,9 @@ impl BroadcastStore {
 
     /// Replaces the selection with every listed tab.
     pub fn select_all(&mut self) {
+        if self.preparing {
+            return;
+        }
         let primary = self.primary_to_exclude();
         let all: Vec<String> = self.tabs.iter().map(|tab| tab.tab_id.clone()).collect();
         self.replace_selection(all, primary);
@@ -425,6 +431,9 @@ impl BroadcastStore {
 
     /// Drops every selected target, and any broadcast that was running.
     pub fn clear(&mut self) {
+        if self.preparing {
+            return;
+        }
         self.selected_tab_ids.clear();
         if self.live_state.is_running() {
             self.stop_live();
@@ -433,7 +442,7 @@ impl BroadcastStore {
 
     /// Chooses the primary input, which stops being a target of its own broadcast.
     pub fn set_primary_input(&mut self, tab_id: &str) -> bool {
-        if self.live_state.is_running() || self.tab(tab_id).is_none() {
+        if self.live_state.is_running() || self.preparing || self.tab(tab_id).is_none() {
             return false;
         }
         self.primary_input_tab_id = Some(tab_id.to_owned());

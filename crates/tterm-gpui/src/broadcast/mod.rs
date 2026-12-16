@@ -1,5 +1,5 @@
-//! The broadcast manager: a title-bar trigger, a floating panel and the source
-//! tab's control banner.
+//! The broadcast manager: a title-bar trigger, a centered modal panel and the
+//! source tab's control banner.
 //!
 //! The store is a pure state machine (see [`store`]); this module owns the
 //! window-facing half: the hooks the window supplies, the panels it mounts and
@@ -9,16 +9,12 @@
 //! interceptor can be added and removed without the panel knowing how tabs
 //! bind input.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, FontWeight, Pixels, Role, Subscription, Window, div,
-    px,
-};
+use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, Subscription, Window, div, px};
 use tterm_core::core::batch_write::PtyWriteResult;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
@@ -35,6 +31,7 @@ use self::store::{
 use crate::locale::Locale;
 
 pub mod controls;
+mod layout;
 pub mod panel;
 pub mod store;
 pub mod trigger;
@@ -107,7 +104,7 @@ pub const BROADCAST_DIALOG_CANCEL_ID: &str = "broadcast-dialog-cancel";
 /// The confirmation card's width.
 const DIALOG_WIDTH: f32 = 420.0;
 
-/// The title-bar broadcast button, its floating panel and the source banner.
+/// The title-bar broadcast button, its modal panel and the source banner.
 pub struct BroadcastManagerView {
     /// The selection and the live broadcast.
     pub(super) store: BroadcastStore,
@@ -121,7 +118,7 @@ pub struct BroadcastManagerView {
     pub(super) font_family: String,
     /// The key that opens the panel, for the trigger's tooltip.
     pub(super) shortcut_label: Option<String>,
-    /// Whether the floating panel is on screen.
+    /// Whether the modal panel is on screen.
     open: bool,
     /// Whether the primary-input chooser is expanded.
     pub(super) primary_open: bool,
@@ -138,8 +135,6 @@ pub struct BroadcastManagerView {
     published: Option<(Option<BroadcastSource>, LiveBroadcastState)>,
     /// What the buttons ask the window to do.
     pub(super) hooks: BroadcastHooks,
-    /// The trigger's last laid-out bounds in window coordinates.
-    pub(super) trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl BroadcastManagerView {
@@ -166,7 +161,6 @@ impl BroadcastManagerView {
             command_subscription: None,
             published: None,
             hooks,
-            trigger_bounds: Rc::new(Cell::new(None)),
         }
     }
 
@@ -197,7 +191,7 @@ impl BroadcastManagerView {
         cx.notify();
     }
 
-    /// Whether the floating panel is on screen.
+    /// Whether the modal panel is on screen.
     pub fn is_panel_open(&self) -> bool {
         self.open
     }
@@ -279,7 +273,7 @@ impl BroadcastManagerView {
         self.trigger_element(cx)
     }
 
-    /// The floating panel and its modals, while the panel is open.
+    /// The modal panel and its confirmations, while either is open.
     pub fn overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.overlay_element(window, cx)
     }
@@ -484,6 +478,7 @@ impl BroadcastManagerView {
         }
         self.store.stop_for_reconnect();
         self.store.prepare_reconnect(&tab_ids);
+        self.primary_open = false;
         self.publish_live_state(cx);
         if let Some(hook) = self.hooks.on_reconnect_targets.clone() {
             hook(tab_ids, window, cx);

@@ -21,14 +21,18 @@ use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::palette::DARK;
 
 use super::controls::{
-    BROADCAST_COMMAND_INPUT_ID, BROADCAST_CONTROLS_ID, BROADCAST_PAUSE_ID, BROADCAST_RESUME_ID,
-    BROADCAST_SEND_ID, BROADCAST_START_LIVE_ID, BROADCAST_STOP_ID,
+    BROADCAST_COMMAND_INPUT_ID, BROADCAST_CONTROLS_ID, BROADCAST_LIVE_MESSAGE_ID,
+    BROADCAST_PAUSE_ID, BROADCAST_RESUME_ID, BROADCAST_SEND_ID, BROADCAST_START_LIVE_ID,
+    BROADCAST_STOP_ID, BROADCAST_STOP_LIVE_ID,
 };
+use super::layout::{panel_layout, primary_options_max_height};
 use super::panel::{
-    BROADCAST_BACKDROP_ID, BROADCAST_CLEAR_ID, BROADCAST_CLOSE_ID, BROADCAST_MODE_COMMAND_ID,
-    BROADCAST_MODE_LIVE_ID, BROADCAST_PANEL_ID, BROADCAST_PRIMARY_OPTION_PREFIX,
-    BROADCAST_PRIMARY_SELECT_ID, BROADCAST_RECONNECT_ID, BROADCAST_SELECT_ALL_ID,
-    BROADCAST_SELECT_VISIBLE_ID, BROADCAST_TARGET_PREFIX,
+    BROADCAST_BACKDROP_ID, BROADCAST_CLEAR_ID, BROADCAST_CLOSE_ID, BROADCAST_EMPTY_ID,
+    BROADCAST_HEADER_COUNT_ID, BROADCAST_HEADER_TITLE_ID, BROADCAST_MODE_COMMAND_ID,
+    BROADCAST_MODE_LIVE_ID, BROADCAST_PANEL_ID, BROADCAST_PRIMARY_INPUT_ID,
+    BROADCAST_PRIMARY_OPTION_PREFIX, BROADCAST_PRIMARY_OPTIONS_ID, BROADCAST_PRIMARY_SELECT_ID,
+    BROADCAST_RECONNECT_ID, BROADCAST_SELECT_ALL_ID, BROADCAST_SELECT_VISIBLE_ID,
+    BROADCAST_TARGET_LIST_ID, BROADCAST_TARGET_PREFIX,
 };
 use super::store::{
     BroadcastBatchWriter, BroadcastConnectionState, BroadcastMode, BroadcastSource, BroadcastStore,
@@ -746,6 +750,12 @@ impl<'a> Harness<'a> {
         self.visual.update(|window, cx| window.render_frame(cx));
     }
 
+    fn resize(&mut self, width: f32, height: f32) {
+        self.visual
+            .simulate_resize(gpui_kit::size(px(width), px(height)));
+        self.render();
+    }
+
     fn bounds(&mut self, id: &str) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
         let selector: &'static str = Box::leak(id.to_string().into_boxed_str());
         self.render();
@@ -865,52 +875,155 @@ impl<'a> Harness<'a> {
     }
 }
 
-#[test]
-fn the_panel_position_follows_the_trigger_and_clamps_to_the_window_margin() {
-    let trigger = |x: f32, y: f32| gpui_kit::Bounds {
-        origin: gpui_kit::point(px(x), px(y)),
-        size: gpui_kit::size(px(80.0), px(32.0)),
-    };
-    assert_eq!(
-        super::panel::panel_origin(trigger(200.0, 2.0), 1920.0, 420.0),
-        (200.0, 42.0)
-    );
-    assert_eq!(
-        super::panel::panel_origin(trigger(4.0, 2.0), 1920.0, 420.0),
-        (12.0, 42.0)
-    );
-    assert_eq!(
-        super::panel::panel_origin(trigger(1600.0, 2.0), 1920.0, 420.0),
-        (1488.0, 42.0)
-    );
-    assert_eq!(
-        super::panel::panel_origin(trigger(0.0, 2.0), 300.0, 280.0),
-        (12.0, 42.0)
+fn assert_px(actual: f32, expected: f32, what: &str) {
+    assert!(
+        (actual - expected).abs() < 0.75,
+        "{what}: expected {expected}, got {actual}"
     );
 }
 
+#[test]
+fn the_panel_size_matches_the_css_rules_in_normal_narrow_and_short_windows() {
+    let cases = [
+        ("normal", 1920.0, 1080.0, 1344.0, 756.0, 16.0),
+        ("minimum", 700.0, 600.0, 560.0, 420.0, 16.0),
+        ("narrow", 600.0, 800.0, 576.0, 776.0, 12.0),
+        ("short", 800.0, 500.0, 776.0, 476.0, 12.0),
+        ("max-width breakpoint", 640.0, 800.0, 616.0, 776.0, 12.0),
+        ("max-height breakpoint", 800.0, 520.0, 776.0, 496.0, 12.0),
+        ("just above breakpoint", 641.0, 521.0, 560.0, 420.0, 16.0),
+    ];
+    for (label, viewport_width, viewport_height, width, height, padding) in cases {
+        let layout = panel_layout(viewport_width, viewport_height);
+        assert_px(layout.width, width, &format!("{label} width"));
+        assert_px(layout.height, height, &format!("{label} height"));
+        assert_px(layout.padding, padding, &format!("{label} padding"));
+    }
+
+    let tiny = panel_layout(8.0, 8.0);
+    assert_eq!(tiny.width, 0.0);
+    assert_eq!(tiny.height, 0.0);
+    assert_eq!(tiny.padding, 0.0);
+}
+
+struct PanelCase {
+    label: &'static str,
+    viewport: (f32, f32),
+    size: (f32, f32),
+    origin: (f32, f32),
+    list_inset: Option<f32>,
+}
+
+const PANEL_CASES: [PanelCase; 5] = [
+    PanelCase {
+        label: "normal",
+        viewport: (1920.0, 1080.0),
+        size: (1344.0, 756.0),
+        origin: (288.0, 162.0),
+        list_inset: Some(17.0),
+    },
+    PanelCase {
+        label: "tall",
+        viewport: (1200.0, 900.0),
+        size: (840.0, 630.0),
+        origin: (180.0, 135.0),
+        list_inset: None,
+    },
+    PanelCase {
+        label: "short",
+        viewport: (1200.0, 600.0),
+        size: (840.0, 420.0),
+        origin: (180.0, 90.0),
+        list_inset: None,
+    },
+    PanelCase {
+        label: "narrow",
+        viewport: (600.0, 400.0),
+        size: (576.0, 376.0),
+        origin: (12.0, 12.0),
+        list_inset: Some(13.0),
+    },
+    PanelCase {
+        label: "short-only",
+        viewport: (1000.0, 500.0),
+        size: (976.0, 476.0),
+        origin: (12.0, 12.0),
+        list_inset: None,
+    },
+];
+
 #[gpui_kit::test]
-fn the_panel_opens_directly_below_the_trigger(cx: &mut TestAppContext) {
+fn the_panel_centers_and_the_list_follows_the_available_space(cx: &mut TestAppContext) {
     let mut harness = Harness::new(cx);
-    let trigger = harness
-        .bounds(BROADCAST_TRIGGER_ID)
-        .expect("the trigger is laid out");
+    harness.resize(1920.0, 1080.0);
+    let tabs: Vec<BroadcastTabInfo> = (0..18)
+        .map(|index| connected(&format!("tab-{index}")))
+        .collect();
+    harness.sync(tabs, Some("tab-0".to_owned()));
     harness.open_panel();
-    let panel = harness
+
+    let mut list_heights = HashMap::new();
+    for case in PANEL_CASES {
+        harness.resize(case.viewport.0, case.viewport.1);
+        let panel = harness
+            .bounds(BROADCAST_PANEL_ID)
+            .expect("the panel stays open");
+        assert_px(
+            f32::from(panel.size.width),
+            case.size.0,
+            &format!("{} width", case.label),
+        );
+        assert_px(
+            f32::from(panel.size.height),
+            case.size.1,
+            &format!("{} height", case.label),
+        );
+        assert_px(
+            f32::from(panel.left()),
+            case.origin.0,
+            &format!("{} centered left", case.label),
+        );
+        assert_px(
+            f32::from(panel.top()),
+            case.origin.1,
+            &format!("{} centered top", case.label),
+        );
+        let list = harness
+            .bounds(BROADCAST_TARGET_LIST_ID)
+            .expect("the target list stays shown");
+        if let Some(inset) = case.list_inset {
+            assert_px(
+                f32::from(list.left()) - f32::from(panel.left()),
+                inset,
+                &format!("{} list left inset", case.label),
+            );
+            assert_px(
+                f32::from(panel.right()) - f32::from(list.right()),
+                inset,
+                &format!("{} list right inset", case.label),
+            );
+        }
+        list_heights.insert(case.label, f32::from(list.size.height));
+    }
+    assert!(
+        list_heights["normal"] > 200.0,
+        "the list grows past the old 200 px cap: {}",
+        list_heights["normal"]
+    );
+    assert_px(
+        list_heights["tall"] - list_heights["short"],
+        210.0,
+        "the list absorbs the panel height change",
+    );
+
+    harness.resize(40.0, 30.0);
+    let tiny_panel = harness
         .bounds(BROADCAST_PANEL_ID)
-        .expect("the panel is open");
-    assert!(
-        (f32::from(panel.top()) - (f32::from(trigger.bottom()) + 8.0)).abs() < 0.5,
-        "the panel starts 8 px below the trigger: {panel:?} under {trigger:?}"
-    );
-    assert!(
-        (f32::from(panel.left()) - 12.0).abs() < 0.5,
-        "the panel stays inside the left window margin: {panel:?}"
-    );
-    assert!(
-        (f32::from(panel.size.width) - 420.0).abs() < 0.5,
-        "the panel keeps its 420 px width: {panel:?}"
-    );
+        .expect("the panel stays open");
+    assert!(f32::from(tiny_panel.left()) >= 0.0);
+    assert!(f32::from(tiny_panel.top()) >= 0.0);
+    assert!(f32::from(tiny_panel.right()) <= 40.5);
+    assert!(f32::from(tiny_panel.bottom()) <= 30.5);
 }
 
 #[gpui_kit::test]
@@ -1405,5 +1518,373 @@ fn a_running_broadcast_holds_the_mode_tabs(cx: &mut TestAppContext) {
         harness.read(|view| view.store.mode()),
         BroadcastMode::Live,
         "a running broadcast holds the mode tabs"
+    );
+}
+
+#[gpui_kit::test]
+fn the_panel_internal_controls_follow_the_stylesheet_layout(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.resize(1920.0, 1080.0);
+    let mut tabs: Vec<BroadcastTabInfo> = (0..20)
+        .map(|index| connected(&format!("tab-{index}")))
+        .collect();
+    tabs[0].title =
+        "a very long session title that must stay on one ellipsized row without widening the list"
+            .to_owned();
+    harness.sync(tabs, Some("tab-0".to_owned()));
+    harness.open_panel();
+
+    let panel = harness
+        .bounds(BROADCAST_PANEL_ID)
+        .expect("the panel is shown");
+    let content_right = f32::from(panel.right()) - 17.0;
+
+    let title = harness
+        .bounds(BROADCAST_HEADER_TITLE_ID)
+        .expect("the title is shown");
+    let count = harness
+        .bounds(BROADCAST_HEADER_COUNT_ID)
+        .expect("the selected count is shown");
+    assert_px(
+        f32::from(title.center().y),
+        f32::from(count.center().y),
+        "the count shares the title row",
+    );
+    assert!(
+        f32::from(count.left()) >= f32::from(title.right()) + 7.0,
+        "the count follows the title with an 8 px gap"
+    );
+    let close = harness
+        .bounds(BROADCAST_CLOSE_ID)
+        .expect("the close button is shown");
+    assert_px(f32::from(close.size.width), 24.0, "close width");
+    assert_px(f32::from(close.size.height), 24.0, "close height");
+    assert_px(
+        content_right - f32::from(close.right()),
+        0.0,
+        "the close button ends at the content edge",
+    );
+
+    let command = harness
+        .bounds(BROADCAST_MODE_COMMAND_ID)
+        .expect("the command tab is shown");
+    let live = harness
+        .bounds(BROADCAST_MODE_LIVE_ID)
+        .expect("the live tab is shown");
+    assert_px(
+        f32::from(command.top()),
+        f32::from(live.top()),
+        "the mode tabs share one row",
+    );
+    assert_px(
+        f32::from(command.size.width),
+        f32::from(live.size.width),
+        "the mode tabs split the row evenly",
+    );
+    assert_px(
+        f32::from(live.left()) - f32::from(command.right()),
+        0.0,
+        "the segmented mode tabs have no gap",
+    );
+
+    let reconnect = harness
+        .bounds(BROADCAST_RECONNECT_ID)
+        .expect("the reconnect action is shown");
+    assert_px(
+        content_right - f32::from(reconnect.right()),
+        0.0,
+        "reconnect stays right aligned",
+    );
+
+    let list = harness
+        .bounds(BROADCAST_TARGET_LIST_ID)
+        .expect("the target list is shown");
+    let first = harness
+        .bounds(&format!("{BROADCAST_TARGET_PREFIX}tab-0"))
+        .expect("the long-titled first row is shown");
+    let second = harness
+        .bounds(&format!("{BROADCAST_TARGET_PREFIX}tab-1"))
+        .expect("the second row is shown");
+    assert_px(f32::from(first.size.height), 38.0, "target row height");
+    assert_px(f32::from(second.size.height), 38.0, "target row height");
+    assert_px(
+        f32::from(second.top()) - f32::from(first.bottom()),
+        0.0,
+        "target rows stack without shrinking or gaps",
+    );
+    assert!(
+        f32::from(first.left()) >= f32::from(list.left()) - 0.5
+            && f32::from(first.right()) <= f32::from(list.right()) + 0.5,
+        "a long title stays inside the scrolling list"
+    );
+
+    let input = harness
+        .bounds(BROADCAST_COMMAND_INPUT_ID)
+        .expect("the command field is shown");
+    assert_px(f32::from(input.size.height), 72.0, "command field height");
+    let send = harness
+        .bounds(BROADCAST_SEND_ID)
+        .expect("the send button is shown");
+    assert_px(
+        content_right - f32::from(send.right()),
+        0.0,
+        "send stays right aligned",
+    );
+    assert!(
+        f32::from(send.size.width) < f32::from(input.size.width) - 1.0,
+        "send is not stretched to the full width"
+    );
+    assert_px(
+        f32::from(send.top()) - f32::from(input.bottom()),
+        8.0,
+        "the command editor gap",
+    );
+}
+
+#[gpui_kit::test]
+fn the_live_panel_bounds_the_primary_chooser_and_keeps_its_controls_visible(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = Harness::new(cx);
+    harness.resize(1920.0, 1080.0);
+    let tabs: Vec<BroadcastTabInfo> = (0..20)
+        .map(|index| connected(&format!("live-{index}")))
+        .collect();
+    harness.sync(tabs, Some("live-0".to_owned()));
+    harness.open_panel();
+    assert!(harness.click(BROADCAST_MODE_LIVE_ID));
+
+    let panel = harness
+        .bounds(BROADCAST_PANEL_ID)
+        .expect("the panel is shown");
+    let content_right = f32::from(panel.right()) - 17.0;
+    let primary = harness
+        .bounds(BROADCAST_PRIMARY_INPUT_ID)
+        .expect("the highlighted primary section is shown");
+    let select = harness
+        .bounds(BROADCAST_PRIMARY_SELECT_ID)
+        .expect("the primary select is shown");
+    assert_px(f32::from(select.size.height), 32.0, "primary select height");
+    assert_px(
+        f32::from(select.size.width),
+        260.0,
+        "primary select maximum width",
+    );
+    assert_px(
+        f32::from(primary.right()) - f32::from(select.right()),
+        13.0,
+        "primary select sits inside the 12 px padding",
+    );
+    let list = harness
+        .bounds(BROADCAST_TARGET_LIST_ID)
+        .expect("the target list is shown");
+    assert_px(
+        f32::from(list.top()) - f32::from(primary.bottom()),
+        8.0,
+        "the primary section keeps its bottom margin",
+    );
+
+    assert!(harness.click(BROADCAST_PRIMARY_SELECT_ID));
+    let options = harness
+        .bounds(BROADCAST_PRIMARY_OPTIONS_ID)
+        .expect("the expanded chooser is shown");
+    let max_height = primary_options_max_height(panel_layout(1920.0, 1080.0));
+    assert!(
+        f32::from(options.size.height) <= max_height + 0.75,
+        "the expanded chooser is height limited: {} > {max_height}",
+        f32::from(options.size.height)
+    );
+    let start = harness
+        .bounds(BROADCAST_START_LIVE_ID)
+        .expect("start live stays shown below the chooser");
+    let message = harness
+        .bounds(BROADCAST_LIVE_MESSAGE_ID)
+        .expect("the live hint is shown");
+    assert_px(
+        f32::from(message.center().y),
+        f32::from(start.center().y),
+        "the live hint and button share one row",
+    );
+    assert_px(
+        content_right - f32::from(start.right()),
+        0.0,
+        "the live action sits at the content edge",
+    );
+    assert!(
+        f32::from(start.bottom()) <= f32::from(panel.bottom()) - 16.0 + 0.75,
+        "the expanded chooser never pushes the live button out of the panel"
+    );
+
+    assert!(harness.click(BROADCAST_PRIMARY_SELECT_ID));
+    harness.resize(600.0, 500.0);
+    let compact_panel = harness
+        .bounds(BROADCAST_PANEL_ID)
+        .expect("the compact panel is shown");
+    let compact_primary = harness
+        .bounds(BROADCAST_PRIMARY_INPUT_ID)
+        .expect("the compact primary section is shown");
+    let compact_select = harness
+        .bounds(BROADCAST_PRIMARY_SELECT_ID)
+        .expect("the compact select is shown");
+    assert_px(
+        f32::from(compact_select.size.width),
+        f32::from(compact_primary.size.width) - 26.0,
+        "the compact select fills the section's content width",
+    );
+    assert!(
+        f32::from(compact_select.top()) > f32::from(compact_primary.top()) + 1.0,
+        "the compact section stacks the select under its heading"
+    );
+    let compact_start = harness
+        .bounds(BROADCAST_START_LIVE_ID)
+        .expect("the compact live action is shown");
+    assert!(
+        f32::from(compact_start.bottom()) <= f32::from(compact_panel.bottom()) - 13.0 + 0.75,
+        "the compact panel keeps its bottom controls inside"
+    );
+
+    harness.update(|view, _, cx| {
+        assert!(view.store.start_live("live-0").is_ok());
+        view.publish_live_state(cx);
+        cx.notify();
+    });
+    harness.render();
+    let stop = harness
+        .bounds(BROADCAST_STOP_LIVE_ID)
+        .expect("the stop live button is shown while running");
+    let running_message = harness
+        .bounds(BROADCAST_LIVE_MESSAGE_ID)
+        .expect("the live source line is shown");
+    assert_px(
+        f32::from(running_message.center().y),
+        f32::from(stop.center().y),
+        "the running source line and stop button share one row",
+    );
+}
+
+#[gpui_kit::test]
+fn an_empty_target_list_shows_its_centered_empty_state(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.open_panel();
+    let list = harness
+        .bounds(BROADCAST_TARGET_LIST_ID)
+        .expect("the empty list is shown");
+    let empty = harness
+        .bounds(BROADCAST_EMPTY_ID)
+        .expect("the empty state is shown");
+    assert_px(
+        f32::from(empty.left()),
+        f32::from(list.left()),
+        "the empty state fills the list width",
+    );
+    assert_px(
+        f32::from(empty.right()),
+        f32::from(list.right()),
+        "the empty state fills the list width",
+    );
+    assert_px(f32::from(empty.size.height), 64.0, "empty state padding");
+}
+
+#[gpui_kit::test]
+fn preparing_a_reconnect_freezes_command_targets_and_send(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sync(three_tabs(), Some(SOURCE_TAB.to_owned()));
+    harness.open_panel();
+    assert!(harness.click(BROADCAST_SELECT_ALL_ID));
+    harness.set_command("uptime");
+    let before = harness.read(|view| view.store.selected_tab_ids().to_vec());
+    assert_eq!(before.len(), 3);
+
+    assert!(harness.click(BROADCAST_RECONNECT_ID));
+    assert!(harness.read(|view| view.store.is_preparing()));
+
+    assert!(harness.click(&format!("{BROADCAST_TARGET_PREFIX}second")));
+    assert_eq!(
+        harness.read(|view| view.store.selected_tab_ids().to_vec()),
+        before,
+        "target rows stay frozen while the reconnect is preparing"
+    );
+    assert!(harness.click(BROADCAST_CLEAR_ID));
+    assert_eq!(
+        harness.read(|view| view.store.selected_tab_ids().to_vec()),
+        before,
+        "the clear action is held while preparing"
+    );
+    assert!(harness.click(BROADCAST_SEND_ID));
+    harness.visual.run_until_parked();
+    assert_eq!(harness.writer.len(), 0, "send is held while preparing");
+    assert!(harness.click(BROADCAST_MODE_LIVE_ID));
+    assert_eq!(
+        harness.read(|view| view.store.mode()),
+        BroadcastMode::Command,
+        "the mode switch is held while preparing"
+    );
+
+    let pending = vec![
+        connected(SOURCE_TAB),
+        tab_info("second", 1, true, BroadcastConnectionState::Connecting),
+        tab_info("third", 1, false, BroadcastConnectionState::Connected),
+    ];
+    harness.sync(pending, Some(SOURCE_TAB.to_owned()));
+    assert!(harness.read(|view| view.store.is_preparing()));
+
+    harness.sync(three_tabs(), Some(SOURCE_TAB.to_owned()));
+    assert!(!harness.read(|view| view.store.is_preparing()));
+    assert!(harness.click(&format!("{BROADCAST_TARGET_PREFIX}second")));
+    assert!(
+        !harness
+            .read(|view| view.store.selected_tab_ids().to_vec())
+            .contains(&"second".to_owned()),
+        "target rows unlock once the reconnect finishes"
+    );
+}
+
+#[gpui_kit::test]
+fn preparing_a_reconnect_freezes_live_targets_and_primary_chooser(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sync(three_tabs(), Some(SOURCE_TAB.to_owned()));
+    harness.open_panel();
+    assert!(harness.click(BROADCAST_MODE_LIVE_ID));
+    assert!(harness.click(BROADCAST_SELECT_ALL_ID));
+    let before = harness.read(|view| view.store.selected_tab_ids().to_vec());
+    assert_eq!(before, ["second".to_owned(), "third".to_owned()]);
+
+    assert!(harness.click(BROADCAST_RECONNECT_ID));
+    assert!(harness.read(|view| view.store.is_preparing()));
+    assert_eq!(
+        harness.read(|view| view.store.mode()),
+        BroadcastMode::Live,
+        "the idle live panel stays in live mode while preparing"
+    );
+
+    assert!(harness.click(&format!("{BROADCAST_TARGET_PREFIX}second")));
+    assert_eq!(
+        harness.read(|view| view.store.selected_tab_ids().to_vec()),
+        before,
+        "live target rows stay frozen while preparing"
+    );
+    assert!(harness.click(BROADCAST_PRIMARY_SELECT_ID));
+    assert!(
+        !harness.shown(BROADCAST_PRIMARY_OPTIONS_ID),
+        "the primary chooser cannot expand while preparing"
+    );
+    assert!(harness.click(BROADCAST_START_LIVE_ID));
+    assert!(
+        !harness.shown(BROADCAST_DIALOG_ID),
+        "start live is held while preparing"
+    );
+    assert!(harness.click(BROADCAST_MODE_COMMAND_ID));
+    assert_eq!(
+        harness.read(|view| view.store.mode()),
+        BroadcastMode::Live,
+        "the live mode is held while preparing"
+    );
+
+    harness.sync(three_tabs(), Some(SOURCE_TAB.to_owned()));
+    assert!(!harness.read(|view| view.store.is_preparing()));
+    assert!(harness.click(BROADCAST_PRIMARY_SELECT_ID));
+    assert!(
+        harness.shown(BROADCAST_PRIMARY_OPTIONS_ID),
+        "the primary chooser unlocks once the reconnect finishes"
     );
 }
