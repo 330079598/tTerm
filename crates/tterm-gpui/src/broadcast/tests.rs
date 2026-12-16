@@ -865,6 +865,54 @@ impl<'a> Harness<'a> {
     }
 }
 
+#[test]
+fn the_panel_position_follows_the_trigger_and_clamps_to_the_window_margin() {
+    let trigger = |x: f32, y: f32| gpui_kit::Bounds {
+        origin: gpui_kit::point(px(x), px(y)),
+        size: gpui_kit::size(px(80.0), px(32.0)),
+    };
+    assert_eq!(
+        super::panel::panel_origin(trigger(200.0, 2.0), 1920.0, 420.0),
+        (200.0, 42.0)
+    );
+    assert_eq!(
+        super::panel::panel_origin(trigger(4.0, 2.0), 1920.0, 420.0),
+        (12.0, 42.0)
+    );
+    assert_eq!(
+        super::panel::panel_origin(trigger(1600.0, 2.0), 1920.0, 420.0),
+        (1488.0, 42.0)
+    );
+    assert_eq!(
+        super::panel::panel_origin(trigger(0.0, 2.0), 300.0, 280.0),
+        (12.0, 42.0)
+    );
+}
+
+#[gpui_kit::test]
+fn the_panel_opens_directly_below_the_trigger(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    let trigger = harness
+        .bounds(BROADCAST_TRIGGER_ID)
+        .expect("the trigger is laid out");
+    harness.open_panel();
+    let panel = harness
+        .bounds(BROADCAST_PANEL_ID)
+        .expect("the panel is open");
+    assert!(
+        (f32::from(panel.top()) - (f32::from(trigger.bottom()) + 8.0)).abs() < 0.5,
+        "the panel starts 8 px below the trigger: {panel:?} under {trigger:?}"
+    );
+    assert!(
+        (f32::from(panel.left()) - 12.0).abs() < 0.5,
+        "the panel stays inside the left window margin: {panel:?}"
+    );
+    assert!(
+        (f32::from(panel.size.width) - 420.0).abs() < 0.5,
+        "the panel keeps its 420 px width: {panel:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn the_trigger_counts_the_selection_and_shows_live(cx: &mut TestAppContext) {
     let mut harness = Harness::new(cx);

@@ -48,6 +48,7 @@ impl TransferManagerView {
     /// The title-bar button, or `None` while the window has no transfers.
     pub fn trigger_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.store.visible_top_level().is_empty() {
+            self.trigger_bounds.set(None);
             return None;
         }
         let summary: TransferSummary = self.store.summary();
@@ -125,7 +126,23 @@ impl TransferManagerView {
             hsla(colors.muted_foreground, 1.0),
             12.0,
         ));
-        Some(trigger.into_any_element())
+        let view = cx.entity().downgrade();
+        let measured = Rc::clone(&self.trigger_bounds);
+        Some(
+            div()
+                .on_children_prepainted(move |children, _, cx| {
+                    let next = children.first().copied();
+                    if measured.replace(next) != next {
+                        let _ = view.update(cx, |view, cx| {
+                            if view.open {
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .child(trigger)
+                .into_any_element(),
+        )
     }
 
     /// The trigger's localized tooltip and accessible name.

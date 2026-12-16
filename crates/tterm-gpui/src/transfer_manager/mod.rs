@@ -6,10 +6,11 @@
 //! [`TransferManagerHooks`]. The panel is mounted as an overlay at the window
 //! root, so it is never clipped by the title bar that owns the trigger.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Render, ScrollHandle, Window, div};
+use gpui_kit::{App, Bounds, Context, Entity, Pixels, Render, ScrollHandle, Window, div};
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::events::sftp::upload::UploadBatchCompleteEvent;
 use tterm_core::events::zmodem::TransferEvent;
@@ -65,6 +66,8 @@ pub struct TransferManagerView {
     pub(super) hooks: TransferManagerHooks,
     /// Keeps the panel's scroll position across renders.
     pub(super) scroll_handle: ScrollHandle,
+    /// The trigger's last laid-out bounds in window coordinates.
+    pub(super) trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl TransferManagerView {
@@ -82,6 +85,7 @@ impl TransferManagerView {
             open: false,
             hooks,
             scroll_handle: ScrollHandle::new(),
+            trigger_bounds: Rc::new(Cell::new(None)),
         }
     }
 

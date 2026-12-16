@@ -9,12 +9,16 @@
 //! interceptor can be added and removed without the panel knowing how tabs
 //! bind input.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, Subscription, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, Entity, FontWeight, Pixels, Role, Subscription, Window, div,
+    px,
+};
 use tterm_core::core::batch_write::PtyWriteResult;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
@@ -134,6 +138,8 @@ pub struct BroadcastManagerView {
     published: Option<(Option<BroadcastSource>, LiveBroadcastState)>,
     /// What the buttons ask the window to do.
     pub(super) hooks: BroadcastHooks,
+    /// The trigger's last laid-out bounds in window coordinates.
+    pub(super) trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl BroadcastManagerView {
@@ -160,6 +166,7 @@ impl BroadcastManagerView {
             command_subscription: None,
             published: None,
             hooks,
+            trigger_bounds: Rc::new(Cell::new(None)),
         }
     }
 

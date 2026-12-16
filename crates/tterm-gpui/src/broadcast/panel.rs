@@ -1,7 +1,8 @@
 //! The floating broadcast panel.
 //!
-//! The panel is a card anchored under the title bar's right edge, above a
-//! full-window backdrop that closes it on an outside click. It lists every
+//! The panel is a card anchored directly below the title bar's broadcast
+//! trigger, above a full-window backdrop that closes it on an outside click.
+//! It lists every
 //! terminal with its last write, picks the targets and the live primary input,
 //! and hands the bottom of the card to the mode's controls in
 //! [`super::controls`]. Its confirmations are drawn by [`super`], above the
@@ -9,7 +10,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, MouseButton, Role, Stateful, Window, div, px,
+    AnyElement, Bounds, Context, Div, FontWeight, MouseButton, Pixels, Role, Stateful, Window, div,
+    px,
 };
 use tterm_core::core::batch_write::PtyWriteStatus;
 use tterm_core::i18n::keys;
@@ -58,8 +60,23 @@ const PANEL_MAX_HEIGHT: f32 = 520.0;
 const LIST_MAX_HEIGHT: f32 = 200.0;
 /// The gap between the panel and the window edge.
 const PANEL_MARGIN: f32 = 12.0;
-/// Where the panel starts below the top of the window.
+/// The gap between the trigger and the panel, matching the WebView's `mt-2`.
+const PANEL_GAP: f32 = 8.0;
+/// Where the panel starts below the top of the window until the trigger is measured.
 const PANEL_TOP: f32 = 48.0;
+
+/// Places the panel directly below the trigger, clamping it to the window margins
+/// as the WebView's `updatePanelPosition` does.
+pub(super) fn panel_origin(
+    trigger: Bounds<Pixels>,
+    viewport_width: f32,
+    panel_width: f32,
+) -> (f32, f32) {
+    let max_left = (viewport_width - PANEL_MARGIN - panel_width).max(PANEL_MARGIN);
+    let left = f32::from(trigger.left()).clamp(PANEL_MARGIN, max_left);
+    let top = f32::from(trigger.bottom()) + PANEL_GAP;
+    (left, top)
+}
 
 impl BroadcastManagerView {
     /// The full-window overlay with the open panel and its confirmation.
@@ -77,6 +94,10 @@ impl BroadcastManagerView {
         }
         let viewport_width = f32::from(window.viewport_size().width);
         let panel_width = PANEL_WIDTH.min((viewport_width - PANEL_MARGIN * 2.0).max(280.0));
+        let (left, top) = self.trigger_bounds.get().map_or_else(
+            || (viewport_width - PANEL_MARGIN - panel_width, PANEL_TOP),
+            |trigger| panel_origin(trigger, viewport_width, panel_width),
+        );
         let mut overlay = div()
             .id(BROADCAST_OVERLAY_ID)
             .debug_selector(|| BROADCAST_OVERLAY_ID.to_string())
@@ -93,8 +114,8 @@ impl BroadcastManagerView {
                 .on_click(cx.listener(|this, _, window, cx| this.close_panel(window, cx)));
             let anchor = div()
                 .absolute()
-                .top(px(PANEL_TOP))
-                .right(px(PANEL_MARGIN))
+                .top(px(top))
+                .left(px(left))
                 .w(px(panel_width))
                 .child(self.panel_card(window, cx));
             overlay = overlay.child(backdrop).child(anchor);
