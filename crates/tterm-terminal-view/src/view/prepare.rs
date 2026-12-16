@@ -5,16 +5,28 @@ use std::sync::Arc;
 use gpui_kit::{Bounds, Context, Pixels, Window};
 use tterm_terminal::damage::Damage;
 use tterm_terminal::grid::GridSize;
-use tterm_terminal::mode::Modes;
 
 use super::TerminalView;
 use super::blink::{BLINK_INTERVAL, BlinkState};
 use super::font::{FontSet, grid_for, measure_cell};
 use super::frame::{FrameData, PreparedFrame, cursor_for};
+use super::highlight::VisibleHighlights;
 use super::layout;
 use super::overview::{self, OverviewLayout};
+use super::paint::CursorPaint;
+use super::predictive_echo::VisiblePrediction;
 use super::row::{plan_row, row_hash, shape_row};
 use super::scrollbar::ScrollbarGeometry;
+use super::search::VisibleSearch;
+use super::smooth::SmoothFrameRequest;
+
+struct FrameVisuals {
+    search: VisibleSearch,
+    highlights: Arc<VisibleHighlights>,
+    cursor: Option<CursorPaint>,
+    prediction: Option<Box<VisiblePrediction>>,
+    show_cursor: bool,
+}
 
 impl TerminalView {
     /// Prepares one frame from the current model snapshot.
@@ -31,12 +43,18 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) -> PreparedFrame {
         self.stats.frames = self.stats.frames.saturating_add(1);
+        let previous_bounds = self.last_bounds;
         self.last_bounds = Some(bounds);
         if !self.visible {
+            self.smooth.cancel();
             return PreparedFrame::Empty {
                 background: self.palette.background,
             };
         }
+        // Preparing a visible frame consumes pending output.
+        let output_pending = std::mem::take(&mut self.output_pending);
+        let now = cx.background_executor().now();
+        let bounds_changed = previous_bounds.is_some_and(|previous| previous.size != bounds.size);
         let content = layout::content_bounds(bounds, self.padding);
 
         let scale_factor = window.scale_factor();
@@ -79,11 +97,20 @@ impl TerminalView {
 
         let focused = self.focus_handle.is_focused(window);
         let window_active = window.is_window_active();
+        let previous_frame = self.last_frame.clone();
+        let style_epoch = self.style_epoch;
+        let continuation = !output_pending
+            && self.smooth.is_animating()
+            && previous_frame.as_ref().is_some_and(|frame| {
+                frame.grid() == grid
+                    && frame.style_epoch == style_epoch
+                    && frame.metrics == metrics
+                    && !self.smooth_blocked(frame, cx, bounds_changed)
+            });
         // A blink-only frame repaints the previous frame as it is, as long as
-        // the grid and style epoch still match.
-        let blink_frame = if self.blink_only {
-            let style_epoch = self.style_epoch;
-            self.last_frame
+        // the grid and style epoch still match and no output is waiting.
+        let blink_frame = if !continuation && self.blink_only && !output_pending {
+            previous_frame
                 .clone()
                 .filter(|frame| frame.grid() == grid && frame.style_epoch == style_epoch)
         } else {
@@ -91,14 +118,96 @@ impl TerminalView {
         };
         self.blink_only = false;
 
-        let data = match blink_frame {
+        let reused = if continuation {
+            previous_frame.as_ref()
+        } else {
+            blink_frame.as_ref()
+        };
+        let data = match reused {
             Some(frame) => {
-                self.stats.blink_reuses = self.stats.blink_reuses.saturating_add(1);
-                frame
+                if !continuation {
+                    self.stats.blink_reuses = self.stats.blink_reuses.saturating_add(1);
+                }
+                Arc::clone(frame)
             }
             None => self.build_frame(grid, metrics, &text_system),
         };
+        let smooth_paint = if continuation {
+            self.smooth_continue(&data, now, scale_factor, window)
+        } else {
+            self.smooth_after_data(
+                SmoothFrameRequest {
+                    previous: previous_frame.as_deref(),
+                    data: &data,
+                    output_pending,
+                    bounds_changed,
+                    now,
+                    scale_factor,
+                    window,
+                },
+                cx,
+            )
+        };
+        let FrameVisuals {
+            search,
+            highlights,
+            cursor,
+            prediction,
+            show_cursor,
+        } = self.prepare_visuals(&data, focused, window_active, &text_system, cx);
 
+        let origin = layout::grid_origin(content, scale_factor);
+        self.input_origin = Some(origin);
+        self.composition.refresh(&data.snapshot, now);
+        self.prepare_ime(&data, content, origin, window, cx);
+        let (scrollbar, overview) = self.prepare_chrome(&data, content);
+        let hovered_link = self.visible_link().filter(|link| !link.is_empty());
+        PreparedFrame::Full {
+            data,
+            content,
+            origin,
+            cursor,
+            prediction,
+            show_cursor,
+            scrollbar,
+            overview,
+            search,
+            highlights,
+            hovered_link,
+            smooth: smooth_paint.map(Box::new),
+        }
+    }
+
+    fn prepare_chrome(
+        &mut self,
+        data: &FrameData,
+        content: Bounds<Pixels>,
+    ) -> (Option<ScrollbarGeometry>, OverviewLayout) {
+        let scrollbar = (data.snapshot.history_size() > 0).then(|| {
+            ScrollbarGeometry::new(
+                content.size.height.as_f32(),
+                data.snapshot.grid().screen_lines,
+                data.snapshot.history_size(),
+                data.snapshot.display_offset(),
+            )
+        });
+        let overview = scrollbar
+            .as_ref()
+            .map_or_else(OverviewLayout::default, |geometry| {
+                overview::layout_for_snapshot(geometry, &data.snapshot, &self.search_marks)
+            });
+        self.stats.overview_marks = u64::try_from(overview.rects.len()).unwrap_or(u64::MAX);
+        (scrollbar, overview)
+    }
+
+    fn prepare_visuals(
+        &mut self,
+        data: &FrameData,
+        focused: bool,
+        window_active: bool,
+        text_system: &std::rc::Rc<gpui_kit::WindowTextSystem>,
+        cx: &mut Context<Self>,
+    ) -> FrameVisuals {
         if self.search_overlay.is_stale_for(&data.snapshot) {
             self.search_became_stale(cx);
         }
@@ -108,7 +217,6 @@ impl TerminalView {
             u64::try_from(search.active_span_count()).unwrap_or(u64::MAX);
         self.stats.search_matches_visited = u64::try_from(search.visited()).unwrap_or(u64::MAX);
         let highlights = self.keyword_highlight.visible(&data.snapshot);
-
         let cursor = if self.composition.active() {
             None
         } else {
@@ -117,7 +225,7 @@ impl TerminalView {
         // The prediction paints the cursor the echo leaves behind, so the
         // model's cursor would sit in the wrong column next to it.
         let prediction = self
-            .prepare_prediction(&data, focused, &text_system)
+            .prepare_prediction(data, focused, text_system)
             .map(Box::new);
         let cursor = if prediction.is_some() { None } else { cursor };
         let cursor_drawn = cursor.is_some() || prediction.is_some();
@@ -137,45 +245,12 @@ impl TerminalView {
         } else {
             true
         };
-
-        let origin = layout::grid_origin(
-            content,
-            data.snapshot.grid(),
-            &data.metrics,
-            bottom_anchored(&data.snapshot),
-            data.metrics.scale_factor,
-        );
-        self.input_origin = Some(origin);
-        self.composition
-            .refresh(&data.snapshot, cx.background_executor().now());
-        self.prepare_ime(&data, content, origin, window, cx);
-        let scrollbar = (data.snapshot.history_size() > 0).then(|| {
-            ScrollbarGeometry::new(
-                content.size.height.as_f32(),
-                data.snapshot.grid().screen_lines,
-                data.snapshot.history_size(),
-                data.snapshot.display_offset(),
-            )
-        });
-        let overview = scrollbar
-            .as_ref()
-            .map_or_else(OverviewLayout::default, |geometry| {
-                overview::layout_for_snapshot(geometry, &data.snapshot, &self.search_marks)
-            });
-        self.stats.overview_marks = u64::try_from(overview.rects.len()).unwrap_or(u64::MAX);
-        let hovered_link = self.visible_link().filter(|link| !link.is_empty());
-        PreparedFrame::Full {
-            data,
-            content,
-            origin,
+        FrameVisuals {
+            search,
+            highlights,
             cursor,
             prediction,
             show_cursor,
-            scrollbar,
-            overview,
-            search,
-            highlights,
-            hovered_link,
         }
     }
 
@@ -292,78 +367,9 @@ fn damaged_rows(damage: &Damage, line_count: usize) -> Vec<bool> {
     damaged
 }
 
-/// Whether the viewport should sit at the bottom of the element.
-///
-/// An ordinary shell keeps its prompt on the bottom edge once it has written
-/// to the last row, so the partial row's leftover pixels stay above the grid.
-/// A full-screen program owns every row and draws from the top, as xterm.js
-/// does; anchoring the alternate screen at the bottom would instead push the
-/// leftover above its first row and leave the gap the Tauri build lacks.
-pub(crate) fn bottom_anchored(snapshot: &tterm_terminal::snapshot::Snapshot) -> bool {
-    !snapshot.modes().contains(Modes::ALT_SCREEN) && snapshot.bottom_line_occupied()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{point, px, size};
-    use tterm_terminal::grid::{CellSize, GridSize};
-    use tterm_terminal::terminal::{Config, Terminal};
-
-    fn model() -> Terminal {
-        Terminal::new(
-            Config::default(),
-            GridSize::new(20, 5),
-            CellSize::new(8, 16),
-        )
-    }
-
-    #[test]
-    fn an_alt_screen_is_top_aligned_even_when_its_bottom_line_is_occupied() {
-        let model = model();
-        model.write(b"\x1b[?1049h\x1b[5;1Hstatus");
-        let snapshot = model.snapshot();
-        assert!(snapshot.modes().contains(Modes::ALT_SCREEN));
-        assert!(snapshot.bottom_line_occupied());
-        assert!(!bottom_anchored(&snapshot));
-    }
-
-    #[test]
-    fn an_ordinary_shell_anchors_only_once_its_bottom_line_is_occupied() {
-        let model = model();
-        model.write(b"prompt");
-        assert!(!bottom_anchored(&model.snapshot()));
-
-        model.write(b"\x1b[5;1H$");
-        assert!(bottom_anchored(&model.snapshot()));
-    }
-
-    #[test]
-    fn an_alt_screen_leaves_the_partial_row_below_the_grid() {
-        let model = model();
-        model.write(b"\x1b[?1049h");
-        let snapshot = model.snapshot();
-        let content = Bounds {
-            origin: point(px(20.0), px(30.0)),
-            size: size(px(160.0), px(85.0)),
-        };
-        let metrics = super::super::font::CellGeometry {
-            cell_width: 8.0,
-            cell_height: 16.0,
-            font_size: 14.0,
-            baseline: 12.0,
-            scale_factor: 1.0,
-        };
-        let grid =
-            super::super::font::grid_for(content.size.width, content.size.height, &metrics, false);
-        assert_eq!(grid.screen_lines, 5, "85 px holds five whole rows");
-
-        let origin =
-            super::layout::grid_origin(content, grid, &metrics, bottom_anchored(&snapshot), 1.0);
-        assert_eq!(origin.y, content.origin.y);
-        let grid_bottom = origin.y + px(grid.screen_lines as f32 * metrics.cell_height);
-        assert_eq!((content.bottom() - grid_bottom).as_f32(), 5.0);
-    }
 
     #[test]
     fn full_damage_marks_every_row() {

@@ -57,24 +57,15 @@ pub fn content_bounds(bounds: Bounds<Pixels>, padding: TerminalPadding) -> Bound
 
 /// The grid's top-left corner inside the content rectangle.
 ///
-/// The x coordinate is snapped to a device pixel, as before. A bottom-anchored
-/// viewport keeps its last row on the content rectangle's bottom edge, which
-/// preserves the bottom padding.
-pub fn grid_origin(
-    content: Bounds<Pixels>,
-    grid: GridSize,
-    metrics: &CellGeometry,
-    bottom_anchored: bool,
-    scale_factor: f32,
-) -> Point<Pixels> {
+/// Both coordinates are snapped to device pixels. The grid always grows down
+/// from that fixed corner, so any unused height below whole rows stays at the
+/// bottom of the content rectangle.
+pub fn grid_origin(content: Bounds<Pixels>, scale_factor: f32) -> Point<Pixels> {
     let snap = |value: f32| (value * scale_factor).round() / scale_factor;
-    let x = snap(content.origin.x.as_f32());
-    let extra = if bottom_anchored {
-        (content.size.height.as_f32() - grid.screen_lines as f32 * metrics.cell_height).max(0.0)
-    } else {
-        0.0
-    };
-    Point::new(px(x), px(snap(content.origin.y.as_f32() + extra)))
+    Point::new(
+        px(snap(content.origin.x.as_f32())),
+        px(snap(content.origin.y.as_f32())),
+    )
 }
 
 /// The cell under a pointer position, or `None` outside the grid.
@@ -147,22 +138,21 @@ mod tests {
             false,
         );
         assert_eq!((grid.columns, grid.screen_lines), (97, 37));
-        assert_eq!(
-            grid_origin(content, grid, &metrics(), false, 1.0),
-            point(px(31.0), px(30.0))
-        );
+        assert_eq!(grid_origin(content, 1.0), point(px(31.0), px(30.0)));
     }
 
     #[test]
-    fn bottom_anchoring_keeps_the_bottom_padding() {
-        let content = content_bounds(element(), TerminalPadding::new(11, 7, 5));
-        let grid = GridSize::new(97, 37);
-        let origin = grid_origin(content, grid, &metrics(), true, 1.0);
-        assert_eq!(origin.y, px(33.0));
-        assert_eq!(
-            origin.y + px(grid.screen_lines as f32 * metrics().cell_height),
-            content.bottom()
-        );
+    fn fractional_scale_snaps_the_grid_origin_to_device_pixels() {
+        let scale = 1.5;
+        let content = Bounds {
+            origin: point(px(10.4), px(20.2)),
+            size: size(px(782.0), px(601.0)),
+        };
+        let origin = grid_origin(content, scale);
+        assert!((origin.x.as_f32() * scale - 16.0).abs() < 1e-4);
+        assert!((origin.y.as_f32() * scale - 30.0).abs() < 1e-4);
+        assert_ne!(origin.x, content.origin.x);
+        assert_ne!(origin.y, content.origin.y);
     }
 
     #[test]
@@ -180,7 +170,7 @@ mod tests {
         );
         assert_eq!(grid.screen_lines, 37);
 
-        let origin = grid_origin(content, grid, &metrics(), false, 1.0);
+        let origin = grid_origin(content, 1.0);
         assert_eq!(origin.y, content.origin.y);
         let grid_bottom = origin.y + px(grid.screen_lines as f32 * metrics().cell_height);
         assert_eq!(grid_bottom, px(622.0));
@@ -219,7 +209,7 @@ mod tests {
             &metrics(),
             false,
         );
-        let origin = grid_origin(content, grid, &metrics(), false, 1.0);
+        let origin = grid_origin(content, 1.0);
         let inside =
             |x: f32, y: f32| cell_at(content, origin, grid, &metrics(), point(px(x), px(y)));
         assert_eq!(inside(20.0, 30.0), None, "left padding");
@@ -230,6 +220,11 @@ mod tests {
             inside(810.0, 100.0),
             None,
             "the unused remainder is not a phantom cell"
+        );
+        assert_eq!(
+            inside(780.0, 623.0),
+            None,
+            "the unused bottom remainder is not a phantom cell"
         );
     }
 }

@@ -20,6 +20,7 @@ use tterm_terminal::terminal::{Config, Terminal};
 use super::TerminalView;
 use super::TerminalViewConfig;
 use super::font::TerminalFont;
+use super::layout::TerminalPadding;
 
 /// The constants the tests change to; 14 is the platform default.
 const DEFAULT_SIZE: f32 = 14.0;
@@ -309,4 +310,47 @@ fn a_new_view_starts_with_the_shared_font(cx: &mut TestAppContext) {
     });
     assert_eq!(metrics.font_size, 16.0);
     assert_ne!(metrics.font_size, DEFAULT_SIZE);
+}
+
+#[gpui_kit::test]
+fn changing_the_font_size_keeps_the_grid_origin_fixed(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.update(cx, |view, _, cx| {
+        view.set_padding(TerminalPadding::new(0, 0, 1), cx);
+    });
+    h.draw(cx);
+
+    let rows = h.grid(cx).screen_lines;
+    h.output(cx, format!("\x1b[{rows};1Hbottom").as_bytes());
+    let before = h.view.read_with(cx, |view, _| {
+        (
+            view.input_origin.expect("the grid origin"),
+            view.content_bounds().expect("the content rectangle"),
+            view.grid_size().expect("the fitted grid"),
+            view.cell_geometry().expect("measured metrics"),
+        )
+    });
+    assert!(
+        before.0.y + px(before.2.screen_lines as f32 * before.3.cell_height) < before.1.bottom(),
+        "the fixture must leave a partial row below the grid"
+    );
+
+    assert!(h.apply(cx, "Menlo, monospace", LARGER_SIZE));
+    h.draw(cx);
+    let after = h.view.read_with(cx, |view, _| {
+        (
+            view.input_origin.expect("the grid origin"),
+            view.content_bounds().expect("the content rectangle"),
+            view.grid_size().expect("the fitted grid"),
+            view.cell_geometry().expect("measured metrics"),
+        )
+    });
+    assert_eq!(
+        after.0, before.0,
+        "changing the font size must keep the origin fixed"
+    );
+    assert!(
+        after.0.y + px(after.2.screen_lines as f32 * after.3.cell_height) < after.1.bottom(),
+        "the larger font must still leave a partial row below the grid"
+    );
 }

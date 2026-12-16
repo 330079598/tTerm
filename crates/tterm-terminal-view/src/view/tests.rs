@@ -48,6 +48,23 @@ fn open_window(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<Te
     })
 }
 
+fn visible_rows(view: &TerminalView) -> Vec<String> {
+    let frame = view.last_frame.as_ref().expect("a prepared frame");
+    frame
+        .snapshot
+        .rows()
+        .iter()
+        .map(|row| {
+            row.cells()
+                .iter()
+                .map(|cell| cell.ch)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect()
+}
+
 #[gpui_kit::test]
 fn a_hidden_view_suppresses_output_frames(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
@@ -75,18 +92,80 @@ fn a_hidden_view_suppresses_output_frames(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_visible_view_requests_one_frame_per_output_batch(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let view = cx
-        .update(|cx| cx.new(|cx| TerminalView::new(cx, terminal(), TerminalViewConfig::default())));
-    for _ in 0..10 {
+fn visible_output_coalesces_and_survives_blink_only_frames(cx: &mut TestAppContext) {
+    let (handle, view) = open_window(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let before = view.read(cx).stats().redraw_requests;
+
+        for index in 0..10 {
+            view.update(cx, |view, cx| {
+                view.model().write(format!("line-{index}\r\n").as_bytes());
+                view.notify_output(cx);
+            });
+        }
+        assert_eq!(
+            view.read(cx).stats().redraw_requests,
+            before + 1,
+            "independent output updates share one redraw request"
+        );
+
+        window.render_frame(cx);
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.stats().redraw_requests,
+                before + 1,
+                "preparing the frame does not issue another request"
+            );
+            let rows = visible_rows(view);
+            assert!(
+                rows.iter().any(|row| row == "line-9"),
+                "the frame shows the latest output: {rows:?}"
+            );
+        });
+
+        view.update(cx, |view, cx| {
+            view.model().write(b"after-frame\r\n");
+            view.notify_output(cx);
+        });
+        assert_eq!(
+            view.read(cx).stats().redraw_requests,
+            before + 2,
+            "output after a prepared frame asks for another frame"
+        );
+        window.render_frame(cx);
+        view.read_with(cx, |view, _| {
+            let rows = visible_rows(view);
+            assert!(
+                rows.iter().any(|row| row == "after-frame"),
+                "the next frame shows the new output: {rows:?}"
+            );
+        });
+
         view.update(cx, |view, cx| view.notify_output(cx));
-    }
-    view.read_with(cx, |view, _| {
-        assert_eq!(view.stats().output_notifications, 10);
-        assert_eq!(view.stats().redraw_requests, 10);
-        assert_eq!(view.stats().suppressed_notifications, 0);
-    });
+        view.update(cx, |view, cx| view.refresh_view(cx));
+        assert_eq!(
+            view.read(cx).stats().redraw_requests,
+            before + 4,
+            "an explicit refresh still requests a frame while output is pending"
+        );
+        window.render_frame(cx);
+
+        view.update(cx, |view, cx| {
+            view.model().write(b"blink-output\r\n");
+            view.notify_output(cx);
+        });
+        view.update(cx, |view, _| view.blink_only = true);
+        window.render_frame(cx);
+        view.read_with(cx, |view, _| {
+            let rows = visible_rows(view);
+            assert!(
+                rows.iter().any(|row| row == "blink-output"),
+                "a blink-only frame must not hide pending output: {rows:?}"
+            );
+        });
+    })
+    .expect("update the terminal window");
 }
 
 #[gpui_kit::test]
@@ -354,34 +433,262 @@ fn padding_fits_the_grid_and_a_live_change_refits_the_model(cx: &mut TestAppCont
     });
 }
 
-#[gpui_kit::test]
-fn an_alternate_screen_frame_starts_at_the_content_top(cx: &mut TestAppContext) {
-    let (handle, view) = open_window(cx);
+fn render(handle: gpui_kit::AnyWindowHandle, cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))
-        .expect("render the first frame");
+        .expect("render the terminal window");
+}
 
-    // One pixel of bottom padding leaves a 599 px content height. That is
-    // prime, so no measured cell height divides it and a partial row remains.
+fn assert_grid_origin(
+    handle: gpui_kit::AnyWindowHandle,
+    view: &Entity<TerminalView>,
+    cx: &mut TestAppContext,
+    expected: gpui_kit::Point<gpui_kit::Pixels>,
+    context: &str,
+) {
+    render(handle, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.input_origin.expect("the grid origin"),
+            expected,
+            "the grid origin moved after {context}"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn the_grid_origin_stays_fixed_while_the_screen_changes(cx: &mut TestAppContext) {
+    let (handle, view) = open_window(cx);
+    render(handle, cx);
+
+    // One pixel of bottom padding makes the content 599 px tall, a prime that
+    // leaves a partial row below the grid for the measured cell height.
     view.update(cx, |view, cx| {
         view.set_padding(TerminalPadding::new(0, 0, 1), cx);
-        view.terminal.write(b"\x1b[?1049h\x1b[999;1Hfull screen");
     });
-    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
-        .expect("render the alternate screen");
+    render(handle, cx);
+    let (origin, content, grid, metrics) = view.read_with(cx, |view, _| {
+        (
+            view.input_origin.expect("the grid origin"),
+            view.content_bounds().expect("the content rectangle"),
+            view.grid_size().expect("the fitted grid"),
+            view.cell_geometry().expect("measured metrics"),
+        )
+    });
+    assert_eq!(
+        origin,
+        super::layout::grid_origin(content, metrics.scale_factor)
+    );
+    assert!(
+        origin.y + px(grid.screen_lines as f32 * metrics.cell_height) < content.bottom(),
+        "the fixture must leave a partial row below the grid"
+    );
 
+    // First fill across frames, alternating text and CRLF.
+    let rows = grid.screen_lines;
+    for index in 0..rows {
+        view.update(cx, |view, cx| {
+            view.model().write(format!("line {index}").as_bytes());
+            view.notify_output(cx);
+        });
+        assert_grid_origin(handle, &view, cx, origin, "text output");
+        if index + 1 < rows {
+            view.update(cx, |view, cx| {
+                view.model().write(b"\r\n");
+                view.notify_output(cx);
+            });
+            assert_grid_origin(handle, &view, cx, origin, "CRLF");
+        }
+    }
+
+    view.update(cx, |view, cx| {
+        view.model().write(b"\x1b[2J\x1b[H");
+        view.notify_output(cx);
+    });
+    assert_grid_origin(handle, &view, cx, origin, "clearing the screen");
+
+    // Repeated output through scrolling into history.
+    for index in 0..rows + 2 {
+        view.update(cx, |view, cx| {
+            view.model().write(format!("out {index}").as_bytes());
+            view.notify_output(cx);
+        });
+        assert_grid_origin(handle, &view, cx, origin, "scrolling output");
+        view.update(cx, |view, cx| {
+            view.model().write(b"\r\n");
+            view.notify_output(cx);
+        });
+        assert_grid_origin(handle, &view, cx, origin, "scrolling CRLF");
+    }
     view.read_with(cx, |view, _| {
-        let content = view.content_bounds().expect("a content rectangle");
-        let metrics = view.cell_geometry().expect("measured metrics");
-        let grid = view.grid_size().expect("the fitted grid");
-        let origin = view.input_origin.expect("the grid origin");
-        assert!(view.model().snapshot().modes().contains(Modes::ALT_SCREEN));
+        assert!(view.model().snapshot().history_size() > 0);
+    });
 
-        assert_eq!(origin.y, content.origin.y);
-        let grid_bottom = origin.y + px(grid.screen_lines as f32 * metrics.cell_height);
-        assert!(
-            grid_bottom < content.bottom(),
-            "the unused partial row belongs below the grid"
+    view.update(cx, |view, cx| {
+        view.model().scroll(Scroll::Delta(3));
+        view.refresh_view(cx);
+    });
+    assert_grid_origin(handle, &view, cx, origin, "scrolling back");
+    view.read_with(cx, |view, _| {
+        assert!(view.model().snapshot().is_scrolled_back());
+    });
+
+    view.update(cx, |view, cx| {
+        view.model().write(b"\x1b[?1049h\x1b[2J\x1b[Halternate");
+        view.notify_output(cx);
+    });
+    assert_grid_origin(handle, &view, cx, origin, "entering the alternate screen");
+    view.read_with(cx, |view, _| {
+        assert!(view.model().snapshot().modes().contains(Modes::ALT_SCREEN));
+    });
+    view.update(cx, |view, cx| {
+        view.model().write(b"\x1b[?1049l");
+        view.notify_output(cx);
+    });
+    assert_grid_origin(handle, &view, cx, origin, "leaving the alternate screen");
+    view.read_with(cx, |view, _| {
+        assert!(!view.model().snapshot().modes().contains(Modes::ALT_SCREEN));
+    });
+}
+
+fn fill_numbered_rows(
+    handle: gpui_kit::AnyWindowHandle,
+    view: &Entity<TerminalView>,
+    cx: &mut TestAppContext,
+) {
+    render(handle, cx);
+    let rows = view.read_with(cx, |view, _| {
+        view.grid_size().expect("the fitted grid").screen_lines
+    });
+    view.update(cx, |view, cx| {
+        for index in 0..rows {
+            if index > 0 {
+                view.model().write(b"\r\n");
+            }
+            view.model().write(format!("row-{index}").as_bytes());
+        }
+        view.notify_output(cx);
+    });
+    render(handle, cx);
+    view.read_with(cx, |view, _| {
+        let rows = visible_rows(view);
+        let last = rows.len() - 1;
+        assert_eq!(rows[0], "row-0");
+        assert_eq!(rows[last], format!("row-{last}"));
+    });
+}
+
+#[gpui_kit::test]
+fn one_line_output_smooths_and_chunked_last_line_keeps_it_running(cx: &mut TestAppContext) {
+    let (handle, view) = open_window(cx);
+    fill_numbered_rows(handle, &view, cx);
+    let (cell_height, scale) = view.read_with(cx, |view, _| {
+        let metrics = view.cell_geometry().expect("measured cell");
+        (metrics.cell_height, metrics.scale_factor)
+    });
+    let one_line = px((cell_height * scale).round() / scale);
+
+    view.update(cx, |view, cx| {
+        view.model().write(b"\r\n");
+        view.notify_output(cx);
+    });
+    render(handle, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.smooth.offset(), one_line);
+        assert!(view.smooth.is_animating());
+    });
+
+    let after_scroll = view.read_with(cx, |view, _| view.stats().snapshots);
+    cx.executor().advance_clock(Duration::from_millis(25));
+    render(handle, cx);
+    let middle = view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.stats().snapshots,
+            after_scroll,
+            "a continuation frame reuses the snapshot"
         );
+        let offset = view.smooth.offset();
+        assert!(offset > px(0.0) && offset < one_line);
+        offset
+    });
+    assert!(view.read_with(cx, |view, _| view.smooth.is_animating()));
+
+    view.update(cx, |view, cx| {
+        view.model().write(b"chunk-");
+        view.notify_output(cx);
+    });
+    render(handle, cx);
+    cx.executor().advance_clock(Duration::from_millis(10));
+    view.update(cx, |view, cx| {
+        view.model().write(b"done");
+        view.notify_output(cx);
+    });
+    render(handle, cx);
+    let final_snapshots = view.read_with(cx, |view, _| {
+        let offset = view.smooth.offset();
+        assert!(
+            offset > px(0.0) && offset < middle,
+            "chunked last-line output keeps the transition running"
+        );
+        view.stats().snapshots
+    });
+
+    cx.executor().advance_clock(Duration::from_millis(15));
+    render(handle, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.smooth.offset(), px(0.0));
+        assert_eq!(view.stats().snapshots, final_snapshots);
+        let rows = visible_rows(view);
+        assert_eq!(rows[0], "row-1");
+        assert_eq!(rows[rows.len() - 1], "chunk-done");
+    });
+}
+
+#[gpui_kit::test]
+fn reduced_motion_and_scrolled_back_output_skip_smoothing(cx: &mut TestAppContext) {
+    let (handle, view) = open_window(cx);
+    fill_numbered_rows(handle, &view, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    view.update(cx, |view, cx| {
+        view.model().write(b"\r\nmotion");
+        view.notify_output(cx);
+    });
+    render(handle, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.smooth.offset(), px(0.0));
+        let rows = visible_rows(view);
+        assert_eq!(rows[0], "row-1");
+        assert_eq!(rows[rows.len() - 1], "motion");
+    });
+
+    cx.update(|cx| cx.set_reduce_motion(false));
+    view.update(cx, |view, cx| {
+        view.model().scroll(Scroll::Delta(1));
+        view.model().write(b"\r\nhistory");
+        view.notify_output(cx);
+    });
+    render(handle, cx);
+    view.read_with(cx, |view, _| {
+        let frame = view.last_frame.as_ref().expect("a prepared frame");
+        assert!(frame.snapshot.is_scrolled_back());
+        assert_eq!(view.smooth.offset(), px(0.0));
+    });
+}
+
+#[gpui_kit::test]
+fn output_jumps_more_than_six_lines_without_animating(cx: &mut TestAppContext) {
+    let (handle, view) = open_window(cx);
+    fill_numbered_rows(handle, &view, cx);
+    view.update(cx, |view, cx| {
+        view.model().write(b"\r\n\r\n\r\n\r\n\r\n\r\n\r\njump");
+        view.notify_output(cx);
+    });
+    render(handle, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.smooth.offset(), px(0.0));
+        assert!(!view.smooth.is_animating());
+        let rows = visible_rows(view);
+        assert_eq!(rows[0], "row-7");
+        assert_eq!(rows[rows.len() - 1], "jump");
     });
 }
 

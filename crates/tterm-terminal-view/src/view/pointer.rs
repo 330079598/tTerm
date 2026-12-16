@@ -8,7 +8,7 @@ use crate::input::click::{ClickCount, selection_kind};
 use crate::input::mouse::{self, ButtonAction, ButtonState};
 use gpui_kit::{
     Context, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Window,
+    Window, px,
 };
 use tterm_terminal::{grid::GridPoint, selection::Side, terminal::Scroll};
 
@@ -36,7 +36,24 @@ impl TerminalView {
         let origin = self.input_origin?;
         let content = self.content_bounds()?;
         let grid = frame.grid();
-        let (row, column) = cell_at(content, origin, grid, &frame.metrics, position)?;
+        let (raw_row, column) = cell_at(content, origin, grid, &frame.metrics, position)?;
+        let offset = self.smooth.offset();
+        let row = if offset > px(0.0) {
+            // The visible grid clips the rows in place; inside it, the rows
+            // themselves are painted further down by the smooth offset.
+            let y = (position.y - origin.y - offset).as_f32() / frame.metrics.cell_height;
+            let row = y.floor() as i32;
+            let top = i32::try_from(self.smooth.top_len()).unwrap_or(i32::MAX);
+            if row < -top || row >= grid.screen_lines as i32 {
+                return None;
+            }
+            if row < 0 && row.unsigned_abs() as usize > frame.snapshot.history_size() {
+                return None;
+            }
+            row
+        } else {
+            raw_row as i32
+        };
         let x = (position.x - origin.x).as_f32() / frame.metrics.cell_width;
         let side = if x.fract() < 0.5 {
             Side::Left
@@ -44,7 +61,7 @@ impl TerminalView {
             Side::Right
         };
         Some((
-            GridPoint::new(row as i32 - frame.snapshot.display_offset() as i32, column),
+            GridPoint::new(row - frame.snapshot.display_offset() as i32, column),
             side,
         ))
     }
@@ -61,7 +78,7 @@ impl TerminalView {
         let origin = self.input_origin?;
         let grid = frame.grid();
         let x = (position.x - origin.x).as_f32() / frame.metrics.cell_width;
-        let y = (position.y - origin.y).as_f32() / frame.metrics.cell_height;
+        let y = (position.y - origin.y - self.smooth.offset()).as_f32() / frame.metrics.cell_height;
         let column = x.floor().clamp(0.0, (grid.columns - 1) as f32) as usize;
         let row = y.floor().clamp(0.0, (grid.screen_lines - 1) as f32) as i32;
         let side = if x.fract() < 0.5 {
@@ -81,6 +98,9 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Hit-test the frame before cancelling, so a click lands on the row
+        // that was actually painted at the pointer position.
+        let hit = self.pointer_cell(event.position);
         if let Some(frame) = self.last_frame.as_ref()
             && let Some(content) = self.content_bounds()
             && content.size.width >= gpui_kit::px(10.0)
@@ -102,6 +122,7 @@ impl TerminalView {
             let y = (event.position.y - content.origin.y).as_f32();
             let target = geometry.offset_at(y, frame.snapshot.history_size());
             let current = frame.snapshot.display_offset();
+            self.cancel_smooth(cx);
             self.terminal
                 .scroll(Scroll::Delta(target as i32 - current as i32));
             self.scrollbar_drag = true;
@@ -110,11 +131,14 @@ impl TerminalView {
             return;
         }
         let Some(button) = protocol_button(event.button) else {
+            self.cancel_smooth(cx);
             return;
         };
-        let Some((point, side)) = self.pointer_cell(event.position) else {
+        let Some((point, side)) = hit else {
+            self.cancel_smooth(cx);
             return;
         };
+        self.cancel_smooth(cx);
         window.focus(&self.focus_handle, cx);
         if button == mouse::MouseButton::Left {
             // Resolving the hover first reuses the search a click on an
@@ -206,6 +230,9 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.pointer.is_pressed() || self.scrollbar_drag {
+            self.cancel_smooth(cx);
+        }
         if self.scrollbar_drag {
             if let Some(frame) = self.last_frame.as_ref()
                 && let Some(content) = self.content_bounds()

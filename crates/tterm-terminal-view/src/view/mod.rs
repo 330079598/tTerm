@@ -40,6 +40,7 @@ pub mod row;
 mod scroll;
 mod scrollbar;
 pub mod search;
+mod smooth;
 mod style;
 mod wheel;
 
@@ -294,6 +295,8 @@ pub struct TerminalView {
     ime_hide_task: Option<Task<()>>,
     resize: Option<ResizeSink>,
     visible: bool,
+    /// Whether output arrived since the last visible frame was prepared.
+    output_pending: bool,
     geometry: Option<CellGeometry>,
     geometry_scale: f32,
     last_grid: Option<GridSize>,
@@ -306,6 +309,7 @@ pub struct TerminalView {
     blink_task: Option<Task<()>>,
     blink_only: bool,
     scroll: ScrollAccumulator,
+    smooth: smooth::SmoothScroll,
     scrollbar_drag: bool,
     search_marks: Arc<[overview::OverviewSearchMark]>,
     search_overlay: SearchOverlay,
@@ -361,6 +365,7 @@ impl TerminalView {
             ime_hide_task: None,
             resize: config.resize,
             visible: true,
+            output_pending: false,
             geometry: None,
             geometry_scale: 0.0,
             last_grid: None,
@@ -373,6 +378,7 @@ impl TerminalView {
             blink_task: None,
             blink_only: false,
             scroll: ScrollAccumulator::default(),
+            smooth: smooth::SmoothScroll::default(),
             scrollbar_drag: false,
             search_marks: Arc::from(Vec::new()),
             search_overlay: SearchOverlay::default(),
@@ -671,6 +677,7 @@ impl TerminalView {
             self.link.clear();
             self.stop_blink();
             self.blink_only = false;
+            self.smooth.cancel();
         }
     }
 
@@ -693,7 +700,8 @@ impl TerminalView {
     ///
     /// This is the only output-side call: the session writes bytes into the
     /// model and then notifies the view. A hidden view drops the notification
-    /// instead of asking for a frame.
+    /// instead of asking for a frame. Consecutive notifications share the frame
+    /// requested by the first one until that frame is prepared.
     pub fn notify_output(&mut self, cx: &mut Context<Self>) {
         self.stats.output_notifications = self.stats.output_notifications.saturating_add(1);
         self.blink.reset();
@@ -703,7 +711,10 @@ impl TerminalView {
             return;
         }
         self.blink_only = false;
-        self.request_redraw(cx);
+        if !self.output_pending {
+            self.output_pending = true;
+            self.request_redraw(cx);
+        }
     }
 
     /// Invalidates the screen and cancels view-local input during a session reset.
@@ -760,6 +771,7 @@ impl TerminalView {
 
     fn invalidate(&mut self, cx: &mut Context<Self>) {
         self.blink_only = false;
+        self.smooth.cancel();
         if self.visible {
             self.request_redraw(cx);
         } else {

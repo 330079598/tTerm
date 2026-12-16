@@ -16,6 +16,7 @@ use super::predictive_echo::VisiblePrediction;
 use super::row::RowLayout;
 use super::scrollbar::{SCROLLBAR_THUMB, SCROLLBAR_TRACK, ScrollbarGeometry};
 use super::search::VisibleSearch;
+use super::smooth::SmoothPaint;
 use super::style::hsla;
 
 /// One snapshot plus its shaped rows.
@@ -78,6 +79,9 @@ pub enum PreparedFrame {
         highlights: Arc<VisibleHighlights>,
         /// The hovered link mapped onto the visible rows, when one is hovered.
         hovered_link: Option<VisibleLink>,
+        /// The downward offset and retained top rows of a smooth output scroll.
+        /// It is boxed so it does not enlarge every prepared frame.
+        smooth: Option<Box<SmoothPaint>>,
     },
 }
 
@@ -100,24 +104,63 @@ impl PreparedFrame {
                 search,
                 highlights,
                 hovered_link,
+                smooth,
             } => {
                 // The padding shows the terminal background, not empty window color.
                 window.paint_quad(gpui_kit::fill(bounds, hsla(data.palette.background)));
-                let mask = ContentMask { bounds: *content };
-                window.with_content_mask(Some(mask), |window| {
+                let grid = data.grid();
+                let rows_bounds = Bounds {
+                    origin: *origin,
+                    size: gpui_kit::size(
+                        gpui_kit::px(grid.columns as f32 * data.metrics.cell_width),
+                        gpui_kit::px(grid.screen_lines as f32 * data.metrics.cell_height),
+                    ),
+                };
+                let row_mask = ContentMask {
+                    bounds: if smooth.is_some() {
+                        rows_bounds
+                    } else {
+                        *content
+                    },
+                };
+                window.with_content_mask(Some(row_mask), |window| {
                     let mut context = PaintContext {
                         window,
                         origin: *origin,
                         metrics: data.metrics,
                         palette: &data.palette,
-                        selection: data.snapshot.selection(),
+                        selection: if smooth.is_some() {
+                            None
+                        } else {
+                            data.snapshot.selection()
+                        },
                         display_offset: data.snapshot.display_offset(),
                         show_cursor: *show_cursor,
                         cursor: *cursor,
-                        search: Some(search),
-                        highlights: Some(highlights.as_ref()),
-                        hovered_link: hovered_link.as_ref(),
+                        search: if smooth.is_some() { None } else { Some(search) },
+                        highlights: if smooth.is_some() {
+                            None
+                        } else {
+                            Some(highlights.as_ref())
+                        },
+                        hovered_link: if smooth.is_some() {
+                            None
+                        } else {
+                            hovered_link.as_ref()
+                        },
                     };
+                    if let Some(smooth) = smooth {
+                        let rows = smooth.top_rows.len();
+                        context.cursor = None;
+                        for (index, row) in smooth.top_rows.iter().enumerate() {
+                            let y = origin.y + smooth.offset
+                                - gpui_kit::px((rows - index) as f32 * data.metrics.cell_height);
+                            context.origin = gpui_kit::point(origin.x, y);
+                            context.paint_row(0, row);
+                        }
+                        context.origin = gpui_kit::point(origin.x, origin.y + smooth.offset);
+                        context.cursor = *cursor;
+                    }
                     for (index, row) in data.rows.iter().enumerate() {
                         context.paint_row(index, row);
                     }
@@ -126,12 +169,17 @@ impl PreparedFrame {
                     {
                         context.paint_cursor(row);
                     }
-                    if let Some(prediction) = prediction {
+                    if smooth.is_none()
+                        && let Some(prediction) = prediction
+                    {
                         context.paint_prediction(prediction);
                     }
-                    if let Some(scrollbar) = scrollbar
-                        && content.size.width >= gpui_kit::px(10.0)
-                    {
+                });
+                if let Some(scrollbar) = scrollbar
+                    && content.size.width >= gpui_kit::px(10.0)
+                {
+                    let mask = ContentMask { bounds: *content };
+                    window.with_content_mask(Some(mask), |window| {
                         let track = Bounds {
                             origin: gpui_kit::point(
                                 content.right() - gpui_kit::px(10.0),
@@ -164,8 +212,8 @@ impl PreparedFrame {
                             size: gpui_kit::size(gpui_kit::px(10.0), gpui_kit::px(scrollbar.thumb)),
                         };
                         window.paint_quad(gpui_kit::fill(thumb, hsla(SCROLLBAR_THUMB)));
-                    }
-                });
+                    });
+                }
             }
         }
     }
