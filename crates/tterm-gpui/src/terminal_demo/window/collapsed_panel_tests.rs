@@ -27,7 +27,9 @@ use super::split_session_tests::make_workspace_with;
 use super::split_state::Edge;
 use super::tab_context_menu::{TabMenuState, TabMenuTarget, actions};
 use super::tunnel_page::OPEN_BUTTON_ID as TUNNEL_PAGE_OPEN_BUTTON_ID;
-use crate::collapsed_tabs::panel::{COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_PANEL_ID};
+use crate::collapsed_tabs::panel::{
+    COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_PANEL_ID,
+};
 use crate::collapsed_tabs::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX, COLLAPSED_SET_DELETE_PREFIX,
     COLLAPSED_SET_RESTORE_PREFIX,
@@ -108,14 +110,29 @@ impl Harness<'_> {
         let Some(bounds) = self.bounds(id) else {
             return false;
         };
-        let center = bounds.center();
+        self.click_at(bounds.center());
+        true
+    }
+
+    fn click_backdrop(&mut self) -> bool {
+        let Some(bounds) = self.bounds(COLLAPSED_TABS_BACKDROP_ID) else {
+            return false;
+        };
+        let target = gpui_kit::point(
+            bounds.origin.x + gpui_kit::px(8.0),
+            bounds.origin.y + bounds.size.height - gpui_kit::px(8.0),
+        );
+        self.click_at(target);
+        true
+    }
+
+    fn click_at(&mut self, point: gpui_kit::Point<Pixels>) {
         self.visual
-            .simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+            .simulate_mouse_down(point, MouseButton::Left, Modifiers::default());
         self.visual
-            .simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+            .simulate_mouse_up(point, MouseButton::Left, Modifiers::default());
         self.visual.run_until_parked();
         self.render();
-        true
     }
 
     /// Adds a session card and leaves the tab that had the keyboard in front.
@@ -641,5 +658,62 @@ fn escape_closes_the_panel_without_reaching_the_terminal(cx: &mut TestAppContext
         harness.wait_until("the pane to take the keyboard back", |harness| harness
             .pane_focused()),
         "the active terminal has the keyboard again"
+    );
+}
+
+#[gpui_kit::test]
+fn clicking_the_drag_region_keeps_the_panel_open_and_the_backdrop_closes_it(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = harness(cx);
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.shown(COLLAPSED_TABS_PANEL_ID));
+
+    let platform = crate::app_window::Platform::current();
+    let app_handles_drag = harness.visual.update(|window, _| {
+        let server_decorations = matches!(platform, crate::app_window::Platform::Linux)
+            && matches!(window.window_decorations(), gpui_kit::Decorations::Server);
+        crate::app_window::chrome::titlebar::layout(
+            platform,
+            server_decorations,
+            window.is_fullscreen(),
+        )
+        .drag
+    });
+    let _ = crate::app_window::chrome::titlebar::take_window_move_hits();
+
+    assert!(
+        harness.click("window-drag-region"),
+        "the title-bar drag region is laid out"
+    );
+    let move_hits = crate::app_window::chrome::titlebar::take_window_move_hits();
+    if app_handles_drag {
+        assert!(
+            harness.shown(COLLAPSED_TABS_PANEL_ID),
+            "clicking the drag region keeps the panel open"
+        );
+    } else {
+        assert!(
+            !harness.shown(COLLAPSED_TABS_PANEL_ID),
+            "without an app drag region the backdrop receives the click"
+        );
+        assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+        assert!(harness.shown(COLLAPSED_TABS_PANEL_ID));
+    }
+    let drags_through_mouse_handler = app_handles_drag
+        && matches!(
+            platform,
+            crate::app_window::Platform::MacOs | crate::app_window::Platform::Linux
+        );
+    assert_eq!(
+        move_hits,
+        usize::from(drags_through_mouse_handler),
+        "the drag region uses the platform's real drag path"
+    );
+
+    assert!(harness.click_backdrop(), "the backdrop is laid out");
+    assert!(
+        !harness.shown(COLLAPSED_TABS_PANEL_ID),
+        "clicking another part of the backdrop closes the panel"
     );
 }

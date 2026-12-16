@@ -18,7 +18,7 @@ use super::panel::{
 };
 use super::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_PANES_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX,
-    COLLAPSED_SET_DELETE_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
+    COLLAPSED_GROUP_ROW_PREFIX, COLLAPSED_SET_DELETE_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
 };
 use super::trigger::COLLAPSED_TABS_TRIGGER_ID;
 use super::{CollapsedTabsHooks, CollapsedTabsView, format_collapsed_at};
@@ -485,6 +485,86 @@ fn set_theme_and_tab_icons_repaint_the_open_panel(cx: &mut TestAppContext) {
     assert!(harness.shown(COLLAPSED_TABS_PANEL_ID));
     assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-1")));
     assert_eq!(harness.sets_len(), 1);
+}
+
+#[gpui_kit::test]
+fn hovering_across_group_rows_notifies_the_view_immediately(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    let two_rows = set(
+        "set-hover",
+        1_700_000_000_000,
+        vec![
+            group(
+                "group-a",
+                vec![local_tab("alpha", "/work/alpha")],
+                pane_shape(),
+            ),
+            group(
+                "group-b",
+                vec![local_tab("beta", "/work/beta")],
+                pane_shape(),
+            ),
+        ],
+    );
+    harness.sets(vec![two_rows]);
+    harness.open();
+
+    let row_a = harness
+        .bounds(&format!("{COLLAPSED_GROUP_ROW_PREFIX}group-a"))
+        .expect("first row is laid out");
+    let restore_a = harness
+        .bounds(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-a"))
+        .expect("first row's restore button is laid out");
+    let restore_b = harness
+        .bounds(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-b"))
+        .expect("second row's restore button is laid out");
+    let backdrop = harness
+        .bounds(COLLAPSED_TABS_BACKDROP_ID)
+        .expect("backdrop is laid out");
+    assert!(row_a.contains(&restore_a.center()));
+
+    let notifications = Rc::new(Cell::new(0usize));
+    let _subscription = {
+        let view = harness.view.clone();
+        let notifications = Rc::clone(&notifications);
+        harness.visual.update(|_, cx| {
+            cx.observe(&view, move |_, _| {
+                notifications.set(notifications.get() + 1);
+            })
+        })
+    };
+
+    harness
+        .visual
+        .simulate_mouse_move(restore_a.center(), None, Default::default());
+    assert!(
+        notifications.get() > 0,
+        "entering the first row notifies the view immediately for hover repaint"
+    );
+
+    harness.render();
+    notifications.set(0);
+    harness
+        .visual
+        .simulate_mouse_move(restore_b.center(), None, Default::default());
+    assert!(
+        notifications.get() > 0,
+        "moving to the second row notifies the view immediately for hover repaint"
+    );
+
+    harness.render();
+    notifications.set(0);
+    let outside = gpui_kit::point(
+        backdrop.origin.x + px(8.0),
+        backdrop.origin.y + backdrop.size.height - px(8.0),
+    );
+    harness
+        .visual
+        .simulate_mouse_move(outside, None, Default::default());
+    assert!(
+        notifications.get() > 0,
+        "leaving the second row notifies the view immediately to clear hover"
+    );
 }
 
 #[test]

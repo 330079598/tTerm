@@ -30,6 +30,8 @@ use super::CollapsedTabsView;
 pub const COLLAPSED_SET_RESTORE_PREFIX: &str = "collapsed-set-restore-";
 /// One set's Delete button, followed by the set's id.
 pub const COLLAPSED_SET_DELETE_PREFIX: &str = "collapsed-set-delete-";
+/// One group's row container, followed by the group's id.
+pub const COLLAPSED_GROUP_ROW_PREFIX: &str = "collapsed-group-row-";
 /// One group's restore button, followed by the group's id.
 pub const COLLAPSED_GROUP_RESTORE_PREFIX: &str = "collapsed-group-restore-";
 /// One group's remove button, followed by the group's id.
@@ -172,7 +174,7 @@ impl CollapsedTabsView {
         group: &CollapsedGroup,
         icons: &TabIconConfig,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let colors = self.theme.colors;
         let title = group
             .tabs
@@ -241,7 +243,13 @@ impl CollapsedTabsView {
         if group.tabs.len() > 1 {
             restore = restore.child(self.pane_count_badge(group, cx));
         }
+        // Give the row an element id so GPUI tracks its hover state and
+        // notifies the view immediately on mouse move instead of waiting for a
+        // later tooltip or blink repaint.
+        let row_selector = format!("{COLLAPSED_GROUP_ROW_PREFIX}{}", group.id);
         div()
+            .id(row_selector.clone())
+            .debug_selector(move || row_selector.clone())
             .flex()
             .items_center()
             .gap(px(4.0))
