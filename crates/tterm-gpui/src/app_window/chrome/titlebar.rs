@@ -11,7 +11,7 @@
 
 use gpui_kit::{
     AnyElement, Decorations, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea, deferred, div, px,
 };
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -25,6 +25,30 @@ use super::{ActionHandler, BAR_HEIGHT, buttons};
 /// green button and still clears the native controls without dead space.
 pub(crate) const TRAFFIC_LIGHT_INSET: f32 = 78.0;
 const SIDE_PADDING: f32 = 12.0;
+
+/// Starts a native window drag from the title bar.
+#[cfg(not(test))]
+fn start_window_move(window: &mut Window) {
+    window.start_window_move();
+}
+
+#[cfg(test)]
+thread_local! {
+    static WINDOW_MOVE_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Records a title-bar drag start without calling the test window's
+/// unimplemented native move hook.
+#[cfg(test)]
+fn start_window_move(_window: &mut Window) {
+    WINDOW_MOVE_HITS.with(|hits| hits.set(hits.get() + 1));
+}
+
+/// Returns and clears how many title-bar drags reached the platform hook.
+#[cfg(test)]
+pub(crate) fn take_window_move_hits() -> usize {
+    WINDOW_MOVE_HITS.with(|hits| hits.replace(0))
+}
 
 /// The title bar's content. The slot is the P3-07 tab-bar hand-off; until
 /// then the current title is shown on Windows and Linux.
@@ -122,17 +146,18 @@ impl TitleBar {
             );
         }
 
-        let mut drag = div()
+        let drag = div()
             .id("window-drag-region")
+            .debug_selector(|| "window-drag-region".to_string())
             .h(px(BAR_HEIGHT))
             .min_w(px(28.))
             .flex_1();
-        if layout.drag {
-            drag = match platform {
+        let drag = if layout.drag {
+            let drag = match platform {
                 Platform::Windows => drag.window_control_area(WindowControlArea::Drag),
                 Platform::MacOs => drag
                     .on_mouse_down(MouseButton::Left, |_, window, _| {
-                        window.start_window_move();
+                        start_window_move(window);
                     })
                     .on_click(|event, window, _| {
                         if event.click_count() == 2 {
@@ -141,7 +166,7 @@ impl TitleBar {
                     }),
                 Platform::Linux => drag
                     .on_mouse_down(MouseButton::Left, |_, window, _| {
-                        window.start_window_move();
+                        start_window_move(window);
                     })
                     .on_click(|event, window, _| {
                         if event.click_count() == 2 {
@@ -149,7 +174,17 @@ impl TitleBar {
                         }
                     }),
             };
-        }
+            // The blank title-bar drag space must stay above the transfer
+            // panel's full-window backdrop and other in-app masks so dragging
+            // there never dismisses or activates them. Deferring the same drag
+            // element at the highest priority lifts its paint and hit-testing
+            // without changing its flex layout.
+            deferred(drag.occlude())
+                .with_priority(usize::MAX)
+                .into_any_element()
+        } else {
+            drag.into_any_element()
+        };
 
         let mut right = div()
             .h(px(BAR_HEIGHT))

@@ -49,7 +49,7 @@ use crate::transfer_manager::TransferManagerView;
 use crate::transfer_manager::item::{
     TRANSFER_ITEM_CANCEL_PREFIX, TRANSFER_ITEM_PREFIX, TRANSFER_ITEM_RETRY_PREFIX,
 };
-use crate::transfer_manager::panel::TRANSFER_PANEL_ID;
+use crate::transfer_manager::panel::{TRANSFER_BACKDROP_ID, TRANSFER_PANEL_ID};
 use crate::transfer_manager::store::TransferTask;
 use crate::transfer_manager::trigger::{TRANSFER_TRIGGER_BADGE_ID, TRANSFER_TRIGGER_ID};
 
@@ -607,13 +607,28 @@ impl<'a> Harness<'a> {
         let Some(bounds) = self.bounds(id) else {
             return false;
         };
-        let center = bounds.center();
-        self.visual
-            .simulate_mouse_down(center, MouseButton::Left, Default::default());
-        self.visual
-            .simulate_mouse_up(center, MouseButton::Left, Default::default());
-        self.render();
+        self.click_at(bounds.center());
         true
+    }
+
+    fn click_backdrop(&mut self) -> bool {
+        let Some(bounds) = self.bounds(TRANSFER_BACKDROP_ID) else {
+            return false;
+        };
+        let target = gpui_kit::point(
+            bounds.origin.x + gpui_kit::px(8.0),
+            bounds.origin.y + bounds.size.height - gpui_kit::px(8.0),
+        );
+        self.click_at(target);
+        true
+    }
+
+    fn click_at(&mut self, point: gpui_kit::Point<gpui_kit::Pixels>) {
+        self.visual
+            .simulate_mouse_down(point, MouseButton::Left, Default::default());
+        self.visual
+            .simulate_mouse_up(point, MouseButton::Left, Default::default());
+        self.render();
     }
 
     fn press(&mut self, chord: &str) {
@@ -1050,6 +1065,73 @@ fn retry_runs_the_matching_operation(cx: &mut TestAppContext) {
     assert_eq!(retried[1].transfer_id, batch_id);
     assert_eq!(retried[1].local_parent_path, "/local/downloads");
     assert_eq!(retried[1].skip_existing, Some(true));
+}
+
+#[gpui_kit::test]
+fn clicking_the_drag_region_keeps_the_panel_open_and_the_backdrop_closes_it(
+    cx: &mut TestAppContext,
+) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 2048)]);
+    let mut harness = Harness::new(cx, &mock, MockOptions::default());
+    let tab_id = harness.open_drawer();
+
+    harness.emit(upload_start(&tab_id, "upload-1"));
+    harness.wait_until("the title-bar transfer button", |harness| {
+        harness.shown(TRANSFER_TRIGGER_ID)
+    });
+    assert!(harness.click(TRANSFER_TRIGGER_ID));
+    assert!(harness.shown(TRANSFER_PANEL_ID));
+
+    let platform = crate::app_window::Platform::current();
+    let app_handles_drag = harness.visual.update(|window, _| {
+        let server_decorations = matches!(platform, crate::app_window::Platform::Linux)
+            && matches!(window.window_decorations(), gpui_kit::Decorations::Server);
+        crate::app_window::chrome::titlebar::layout(
+            platform,
+            server_decorations,
+            window.is_fullscreen(),
+        )
+        .drag
+    });
+    let _ = crate::app_window::chrome::titlebar::take_window_move_hits();
+
+    assert!(
+        harness.click("window-drag-region"),
+        "the title-bar drag region is laid out"
+    );
+    let move_hits = crate::app_window::chrome::titlebar::take_window_move_hits();
+    if app_handles_drag {
+        assert!(
+            harness.shown(TRANSFER_PANEL_ID),
+            "clicking the drag region keeps the panel open"
+        );
+    } else {
+        // The Linux test window advertises server decorations, so the app
+        // does not own the title-bar drag and the click reaches the backdrop.
+        assert!(
+            !harness.shown(TRANSFER_PANEL_ID),
+            "without an app drag region the backdrop receives the click"
+        );
+        assert!(harness.click(TRANSFER_TRIGGER_ID));
+        assert!(harness.shown(TRANSFER_PANEL_ID));
+    }
+    let drags_through_mouse_handler = app_handles_drag
+        && matches!(
+            platform,
+            crate::app_window::Platform::MacOs | crate::app_window::Platform::Linux
+        );
+    assert_eq!(
+        move_hits,
+        usize::from(drags_through_mouse_handler),
+        "the drag region uses the platform's real drag path"
+    );
+
+    assert!(harness.click_backdrop(), "the backdrop is laid out");
+    assert!(
+        !harness.shown(TRANSFER_PANEL_ID),
+        "clicking another part of the backdrop closes the panel"
+    );
 }
 
 #[gpui_kit::test]
