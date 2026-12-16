@@ -13,7 +13,7 @@
 //! may reach the grid during an import.
 
 use alacritty_terminal::event::EventListener;
-use alacritty_terminal::grid::{Dimensions, Scroll as AnsiScroll};
+use alacritty_terminal::grid::{Dimensions, GridCell, Scroll as AnsiScroll};
 use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{Attr, ClearMode, Handler, Processor};
 
@@ -76,6 +76,17 @@ fn banner_text(banner: &str) -> String {
         .collect()
 }
 
+/// Whether the cursor already sits at the start of an untouched row.
+///
+/// GPUI snapshots end with a line break, while Tauri snapshots end on the
+/// content row. Only the latter needs a line break before the banner; adding
+/// one to both leaves an extra blank line above the banner for GPUI snapshots.
+fn at_blank_line_start<T: EventListener>(terminal: &Term<T>) -> bool {
+    let grid = terminal.grid();
+    let point = grid.cursor.point;
+    point.column.0 == 0 && grid[point.line][..].iter().all(|cell| cell.is_empty())
+}
+
 impl Terminal {
     /// Restores legacy tab content for display without driving the session.
     ///
@@ -100,7 +111,6 @@ impl Terminal {
         }
 
         let banner = banner_text(banner);
-        let tail = format!("\x1b[0m\r\n\x1b[2m── {banner} ──\x1b[0m\r\n");
 
         let mut state = self.state.lock();
         state.content_version = state.content_version.wrapping_add(1);
@@ -115,6 +125,12 @@ impl Terminal {
         state.absolute_redraw = fresh_viewport;
         let terminal = &mut state.term;
         parse_into(terminal, content.as_bytes());
+        let separator = if at_blank_line_start(terminal) {
+            ""
+        } else {
+            "\r\n"
+        };
+        let tail = format!("\x1b[0m{separator}\x1b[2m── {banner} ──\x1b[0m\r\n");
         parse_into(terminal, tail.as_bytes());
         if fresh_viewport {
             terminal.clear_screen(ClearMode::All);

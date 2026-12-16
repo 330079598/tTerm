@@ -89,7 +89,7 @@ mod tests {
         assert_eq!(snapshot.content, "first\r\nsecond\r\nthird\r\nfourth\r\n");
         assert_eq!(
             replay(&snapshot.content, 12, 2).buffer_text(),
-            "first\nsecond\nthird\nfourth\n\n── banner ──\n"
+            "first\nsecond\nthird\nfourth\n── banner ──\n"
         );
     }
 
@@ -120,7 +120,7 @@ mod tests {
         assert_eq!(snapshot.content, "primary\r\n");
         assert_eq!(
             replay(&snapshot.content, 20, 4).buffer_text(),
-            "primary\n\n── banner ──\n"
+            "primary\n── banner ──\n"
         );
     }
 
@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(snapshot.content, "one\r\n\r\nthree\r\n");
         assert_eq!(
             replay(&snapshot.content, 20, 4).buffer_text(),
-            "one\n\nthree\n\n── banner ──\n"
+            "one\n\nthree\n── banner ──\n"
         );
     }
 
@@ -159,7 +159,7 @@ mod tests {
 
         assert_eq!(
             replayed.buffer_text(),
-            "  alpha\n\n      beta\nleft\n\n── banner ──\n"
+            "  alpha\n\n      beta\nleft\n── banner ──\n"
         );
     }
 
@@ -182,7 +182,7 @@ mod tests {
         );
         assert_eq!(
             replay(&snapshot.content, 16, 8).buffer_text(),
-            "start\nname    中     end\nwrap-abcdefghijklmnop\nregular\n\n── banner ──\n"
+            "start\nname    中     end\nwrap-abcdefghijklmnop\nregular\n── banner ──\n"
         );
     }
 
@@ -196,7 +196,7 @@ mod tests {
 
         let snapshot = snapshot_for("tab", &source);
         let replayed = replay(&snapshot.content, 20, 4);
-        assert_eq!(replayed.buffer_text(), "red plain\n\n── banner ──\n");
+        assert_eq!(replayed.buffer_text(), "red plain\n── banner ──\n");
 
         replayed.scroll(Scroll::Top);
         let frame = replayed.snapshot();

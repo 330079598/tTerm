@@ -188,7 +188,7 @@ mod tests {
 
         assert_eq!(
             replayed.buffer_text(),
-            format!("{old}\n── {} ──\n", restored.banner)
+            format!("{old}── {} ──\n", restored.banner)
         );
     }
 
@@ -207,7 +207,7 @@ mod tests {
 
         assert_eq!(
             replayed.buffer_text(),
-            format!("name    中     end\nregular\n\n── {} ──\n", restored.banner)
+            format!("name    中     end\nregular\n── {} ──\n", restored.banner)
         );
     }
 

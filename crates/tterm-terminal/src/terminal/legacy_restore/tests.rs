@@ -23,6 +23,20 @@ fn display_text(snapshot: &Snapshot) -> String {
     text
 }
 
+fn row_text(snapshot: &Snapshot, line: usize) -> String {
+    snapshot
+        .row(line)
+        .map(|row| {
+            row.cells()
+                .iter()
+                .map(|cell| cell.ch)
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .unwrap_or_default()
+}
+
 fn find_cell(snapshot: &Snapshot, needle: char) -> Option<&Cell> {
     snapshot
         .rows()
@@ -232,4 +246,49 @@ fn banner_above_screen_remains_in_retained_rows_before_live_output() {
         .join("\n");
     assert!(text.find("history").unwrap() < text.find("Restored").unwrap());
     assert!(text.find("Restored").unwrap() < text.find("live").unwrap());
+}
+
+#[test]
+fn content_ending_in_a_line_break_does_not_leave_a_blank_line_before_the_banner() {
+    let terminal = model();
+    terminal.restore_legacy_history("\x1b[31mred\x1b[0m\r\n", "Legacy tab");
+    let snapshot = terminal.snapshot();
+
+    assert_eq!(row_text(&snapshot, 0), "red");
+    assert_eq!(row_text(&snapshot, 1), "── Legacy tab ──");
+    assert_eq!(row_text(&snapshot, 2), "");
+    assert_eq!(
+        snapshot
+            .row(0)
+            .and_then(|row| row.cell(0))
+            .map(|cell| &cell.foreground),
+        Some(&Color::Named(NamedColor::Red))
+    );
+    let banner = snapshot
+        .row(1)
+        .and_then(|row| row.cell(0))
+        .expect("banner cell");
+    assert!(banner.attributes.dim);
+}
+
+#[test]
+fn content_without_a_line_break_keeps_the_banner_on_the_next_line() {
+    let terminal = model();
+    terminal.restore_legacy_history("one\r\ntwo", "Legacy tab");
+    let snapshot = terminal.snapshot();
+
+    assert_eq!(row_text(&snapshot, 0), "one");
+    assert_eq!(row_text(&snapshot, 1), "two");
+    assert_eq!(row_text(&snapshot, 2), "── Legacy tab ──");
+}
+
+#[test]
+fn blank_lines_inside_content_stay_before_the_banner() {
+    let terminal = model();
+    terminal.restore_legacy_history("one\r\n\r\n", "Legacy tab");
+    let snapshot = terminal.snapshot();
+
+    assert_eq!(row_text(&snapshot, 0), "one");
+    assert_eq!(row_text(&snapshot, 1), "");
+    assert_eq!(row_text(&snapshot, 2), "── Legacy tab ──");
 }
