@@ -395,7 +395,7 @@ export function buildPackagerConfig({
     version: resolved.version,
     identifier: identity.identifier,
     publisher: identity.publisher,
-    license: "MIT",
+    licenseFile: join(root, "LICENSE"),
     description: DESCRIPTIONS[channel],
     formats: selectedFormats,
     outDir: resolve(outDir),
