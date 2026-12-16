@@ -30,6 +30,9 @@ Options:
   --stage-dir <dir>       Where the binary and the notices are staged.
   --out-dir <dir>         Where the .app, .dmg and .app.tar.gz are written.
   --packager-bin <path>   cargo-packager binary (default: cargo-packager).
+  --dry-run               Validate the release contract and config without building.
+  --preflight             Validate the release contract, config and packager tool.
+  --require-signing       Fail when no updater signing key is configured.
   --skip-build            Package the binary that is already built or staged.
   --help                  Print this help and exit.
 
@@ -95,6 +98,18 @@ while (( $# > 0 )); do
       PACKAGER_BIN="${1#*=}"
       shift
       ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    --preflight)
+      PREFLIGHT=1
+      shift
+      ;;
+    --require-signing)
+      REQUIRE_SIGNING=1
+      shift
+      ;;
     --skip-build)
       SKIP_BUILD=1
       shift
@@ -132,7 +147,14 @@ if [[ -z "${VERSION:-}" ]]; then
 fi
 
 PACKAGER_BIN="${PACKAGER_BIN:-cargo-packager}"
+DRY_RUN="${DRY_RUN:-0}"
+PREFLIGHT="${PREFLIGHT:-0}"
+REQUIRE_SIGNING="${REQUIRE_SIGNING:-0}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
+
+if (( REQUIRE_SIGNING )) && [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" && -z "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then
+  fail 'Updater signing is required, but TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PATH are both empty.'
+fi
 
 # The macOS target triple follows the architecture; the product identity and
 # artifact names still come from packager-config.mjs.
@@ -179,6 +201,38 @@ printf '[build-macos] %s %s, channel %s, target %s.\n' "$PRODUCT_NAME" "$VERSION
 
 mkdir -p "$STAGE_DIR" "$OUT_DIR" "$(dirname "$CONFIG_PATH")"
 
+write_config() {
+  node scripts/packaging/gpui/preflight.mjs --version "$VERSION" --channel "$CHANNEL"
+  printf '[build-macos] Writing the cargo-packager configuration.\n'
+  node scripts/packaging/gpui/packager-config.mjs \
+    --platform "$PLATFORM" \
+    --arch "$ARCH" \
+    --version "$VERSION" \
+    --stage-dir "$STAGE_DIR" \
+    --out-dir "$OUT_DIR" \
+    --channel "$CHANNEL" \
+    --out "$CONFIG_PATH"
+}
+
+DMG_NAME="$(expected_artifact dmg)" || fail 'Could not compute the DMG name.'
+UPDATER_ARCHIVE="$(expected_artifact app.tar.gz)" || fail 'Could not compute the updater archive name.'
+
+if (( DRY_RUN || PREFLIGHT )); then
+  write_config
+  printf '[build-macos] Planned packages: %s.app, %s, %s.\n' "$PRODUCT_NAME" "$DMG_NAME" "$UPDATER_ARCHIVE"
+  if (( PREFLIGHT )) && ! command -v "$PACKAGER_BIN" >/dev/null 2>&1; then
+    fail "cargo-packager was not found at $PACKAGER_BIN."
+  fi
+  if (( DRY_RUN )); then
+    printf '[build-macos] Dry run complete; no build, packaging or signing was performed.\n'
+  else
+    printf '[build-macos] Preflight complete; no build, packaging or signing was performed.\n'
+  fi
+  exit 0
+fi
+
+write_config
+
 if (( SKIP_BUILD )); then
   printf '[build-macos] Skipping cargo build (--skip-build).\n'
 else
@@ -198,22 +252,19 @@ chmod +x "$STAGED_BINARY"
 printf '[build-macos] Writing THIRD-PARTY-NOTICES.txt.\n'
 node scripts/packaging/gpui/gen-third-party-notices.mjs --out "$STAGE_DIR/THIRD-PARTY-NOTICES.txt"
 
-printf '[build-macos] Writing the cargo-packager configuration.\n'
-node scripts/packaging/gpui/packager-config.mjs \
+node scripts/packaging/gpui/preflight.mjs \
+  --version "$VERSION" \
+  --channel "$CHANNEL" \
   --platform "$PLATFORM" \
   --arch "$ARCH" \
-  --version "$VERSION" \
   --stage-dir "$STAGE_DIR" \
-  --out-dir "$OUT_DIR" \
-  --channel "$CHANNEL" \
-  --out "$CONFIG_PATH"
+  --out-dir "$OUT_DIR"
 
 printf '[build-macos] Running %s.\n' "$PACKAGER_BIN"
 "$PACKAGER_BIN" --config "$CONFIG_PATH" --verbose
 
 APP_BUNDLE="$OUT_DIR/$PRODUCT_NAME.app"
 [[ -d "$APP_BUNDLE" ]] || fail "cargo-packager did not produce $APP_BUNDLE."
-DMG_NAME="$(expected_artifact dmg)" || fail 'Could not compute the DMG name.'
 [[ -f "$OUT_DIR/$DMG_NAME" ]] || fail "cargo-packager did not produce the expected DMG $OUT_DIR/$DMG_NAME."
 
 # Notarization needs a complete credential set. A partial set is a
@@ -261,9 +312,9 @@ fi
 
 # Build the updater archive after notarization so the stapled .app is what the
 # updater downloads, not a copy that predates the staple.
-UPDATER_ARCHIVE="$(expected_artifact app.tar.gz)" || fail 'Could not compute the updater archive name.'
 printf '[build-macos] Writing %s.\n' "$UPDATER_ARCHIVE"
 tar -czf "$OUT_DIR/$UPDATER_ARCHIVE" -C "$(dirname "$APP_BUNDLE")" "$(basename "$APP_BUNDLE")"
+[[ -s "$OUT_DIR/$UPDATER_ARCHIVE" ]] || fail "The updater archive $OUT_DIR/$UPDATER_ARCHIVE is empty."
 
 sign_artifact() {
   local artifact="$1"
@@ -276,6 +327,8 @@ sign_artifact() {
 if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" || -n "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then
   sign_artifact "$OUT_DIR/$UPDATER_ARCHIVE"
   [[ -f "$OUT_DIR/$UPDATER_ARCHIVE.sig" ]] || fail "The updater signature $OUT_DIR/$UPDATER_ARCHIVE.sig was not written."
+elif (( REQUIRE_SIGNING )); then
+  fail 'Updater signing is required, but TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PATH are both empty.'
 else
   printf '[build-macos] TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PATH are not set; skipping updater signing.\n'
 fi

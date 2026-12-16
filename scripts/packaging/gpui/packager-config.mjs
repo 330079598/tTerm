@@ -8,10 +8,13 @@
 //     --platform windows --arch x86_64 --version 0.8.3 \
 //     --stage-dir staging --out-dir packages --out packager.json
 //
-// The output targets cargo-packager 0.11.8 and the layout decision 004 pins.
-// expectedUpdaterArtifactName names the files the same way
-// .github/scripts/build-updater-manifest.mjs matches them, so a packaging job
-// can assert it produced what the updater manifest expects.
+// The AppImage, deb, app, dmg and NSIS output targets cargo-packager 0.11.8
+// and the layout decision 004 pins. The Linux rpm block is metadata for
+// scripts/packaging/gpui/rpm.mjs, which builds the RPM with system rpmbuild
+// because cargo-packager 0.11.8 has no RPM backend. expectedUpdaterArtifactName
+// names the files the same way .github/scripts/build-updater-manifest.mjs
+// matches them, so a packaging job can assert it produced what the updater
+// manifest expects.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
@@ -71,6 +74,8 @@ const DEFAULT_FORMATS = {
   linux: ["appimage", "deb"],
 }
 
+// rpm is accepted here only so rpm.mjs can reuse the identity, version split,
+// epoch and dependency metadata. Callers must not pass it to cargo-packager.
 const ALLOWED_FORMATS = {
   macos: ["app", "dmg"],
   windows: ["nsis"],
@@ -105,9 +110,9 @@ export const LINUX_DEB_DEPENDS = [
 export const LINUX_RPM_DEPENDS = [
   "fontconfig",
   "freetype",
-  "wayland-libs-client",
-  "wayland-libs-cursor",
-  "wayland-libs-egl",
+  "libwayland-client",
+  "libwayland-cursor",
+  "libwayland-egl",
   "libxkbcommon",
   "libxkbcommon-x11",
   "libX11",
@@ -191,22 +196,29 @@ export function resolveTargetTriple(platform, arch) {
   return triple
 }
 
+const SEMVER_PATTERN =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/
+
 /**
  * Splits a SemVer version into the part a package manager can accept and its
- * prerelease part. RPM rejects the "-" of a prerelease, so the packaging step
- * moves it into the RPM release instead.
+ * prerelease and build metadata parts. RPM rejects the "-" of a prerelease,
+ * so the packaging step moves it into the RPM release instead.
  */
 function splitVersion(version) {
-  const match = /^(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
-    String(version ?? "").trim()
-  )
+  const value = String(version ?? "").trim()
+  const match = SEMVER_PATTERN.exec(value)
   if (!match) {
     throw new Error(
       `Invalid version: ${version ?? "(none)"}. ` +
         "Expected a SemVer version such as 0.8.3 or 0.8.3-beta.1."
     )
   }
-  return { version: match[0], base: match[1], prerelease: match[2] ?? null }
+  return {
+    version: value,
+    base: `${match[1]}.${match[2]}.${match[3]}`,
+    prerelease: match[4] ?? null,
+    build: match[5] ?? null,
+  }
 }
 
 function normalizeRelease(release) {
@@ -217,11 +229,7 @@ function normalizeRelease(release) {
 function normalizeFormats(value) {
   const entries = Array.isArray(value) ? value : String(value ?? "").split(",")
   const formats = [
-    ...new Set(
-      entries
-        .map((entry) => String(entry).trim().toLowerCase())
-        .filter(Boolean)
-    ),
+    ...new Set(entries.map((entry) => String(entry).trim().toLowerCase()).filter(Boolean)),
   ]
   if (formats.length === 0) {
     throw new Error("At least one package format is required.")
@@ -256,14 +264,45 @@ function resolveRpmVersion({ parsedVersion, formats, rpmRelease }) {
   if (!formats.includes("rpm")) {
     return { version: parsedVersion.version, release: null }
   }
+  // A mixed pass is only used for AppImage/deb and keeps the full SemVer in
+  // the shared config. An RPM-only pass must carry base in the version and
+  // any prerelease in the release, and RPM rejects build metadata too.
   if (!parsedVersion.prerelease || formats.length !== 1) {
-    return { version: parsedVersion.version, release: requested }
+    return {
+      version: formats.length === 1 ? parsedVersion.base : parsedVersion.version,
+      release: requested,
+    }
   }
   return { version: parsedVersion.base, release: requested ?? parsedVersion.prerelease }
 }
 
 function thirdPartyNoticesResource(stageDir) {
   return { src: join(stageDir, "THIRD-PARTY-NOTICES.txt"), target: "THIRD-PARTY-NOTICES.txt" }
+}
+
+function escapeNsisString(value) {
+  return String(value).replace(/\$/g, "$$$$").replace(/"/g, '$\\"').replace(/`/g, "$\\`")
+}
+
+// cargo-packager 0.11.8 rejects an nsis.installerHooks key and its default
+// template never calls NSIS_HOOK_POSTINSTALL or NSIS_HOOK_PREUNINSTALL. Pass
+// the channel-specific hook defines and the hooks.nsh include directory
+// through preinstallSection, which the custom template inserts before
+// including hooks.nsh.
+function nsisHookSettings(identity, hooksDir) {
+  const cliCommandName = identity.name
+  const menuVerbKey = identity.enableSystemIntegration ? identity.productName : identity.name
+  const definitions = [
+    `!define PRODUCT_NAME "${escapeNsisString(identity.productName)}"`,
+    `!define APP_IDENTIFIER "${escapeNsisString(identity.identifier)}"`,
+    `!define MAIN_BINARY_NAME "${escapeNsisString(identity.mainBinary)}"`,
+    `!define MANUFACTURER "${escapeNsisString(identity.publisher)}"`,
+    `!define CLI_COMMAND_NAME "${escapeNsisString(cliCommandName)}"`,
+    `!define MENU_VERB_KEY "${escapeNsisString(menuVerbKey)}"`,
+    `!define ENABLE_SYSTEM_INTEGRATION ${identity.enableSystemIntegration ? 1 : 0}`,
+    `!addincludedir "${escapeNsisString(hooksDir)}"`,
+  ]
+  return definitions.join("\n")
 }
 
 function resolveSigningIdentity(signingIdentity) {
@@ -287,7 +326,9 @@ function verifyInfoPlist(path) {
     )
   }
   const contents = readFileSync(path, "utf8")
-  if (!contents.includes("NSLocalNetworkUsageDescription")) {
+  const declaration =
+    /<key>\s*NSLocalNetworkUsageDescription\s*<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(contents)
+  if (!declaration || !declaration[1].trim()) {
     throw new Error(
       `${path} does not declare NSLocalNetworkUsageDescription, ` +
         "so macOS would block local network sessions."
@@ -367,6 +408,7 @@ export function buildPackagerConfig({
 
   if (platform === "windows") {
     const icons = join(root, "src-tauri", "icons")
+    const nsisDir = join(root, "scripts", "packaging", "gpui", "windows")
     config.icons = [join(icons, "icon.ico")]
     // ConPTY ships next to the executable, like tauri.windows.conf.json's
     // bundle.resources does, plus the notices every package has to carry.
@@ -378,7 +420,8 @@ export function buildPackagerConfig({
       installMode: "currentUser",
       languages: ["English"],
       installerIcon: join(icons, "icon.ico"),
-      installerHooks: join(root, "scripts", "packaging", "gpui", "windows", "hooks.nsh"),
+      template: join(nsisDir, "installer.nsi"),
+      preinstallSection: nsisHookSettings(identity, nsisDir),
     }
   } else if (platform === "macos") {
     const icons = join(root, "src-tauri", "icons")
@@ -392,9 +435,7 @@ export function buildPackagerConfig({
     }
   } else {
     const icons = join(root, "src-tauri", "icons")
-    config.icons = ["32x32.png", "128x128.png", "128x128@2x.png"].map((file) =>
-      join(icons, file)
-    )
+    config.icons = ["32x32.png", "128x128.png", "128x128@2x.png"].map((file) => join(icons, file))
     config.resources = [thirdPartyNoticesResource(staging)]
     if (selectedFormats.includes("deb")) {
       config.deb = { depends: [...LINUX_DEB_DEPENDS] }
@@ -402,6 +443,9 @@ export function buildPackagerConfig({
     if (selectedFormats.includes("rpm")) {
       config.rpm = {
         depends: [...LINUX_RPM_DEPENDS],
+        // Existing RPM packages shipped with epoch 1; dropping to 0 would
+        // block upgrades from the older prerelease builds.
+        epoch: 1,
         ...(resolved.release ? { release: resolved.release } : {}),
       }
     }
@@ -430,7 +474,10 @@ export function expectedUpdaterArtifactName({
     throw new Error("A package version is required.")
   }
   resolveTargetTriple(platform, arch)
-  const normalizedFormat = String(format ?? "").trim().toLowerCase()
+  const parsedVersion = splitVersion(version)
+  const normalizedFormat = String(format ?? "")
+    .trim()
+    .toLowerCase()
 
   if (platform === "macos") {
     const archName = arch === "aarch64" ? "aarch64" : "x64"
@@ -438,28 +485,27 @@ export function expectedUpdaterArtifactName({
       return `${productName}_${archName}.app.tar.gz`
     }
     if (normalizedFormat === "dmg") {
-      return `${productName}_${version}_${archName}.dmg`
+      return `${productName}_${parsedVersion.version}_${archName}.dmg`
     }
     throw new Error(`Unsupported macos format: ${format ?? "(none)"}. Use app, app.tar.gz or dmg.`)
   }
 
   if (platform === "windows") {
     if (normalizedFormat === "nsis") {
-      return `${productName}_${version}_x64-setup.exe`
+      return `${productName}_${parsedVersion.version}_x64-setup.exe`
     }
     throw new Error(`Unsupported windows format: ${format ?? "(none)"}. Use nsis.`)
   }
 
   if (normalizedFormat === "appimage") {
-    return `${productName}_${version}_amd64.AppImage`
+    return `${productName}_${parsedVersion.version}_amd64.AppImage`
   }
   if (normalizedFormat === "deb") {
-    return `${productName}_${version}_amd64.deb`
+    return `${productName}_${parsedVersion.version}_amd64.deb`
   }
   if (normalizedFormat === "rpm") {
-    const { base, prerelease } = splitVersion(version)
-    const release = normalizeRelease(rpmRelease) ?? prerelease ?? "1"
-    return `${productName}-${base}-${release}.x86_64.rpm`
+    const release = normalizeRelease(rpmRelease) ?? parsedVersion.prerelease ?? "1"
+    return `${productName}-${parsedVersion.base}-${release}.x86_64.rpm`
   }
   throw new Error(`Unsupported linux format: ${format ?? "(none)"}. Use appimage, deb or rpm.`)
 }

@@ -10,16 +10,21 @@ choices behind this.
 
 ## Pinned tool
 
-Packaging uses cargo-packager 0.11.8. Install the pinned release, not a newer
-one:
+AppImage, deb, macOS and Windows packaging use cargo-packager 0.11.8. Install
+the pinned release, not a newer one:
 
 ```sh
 cargo install --locked --version 0.11.8 cargo-packager
 ```
 
-The scripts also need Node (for `packager-config.mjs`, the notice generator and
-`pnpm tauri signer sign`), so run `pnpm install --frozen-lockfile` once in the
-checkout.
+The Linux RPM is built with the system `rpmbuild` from the `rpm` package,
+because cargo-packager 0.11.8 has no RPM backend. Ubuntu 24.04's `rpm` package
+provides `rpmbuild` and is already installed by the release workflow and the
+Linux dependency command below.
+
+The scripts also need Node (for `packager-config.mjs`, `rpm.mjs`, the notice
+generator and `pnpm tauri signer sign`), so run
+`pnpm install --frozen-lockfile` once in the checkout.
 
 ## Build locally
 
@@ -50,12 +55,19 @@ Linux:
 Common options are `--stage-dir` / `-StageDir`, `--out-dir` / `-OutDir`,
 `--packager-bin` / `-PackagerBin`, and `--skip-build` / `-SkipBuild`, which
 packages the binary that is already built or staged. The Linux script also
-takes `--skip-rpm`. The default version is the one in `package.json`; the
-default channel is `production`. Linux writes AppImage and deb in the first
-cargo-packager pass and the RPM in a second one, because RPM cannot carry the
-`-` of a SemVer prerelease in its version. `packager-config.mjs` therefore
-splits `0.8.3-beta.1` into version `0.8.3` and `rpm.release` `beta.1` for the
-RPM pass.
+takes `--skip-rpm`, `--rpmbuild-bin` and `--rpm-release`. The default version
+is the one in `package.json`; the default channel is `production`.
+
+Linux writes AppImage and deb with cargo-packager, then generates the RPM with
+`rpm.mjs` and system `rpmbuild`. `rpm` is never passed to cargo-packager.
+Because RPM cannot carry the `-` of a SemVer prerelease in its version,
+`packager-config.mjs` splits `0.8.3-beta.1` into version `0.8.3` and release
+`beta.1`; a stable version uses release `1`, and every RPM carries Epoch `1`.
+The generated spec installs the main executable at `/usr/bin/<main binary>`,
+the notices at `/usr/lib/<package name>/THIRD-PARTY-NOTICES.txt`, the desktop
+entry at `/usr/share/applications/<package name>.desktop` and the PNG icons
+under `/usr/share/icons/hicolor/`, and declares the `LINUX_RPM_DEPENDS`
+runtime requirements from `packager-config.mjs`.
 
 The output names are the updater contract:
 
@@ -70,8 +82,31 @@ The output names are the updater contract:
 
 cargo-packager names Linux files after the binary's architecture (`x86_64`),
 so `build-linux.sh` renames the single artifact of each format to the `amd64`
-name the updater manifest matches. Clean the out directory between runs when
-you change versions, otherwise the rename sees more than one candidate.
+name the updater manifest matches. The RPM helper moves the single `rpmbuild`
+result to the updater name (`<product>-<base>-<release>.x86_64.rpm`) as well.
+Clean the out directory between runs when you change versions, otherwise the
+AppImage/deb rename sees more than one candidate.
+
+### RPM dry-run and preflight
+
+`rpm.mjs` can validate the RPM plan without running `rpmbuild`, including on
+macOS and Windows:
+
+```sh
+node scripts/packaging/gpui/rpm.mjs \
+  --version 0.8.3-beta.1 --channel production --arch x86_64 \
+  --stage-dir target/gpui-packaging/linux-x86_64/stage \
+  --out-dir target/gpui-packaging/linux-x86_64/out \
+  --work-dir target/gpui-packaging/linux-x86_64/rpmbuild \
+  --dry-run
+```
+
+`--dry-run` writes the spec and desktop entry into the work directory and
+prints the `rpmbuild` command and arguments as JSON without requiring
+`rpmbuild` or staged inputs. `--preflight` additionally checks that the staged
+binary, notices, icons and `rpmbuild` are available, and fails with all
+problems listed. `build-linux.sh --dry-run` and `build-linux.sh --preflight`
+forward to the same helper.
 
 ## Third-party notices
 
@@ -171,10 +206,11 @@ key (or use a packager that knows it) and wire `hooks.nsh` into a custom
 is a P5-02 follow-up, not a finished integration.
 
 The same pinned release documents `app`, `dmg`, `nsis`, `wix`, `deb`,
-`appimage` and `pacman`; it has no RPM backend either. The second Linux pass and
-the RPM dependency declarations are in place for the packager that gains it,
-but verify the RPM with the packager build you ship before treating the Linux
-package set as complete.
+`appimage` and `pacman`; it has no RPM backend. The Linux RPM is therefore
+built by `rpm.mjs` with system `rpmbuild`, not by cargo-packager. AppImage and
+deb remain on cargo-packager. The non-Linux tests verify the generated RPM
+spec and `rpmbuild` arguments; the real `rpmbuild` run and package install
+check happen on Ubuntu 24.04.
 
 ### Overwrite and uninstall checklist
 

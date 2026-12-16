@@ -14,9 +14,9 @@ on:
         description: Version to release; empty computes the next GPUI beta
         type: string
         required: false
-        default: ''
+        default: ""
       dry_run:
-        description: Build and package every target without publishing
+        description: Run preflight and build every target without publishing
         type: boolean
         default: true
 
@@ -57,10 +57,14 @@ jobs:
         run: |
           set -euo pipefail
 
-          packager_channel="production"
-          if [ "$INPUT_CHANNEL" = "gpui-dev" ]; then
-            packager_channel="gpui-dev"
-          fi
+          case "$INPUT_CHANNEL" in
+            gpui-beta) packager_channel="production" ;;
+            gpui-dev) packager_channel="gpui-dev" ;;
+            *)
+              echo "Unsupported GPUI release channel: $INPUT_CHANNEL" >&2
+              exit 1
+              ;;
+          esac
 
           version="$INPUT_VERSION"
           if [ -z "$version" ]; then
@@ -101,10 +105,87 @@ jobs:
             echo "RELEASE_NOTES_EOF"
           } >> "$GITHUB_OUTPUT"
 
-  package:
+  preflight:
     needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+
+      # This runs for dry_run=true as well as real releases: every target,
+      # packaged resource, RPM plan and the six updater artifact names are
+      # checked before any package job starts.
+      - name: Validate the release contract for every target
+        env:
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          PACKAGER_CHANNEL: ${{ needs.prepare.outputs.packager_channel }}
+        run: |
+          node scripts/packaging/gpui/preflight.mjs \
+            --version "$PACKAGE_VERSION" \
+            --channel "$PACKAGER_CHANNEL"
+
+      - name: Validate the release signing inputs
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PATH: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PATH }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" && -z "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then
+            echo 'TAURI_SIGNING_PRIVATE_KEY or TAURI_SIGNING_PRIVATE_KEY_PATH is required.' >&2
+            exit 1
+          fi
+
+          apple_id_ready=0
+          api_key_ready=0
+          any_apple=0
+          if [[ -n "${APPLE_ID:-}${APPLE_PASSWORD:-}${APPLE_TEAM_ID:-}${APPLE_API_KEY:-}${APPLE_API_ISSUER:-}${APPLE_API_KEY_PATH:-}" ]]; then
+            any_apple=1
+          fi
+          if [[ -n "${APPLE_ID:-}" && -n "${APPLE_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+            apple_id_ready=1
+          fi
+          if [[ -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_ISSUER:-}" && -n "${APPLE_API_KEY_PATH:-}" ]]; then
+            api_key_ready=1
+          fi
+          if (( any_apple && !apple_id_ready && !api_key_ready )); then
+            echo 'Incomplete Apple notarization credentials: set APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID, or APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_PATH.' >&2
+            exit 1
+          fi
+
+      - name: Dry-run the Linux RPM plan
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          PACKAGER_CHANNEL: ${{ needs.prepare.outputs.packager_channel }}
+        run: |
+          mkdir -p target
+          ./scripts/packaging/gpui/build-linux.sh \
+            --arch x86_64 \
+            --version "$PACKAGE_VERSION" \
+            --channel "$PACKAGER_CHANNEL" \
+            --stage-dir target/gpui-preflight/stage \
+            --out-dir target/gpui-preflight/out \
+            --rpmbuild-bin rpmbuild \
+            --dry-run > target/gpui-rpm-preflight.json
+          node -e "const fs = require('node:fs'); const plan = JSON.parse(fs.readFileSync('target/gpui-rpm-preflight.json', 'utf8')); if (!plan.expectedArtifact || !plan.expectedArtifact.endsWith('.rpm') || plan.command !== 'rpmbuild') throw new Error('Invalid RPM dry-run plan');"
+
+  package:
+    needs:
+      - prepare
+      - preflight
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -138,7 +219,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: lts/*
-          cache: 'pnpm'
+          cache: "pnpm"
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Install Rust
@@ -151,7 +232,7 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: '. -> target'
+          workspaces: ". -> target"
 
       - name: Install GPUI build dependencies (Ubuntu only)
         if: matrix.platform == 'linux'
@@ -168,6 +249,43 @@ jobs:
       - name: Install cargo-packager 0.11.8
         run: cargo install --locked --version 0.11.8 cargo-packager
 
+      - name: Preflight the macOS package contract
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          ./scripts/packaging/gpui/build-macos.sh \
+            --preflight \
+            --arch ${{ matrix.arch }} \
+            --version ${{ needs.prepare.outputs.version }} \
+            --channel ${{ needs.prepare.outputs.packager_channel }} \
+            --stage-dir gpui-stage \
+            --out-dir gpui-packages
+
+      - name: Preflight the Linux package contract and RPM plan
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          ./scripts/packaging/gpui/build-linux.sh \
+            --dry-run \
+            --arch ${{ matrix.arch }} \
+            --version ${{ needs.prepare.outputs.version }} \
+            --channel ${{ needs.prepare.outputs.packager_channel }} \
+            --stage-dir gpui-stage \
+            --out-dir gpui-packages
+
+      - name: Preflight the Windows package contract
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          ./scripts/packaging/gpui/build-windows.ps1 `
+            -Preflight `
+            -Version "${{ needs.prepare.outputs.version }}" `
+            -Channel "${{ needs.prepare.outputs.packager_channel }}" `
+            -Arch ${{ matrix.arch }} `
+            -StageDir gpui-stage `
+            -OutDir gpui-packages `
+            -PackagerBin cargo-packager
+
       - name: Build and package (macOS)
         if: matrix.platform == 'macos'
         shell: bash
@@ -178,8 +296,12 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
         run: |
           ./scripts/packaging/gpui/build-macos.sh \
+            --require-signing \
             --arch ${{ matrix.arch }} \
             --version ${{ needs.prepare.outputs.version }} \
             --channel ${{ needs.prepare.outputs.packager_channel }} \
@@ -194,6 +316,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           ./scripts/packaging/gpui/build-linux.sh \
+            --require-signing \
             --arch ${{ matrix.arch }} \
             --version ${{ needs.prepare.outputs.version }} \
             --channel ${{ needs.prepare.outputs.packager_channel }} \
@@ -208,13 +331,47 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           ./scripts/packaging/gpui/build-windows.ps1 `
+            -RequireSigning `
             -Version "${{ needs.prepare.outputs.version }}" `
             -Channel "${{ needs.prepare.outputs.packager_channel }}" `
             -Arch ${{ matrix.arch }} `
             -StageDir gpui-stage `
             -OutDir gpui-packages
 
+      - name: Verify the macOS packages and updater signatures
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          node scripts/packaging/gpui/preflight.mjs \
+            --verify-platform "macos/${{ matrix.arch }}" \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --channel "${{ needs.prepare.outputs.packager_channel }}" \
+            --package-dir gpui-packages
+
+      - name: Verify the Linux packages and updater signatures
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          node scripts/packaging/gpui/preflight.mjs \
+            --verify-platform "linux/${{ matrix.arch }}" \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --channel "${{ needs.prepare.outputs.packager_channel }}" \
+            --package-dir gpui-packages
+
+      - name: Verify the Windows installer and updater signature
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          node scripts/packaging/gpui/preflight.mjs `
+            --verify-platform "windows/${{ matrix.arch }}" `
+            --version "${{ needs.prepare.outputs.version }}" `
+            --channel "${{ needs.prepare.outputs.packager_channel }}" `
+            --package-dir gpui-packages
+
+      # Only verified, complete packages are uploaded. A failed build or a
+      # missing signature stops before this step, so no partial set is stored.
       - name: Upload the installers and updater signatures
+        if: ${{ success() }}
         uses: actions/upload-artifact@v4
         with:
           name: gpui-${{ matrix.platform }}-${{ matrix.arch }}
@@ -228,50 +385,95 @@ jobs:
             gpui-packages/*.rpm
             gpui-packages/*.sig
 
-      # Only the built packages and their signatures are published; the staged
-      # binary, the generated configuration and the signing environment stay on
-      # the runner.
-      - name: Publish the build to the GPUI prerelease
-        if: ${{ !inputs.dry_run }}
-        shell: pwsh
+  publish:
+    needs:
+      - prepare
+      - preflight
+      - package
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+
+      - name: Download every platform artifact
+        uses: actions/download-artifact@v4
+        with:
+          pattern: gpui-*
+          path: release-packages
+          merge-multiple: true
+
+      - name: Verify the complete package set and updater signatures
+        env:
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          PACKAGER_CHANNEL: ${{ needs.prepare.outputs.packager_channel }}
+        run: |
+          node scripts/packaging/gpui/preflight.mjs \
+            --verify-release \
+            --include-dmg \
+            --version "$PACKAGE_VERSION" \
+            --channel "$PACKAGER_CHANNEL" \
+            --package-dir release-packages
+
+      # The release stays a draft until every verified file is attached. A
+      # failed upload deletes a release created by this run instead of leaving
+      # an incomplete prerelease visible.
+      - name: Publish the verified build to the GPUI prerelease
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           RELEASE_NOTES: ${{ needs.prepare.outputs.release_notes }}
-          PACKAGE_DIR: gpui-packages
+          PACKAGE_DIR: release-packages
         run: |
-          gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $env:RELEASE_TAG `
-              --repo $env:GITHUB_REPOSITORY `
-              --title $env:RELEASE_TAG `
-              --notes $env:RELEASE_NOTES `
+          set -euo pipefail
+          created=0
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TAG" \
+              --notes "$RELEASE_NOTES" \
+              --draft \
               --prerelease
-            if ($LASTEXITCODE -ne 0) {
-              # Another matrix job may have created the release first.
-              gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY *> $null
-              if ($LASTEXITCODE -ne 0) { throw 'Could not create the GPUI prerelease.' }
-            }
-          }
+            created=1
+          fi
 
-          $packages = @(
-            Get-ChildItem -LiteralPath $env:PACKAGE_DIR -File -ErrorAction SilentlyContinue |
-              Where-Object {
-                $_.Extension -in @('.dmg', '.exe', '.AppImage', '.deb', '.rpm', '.sig') -or
-                $_.Name -like '*.app.tar.gz'
-              }
+          mapfile -t packages < <(
+            find "$PACKAGE_DIR" -maxdepth 1 -type f \
+              \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.exe' \
+                 -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.sig' \) |
+              sort
           )
-          if ($packages.Count -eq 0) {
-            throw "No packages were produced in $env:PACKAGE_DIR."
-          }
-          $arguments = @('release', 'upload', $env:RELEASE_TAG, '--repo', $env:GITHUB_REPOSITORY, '--clobber') + $packages.FullName
-          & gh @arguments
-          if ($LASTEXITCODE -ne 0) { throw 'Uploading the GPUI release assets failed.' }
+          if (( ${#packages[@]} == 0 )); then
+            echo "No packages were produced in $PACKAGE_DIR." >&2
+            exit 1
+          fi
+          if ! gh release upload "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber \
+            "${packages[@]}"; then
+            if (( created )); then
+              gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes || true
+            fi
+            echo 'Uploading the GPUI release assets failed.' >&2
+            exit 1
+          fi
+          gh release edit "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft=false \
+            --prerelease
 
   publish-gpui-manifest:
     needs:
       - prepare
       - package
+      - publish
     if: ${{ !inputs.dry_run && inputs.channel == 'gpui-beta' }}
     runs-on: ubuntu-24.04
     concurrency:
@@ -281,6 +483,26 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+
+      - name: Verify the published release has every artifact and signature
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          PACKAGER_CHANNEL: ${{ needs.prepare.outputs.packager_channel }}
+        shell: bash
+        run: |
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > release-assets.txt
+          node scripts/packaging/gpui/preflight.mjs \
+            --verify-asset-list release-assets.txt \
+            --include-dmg \
+            --version "$PACKAGE_VERSION" \
+            --channel "$PACKAGER_CHANNEL"
 
       - name: Test the updater manifest builder
         run: node --test .github/scripts/build-updater-manifest.test.mjs
