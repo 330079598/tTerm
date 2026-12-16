@@ -24,6 +24,8 @@ pub const BROADCAST_RESUME_ID: &str = "broadcast-resume";
 pub const BROADCAST_STOP_ID: &str = "broadcast-stop";
 /// The multiline command field.
 pub const BROADCAST_COMMAND_INPUT_ID: &str = "broadcast-command-input";
+/// The handle in the command field's bottom-right corner that resizes it.
+pub const BROADCAST_COMMAND_RESIZE_ID: &str = "broadcast-command-resize";
 /// The Send to N button.
 pub const BROADCAST_SEND_ID: &str = "broadcast-send";
 /// The Start live broadcast button.

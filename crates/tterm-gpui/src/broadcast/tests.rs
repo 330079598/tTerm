@@ -21,9 +21,9 @@ use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::palette::DARK;
 
 use super::controls::{
-    BROADCAST_COMMAND_INPUT_ID, BROADCAST_CONTROLS_ID, BROADCAST_LIVE_MESSAGE_ID,
-    BROADCAST_PAUSE_ID, BROADCAST_RESUME_ID, BROADCAST_SEND_ID, BROADCAST_START_LIVE_ID,
-    BROADCAST_STOP_ID, BROADCAST_STOP_LIVE_ID,
+    BROADCAST_COMMAND_INPUT_ID, BROADCAST_COMMAND_RESIZE_ID, BROADCAST_CONTROLS_ID,
+    BROADCAST_LIVE_MESSAGE_ID, BROADCAST_PAUSE_ID, BROADCAST_RESUME_ID, BROADCAST_SEND_ID,
+    BROADCAST_START_LIVE_ID, BROADCAST_STOP_ID, BROADCAST_STOP_LIVE_ID,
 };
 use super::layout::{panel_layout, primary_options_max_height};
 use super::panel::{
@@ -873,6 +873,18 @@ impl<'a> Harness<'a> {
             })
         })
     }
+
+    fn command_selection(&mut self) -> std::ops::Range<usize> {
+        let manager = self.manager.clone();
+        self.visual.update(|_, cx| {
+            manager.update(cx, |view, cx| {
+                view.command
+                    .as_ref()
+                    .map(|input| input.read(cx).selected_range())
+                    .unwrap_or(0..0)
+            })
+        })
+    }
 }
 
 fn assert_px(actual: f32, expected: f32, what: &str) {
@@ -1642,6 +1654,101 @@ fn the_panel_internal_controls_follow_the_stylesheet_layout(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn the_command_field_pads_its_placeholder_and_text_by_eight_pixels(cx: &mut TestAppContext) {
+    fn assert_insets(
+        field: gpui_kit::Bounds<gpui_kit::Pixels>,
+        text: gpui_kit::Bounds<gpui_kit::Pixels>,
+        label: &str,
+    ) {
+        // The 1 px border plus the stylesheet's 8 px textarea padding.
+        let expected = 1.0 + 8.0;
+        assert_px(
+            f32::from(text.left() - field.left()),
+            expected,
+            &format!("{label} left inset"),
+        );
+        assert_px(
+            f32::from(field.right() - text.right()),
+            expected,
+            &format!("{label} right inset"),
+        );
+        assert_px(
+            f32::from(text.top() - field.top()),
+            expected,
+            &format!("{label} top inset"),
+        );
+        assert_px(
+            f32::from(field.bottom() - text.bottom()),
+            expected,
+            &format!("{label} bottom inset"),
+        );
+    }
+
+    let mut harness = Harness::new(cx);
+    harness.sync(three_tabs(), Some(SOURCE_TAB.to_owned()));
+    harness.open_panel();
+    harness.focus_command();
+    let field = harness
+        .bounds(BROADCAST_COMMAND_INPUT_ID)
+        .expect("the command field is shown");
+    let manager = harness.manager.clone();
+
+    let (placeholder, placeholder_caret, placeholder_line_height) =
+        harness.visual.update(|_, cx| {
+            let input = manager
+                .read(cx)
+                .command
+                .clone()
+                .expect("the command field exists");
+            let state = input.read(cx);
+            assert!(state.value().is_empty());
+            (
+                state.input_bounds(),
+                state.cursor_layout().map(|(bounds, _)| bounds),
+                state.line_height(),
+            )
+        });
+    assert_eq!(placeholder_line_height, Some(px(22.0)));
+    let caret = placeholder_caret.expect("the focused placeholder caret is laid out");
+    assert_px(
+        f32::from(caret.left()),
+        f32::from(placeholder.left()),
+        "the placeholder caret starts at the text origin",
+    );
+    assert_insets(field, placeholder, "placeholder");
+
+    harness.set_command("uname -a");
+    harness.focus_command();
+    harness.render();
+    let (text, first_char, text_line_height) = harness.visual.update(|_, cx| {
+        let input = manager
+            .read(cx)
+            .command
+            .clone()
+            .expect("the command field exists");
+        let state = input.read(cx);
+        (
+            state.input_bounds(),
+            state.range_to_bounds(&(0..1)),
+            state.line_height(),
+        )
+    });
+    assert_eq!(text_line_height, Some(px(22.0)));
+    let first_char = first_char.expect("the first typed glyph is laid out");
+    assert_px(
+        f32::from(first_char.left()),
+        f32::from(text.left()),
+        "typed text starts at the text origin",
+    );
+    assert_px(
+        f32::from(first_char.top()),
+        f32::from(text.top()),
+        "typed text starts on the first line",
+    );
+    assert_insets(field, text, "typed text");
+}
+
+#[gpui_kit::test]
 fn the_live_panel_bounds_the_primary_chooser_and_keeps_its_controls_visible(
     cx: &mut TestAppContext,
 ) {
@@ -1887,4 +1994,236 @@ fn preparing_a_reconnect_freezes_live_targets_and_primary_chooser(cx: &mut TestA
         harness.shown(BROADCAST_PRIMARY_OPTIONS_ID),
         "the primary chooser unlocks once the reconnect finishes"
     );
+}
+
+#[gpui_kit::test]
+fn the_command_resize_handle_grows_and_shrinks_from_its_corner(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.resize(1200.0, 900.0);
+    let tabs: Vec<BroadcastTabInfo> = (0..12)
+        .map(|index| connected(&format!("tab-{index}")))
+        .collect();
+    harness.sync(tabs, Some("tab-0".to_owned()));
+    harness.open_panel();
+    harness.set_command("echo kept");
+    harness.focus_command();
+
+    let field = harness
+        .bounds(BROADCAST_COMMAND_INPUT_ID)
+        .expect("the command field is shown");
+    let handle = harness
+        .bounds(BROADCAST_COMMAND_RESIZE_ID)
+        .expect("the resize handle is shown");
+    assert_px(f32::from(field.size.height), 72.0, "default command height");
+    assert!(f32::from(handle.size.width) > 0.0 && f32::from(handle.size.height) > 0.0);
+    assert!(f32::from(handle.right()) <= f32::from(field.right()));
+    assert!(f32::from(handle.bottom()) <= f32::from(field.bottom()));
+    assert!(f32::from(handle.right()) > f32::from(field.right()) - 24.0);
+    assert!(f32::from(handle.bottom()) > f32::from(field.bottom()) - 24.0);
+    let list_before = harness
+        .bounds(BROADCAST_TARGET_LIST_ID)
+        .expect("the list is shown");
+    let selection_before = harness.command_selection();
+    let start = handle.center();
+
+    harness
+        .visual
+        .simulate_mouse_down(start, MouseButton::Left, Default::default());
+    // Leave the handle horizontally while dragging so window tracking is covered.
+    let dragged = gpui_kit::point(start.x - px(240.0), start.y + px(100.0));
+    harness
+        .visual
+        .simulate_mouse_move(dragged, Some(MouseButton::Left), Default::default());
+    harness.render();
+
+    let field_dragged = harness
+        .bounds(BROADCAST_COMMAND_INPUT_ID)
+        .expect("the resized field is shown");
+    let list_dragged = harness
+        .bounds(BROADCAST_TARGET_LIST_ID)
+        .expect("the resized list is shown");
+    let send_dragged = harness.bounds(BROADCAST_SEND_ID).expect("send stays shown");
+    assert_px(
+        f32::from(field_dragged.size.height),
+        172.0,
+        "dragged height",
+    );
+    assert_px(
+        f32::from(field_dragged.size.width),
+        f32::from(field.size.width),
+        "width stays fixed",
+    );
+    assert_px(
+        f32::from(list_before.size.height) - f32::from(list_dragged.size.height),
+        100.0,
+        "the list yields height",
+    );
+    assert_px(
+        f32::from(send_dragged.top()) - f32::from(field_dragged.bottom()),
+        8.0,
+        "send stays below the field",
+    );
+    assert_eq!(harness.command_value(), "echo kept");
+    assert_eq!(
+        harness.command_selection(),
+        selection_before,
+        "dragging selects no text"
+    );
+
+    harness
+        .visual
+        .simulate_mouse_up(dragged, MouseButton::Left, Default::default());
+    harness.render();
+    harness.visual.simulate_mouse_move(
+        gpui_kit::point(start.x, start.y + px(260.0)),
+        None,
+        Default::default(),
+    );
+    harness.render();
+    let released = harness
+        .bounds(BROADCAST_COMMAND_INPUT_ID)
+        .expect("the field stays shown");
+    assert_px(
+        f32::from(released.size.height),
+        172.0,
+        "release ends the drag",
+    );
+
+    let handle = harness
+        .bounds(BROADCAST_COMMAND_RESIZE_ID)
+        .expect("the handle stays shown");
+    let up_start = handle.center();
+    harness
+        .visual
+        .simulate_mouse_down(up_start, MouseButton::Left, Default::default());
+    let shrunk = gpui_kit::point(up_start.x, up_start.y - px(300.0));
+    harness
+        .visual
+        .simulate_mouse_move(shrunk, Some(MouseButton::Left), Default::default());
+    harness.render();
+    let field_min = harness
+        .bounds(BROADCAST_COMMAND_INPUT_ID)
+        .expect("the field stays shown");
+    let list_min = harness
+        .bounds(BROADCAST_TARGET_LIST_ID)
+        .expect("the list stays shown");
+    assert_px(
+        f32::from(field_min.size.height),
+        72.0,
+        "minimum command height",
+    );
+    assert_px(
+        f32::from(list_min.size.height),
+        f32::from(list_before.size.height),
+        "the list regains its height",
+    );
+    harness
+        .visual
+        .simulate_mouse_up(shrunk, MouseButton::Left, Default::default());
+}
+
+#[gpui_kit::test]
+fn closing_the_panel_ends_a_command_resize_drag(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sync(three_tabs(), Some(SOURCE_TAB.to_owned()));
+    harness.open_panel();
+    let handle = harness
+        .bounds(BROADCAST_COMMAND_RESIZE_ID)
+        .expect("the handle is shown");
+    let start = handle.center();
+    harness
+        .visual
+        .simulate_mouse_down(start, MouseButton::Left, Default::default());
+    harness.visual.simulate_mouse_move(
+        gpui_kit::point(start.x, start.y + px(40.0)),
+        Some(MouseButton::Left),
+        Default::default(),
+    );
+    harness.render();
+    assert!(harness.escape(), "Escape closes the panel during a drag");
+    assert!(!harness.read(BroadcastManagerView::is_panel_open));
+    harness.open_panel();
+    let reopened = harness
+        .bounds(BROADCAST_COMMAND_INPUT_ID)
+        .expect("the field reopens");
+    harness.visual.simulate_mouse_move(
+        gpui_kit::point(start.x, start.y + px(200.0)),
+        Some(MouseButton::Left),
+        Default::default(),
+    );
+    harness.render();
+    let after_close = harness
+        .bounds(BROADCAST_COMMAND_INPUT_ID)
+        .expect("the field stays shown");
+    assert_px(
+        f32::from(after_close.size.height),
+        f32::from(reopened.size.height),
+        "closing ends the drag",
+    );
+}
+
+#[gpui_kit::test]
+fn shrinking_the_window_caps_the_command_editor_and_keeps_controls_visible(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = Harness::new(cx);
+    harness.resize(1200.0, 900.0);
+    let tabs: Vec<BroadcastTabInfo> = (0..12)
+        .map(|index| connected(&format!("tab-{index}")))
+        .collect();
+    harness.sync(tabs, Some("tab-0".to_owned()));
+    harness.open_panel();
+    let handle = harness
+        .bounds(BROADCAST_COMMAND_RESIZE_ID)
+        .expect("the handle is shown");
+    let start = handle.center();
+    let dragged = gpui_kit::point(start.x, start.y + px(300.0));
+    harness
+        .visual
+        .simulate_mouse_down(start, MouseButton::Left, Default::default());
+    harness
+        .visual
+        .simulate_mouse_move(dragged, Some(MouseButton::Left), Default::default());
+    harness
+        .visual
+        .simulate_mouse_up(dragged, MouseButton::Left, Default::default());
+    harness.render();
+    let grown = harness
+        .bounds(BROADCAST_COMMAND_INPUT_ID)
+        .expect("the field is shown");
+    assert!(
+        f32::from(grown.size.height) > 200.0,
+        "the field grows before the window shrinks"
+    );
+
+    harness.resize(600.0, 400.0);
+    let panel = harness
+        .bounds(BROADCAST_PANEL_ID)
+        .expect("the panel stays open");
+    let field = harness
+        .bounds(BROADCAST_COMMAND_INPUT_ID)
+        .expect("the field stays shown");
+    let list = harness
+        .bounds(BROADCAST_TARGET_LIST_ID)
+        .expect("the list stays shown");
+    let send = harness.bounds(BROADCAST_SEND_ID).expect("send stays shown");
+    assert!(f32::from(field.size.height) >= 72.0);
+    assert!(
+        f32::from(field.size.height) < f32::from(grown.size.height),
+        "the field is capped after shrinking the window"
+    );
+    assert!(
+        f32::from(list.size.height) >= 38.0,
+        "part of the list stays usable: {}",
+        f32::from(list.size.height)
+    );
+    assert!(
+        f32::from(send.bottom()) <= f32::from(panel.bottom()) - 13.0 + 0.75,
+        "send stays inside the panel"
+    );
+    let handle = harness
+        .bounds(BROADCAST_COMMAND_RESIZE_ID)
+        .expect("the handle stays shown");
+    assert!(f32::from(handle.right()) <= f32::from(field.right()) + 0.75);
+    assert!(f32::from(handle.bottom()) <= f32::from(field.bottom()) + 0.75);
 }

@@ -104,6 +104,9 @@ pub const BROADCAST_DIALOG_CANCEL_ID: &str = "broadcast-dialog-cancel";
 /// The confirmation card's width.
 const DIALOG_WIDTH: f32 = 420.0;
 
+/// The command field's default and minimum height, matching `min-height: 72px`.
+const COMMAND_FIELD_MIN_HEIGHT: f32 = 72.0;
+
 /// The title-bar broadcast button, its modal panel and the source banner.
 pub struct BroadcastManagerView {
     /// The selection and the live broadcast.
@@ -128,6 +131,10 @@ pub struct BroadcastManagerView {
     pub(super) pending_command: Option<String>,
     /// The command field, created the first time the panel renders.
     pub(super) command: Option<Entity<TextareaState>>,
+    /// The height the command field was dragged to.
+    pub(super) command_height: f32,
+    /// The pointer y and field height where a command-resize drag started.
+    pub(super) command_resize_origin: Option<(f32, f32)>,
     /// Repaints the panel when the command field's text changes, so the Send
     /// button's disabled state follows it.
     command_subscription: Option<Subscription>,
@@ -158,6 +165,8 @@ impl BroadcastManagerView {
             confirm: None,
             pending_command: None,
             command: None,
+            command_height: COMMAND_FIELD_MIN_HEIGHT,
+            command_resize_origin: None,
             command_subscription: None,
             published: None,
             hooks,
@@ -215,6 +224,7 @@ impl BroadcastManagerView {
     /// Closes the panel and every modal above it, then repaints.
     pub fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_modals();
+        self.command_resize_origin = None;
         if !self.open {
             return;
         }
@@ -503,6 +513,7 @@ impl BroadcastManagerView {
         };
         self.dismiss_modals();
         self.open = false;
+        self.command_resize_origin = None;
         self.publish_live_state(cx);
         if let Some(hook) = self.hooks.on_activate_tab.clone() {
             hook(started.tab_id.clone(), window, cx);
