@@ -382,8 +382,10 @@ impl SessionState {
             let feeds = bytes.iter().filter(|byte| **byte == b'\n').count();
             if feeds > 0 {
                 self.line_feeds.fetch_add(feeds as u64, Ordering::Relaxed);
-                self.prompt_refresh.notify();
             }
+            // SSH may split a prompt across packets or redraw it in place.
+            // Line feeds identify the prompt, not when it becomes visible.
+            self.prompt_refresh.notify();
         }
         true
     }

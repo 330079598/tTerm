@@ -923,6 +923,85 @@ fn the_fill_shortcut_writes_the_saved_password(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_fill_shortcut_is_declined_outside_a_password_prompt(cx: &mut TestAppContext) {
+    let (_runtime, root, visual) = open_workspace(cx);
+    visual.update(|_, cx| {
+        root.update(cx, |workspace, cx| {
+            assert!(!workspace.fill_saved_password(workspace.tabs.active_id(), cx));
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn the_fill_shortcut_is_a_no_op_while_the_prompt_waits_for_typing(cx: &mut TestAppContext) {
+    let (_runtime, root, visual) = open_workspace(cx);
+    let backend = FakeBackend::new(None, Ok(true));
+    install_fake_prompt(
+        &root,
+        visual,
+        Arc::clone(&backend),
+        ssh_connection(None),
+        &AppConfig::default(),
+        Some(SUDO_PROMPT),
+    );
+    type_into_session(&root, visual, b"ab");
+    assert_eq!(
+        visual.update(|_, cx| {
+            root.read(cx)
+                .tabs
+                .get(1)
+                .and_then(|tab| tab.password_prompt.typed_marks())
+        }),
+        Some(2),
+        "two characters are typed at the prompt"
+    );
+    let session = visual.update(|_, cx| {
+        root.read(cx)
+            .tabs
+            .get(1)
+            .and_then(|tab| tab.binding.as_ref())
+            .and_then(|binding| binding.session())
+            .expect("the tab session is live")
+    });
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&sent);
+    let observer = Arc::new(move |bytes: &[u8]| {
+        recorded
+            .lock()
+            .expect("the recorded input")
+            .extend_from_slice(bytes);
+    });
+    let observer_id = session.add_input_observer(observer);
+    press(
+        visual,
+        &default_chord(KeymapActionId::TerminalFillSavedPassword),
+    );
+    assert!(
+        sent.lock().expect("the recorded input").is_empty(),
+        "the chord is not sent to the shell at a password prompt"
+    );
+    assert!(backend.writes().is_empty(), "no saved password was offered");
+    assert_eq!(
+        visual.update(|_, cx| {
+            root.read(cx)
+                .tabs
+                .get(1)
+                .and_then(|tab| tab.password_prompt.typed_marks())
+        }),
+        Some(2),
+        "the typed password and its stars are left alone"
+    );
+    assert!(
+        matches!(
+            shown_prompt(&root, visual),
+            Some(SavedPasswordPromptState::Manual { .. })
+        ),
+        "the prompt still waits for the user to type"
+    );
+    session.remove_input_observer(observer_id);
+}
+
+#[gpui_kit::test]
 fn a_password_the_backend_did_not_send_raises_a_destructive_toast(cx: &mut TestAppContext) {
     let (_runtime, root, visual) = open_workspace(cx);
     let backend = FakeBackend::new(Some(SudoPasswordSource::Sudo), Ok(false));

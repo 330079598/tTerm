@@ -322,8 +322,7 @@ impl Session {
         }
     }
 
-    /// The watch channel that wakes the password-prompt check for every new
-    /// line, whether or not a view shows this session.
+    /// Wakes the password-prompt check for SSH output, even without a line feed.
     ///
     /// A tab in the background still waits at its prompt, and its card has to
     /// say so before the user looks at it.

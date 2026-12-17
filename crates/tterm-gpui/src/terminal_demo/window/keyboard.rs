@@ -615,9 +615,6 @@ impl Prototype {
                     return false;
                 }
             }
-            // Only a waiting offer owns the chord; without one the key keeps
-            // going to the term, which is what a shell bound to the same keys
-            // expects.
             KeymapActionId::TerminalFillSavedPassword => {
                 let active = self.tabs.active_id();
                 if !self.fill_saved_password(active, cx) {

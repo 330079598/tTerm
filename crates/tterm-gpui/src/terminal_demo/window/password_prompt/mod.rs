@@ -207,10 +207,8 @@ impl super::TabFactory {
 impl Prototype {
     /// Checks the line under an SSH tab's cursor after its output was parsed.
     ///
-    /// The session's line-feed watch calls this once per coalesced batch, so
-    /// the snapshot and the regexes only run when a prompt could have appeared
-    /// or gone. A hidden tab waits at its prompt too, which is what puts the
-    /// key on its card.
+    /// Checks coalesced SSH output even in hidden tabs. A prompt can arrive
+    /// separately from the preceding line feed.
     pub(super) fn observe_password_prompt_output(&mut self, tab_id: usize, cx: &mut Context<Self>) {
         let actions = {
             let Some(tab) = self.tabs.get_mut(tab_id) else {
@@ -226,9 +224,6 @@ impl Prototype {
                 return;
             };
             let line_feeds = session.line_feeds();
-            if !tab.password_prompt.needs_check(line_feeds) {
-                return;
-            }
             let snapshot = session.model().snapshot();
             let line = read_cursor_line(&snapshot);
             tab.password_prompt
@@ -269,15 +264,15 @@ impl Prototype {
 
     /// Sends the offered saved password of a tab, if it has one.
     ///
-    /// Returns whether an offer was waiting, which is what the fill chord
-    /// consumes; without one the key belongs to the term.
+    /// Returns whether the prompt owns the chord. Even without an offer,
+    /// forwarding it as Enter could submit a partially typed password.
     pub(super) fn fill_saved_password(&mut self, tab_id: usize, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.tabs.get_mut(tab_id) else {
             return false;
         };
         let request = tab.password_prompt.fill();
         if !request.filled {
-            return false;
+            return tab.password_prompt.is_at_password_prompt();
         }
         self.dispatch_password_prompt_actions(tab_id, request.actions, cx);
         true

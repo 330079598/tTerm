@@ -64,6 +64,28 @@ pub(super) fn state(visible: bool, scrollback: usize) -> (Arc<Terminal>, Session
     (terminal, state)
 }
 
+#[test]
+fn ssh_prompt_split_across_batches_wakes_the_hidden_tab_on_the_same_line() {
+    let (model, mut state) = state(false, 0);
+    state.count_line_feeds = true;
+    let mut wake = state.prompt_refresh.subscribe();
+    for chunk in [
+        b"sudo id\r\n".as_slice(),
+        b"[sudo] pass",
+        b"word for alice: ",
+    ] {
+        assert!(state.apply(1, chunk));
+        assert!(wake.has_changed().unwrap());
+        wake.borrow_and_update();
+        state.prompt_refresh.acknowledge();
+        assert_eq!(state.line_feeds.load(Ordering::Relaxed), 1);
+    }
+    assert_eq!(
+        tterm_terminal::sudo_prompt::read_cursor_line(&model.snapshot()).trim(),
+        "[sudo] password for alice:"
+    );
+}
+
 fn start_pipeline(
     state: SessionState,
     acknowledge: impl Fn(usize) + Send + Sync + 'static,

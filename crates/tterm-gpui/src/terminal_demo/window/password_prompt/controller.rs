@@ -207,14 +207,6 @@ impl PasswordPromptController {
         self.prompts.is_at_password_prompt()
     }
 
-    /// Whether a new output batch is worth checking for a prompt.
-    ///
-    /// A prompt that already waits is checked again so a line that no longer
-    /// names one clears the tab's key mark even without another feed.
-    pub(super) fn needs_check(&self, line_feeds: u64) -> bool {
-        line_feeds != self.observed_line_feeds || self.prompts.is_at_password_prompt()
-    }
-
     /// Checks the line under the cursor after output was parsed.
     pub(super) fn check_line(
         &mut self,
