@@ -826,10 +826,12 @@ fn a_visible_session_still_gets_one_refresh_per_acknowledged_frame() {
         refresh.acknowledge();
     }
     assert_eq!(previous_sends, 64);
-    assert_eq!(metrics.batches(), 64);
 
     drop(pipeline.queue);
     pipeline.parser.join().expect("parser exits");
+    // The refresh is sent before the parser records the batch in its metrics, so
+    // wait for the parser to exit before asserting the acknowledged batch count.
+    assert_eq!(metrics.batches(), 64);
 }
 
 #[test]
