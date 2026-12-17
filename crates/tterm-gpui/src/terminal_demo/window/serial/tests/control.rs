@@ -16,8 +16,8 @@ use super::super::{
 };
 use super::{harness, selector, serial_options};
 use crate::terminal_demo::binding::scoped::ConnectionState;
-use crate::terminal_demo::window::connection_header::reconnect_plan;
 use crate::terminal_demo::window::generation::GenerationKind;
+use crate::terminal_demo::window::reconnect::reconnect_plan;
 use crate::terminal_demo::window::reconnect_tests::{
     local_shell, mark_ssh, ssh_options, with_workspace,
 };

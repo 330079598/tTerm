@@ -84,6 +84,9 @@ impl EntityInputHandler for TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.composition.ime_disabled {
+            return;
+        }
         if text.is_empty() {
             // Windows sends an empty commit to end or cancel a composition,
             // and Linux does the same. Cancelling must leave the user's
@@ -116,6 +119,9 @@ impl EntityInputHandler for TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.composition.ime_disabled {
+            return;
+        }
         self.ime_confirm = false;
         self.composition.update(text, selected);
         window.notify_text_input_changed(&self.focus_handle);
@@ -167,7 +173,7 @@ impl EntityInputHandler for TerminalView {
         window.notify_text_input_changed(&self.focus_handle);
     }
     fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
-        self.visible
+        self.visible && !self.composition.ime_disabled
     }
 }
 
@@ -216,6 +222,32 @@ impl TerminalView {
     /// Whether an IME composition currently owns the preedit.
     pub fn is_composing(&self) -> bool {
         self.composition.active()
+    }
+
+    /// Whether the platform input method may intercept text input for this view.
+    pub fn text_input_enabled(&self) -> bool {
+        !self.composition.ime_disabled
+    }
+
+    /// Enables or disables platform IME text input on this view.
+    ///
+    /// Disabling is used while a disconnected pane waits for a single key
+    /// press to reconnect, so an active CJK IME does not intercept printable
+    /// keys into a preedit candidate window. It also hides the cursor and
+    /// stops blinking until text input is re-enabled.
+    pub fn set_text_input_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.text_input_enabled() == enabled {
+            return;
+        }
+        self.composition.ime_disabled = !enabled;
+        if !enabled {
+            self.ime_confirm = false;
+            self.composition.clear();
+            self.preedit = None;
+            self.ime_hide_task.take();
+            self.stop_blink();
+        }
+        self.invalidate(cx);
     }
 
     /// Drops an active composition without committing any text.

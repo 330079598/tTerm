@@ -8,7 +8,7 @@
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::{Context, prelude::*};
+use gpui_kit::{Context, Window, prelude::*};
 use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 
 use super::Prototype;
@@ -44,6 +44,7 @@ impl Prototype {
         tab_id: usize,
         binding: Rc<TabBinding>,
         kind: GenerationKind,
+        window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(attachment) = binding.attach() else {
@@ -57,6 +58,8 @@ impl Prototype {
             Some(tab) => self.tab_palette(&tab.saved, cx),
             None => return false,
         };
+        let is_active = self.tabs.active_id() == tab_id;
+        let is_visible = self.visible_ids().contains(&tab_id);
         let session_nonce = attachment.session_nonce();
         let ssh = matches!(kind, GenerationKind::Ssh);
         let serial = matches!(kind, GenerationKind::Serial);
@@ -95,7 +98,7 @@ impl Prototype {
             ..TerminalViewConfig::default()
         };
         let view = cx.new(|cx| TerminalView::new(cx, model, config));
-        tab.view = view;
+        tab.view = view.clone();
         tab.paste_controller = Some(paste_controller);
         tab.title = Arc::clone(&title);
         tab.binding = Some(Rc::clone(&binding));
@@ -131,6 +134,18 @@ impl Prototype {
         // generation that ended, so the bar moves onto the new one here.
         if serial && let Some(bar) = serial_bar {
             bar.update(cx, |bar, cx| bar.on_reconnect(Rc::clone(&binding), cx));
+        }
+        // The tab is no longer touched below, so its borrow ends before the
+        // new view takes the keyboard focus.
+        if !is_visible {
+            view.update(cx, |view, cx| view.set_visible(false, cx));
+        } else if is_active
+            && let Some(window) = window
+            && !self.settings_open
+            && !self.tunnel_page_is_open()
+            && !self.remote_editor_in_front()
+        {
+            view.update(cx, |view, cx| view.activate(window, cx));
         }
         cx.notify();
         true

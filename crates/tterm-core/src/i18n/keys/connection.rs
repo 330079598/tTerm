@@ -35,6 +35,10 @@ translation_keys! {
     SESSION_RECONNECT_RETRY_STATUS => "sessionHeader.reconnectRetryStatus",
     SESSION_RECONNECT_EXHAUSTED => "sessionHeader.reconnectExhausted",
     SESSION_RECONNECT_RESTORED => "sessionHeader.reconnectRestored",
+    SESSION_CONNECTION_DISCONNECTED => "sessionHeader.connectionDisconnected",
+    SESSION_RECONNECT_FAILED => "sessionHeader.reconnectFailed",
+    SESSION_RECONNECT_FAILED_WITHOUT_REASON => "sessionHeader.reconnectFailedWithoutReason",
+    SESSION_PRESS_ANY_KEY_TO_RETRY => "sessionHeader.pressAnyKeyToRetry",
     // A serial port that dropped and is expected back.
     SERIAL_CONTROLS_WAITING => "serialControls.waiting",
     // The route a session through jump hosts takes while it connects.

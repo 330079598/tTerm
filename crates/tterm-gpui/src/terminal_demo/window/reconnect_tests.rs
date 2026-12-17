@@ -15,13 +15,17 @@ use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::AppEvent;
 use tterm_core::events::ssh::{SshConnectionProgressPayload, SshEvent};
 use tterm_core::events::terminal::TerminalEvent;
+use tterm_core::i18n::language::Language;
+use tterm_core::proxy::ProxyChoice;
 use tterm_core::services::AppServices;
 use tterm_terminal::terminal::Terminal;
 
 use super::Prototype;
 use super::events::exited_state;
-use super::keyboard::reconnects_on_key;
+use super::keyboard::{reconnects_on_key, reconnects_on_keystroke};
+use super::reconnect::{press_any_key_hint_for_locale, reconnect_hint_content};
 use super::split_session_tests::make_workspace_with;
+use crate::locale::Locale;
 use crate::terminal_demo::binding::scoped::ConnectionState;
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::test_runtime;
@@ -30,6 +34,7 @@ mod connection_header;
 mod failed_tab;
 mod local_shell_failed_bar;
 mod notices;
+mod press_any_key;
 
 /// A shell every platform has, so a local tab starts in the test.
 pub(super) fn local_shell() -> CommandSpec {
@@ -53,6 +58,10 @@ pub(super) fn broken_shell() -> CommandSpec {
 
 /// SSH options for a tab that only has to look connected. Nothing dials it in
 /// the lifecycle tests; a reconnect reaches the closed port and fails at once.
+///
+/// The proxy is direct so that launching a session never reads the config
+/// file: the default choice would initialize the process-wide config and key
+/// vault, which the SSH storage tests expect to stay untouched.
 pub(super) fn ssh_options(shell_integration: Option<bool>) -> PtyConnectionOptions {
     PtyConnectionOptions {
         connection_type: Some("ssh".to_string()),
@@ -60,6 +69,7 @@ pub(super) fn ssh_options(shell_integration: Option<bool>) -> PtyConnectionOptio
         port: Some(1),
         username: Some("user".to_string()),
         ssh_shell_integration: shell_integration,
+        proxy: ProxyChoice::Direct,
         ..PtyConnectionOptions::default()
     }
 }
@@ -210,6 +220,46 @@ fn a_closed_session_with_a_reason_is_an_error_and_without_one_a_disconnect() {
 }
 
 #[test]
+fn a_plain_disconnect_hint_names_the_connection_and_the_retry_key() {
+    let locale = Locale::new(Language::En);
+    let hint = press_any_key_hint_for_locale(&locale);
+    let options = ssh_options(None);
+    let content = reconnect_hint_content(
+        &locale,
+        Some(&options),
+        ConnectionState::Disconnected,
+        None,
+        &hint,
+    );
+    assert_eq!(content.title, "user@127.0.0.1:1: connection disconnected");
+    assert_eq!(content.detail, "Press any key to retry");
+}
+
+#[test]
+fn a_failed_reconnect_hint_shows_the_saved_start_error_below_its_status() {
+    let locale = Locale::new(Language::En);
+    let hint = press_any_key_hint_for_locale(&locale);
+    let content = reconnect_hint_content(
+        &locale,
+        None,
+        ConnectionState::Error,
+        Some("the serial port is busy"),
+        &hint,
+    );
+    assert_eq!(content.title, "Reconnect failed");
+    assert_eq!(content.detail, "the serial port is busy");
+}
+
+#[test]
+fn a_failed_reconnect_without_a_saved_error_still_says_how_to_retry() {
+    let locale = Locale::new(Language::En);
+    let hint = press_any_key_hint_for_locale(&locale);
+    let content = reconnect_hint_content(&locale, None, ConnectionState::Error, None, &hint);
+    assert_eq!(content.title, "Reconnect failed");
+    assert_eq!(content.detail, hint);
+}
+
+#[test]
 fn a_pure_modifier_never_counts_as_the_reconnect_press() {
     for key in [
         "shift", "control", "alt", "platform", "function", "cmd", "meta", "",
@@ -219,6 +269,48 @@ fn a_pure_modifier_never_counts_as_the_reconnect_press() {
     for key in ["a", "enter", "space", "escape", "f1"] {
         assert!(reconnects_on_key(key), "{key:?} is a press");
     }
+}
+
+#[test]
+fn a_clipboard_chord_never_counts_as_the_reconnect_press() {
+    let keystroke = |key: &str, modifiers: gpui_kit::Modifiers| gpui_kit::Keystroke {
+        key: key.to_string(),
+        key_char: None,
+        modifiers,
+    };
+    let platform = gpui_kit::Modifiers {
+        platform: true,
+        ..gpui_kit::Modifiers::default()
+    };
+    for key in ["c", "v", "a", "x"] {
+        assert!(
+            !reconnects_on_keystroke(&keystroke(key, platform)),
+            "a platform chord on {key:?} belongs to the window"
+        );
+    }
+    if cfg!(target_os = "macos") {
+        assert!(reconnects_on_keystroke(&keystroke(
+            "c",
+            gpui_kit::Modifiers::default()
+        )));
+    } else {
+        let clipboard = gpui_kit::Modifiers {
+            control: true,
+            shift: true,
+            ..gpui_kit::Modifiers::default()
+        };
+        for key in ["c", "v"] {
+            assert!(
+                !reconnects_on_keystroke(&keystroke(key, clipboard)),
+                "the non-macOS clipboard chord on {key:?} belongs to the clipboard"
+            );
+        }
+        assert!(reconnects_on_keystroke(&keystroke("a", clipboard)));
+    }
+    assert!(reconnects_on_keystroke(&keystroke(
+        "a",
+        gpui_kit::Modifiers::default()
+    )));
 }
 
 #[gpui_kit::test]
@@ -310,7 +402,7 @@ fn an_exhausted_retry_announces_the_give_up_line(cx: &mut TestAppContext) {
             );
             let text = screen(&model(visual, &root, 1));
             assert!(
-                text.contains("[Automatic reconnect failed after 5 attempts: connection reset]"),
+                text.contains("[Automatic reconnect failed · 5 attempts (connection reset)]"),
                 "the pane showed the given-up connection: {text}"
             );
         },
@@ -318,7 +410,7 @@ fn an_exhausted_retry_announces_the_give_up_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn an_ssh_exit_shows_the_closed_banner_and_waits_for_a_key(cx: &mut TestAppContext) {
+fn an_ssh_exit_shows_the_disconnected_banner_and_waits_for_a_key(cx: &mut TestAppContext) {
     with_workspace(
         cx,
         local_shell(),
@@ -337,12 +429,12 @@ fn an_ssh_exit_shows_the_closed_banner_and_waits_for_a_key(cx: &mut TestAppConte
             assert!(state.waiting_for_reconnect());
             let text = screen(&model(visual, &root, 1));
             assert!(
-                text.contains("user@127.0.0.1:1: session closed"),
-                "the pane named the closed address: {text}"
+                text.contains("user@127.0.0.1:1: connection disconnected"),
+                "the pane said the connection disconnected: {text}"
             );
             assert!(
-                text.contains("Press any key to reconnect"),
-                "the pane said how to reconnect: {text}"
+                text.contains("Press any key to retry"),
+                "the pane said how to try again: {text}"
             );
         },
     );
@@ -380,8 +472,49 @@ fn a_local_exit_leaves_the_notice_to_the_sink(cx: &mut TestAppContext) {
             );
             let text = screen(&model(visual, &root, 1));
             assert!(
-                !text.contains("session closed"),
+                !text.contains("connection disconnected"),
                 "a local tab shows no SSH banner: {text}"
+            );
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn a_waiting_ssh_pane_offers_a_reconnect_hint(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        local_shell(),
+        AppConfig::default(),
+        |root, visual, services| {
+            use crate::terminal_demo::window::reconnect::{
+                RECONNECT_HINT_ACTION_ID, RECONNECT_HINT_ID,
+            };
+
+            mark_ssh(visual, &root, 1, ssh_options(None));
+            visual.update(|window, cx| window.render_frame(cx));
+            assert!(
+                visual.debug_bounds(RECONNECT_HINT_ID).is_none(),
+                "a connected pane shows no hint"
+            );
+            dispatch(visual, &root, &services, 1, exit(None));
+            visual.update(|window, cx| window.render_frame(cx));
+            let action = visual
+                .debug_bounds(RECONNECT_HINT_ACTION_ID)
+                .expect("the waiting pane offers its reconnect action");
+            assert!(
+                visual.debug_bounds(RECONNECT_HINT_ID).is_some(),
+                "the waiting pane shows its hint bar"
+            );
+            visual.simulate_click(action.center(), gpui_kit::Modifiers::default());
+            visual.update(|window, cx| window.render_frame(cx));
+            let after = scoped(visual, &root, 1);
+            assert!(
+                !after.waiting_for_reconnect(),
+                "the hint's action opened a fresh generation"
+            );
+            assert!(
+                visual.debug_bounds(RECONNECT_HINT_ID).is_none(),
+                "a connected pane takes the hint away"
             );
         },
     );

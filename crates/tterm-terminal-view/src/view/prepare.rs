@@ -217,16 +217,22 @@ impl TerminalView {
             u64::try_from(search.active_span_count()).unwrap_or(u64::MAX);
         self.stats.search_matches_visited = u64::try_from(search.visited()).unwrap_or(u64::MAX);
         let highlights = self.keyword_highlight.visible(&data.snapshot);
-        let cursor = if self.composition.active() {
+        let text_input_enabled = self.text_input_enabled();
+        // A disconnected pane whose text input is disabled should not draw a
+        // cursor or a predicted echo while it waits for a reconnect key press.
+        let cursor = if self.composition.active() || !text_input_enabled {
             None
         } else {
             cursor_for(&data.snapshot, focused)
         };
+        let prediction = if text_input_enabled {
+            self.prepare_prediction(data, focused, text_system)
+                .map(Box::new)
+        } else {
+            None
+        };
         // The prediction paints the cursor the echo leaves behind, so the
         // model's cursor would sit in the wrong column next to it.
-        let prediction = self
-            .prepare_prediction(data, focused, text_system)
-            .map(Box::new);
         let cursor = if prediction.is_some() { None } else { cursor };
         let cursor_drawn = cursor.is_some() || prediction.is_some();
         let should_blink = self.visible

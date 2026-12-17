@@ -424,7 +424,7 @@ impl Prototype {
     fn reconnect_named_tabs(&mut self, tab_ids: &[String], cx: &mut Context<Self>) {
         for tab_id in tab_ids {
             if let Some(id) = self.tab_index_for(tab_id) {
-                self.reconnect_tab(id, cx);
+                self.reconnect_tab(id, None, cx);
             }
         }
     }

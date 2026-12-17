@@ -21,8 +21,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
 use super::Prototype;
-use super::connection_header::reconnect_plan;
 use super::generation::GenerationKind;
+use super::reconnect::reconnect_plan;
 use super::reconnect_tests::{
     binding, dispatch, exit, local_shell, model, scoped, screen, with_workspace,
 };
@@ -171,12 +171,12 @@ fn a_serial_exit_shows_the_port_and_waits_for_a_key(cx: &mut TestAppContext) {
             );
             let text = screen(&model(visual, &root, 1));
             assert!(
-                text.contains("/dev/ttyUSB-close: session closed"),
-                "the pane named the closed port: {text}"
+                text.contains("/dev/ttyUSB-close: connection disconnected"),
+                "the pane said the port disconnected: {text}"
             );
             assert!(
-                text.contains("Press any key to reconnect"),
-                "the pane said how to reconnect: {text}"
+                text.contains("Press any key to retry"),
+                "the pane said how to try again: {text}"
             );
             assert!(
                 !text.contains("[Process exited]"),
@@ -209,6 +209,7 @@ fn a_key_press_reconnects_a_serial_tab_with_its_current_hex_view(cx: &mut TestAp
 
             dispatch(visual, &root, &services, 1, exit(Some("device unplugged")));
             let before = scoped(visual, &root, 1).session_nonce();
+            let model = model(visual, &root, 1);
             visual.update(|window, cx| window.render_frame(cx));
             visual.simulate_keystrokes("a");
 
@@ -218,7 +219,20 @@ fn a_key_press_reconnects_a_serial_tab_with_its_current_hex_view(cx: &mut TestAp
                 before,
                 "the press opened a fresh generation"
             );
-            assert!(!after.waiting_for_reconnect());
+            assert_eq!(after.connection_state(), ConnectionState::Error);
+            assert!(
+                after.waiting_for_reconnect(),
+                "a failed reconnect keeps waiting for the next key"
+            );
+            let text = screen(&model);
+            assert!(
+                text.contains("[Reconnect failed: "),
+                "the failed reconnect says it failed before its reason: {text}"
+            );
+            assert!(
+                text.contains("Press any key to retry"),
+                "the failed reconnect says how to try again: {text}"
+            );
             let connection = binding
                 .serial_connection()
                 .expect("the serial connection stays with the tab");

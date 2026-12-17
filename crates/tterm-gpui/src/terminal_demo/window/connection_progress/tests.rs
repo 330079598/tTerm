@@ -22,7 +22,7 @@ fn retrying() -> SshConnectionProgressPayload {
 fn a_retry_phase_renders_its_reason_delay_and_attempt() {
     assert_eq!(
         progress_label(&locale(), &retrying()),
-        "Disconnected (connection reset). Reconnecting in 5s (attempt 2/5)"
+        "Reconnecting in 5s · attempt 2/5 (connection reset)"
     );
 }
 
@@ -31,7 +31,7 @@ fn a_retry_phase_without_structured_fields_still_prints_a_usable_status() {
     let progress = SshConnectionProgressPayload::new("retrying", "Reconnecting");
     assert_eq!(
         progress_label(&locale(), &progress),
-        "Disconnected (). Reconnecting in 1s (attempt 1/0)"
+        "Reconnecting in 1s · attempt 1/0 ()"
     );
 }
 
@@ -43,7 +43,7 @@ fn an_exhausted_retry_names_the_attempt_limit_and_the_reason() {
             .retry_max(5);
     assert_eq!(
         progress_label(&locale(), &progress),
-        "Automatic reconnect failed after 5 attempts: timed out"
+        "Automatic reconnect failed · 5 attempts (timed out)"
     );
 }
 

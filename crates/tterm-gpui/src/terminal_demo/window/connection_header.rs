@@ -27,8 +27,7 @@ use tterm_ui::tokens::palette::Colors;
 use super::super::binding::TabBinding;
 use super::super::binding::scoped::ConnectionState;
 use super::connection_progress::{connection_display, progress_label};
-use super::generation::GenerationKind;
-use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab};
+use super::{Prototype, WindowTab};
 use crate::app_window::theme;
 
 /// The pinned strip's root, whose background closes an open drawer.
@@ -113,24 +112,6 @@ impl HeaderPalette {
             ConnectionState::Disconnected | ConnectionState::Error => self.destructive,
         }
     }
-}
-
-/// The connection and generation kind a Reconnect press opens for a tab.
-///
-/// A serial tab reopens its port with the HEX, timestamp and echo choices the
-/// control bar last set; an SSH tab reopens the connection its drawer reused.
-/// A local tab has nothing to reconnect, so it returns none.
-pub(super) fn reconnect_plan(
-    binding: &TabBinding,
-) -> Option<(PtyConnectionOptions, GenerationKind)> {
-    if binding.is_serial() {
-        return binding
-            .serial_connection()
-            .map(|connection| (connection, GenerationKind::Serial));
-    }
-    binding
-        .sftp_connection()
-        .map(|connection| (connection, GenerationKind::Ssh))
 }
 
 impl Prototype {
@@ -528,9 +509,9 @@ impl Prototype {
                 false,
                 palette,
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.reconnect_tab(tab_id, cx);
+                this.reconnect_tab(tab_id, Some(window), cx);
             })),
         );
         let sftp_label = self.header_text(cx, keys::sftp::TITLE);
@@ -654,44 +635,6 @@ impl Prototype {
         } else {
             action.border_color(primary.alpha(0.0))
         }
-    }
-
-    /// Starts a fresh session generation for an SSH or serial tab and swaps
-    /// the pane's view onto it.
-    ///
-    /// The tab keeps its saved record, its card and its drawer; only the
-    /// generation behind the view changes. Opening the new generation closes
-    /// the old one, which ends whatever the supervisor was waiting out, so a
-    /// Reconnect pressed while the session is backing off starts at once. The
-    /// automatic retry policy stays with the core supervisor (P2-21); this is
-    /// the explicit attempt the strip's Reconnect button starts.
-    pub(super) fn reconnect_tab(&mut self, tab_id: usize, cx: &mut Context<Self>) {
-        let Some((connection, kind)) = self
-            .tabs
-            .get(tab_id)
-            .and_then(|tab| tab.binding.as_ref())
-            .and_then(|binding| reconnect_plan(binding.as_ref()))
-        else {
-            return;
-        };
-        let Some(palette) = self
-            .tabs
-            .get(tab_id)
-            .map(|tab| self.tab_palette(&tab.saved, cx))
-        else {
-            return;
-        };
-        let binding = self.factory.sessions.open_with_history(
-            format!("gpui-{tab_id}"),
-            connection,
-            INITIAL_GRID,
-            INITIAL_CELL,
-            palette,
-            None,
-        );
-        // A generation that could not start leaves the pane on the view it
-        // had, and the strip's state shows why the attempt failed.
-        self.install_generation(tab_id, binding, kind, cx);
     }
 
     /// Translates one label of the strip, falling back to its catalogue key.

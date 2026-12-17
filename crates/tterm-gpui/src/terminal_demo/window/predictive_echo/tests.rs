@@ -473,7 +473,7 @@ impl WindowHarness<'_> {
                     .get(tab_id)
                     .and_then(|tab| tab.binding.clone())
                     .expect("a binding");
-                workspace.install_generation(tab_id, binding, GenerationKind::Ssh, cx)
+                workspace.install_generation(tab_id, binding, GenerationKind::Ssh, None, cx)
             })
         });
         assert!(installed, "the generation installs over the live session");

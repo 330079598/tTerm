@@ -172,13 +172,16 @@ fn set_echo_visible(key: &str, echo: bool) {
 /// Shows one of the window's toasts above the workspace.
 type ToastHook = Rc<dyn Fn(ToastVariant, String, Option<String>, &mut App)>;
 
+/// Reopens the tab's port through the workspace's reconnect.
+type ReconnectHook = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What the window does when the bar acts outside its own state.
 #[derive(Clone)]
 struct SerialBarHooks {
     /// Shows a toast above the workspace.
     toast: ToastHook,
     /// Reopens the tab's port through the workspace's reconnect.
-    reconnect: Rc<dyn Fn(&mut App)>,
+    reconnect: ReconnectHook,
     /// Repaints the tab's pane after an echo reached its model.
     wake: Rc<dyn Fn(&mut App)>,
 }
@@ -432,9 +435,9 @@ fn bar_hooks(cx: &mut Context<Prototype>, tab_id: usize) -> SerialBarHooks {
                 prototype.push_toast(variant, title, description, cx);
             });
         }),
-        reconnect: Rc::new(move |cx| {
+        reconnect: Rc::new(move |window: &mut Window, cx: &mut App| {
             let _ = reconnect_root.update(cx, |prototype, cx| {
-                prototype.reconnect_tab(tab_id, cx);
+                prototype.reconnect_tab(tab_id, Some(window), cx);
             });
         }),
         wake: Rc::new(move |cx| {

@@ -37,6 +37,31 @@ pub(super) fn reconnects_on_key(key: &str) -> bool {
         )
 }
 
+/// Whether a keystroke is the one that reconnects a closed SSH tab.
+///
+/// A platform chord or a clipboard chord belongs to the window or to the
+/// clipboard, not to the dead session: the user has to be able to copy the
+/// error a disconnected pane left behind.
+pub(super) fn reconnects_on_keystroke(keystroke: &gpui_kit::Keystroke) -> bool {
+    if !reconnects_on_key(&keystroke.key) {
+        return false;
+    }
+    if keystroke.modifiers.platform {
+        return false;
+    }
+    // macOS reaches copy and paste through the platform modifier above;
+    // elsewhere the terminal's chords are Ctrl+Shift+C and Ctrl+Shift+V.
+    if !cfg!(target_os = "macos")
+        && keystroke.modifiers.control
+        && keystroke.modifiers.shift
+        && !keystroke.modifiers.alt
+        && matches!(keystroke.key.as_str(), "c" | "v")
+    {
+        return false;
+    }
+    true
+}
+
 /// The 1-based tab position a switch-to-nth chord names, taken from the key
 /// that matched its binding.
 pub(super) fn tab_position(key: &str) -> Option<usize> {
@@ -299,6 +324,34 @@ impl Prototype {
         view.is_composing() && view.focus_handle().is_focused(window)
     }
 
+    /// Whether the active tab's search box is on screen.
+    fn active_search_is_open(&self, cx: &App) -> bool {
+        self.tabs
+            .active()
+            .search_bar
+            .as_ref()
+            .is_some_and(|bar| bar.read(cx).is_open())
+    }
+
+    /// Whether the active pane may take a key as the press that reconnects it.
+    ///
+    /// A focused pane always may. A window that lost its focus still lets the
+    /// press through when no other surface owns the keyboard, because the key
+    /// arrived before the focus moved and nothing else would take it.
+    fn can_reconnect_active_tab(
+        &self,
+        pane_focused: bool,
+        composer_focused: bool,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        pane_focused
+            || (window.focused(cx).is_none()
+                && !composer_focused
+                && !self.sftp_drawer_open_for(self.tabs.active_id(), cx)
+                && !self.active_search_is_open(cx))
+    }
+
     /// The workspace's own keys, once no prompt or page owns the window.
     fn handle_terminal_key(
         &mut self,
@@ -311,7 +364,37 @@ impl Prototype {
         // preedit, its candidate window and the committed text in this pane
         // instead of in a workspace action.
         let composing = self.active_terminal_is_composing(window, cx);
-        if event.prefer_character_input || composing {
+        if composing {
+            return;
+        }
+        // A character key on a live pane belongs to the platform's input
+        // method, so it passes through untouched. A pane that waits for a
+        // reconnect has no input path, so the same key may be the press that
+        // opens a fresh generation.
+        if event.prefer_character_input {
+            if !self.remote_editor_in_front()
+                && !self.sftp_drawer_open_for(self.tabs.active_id(), cx)
+            {
+                let pane_focused = self
+                    .tabs
+                    .active()
+                    .view
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window);
+                let composer_focused = self
+                    .ui
+                    .command_tools
+                    .composer
+                    .read(cx)
+                    .has_focus(window, cx);
+                if self.can_reconnect_active_tab(pane_focused, composer_focused, window, cx)
+                    && self.reconnect_waiting_tab(&event.keystroke, window, cx)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }
             return;
         }
         // Caps Lock can be turned on between two prompts; a key press is the
@@ -363,8 +446,11 @@ impl Prototype {
             .has_focus(window, cx);
         let Some(action) = self.factory.keymap.dispatch(event, composing) else {
             // No shortcut owns the key, so a waiting SSH tab takes it as the
-            // press that reconnects it. A pure modifier is not a press.
-            if pane_focused && self.reconnect_waiting_tab(&event.keystroke.key, cx) {
+            // press that reconnects it. A pure modifier and a clipboard chord
+            // are not a press.
+            if self.can_reconnect_active_tab(pane_focused, composer_focused, window, cx)
+                && self.reconnect_waiting_tab(&event.keystroke, window, cx)
+            {
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -440,8 +526,13 @@ impl Prototype {
     ///
     /// The tab's session ended and its pane says so; the next real press opens
     /// a fresh generation instead of reaching the dead session's input path.
-    fn reconnect_waiting_tab(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        if !reconnects_on_key(key) {
+    fn reconnect_waiting_tab(
+        &mut self,
+        keystroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !reconnects_on_keystroke(keystroke) {
             return false;
         }
         let tab_id = self.tabs.active_id();
@@ -454,7 +545,7 @@ impl Prototype {
         }
         binding.set_waiting_for_reconnect(scoped.session_nonce(), false);
         binding.set_connection_state(scoped.session_nonce(), ConnectionState::Connecting);
-        self.reconnect_tab(tab_id, cx);
+        self.reconnect_tab(tab_id, Some(window), cx);
         true
     }
 

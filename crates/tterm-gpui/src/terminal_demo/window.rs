@@ -50,6 +50,7 @@ mod picker;
 mod predictive_echo;
 pub(super) mod production;
 mod profile_launch;
+mod reconnect;
 #[cfg(test)]
 mod reconnect_tests;
 mod remote_agent_dialog;
@@ -606,7 +607,21 @@ impl TabFactory {
         let services = self.sessions.services();
         let (binding, open_error) = self.open_binding(id, connection, &mut launch, &palette);
         let font = self.shared_font(cx);
-        let Some(attachment) = binding.as_ref().and_then(|binding| binding.attach()) else {
+        let attached = binding.as_ref().and_then(|binding| {
+            binding
+                .attach()
+                .map(|attachment| (Rc::clone(binding), attachment))
+        });
+        let Some((binding, attachment)) = attached else {
+            // A serial tab keeps its bar even though its port never opened, so
+            // the controls that reopen it stay in reach.
+            let serial_bar = binding
+                .as_ref()
+                .and_then(|binding| self.serial_bar_for(binding, id, locale, cx));
+            let press_any_key_hint = binding
+                .as_ref()
+                .is_some_and(|binding| binding.is_ssh() || binding.is_serial())
+                .then(|| reconnect::press_any_key_hint_for_locale(locale.read(cx)));
             return failed(
                 cx,
                 FailedTab {
@@ -619,6 +634,8 @@ impl TabFactory {
                     binding,
                     fallback_key,
                     search,
+                    serial_bar,
+                    press_any_key_hint,
                 },
                 open_error.unwrap_or_else(|| "Failed to start terminal".to_string()),
                 font,
@@ -631,27 +648,6 @@ impl TabFactory {
         let model = attachment.model();
         let title = attachment.title();
         let session_nonce = attachment.session_nonce();
-        let Some(binding) = binding else {
-            return failed(
-                cx,
-                FailedTab {
-                    saved_id,
-                    saved,
-                    custom_title,
-                    default_shell,
-                    may_resume_agent,
-                    agent_resume,
-                    binding: None,
-                    fallback_key,
-                    search,
-                },
-                "The terminal tab was not registered".to_string(),
-                font,
-                palette,
-                services,
-                &initial,
-            );
-        };
         notifications::attach_tab_notifications(&binding, cx);
         let agent_resume_controller = binding.session().and_then(|session| {
             Controller::attach(

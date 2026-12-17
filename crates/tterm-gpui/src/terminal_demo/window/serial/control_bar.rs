@@ -336,7 +336,7 @@ impl SerialTabBar {
                     Some(REFRESH_CW),
                     false,
                 )
-                .on_click(cx.listener(|bar, _, _, cx| (bar.hooks.reconnect)(cx)))
+                .on_click(cx.listener(|bar, _, window, cx| (bar.hooks.reconnect)(window, cx)))
                 .test_support(),
             )
     }

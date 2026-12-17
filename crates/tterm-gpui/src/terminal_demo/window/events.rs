@@ -11,6 +11,7 @@ use tterm_core::events::serial::SerialEvent;
 use tterm_core::events::ssh::{SshConnectionProgressPayload, SshEvent};
 use tterm_core::events::terminal::TerminalEvent;
 use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::services::AppServices;
 use tterm_core::ssh::store::now_unix_ms;
 use tterm_core::workspace::tab_attention::TabAttentionLevel;
@@ -111,6 +112,21 @@ impl super::Prototype {
         if !handle_event(binding, event, services, locale) {
             return false;
         }
+        // The pane's IME must follow the wait, whether the tab is in sight or
+        // hidden: a disconnected shell has no input path, and leaving the
+        // input method enabled would let a composition hijack the press that
+        // is meant to reconnect it.
+        let text_input_enabled = !binding.scoped_state().waiting_for_reconnect();
+        if let Some(tab) = self.tabs.ordered().find_map(|(_, tab)| {
+            tab.binding
+                .as_ref()
+                .is_some_and(|other| Rc::ptr_eq(other, binding))
+                .then_some(tab)
+        }) {
+            tab.view.update(cx, |view, cx| {
+                view.set_text_input_enabled(text_input_enabled, cx);
+            });
+        }
         // The monitor samples only a ready session, so every transition the
         // event caused reaches it here, whichever tab is in sight.
         self.sync_server_monitor_connection(binding, cx);
@@ -177,7 +193,8 @@ pub(super) fn handle_event(
             let state = connection_state(&payload);
             let ready = payload.phase == "ready";
             let ended = attempt_ended(&payload.phase);
-            let banner = progress_banner(binding, session_nonce, locale, &payload);
+            let leading_newline = needs_leading_newline(&session);
+            let banner = progress_banner(binding, session_nonce, locale, &payload, leading_newline);
             binding.set_connection_progress(session_nonce, Some(payload));
             let changed = binding.set_connection_state(session_nonce, state);
             if let Some(banner) = banner {
@@ -226,7 +243,8 @@ pub(super) fn handle_event(
                 let connection = binding
                     .sftp_connection()
                     .or_else(|| binding.serial_connection());
-                let banner = closed_banner(locale, connection.as_ref());
+                let banner =
+                    closed_banner(locale, connection.as_ref(), needs_leading_newline(&session));
                 write_display(&session, session_nonce, &banner);
                 binding.set_waiting_for_reconnect(session_nonce, true);
             }
@@ -252,6 +270,7 @@ fn progress_banner(
     session_nonce: u32,
     locale: &Locale,
     payload: &SshConnectionProgressPayload,
+    leading_newline: bool,
 ) -> Option<String> {
     match payload.phase.as_str() {
         "retrying" => {
@@ -266,13 +285,14 @@ fn progress_banner(
                 return None;
             }
             binding.set_saw_retrying_phase(session_nonce, false);
-            Some(status_banner("32", &restored_text(locale)))
+            Some(status_banner("32", &restored_text(locale), leading_newline))
         }
         "retry_exhausted" => {
             binding.set_saw_retrying_phase(session_nonce, false);
             Some(status_banner(
                 "31",
                 &super::connection_progress::progress_label(locale, payload),
+                leading_newline,
             ))
         }
         _ => None,
@@ -291,23 +311,48 @@ fn restored_text(locale: &Locale) -> String {
         })
 }
 
-/// A status line the window writes itself, coloured like the WebView's.
-fn status_banner(color: &str, text: &str) -> String {
-    format!("\r\n\x1b[{color}m[{text}]\x1b[0m\r\n")
+/// Whether a client-written banner must start on a fresh line.
+///
+/// A shell prompt without a trailing newline leaves the cursor mid-row, so
+/// starting the banner there would append it to the prompt. A cursor already
+/// at column zero is on a fresh line and needs no extra blank line above it.
+fn needs_leading_newline(session: &Session) -> bool {
+    session.model().snapshot().cursor().point.column != 0
 }
 
-/// The line an SSH pane shows when its connection closed, matching
-/// `ptySession.ts`.
-pub(super) fn closed_banner(locale: &Locale, connection: Option<&PtyConnectionOptions>) -> String {
+/// A status line the window writes itself, coloured like the WebView's.
+fn status_banner(color: &str, text: &str, leading_newline: bool) -> String {
+    let leading = if leading_newline { "\r\n" } else { "" };
+    format!("{leading}\x1b[{color}m[{text}]\x1b[0m\r\n")
+}
+
+/// The line an SSH or serial pane shows when its connection ended.
+pub(super) fn closed_banner(
+    locale: &Locale,
+    connection: Option<&PtyConnectionOptions>,
+    leading_newline: bool,
+) -> String {
     let address = match connection {
         Some(connection) => super::connection_progress::connection_display(locale, connection),
         None => locale
             .text(keys::connection::SESSION_UNKNOWN_HOST)
             .unwrap_or_else(|_| keys::connection::SESSION_UNKNOWN_HOST.as_str().to_string()),
     };
-    format!(
-        "\r\n\x1b[33m{address}: session closed\x1b[0m\r\n\x1b[36mPress any key to reconnect\x1b[0m\r\n"
-    )
+    let arguments = [("address", ArgumentValue::Text(address.as_str()))];
+    let disconnected = locale
+        .translate(
+            TranslationRequest::new(keys::connection::SESSION_CONNECTION_DISCONNECTED)
+                .arguments(&arguments),
+        )
+        .unwrap_or_else(|error| {
+            eprintln!("tterm-gpui: failed to translate the disconnected banner: {error}");
+            format!("{address}: connection disconnected")
+        });
+    let hint = super::reconnect::press_any_key_hint_for_locale(locale);
+    let leading = if leading_newline { "\r\n" } else { "" };
+    // The hint ends without a newline so it does not leave a blank row under
+    // the cursor; a later reconnect failure adds its own leading newline.
+    format!("{leading}\x1b[33m{disconnected}\x1b[0m\r\n\x1b[36m{hint}\x1b[0m")
 }
 
 /// The status a closed session leaves behind: a reason means it failed.

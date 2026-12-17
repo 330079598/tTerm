@@ -3,6 +3,7 @@
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use gpui_kit::Entity;
 use gpui_kit::prelude::*;
 use tterm_core::agent_status::AgentResumeSession;
 use tterm_core::config::AppConfig;
@@ -15,6 +16,7 @@ use tterm_terminal_view::view::font::TerminalFont;
 use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 
 use super::super::binding::TabBinding;
+use super::super::binding::scoped::ConnectionState;
 use super::password_prompt;
 use super::picker;
 use super::predictive_echo;
@@ -32,6 +34,10 @@ pub(super) struct FailedTab {
     pub(super) binding: Option<Rc<TabBinding>>,
     pub(super) fallback_key: TranslationKey,
     pub(super) search: picker::ConnectionLabel,
+    /// The serial control and send bars, when this failed tab was serial.
+    pub(super) serial_bar: Option<Entity<super::serial::SerialTabBar>>,
+    /// The localized line that invites the press that tries the connection again.
+    pub(super) press_any_key_hint: Option<String>,
 }
 
 /// Builds a local view that shows the launch error instead of a session.
@@ -59,14 +65,28 @@ pub(super) fn failed(
             )
         })
         .unwrap_or_default();
+    // An SSH or serial tab that could not open is still a connection: its pane
+    // has to say why, wait for the press that tries again and keep the IME
+    // from taking that press.
+    let is_connection = tab
+        .binding
+        .as_ref()
+        .is_some_and(|binding| binding.is_ssh() || binding.is_serial());
     // The pane's alert reads the failure from the generation that could not
     // start, so the tab can be retried or replaced without losing its slot.
     if let Some(binding) = tab.binding.as_ref() {
         let session_nonce = binding.scoped_state().session_nonce();
         binding.set_start_error(session_nonce, Some(error.clone()));
+        if is_connection {
+            binding.set_connection_state(session_nonce, ConnectionState::Error);
+            binding.set_waiting_for_reconnect(session_nonce, true);
+        }
     }
     let terminal = Arc::new(Terminal::new(Config::default(), INITIAL_GRID, INITIAL_CELL));
     terminal.write(format!("\x1b[31m[{error}]\x1b[0m\r\n").as_bytes());
+    if is_connection && let Some(hint) = tab.press_any_key_hint.as_deref() {
+        terminal.write(format!("\x1b[36m{hint}\x1b[0m").as_bytes());
+    }
     let view = cx.new(|cx| {
         TerminalView::new(
             cx,
@@ -78,6 +98,9 @@ pub(super) fn failed(
             },
         )
     });
+    if is_connection {
+        view.update(cx, |view, cx| view.set_text_input_enabled(false, cx));
+    }
     WindowTab {
         saved_id: tab.saved_id,
         saved: tab.saved,
@@ -96,8 +119,9 @@ pub(super) fn failed(
         context_menu: None,
         // A placeholder has no session to monitor.
         server_monitor: None,
-        // A placeholder has no serial session either.
-        serial_bar: None,
+        // A serial placeholder keeps the bar it would have mounted, so its
+        // port controls stay in reach while the launch waits for a press.
+        serial_bar: tab.serial_bar,
         password_prompt: password_prompt::idle_password_prompt(
             prompt_tab_id,
             prompt_nonce,

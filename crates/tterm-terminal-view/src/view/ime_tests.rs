@@ -2,6 +2,7 @@
 
 use super::composition::utf16_to_byte;
 use super::font::SCROLLBAR_GUTTER;
+use super::frame::PreparedFrame;
 use super::ime::CandidateGeometry;
 use super::input_tests::Harness;
 use super::layout::TerminalPadding;
@@ -966,4 +967,121 @@ fn is_composing_and_cancel_composition_clear_the_pending_confirmation(cx: &mut T
         b"\r",
         "the pending Enter is dropped too"
     );
+}
+
+#[gpui_kit::test]
+fn text_input_is_enabled_by_default_while_the_view_is_visible(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.update(cx, |view, window, cx| {
+        assert!(view.visible);
+        assert!(view.text_input_enabled());
+        assert!(view.accepts_text_input(window, cx));
+    });
+}
+
+#[gpui_kit::test]
+fn disabling_text_input_cancels_the_preedit_and_ignores_ime_commits(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    // A hidden cursor arms the composition hide timer, which disabling must drop.
+    h.output(cx, b"\x1b[?25l");
+    h.update(cx, |view, window, cx| {
+        view.replace_and_mark_text_in_range(None, "ni", Some(2..2), window, cx);
+        assert!(view.is_composing());
+        assert!(view.ime_hide_task.is_some());
+        view.ime_confirm = true;
+        view.set_text_input_enabled(false, cx);
+        assert!(!view.text_input_enabled());
+        assert!(!view.accepts_text_input(window, cx));
+        assert!(
+            view.visible,
+            "the view stays visible while input is disabled"
+        );
+        assert!(!view.is_composing());
+        assert!(view.preedit.is_none());
+        assert!(!view.ime_confirm);
+        assert!(view.ime_hide_task.is_none());
+        assert_eq!(view.marked_text_range(window, cx), None);
+
+        view.replace_text_in_range(None, "你", window, cx);
+        view.replace_and_mark_text_in_range(None, "hao", Some(3..3), window, cx);
+        assert!(!view.is_composing());
+        assert!(view.preedit.is_none());
+        assert_eq!(view.marked_text_range(window, cx), None);
+    });
+    h.draw(cx);
+    assert!(h.bytes.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn re_enabling_text_input_accepts_preedit_and_commits_again(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.update(cx, |view, window, cx| {
+        view.set_text_input_enabled(false, cx);
+        assert!(!view.accepts_text_input(window, cx));
+        view.set_text_input_enabled(true, cx);
+        assert!(view.text_input_enabled());
+        assert!(view.accepts_text_input(window, cx));
+        view.replace_and_mark_text_in_range(None, "ni", Some(2..2), window, cx);
+        assert!(view.is_composing());
+        view.replace_text_in_range(None, "你", window, cx);
+        assert!(!view.is_composing());
+    });
+    assert_eq!(&*h.bytes.borrow(), "你".as_bytes());
+}
+
+#[gpui_kit::test]
+fn disabling_text_input_stops_blinking_and_hides_the_cursor(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    cx.update_window(h.window, |_, window, cx| {
+        window.activate_window();
+        let focus = h.view.read(cx).focus_handle();
+        window.focus(&focus, cx);
+    })
+    .expect("activate the terminal test window");
+    cx.run_until_parked();
+    h.output(cx, b"\x1b[1 q");
+    assert!(h.view.read_with(cx, |view, _| view.is_blinking()));
+
+    h.update(cx, |view, _, cx| {
+        view.set_text_input_enabled(false, cx);
+        assert!(
+            !view.is_blinking(),
+            "disabling text input stops the blink timer immediately"
+        );
+    });
+
+    let frame = h.update(cx, |view, window, cx| {
+        let bounds = view.last_bounds.expect("the harness laid out a frame");
+        view.prepare(bounds, window, cx)
+    });
+    match frame {
+        PreparedFrame::Full { cursor, .. } => {
+            assert!(cursor.is_none(), "a disabled pane draws no cursor");
+        }
+        PreparedFrame::Empty { .. } => panic!("a visible pane prepares a full frame"),
+    }
+}
+
+#[gpui_kit::test]
+fn re_enabling_text_input_restores_the_cursor(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.update(cx, |view, window, cx| {
+        view.set_text_input_enabled(false, cx);
+        let bounds = view.last_bounds.expect("the harness laid out a frame");
+        match view.prepare(bounds, window, cx) {
+            PreparedFrame::Full { cursor, .. } => assert!(cursor.is_none()),
+            PreparedFrame::Empty { .. } => panic!("a visible pane prepares a full frame"),
+        }
+
+        view.set_text_input_enabled(true, cx);
+        match view.prepare(bounds, window, cx) {
+            PreparedFrame::Full { cursor, .. } => {
+                assert!(
+                    cursor.is_some(),
+                    "re-enabling text input restores the cursor"
+                );
+            }
+            PreparedFrame::Empty { .. } => panic!("a visible pane prepares a full frame"),
+        }
+    });
 }

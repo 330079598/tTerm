@@ -101,9 +101,9 @@ impl Prototype {
             .debug_selector(|| FAILED_RETRY_ID.to_string())
             .role(Role::Button)
             .aria_label(retry_label)
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.retry_local_tab(tab_id, cx);
+                this.retry_local_tab(tab_id, window, cx);
             })),
         );
         if let Some(fallback) = fallback {
@@ -126,9 +126,9 @@ impl Prototype {
                 .debug_selector(|| FAILED_FALLBACK_ID.to_string())
                 .role(Role::Button)
                 .aria_label(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.restart_local_tab_with(tab_id, choice.clone(), cx);
+                    this.restart_local_tab_with(tab_id, choice.clone(), window, cx);
                 })),
             );
         }
@@ -199,7 +199,12 @@ impl Prototype {
     /// A shell the user fixed in Settings since the tab opened is tried as it
     /// is now, which is what the WebView's `edited ? ownShellChoice : retry`
     /// does.
-    pub(super) fn retry_local_tab(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+    pub(super) fn retry_local_tab(
+        &mut self,
+        tab_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.tabs.get(tab_id) else {
             return;
         };
@@ -212,7 +217,7 @@ impl Prototype {
             Some(choice) => session_workspace::launch::local_options_for_choice(&choice),
             None => session_workspace::launch::local_options(&tab.saved, &config),
         };
-        self.restart_local_tab(tab_id, options, cx);
+        self.restart_local_tab(tab_id, options, window, cx);
     }
 
     /// Opens the fallback shell in the failed tab, keeping its slot.
@@ -220,10 +225,11 @@ impl Prototype {
         &mut self,
         tab_id: usize,
         choice: LocalShellChoice,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let options = session_workspace::launch::local_options_for_choice(&choice);
-        self.restart_local_tab(tab_id, options, cx);
+        self.restart_local_tab(tab_id, options, window, cx);
     }
 
     /// Replaces the tab's session with a fresh local generation.
@@ -235,6 +241,7 @@ impl Prototype {
         &mut self,
         tab_id: usize,
         options: Result<PtyConnectionOptions, String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.tabs.get(tab_id) else {
@@ -265,7 +272,7 @@ impl Prototype {
             palette,
             None,
         );
-        if !self.install_generation(tab_id, binding, kind, cx) {
+        if !self.install_generation(tab_id, binding, kind, Some(window), cx) {
             cx.notify();
         }
     }

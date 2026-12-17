@@ -27,6 +27,12 @@ pub(super) struct Composition {
     pub last_visible: Option<GridPoint>,
     pub hidden_since: Option<Instant>,
     pub resting: GridPoint,
+    /// Whether the platform input method must leave text input alone.
+    ///
+    /// A disconnected pane waits for a single key press to reconnect, and an
+    /// active IME would otherwise consume printable keys as preedit instead of
+    /// delivering them as a key event.
+    pub ime_disabled: bool,
 }
 
 impl Composition {
