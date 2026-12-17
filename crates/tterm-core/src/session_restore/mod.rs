@@ -130,10 +130,6 @@ fn clear(connection: &Connection) -> Result<(), String> {
     meta::remove(connection, SESSION_KEY)
 }
 
-pub async fn load_session_service() -> Result<SessionData, String> {
-    run_blocking(|| crate::db::read(read_session).map(Option::unwrap_or_default)).await
-}
-
 pub async fn save_session_service(session: SessionData) -> Result<(), String> {
     write_session_service(session, true).await
 }

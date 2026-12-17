@@ -253,17 +253,6 @@ pub async fn save_scrollback_snapshots_service(
     run_blocking(move || write_snapshots(&snapshot_dir()?, &snapshots)).await
 }
 
-/// The saved content of `tab_ids`; the snapshots of other tabs are deleted.
-pub async fn load_scrollback_snapshots_service(
-    tab_ids: Vec<String>,
-) -> Result<Vec<SavedScrollback>, String> {
-    run_blocking(move || read_snapshots(&snapshot_dir()?, &tab_ids.into_iter().collect())).await
-}
-
-pub async fn clear_scrollback_snapshots_service() -> Result<(), String> {
-    run_blocking(clear_all).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

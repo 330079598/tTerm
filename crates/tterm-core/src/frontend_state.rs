@@ -19,15 +19,18 @@
 //! Removing the localStorage originals is planned for 0.10.0, one release
 //! after the 0.9.0 transition build, once users have had time to upgrade.
 
-use crate::core::blocking::run_blocking;
 use crate::db::meta;
 use rusqlite::Connection;
+#[cfg(test)]
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::collections::HashMap;
 
 /// Set once the localStorage values were handed over or found unnecessary.
 const MIGRATED_KEY: &str = "frontend.migrated";
+#[cfg(test)]
 const MIGRATION_VERSION: u32 = 1;
 
 /// The `app_meta` key the WebView keeps the recent commands under.
@@ -97,6 +100,7 @@ pub(crate) const BACKUP_KEYS: [(&str, &str); 5] = [
     ("sftpView", "frontend.sftp_view"),
 ];
 
+#[cfg(test)]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MigrationMarker {
@@ -111,6 +115,7 @@ fn state_key(key: &str) -> Option<&'static str> {
         .map(|(_, storage_key, _)| *storage_key)
 }
 
+#[cfg(test)]
 fn fingerprint_key(key: &str) -> Option<&'static str> {
     STATE_KEYS
         .iter()
@@ -118,6 +123,7 @@ fn fingerprint_key(key: &str) -> Option<&'static str> {
         .map(|(_, _, fingerprint_key)| *fingerprint_key)
 }
 
+#[cfg(test)]
 fn canonical(value: &Value) -> Result<String, String> {
     serde_json::to_string(value)
         .map_err(|error| format!("Failed to encode frontend state for comparison: {error}"))
@@ -158,6 +164,7 @@ fn stored_value(
     Ok(has_valid_shape(key, &value).then_some(value))
 }
 
+#[cfg(test)]
 fn store_fingerprint(connection: &Connection, key: &str, value: &Value) -> Result<(), String> {
     let fingerprint_key =
         fingerprint_key(key).ok_or_else(|| format!("Unknown frontend state key '{key}'."))?;
@@ -199,6 +206,7 @@ pub(crate) fn apply_backup_state(connection: &Connection, state: &Value) -> Resu
 /// backend rows win on that first start: without a marker they can only have
 /// come from GPUI or from an import in a degraded session, so they are newer
 /// than the 0.8.x copy. Only missing keys are filled from localStorage.
+#[cfg(test)]
 fn migrate(
     connection: &Connection,
     legacy: &HashMap<String, String>,
@@ -290,6 +298,7 @@ fn write_synced_value(connection: &Connection, key: &str, value: &Value) -> Resu
     meta::set(connection, storage_key, value)
 }
 
+#[cfg(test)]
 fn acknowledge_synced_value(
     connection: &Connection,
     key: &str,
@@ -355,40 +364,6 @@ pub fn has_legacy_user_data(connection: &Connection) -> Result<bool, String> {
 
 pub(crate) fn backup_state_for_app() -> Result<Value, String> {
     crate::db::read(backup_state)
-}
-
-/// Writes one value. A key outside the whitelist is rejected.
-pub async fn write_frontend_state_service(key: String, value: Value) -> Result<(), String> {
-    run_blocking(move || {
-        crate::db::write(|transaction| write_synced_value(transaction, &key, &value))
-    })
-    .await
-}
-
-/// Records that the value is now also in localStorage. The frontend calls
-/// this only after the old-format copy was written, so a failed copy leaves
-/// the previous fingerprint in place and the backend stays authoritative.
-pub async fn acknowledge_frontend_state_sync_service(
-    key: String,
-    value: Value,
-) -> Result<(), String> {
-    run_blocking(move || {
-        crate::db::write(|transaction| acknowledge_synced_value(transaction, &key, &value))
-    })
-    .await
-}
-
-/// Reads every stored value at startup.
-pub async fn load_frontend_state_service() -> Result<BTreeMap<String, Value>, String> {
-    run_blocking(|| crate::db::read(read_all)).await
-}
-
-/// Hands the raw localStorage values over on the first start, then returns
-/// everything stored. Once the marker exists the legacy values are ignored.
-pub async fn migrate_frontend_state_service(
-    legacy: HashMap<String, String>,
-) -> Result<BTreeMap<String, Value>, String> {
-    run_blocking(move || crate::db::write(|transaction| migrate(transaction, &legacy))).await
 }
 
 /// Collects the `app_meta` keys an import of the backup's frontend state may

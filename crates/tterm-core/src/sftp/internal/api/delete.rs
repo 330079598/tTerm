@@ -199,7 +199,6 @@ fn collect_delete_stats<'a>(
 
 mod batch;
 pub mod operations;
-mod recursive;
 
 #[cfg(test)]
 mod container_tests;

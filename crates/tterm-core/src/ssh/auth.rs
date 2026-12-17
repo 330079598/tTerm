@@ -217,23 +217,6 @@ pub struct ScriptedPrompts {
     pub asked: Vec<AuthPromptPayload>,
 }
 
-pub struct RespondSshAuthPromptInput {
-    pub request_id: String,
-    pub responses: Option<Vec<String>>,
-}
-
-pub fn respond_ssh_auth_prompt_service(
-    pending: std::sync::Arc<crate::prompts::PromptBroker>,
-    arguments: RespondSshAuthPromptInput,
-) -> Result<(), String> {
-    let RespondSshAuthPromptInput {
-        request_id,
-        responses,
-    } = arguments;
-
-    pending.reply_auth(&request_id, responses)
-}
-
 /// Runs the configured method and whatever the server requires afterwards,
 /// and says which method let the user in.
 ///

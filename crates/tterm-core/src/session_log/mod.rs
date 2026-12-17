@@ -373,22 +373,6 @@ pub async fn delete_terminal_log_service(
     Ok(())
 }
 
-pub async fn delete_terminal_logs_service(
-    app: crate::session_log::LogContext,
-    ids: Vec<String>,
-) -> Result<crate::session_log::library::DeleteReport, String> {
-    let state = &app.state;
-    let (directory, _, in_use) = state.directory_state()?;
-    let report = run_blocking(move || {
-        Ok(crate::session_log::library::delete_many(
-            &directory, &ids, &in_use,
-        ))
-    })
-    .await?;
-    state.schedule_maintenance(&app, false);
-    Ok(report)
-}
-
 pub async fn reveal_terminal_log_service(
     app: crate::session_log::LogContext,
     open: std::sync::Arc<dyn OpenTargets>,

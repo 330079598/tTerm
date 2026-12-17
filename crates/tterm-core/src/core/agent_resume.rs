@@ -32,31 +32,6 @@ pub struct ResumeRequest<'a> {
     pub shell: &'a str,
 }
 
-pub struct BuildAgentResumeCommandInput {
-    pub agent: ResumeAgent,
-    pub session_id: String,
-    pub cwd: String,
-    pub shell: String,
-}
-
-pub fn build_agent_resume_command_service(
-    arguments: BuildAgentResumeCommandInput,
-) -> Option<String> {
-    let BuildAgentResumeCommandInput {
-        agent,
-        session_id,
-        cwd,
-        shell,
-    } = arguments;
-
-    build_resume_command(&ResumeRequest {
-        agent,
-        session_id: &session_id,
-        cwd: &cwd,
-        shell: &shell,
-    })
-}
-
 /// Builds one line that changes directory and invokes the agent's official
 /// resume command. `None` means the saved values are not safe to use.
 pub fn build_resume_command(request: &ResumeRequest<'_>) -> Option<String> {

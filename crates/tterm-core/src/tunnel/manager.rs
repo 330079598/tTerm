@@ -14,8 +14,7 @@ use crate::tunnel::runtime::RunContext;
 use crate::tunnel::runtime::reporter::TunnelReporter;
 use crate::tunnel::runtime::run_tunnel;
 use crate::tunnel::storage::{
-    delete_tunnel as delete_tunnel_rule, list_tunnel_traffic, load_tunnels, reset_tunnel_traffic,
-    upsert_tunnel,
+    delete_tunnel as delete_tunnel_rule, load_tunnels, reset_tunnel_traffic, upsert_tunnel,
 };
 use crate::tunnel::types::TunnelRule;
 use crate::{
@@ -196,14 +195,6 @@ fn find_profile(profile_id: &str) -> Result<SavedProfile, String> {
 
 pub async fn list_tunnels_service() -> Result<Vec<TunnelRule>, String> {
     run_blocking(load_tunnels).await
-}
-
-pub async fn list_tunnel_statuses_service(
-    manager: &TunnelManager,
-) -> Result<Vec<TunnelStatus>, String> {
-    let (rules, saved) =
-        run_blocking(|| Ok((load_tunnels()?, crate::db::read(list_tunnel_traffic)?))).await?;
-    Ok(manager.statuses_for(&rules, &saved))
 }
 
 /// Zeroes a tunnel's lifetime traffic and starts counting again from now.

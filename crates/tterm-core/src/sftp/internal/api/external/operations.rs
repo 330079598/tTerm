@@ -16,8 +16,6 @@ use crate::sftp::internal::api::external::end_sessions;
 use crate::sftp::internal::api::external::file_name_of;
 use crate::sftp::internal::api::external::fingerprint;
 use crate::sftp::internal::api::external::launch;
-#[cfg(target_os = "macos")]
-use crate::sftp::internal::api::external::png_data_url;
 use crate::sftp::internal::api::external::start_session;
 use crate::sftp::internal::connection::SftpContext;
 use crate::sftp::internal::connection::ensure_ssh_plan;
@@ -25,7 +23,6 @@ use crate::sftp::internal::paths::normalize_remote_path;
 use crate::sftp::internal::types::SftpConnectionPool;
 use crate::sftp::internal::types::TransferCancelMap;
 use crate::ssh::secret_store::types::SecretStoreState;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tterm_platform::open::OpenTargets;
@@ -310,27 +307,4 @@ pub async fn sftp_external_edit_reveal_service(
         .reveal(PathBuf::from(&edit.local_path))
         .await
         .map_err(|error| format!("Failed to show '{}': {error}", edit.local_path))
-}
-
-pub struct SftpExternalAppIconsInput {
-    pub paths: Vec<String>,
-}
-pub async fn sftp_external_app_icons_service(
-    opener: Arc<dyn OpenTargets>,
-    input: SftpExternalAppIconsInput,
-) -> Result<HashMap<String, Option<String>>, String> {
-    let SftpExternalAppIconsInput { paths } = input;
-
-    #[cfg(target_os = "macos")]
-    return Ok(opener
-        .application_icons(paths)
-        .await?
-        .into_iter()
-        .map(|(path, bytes)| (path, bytes.map(png_data_url)))
-        .collect());
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (opener, paths);
-        Ok(HashMap::new())
-    }
 }

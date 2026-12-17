@@ -205,14 +205,3 @@ pub async fn sftp_check_download_conflicts_service(
         Ok(report)
     })
 }
-
-/// Reads file metadata away from the calling thread.
-pub async fn get_file_size_service(local_path: String) -> Result<u64, String> {
-    tokio::task::spawn_blocking(move || {
-        std::fs::metadata(&local_path)
-            .map(|metadata| metadata.len())
-            .map_err(|err| format!("Failed to get file size for '{local_path}': {err}"))
-    })
-    .await
-    .map_err(|err| format!("Task join error: {err}"))?
-}
