@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Rebuilds the theme library (src/assets/themes) from iTerm2-Color-Schemes,
+// Rebuilds the theme library (crates/tterm-core/assets/themes) from iTerm2-Color-Schemes,
 // the collection Ghostty ships as `+list-themes`. It reads the repository's
 // Ghostty files, which carry every scheme in one simple format.
 //
@@ -14,7 +14,14 @@ import { fileURLToPath } from "node:url"
 import { gunzipSync } from "node:zlib"
 
 const REPOSITORY = "mbadolato/iTerm2-Color-Schemes"
-const OUTPUT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "assets", "themes")
+const OUTPUT_DIR = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "crates",
+  "tterm-core",
+  "assets",
+  "themes"
+)
 const HEX_COLOR = /^#[\da-f]{6}$/i
 
 async function fetchOk(url, init) {

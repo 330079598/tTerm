@@ -1,4 +1,5 @@
-//! The design tokens of the interface, generated from `src/styles/tokens.json`.
+//! The design tokens of the interface, generated from
+//! `crates/tterm-ui/tokens.json`.
 //!
 //! A token keeps the value the stylesheet uses, not a value the drawing layer
 //! needs: a colour is three HSL components, and a font size is a rem

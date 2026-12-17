@@ -1,6 +1,6 @@
 //! The constants are generated from `tokens.json`, so these tests compare them
 //! back to it: they catch a hand edit on either side, and they prove that a
-//! regeneration kept every theme, colour and font size the stylesheet declares.
+//! regeneration kept every theme, colour and font size the file declares.
 
 use serde_json::Value;
 
@@ -9,7 +9,7 @@ use crate::tokens::font_size::FontSize;
 use crate::tokens::palette::{RADIUS_REM, THEMES};
 use crate::tokens::type_scale::FONT_SIZES;
 
-const TOKENS: &str = include_str!("../../../../src/styles/tokens.json");
+const TOKENS: &str = include_str!("../../tokens.json");
 
 fn tokens() -> Value {
     serde_json::from_str(TOKENS).expect("tokens.json is valid JSON")
@@ -109,11 +109,7 @@ fn theme_ids_are_unique() {
 }
 
 #[test]
-fn dark_variant_matches_css_theme_selector_rule() {
-    let stylesheet = include_str!("../../../../src/styles/themes.css");
-    assert!(stylesheet.contains(
-        "@custom-variant dark (&:where(:not([data-theme=\"light\"], [data-theme=\"light\"] *)))"
-    ));
+fn dark_variant_matches_the_theme_list() {
     for theme in THEMES {
         assert_eq!(
             theme.uses_dark_variant(),

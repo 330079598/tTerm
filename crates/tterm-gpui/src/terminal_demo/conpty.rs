@@ -31,17 +31,13 @@ pub(super) fn prepare_conpty() {
     }
 
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("src-tauri")
         .join("resources")
         .join("conpty");
     let dll = directory.join("conpty.dll");
     if !dll.is_file() || !directory.join("OpenConsole.exe").is_file() {
         eprintln!(
             "tterm-gpui: the bundled ConPTY is missing at {}, so portable-pty looks for conpty.dll \
-             by name and may use the system ConPTY; run scripts/prepare-conpty.ps1 or build the \
-             Tauri package once",
+             by name and may use the system ConPTY; run scripts/prepare-conpty.ps1 once",
             directory.display()
         );
         return;

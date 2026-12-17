@@ -116,23 +116,19 @@ test("production and gpui-dev never share a name or identifier", () => {
   assert.equal(CHANNELS["gpui-dev"].enableSystemIntegration, false)
 })
 
-test("channel identities match the Tauri production and P0-26 development configuration", () => {
-  const tauri = JSON.parse(readFileSync(join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"))
+test("channel identities keep the production and P0-26 development values", () => {
   const packageJson = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"))
-  const dev = JSON.parse(
-    readFileSync(join(ROOT, "scripts", "packaging", "tauri.gpui-dev.conf.json"), "utf8")
-  )
 
   assert.equal(CHANNELS.production.name, packageJson.name)
-  assert.equal(CHANNELS.production.productName, tauri.productName)
-  assert.equal(CHANNELS.production.identifier, tauri.identifier)
-  assert.equal(CHANNELS.production.mainBinary, tauri.mainBinaryName)
+  assert.equal(CHANNELS.production.productName, "tTerm")
+  assert.equal(CHANNELS.production.identifier, "com.stone.tTerm")
+  assert.equal(CHANNELS.production.mainBinary, "tTerm")
+  assert.equal(CHANNELS.production.publisher, "stone")
 
-  assert.equal(CHANNELS["gpui-dev"].productName, dev.productName)
-  assert.equal(CHANNELS["gpui-dev"].identifier, dev.identifier)
-  assert.equal(CHANNELS["gpui-dev"].mainBinary, dev.mainBinaryName)
-  assert.equal(CHANNELS["gpui-dev"].publisher, dev.bundle.publisher)
-  assert.equal(CHANNELS.production.publisher, dev.bundle.publisher)
+  assert.equal(CHANNELS["gpui-dev"].productName, "tTerm GPUI Dev")
+  assert.equal(CHANNELS["gpui-dev"].identifier, "com.stone.tTerm.gpui-dev")
+  assert.equal(CHANNELS["gpui-dev"].mainBinary, "tTerm GPUI Dev")
+  assert.equal(CHANNELS["gpui-dev"].publisher, "stone")
 })
 
 const NSIS_DIR = join(PACKAGING_DIR, "windows")
@@ -308,7 +304,7 @@ test("windows NSIS template includes hooks before use and preserves UpdateMode l
 })
 
 test("macOS packages carry the local-network Info.plist, the notices and a signing identity", () => {
-  const infoPlist = join(ROOT, "src-tauri", "Info.plist")
+  const infoPlist = join(ROOT, "crates", "tterm-gpui", "resources", "Info.plist")
 
   withSigningIdentity(undefined, () => {
     for (const arch of ["aarch64", "x86_64"]) {
@@ -341,7 +337,7 @@ test("macOS packages carry the local-network Info.plist, the notices and a signi
   assert.throws(
     () =>
       createConfig({ platform: "macos", arch: "aarch64" }, "production", {
-        infoPlistPath: join(ROOT, "src-tauri", "missing-Info.plist"),
+        infoPlistPath: join(ROOT, "crates", "tterm-gpui", "resources", "missing-Info.plist"),
       }),
     /Info\.plist not found/
   )

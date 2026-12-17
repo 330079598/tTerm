@@ -165,10 +165,14 @@ mod tests {
         serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
     }
 
-    const FRONTEND_SAVED: &str =
-        include_str!("../../../../src/lib/fixtures/paneTemplates.savedByFrontend.json");
-    const RUST_SAVED: &str =
-        include_str!("../../../../src/lib/fixtures/paneTemplates.savedByRust.json");
+    const FRONTEND_SAVED: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/pane_templates/saved_by_frontend.json"
+    ));
+    const RUST_SAVED: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/pane_templates/saved_by_rust.json"
+    ));
 
     #[test]
     fn replaces_only_templates_and_preserves_other_config_fields() {

@@ -4,7 +4,7 @@ use serde_json::Value;
 fn check(key: &str, actual: Value) {
     let fixtures: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../src-tauri/src/event_sink/fixtures/p1_03.json"
+        "/tests/fixtures/event_sink/p1_03.json"
     )))
     .unwrap();
     assert_eq!(actual, fixtures[key], "{key}");

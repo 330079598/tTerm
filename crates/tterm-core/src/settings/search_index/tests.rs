@@ -31,11 +31,11 @@ fn lists_only_pages_the_sidebar_has() {
 fn names_only_keys_both_languages_translate() {
     let english = messages(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../src/i18n/locales/en.json"
+        "/assets/locales/en.json"
     )));
     let chinese = messages(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../src/i18n/locales/zh.json"
+        "/assets/locales/zh.json"
     )));
     for entry in SETTINGS_SEARCH_INDEX.iter().flat_map(|index| index.entries) {
         for key in [entry.title, entry.description.unwrap_or(entry.title)] {

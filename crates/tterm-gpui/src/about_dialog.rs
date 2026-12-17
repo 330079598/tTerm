@@ -49,7 +49,7 @@ pub(crate) const ACKNOWLEDGEMENT_PREFIX: &str = "about-dialog-project-";
 
 /// The application icon, embedded so a moved install directory still has art
 /// for the dialog's header.
-const ICON_PNG: &[u8] = include_bytes!("../../../src-tauri/icons/128x128.png");
+const ICON_PNG: &[u8] = include_bytes!("../resources/icons/128x128.png");
 
 /// An asynchronous open the dialog spawns on the UI thread.
 pub(crate) type AboutActionFuture<'a> =

@@ -261,7 +261,7 @@ test("workflows are tab-free, evenly indented and triggered on the shared branch
   for (const [name, source] of Object.entries(workflows)) {
     assert.deepEqual(yamlErrors(source), [], `${name}.yml`)
     const branches = listAt(source, ["on", "push", "branches"])
-    for (const branch of ["dev", "main", "GPUI"]) {
+    for (const branch of ["dev", "main"]) {
       assert.ok(branches?.includes(branch), `${name}.yml pushes ${branch}`)
     }
   }
@@ -303,7 +303,8 @@ test("check.yml keeps the gates over the GPUI and P2-24 suites", () => {
     "cargo clippy --workspace --all-targets -- -D warnings",
     "cargo test --workspace",
     "node scripts/perf/gpui-release-frame-budget.mjs",
-    "node scripts/terminal-reference/generate.mjs --check",
+    "node scripts/tokens/generate.mjs --check",
+    "node scripts/check-file-size.mjs",
   ]) {
     assert.ok(commands.check.includes(command), `check.yml runs ${command}`)
   }

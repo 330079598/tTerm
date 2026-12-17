@@ -1,7 +1,0 @@
-/* The terminal tab's styles; the parts are imported in cascade order. */
-@import "./TerminalTab/TerminalShell.css";
-@import "./TerminalTab/ServerMonitorBar.css";
-@import "./TerminalTab/ServerMonitorPanel.css";
-@import "./TerminalTab/TerminalXterm.css";
-@import "./TerminalTab/HostKeyDialog.css";
-@import "./TerminalTab/TerminalOverlays.css";

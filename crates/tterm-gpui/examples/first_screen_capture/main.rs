@@ -64,7 +64,6 @@ fn run() -> Result<(), String> {
             .map_err(|error| format!("could not read the working directory: {error}"))?
             .join(options.output)
     };
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     fs::create_dir_all(&options.output)
         .map_err(|error| format!("could not create {}: {error}", options.output.display()))?;
     let instance_base = options.output.join("instances");
@@ -77,8 +76,8 @@ fn run() -> Result<(), String> {
 
     let first = next_number();
     let second = first.wrapping_add(1);
-    let workspace_scale = capture_workspace_and_profiles(&options, &root, &instance_base, first)?;
-    let settings_scale = capture_settings(&options, &root, &instance_base, second)?;
+    let workspace_scale = capture_workspace_and_profiles(&options, &instance_base, first)?;
+    let settings_scale = capture_settings(&options, &instance_base, second)?;
     if !scales_match(workspace_scale, settings_scale) {
         return Err(format!(
             "the workspace and settings windows reported different physical scales ({workspace_scale} and {settings_scale}); gpui.json cannot describe both screenshots"
@@ -155,11 +154,10 @@ fn next_number() -> u32 {
 
 fn capture_workspace_and_profiles(
     options: &Options,
-    root: &Path,
     base: &Path,
     number: u32,
 ) -> Result<f64, String> {
-    let instance = seed::create(base, number, &options.theme, VIEWPORT.0, VIEWPORT.1, root)?;
+    let instance = seed::create(base, number, &options.theme, VIEWPORT.0, VIEWPORT.1)?;
     let mut session = AppSession::start(options, base, &instance)?;
     session.client.wait_for("settings_open=false")?;
     std::thread::sleep(Duration::from_millis(500));
@@ -187,14 +185,9 @@ fn capture_workspace_and_profiles(
     Ok(workspace_scale)
 }
 
-fn capture_settings(
-    options: &Options,
-    root: &Path,
-    base: &Path,
-    number: u32,
-) -> Result<f64, String> {
+fn capture_settings(options: &Options, base: &Path, number: u32) -> Result<f64, String> {
     let height = VIEWPORT.1 + TITLEBAR_HEIGHT;
-    let instance = seed::create(base, number, &options.theme, VIEWPORT.0, height, root)?;
+    let instance = seed::create(base, number, &options.theme, VIEWPORT.0, height)?;
     let mut session = AppSession::start(options, base, &instance)?;
     session.client.wait_for("settings_open=false")?;
     session.client.command("action=settings")?;

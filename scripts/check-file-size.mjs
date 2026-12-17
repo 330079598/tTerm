@@ -19,13 +19,13 @@ import { fileURLToPath } from "node:url"
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const BASELINE = join(ROOT, "scripts", "file-size-baseline.json")
 
-const LIMITS = { ".rs": 800, ".ts": 500, ".tsx": 500, ".css": 600 }
-const EXEMPT = [/\.test\.tsx?$/, /(^|\/)tests\.rs$/, /_tests\.rs$/, /(^|\/)tests\//, /\.gen\.ts$/]
+const LIMITS = { ".rs": 800, ".ts": 500 }
+const EXEMPT = [/(^|\/)tests\.rs$/, /_tests\.rs$/, /(^|\/)tests\//]
 
 function sourceFiles() {
   const output = execFileSync(
     "git",
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "src", "src-tauri/src", "crates"],
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates"],
     { cwd: ROOT, encoding: "utf8" }
   )
   return output

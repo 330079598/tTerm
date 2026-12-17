@@ -32,7 +32,7 @@ $package = @{
     sha256 = '02b07b349af66d801159bdf9e440d4a1ce78bb951f37fc8609731665afdae7ee'
 }
 $arch = @{ x86_64 = 'x64'; aarch64 = 'arm64'; x86 = 'x86' }[$Architecture]
-$destination = Join-Path $PSScriptRoot '../src-tauri/resources/conpty'
+$destination = Join-Path $PSScriptRoot '../crates/tterm-gpui/resources/conpty'
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 New-Item -ItemType Directory -Path $TestDirectory -Force | Out-Null
 $TestDirectory = (Resolve-Path -LiteralPath $TestDirectory).ProviderPath

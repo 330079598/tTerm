@@ -1,3 +1,0 @@
-/* The SFTP drawer's styles; the parts are imported in cascade order. */
-@import "./SftpDrawer/SftpDrawerHeader.css";
-@import "./SftpDrawer/SftpDrawerBody.css";

@@ -14,8 +14,9 @@ pub const THEME_CATALOG_SOURCE: &str = "https://github.com/mbadolato/iTerm2-Colo
 /// The prefix every library theme id carries.
 pub const CATALOG_ID_PREFIX: &str = "catalog:";
 
-/// The JSON the web view imports as `src/assets/themes/catalog.json`.
-const CATALOG_JSON: &str = include_str!("../../../../src/assets/themes/catalog.json");
+/// The bundled theme catalog, copied from the web view's
+/// `src/assets/themes/catalog.json`.
+const CATALOG_JSON: &str = include_str!("../../assets/themes/catalog.json");
 
 #[derive(serde::Deserialize)]
 struct CatalogFile {

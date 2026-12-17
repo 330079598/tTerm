@@ -83,21 +83,6 @@ fn drops_one_quote_from_each_end_of_each_entry() {
 }
 
 #[test]
-fn default_font_chain_matches_the_typescript_module() {
-    let frontend = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../src/lib/terminalFont.ts"
-    ));
-
-    for chain in [MACOS_FONT_FAMILY, WINDOWS_FONT_FAMILY, LINUX_FONT_FAMILY] {
-        assert!(
-            frontend.contains(chain),
-            "src/lib/terminalFont.ts lacks the chain {chain:?}"
-        );
-    }
-}
-
-#[test]
 fn oracle_matches_the_ported_font_helpers() {
     let oracle = oracle();
     let values = &oracle["values"];

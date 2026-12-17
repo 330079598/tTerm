@@ -179,9 +179,9 @@ fn rejects_colors_that_are_not_six_hex_digits() {
     }
 }
 
-/// The shared distro icon directory both clients read.
+/// The crate's own distro icon directory.
 fn distro_directory() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../public/assets/distro-icons")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/distro-icons")
 }
 
 #[test]

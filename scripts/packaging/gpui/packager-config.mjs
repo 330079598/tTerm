@@ -407,7 +407,7 @@ export function buildPackagerConfig({
   }
 
   if (platform === "windows") {
-    const icons = join(root, "src-tauri", "icons")
+    const icons = join(root, "crates", "tterm-gpui", "resources", "icons")
     const nsisDir = join(root, "scripts", "packaging", "gpui", "windows")
     config.icons = [join(icons, "icon.ico")]
     // ConPTY ships next to the executable, like tauri.windows.conf.json's
@@ -424,8 +424,10 @@ export function buildPackagerConfig({
       preinstallSection: nsisHookSettings(identity, nsisDir),
     }
   } else if (platform === "macos") {
-    const icons = join(root, "src-tauri", "icons")
-    const plistPath = infoPlistPath ? resolve(infoPlistPath) : join(root, "src-tauri", "Info.plist")
+    const icons = join(root, "crates", "tterm-gpui", "resources", "icons")
+    const plistPath = infoPlistPath
+      ? resolve(infoPlistPath)
+      : join(root, "crates", "tterm-gpui", "resources", "Info.plist")
     verifyInfoPlist(plistPath)
     config.icons = [join(icons, "icon.icns")]
     config.resources = [thirdPartyNoticesResource(staging)]
@@ -434,7 +436,7 @@ export function buildPackagerConfig({
       infoPlistPath: plistPath,
     }
   } else {
-    const icons = join(root, "src-tauri", "icons")
+    const icons = join(root, "crates", "tterm-gpui", "resources", "icons")
     config.icons = ["32x32.png", "128x128.png", "128x128@2x.png"].map((file) => join(icons, file))
     config.resources = [thirdPartyNoticesResource(staging)]
     if (selectedFormats.includes("deb")) {

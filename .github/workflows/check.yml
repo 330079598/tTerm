@@ -19,51 +19,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  frontend:
+  # The scripts need Node only: no frontend toolchain, no install step. They
+  # generate the GPUI design tokens, enforce the file size limits and test the
+  # migration, performance and release tooling.
+  scripts:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 11
 
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
           node-version: lts/*
-          cache: 'pnpm'
-          cache-dependency-path: pnpm-lock.yaml
 
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Format
-        run: pnpm format:check
-
-      # The theme stylesheet and the tterm-ui constants are generated from
-      # src/styles/tokens.json; this fails when either drifts from it.
+      # The tterm-ui constants in crates/tterm-ui/src/tokens/ are generated
+      # from crates/tterm-ui/tokens.json; this fails when they drift from it.
       - name: Design tokens
-        run: pnpm check:tokens
-
-      # The P2-24 terminal replay fixtures in
-      # crates/tterm-terminal/tests/fixtures/replay/ are generated from pinned
-      # xterm.js; this fails when the committed fixtures drift.
-      - name: Terminal reference fixtures
-        run: node scripts/terminal-reference/generate.mjs --check
-
-      - name: Type check
-        run: pnpm typecheck
-
-      - name: Test
-        run: pnpm test
+        run: node scripts/tokens/generate.mjs --check
 
       - name: File size
-        run: pnpm check:size
+        run: node scripts/check-file-size.mjs
+
+      - name: Test
+        run: >-
+          node --test scripts/migration/*.test.mjs scripts/perf/*.test.mjs
+          .github/scripts/*.test.mjs
 
   rust-fmt:
     runs-on: ubuntu-24.04
@@ -105,16 +85,10 @@ jobs:
           # xkbcommon, Wayland, fontconfig and freetype for text, and Vulkan
           # plus the GL/EGL fallbacks for wgpu. See crates/tterm-gpui/README.md.
           sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libudev-dev patchelf openssh-server zsh fish \
+            libudev-dev patchelf openssh-server zsh fish \
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev
-
-      # generate_context! needs frontendDist to exist; the checks do not
-      # need the built frontend in it.
-      - name: Create frontend dist placeholder
-        shell: bash
-        run: mkdir -p dist
 
       # The GPUI prototype is a second binary in the workspace. Clippy and the
       # tests below also compile it, but an explicit build proves that the

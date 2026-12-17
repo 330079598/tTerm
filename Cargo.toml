@@ -1,13 +1,10 @@
-# The workspace lives at the repository root so the Tauri app and the crates
-# the GPUI version is built from share one target directory, one lockfile and
-# one set of lints. `src-tauri/` stays a member until the GPUI version ships.
+# The workspace lives at the repository root so the crates the GPUI version is
+# built from share one target directory, one lockfile and one set of lints.
 [workspace]
-members = ["src-tauri", "crates/*"]
-# A virtual workspace would default to resolver 1, which resolves the Tauri
-# package's dependencies differently from when it built on its own. Resolver 3
-# is resolver 2 plus MSRV-aware version selection, so a later `cargo update`
-# cannot pull in a crate that needs a newer compiler than rust-toolchain.toml
-# pins. On 1.99.1 it resolves the same 1125 packages as resolver 2 (P0-06).
+members = ["crates/*"]
+# A virtual workspace would default to resolver 1. Resolver 3 is resolver 2 plus
+# MSRV-aware version selection, so a later `cargo update` cannot pull in a crate
+# that needs a newer compiler than rust-toolchain.toml pins.
 resolver = "3"
 
 # The two dependencies of the GPUI version, pinned here so every crate takes

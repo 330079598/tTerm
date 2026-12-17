@@ -11,7 +11,7 @@ const DOT_RGB: [u8; 3] = [0xE8, 0x11, 0x23];
 /// The application icon, embedded so a moved install directory cannot leave
 /// the tray icon without art.
 #[cfg(not(target_os = "linux"))]
-const ICON_PNG: &[u8] = include_bytes!("../../../../../src-tauri/icons/32x32.png");
+const ICON_PNG: &[u8] = include_bytes!("../../../resources/icons/32x32.png");
 
 /// Decodes the embedded icon into the RGBA form tray-icon accepts.
 #[cfg(not(target_os = "linux"))]

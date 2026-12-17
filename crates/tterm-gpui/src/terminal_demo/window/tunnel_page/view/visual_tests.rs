@@ -1,11 +1,11 @@
-//! Opt-in screenshots of the production page over the parity fixtures.
+//! Opt-in screenshots of the production page over the checked-in fixtures.
 //!
 //! The test uses a real off-screen window because GPUI has no Windows
 //! headless renderer. It is ignored so the normal suite never opens a window.
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -26,6 +26,13 @@ use crate::locale::Locale;
 const VIEWPORT_WIDTH: f32 = 800.0;
 const VIEWPORT_HEIGHT: f32 = 600.0;
 const WINDOW_HEIGHT: f32 = 660.0;
+
+/// The checked-in fixtures shared by the capture and this visual test.
+fn fixture_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
 
 struct Page {
     view: Entity<TunnelPageView>,
@@ -227,6 +234,25 @@ fn model_from_fixture(json: &str) -> TunnelPageModel {
 }
 
 #[test]
+fn tunnel_fixtures_parse_without_a_window() {
+    let empty = model_from_fixture(
+        &fs::read_to_string(fixture_path("tunnels.empty.json"))
+            .expect("the empty tunnel fixture is readable"),
+    );
+    assert_eq!(empty.state, TunnelPageState::Ready);
+    assert!(empty.rules.is_empty());
+    assert_eq!(empty.running_count, 0);
+
+    let running = model_from_fixture(
+        &fs::read_to_string(fixture_path("tunnels.list.running.json"))
+            .expect("the running tunnel fixture is readable"),
+    );
+    assert_eq!(running.rules.len(), 2);
+    assert_eq!(running.running_count, 1);
+    assert_eq!(running.profiles.len(), 1);
+}
+
+#[test]
 #[ignore = "writes reference PNGs through a real off-screen window; run with --ignored"]
 fn renders_parity_fixtures() {
     use_reference_dpi();
@@ -243,7 +269,7 @@ fn renders_parity_fixtures() {
             ("tunnels.empty.json", "tunnels.empty"),
             ("tunnels.list.running.json", "tunnels.list.running"),
         ] {
-            let path = root.join("parity/fixtures").join(fixture);
+            let path = fixture_path(fixture);
             let json = fs::read_to_string(&path)
                 .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
             let model = model_from_fixture(&json);

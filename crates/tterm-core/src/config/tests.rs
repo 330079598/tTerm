@@ -1,4 +1,3 @@
-use super::defaults::default_font_family;
 use super::{AppConfig, keyword_highlight, panes};
 
 #[test]
@@ -379,16 +378,6 @@ fn ui_style_starts_islands_but_keeps_older_files_classic() {
     let config: AppConfig =
         serde_json::from_str(r#"{"theme":"default","ui_style":"islands"}"#).unwrap();
     assert_eq!(config.ui_style, "islands");
-}
-
-#[test]
-fn default_font_matches_the_frontend_default() {
-    let frontend = include_str!("../../../../src/lib/terminalFont.ts");
-
-    assert!(
-        frontend.contains(&format!("'{}'", default_font_family())),
-        "src/lib/terminalFont.ts lacks this platform's default font chain"
-    );
 }
 
 #[test]

@@ -616,7 +616,7 @@ mod tests {
     }
 
     /// The command matrix the TypeScript test reads too.
-    const SHARED_MATRIX: &str = include_str!("../../../src/lib/agentCommand.fixtures.json");
+    const SHARED_MATRIX: &str = include_str!("../tests/fixtures/agent_command.json");
 
     #[derive(serde::Deserialize)]
     struct SharedMatrix {

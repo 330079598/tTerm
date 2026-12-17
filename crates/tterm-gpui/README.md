@@ -47,8 +47,8 @@ macOS 上 `.cargo/config.toml` 的 runner 会调用 `scripts/macos-dev-bundle.sh
 - 生成独立的应用包 `target/debug/bundle/dev-gpui/tTerm GPUI Dev.app`，不共用 Tauri 开发版的 `bundle/dev/tTerm Dev.app`；
 - 使用应用标识 `com.stone.tTerm.gpui-dev` 与显示名 `tTerm GPUI Dev`，不读写 `com.stone.tTerm.dev` 的数据（执行规则第 7 条）；
 - 不读 `TAURI_CONFIG`，该变量只属于 `tauri dev`；
-- 以 `src-tauri/Info.plist` 为底生成 `Info.plist`，因此保留 `NSLocalNetworkUsageDescription`；
-- 使用 `src-tauri/icons/icon.icns` 作为图标。
+- 以 `crates/tterm-gpui/resources/Info.plist` 为底生成 `Info.plist`，因此保留 `NSLocalNetworkUsageDescription`；
+- 使用 `crates/tterm-gpui/resources/icons/icon.icns` 作为图标。
 
 关闭窗口或按 Cmd+Q 都会退出。Windows 与 Linux 直接运行 `target/debug/tterm-gpui`，没有应用包。
 

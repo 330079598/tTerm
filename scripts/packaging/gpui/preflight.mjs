@@ -256,7 +256,7 @@ function checkWindowsResources({ config, root, problems }) {
     }
   }
   for (const path of [
-    join(root, "src-tauri", "resources", "conpty-LICENSE.txt"),
+    join(root, "crates", "tterm-gpui", "resources", "conpty-LICENSE.txt"),
     join(root, "scripts", "prepare-conpty.ps1"),
   ]) {
     if (!isNonEmptyFile(path)) {

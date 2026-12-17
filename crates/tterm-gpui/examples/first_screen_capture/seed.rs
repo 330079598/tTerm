@@ -38,7 +38,6 @@ pub fn create(
     theme: &str,
     width: u32,
     height: u32,
-    fixture_root: &Path,
 ) -> Result<Instance, String> {
     let root = base.join(format!("{IDENTIFIER}.check-{number}"));
     create_private_dir(&root)?;
@@ -48,14 +47,10 @@ pub fn create(
 
     let database = Database::open_in_config_dir(&config_dir)?;
     let profiles: Vec<SavedProfile> =
-        fixture_command(fixture_root, "first-screen.profiles.json", "list_profiles")?;
-    let groups: Vec<ProfileGroup> = fixture_command(
-        fixture_root,
-        "first-screen.profiles.json",
-        "list_profile_groups",
-    )?;
-    let terminal_fixture: serde_json::Value =
-        fixture_json(fixture_root, "first-screen.terminal.json")?;
+        fixture_command("first-screen.profiles.json", "list_profiles")?;
+    let groups: Vec<ProfileGroup> =
+        fixture_command("first-screen.profiles.json", "list_profile_groups")?;
+    let terminal_fixture: serde_json::Value = fixture_json("first-screen.terminal.json")?;
     let lines: Vec<String> = serde_json::from_value(terminal_fixture["lines"].clone())
         .map_err(|error| format!("first-screen terminal lines are invalid: {error}"))?;
     let background = if theme == "light" {
@@ -91,20 +86,20 @@ pub fn create(
     })
 }
 
-fn fixture_json<T: serde::de::DeserializeOwned>(root: &Path, name: &str) -> Result<T, String> {
-    let path = root.join("parity").join("fixtures").join(name);
+/// Reads a checked-in fixture from beside the crate's integration tests, so
+/// the capture and its parsing tests agree on one location.
+fn fixture_json<T: serde::de::DeserializeOwned>(name: &str) -> Result<T, String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
     let bytes =
         fs::read(&path).map_err(|error| format!("could not read {}: {error}", path.display()))?;
     serde_json::from_slice(&bytes)
         .map_err(|error| format!("could not parse {}: {error}", path.display()))
 }
 
-fn fixture_command<T: serde::de::DeserializeOwned>(
-    root: &Path,
-    name: &str,
-    command: &str,
-) -> Result<T, String> {
-    let value: serde_json::Value = fixture_json(root, name)?;
+fn fixture_command<T: serde::de::DeserializeOwned>(name: &str, command: &str) -> Result<T, String> {
+    let value: serde_json::Value = fixture_json(name)?;
     let answer = value["commands"][command].clone();
     if answer.is_null() {
         return Err(format!("{name} has no {command} fixture"));
@@ -204,6 +199,24 @@ fn create_private_dir(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_in_capture_fixtures_parse() {
+        let profiles: Vec<SavedProfile> =
+            fixture_command("first-screen.profiles.json", "list_profiles")
+                .expect("the profiles fixture parses");
+        let groups: Vec<ProfileGroup> =
+            fixture_command("first-screen.profiles.json", "list_profile_groups")
+                .expect("the profile groups fixture parses");
+        assert_eq!(profiles.len(), 4, "the capture waits for four profiles");
+        assert!(!groups.is_empty());
+
+        let terminal_fixture: serde_json::Value =
+            fixture_json("first-screen.terminal.json").expect("the terminal fixture parses");
+        let lines: Vec<String> = serde_json::from_value(terminal_fixture["lines"].clone())
+            .expect("the terminal lines are a string array");
+        assert!(!lines.is_empty());
+    }
 
     #[test]
     fn fixture_bytes_join_lines_with_crlf_and_no_trailing_newline() {

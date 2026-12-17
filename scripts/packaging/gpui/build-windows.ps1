@@ -154,7 +154,7 @@ if (Test-Path -LiteralPath $BuiltBinary) {
 # ConPTY ships next to the executable, exactly like the Tauri bundle does, so
 # the installer must not rely on a copy in the source tree.
 & ./scripts/prepare-conpty.ps1 -Architecture x86_64 -TestDirectory $StageDir
-Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'src-tauri/resources/conpty-LICENSE.txt') `
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'crates/tterm-gpui/resources/conpty-LICENSE.txt') `
     -Destination (Join-Path $StageDir 'conpty-LICENSE.txt') -Force
 node scripts/packaging/gpui/gen-third-party-notices.mjs --out (Join-Path $StageDir 'THIRD-PARTY-NOTICES.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Third-party notices generation failed.' }

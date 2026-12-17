@@ -14,11 +14,11 @@ use super::translate::{
 
 pub(crate) const EN_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../src/i18n/locales/en.json"
+    "/assets/locales/en.json"
 ));
 pub(crate) const ZH_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../src/i18n/locales/zh.json"
+    "/assets/locales/zh.json"
 ));
 
 static EMBEDDED: OnceLock<Result<Catalogue, CatalogueError>> = OnceLock::new();
@@ -65,8 +65,8 @@ pub enum CatalogueError {
 }
 
 impl Catalogue {
-    /// Loads and validates the locale files embedded at build time. The JSON
-    /// stays under `src/i18n/locales/`; it is not copied into this crate.
+    /// Loads and validates the locale files embedded at build time from this
+    /// crate's own `assets/locales/` copy.
     pub fn embedded() -> Result<&'static Catalogue, CatalogueError> {
         match EMBEDDED.get_or_init(|| Self::from_sources(EN_JSON, ZH_JSON)) {
             Ok(catalogue) => Ok(catalogue),

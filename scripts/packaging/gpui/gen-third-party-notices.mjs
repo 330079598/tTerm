@@ -44,7 +44,7 @@ const APACHE_LICENSE_CANDIDATES = [
   "LICENSE-APACHE",
   join("crates", "tterm-terminal-view", "LICENSE-APACHE"),
   join("crates", "tterm-terminal", "LICENSE-APACHE"),
-  join("src-tauri", "resources", "LICENSE-APACHE"),
+  join("crates", "tterm-gpui", "resources", "LICENSE-APACHE"),
 ]
 
 const SQLITE_BLESSING = [
@@ -470,7 +470,7 @@ export function collectBundledNotices({
   {
     const file = readNoticeFile(
       textStore,
-      join(root, "src-tauri", "resources", "conpty-LICENSE.txt"),
+      join(root, "crates", "tterm-gpui", "resources", "conpty-LICENSE.txt"),
       "conpty-LICENSE.txt"
     )
     notices.push({
@@ -536,7 +536,7 @@ export function collectBundledNotices({
   {
     const file = readNoticeFile(
       textStore,
-      join(root, "src", "assets", "themes", "LICENSE"),
+      join(root, "crates", "tterm-core", "assets", "themes", "LICENSE"),
       "LICENSE"
     )
     notices.push({
@@ -549,7 +549,7 @@ export function collectBundledNotices({
         ? [file]
         : [{ name: "MIT", text: textStore.addText(mitLicenseText("the iTerm2-Color-Schemes contributors")) }],
       notes: [
-        "Individual themes keep their authors' copyright; they are credited in src/assets/themes/CREDITS.md.",
+        "Individual themes keep their authors' copyright; they are credited in crates/tterm-core/assets/themes/CREDITS.md.",
       ],
     })
   }
@@ -557,7 +557,7 @@ export function collectBundledNotices({
   {
     const file = readNoticeFile(
       textStore,
-      join(root, "src", "assets", "brand-logos", "LICENSE-bash"),
+      join(root, "crates", "tterm-ui", "assets", "brand-logos", "LICENSE-bash"),
       "LICENSE-bash"
     )
     notices.push({

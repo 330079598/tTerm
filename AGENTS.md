@@ -6,15 +6,17 @@ habit or default of yours, this file wins.
 
 ## Project
 
-tTerm is a desktop SSH terminal built on Tauri 2.
+tTerm is a native desktop SSH terminal written in Rust and drawn with GPUI.
 
-- `src/`: the frontend, written in React 19 and TypeScript, built with Vite and styled with Tailwind.
-- `src-tauri/src/`: the Rust backend, which handles PTY, SSH, SFTP, tunnels, backup, sync and the database.
-- `crates/`: the crates the GPUI version is built from, in the same workspace as the Tauri backend.
-- The frontend calls the backend through `#[tauri::command]` functions and `invoke`.
+- `crates/`: the workspace the application is built from.
+- `crates/tterm-gpui/`: the application itself: windows, panes, settings and everything the user sees and clicks.
+- `crates/tterm-core/`: the backend, which handles PTY, SSH, SFTP, tunnels, backup, sync and the database.
+- `crates/tterm-ui/`: the widgets the interface draws with, and the design tokens it draws from.
+- `crates/tterm-terminal/` and `crates/tterm-terminal-view/`: the framework-free terminal model and its GPUI input encoders.
+- `crates/tterm-platform/`: native platform capabilities behind traits the interface injects.
 - Use pnpm, never npm or yarn. Run every `cargo` command from the repository root;
-  the workspace holds `src-tauri` and `crates/*`, so pass `--workspace` to
-  commands that take a package selection.
+  the workspace holds `crates/*`, so pass `--workspace` to commands that take a
+  package selection.
 
 ## Before you finish
 
@@ -23,14 +25,14 @@ Run these checks and make them pass. CI runs the same ones in
 Windows and macOS.
 
 ```sh
-pnpm lint && pnpm format:check && pnpm check:tokens && pnpm typecheck && pnpm test && pnpm check:size
+pnpm check:tokens && pnpm check:size && pnpm test
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 node scripts/perf/gpui-release-frame-budget.mjs
 ```
 
 - Don't silence a failing check to get it green. That means no `--no-verify`,
-  no `eslint-disable`, no blanket `#[allow]`, and no raising a limit or a
-  baseline entry. Fix the cause.
+  no blanket `#[allow]`, and no raising a limit or a baseline entry. Fix the
+  cause.
 - If you can't fix it, stop and say so.
 - The last command runs two independent release measurements through the same
   entry point: the 30-session foreground frame budget and the 30-session
@@ -67,11 +69,8 @@ enforced. Test files and generated files are exempt.
 | What | Limit | Enforced by |
 | --- | --- | --- |
 | `.rs` file | 800 lines | `pnpm check:size` |
-| `.ts` / `.tsx` file | 500 lines | `pnpm check:size` |
-| `.css` file | 600 lines | `pnpm check:size` |
 | Rust function | 150 lines | clippy `too_many_lines` (threshold in `clippy.toml` at the repository root) |
 | Rust function arguments | 7 | clippy `too_many_arguments` |
-| React component | about 300 lines, or about 10 hook calls | review |
 
 ### Files that are already too big
 
@@ -91,68 +90,46 @@ When you touch a big file, leave it smaller than you found it. Don't add a
 feature to a file that is already over its limit; split the file first, in a
 separate commit.
 
-- **Rust modules.** `mod.rs` holds the module's types, constants and the
-  `#[tauri::command]` entry points. The logic goes in submodules, one per
-  responsibility. `src-tauri/src/backup/` is the model: `archive`, `export`,
-  `apply`, `snapshot`, `diff`, `automatic`, and `tests.rs`.
+- **Rust modules.** `mod.rs` holds the module's types, constants and its public
+  entry points. The logic goes in submodules, one per responsibility.
+  `crates/tterm-core/src/backup/` is the model: `archive`, `export`, `apply`,
+  `snapshot`, `diff`, `automatic`, and `tests.rs`.
 - **Rust tests.** When a module's inline `mod tests` grows past about 200
   lines, move it to a sibling `tests.rs` file and declare it with
   `#[cfg(test)] mod tests;`.
-- **React components.** Move state and effects into custom hooks named
-  `useXxx.ts`, one hook per concern, the way `TerminalTab/useTerminalLifecycle.ts`
-  does. Move pure logic into plain `.ts` modules with their own tests. Move
-  each subview into its own component file.
-- **CSS.** Split stylesheets along with the components they style, or use
-  Tailwind classes.
 
 ## Where code goes
 
-### Frontend
-
-- `src/components/<Feature>/index.tsx` exports the feature. Its subcomponents,
-  hooks and helpers live next to it in the same folder.
-- `src/components/ui/` holds the shared primitives (shadcn style).
-- `src/lib/` holds pure logic with no React. A module there gets a
-  `*.test.ts` beside it.
-- `src/hooks/` holds hooks shared by more than one feature.
-- `src/contexts/` holds app-wide React contexts.
-- `src/types/` holds types shared across features.
-
-### Backend
-
-- There is one module per domain: `ssh`, `sftp`, `tunnel`, `backup`, `sync`,
-  `profiles`, `terminal`, and so on.
-- `lib.rs` registers the commands and must not hold domain logic.
+- `crates/tterm-gpui/` holds the application: one module per window area,
+  setting page or panel, with its submodules and tests in the same folder.
+- `crates/tterm-core/` holds the domain, one module per domain: `ssh`, `sftp`,
+  `tunnel`, `backup`, `sync`, `profiles`, `terminal`, and so on.
+- `crates/tterm-ui/` holds the shared widgets. `src/tokens/palette.rs` and
+  `src/tokens/type_scale.rs` are generated from `tokens.json` by
+  `pnpm tokens:generate`; change the JSON, never the Rust.
+- `crates/tterm-platform/` holds the native capabilities behind traits, so a
+  caller can inject a test double.
+- Logic that has nothing to do with drawing belongs in `tterm-core`, so it can be
+  tested without a window.
+- Each crate's `lib.rs` wires its modules together and must not hold domain
+  logic.
 
 ## Rust conventions
 
 - **Too many arguments.** When a function needs more than 7 arguments, group
   them in a struct. Examples are `ConnectContext` and `SshTarget` in
   `ssh/jump/connect.rs`, and `DeleteBatch` in `sftp/internal/api/delete/batch.rs`.
-- **Tauri commands are the exception.** A command's arguments are its IPC
-  fields, so a command may exceed the limit with
-  `#[allow(clippy::too_many_arguments, reason = "...")]`.
-- **Blocking work.** A synchronous `#[tauri::command]` runs on the main thread
-  and freezes the window. Make the command `async` and move file, database,
-  keychain or crypto work into `core::blocking::run_blocking`.
-- **Errors.** Commands return `Result<T, String>`, which matches the rest of
+- **Blocking work.** A file, database, keychain or crypto call that runs on the
+  UI thread freezes the window. Start it from `cx.spawn` and move the blocking
+  part into `core::blocking::run_blocking`, then deliver the result back through
+  an event or a state update.
+- **Errors.** Functions return `Result<T, String>`, which matches the rest of
   the codebase. Write messages the user can act on, and don't add a new error
   style in only one module.
 - **No panics in new production code.** Use `?` or a handled error instead
   of `unwrap()` and `expect()` outside tests.
 - **Imports.** Import each item from the module that defines it. Avoid
   `pub use` re-exports, which give one item two paths.
-
-## TypeScript and React conventions
-
-- **Imports.** Import with the `@/` alias. ESLint enforces this. Don't add
-  re-export files: `@/components/Foo` already resolves to
-  `components/Foo/index.tsx`.
-- **No `any`.** Type the data that crosses `invoke` on both sides.
-- **Text.** Send user-facing text through i18next. Add every key to both
-  `src/i18n/locales/en.json` and `src/i18n/locales/zh.json`.
-- **Formatting.** Prettier decides formatting (`pnpm format`). Don't
-  hand-format against it.
 
 ## Comments
 

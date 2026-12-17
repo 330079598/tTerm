@@ -79,7 +79,7 @@ Copy-Item -LiteralPath $builtExecutable -Destination (Join-Path $stage $executab
 # otherwise falls back to the older ConPTY shipped with Windows, so the verified
 # pinned runtime has to sit beside the staged executable.
 & (Join-Path $repository 'scripts/prepare-conpty.ps1') -Architecture x86_64 -TestDirectory $stage
-Copy-Item -LiteralPath (Join-Path $repository 'src-tauri\resources\conpty-LICENSE.txt') -Destination (Join-Path $stage 'conpty-LICENSE.txt')
+Copy-Item -LiteralPath (Join-Path $repository 'crates\tterm-gpui\resources\conpty-LICENSE.txt') -Destination (Join-Path $stage 'conpty-LICENSE.txt')
 
 $requiredFiles = @($executableName, 'conpty.dll', 'OpenConsole.exe', 'conpty-LICENSE.txt')
 $missingFiles = @($requiredFiles | Where-Object {
@@ -124,7 +124,7 @@ if (!(Test-Path -LiteralPath $issScript -PathType Leaf)) {
     throw "The Inno Setup script was not found: $issScript"
 }
 
-$iconFile = [IO.Path]::GetFullPath((Join-Path $repository 'src-tauri\icons\icon.ico'))
+$iconFile = [IO.Path]::GetFullPath((Join-Path $repository 'crates\tterm-gpui\resources\icons\icon.ico'))
 $output = [IO.Path]::GetFullPath($installerDirectory)
 
 # Every path handed to ISCC is absolute with Windows separators, and the arguments

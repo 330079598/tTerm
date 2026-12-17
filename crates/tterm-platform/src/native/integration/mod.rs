@@ -346,14 +346,8 @@ mod tests {
     // Installer helpers run before a client can inject its runtime identity.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     #[test]
-    fn the_identifier_is_the_one_tauri_uses() {
-        let config = include_str!("../../../../../src-tauri/tauri.conf.json");
-        let identifier = config
-            .lines()
-            .find(|line| line.trim_start().starts_with("\"identifier\":"))
-            .and_then(|line| line.split('"').nth(3))
-            .unwrap();
-        assert_eq!(super::APP_IDENTIFIER, identifier);
+    fn the_identifier_is_the_release_app_id() {
+        assert_eq!(super::APP_IDENTIFIER, "com.stone.tTerm");
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos"))]
