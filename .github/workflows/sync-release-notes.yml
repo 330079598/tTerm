@@ -11,8 +11,9 @@ on:
         options:
           - stable
           - beta-dev
+          - gpui-beta
       tag:
-        description: "GitHub release tag, for example v1.2.3 or v1.2.3-beta.1"
+        description: "GitHub release tag, for example v1.2.3, v1.2.3-beta.1 or v1.2.3-gpui-beta.1"
         required: true
         type: string
   release:
@@ -51,7 +52,9 @@ jobs:
           else
             TAG="$RELEASE_TAG"
             MANUAL="false"
-            if [ "$RELEASE_PRERELEASE" = "true" ]; then
+            if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-gpui-beta\.[0-9]+$ ]]; then
+              CHANNEL="gpui-beta"
+            elif [ "$RELEASE_PRERELEASE" = "true" ]; then
               CHANNEL="beta-dev"
             else
               CHANNEL="stable"
