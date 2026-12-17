@@ -44,6 +44,18 @@ fn is_forwarded(outcome: SingleInstanceOutcome) -> bool {
     matches!(outcome, SingleInstanceOutcome::Forwarded)
 }
 
+/// Whether the kernel holds `socket` in non-blocking mode, read through `fcntl`
+/// so the answer never depends on timing.
+#[cfg(unix)]
+fn is_nonblocking(socket: &std::os::unix::net::UnixStream) -> bool {
+    use std::os::unix::io::AsRawFd;
+
+    // SAFETY: `socket` owns a live descriptor and `F_GETFL` only reads its flags.
+    let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0, "the test must be able to read the socket flags");
+    flags & libc::O_NONBLOCK != 0
+}
+
 fn receive(receiver: &mut mpsc::UnboundedReceiver<SecondInstanceMessage>) -> SecondInstanceMessage {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -99,6 +111,108 @@ fn a_second_acquire_forwards_the_exact_launch() {
         }
     );
     drop(guard);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A socket a listener accepted must be made blocking before its first read:
+/// macOS may pass the listener's non-blocking flag on, Linux usually does not.
+#[cfg(unix)]
+#[test]
+fn an_inherited_nonblocking_stream_is_made_blocking_before_it_is_read() {
+    let timeout = Duration::from_secs(30);
+    let message = SecondInstanceMessage {
+        args: vec!["delayed".to_string()],
+        cwd: "/delayed".to_string(),
+    };
+    let encoded = encode_message("", &message).expect("the launch encodes");
+    let (receiver, mut writer) =
+        std::os::unix::net::UnixStream::pair().expect("the test can pair two sockets");
+    receiver
+        .set_nonblocking(true)
+        .expect("the test can make the receiver non-blocking");
+    let mut stream = AcceptedStream::Local(receiver);
+    stream
+        .set_blocking_with_timeouts(timeout)
+        .expect("the paired socket accepts blocking mode and timeouts");
+
+    let AcceptedStream::Local(socket) = &stream;
+    assert!(
+        !is_nonblocking(socket),
+        "the accepted stream must be blocking before it is read"
+    );
+    assert_eq!(
+        socket
+            .read_timeout()
+            .expect("the test must read the read timeout back"),
+        Some(timeout)
+    );
+    assert_eq!(
+        socket
+            .write_timeout()
+            .expect("the test must read the write timeout back"),
+        Some(timeout)
+    );
+
+    // The handshake, not a sleep, starts the read before the write, so only a
+    // blocking read can receive the launch.
+    let (started_sender, started_receiver) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        started_sender
+            .send(())
+            .expect("the test still waits for the read");
+        read_message(&mut stream)
+    });
+    started_receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the reader must start before the write");
+    writer
+        .write_all(&encoded)
+        .expect("the writer must reach the blocking reader");
+    let received = reader
+        .join()
+        .expect("the reader must finish")
+        .expect("the delayed launch must decode");
+    assert!(received.token.is_empty());
+    assert_eq!(received.message, message);
+}
+
+/// A launch written and closed before the listener accepts it must still arrive.
+///
+/// macOS refuses the timeouts on such a stream, so the reader falls back to the
+/// bytes already queued instead of dropping the launch.
+#[cfg(unix)]
+#[test]
+fn a_launch_written_before_the_accept_is_still_read() {
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    // Keep the folder short: macOS holds a socket path in 103 bytes, and a long
+    // `$TMPDIR` would push the endpoint into a fallback folder that does not
+    // exist here.
+    let dir = PathBuf::from(format!("/tmp/tterm-early-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("the test folder must be writable");
+    let path = platform::socket_path(&dir, "early", Path::new("/tmp"));
+    let listener = UnixListener::bind(&path).expect("the test can listen");
+    let message = SecondInstanceMessage {
+        args: vec!["early".to_string()],
+        cwd: "/early".to_string(),
+    };
+    let encoded = encode_message("", &message).expect("the launch encodes");
+    let mut writer = UnixStream::connect(&path).expect("the test can reach the listener");
+    writer.write_all(&encoded).expect("the launch is queued");
+    // The case under test is the client closing before the accept, not after.
+    drop(writer);
+    let (socket, _) = listener
+        .accept()
+        .expect("the closed connection is still accepted");
+
+    let mut stream = AcceptedStream::Local(socket);
+    stream
+        .set_blocking_with_timeouts(IO_TIMEOUT)
+        .expect("the stream must stay readable");
+    let received = read_message(&mut stream).expect("the queued launch must still arrive");
+    assert!(received.token.is_empty());
+    assert_eq!(received.message, message);
+    let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

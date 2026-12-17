@@ -177,17 +177,29 @@ impl Listener {
 }
 
 impl AcceptedStream {
-    fn set_timeouts(&self, timeout: Duration) -> std::io::Result<()> {
+    /// Makes the stream blocking and bounds each read and write with `timeout`.
+    ///
+    /// A Unix listener can pass its non-blocking flag to accepted sockets, macOS
+    /// more often than Linux, so the flag is cleared first. macOS then refuses
+    /// both timeouts once the peer has closed; the launch is already queued, so
+    /// a non-blocking read returns it instead of dropping it.
+    fn set_blocking_with_timeouts(&self, timeout: Duration) -> std::io::Result<()> {
         match self {
             #[cfg(windows)]
             AcceptedStream::Loopback(stream) => {
+                stream.set_nonblocking(false)?;
                 stream.set_read_timeout(Some(timeout))?;
                 stream.set_write_timeout(Some(timeout))
             }
             #[cfg(unix)]
             AcceptedStream::Local(stream) => {
-                stream.set_read_timeout(Some(timeout))?;
-                stream.set_write_timeout(Some(timeout))
+                stream.set_nonblocking(false)?;
+                let timed = stream.set_read_timeout(Some(timeout)).is_ok()
+                    && stream.set_write_timeout(Some(timeout)).is_ok();
+                if timed {
+                    return Ok(());
+                }
+                stream.set_nonblocking(true)
             }
         }
     }
@@ -312,7 +324,10 @@ fn receive_launch(
     token: &str,
     sender: &mpsc::UnboundedSender<SecondInstanceMessage>,
 ) {
-    let _ = stream.set_timeouts(IO_TIMEOUT);
+    // A stream that cannot be bounded could wait forever, so drop it.
+    if stream.set_blocking_with_timeouts(IO_TIMEOUT).is_err() {
+        return;
+    }
     let Some(message) = read_message(&mut stream) else {
         return;
     };
