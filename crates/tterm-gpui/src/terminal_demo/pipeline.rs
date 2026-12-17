@@ -80,7 +80,7 @@ impl QueueSender {
         self.send_inner(bytes, false)
     }
 
-    fn send_inner(&self, bytes: Vec<u8>, acknowledge_flow: bool) -> Result<(), String> {
+    fn send_inner(&self, mut bytes: Vec<u8>, acknowledge_flow: bool) -> Result<(), String> {
         if bytes.is_empty() {
             return Ok(());
         }
@@ -90,8 +90,10 @@ impl QueueSender {
             .unwrap_or_else(PoisonError::into_inner);
         #[cfg(test)]
         let _active_send = ActiveSendGuard::new(&self.metrics);
-        for chunk in bytes.chunks(BATCH_LIMIT) {
-            let length = chunk.len();
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let end = (offset + BATCH_LIMIT).min(bytes.len());
+            let length = end - offset;
             self.metrics.queued(length);
             debug_assert!(
                 self.queued_bytes() <= MAX_QUEUED_BYTES,
@@ -99,14 +101,22 @@ impl QueueSender {
                 self.queued_bytes(),
                 MAX_QUEUED_BYTES
             );
+            // Move a chunk-sized output instead of copying the common case
+            // into a second allocation before it enters the queue.
+            let chunk_bytes = if offset == 0 && end == bytes.len() {
+                std::mem::take(&mut bytes)
+            } else {
+                bytes[offset..end].to_vec()
+            };
             let chunk = QueuedChunk {
-                bytes: chunk.to_vec(),
+                bytes: chunk_bytes,
                 acknowledge_flow: acknowledge_flow.then_some(length),
             };
             if self.sender.send(chunk).is_err() {
                 self.metrics.released(length);
                 return Err("The GPUI output parser has closed".to_string());
             }
+            offset = end;
         }
         Ok(())
     }
