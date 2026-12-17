@@ -16,8 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use tokio::sync::{broadcast, mpsc};
-use tterm_terminal::command_mark::CommandMark;
-use tterm_terminal::command_marks::{ShellPromptState, parse_command_mark};
+use tterm_terminal::command_marks::ShellPromptState;
 use tterm_terminal::session_reports::{SessionReport, SessionReportScanner};
 
 use crate::terminal_demo::injection::ComposerPromptEvent;
@@ -31,11 +30,6 @@ const PROMPT_CHANNEL_CAPACITY: usize = 64;
 /// The most reports kept for the announcement controller, which only needs
 /// the newest ones it has not read yet.
 const ATTENTION_CHANNEL_CAPACITY: usize = 256;
-/// The most payload bytes kept for one command mark.
-const MAX_MARK_PAYLOAD_BYTES: usize = 4096;
-/// The OSC codes that carry a `D;<status>` command mark.
-const MARK_OSC_CODES: [u32; 2] = [133, 633];
-
 /// Shell reports for one session generation.
 pub(crate) struct Reports {
     inner: Mutex<Inner>,
@@ -51,8 +45,6 @@ pub(crate) struct Reports {
 
 struct Inner {
     scanner: SessionReportScanner,
-    /// Reads the exit status the report scanner drops from `D` marks.
-    marks: MarkScanner,
     sender: Option<mpsc::Sender<SessionReport>>,
     backlog: VecDeque<SessionReport>,
     /// The status the newest `D` mark reported, for the next prompt.
@@ -72,7 +64,6 @@ impl Reports {
         Self {
             inner: Mutex::new(Inner {
                 scanner: SessionReportScanner::new(),
-                marks: MarkScanner::default(),
                 sender: None,
                 backlog: VecDeque::new(),
                 last_exit: None,
@@ -89,11 +80,6 @@ impl Reports {
     /// Scans one applied output chunk and delivers every report it contains.
     pub(crate) fn observe(&self, bytes: &[u8]) {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        for mark in inner.marks.scan(bytes) {
-            if let CommandMark::Done { exit_code } = mark {
-                inner.last_exit = exit_code;
-            }
-        }
         let reports = inner.scanner.scan(bytes);
         let mut events = Vec::new();
         for report in reports {
@@ -109,13 +95,15 @@ impl Reports {
                     self.at_prompt.store(false, Ordering::Release);
                     events.push(ComposerPromptEvent::CommandStarted);
                 }
+                SessionReport::CommandDone { exit_code } => {
+                    inner.last_exit = *exit_code;
+                }
                 SessionReport::Cwd(directory) => inner.latest_cwd = Some(directory.clone()),
                 // The session layer announces these itself; the model keeps
                 // only what places its own rows.
                 SessionReport::AgentReport(_)
                 | SessionReport::OsReport(_)
                 | SessionReport::OscNotification { .. }
-                | SessionReport::CommandDone { .. }
                 | SessionReport::CommandLine(_) => {}
             }
             // A subscriber that has not attached yet cannot exist; the
@@ -222,135 +210,6 @@ impl Inner {
                 self.sender = None;
             }
         }
-    }
-}
-
-/// Reads the exit status of OSC 133 and OSC 633 `D` marks across chunk
-/// splits.
-///
-/// The session report scanner keeps the prompt and command-start reports but
-/// not the status a `D` mark carries, and its framing is private to the
-/// terminal crate. This scanner recognizes just those marks, drops every other
-/// OSC string, and bounds the payload it keeps.
-#[derive(Default)]
-struct MarkScanner {
-    state: ScanState,
-    code: u32,
-    code_digits: u8,
-    payload: Vec<u8>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ScanState {
-    #[default]
-    Ground,
-    /// Saw ESC; `]` starts an OSC string.
-    Escape,
-    /// Reading the numeric OSC code.
-    Code,
-    /// Keeping the payload of an OSC 133 or OSC 633 string.
-    Payload,
-    /// Saw ESC inside a kept payload.
-    PayloadEscape,
-    /// Dropping an OSC string whose code is not a command mark.
-    Skip,
-    /// Saw ESC inside a dropped OSC string.
-    SkipEscape,
-}
-
-impl MarkScanner {
-    fn scan(&mut self, bytes: &[u8]) -> Vec<CommandMark> {
-        let mut marks = Vec::new();
-        for &byte in bytes {
-            if let Some(mark) = self.feed(byte) {
-                marks.push(mark);
-            }
-        }
-        marks
-    }
-
-    fn feed(&mut self, byte: u8) -> Option<CommandMark> {
-        match self.state {
-            ScanState::Ground => {
-                if byte == 0x1b {
-                    self.state = ScanState::Escape;
-                }
-            }
-            ScanState::Escape => {
-                if byte == b']' {
-                    self.state = ScanState::Code;
-                    self.code = 0;
-                    self.code_digits = 0;
-                } else if byte != 0x1b {
-                    self.state = ScanState::Ground;
-                }
-            }
-            ScanState::Code => {
-                if byte.is_ascii_digit() && self.code_digits < 9 {
-                    self.code = self
-                        .code
-                        .saturating_mul(10)
-                        .saturating_add(u32::from(byte - b'0'));
-                    self.code_digits += 1;
-                } else if byte == b';'
-                    && self.code_digits > 0
-                    && MARK_OSC_CODES.contains(&self.code)
-                {
-                    self.payload.clear();
-                    self.state = ScanState::Payload;
-                } else {
-                    self.state = if byte == 0x1b {
-                        ScanState::SkipEscape
-                    } else {
-                        ScanState::Skip
-                    };
-                }
-            }
-            ScanState::Payload => {
-                if byte == 0x07 {
-                    self.state = ScanState::Ground;
-                    return self.mark();
-                }
-                if byte == 0x1b {
-                    self.state = ScanState::PayloadEscape;
-                } else if self.payload.len() < MAX_MARK_PAYLOAD_BYTES {
-                    self.payload.push(byte);
-                }
-            }
-            ScanState::PayloadEscape => {
-                if byte == b'\\' {
-                    self.state = ScanState::Ground;
-                    return self.mark();
-                }
-                if byte != 0x1b {
-                    // An ESC that does not terminate the string is part of it.
-                    if self.payload.len() + 2 <= MAX_MARK_PAYLOAD_BYTES {
-                        self.payload.push(0x1b);
-                        self.payload.push(byte);
-                    }
-                    self.state = ScanState::Payload;
-                }
-            }
-            ScanState::Skip => {
-                if byte == 0x07 {
-                    self.state = ScanState::Ground;
-                } else if byte == 0x1b {
-                    self.state = ScanState::SkipEscape;
-                }
-            }
-            ScanState::SkipEscape => {
-                if byte == b'\\' {
-                    self.state = ScanState::Ground;
-                } else if byte != 0x1b {
-                    self.state = ScanState::Skip;
-                }
-            }
-        }
-        None
-    }
-
-    fn mark(&mut self) -> Option<CommandMark> {
-        parse_command_mark(String::from_utf8_lossy(&self.payload).as_ref())
     }
 }
 
@@ -548,6 +407,26 @@ mod tests {
         reports.observe(b"\x1b]133;A\x07");
         assert_eq!(
             prompts.try_recv().expect("prompt after ST"),
+            ComposerPromptEvent::Prompt { exit_code: Some(9) }
+        );
+    }
+
+    #[test]
+    fn two_commands_in_one_chunk_keep_their_own_exit_status() {
+        let reports = Reports::new();
+        let mut prompts = reports.subscribe_prompts();
+        reports
+            .observe(b"\x1b]133;D;7\x07\x1b]133;A\x07\x1b]133;C\x07\x1b]133;D;9\x07\x1b]133;A\x07");
+        assert_eq!(
+            prompts.try_recv().expect("first prompt"),
+            ComposerPromptEvent::Prompt { exit_code: Some(7) }
+        );
+        assert_eq!(
+            prompts.try_recv().expect("command started"),
+            ComposerPromptEvent::CommandStarted
+        );
+        assert_eq!(
+            prompts.try_recv().expect("second prompt"),
             ComposerPromptEvent::Prompt { exit_code: Some(9) }
         );
     }
