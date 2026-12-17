@@ -132,6 +132,10 @@ pub(super) fn numbers(config: &mut AppConfig, input: &Value) {
     );
     rounded!(sftp_upload_limit_kib, 0, limits::MAX_BANDWIDTH_LIMIT_KIB);
     rounded!(sftp_download_limit_kib, 0, limits::MAX_BANDWIDTH_LIMIT_KIB);
+    ranged!(
+        sftp_delete_command_threshold,
+        limits::SFTP_DELETE_COMMAND_THRESHOLD_RANGE
+    );
     rounded!(
         reconnect_max_attempts,
         limits::RECONNECT_MAX_ATTEMPTS_MIN,

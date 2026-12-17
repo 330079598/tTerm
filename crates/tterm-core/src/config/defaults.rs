@@ -4,7 +4,7 @@
 use super::keymap::KeymapConfig;
 use super::limits::{
     DEFAULT_HIDDEN_RENDERER_RELEASE_SECS, DEFAULT_PREDICTIVE_ECHO_THRESHOLD_MS,
-    DEFAULT_TERMINAL_FONT_SIZE, DEFAULT_TERMINAL_RENDERER,
+    DEFAULT_SFTP_DELETE_COMMAND_THRESHOLD, DEFAULT_TERMINAL_FONT_SIZE, DEFAULT_TERMINAL_RENDERER,
 };
 use super::terminal_font::detected_font_family;
 use super::{AppConfig, keyword_highlight, panes, tab_agent_indicator, tab_icons};
@@ -159,6 +159,12 @@ pub(super) fn default_sftp_transfer_parallelism() -> u16 {
     4
 }
 
+/// How many queued deletes an SFTP delete batches into one recursive server
+/// command instead of removing entry by entry.
+pub(super) fn default_sftp_delete_command_threshold() -> u32 {
+    DEFAULT_SFTP_DELETE_COMMAND_THRESHOLD
+}
+
 pub(super) fn default_reconnect_enabled() -> bool {
     true
 }
@@ -297,6 +303,7 @@ impl Default for AppConfig {
             sftp_transfer_parallelism: default_sftp_transfer_parallelism(),
             sftp_upload_limit_kib: 0,
             sftp_download_limit_kib: 0,
+            sftp_delete_command_threshold: default_sftp_delete_command_threshold(),
             reconnect_enabled: default_reconnect_enabled(),
             reconnect_max_attempts: default_reconnect_max_attempts(),
             zmodem_auto_detect_enabled: default_zmodem_auto_detect_enabled(),

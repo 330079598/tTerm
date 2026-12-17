@@ -55,6 +55,20 @@ fn sftp_bandwidth_limits_default_to_unlimited_and_round_trip() {
 }
 
 #[test]
+fn sftp_delete_command_threshold_defaults_to_300_and_round_trips() {
+    let legacy: AppConfig = serde_json::from_str(r#"{"theme":"default"}"#).unwrap();
+    assert_eq!(legacy.sftp_delete_command_threshold, 300);
+
+    let config: AppConfig =
+        serde_json::from_str(r#"{"theme":"default","sftp_delete_command_threshold":500}"#).unwrap();
+    assert_eq!(config.sftp_delete_command_threshold, 500);
+
+    let serialized = serde_json::to_string(&config).unwrap();
+    let reparsed: AppConfig = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(reparsed.sftp_delete_command_threshold, 500);
+}
+
+#[test]
 fn reconnect_enabled_round_trips() {
     let disabled: AppConfig =
         serde_json::from_str(r#"{"theme":"default","reconnect_enabled":false}"#).unwrap();

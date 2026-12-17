@@ -36,6 +36,8 @@ translation_keys! {
     SFTP_UPLOAD_LIMIT_DESC => "settings.sftpUploadLimitDesc",
     SFTP_DOWNLOAD_LIMIT => "settings.sftpDownloadLimit",
     SFTP_DOWNLOAD_LIMIT_DESC => "settings.sftpDownloadLimitDesc",
+    SFTP_DELETE_COMMAND_THRESHOLD => "settings.sftpDeleteCommandThreshold",
+    SFTP_DELETE_COMMAND_THRESHOLD_DESC => "settings.sftpDeleteCommandThresholdDesc",
     SFTP_BANDWIDTH_UNIT => "settings.sftpBandwidthUnit",
     // The program that opens a remote file for external editing.
     SFTP_EXTERNAL_EDITOR => "settings.sftpExternalEditor",

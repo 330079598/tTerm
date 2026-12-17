@@ -661,6 +661,10 @@ pub const SETTINGS_SEARCH_INDEX: [SettingsPageIndex; 14] = [
                 description: Some("settings.sftpDownloadLimitDesc"),
             },
             SettingsSearchEntry {
+                title: "settings.sftpDeleteCommandThreshold",
+                description: Some("settings.sftpDeleteCommandThresholdDesc"),
+            },
+            SettingsSearchEntry {
                 title: "settings.sftpExternalEditor",
                 description: Some("settings.sftpExternalEditorDesc"),
             },

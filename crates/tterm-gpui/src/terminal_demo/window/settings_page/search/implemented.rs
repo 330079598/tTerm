@@ -557,6 +557,11 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
     ),
     (
         GENERAL_PAGE_VALUE,
+        keys::general::SFTP_DELETE_COMMAND_THRESHOLD,
+        Some(keys::general::SFTP_DELETE_COMMAND_THRESHOLD_DESC),
+    ),
+    (
+        GENERAL_PAGE_VALUE,
         keys::general::SFTP_EXTERNAL_EDITOR,
         Some(keys::general::SFTP_EXTERNAL_EDITOR_DESC),
     ),

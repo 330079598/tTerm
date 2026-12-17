@@ -427,6 +427,8 @@
     "sftpUploadLimitDesc": "Caps the combined speed of all SFTP uploads, so large transfers leave room for interactive sessions. 0 means unlimited. Changes apply to running transfers immediately.",
     "sftpDownloadLimit": "Download speed limit",
     "sftpDownloadLimitDesc": "Caps the combined speed of all SFTP downloads. 0 means unlimited. Changes apply to running transfers immediately.",
+    "sftpDeleteCommandThreshold": "Command delete threshold",
+    "sftpDeleteCommandThresholdDesc": "Number of items above which SFTP deletion prompts to run a remote rm command instead of deleting one by one (1-10000, default 300).",
     "sftpExternalEditor": "External editor",
     "sftpExternalEditorDesc": "The program that Open in External Editor opens remote files in. tTerm downloads the file, opens the copy, and uploads it again each time you save it.",
     "sftpExternalEditorPlaceholder": "Not chosen yet",

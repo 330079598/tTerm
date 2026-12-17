@@ -1,3 +1,6 @@
+use crate::config::limits::{
+    DEFAULT_SFTP_DELETE_COMMAND_THRESHOLD, SFTP_DELETE_COMMAND_THRESHOLD_RANGE,
+};
 use crate::events::sftp::SftpEvent;
 use crate::events::sftp::delete::{DeleteBatchCompleteEvent, DeleteMethod, DeleteProgressEvent};
 use crate::events::{AppEvent, EventSink};
@@ -56,8 +59,9 @@ pub struct DeleteBatchStartResult {
     pub batch_id: String,
 }
 
+/// Counts gathered by the bounded pre-scan that the preview and the batch share.
 #[derive(Default)]
-struct DeleteStats {
+pub(crate) struct DeleteStats {
     directories: usize,
     entries: usize,
     files: usize,
@@ -76,8 +80,34 @@ struct DeletePlan {
     stats: DeleteStats,
 }
 
-const DELETE_COMMAND_PROMPT_THRESHOLD: usize = 300;
-const DELETE_STATS_LIMIT: usize = 301;
+/// The configured delete queue size, kept within the range settings accepts.
+pub(crate) fn clamp_delete_command_threshold(value: u32) -> usize {
+    value.clamp(
+        *SFTP_DELETE_COMMAND_THRESHOLD_RANGE.start(),
+        *SFTP_DELETE_COMMAND_THRESHOLD_RANGE.end(),
+    ) as usize
+}
+
+/// How many entries the bounded pre-scan counts before it stops. One past the
+/// threshold tells whether the tree grew beyond it.
+pub(crate) fn delete_stats_limit(threshold: usize) -> usize {
+    threshold.saturating_add(1)
+}
+
+/// Whether the tree is large enough that one recursive command saves work.
+pub(crate) fn should_prompt_for_delete_command(stats: &DeleteStats, threshold: usize) -> bool {
+    stats.truncated || stats.entries > threshold
+}
+
+/// The queue size that switches a delete to one recursive command: the
+/// configured value, or the default when the config cannot be read.
+pub fn resolve_delete_command_threshold() -> usize {
+    let value = crate::config::load_config_file()
+        .ok()
+        .map(|config| config.sftp_delete_command_threshold)
+        .unwrap_or(DEFAULT_SFTP_DELETE_COMMAND_THRESHOLD);
+    clamp_delete_command_threshold(value)
+}
 
 fn next_delete_batch_id() -> String {
     uuid::Uuid::new_v4().to_string()

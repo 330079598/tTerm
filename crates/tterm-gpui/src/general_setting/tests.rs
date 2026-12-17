@@ -18,8 +18,9 @@ use super::path_rows::{
     ZMODEM_DOWNLOAD_CHOOSE_ID,
 };
 use super::transfer_limits::{
-    SFTP_DOWNLOAD_LIMIT_INPUT_ID, SFTP_DOWNLOAD_UNIT_MB_ID, SFTP_PARALLELISM_INPUT_ID,
-    SFTP_UPLOAD_LIMIT_INPUT_ID, SFTP_UPLOAD_UNIT_KB_ID, SFTP_UPLOAD_UNIT_MB_ID, TransferField,
+    SFTP_DELETE_COMMAND_THRESHOLD_INPUT_ID, SFTP_DOWNLOAD_LIMIT_INPUT_ID, SFTP_DOWNLOAD_UNIT_MB_ID,
+    SFTP_PARALLELISM_INPUT_ID, SFTP_UPLOAD_LIMIT_INPUT_ID, SFTP_UPLOAD_UNIT_KB_ID,
+    SFTP_UPLOAD_UNIT_MB_ID, TransferField,
 };
 use super::zmodem::ZMODEM_AUTO_DETECT_SWITCH_ID;
 use super::*;
@@ -479,6 +480,11 @@ fn the_transfer_rows_show_the_saved_values(cx: &mut TestAppContext) {
         assert!(window.try_find(SFTP_PARALLELISM_INPUT_ID).is_some());
         assert!(window.try_find(SFTP_UPLOAD_LIMIT_INPUT_ID).is_some());
         assert!(window.try_find(SFTP_DOWNLOAD_LIMIT_INPUT_ID).is_some());
+        assert!(
+            window
+                .try_find(SFTP_DELETE_COMMAND_THRESHOLD_INPUT_ID)
+                .is_some()
+        );
     });
     assert_eq!(
         transfer_text(visual, &setting, TransferField::Parallelism),
@@ -494,6 +500,11 @@ fn the_transfer_rows_show_the_saved_values(cx: &mut TestAppContext) {
         transfer_text(visual, &setting, TransferField::Download),
         "2",
         "a whole megabyte rate reads in MB/s"
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::DeleteCommandThreshold),
+        "300",
+        "the default delete-command threshold"
     );
     assert_eq!(
         saved_unit(visual, &setting, TransferField::Upload),
@@ -583,6 +594,92 @@ fn the_parallelism_field_commits_clamped_values_on_enter_and_blur(cx: &mut TestA
     assert_eq!(edits[1].sftp_transfer_parallelism, Some(1));
     assert_eq!(edits[2].sftp_transfer_parallelism, Some(16));
     assert_eq!(edits[3].sftp_transfer_parallelism, Some(10));
+}
+
+#[gpui_kit::test]
+fn the_delete_command_threshold_commits_clamped_values_on_enter_and_blur(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_general_writer(Arc::clone(&writes)),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    activate(visual);
+
+    click(visual, SFTP_DELETE_COMMAND_THRESHOLD_INPUT_ID);
+    replace_field(visual, "500");
+    press(visual, "enter");
+    wait_for_save(visual, &setting);
+    assert_eq!(
+        saved_config(visual, &setting).sftp_delete_command_threshold,
+        500
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::DeleteCommandThreshold),
+        "500"
+    );
+
+    replace_field(visual, "0");
+    press(visual, "enter");
+    wait_for_save(visual, &setting);
+    assert_eq!(
+        saved_config(visual, &setting).sftp_delete_command_threshold,
+        1,
+        "a threshold below the accepted range is clamped"
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::DeleteCommandThreshold),
+        "1"
+    );
+
+    replace_field(visual, "20000");
+    press(visual, "enter");
+    wait_for_save(visual, &setting);
+    assert_eq!(
+        saved_config(visual, &setting).sftp_delete_command_threshold,
+        10_000,
+        "a threshold above the accepted range is clamped"
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::DeleteCommandThreshold),
+        "10000"
+    );
+
+    replace_field(visual, "abc");
+    press(visual, "enter");
+    visual.update(|_, cx| assert!(!setting.read(cx).is_saving()));
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::DeleteCommandThreshold),
+        "10000",
+        "text that is not a number restores the saved threshold"
+    );
+
+    // A draft that normalizes to the saved threshold starts no write.
+    replace_field(visual, "10000");
+    press(visual, "enter");
+    visual.update(|_, cx| assert!(!setting.read(cx).is_saving()));
+
+    // Leaving the field commits the draft too.
+    replace_field(visual, "150");
+    blur_field(visual, &setting);
+    wait_for_save(visual, &setting);
+    assert_eq!(
+        saved_config(visual, &setting).sftp_delete_command_threshold,
+        150
+    );
+    assert_eq!(
+        transfer_text(visual, &setting, TransferField::DeleteCommandThreshold),
+        "150"
+    );
+
+    let edits = writes.lock().expect("general writes");
+    assert_eq!(edits.len(), 4);
+    assert_eq!(edits[0].sftp_delete_command_threshold, Some(500));
+    assert_eq!(edits[1].sftp_delete_command_threshold, Some(1));
+    assert_eq!(edits[2].sftp_delete_command_threshold, Some(10_000));
+    assert_eq!(edits[3].sftp_delete_command_threshold, Some(150));
 }
 
 #[gpui_kit::test]
@@ -700,6 +797,10 @@ fn search_titles_focus_each_transfer_field(cx: &mut TestAppContext) {
             ),
             (TransferField::Upload, keys::general::SFTP_UPLOAD_LIMIT),
             (TransferField::Download, keys::general::SFTP_DOWNLOAD_LIMIT),
+            (
+                TransferField::DeleteCommandThreshold,
+                keys::general::SFTP_DELETE_COMMAND_THRESHOLD,
+            ),
         ] {
             let title = setting.read(cx).text(cx, key);
             assert!(

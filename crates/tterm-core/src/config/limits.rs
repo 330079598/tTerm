@@ -28,6 +28,11 @@ pub const MAX_BANDWIDTH_LIMIT_KIB: u32 = 10 * 1024 * 1024;
 /// Accepted counts of SFTP transfer channels per resumable transfer; 1 keeps
 /// a transfer sequential.
 pub const SFTP_TRANSFER_PARALLELISM_RANGE: RangeInclusive<u16> = 1..=16;
+/// Queue size at which an SFTP delete asks the server to remove a tree with
+/// one recursive command instead of deleting each entry itself.
+pub const DEFAULT_SFTP_DELETE_COMMAND_THRESHOLD: u32 = 300;
+/// Accepted queue sizes for switching an SFTP delete to one recursive command.
+pub const SFTP_DELETE_COMMAND_THRESHOLD_RANGE: RangeInclusive<u32> = 1..=10_000;
 /// Minimum configured reconnect attempts.
 pub const RECONNECT_MAX_ATTEMPTS_MIN: u32 = 1;
 /// Maximum configured reconnect attempts.

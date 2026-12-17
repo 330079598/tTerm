@@ -1,8 +1,6 @@
 use crate::events::sftp::SftpEvent;
 use crate::events::sftp::delete::DeleteBatchStartEvent;
 use crate::events::{AppEvent, EventSink};
-use crate::sftp::internal::api::delete::DELETE_COMMAND_PROMPT_THRESHOLD;
-use crate::sftp::internal::api::delete::DELETE_STATS_LIMIT;
 use crate::sftp::internal::api::delete::DeleteEntryRequest;
 use crate::sftp::internal::api::delete::DeleteMethod;
 use crate::sftp::internal::api::delete::DeleteOptions;
@@ -13,9 +11,12 @@ use crate::sftp::internal::api::delete::DeleteStats;
 use crate::sftp::internal::api::delete::build_delete_complete_event;
 use crate::sftp::internal::api::delete::collect_delete_stats;
 use crate::sftp::internal::api::delete::command_delete_script;
+use crate::sftp::internal::api::delete::delete_stats_limit;
 use crate::sftp::internal::api::delete::emit_delete_progress;
 use crate::sftp::internal::api::delete::is_dangerous_delete_path;
+use crate::sftp::internal::api::delete::resolve_delete_command_threshold;
 use crate::sftp::internal::api::delete::should_emit_delete_progress;
+use crate::sftp::internal::api::delete::should_prompt_for_delete_command;
 use crate::sftp::internal::connection::SftpContext;
 use crate::sftp::internal::connection::connect_authenticated_ssh;
 use crate::sftp::internal::connection::get_or_create_sftp_connection;
@@ -37,6 +38,8 @@ pub(super) async fn preview_delete_entries(
     entries: &[DeleteEntryRequest],
 ) -> Result<DeletePreviewResult, String> {
     let sftp = get_or_create_delete_sftp(app, tab_id, plan, prompts, pool).await?;
+    let threshold = resolve_delete_command_threshold();
+    let stats_limit = delete_stats_limit(threshold);
     let mut stats = DeleteStats::default();
     for entry in entries {
         if is_dangerous_delete_path(&entry.path) {
@@ -47,7 +50,7 @@ pub(super) async fn preview_delete_entries(
             entry.path.clone(),
             entry.is_dir,
             &mut stats,
-            DELETE_STATS_LIMIT,
+            stats_limit,
         )
         .await?;
         if stats.truncated {
@@ -61,8 +64,7 @@ pub(super) async fn preview_delete_entries(
         .collect::<Vec<_>>();
     Ok(DeletePreviewResult {
         command: command_delete_script(&paths),
-        should_prompt_for_command: stats.truncated
-            || stats.entries > DELETE_COMMAND_PROMPT_THRESHOLD,
+        should_prompt_for_command: should_prompt_for_delete_command(&stats, threshold),
         total_directories: stats.directories,
         total_entries: stats.entries,
         total_files: stats.files,
@@ -74,6 +76,7 @@ async fn build_delete_plan(
     sftp: &SftpSession,
     entries: &[DeleteEntryRequest],
     use_command_delete: bool,
+    stats_limit: usize,
 ) -> Result<DeletePlan, String> {
     let mut stats = DeleteStats::default();
     for entry in entries {
@@ -85,7 +88,7 @@ async fn build_delete_plan(
             entry.path.clone(),
             entry.is_dir,
             &mut stats,
-            DELETE_STATS_LIMIT,
+            stats_limit,
         )
         .await?;
         if stats.truncated {
@@ -357,8 +360,14 @@ pub(super) async fn run_delete_batch(batch: DeleteBatch) {
             &batch.pool,
         )
         .await?;
-        let delete_plan =
-            build_delete_plan(&sftp, &batch.entries, batch.options.use_command_delete).await?;
+        let threshold = resolve_delete_command_threshold();
+        let delete_plan = build_delete_plan(
+            &sftp,
+            &batch.entries,
+            batch.options.use_command_delete,
+            delete_stats_limit(threshold),
+        )
+        .await?;
         method = delete_plan.method;
         stats = delete_plan.stats;
 

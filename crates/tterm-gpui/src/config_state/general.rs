@@ -178,6 +178,7 @@ fn general_fields_changed(before: &AppConfig, after: &AppConfig) -> bool {
         || before.sftp_transfer_parallelism != after.sftp_transfer_parallelism
         || before.sftp_upload_limit_kib != after.sftp_upload_limit_kib
         || before.sftp_download_limit_kib != after.sftp_download_limit_kib
+        || before.sftp_delete_command_threshold != after.sftp_delete_command_threshold
         || before.sftp_external_editor != after.sftp_external_editor
         || before.zmodem_auto_detect_enabled != after.zmodem_auto_detect_enabled
         || before.zmodem_download_directory != after.zmodem_download_directory

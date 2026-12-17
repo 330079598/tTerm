@@ -321,6 +321,71 @@ async fn the_transfer_settings_are_clamped_and_unchanged_values_skip_the_write(
 }
 
 #[gpui_kit::test]
+async fn the_delete_command_threshold_is_clamped_and_unchanged_values_skip_the_write(
+    cx: &mut TestAppContext,
+) {
+    let runtime = runtime();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let writer = recording_writer(Arc::clone(&writes));
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_general_settings_writer(config_with("en"), runtime.handle(), writer)
+        })
+    });
+    cx.executor().allow_parking();
+
+    let result = save_edit(
+        cx,
+        &state,
+        GeneralSettingsEdit {
+            sftp_delete_command_threshold: Some(500),
+            ..GeneralSettingsEdit::default()
+        },
+    )
+    .await;
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        cx.read(|app| state.read(app).config().sftp_delete_command_threshold),
+        500
+    );
+
+    // A threshold outside the accepted range stores the nearest bound.
+    for (asked, expected) in [(0, 1), (20_000, 10_000)] {
+        let result = save_edit(
+            cx,
+            &state,
+            GeneralSettingsEdit {
+                sftp_delete_command_threshold: Some(asked),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .await;
+
+        assert_eq!(result, Ok(()), "a threshold of {asked} is accepted");
+        assert_eq!(
+            cx.read(|app| state.read(app).config().sftp_delete_command_threshold),
+            expected
+        );
+    }
+    assert_eq!(writes.lock().expect("general writes").len(), 3);
+
+    // A threshold that normalizes to the stored one starts no write.
+    let result = save_edit(
+        cx,
+        &state,
+        GeneralSettingsEdit {
+            sftp_delete_command_threshold: Some(10_000),
+            ..GeneralSettingsEdit::default()
+        },
+    )
+    .await;
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(writes.lock().expect("general writes").len(), 3);
+}
+
+#[gpui_kit::test]
 async fn an_unknown_start_directory_is_refused_before_the_writer_runs(cx: &mut TestAppContext) {
     let runtime = runtime();
     let writes = Arc::new(AtomicUsize::new(0));

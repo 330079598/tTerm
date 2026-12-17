@@ -216,6 +216,10 @@ pub struct AppConfig {
     /// SFTP download bandwidth cap in KiB/s shared by all transfers; 0 = none.
     #[serde(default)]
     pub sftp_download_limit_kib: u32,
+    /// How many queued deletes an SFTP delete sends as one recursive server
+    /// command instead of removing entry by entry.
+    #[serde(default = "defaults::default_sftp_delete_command_threshold")]
+    pub sftp_delete_command_threshold: u32,
     /// Automatically re-establish dropped SSH sessions with capped backoff.
     #[serde(default = "defaults::default_reconnect_enabled")]
     pub reconnect_enabled: bool,

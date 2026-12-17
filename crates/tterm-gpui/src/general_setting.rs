@@ -100,6 +100,9 @@ pub(crate) struct GeneralValues {
     pub(crate) sftp_upload_limit_kib: u32,
     /// The combined download cap in KiB/s; 0 is unlimited.
     pub(crate) sftp_download_limit_kib: u32,
+    /// How many queued deletes an SFTP delete sends as one recursive server
+    /// command instead of deleting each entry itself.
+    pub(crate) sftp_delete_command_threshold: u32,
     /// The program that opens an SFTP file for external editing; empty means
     /// the operating system's default.
     pub(crate) sftp_external_editor: String,
@@ -131,6 +134,7 @@ impl From<&AppConfig> for GeneralValues {
             sftp_transfer_parallelism: config.sftp_transfer_parallelism,
             sftp_upload_limit_kib: config.sftp_upload_limit_kib,
             sftp_download_limit_kib: config.sftp_download_limit_kib,
+            sftp_delete_command_threshold: config.sftp_delete_command_threshold,
             sftp_external_editor: config.sftp_external_editor.clone(),
             zmodem_auto_detect_enabled: config.zmodem_auto_detect_enabled,
             zmodem_download_directory: config.zmodem_download_directory.clone(),

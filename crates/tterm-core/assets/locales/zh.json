@@ -418,6 +418,8 @@
     "sftpUploadLimitDesc": "限制所有 SFTP 上传的总速度，避免大文件传输占满带宽、影响终端操作。0 表示不限速；修改后对正在进行的传输立即生效。",
     "sftpDownloadLimit": "下载限速",
     "sftpDownloadLimitDesc": "限制所有 SFTP 下载的总速度。0 表示不限速；修改后对正在进行的传输立即生效。",
+    "sftpDeleteCommandThreshold": "命令删除数量阈值",
+    "sftpDeleteCommandThresholdDesc": "SFTP 删除的条目总数超过该数量时，提示改用远程 rm 命令删除而非逐个通过 SFTP 删除（1-10000，默认 300）。",
     "sftpExternalEditor": "外部编辑器",
     "sftpExternalEditorDesc": "「用外部编辑器打开」使用的程序。tTerm 会下载文件、打开本地副本，并在每次保存后重新上传。",
     "sftpExternalEditorPlaceholder": "尚未选择",

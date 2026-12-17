@@ -69,6 +69,7 @@ pub(crate) const SYNCED_SETTINGS: &[&str] = &[
     "sftp_paste_upload_enabled",
     "sftp_start_directory",
     "sftp_external_upload",
+    "sftp_delete_command_threshold",
     "monitor_refresh_interval_secs",
     "monitor_visible_metrics",
     "tab_width_mode",

@@ -62,3 +62,47 @@ fn delete_sampling_stays_at_twenty_five_items() {
         assert_eq!(should_emit_delete_progress(&progress), expected);
     }
 }
+
+#[test]
+fn delete_command_threshold_clamps_to_the_accepted_range() {
+    for (asked, expected) in [
+        (0, 1),
+        (1, 1),
+        (300, 300),
+        (10_000, 10_000),
+        (99_999, 10_000),
+    ] {
+        assert_eq!(clamp_delete_command_threshold(asked), expected);
+    }
+}
+
+#[test]
+fn delete_stats_limit_counts_one_past_the_threshold() {
+    for (threshold, expected) in [(1, 2), (300, 301), (10_000, 10_001)] {
+        assert_eq!(delete_stats_limit(threshold), expected);
+    }
+}
+
+#[test]
+fn delete_command_prompt_follows_the_configured_threshold() {
+    for threshold in [1, 50, 300] {
+        let at_threshold = DeleteStats {
+            entries: threshold,
+            ..Default::default()
+        };
+        assert!(!should_prompt_for_delete_command(&at_threshold, threshold));
+
+        let over_threshold = DeleteStats {
+            entries: threshold + 1,
+            ..Default::default()
+        };
+        assert!(should_prompt_for_delete_command(&over_threshold, threshold));
+
+        let truncated = DeleteStats {
+            entries: threshold,
+            truncated: true,
+            ..Default::default()
+        };
+        assert!(should_prompt_for_delete_command(&truncated, threshold));
+    }
+}

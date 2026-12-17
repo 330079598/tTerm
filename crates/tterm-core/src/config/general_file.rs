@@ -14,7 +14,9 @@ use serde_json::value::{RawValue, to_raw_value};
 
 use super::AppConfig;
 use super::atomic::atomic_write;
-use super::limits::{MAX_BANDWIDTH_LIMIT_KIB, SFTP_TRANSFER_PARALLELISM_RANGE};
+use super::limits::{
+    MAX_BANDWIDTH_LIMIT_KIB, SFTP_DELETE_COMMAND_THRESHOLD_RANGE, SFTP_TRANSFER_PARALLELISM_RANGE,
+};
 use super::paths::ensure_config_dir;
 use crate::config::sftp_start_directory::{SftpStartDirectory, normalize_sftp_start_directory};
 use crate::i18n::language::Language;
@@ -53,6 +55,9 @@ pub struct GeneralSettingsEdit {
     /// The combined download cap in KiB/s, clamped to
     /// `0..=MAX_BANDWIDTH_LIMIT_KIB`; 0 is unlimited.
     pub sftp_download_limit_kib: Option<u32>,
+    /// How many queued deletes an SFTP delete sends as one recursive server
+    /// command, clamped to [`SFTP_DELETE_COMMAND_THRESHOLD_RANGE`].
+    pub sftp_delete_command_threshold: Option<u32>,
     /// The program that opens an SFTP file for editing, trimmed; empty means
     /// the operating system's default.
     pub sftp_external_editor: Option<String>,
@@ -105,6 +110,9 @@ impl GeneralSettingsEdit {
         }
         if let Some(limit) = self.sftp_download_limit_kib {
             config.sftp_download_limit_kib = clamp_bandwidth_limit(limit);
+        }
+        if let Some(threshold) = self.sftp_delete_command_threshold {
+            config.sftp_delete_command_threshold = clamp_delete_command_threshold(threshold);
         }
         if let Some(editor) = self.sftp_external_editor.as_deref() {
             config.sftp_external_editor = js_trim(editor).to_owned();
@@ -177,6 +185,13 @@ impl GeneralSettingsEdit {
                 fields,
                 "sftp_download_limit_kib",
                 &clamp_bandwidth_limit(limit),
+            )?;
+        }
+        if let Some(threshold) = self.sftp_delete_command_threshold {
+            insert(
+                fields,
+                "sftp_delete_command_threshold",
+                &clamp_delete_command_threshold(threshold),
             )?;
         }
         if let Some(editor) = self.sftp_external_editor.as_deref() {
@@ -288,6 +303,15 @@ fn clamp_bandwidth_limit(value: u32) -> u32 {
     value.min(MAX_BANDWIDTH_LIMIT_KIB)
 }
 
+/// The delete queue size an edit asks for, kept within the accepted range so a
+/// stored value the page cannot show never reaches the engine.
+fn clamp_delete_command_threshold(value: u32) -> u32 {
+    value.clamp(
+        *SFTP_DELETE_COMMAND_THRESHOLD_RANGE.start(),
+        *SFTP_DELETE_COMMAND_THRESHOLD_RANGE.end(),
+    )
+}
+
 /// The stored start directory for `value`, or an error naming the choices.
 fn normalize_start_directory(value: &str) -> Result<&'static str, String> {
     normalize_sftp_start_directory(Some(value))
@@ -369,6 +393,7 @@ mod tests {
                 sftp_transfer_parallelism: Some(8),
                 sftp_upload_limit_kib: Some(512),
                 sftp_download_limit_kib: Some(0),
+                sftp_delete_command_threshold: Some(400),
                 sftp_external_editor: Some("  code --wait  ".to_string()),
                 zmodem_auto_detect_enabled: Some(false),
                 zmodem_download_directory: Some("  /tmp/zmodem  ".to_string()),
@@ -391,6 +416,7 @@ mod tests {
         assert_eq!(reloaded.sftp_transfer_parallelism, 8);
         assert_eq!(reloaded.sftp_upload_limit_kib, 512);
         assert_eq!(reloaded.sftp_download_limit_kib, 0);
+        assert_eq!(reloaded.sftp_delete_command_threshold, 400);
         assert_eq!(reloaded.sftp_external_editor, "code --wait");
         assert!(!reloaded.zmodem_auto_detect_enabled);
         assert_eq!(reloaded.zmodem_download_directory, "/tmp/zmodem");
@@ -660,6 +686,51 @@ mod tests {
         assert_eq!(reloaded.sftp_transfer_parallelism, 16);
         assert_eq!(reloaded.sftp_upload_limit_kib, MAX_BANDWIDTH_LIMIT_KIB);
         assert_eq!(reloaded.sftp_download_limit_kib, 256);
+        fs::remove_file(path).expect("remove config");
+    }
+
+    #[test]
+    fn the_delete_command_threshold_is_clamped() {
+        for (asked, expected) in [
+            (0_u32, 1_u32),
+            (300, 300),
+            (10_000, 10_000),
+            (20_000, 10_000),
+            (u32::MAX, 10_000),
+        ] {
+            let mut config = AppConfig::default();
+            GeneralSettingsEdit {
+                sftp_delete_command_threshold: Some(asked),
+                ..GeneralSettingsEdit::default()
+            }
+            .apply_to_config(&mut config)
+            .expect("clamped edit");
+
+            assert_eq!(
+                config.sftp_delete_command_threshold, expected,
+                "asked {asked}"
+            );
+        }
+    }
+
+    #[test]
+    fn saving_the_delete_command_threshold_round_trips() {
+        let (path, _) = seeded(&AppConfig::default());
+
+        save_at(
+            &path,
+            &GeneralSettingsEdit {
+                sftp_delete_command_threshold: Some(500),
+                ..GeneralSettingsEdit::default()
+            },
+        )
+        .expect("threshold save");
+
+        let saved = fs::read_to_string(&path).expect("read config");
+        let fields: Fields = serde_json::from_str(&saved).expect("parse config fields");
+        assert_eq!(fields["sftp_delete_command_threshold"].get(), "500");
+        let reloaded = crate::config::load_config_at(&path).expect("reload config");
+        assert_eq!(reloaded.sftp_delete_command_threshold, 500);
         fs::remove_file(path).expect("remove config");
     }
 }
