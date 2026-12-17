@@ -174,6 +174,14 @@ impl TerminalView {
         })
         .detach();
         cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.focus_before_window_deactivation = view.focus_handle.is_focused(window);
+            } else if view.focus_before_window_deactivation
+                && !view.focus_handle.is_focused(window)
+                && window.focused(cx).is_none()
+            {
+                window.focus(&view.focus_handle, cx);
+            }
             let focused = window.is_window_active() && view.focus_handle.is_focused(window);
             view.focus_changed(focused, window, cx);
         })

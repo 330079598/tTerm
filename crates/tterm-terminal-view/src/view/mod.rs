@@ -279,6 +279,8 @@ pub struct TerminalView {
     drop_text: Option<paste::DropText>,
     consumed_keys: HashSet<String>,
     input_focused: bool,
+    /// Whether this view owned keyboard focus when its window lost activation.
+    focus_before_window_deactivation: bool,
     input_observed: bool,
     input_origin: Option<Point<Pixels>>,
     pointer: pointer::PointerState,
@@ -349,6 +351,7 @@ impl TerminalView {
             drop_text: config.drop_text,
             consumed_keys: HashSet::new(),
             input_focused: false,
+            focus_before_window_deactivation: false,
             input_observed: false,
             input_origin: None,
             pointer: pointer::PointerState::default(),

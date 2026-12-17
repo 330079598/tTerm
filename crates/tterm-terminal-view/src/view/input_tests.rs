@@ -5,7 +5,7 @@ use super::{TerminalView, TerminalViewConfig};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext, Context, Entity, InputEvent, KeyDownEvent, Keystroke,
-    TestAppContext, Window,
+    TestAppContext, VisualTestContext, Window,
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use tterm_terminal::{
@@ -303,4 +303,17 @@ fn paste_gate_holds_text_until_the_dialog_delivers_it(cx: &mut TestAppContext) {
     assert!(!request.bracketed);
     cx.update(|cx| (request.delivery)(cx, "approved\r"));
     assert_eq!(&*h.bytes.borrow(), b"approved\r");
+}
+
+#[gpui_kit::test]
+fn window_reactivation_restores_terminal_focus(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.update(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    h.update(cx, |view, window, cx| window.focus(&view.focus_handle, cx));
+    let mut visual = VisualTestContext::from_window(h.window, cx);
+    visual.deactivate_window();
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    assert!(h.update(cx, |view, window, _| view.focus_handle.is_focused(window)));
 }
