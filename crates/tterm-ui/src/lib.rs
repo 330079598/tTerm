@@ -1,10 +1,7 @@
-//! The interface toolkit of the GPUI client: design tokens now, and the
-//! components that replace `src/components/ui` from P0-24 on.
+//! The interface toolkit of the GPUI client: design tokens and components.
 //!
 //! `crates/tterm-ui/tokens.json` is the source of the design tokens, and the constants
-//! under [`tokens`] are generated from it. The React frontend still keeps its
-//! own copy at `src/styles/tokens.json`; until that client is removed the two
-//! files must hold the same values. GPUI conversions live under [`tokens::gpui`]
+//! under [`tokens`] are generated from it. GPUI conversions live under [`tokens::gpui`]
 //! and receive interface scale and alpha at each call site.
 
 pub mod components;

@@ -21,7 +21,10 @@ if args.seconds < 2:
 args.output.parent.mkdir(parents=True, exist_ok=True)
 system = platform.system().lower()
 if system not in ("darwin", "linux"):
-    raise SystemExit("Use collect-windows.ps1 on Windows")
+    raise SystemExit(
+        "This collector supports macOS and Linux only; Windows collection "
+        "lives in the pre-migration tree at commit e8151d61."
+    )
 known = {args.pid}
 samples = []
 start = time.monotonic()

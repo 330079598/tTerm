@@ -2,49 +2,46 @@
 
 Thanks for helping out. Issues and pull requests are both welcome.
 
-The rules for changing the code (size limits, where code goes, Rust and
-TypeScript conventions, commit messages) live in [AGENTS.md](./AGENTS.md). They
-apply to people and coding agents alike, so read it before your first pull
-request.
+The rules for changing the code (size limits, where code goes, Rust conventions,
+commit messages) live in [AGENTS.md](./AGENTS.md). They apply to people and
+coding agents alike, so read it before your first pull request.
 
 ## Prerequisites
 
-- Use the current Node.js LTS (as in CI). The test dependencies do not support Node.js 20.
-- pnpm 9. Use pnpm, not npm or yarn.
-- Rust via rustup. The workspace pins the compiler, rustfmt and Clippy in `rust-toolchain.toml`.
-- The [Tauri 2 system dependencies](https://tauri.app/start/prerequisites/) for your platform:
-  - **Windows**: Microsoft C++ Build Tools
-  - **macOS**: Xcode Command Line Tools
-  - **Linux**: WebKitGTK, OpenSSL, AppIndicator and the other Tauri packages
+- Use the current Node.js LTS (as in CI).
+- Use pnpm 11, not npm or yarn.
+- Rust via rustup. `rust-toolchain.toml` pins the compiler, rustfmt and Clippy.
+- **Windows**: Microsoft C++ Build Tools.
+- **macOS**: Xcode Command Line Tools.
+- **Linux**: the GPUI build libraries listed in
+  `crates/tterm-gpui/README.md`; CI installs the same packages in
+  `.github/workflows/check.yml`.
+
+The Tauri CLI is installed by `pnpm install`, but it is not the application
+build tool. It remains only for updater signing (`pnpm tauri signer sign`) and
+for regenerating the bundle icons (`pnpm icons:update`).
 
 ## Build and run
 
 ```bash
 pnpm install
-pnpm tauri:dev
+cargo run -p tterm-gpui
 ```
 
-`pnpm tauri:dev` runs the app as `tTerm Dev` (`com.stone.tTerm.dev`), so it can
-run next to an installed tTerm and keeps its own database, settings and WebView
-storage.
+On macOS, `.cargo/config.toml` runs the app through
+`scripts/macos-dev-bundle.sh`, which creates the isolated
+`tTerm GPUI Dev.app` bundle with the `com.stone.tTerm.gpui-dev`
+identity. Linux and Windows run the binary from `target/debug` directly.
 
-On Linux, if the Wayland backend exits with a GDK protocol error or WebKitGTK
-reports GBM buffer errors, use the XWayland-compatible command instead. It runs
-the app with `GDK_BACKEND=x11` and disables WebKitGTK's DMABUF renderer, and it
-needs XWayland installed.
+To build the release binary:
 
 ```bash
-pnpm tauri:dev:linux
+cargo build --release -p tterm-gpui
 ```
 
-To build the desktop app:
-
-```bash
-pnpm tauri build
-```
-
-Tauri writes the platform bundles under `target`, the workspace's output
-directory at the repository root.
+The installers are built by the platform scripts in `scripts/packaging/gpui/`;
+see [their README](./scripts/packaging/gpui/README.md) for the pinned
+`cargo-packager` version and the macOS signing and notarization variables.
 
 ## Checks
 
@@ -53,7 +50,7 @@ Every change must pass these. CI runs the same ones in
 and macOS.
 
 ```bash
-pnpm lint && pnpm format:check && pnpm check:tokens && pnpm typecheck && pnpm test && pnpm check:size
+pnpm check:tokens && pnpm check:size && pnpm test
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 node scripts/perf/gpui-release-frame-budget.mjs
 ```
@@ -70,37 +67,30 @@ a fixture is renamed or missing, an evidence line is absent or malformed, only
 one measurement runs, the deadline is missed, or an assertion fails. See
 [decision 020](./docs/gpui-migration/decisions/020-independent-frame-and-throughput-measurements.md).
 
-Don't silence a failing check to get it green: no `--no-verify`, no
-`eslint-disable`, no blanket `#[allow]`, and no raising a size limit or a
-baseline entry. [AGENTS.md](./AGENTS.md) explains the file and function size
-limits and how to split a file that is already too big.
+Don't silence a failing check to get it green: no `--no-verify`, no blanket
+`#[allow]`, and no raising a size limit or a baseline entry.
+[AGENTS.md](./AGENTS.md) explains the file and function size limits and how to
+split a file that is already too big.
 
 ## Scripts
 
 ```bash
-pnpm dev              # Frontend dev server only
-pnpm build            # Build frontend assets
-pnpm preview          # Preview the frontend build
-pnpm tauri:dev        # Run the app (separate tTerm Dev identity and data)
-pnpm tauri:dev:linux  # Run the app on Linux through XWayland
-pnpm tauri build      # Build the desktop app
-pnpm test             # Frontend, parity tooling and migration contract tests
-pnpm lint             # ESLint
-pnpm lint:fix         # ESLint with automatic fixes
-pnpm format           # Format with Prettier
-pnpm format:check     # Check formatting
-pnpm typecheck        # TypeScript type check
-pnpm check:size       # File size limits
-pnpm check:tokens     # Theme stylesheet and tterm-ui constants match tokens.json
-pnpm tokens:generate  # Regenerate them from src/styles/tokens.json
-pnpm themes:update    # Refresh the theme library from iTerm2-Color-Schemes
-pnpm licenses         # Regenerate the third-party license list
+pnpm test                # Script, migration, performance and release tooling tests
+pnpm check:size          # File size limits
+pnpm check:tokens        # tterm-ui constants match tokens.json
+pnpm tokens:generate     # Regenerate them from crates/tterm-ui/tokens.json
+pnpm themes:update       # Refresh the theme library from iTerm2-Color-Schemes
+pnpm icons:update        # Regenerate the app, mascot and bundle icons
+pnpm package:windows:inno  # Build the local Windows self-test installer
 ```
+
+The Tauri CLI is used only by `pnpm icons:update` and the release signing step.
 
 ## How tTerm is built
 
-The frontend calls Rust commands through Tauri `invoke`. Local terminals run on
-`portable-pty`; SSH and SFTP run on `russh` and `russh-sftp`.
+The application is the GPUI client in `crates/tterm-gpui/`, drawn with
+`gpui-kit`. The terminal model is built on `alacritty_terminal`; local terminals use
+`portable-pty`, and SSH and SFTP use `russh` and `russh-sftp`.
 
 Settings stay in `config.json`. Everything else (connections, tunnels, known
 hosts, commands, custom themes, the restored session, backup and sync settings,
@@ -111,61 +101,59 @@ password.
 
 ### Tech stack
 
-- **Frontend**: React 19, TypeScript, Vite, TanStack Router, xterm.js (WebGL and
-  Canvas renderers), CodeMirror 6, dnd-kit, i18next, Radix UI, lucide-react,
-  Tailwind CSS 4
-- **Backend**: Tauri 2, Rust, Tokio, portable-pty, russh, russh-sftp, SQLite
-  (rusqlite), keyring, aes-gcm, argon2, zeroize
+- **UI**: Rust, GPUI through `gpui-kit`, `alacritty_terminal`, `tterm-terminal-view`
+- **Backend**: Rust, Tokio, `portable-pty`, `russh`, `russh-sftp`, SQLite
+  (`rusqlite`), keyring, `aes-gcm`, `argon2`, `zeroize`
+- **Tooling**: Node.js LTS and pnpm 11 for scripts, `cargo-packager` 0.11.8
+  for release packaging
 
 ### Project structure
 
 ```text
 .
-├── src/                      # React frontend
-│   ├── components/           # Terminal, SFTP, tunnels, broadcast, settings, theme and UI components
-│   ├── contexts/             # Global config, theme, keymap and transfer state
-│   ├── hooks/                # Hooks shared by more than one feature
-│   ├── i18n/                 # English and Chinese locale resources
-│   ├── lib/                  # Pure logic with no React, each module with its own tests
-│   ├── routes/               # TanStack Router pages
-│   └── types/                # Types shared across features
-├── src-tauri/src/            # Tauri commands, startup and desktop adapters
 ├── crates/
-│   ├── tterm-core/src/       # Shared domain logic (SSH, SFTP, SQLite, backup, sync, etc.)
-│   ├── tterm-platform/       # Native platform adapters
-│   ├── tterm-gpui/           # GPUI desktop client
-│   ├── tterm-terminal/       # Terminal model
+│   ├── tterm-gpui/           # GPUI application: windows, panes, settings
+│   ├── tterm-core/           # Domain, PTY, SSH, SFTP, tunnels, backup, sync, database
+│   ├── tterm-ui/             # Shared GPUI widgets and design tokens
+│   ├── tterm-terminal/       # Framework-free Terminal model
 │   ├── tterm-terminal-view/  # GPUI terminal rendering and input
-│   ├── tterm-ui/             # Shared GPUI components
-│   └── tterm-parity/         # Visual comparison tooling
+│   └── tterm-platform/       # Native platform capabilities behind traits
 ├── docs/                     # Documentation and screenshots
-└── scripts/                  # Size check, theme and license generators
+├── scripts/                  # Size, token, theme, packaging and performance tooling
+└── .github/workflows/        # CI and release workflows
 ```
 
 ### Things to watch
 
-- Frontend interactions should hold up with many tabs, split panes and
+- Interactions in the GPUI client should hold up with many tabs, split panes and
   transfers running at once.
-- Rust commands should return errors the user can act on, since the UI shows
+- Rust functions should return errors the user can act on, since the UI shows
   them as they are.
 - File transfers should expose progress, cancellation and failure states.
 - Password, key and host-fingerprint flows must stay local, safe and explicit.
 - New persisted data needs a database migration
   (`crates/tterm-core/src/db/migrations.rs`) and must be covered by backup and import.
-- User-facing text goes through i18next, with every key in both
-  `src/i18n/locales/en.json` and `src/i18n/locales/zh.json`.
+- User-facing text uses the shared catalogue; every key must exist in both
+  `crates/tterm-core/assets/locales/en.json` and
+  `crates/tterm-core/assets/locales/zh.json`.
+- Blocking file, database, keychain or crypto work must not run on the UI
+  thread; see [AGENTS.md](./AGENTS.md).
 
 For how ZMODEM works and how to run its integration tests against real
 `lrzsz`, see [docs/zmodem.md](./docs/zmodem.md#implementation).
 
 ## Releases
 
-GitHub Actions builds the releases:
+GitHub Actions builds and publishes releases:
 
-- **release-main.yml** runs on `v*` tag pushes or manual dispatch. It builds
-  macOS (Apple Silicon and Intel), Ubuntu 24.04 and Windows, and publishes a
-  non-draft GitHub release.
-- **release-dev-beta.yml** runs on pushes to `dev-beta` and builds beta
-  pre-releases for the Beta Dev update channel.
-- **sync-release-notes.yml** is started by hand and copies release notes into
-  a channel's updater manifest.
+- **release-gpui.yml** is started by hand. It builds macOS (Apple Silicon and
+  Intel), Windows x64 and Linux x64, verifies the package set and updater
+  signatures, and publishes an isolated GPUI prerelease. It never touches the
+  Tauri release channels.
+- **sync-release-notes.yml** runs on release edits or by hand and copies
+  release notes into a channel's updater manifest.
+- **check.yml** runs the checks above; **sudo-mode.yml** runs the real-host sudo
+  and SFTP tests.
+
+The packaging contract, signing variables and updater manifest names are in
+`scripts/packaging/gpui/README.md` and `.github/workflows/release-gpui.yml`.

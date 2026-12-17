@@ -3,8 +3,9 @@
 All bytes were constructed for this test. No application, PTY, real session log,
 connection, credential or user data is used. `session.bin` is the permitted
 synthetic replacement for a timed tTerm recording. It follows the replay IPC
-format in `src/lib/terminalLogReplay.ts` and
-`src-tauri/src/session_log/library.rs`, rather than the on-disk JSONL envelope:
+format in `crates/tterm-terminal/tests/support/recording.rs` and
+`crates/tterm-core/src/session_log/library.rs`, rather than the on-disk JSONL
+envelope:
 
 - Output: kind `0`, little-endian `u64` elapsed microseconds, `u32` byte count, bytes.
 - Resize: kind `1`, little-endian `u64` elapsed microseconds, `u16` columns, `u16` rows.
@@ -13,17 +14,25 @@ format in `src/lib/terminalLogReplay.ts` and
 From the repository root:
 
 ```sh
-node scripts/terminal-reference/generate.mjs --check
-cargo test --workspace --test replay -- --nocapture
-cargo run --workspace --example terminal_replay -- session --original
-cargo run --workspace --example terminal_replay -- attributes --fast --screenshot target/replay.png
+cargo test -p tterm-terminal --test replay -- --nocapture
+cargo run -p tterm-gpui --example terminal_replay -- session --original
+cargo run -p tterm-gpui --example terminal_replay -- attributes --fast --screenshot target/replay.png
 ```
 
-`generate.mjs` without `--check` regenerates `.bin`, `.ansi` and `.screen` from
+The fixtures were generated from the Tauri tree before the GPUI migration. To
+check or regenerate them, run the generator from commit `e8151d61`:
+
+```sh
+node scripts/terminal-reference/generate.mjs --check
+```
+
+Without `--check` it regenerates `.bin`, `.ansi` and `.screen` from
 `scripts/terminal-reference/fixtures.mjs`. It requires the installed xterm 6.0.0,
 SerializeAddon 0.14.0 and Unicode11Addon 0.9.0; versions are checked. It constructs
 Terminal in Node, never calls `open()` and starts no application or DOM. Unicode
-11 matches Tauri's `openTerminal.ts`. No dependency is installed or changed.
+11 matched that tree's `openTerminal.ts`. No dependency is installed or changed.
+The checked-in fixtures remain authoritative on this branch, which only tests
+and replays them.
 
 `.ansi` is SerializeAddon's final serialization (`scrollback: 0`). `.screen`
 is the authoritative semantic sidecar: the serializer does not retain OSC 8

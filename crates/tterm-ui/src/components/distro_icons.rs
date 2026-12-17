@@ -1,11 +1,9 @@
 //! The distribution icons the server monitor draws.
 //!
 //! The SVG files live in `crates/tterm-ui/assets/distro-icons/`, and this module embeds them at
-//! build time so the GPUI client needs no asset directory at runtime. While the
-//! React client is still built it keeps its own copy under
-//! `public/assets/distro-icons/`; the two directories hold the same files. The
-//! test below reads this crate's directory and fails when a file is not listed
-//! here, so a new distribution cannot be added without its icon.
+//! build time so the GPUI client needs no asset directory at runtime. The test
+//! below reads this crate's directory and fails when a file is not listed here,
+//! so a new distribution cannot be added without its icon.
 //!
 //! The keys are the slugs `tterm_core::distro::DistroId::as_str` returns, which
 //! `distro_icon_src` turns into `/assets/distro-icons/<slug>.svg`. This crate

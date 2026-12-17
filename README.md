@@ -280,4 +280,4 @@ If tTerm is useful to you, a ⭐ on GitHub helps other people find it.
 
 [MIT](./LICENSE)
 
-The theme library comes from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes) (MIT, see `src/assets/themes/LICENSE`); each theme belongs to its author, credited in `src/assets/themes/CREDITS.md`.
+The theme library comes from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes) (MIT, see `crates/tterm-core/assets/themes/LICENSE`); each theme belongs to its author, credited in `crates/tterm-core/assets/themes/CREDITS.md`.

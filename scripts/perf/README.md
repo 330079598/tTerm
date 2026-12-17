@@ -2,6 +2,8 @@
 
 脚本只驱动本地终端，不连接 SSH，不修改应用代码或依赖。Windows 上即使负载由 WSL 执行，显示路径仍为 Windows ConPTY → Tauri IPC → xterm.js → WebView2；不能标成 Linux 原生结果。
 
+本文记录迁移前 Tauri 客户端的基线。构建、Windows 隔离启动与采集脚本只存在于提交 `e8151d61`；当前分支保留 `workload.sh`、`collect-unix.py`、`collect-macos.sh`、`collect-linux.sh` 及 `summarize.mjs`、`frames.mjs`、`archive.mjs` 的复算路径。当前 GPUI 的发布门禁用 `node scripts/perf/gpui-release-frame-budget.mjs`（决策 020），不是本文的历史采集流程。
+
 ## 固定条件与负载
 
 用同一 release 二进制、同一显示器和电源设置、相同字体与字号、窗口客户区、回滚行数连续跑两轮。每次只保留一个前台窗口；关闭 DevTools 面板，通过 CDP 保存 trace。记录系统缩放、屏幕刷新率、GPU、渲染器、透明度和背景任务。空闲窗口的光标闪烁保持配置不变。
@@ -17,9 +19,9 @@
 
 负载 `.started` / `.done` 文件记录 UTC 完成证据。输出负载采样窗口为启动前后共 40 秒，包含启动和尾部排空；`cat` 的持续时间由文件大小和背压决定。报告必须记录实际窗口及是否看到完成标记。吞吐量与帧耗时是不同指标，不用生产者退出时间代替可见绘制完成时间。
 
-## Windows 隔离与采集
+## Windows 隔离与采集（历史步骤，`e8151d61`）
 
-在仓库根用 PowerShell 7：
+以下步骤在迁移前的 Tauri 客户端上运行。脚本已随旧客户端移除；需要重采历史基线时，从 `e8151d61` 的检出执行（例如 `git worktree add ../tTerm-perf e8151d61`），并在该检出根目录用 PowerShell 7：
 
 ```powershell
 pnpm tauri build --no-bundle --config '{"identifier":"com.stone.tTerm.perf"}'

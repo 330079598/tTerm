@@ -1,5 +1,4 @@
-# `cargo run` (and so `tauri dev`) starts tTerm, and `cargo run -p tterm-gpui`
-# starts the GPUI prototype, from inside an app bundle on macOS, where
-# notifications work; see the script.
+# On macOS, `cargo run -p tterm-gpui` starts the GPUI app from inside an
+# app bundle, where notifications work; see the script.
 [target.'cfg(target_os = "macos")']
 runner = "scripts/macos-dev-bundle.sh"

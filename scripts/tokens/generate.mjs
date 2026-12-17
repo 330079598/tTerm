@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Generates the Rust token constants from crates/tterm-ui/tokens.json, the
-// design tokens the GPUI client draws with. The React client still has its own
-// copy at src/styles/tokens.json.
+// design tokens the GPUI client draws with.
 //
 //   node scripts/tokens/generate.mjs          rewrite the generated files
 //   node scripts/tokens/generate.mjs --check  fail when they are out of date

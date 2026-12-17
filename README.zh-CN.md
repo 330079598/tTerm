@@ -278,4 +278,4 @@
 
 [MIT](./LICENSE)
 
-主题库来自 [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes)（MIT，见 `src/assets/themes/LICENSE`），各主题版权归原作者所有，署名见 `src/assets/themes/CREDITS.md`。
+主题库来自 [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes)（MIT，见 `crates/tterm-core/assets/themes/LICENSE`），各主题版权归原作者所有，署名见 `crates/tterm-core/assets/themes/CREDITS.md`。

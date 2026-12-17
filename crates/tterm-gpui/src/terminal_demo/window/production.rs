@@ -52,7 +52,9 @@ pub(crate) fn run_window(
         // stops with the same standalone window a failed database gets.
         run_startup_error_window(StartupFailure {
             kind: StartupFailureKind::Runtime,
-            message: format!("Failed to load translations from src/i18n/locales: {error}"),
+            message: format!(
+                "Failed to load translations from crates/tterm-core/assets/locales: {error}"
+            ),
             data_dir: Some(services.shared.paths.data_dir.clone()),
             log_dir: Some(services.shared.paths.log_dir.clone()),
         });
