@@ -17,6 +17,7 @@ use gpui_kit::{AnyWindowHandle, App, Entity, EntityId, Keystroke};
 use tokio::sync::mpsc::{Sender, channel};
 
 use super::window::Prototype;
+use crate::locale::LocaleGlobal;
 
 mod protocol;
 use protocol::{Command, MAX_REQUEST_BYTES, parse_request};
@@ -206,7 +207,9 @@ fn handle_request(
         }
         Command::Close => {
             let result = handle.update(cx, |_, window, app| {
-                prototype.update(app, |prototype, cx| prototype.request_close(window, cx));
+                prototype.update(app, |prototype, cx| {
+                    prototype.request_automation_close(window, cx)
+                });
             });
             match result {
                 Ok(()) => AutomationResponse::ok(),
@@ -214,10 +217,13 @@ fn handle_request(
             }
         }
         Command::Key(key) => dispatch_keys(handle, prototype.entity_id(), vec![key], cx),
-        Command::Language(language) => {
-            prototype.update(cx, |prototype, cx| prototype.set_language(language, cx));
-            AutomationResponse::ok()
-        }
+        Command::Language(language) => match LocaleGlobal::get(cx) {
+            Some(locale) => {
+                locale.update(cx, |locale, cx| locale.set_language(language, cx));
+                AutomationResponse::ok()
+            }
+            None => AutomationResponse::error("the window has no locale"),
+        },
         Command::Text(text) => {
             let keys = text
                 .chars()

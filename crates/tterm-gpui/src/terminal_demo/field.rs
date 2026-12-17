@@ -18,7 +18,7 @@ use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::ssh::host_key_policy;
 
 use super::command::CommandSpec;
-use super::runtime;
+use super::runtime::{self, GpuiRuntime, Startup};
 use super::window::{self, Prototype};
 use crate::check_instance;
 
@@ -81,7 +81,19 @@ pub(super) fn run(password: Zeroizing<String>, output: Option<PathBuf>) -> Resul
     isolate_home(&identifier)?;
     let output = prepare_output(output)?;
 
-    let mut runtime = runtime::start()?;
+    // A field run opens one saved profile like `--ssh`, so it is disposable
+    // and must not forward its request to an instance that would not run it.
+    let runtime = match runtime::start(false) {
+        Ok(Startup::Ready(runtime)) => *runtime,
+        Ok(Startup::Forwarded) => {
+            return Err(
+                "The field run was forwarded to another instance; it needs the numbered test instance."
+                    .to_string(),
+            );
+        }
+        Ok(Startup::Failed(failure)) => return Err(failure.message),
+        Err(error) => return Err(error),
+    };
     let profile = check_instance::field_profile()?;
     check_instance::require_pinned_host(&profile)?;
     host_key_policy::require_pinned()?;
@@ -94,16 +106,23 @@ pub(super) fn run(password: Zeroizing<String>, output: Option<PathBuf>) -> Resul
     let command = CommandSpec::SshProfile {
         selector: profile.id,
     };
-    window::production::run_window(
-        command,
-        runtime.services,
-        runtime.events,
-        runtime.bridge.take(),
-    );
+    let GpuiRuntime {
+        services,
+        events,
+        bridge,
+        startup_warnings,
+        _runtime,
+        _instance,
+        _client_lock,
+    } = runtime;
+    window::production::run_window(command, services, events, bridge, startup_warnings);
     ARMED.store(false, Ordering::SeqCst);
     clear_password();
     verify_report(report_directory.as_deref())?;
-    drop(runtime._runtime);
+    drop(_runtime);
+    // Stop the runtime and release the guards in the production launch's order.
+    drop(_client_lock);
+    drop(_instance);
     Ok(())
 }
 

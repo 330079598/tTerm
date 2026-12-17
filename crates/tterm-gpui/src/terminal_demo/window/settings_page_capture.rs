@@ -112,7 +112,7 @@ pub(crate) fn capture_headlessly(output: &Path, reference: &Path) -> Result<(), 
                         vec!["SF Mono".into(), "Menlo".into(), "JetBrains Mono".into()],
                         cx,
                     );
-                    page.open(window, cx);
+                    page.open_for_capture(window, cx);
                 });
                 entities = Some((page.clone(), locale.clone()));
                 cx.new(|_| CaptureView { page })

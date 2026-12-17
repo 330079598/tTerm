@@ -32,6 +32,13 @@ impl ThemeSetting {
         cx.notify();
     }
 
+    /// Opens the bundled library from the headless gallery capture, which
+    /// drives the setting without the route's keyboard path.
+    #[cfg(all(debug_assertions, feature = "automation"))]
+    pub(crate) fn open_library_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_library(window, cx);
+    }
+
     /// Closes the library and restores the saved theme. Returns whether the
     /// library was open and could be closed.
     pub(super) fn close_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

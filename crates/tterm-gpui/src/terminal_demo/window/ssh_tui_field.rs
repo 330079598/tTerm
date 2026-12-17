@@ -153,7 +153,7 @@ async fn drive(
     }
     let _ = driver.handle.update(cx, |_, window, app| {
         prototype.update(app, |prototype, cx| {
-            prototype.request_close(window, cx);
+            prototype.request_automation_close(window, cx);
         });
     });
 }
@@ -597,7 +597,7 @@ fn fail_start(handle: AnyWindowHandle, prototype: &Entity<Prototype>, cx: &mut A
     eprintln!("tterm-gpui field: {error}");
     let _ = handle.update(cx, |_, window, app| {
         prototype.update(app, |prototype, cx| {
-            prototype.request_close(window, cx);
+            prototype.request_automation_close(window, cx);
         });
     });
 }

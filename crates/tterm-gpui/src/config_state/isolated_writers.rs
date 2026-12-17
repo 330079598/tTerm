@@ -13,7 +13,9 @@ use tterm_core::config::local_shells_file::{SavedLocalShells, SavedShellLists};
 use tterm_core::config::terminal_font_file::SavedTerminalFont;
 use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::workspace::local_shells::default_shell::default_shell_updates;
-use tterm_core::workspace::local_shells::types::{DefaultShellSettings, LocalShellChoice};
+#[cfg(test)]
+use tterm_core::workspace::local_shells::types::DefaultShellSettings;
+use tterm_core::workspace::local_shells::types::LocalShellChoice;
 
 #[cfg(test)]
 use super::LocalShellsWriter;

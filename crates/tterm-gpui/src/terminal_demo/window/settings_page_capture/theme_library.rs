@@ -112,7 +112,7 @@ pub(crate) fn capture_headlessly(output: &Path) -> Result<(), String> {
                         vec!["SF Mono".into(), "Menlo".into(), "JetBrains Mono".into()],
                         cx,
                     );
-                    page.open(window, cx);
+                    page.open_for_capture(window, cx);
                 });
                 page_slot = Some(page.clone());
                 cx.new(|_| CaptureView { page })
@@ -192,7 +192,9 @@ fn capture_gallery(
     );
     context
         .update_window(window, |_, window, cx| {
-            theme_setting.update(cx, |setting, cx| setting.open_library(window, cx));
+            theme_setting.update(cx, |setting, cx| {
+                setting.open_library_for_capture(window, cx)
+            });
             let _ = window.draw(cx);
         })
         .map_err(|error| format!("could not open the theme library: {error}"))?;
