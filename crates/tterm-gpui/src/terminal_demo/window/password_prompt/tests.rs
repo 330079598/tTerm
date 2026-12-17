@@ -30,7 +30,8 @@ use super::controller::{
 };
 use super::layout::{
     FeedbackLayout, PROMPT_BAR_HEIGHT, PROMPT_BAR_INSET, PromptBarPlacement, SurfaceRect,
-    after_cursor, feedback_layout, prompt_bar_placement, prompt_input_rect, text_cells,
+    after_cursor, feedback_layout, prompt_bar_placement, prompt_bar_size, prompt_input_rect,
+    text_cells,
 };
 use super::{AttachOptions, attach_password_prompt_with_backend};
 use crate::broadcast::BROADCAST_DIALOG_CONFIRM_ID;
@@ -205,9 +206,32 @@ fn the_input_rect_takes_in_a_floating_chip() {
 
 #[test]
 fn the_bar_stays_bottom_right_while_the_prompt_line_is_clear() {
-    // The cursor sits at x 256 and the bar starts at 800 - 12 - 320 = 468.
+    let size = prompt_bar_size(800.0, false);
+    assert_eq!(size.width, 480.0);
+    assert!(!size.stacked);
     assert_eq!(
-        prompt_bar_placement(box_at(24, 360.0), 0),
+        prompt_bar_placement(box_at(24, 360.0), 0, &size),
+        PromptBarPlacement::BottomRight
+    );
+}
+
+#[test]
+fn a_narrow_split_moves_the_second_row_clear_of_the_cursor() {
+    let cursor = CursorCellBox {
+        content_width: 320.0,
+        ..box_at(10, 300.0)
+    };
+    let size = prompt_bar_size(cursor.content_width, false);
+    assert_eq!(size.width, 320.0 - 2.0 * PROMPT_BAR_INSET);
+    assert!(size.stacked);
+    assert_eq!(
+        prompt_bar_placement(cursor, 0, &size),
+        PromptBarPlacement::TopRight
+    );
+    let rejected = prompt_bar_size(cursor.content_width, true);
+    assert!(!rejected.stacked);
+    assert_eq!(
+        prompt_bar_placement(cursor, 0, &rejected),
         PromptBarPlacement::BottomRight
     );
 }
@@ -224,6 +248,7 @@ fn the_bar_moves_top_right_when_it_would_cover_the_prompt_line() {
                 ..box_at(0, 380.0)
             },
             3,
+            &prompt_bar_size(800.0, false),
         ),
         PromptBarPlacement::TopRight
     );
@@ -236,7 +261,7 @@ fn the_bar_stays_bottom_right_when_the_top_covers_the_line_too() {
         ..box_at(24, 10.0)
     };
     assert_eq!(
-        prompt_bar_placement(short, 0),
+        prompt_bar_placement(short, 0, &prompt_bar_size(short.content_width, false)),
         PromptBarPlacement::BottomRight
     );
 }
@@ -882,6 +907,10 @@ fn the_available_bar_fills_through_the_command_backend(cx: &mut TestAppContext) 
         ),
         "the lookup answer offers the password"
     );
+    for id in [FILL_ID, DISMISS_ID] {
+        let bounds = visual.debug_bounds(id).expect("the action is visible");
+        assert!(bounds.size.height >= gpui_kit::px(28.0));
+    }
     assert!(click(visual, FILL_ID), "the fill button is on screen");
     let (expected_tab_id, expected_nonce) = session_tab_id(&root, visual);
     let writes = backend.writes();

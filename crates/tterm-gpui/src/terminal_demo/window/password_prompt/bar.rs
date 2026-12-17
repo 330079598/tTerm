@@ -20,9 +20,7 @@ use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::Prototype;
-use super::layout::{
-    PROMPT_BAR_HEIGHT, PROMPT_BAR_INSET, PROMPT_BAR_WIDTH, PromptBarPlacement, prompt_bar_placement,
-};
+use super::layout::{PROMPT_BAR_INSET, PromptBarPlacement, prompt_bar_placement, prompt_bar_size};
 use crate::terminal_demo::window::connection_progress::connection_display;
 
 /// The bar's root, which the tests read back.
@@ -49,18 +47,28 @@ impl Prototype {
             .binding
             .as_ref()
             .and_then(|binding| binding.sftp_connection());
-        let placement = tab
-            .view
-            .read(cx)
-            .cursor_cell_box()
-            .map_or(PromptBarPlacement::BottomRight, |cursor| {
-                prompt_bar_placement(cursor, tab.password_prompt.typed_marks().unwrap_or(0))
-            });
+        let cursor = tab.view.read(cx).cursor_cell_box();
+        let size = prompt_bar_size(cursor.map_or(320.0, |cell| cell.content_width), rejected);
+        let placement = cursor.map_or(PromptBarPlacement::BottomRight, |cursor| {
+            prompt_bar_placement(
+                cursor,
+                tab.password_prompt.typed_marks().unwrap_or(0),
+                &size,
+            )
+        });
         let (title, description) = bar_text(self, cx, &state, connection.as_ref())?;
-        let shortcut = self.fill_shortcut();
-        let fill_label = self.saved_password_text(cx, keys::connection::SUDO_AUTOFILL_FILL);
+        let details = format!("{title}\n{description}");
         let dismiss_label = self.saved_password_text(cx, keys::connection::SUDO_AUTOFILL_DISMISS);
         let theme = self.ui.theme;
+        // The rejected offer hides the fill button, so its label and shortcut
+        // would otherwise be looked up and formatted every frame for nothing.
+        let fill = if rejected {
+            None
+        } else {
+            let shortcut = self.fill_shortcut().filter(|_| size.width >= 254.0);
+            let fill_label = self.saved_password_text(cx, keys::connection::SUDO_AUTOFILL_FILL);
+            Some(fill_button(&fill_label, shortcut.as_deref(), theme))
+        };
         let border = if rejected {
             theme.colors.warning
         } else {
@@ -79,14 +87,16 @@ impl Prototype {
                 .when(placement == PromptBarPlacement::BottomRight, |bar| {
                     bar.bottom(px(PROMPT_BAR_INSET))
                 })
-                .w(px(PROMPT_BAR_WIDTH))
-                .h(px(PROMPT_BAR_HEIGHT))
+                .w(px(size.width))
+                .h(px(size.height))
                 .flex()
-                .items_center()
-                .gap(px(10.0))
+                .when(size.stacked, |bar| bar.flex_col())
+                .when(!size.stacked, |bar| bar.items_center())
+                .gap(px(8.0))
                 .px(px(12.0))
                 .py(px(8.0))
-                .rounded(px(6.0))
+                .rounded(px(8.0))
+                .shadow_md()
                 .border(px(1.0))
                 .border_color(hsla(border, 0.45))
                 .bg(hsla(theme.colors.card, 1.0))
@@ -100,6 +110,9 @@ impl Prototype {
                 })
                 .child(
                     div()
+                        .id(("saved-password-details", tab_id))
+                        .aria_label(details.clone())
+                        .tooltip(move |window, cx| Tooltip::new(details.clone()).build(window, cx))
                         .min_w_0()
                         .flex_1()
                         .flex()
@@ -135,18 +148,15 @@ impl Prototype {
                 .child(
                     div()
                         .flex_shrink_0()
+                        .when(size.stacked, |row| row.justify_end())
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .when(!rejected, |actions| {
-                            actions.child(
-                                fill_button(&fill_label, shortcut.as_deref(), theme).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.fill_saved_password(tab_id, cx);
-                                    }),
-                                ),
-                            )
+                        .when_some(fill, |actions, button| {
+                            actions.child(button.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.fill_saved_password(tab_id, cx);
+                            })))
                         })
                         .child(dismiss_button(&dismiss_label, theme).on_click(cx.listener(
                             move |this, _, _, cx| {
@@ -287,7 +297,7 @@ fn fill_button(label: &str, shortcut: Option<&str>, theme: Theme) -> Stateful<Di
         .items_center()
         .justify_center()
         .gap(px(6.0))
-        .h(px(24.0))
+        .h(px(30.0))
         .px(px(8.0))
         .rounded(px(4.0))
         .bg(hsla(theme.colors.primary, 1.0))
@@ -298,6 +308,7 @@ fn fill_button(label: &str, shortcut: Option<&str>, theme: Theme) -> Stateful<Di
         .role(Role::Button)
         .aria_label(label.to_string())
         .hover(move |style| style.bg(hsla(theme.colors.primary, 0.9)))
+        .active(move |style| style.bg(hsla(theme.colors.primary, 0.76)))
         .child(label.to_string());
     if let Some(shortcut) = shortcut {
         button = button.child(
@@ -322,8 +333,8 @@ fn dismiss_button(label: &str, theme: Theme) -> Stateful<Div> {
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .w(px(24.0))
-        .h(px(24.0))
+        .w(px(30.0))
+        .h(px(30.0))
         .rounded(px(4.0))
         .cursor_pointer()
         .role(Role::Button)

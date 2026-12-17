@@ -2780,19 +2780,19 @@
     "loading": "正在加载远程文件..."
   },
   "sudoAutofill": {
-    "promptForUser": "sudo 正在请求 {{user}} 的密码",
-    "promptGeneric": "检测到密码提示",
-    "sourceSudo": "使用「{{profile}}」保存的 sudo 密码 · {{target}}",
-    "sourceLogin": "使用「{{profile}}」的登录密码 · {{target}}",
-    "fill": "使用并提交",
+    "promptForUser": "为 {{user}} 使用已保存的密码？",
+    "promptGeneric": "使用已保存的密码？",
+    "sourceSudo": "sudo 密码 · {{target}} · 「{{profile}}」",
+    "sourceLogin": "登录密码 · {{target}} · 「{{profile}}」",
+    "fill": "填入并回车",
     "dismiss": "关闭提示，手动输入",
-    "rejectedTitle": "已保存的密码被拒绝",
-    "rejectedDescription": "本次会话已暂停自动填充。请手动输入，或在连接配置中更新密码。",
+    "rejectedTitle": "主机未接受已保存的密码",
+    "rejectedDescription": "本次连接请手动输入。可在连接设置中更新密码。",
     "tabWaiting": "等待输入密码，输入完成后按 Enter。",
     "tabWaitingCapsLock": "等待输入密码。大写锁定已开启。",
     "cursorWaiting": "等待输入密码，输入完成后按 Enter。光标旁的标记由 tTerm 显示，不会发送给服务器。",
     "notSentTitle": "密码未发送",
-    "notSentDescription": "密码提示已不在等待输入，因此没有发送已保存的密码。"
+    "notSentDescription": "请确认当前终端仍在请求密码，然后手动输入。"
   },
   "knownHosts": {
     "title": "已知主机",

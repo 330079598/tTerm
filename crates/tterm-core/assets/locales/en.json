@@ -2809,19 +2809,19 @@
     "loading": "Loading remote file..."
   },
   "sudoAutofill": {
-    "promptForUser": "sudo is asking for {{user}}'s password",
-    "promptGeneric": "Password prompt detected",
-    "sourceSudo": "Use the sudo password saved in “{{profile}}” · {{target}}",
-    "sourceLogin": "Use the login password of “{{profile}}” · {{target}}",
-    "fill": "Use and submit",
-    "dismiss": "Close and type it myself",
-    "rejectedTitle": "Saved password was rejected",
-    "rejectedDescription": "Autofill is paused for this session. Type the password, or update it in the connection settings.",
+    "promptForUser": "Use the saved password for {{user}}?",
+    "promptGeneric": "Use the saved password?",
+    "sourceSudo": "sudo password · {{target}} · “{{profile}}”",
+    "sourceLogin": "Login password · {{target}} · “{{profile}}”",
+    "fill": "Fill and submit",
+    "dismiss": "Dismiss and type manually",
+    "rejectedTitle": "The host rejected the saved password",
+    "rejectedDescription": "Type it manually for this session. Update it in connection settings.",
     "tabWaiting": "Waiting for a password. Press Enter when you are done.",
     "tabWaitingCapsLock": "Waiting for a password. Caps Lock is on.",
     "cursorWaiting": "Waiting for a password. Press Enter when you are done. tTerm draws the marks beside the cursor; they are never sent to the server.",
     "notSentTitle": "Password not sent",
-    "notSentDescription": "The password prompt was no longer waiting for input, so the saved password was not sent."
+    "notSentDescription": "Check that the terminal is still asking for a password before typing it manually."
   },
   "knownHosts": {
     "title": "Known hosts",

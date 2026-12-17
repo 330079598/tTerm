@@ -18,11 +18,25 @@ const CHIP_PADDING_CELLS: usize = 1;
 /// Gap between the saved-password bar and the surface's edges.
 pub(super) const PROMPT_BAR_INSET: f32 = 12.0;
 
-/// The saved-password bar's width, which the bar also draws at.
-pub(super) const PROMPT_BAR_WIDTH: f32 = 320.0;
-
-/// The saved-password bar's height, which the bar also draws at.
+const MAX_BAR_WIDTH: f32 = 480.0;
 pub(super) const PROMPT_BAR_HEIGHT: f32 = 62.0;
+
+/// Placement and painting must agree on how much space the actions occupy.
+pub(super) struct PromptBarSize {
+    pub width: f32,
+    pub height: f32,
+    pub stacked: bool,
+}
+
+pub(super) fn prompt_bar_size(content_width: f32, rejected: bool) -> PromptBarSize {
+    let width = (content_width - 2.0 * PROMPT_BAR_INSET).clamp(0.0, MAX_BAR_WIDTH);
+    let stacked = !rejected && width < 440.0;
+    PromptBarSize {
+        width,
+        height: if stacked { 98.0 } else { PROMPT_BAR_HEIGHT },
+        stacked,
+    }
+}
 
 /// A rectangle within the terminal surface, in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,11 +215,11 @@ fn overlaps(a: SurfaceRect, b: SurfaceRect) -> bool {
 /// cover the prompt line, which in a narrow pane it often does; then it moves
 /// to the top-right corner. It stays at the bottom when the top would cover
 /// the line too, as in a pane only a few rows tall.
-///
-/// The surface is the term's content rectangle, and the bar draws at
-/// [`PROMPT_BAR_WIDTH`] by [`PROMPT_BAR_HEIGHT`], so the answer depends only on
-/// where the cursor is and how much was typed.
-pub(super) fn prompt_bar_placement(cursor: CursorCellBox, typed: usize) -> PromptBarPlacement {
+pub(super) fn prompt_bar_placement(
+    cursor: CursorCellBox,
+    typed: usize,
+    bar: &PromptBarSize,
+) -> PromptBarPlacement {
     let box_after = after_cursor(cursor);
     let input = prompt_input_rect(box_after, &feedback_layout(box_after, Some(typed), None));
     let surface = SurfaceRect {
@@ -215,18 +229,18 @@ pub(super) fn prompt_bar_placement(cursor: CursorCellBox, typed: usize) -> Promp
         bottom: cursor.content_top + cursor.content_height,
     };
     let right = surface.right - PROMPT_BAR_INSET;
-    let left = right - PROMPT_BAR_WIDTH;
+    let left = right - bar.width;
     let at_bottom = SurfaceRect {
         left,
         right,
-        top: surface.bottom - PROMPT_BAR_INSET - PROMPT_BAR_HEIGHT,
+        top: surface.bottom - PROMPT_BAR_INSET - bar.height,
         bottom: surface.bottom - PROMPT_BAR_INSET,
     };
     let at_top = SurfaceRect {
         left,
         right,
         top: surface.top + PROMPT_BAR_INSET,
-        bottom: surface.top + PROMPT_BAR_INSET + PROMPT_BAR_HEIGHT,
+        bottom: surface.top + PROMPT_BAR_INSET + bar.height,
     };
     if overlaps(at_bottom, input) && !overlaps(at_top, input) {
         PromptBarPlacement::TopRight
