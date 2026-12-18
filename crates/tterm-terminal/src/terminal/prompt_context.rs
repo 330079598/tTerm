@@ -25,8 +25,14 @@ impl Terminal {
         let grid = state.term.grid();
         let top_line = -i32::try_from(grid.history_size()).unwrap_or(i32::MAX);
         let cursor = grid.cursor.point;
-        let (line, top_row) =
-            read_cursor_logical_line(grid, top_line, cursor.line.0, cursor.column.0);
+        // A cursor waiting to wrap sits past its last column, so the row still
+        // holds the character at `cursor.column` that the prompt ends with.
+        let cursor_end = if grid.cursor.input_needs_wrap {
+            cursor.column.0.saturating_add(1)
+        } else {
+            cursor.column.0
+        };
+        let (line, top_row) = read_cursor_logical_line(grid, top_line, cursor.line.0, cursor_end);
         let mut preceding_lines = Vec::new();
         let mut row = top_row;
         let mut scanned = 0;
@@ -168,5 +174,18 @@ mod tests {
             !matches!(frame.damage(), Damage::Rows(rows) if rows.is_empty()),
             "reading a wrapped prompt must leave damage intact for rendering"
         );
+    }
+
+    #[test]
+    fn prompt_context_keeps_the_last_column_of_a_full_row() {
+        let model = terminal(20, 6);
+        let _ = model.snapshot();
+
+        // Twenty characters fill the row exactly, so Alacritty leaves the
+        // cursor on the last column waiting to wrap.
+        model.write(b"[sudo] password for:");
+        let context = model.prompt_context();
+        assert_eq!(context.line, "[sudo] password for:");
+        assert!(context.preceding_lines.is_empty());
     }
 }
