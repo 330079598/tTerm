@@ -226,7 +226,7 @@ fn click(visual: &mut VisualTestContext, id: &'static str) {
     let center = bounds.center();
     visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
     visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
-    visual.update(|window, cx| window.render_frame(cx));
+    render_settled(visual);
 }
 
 /// Dispatches both halves of a primary click in one update and reads the
