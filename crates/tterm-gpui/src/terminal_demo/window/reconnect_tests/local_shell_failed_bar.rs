@@ -1,10 +1,13 @@
 //! The failed local shell alert drawn over a live workspace pane.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{MouseButton, TestAppContext};
+use gpui_kit::{Entity, MouseButton, TestAppContext};
 use tterm_core::config::AppConfig;
 
 use super::{binding, broken_shell, scoped, with_workspace};
+use crate::terminal_demo::window::Prototype;
 use crate::terminal_demo::window::local_shell_failed_bar::{
     FAILED_BAR_ID, FAILED_EDIT_ID, FAILED_FALLBACK_ID, FAILED_RETRY_ID,
 };
@@ -24,6 +27,30 @@ fn click(visual: &mut gpui_kit::VisualTestContext, selector: &'static str) {
     visual.simulate_mouse_down(bounds, MouseButton::Left, Default::default());
     visual.simulate_mouse_up(bounds, MouseButton::Left, Default::default());
     visual.update(|window, cx| window.render_frame(cx));
+}
+
+/// Pumps until the tab runs a session, or the deadline passes.
+///
+/// The fallback starts a real shell on the runtime's thread, so the session
+/// arrives on a later pump than the click that asked for it.
+fn wait_for_session(
+    visual: &mut gpui_kit::VisualTestContext,
+    root: &Entity<Prototype>,
+    tab_id: usize,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        if binding(visual, root, tab_id).session().is_some() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the fallback shell did not start"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[gpui_kit::test]
@@ -59,6 +86,7 @@ fn the_fallback_restarts_the_tab_with_a_working_shell(cx: &mut TestAppContext) {
         |root, visual, _services| {
             assert!(drawn(visual, FAILED_FALLBACK_ID));
             click(visual, FAILED_FALLBACK_ID);
+            wait_for_session(visual, &root, 1);
             let state = scoped(visual, &root, 1);
             assert!(
                 state.start_error().is_none(),
