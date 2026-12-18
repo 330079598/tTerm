@@ -36,6 +36,21 @@ fn press_default_nth(visual: &mut VisualTestContext, position: usize) {
     press_chord(visual, &chord);
 }
 
+/// Presses a switch-to-nth chord and reads the workspace in the same update.
+///
+/// A missing position starts a flash timed from the wall clock, and the draw
+/// that ends the update retires it; reading after the press would let a slow
+/// machine lose the flash the assertion looks for.
+fn press_default_nth_and_read<R>(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    position: usize,
+    read: impl FnOnce(&Prototype) -> R,
+) -> R {
+    let chord = default_chord(KeymapActionId::TabsSwitchToNth, position - 1);
+    press_and_read(visual, root, &chord, read)
+}
+
 /// Presses the chord the shared keymap currently binds to a tab action.
 fn press_default_tab(visual: &mut VisualTestContext, action: KeymapActionId) {
     let chord = default_chord(action, 0);
@@ -384,15 +399,16 @@ fn switch_to_nth_without_a_target_keeps_focus_and_input(cx: &mut TestAppContext)
                 })
             });
 
-            press_default_nth(visual, 5);
+            let flashed = press_default_nth_and_read(visual, &root, 5, |workspace| {
+                workspace.nudge.map(|(tab, _)| tab)
+            });
+            assert_eq!(
+                flashed,
+                Some(FrontTab::Session(1)),
+                "a missing position flashes the active tab"
+            );
             visual.update(|window, cx| {
-                let workspace = root.read(cx);
-                check_visible(workspace, &[1], 1, window, cx);
-                assert_eq!(
-                    workspace.nudge.map(|(tab, _)| tab),
-                    Some(FrontTab::Session(1)),
-                    "a missing position flashes the active tab"
-                );
+                check_visible(root.read(cx), &[1], 1, window, cx);
             });
 
             send_marker(visual, &models[0], "stillfocused");
@@ -434,14 +450,12 @@ fn switch_to_nth_focuses_the_card_that_holds_the_named_pane(cx: &mut TestAppCont
 
             // Only two cards exist, so position three names none and the
             // chord only flashes the card in front.
-            press_default_nth(visual, 3);
+            let flashed = press_default_nth_and_read(visual, &root, 3, |workspace| {
+                workspace.nudge.map(|(tab, _)| tab)
+            });
+            assert_eq!(flashed, Some(FrontTab::Session(3)));
             visual.update(|window, cx| {
-                let workspace = root.read(cx);
-                check_visible(workspace, &[3], 3, window, cx);
-                assert_eq!(
-                    workspace.nudge.map(|(tab, _)| tab),
-                    Some(FrontTab::Session(3))
-                );
+                check_visible(root.read(cx), &[3], 3, window, cx);
             });
 
             // Position nine is the last card, the standalone tab.
