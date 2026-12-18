@@ -432,7 +432,8 @@ mod tests {
         while !compact_text(&model).contains(&expected) {
             assert!(
                 Instant::now() < deadline,
-                "the PTY did not start in {dir_text}"
+                "the PTY did not start in {dir_text}: {:?}",
+                compact_text(&model)
             );
             std::thread::sleep(Duration::from_millis(20));
         }
