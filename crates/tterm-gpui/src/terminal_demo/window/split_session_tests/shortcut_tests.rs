@@ -57,6 +57,17 @@ fn press_default_tab(visual: &mut VisualTestContext, action: KeymapActionId) {
     press_chord(visual, &chord);
 }
 
+/// Presses a tab action chord and reads the workspace in the same update.
+fn press_default_tab_and_read<R>(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    action: KeymapActionId,
+    read: impl FnOnce(&Prototype) -> R,
+) -> R {
+    let chord = default_chord(action, 0);
+    press_and_read(visual, root, &chord, read)
+}
+
 fn add_tabs(root: &Entity<Prototype>, visual: &mut VisualTestContext, count: usize) {
     visual.update(|window, cx| {
         root.update(cx, |workspace, cx| {
@@ -521,14 +532,12 @@ fn switch_to_nth_keeps_card_positions_after_a_tab_drag(cx: &mut TestAppContext) 
         assert!(visual.debug_bounds("session-tab-2").is_none());
         let tab1 = visual.debug_bounds("session-tab-1").unwrap();
         assert_eq!(tab1.origin.x, group_x);
-        press_default_nth(visual, 2);
+        let flashed = press_default_nth_and_read(visual, &root, 2, |workspace| {
+            workspace.nudge.map(|(tab, _)| tab)
+        });
+        assert_eq!(flashed, Some(FrontTab::Session(1)));
         visual.update(|window, cx| {
-            let workspace = root.read(cx);
-            check_visible(workspace, &[1, 2], 1, window, cx);
-            assert_eq!(
-                workspace.nudge.map(|(tab, _)| tab),
-                Some(FrontTab::Session(1))
-            );
+            check_visible(root.read(cx), &[1, 2], 1, window, cx);
         });
 
         press_default_nth(visual, 1);
@@ -723,17 +732,16 @@ fn next_and_prev_tab_keep_the_only_card_and_flash_its_focused_pane(cx: &mut Test
             press(visual, "\\");
             let focused = visual.update(|_, cx| active_session(&root, cx));
             for action in [KeymapActionId::TabsNext, KeymapActionId::TabsPrev] {
-                press_default_tab(visual, action);
+                let flashed = press_default_tab_and_read(visual, &root, action, |workspace| {
+                    workspace.nudge.map(|(tab, _)| tab)
+                });
+                assert_eq!(flashed, Some(FrontTab::Session(2)));
                 visual.update(|window, cx| {
                     let workspace = root.read(cx);
                     check_visible(workspace, &[1, 2], 2, window, cx);
                     assert!(
                         Arc::ptr_eq(&focused, &active_session(&root, cx)),
                         "{action:?} changed the pane's session"
-                    );
-                    assert_eq!(
-                        workspace.nudge.map(|(tab, _)| tab),
-                        Some(FrontTab::Session(2))
                     );
                 });
             }
@@ -744,15 +752,14 @@ fn next_and_prev_tab_keep_the_only_card_and_flash_its_focused_pane(cx: &mut Test
             });
             let lone = visual.update(|_, cx| active_session(&root, cx));
             for action in [KeymapActionId::TabsNext, KeymapActionId::TabsPrev] {
-                press_default_tab(visual, action);
+                let flashed = press_default_tab_and_read(visual, &root, action, |workspace| {
+                    workspace.nudge.map(|(tab, _)| tab)
+                });
+                assert_eq!(flashed, Some(FrontTab::Session(1)));
                 visual.update(|window, cx| {
                     let workspace = root.read(cx);
                     check_visible(workspace, &[1], 1, window, cx);
                     assert!(Arc::ptr_eq(&lone, &active_session(&root, cx)));
-                    assert_eq!(
-                        workspace.nudge.map(|(tab, _)| tab),
-                        Some(FrontTab::Session(1))
-                    );
                 });
             }
         },

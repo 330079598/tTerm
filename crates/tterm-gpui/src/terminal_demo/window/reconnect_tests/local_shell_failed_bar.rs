@@ -47,7 +47,8 @@ fn wait_for_session(
         }
         assert!(
             Instant::now() < deadline,
-            "the fallback shell did not start"
+            "the fallback shell did not start: {:?}",
+            scoped(visual, root, tab_id).start_error()
         );
         std::thread::sleep(Duration::from_millis(10));
     }

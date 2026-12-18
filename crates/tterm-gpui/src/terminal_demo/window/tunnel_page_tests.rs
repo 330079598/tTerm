@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    App, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    App, InputEvent as _, Keystroke, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
     VisualTestContext,
 };
 use tterm_core::config::AppConfig;
@@ -267,6 +267,25 @@ fn click_and_read<R>(
         );
         read(root.read(cx))
     })
+}
+
+/// Dispatches a key chord in one update and reads the workspace before the
+/// end-of-update draw can retire a wall-clock flash.
+fn press_and_read<R>(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    chord: &str,
+    read: impl FnOnce(&Prototype) -> R,
+) -> R {
+    render_settled(visual);
+    let os = visual.read(|cx| cx.platform_info().os);
+    let keystroke = Keystroke::parse_with_os(chord, os).expect("the test chord parses");
+    let observed = visual.update(|window, cx| {
+        window.dispatch_keystroke(keystroke, cx);
+        read(root.read(cx))
+    });
+    visual.run_until_parked();
+    observed
 }
 
 fn page_count(visual: &mut VisualTestContext) -> usize {
@@ -574,18 +593,17 @@ fn naming_the_active_page_tab_flashes_it(cx: &mut TestAppContext) {
 
     click(harness.visual, OPEN_BUTTON_ID);
     // Position nine is the last tab, which is the page itself.
-    harness.visual.update(|window, cx| window.render_frame(cx));
-    harness.visual.simulate_keystrokes(&format!("{modifier}-9"));
-    harness.visual.update(|window, cx| window.render_frame(cx));
+    let flashed = press_and_read(harness.visual, &root, &format!("{modifier}-9"), |workspace| {
+        workspace.nudge.map(|(tab, _)| tab)
+    });
+    assert_eq!(
+        flashed,
+        Some(super::remote_editor_tabs::FrontTab::Tunnels),
+        "the page tab owns the flash instead of a session card"
+    );
     assert_eq!(page_count(harness.visual), 1);
     harness.visual.update(|_, cx| {
-        let workspace = root.read(cx);
-        assert!(workspace.tunnel_page_is_open());
-        assert_eq!(
-            workspace.nudge.map(|(tab, _)| tab),
-            Some(super::remote_editor_tabs::FrontTab::Tunnels),
-            "the page tab owns the flash instead of a session card"
-        );
+        assert!(root.read(cx).tunnel_page_is_open());
     });
     harness.visual.update(|window, _| window.remove_window());
 }

@@ -39,6 +39,7 @@ use crate::server_monitor::{
     ServerMonitorTarget,
 };
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::test_support::quiet_child;
 
 /// A monitor backend that answers from memory and records what it was asked.
 struct MockMonitor {
@@ -146,8 +147,6 @@ fn ssh_options() -> PtyConnectionOptions {
         ..PtyConnectionOptions::default()
     }
 }
-
-use crate::terminal_demo::test_support::quiet_child;
 
 /// The Connection settings writer that answers without touching the file.
 fn memory_writer() -> ConnectionSettingsWriter {

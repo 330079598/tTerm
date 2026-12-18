@@ -429,11 +429,14 @@ mod tests {
             .filter(|ch| !ch.is_whitespace())
             .collect::<String>();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while !compact_text(&model).contains(&expected) {
+        loop {
+            let text = compact_text(&model);
+            if text.contains(&expected) {
+                break;
+            }
             assert!(
                 Instant::now() < deadline,
-                "the PTY did not start in {dir_text}: {:?}",
-                compact_text(&model)
+                "the PTY did not start in {dir_text}: {text:?}"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
