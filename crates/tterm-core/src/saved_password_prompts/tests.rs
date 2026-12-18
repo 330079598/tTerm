@@ -174,6 +174,16 @@ fn manual(prompt: &str, user: Option<&str>, typed: i64) -> SavedPasswordPromptSt
         prompt: prompt.to_string(),
         user: user.map(str::to_string),
         typed,
+        remote_masked: false,
+    }
+}
+
+fn remote_manual(prompt: &str, user: Option<&str>) -> SavedPasswordPromptState {
+    SavedPasswordPromptState::Manual {
+        prompt: prompt.to_string(),
+        user: user.map(str::to_string),
+        typed: 0,
+        remote_masked: true,
     }
 }
 
@@ -970,4 +980,214 @@ fn context_aware_prompts_offer_matching_users_and_refuse_other_polkit_users() {
     other.apply(&actions);
     assert!(other.lookups.is_empty());
     assert_eq!(other.sensitive, 1);
+}
+
+#[test]
+fn a_remote_pwfeedback_echo_keeps_the_prompt_without_duplicate_stars() {
+    let mut harness = Harness::new();
+    harness.check(SUDO_PROMPT, 100_000);
+    harness.resolve(None);
+    harness.type_at_prompt("s");
+    assert_eq!(
+        harness.shown.last(),
+        Some(&Some(manual(SUDO_PROMPT, Some("alice"), 1)))
+    );
+
+    let actions = harness.check("[sudo] password for alice: *", 100_001);
+    assert_eq!(
+        actions,
+        vec![SavedPasswordPromptAction::Show(Some(remote_manual(
+            SUDO_PROMPT,
+            Some("alice"),
+        )))]
+    );
+    assert!(harness.prompts.is_at_password_prompt());
+    assert_eq!(harness.tab_prompt, vec![true]);
+    assert_eq!(
+        harness.prompts.current_prompt_key(),
+        Some("0:[sudo] password for alice:")
+    );
+}
+
+#[test]
+fn further_remote_echoes_do_not_redraw_the_masked_prompt() {
+    let mut harness = Harness::new();
+    harness.check(SUDO_PROMPT, 100_000);
+    harness.resolve(None);
+    harness.type_at_prompt("s");
+    harness.check("[sudo] password for alice: *", 100_001);
+
+    let actions = harness.check("[sudo] password for alice: ***", 100_002);
+    assert!(actions.is_empty());
+    assert!(harness.prompts.is_at_password_prompt());
+    assert_eq!(
+        harness.shown.last(),
+        Some(&Some(remote_manual(SUDO_PROMPT, Some("alice"))))
+    );
+    assert_eq!(harness.tab_prompt, vec![true]);
+}
+
+#[test]
+fn erasing_all_remote_stars_keeps_the_prompt_without_reoffering_autofill() {
+    let mut harness = Harness::new();
+    harness.check(SUDO_PROMPT, 100_000);
+    harness.resolve(None);
+    harness.type_at_prompt("s");
+    harness.check("[sudo] password for alice: *", 100_001);
+
+    let actions = harness.check("[sudo] password for alice: ", 100_002);
+    assert!(actions.is_empty());
+    assert!(harness.prompts.is_at_password_prompt());
+    assert_eq!(harness.lookups.len(), 1);
+    assert!(harness.offers.is_empty());
+}
+
+#[test]
+fn enter_ends_a_remote_masked_prompt() {
+    let mut harness = Harness::new();
+    harness.check(SUDO_PROMPT, 100_000);
+    harness.resolve(None);
+    harness.type_at_prompt("s");
+    harness.check("[sudo] password for alice: *", 100_001);
+
+    let actions = harness.type_at_prompt("\r");
+    assert_eq!(
+        actions,
+        vec![
+            SavedPasswordPromptAction::Show(None),
+            SavedPasswordPromptAction::TabPrompt(false),
+        ]
+    );
+    assert!(harness.prompts.shown().is_none());
+    assert_eq!(harness.tab_prompt, vec![true, false]);
+}
+
+#[test]
+fn a_later_prompt_remembers_the_hosts_remote_mask_echo() {
+    let mut harness = Harness::with_connection(Some(ssh_connection("alice", None, None)), false);
+    harness.check(SUDO_PROMPT, 100_000);
+    harness.type_at_prompt("s");
+    harness.check("[sudo] password for alice: *", 100_001);
+    harness.type_at_prompt("\r");
+    harness.prompts.note_line_feed();
+
+    harness.check(SUDO_PROMPT, 100_002);
+    assert_eq!(
+        harness.shown.last(),
+        Some(&Some(remote_manual(SUDO_PROMPT, Some("alice"))))
+    );
+    let actions = harness.type_at_prompt("s");
+    assert!(
+        actions.is_empty(),
+        "typing at an already remote-masked prompt must not redraw the same state"
+    );
+    assert_eq!(
+        harness.shown.last(),
+        Some(&Some(remote_manual(SUDO_PROMPT, Some("alice"))))
+    );
+    assert_eq!(
+        harness.prompts.current_prompt_key(),
+        Some("1:[sudo] password for alice:")
+    );
+}
+
+#[test]
+fn changing_connection_forgets_the_remote_mask_echo() {
+    let mut harness = Harness::with_connection(Some(ssh_connection("alice", None, None)), false);
+    harness.check(SUDO_PROMPT, 100_000);
+    harness.type_at_prompt("s");
+    harness.check("[sudo] password for alice: *", 100_001);
+    harness.type_at_prompt("\r");
+    harness.prompts.note_line_feed();
+
+    harness
+        .prompts
+        .set_connection(Some(ssh_connection("bob", None, None)));
+    harness.check("[sudo] password for bob:", 100_002);
+    assert_eq!(
+        harness.shown.last(),
+        Some(&Some(manual("[sudo] password for bob:", Some("bob"), 0)))
+    );
+    let actions = harness.type_at_prompt("s");
+    assert_eq!(
+        actions,
+        vec![
+            SavedPasswordPromptAction::Show(None),
+            SavedPasswordPromptAction::Show(Some(manual(
+                "[sudo] password for bob:",
+                Some("bob"),
+                1
+            ))),
+        ]
+    );
+}
+
+#[test]
+fn a_custom_pattern_that_matches_the_mask_keeps_remote_masked_state() {
+    let patterns = tterm_terminal::sudo_prompt::compile_prompt_patterns(&[
+        r"^\[sudo\] password for alice:\s*\**$".to_string(),
+    ]);
+    let mut harness = Harness::new();
+    harness.check_with_patterns(SUDO_PROMPT, &patterns, 100_000);
+    harness.resolve(None);
+    harness.type_at_prompt("s");
+    assert_eq!(
+        harness.shown.last(),
+        Some(&Some(manual(SUDO_PROMPT, Some("alice"), 1)))
+    );
+
+    let actions = harness.check_with_patterns("[sudo] password for alice: *", &patterns, 100_001);
+    assert_eq!(
+        actions,
+        vec![SavedPasswordPromptAction::Show(Some(remote_manual(
+            SUDO_PROMPT,
+            Some("alice"),
+        )))]
+    );
+    let actions = harness.type_at_prompt("s");
+    assert!(actions.is_empty());
+    assert_eq!(
+        harness.shown.last(),
+        Some(&Some(remote_manual(SUDO_PROMPT, Some("alice"))))
+    );
+}
+
+#[test]
+fn non_mask_text_after_the_prompt_exits_the_remote_masked_prompt() {
+    let mut harness = Harness::new();
+    harness.check(SUDO_PROMPT, 100_000);
+    harness.resolve(None);
+    harness.type_at_prompt("s");
+    harness.check("[sudo] password for alice: *", 100_001);
+
+    let actions = harness.check("[sudo] password for alice: sorry", 100_002);
+    assert_eq!(
+        actions,
+        vec![
+            SavedPasswordPromptAction::TabPrompt(false),
+            SavedPasswordPromptAction::Show(None),
+        ]
+    );
+    assert!(!harness.prompts.is_at_password_prompt());
+    assert_eq!(harness.prompts.current_prompt_key(), None);
+}
+
+#[test]
+fn a_new_line_feed_exits_the_remote_masked_prompt() {
+    let mut harness = Harness::new();
+    harness.check(SUDO_PROMPT, 100_000);
+    harness.resolve(None);
+    harness.type_at_prompt("s");
+    harness.check("[sudo] password for alice: *", 100_001);
+
+    harness.prompts.note_line_feed();
+    let actions = harness.check("[sudo] password for alice: **", 100_002);
+    assert_eq!(
+        actions,
+        vec![
+            SavedPasswordPromptAction::TabPrompt(false),
+            SavedPasswordPromptAction::Show(None),
+        ]
+    );
+    assert!(!harness.prompts.is_at_password_prompt());
 }

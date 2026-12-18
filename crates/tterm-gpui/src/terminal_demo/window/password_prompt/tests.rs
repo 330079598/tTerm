@@ -580,6 +580,36 @@ fn typing_counts_up_and_the_editing_keys_reset_or_end_the_prompt() {
 }
 
 #[test]
+fn a_remote_mask_keeps_the_prompt_without_client_stars() {
+    let backend = FakeBackend::new(None, Ok(true));
+    let mut controller = controller_with(ssh_connection(None), backend);
+    let _ = controller.check_line(1, SUDO_PROMPT, 10);
+    let _ = controller.type_at_prompt("s");
+    assert_eq!(controller.typed_marks(), Some(1));
+    let actions = controller.check_line(1, "[sudo] password for alice: *", 20);
+    assert!(
+        actions.iter().any(|action| matches!(
+            action,
+            SavedPasswordPromptAction::Show(Some(SavedPasswordPromptState::Manual {
+                remote_masked: true,
+                ..
+            }))
+        )),
+        "the remote echo keeps the prompt in its masked state"
+    );
+    assert!(
+        controller.is_at_password_prompt(),
+        "the same line feed keeps the prompt active"
+    );
+    assert!(controller.has_prompt(), "the prompt is still drawn");
+    assert_eq!(
+        controller.typed_marks(),
+        None,
+        "the client hides its duplicate stars while the remote draws them"
+    );
+}
+
+#[test]
 fn ctrl_c_ends_the_prompt_like_enter() {
     let backend = FakeBackend::new(None, Ok(true));
     let mut controller = controller_with(ssh_connection(None), backend);

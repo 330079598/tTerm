@@ -6,7 +6,9 @@
 //! and asynchronous lookups cannot revive an offer for a later prompt.
 
 use serde::{Deserialize, Serialize};
-use tterm_terminal::sudo_prompt::{PasswordPromptMatch, match_password_prompt_with_context};
+use tterm_terminal::sudo_prompt::{
+    PasswordPromptMatch, is_remote_masked_prompt_line, match_password_prompt_with_context,
+};
 use tterm_terminal::terminal_command_capture::{
     TerminalCommandCaptureState, capture_terminal_input, empty_command_capture_state,
 };
@@ -93,6 +95,10 @@ pub enum SavedPasswordPromptState {
         user: Option<String>,
         /// How many characters the user typed.
         typed: i64,
+        /// Whether the remote host echoes its own password mask (for example
+        /// Ubuntu's `sudo` `pwfeedback`), so the client keeps the prompt active
+        /// without drawing duplicate stars.
+        remote_masked: bool,
     },
 }
 
@@ -182,6 +188,7 @@ pub struct SavedPasswordPrompts {
     offered_prompt: Option<OfferedPrompt>,
     saved_password_rejected: bool,
     current_prompt: Option<PasswordPromptMatch>,
+    remote_echoes_password_mask: bool,
     shown: Option<SavedPasswordPromptState>,
     connection: Option<PromptConnection>,
     has_input_callback: bool,
@@ -210,6 +217,7 @@ impl SavedPasswordPrompts {
             offered_prompt: None,
             saved_password_rejected: false,
             current_prompt: None,
+            remote_echoes_password_mask: false,
             shown: None,
             connection,
             has_input_callback,
@@ -221,7 +229,13 @@ impl SavedPasswordPrompts {
     }
 
     /// Replaces the connection whose password and login script are used.
+    ///
+    /// A different connection may not share the previous host's password
+    /// mask echo, so the remembered remote-mask behavior is cleared.
     pub fn set_connection(&mut self, connection: Option<PromptConnection>) {
+        if self.connection != connection {
+            self.remote_echoes_password_mask = false;
+        }
         self.connection = connection;
     }
 
@@ -336,6 +350,29 @@ impl SavedPasswordPrompts {
             .and_then(|connection| connection.username.as_deref());
         let matched =
             match_password_prompt_with_context(line, preceding_lines, known_user, custom_patterns);
+        let masked = matched
+            .as_ref()
+            .filter(|found| is_remote_masked_prompt_line(line, &found.prompt))
+            .cloned()
+            .or_else(|| {
+                let current = self.current_prompt.as_ref()?;
+                let key = format!("{}:{}", self.line_feed_count, current.prompt);
+                (self.current_prompt_key.as_deref() == Some(key.as_str())
+                    && is_remote_masked_prompt_line(line, &current.prompt))
+                .then(|| current.clone())
+            });
+        if let Some(found) = masked {
+            let key = format!("{}:{}", self.line_feed_count, found.prompt);
+            let mut actions = Vec::new();
+            if self.current_prompt_key.as_deref() != Some(key.as_str()) {
+                self.current_prompt_key = Some(key);
+                self.current_prompt = Some(found.clone());
+                actions.push(SavedPasswordPromptAction::TabPrompt(true));
+                actions.push(SavedPasswordPromptAction::SensitivePrompt);
+            }
+            actions.extend(self.note_remote_masked_prompt(found));
+            return actions;
+        }
         let key = matched
             .as_ref()
             .map(|found| format!("{}:{}", self.line_feed_count, found.prompt));
@@ -417,6 +454,15 @@ impl SavedPasswordPrompts {
         let typed = matched
             .as_ref()
             .and_then(|_| next_typed_length(typed_before, data));
+        if let (Some(matched), Some(typed)) = (matched.as_ref(), typed) {
+            let next = self.manual_state(matched, typed);
+            if self.offered_prompt.is_none() && self.shown.as_ref() == Some(&next) {
+                if self.current_prompt_key.is_some() {
+                    self.answered_prompt_key = self.current_prompt_key.clone();
+                }
+                return Vec::new();
+            }
+        }
         let mut actions = self.answer_current_prompt();
         if let Some(matched) = matched {
             match typed {
@@ -561,10 +607,45 @@ impl SavedPasswordPrompts {
         });
     }
 
+    /// Keeps the active prompt while the remote echoes its own mask.
+    ///
+    /// Ubuntu's `pwfeedback` makes the echoed line stop matching the plain
+    /// prompt. The remote already draws the stars, so the client shows typed
+    /// zero and only redraws when the prompt state itself changes.
+    fn note_remote_masked_prompt(
+        &mut self,
+        current: PasswordPromptMatch,
+    ) -> Vec<SavedPasswordPromptAction> {
+        self.remote_echoes_password_mask = true;
+        let next = self.manual_state(&current, 0);
+        if self.shown.as_ref() == Some(&next) && self.offered_prompt.is_none() {
+            return Vec::new();
+        }
+        self.answered_prompt_key = self.current_prompt_key.clone();
+        self.password_prompt_check_id += 1;
+        let mut actions = Vec::new();
+        if self.offered_prompt.take().is_some() {
+            actions.push(SavedPasswordPromptAction::OfferChanged(None));
+        }
+        self.shown = Some(next.clone());
+        actions.push(SavedPasswordPromptAction::Show(Some(next)));
+        actions
+    }
+
     fn type_manually(&mut self, matched: PasswordPromptMatch) -> Vec<SavedPasswordPromptAction> {
         let mut actions = vec![SavedPasswordPromptAction::SensitivePrompt];
         actions.extend(self.show_typed(&matched, 0));
         actions
+    }
+
+    fn manual_state(&self, matched: &PasswordPromptMatch, typed: i64) -> SavedPasswordPromptState {
+        let remote_masked = self.remote_echoes_password_mask;
+        SavedPasswordPromptState::Manual {
+            prompt: matched.prompt.clone(),
+            user: matched.user.clone(),
+            typed: if remote_masked { 0 } else { typed },
+            remote_masked,
+        }
     }
 
     fn show_typed(
@@ -572,11 +653,7 @@ impl SavedPasswordPrompts {
         matched: &PasswordPromptMatch,
         typed: i64,
     ) -> Vec<SavedPasswordPromptAction> {
-        let state = SavedPasswordPromptState::Manual {
-            prompt: matched.prompt.clone(),
-            user: matched.user.clone(),
-            typed,
-        };
+        let state = self.manual_state(matched, typed);
         self.shown = Some(state.clone());
         vec![SavedPasswordPromptAction::Show(Some(state))]
     }

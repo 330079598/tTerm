@@ -1,6 +1,7 @@
 use super::{
-    PasswordPromptMatch, compile_prompt_patterns, is_valid_prompt_pattern, match_password_prompt,
-    match_password_prompt_with_context, read_cursor_line, read_prompt_context,
+    PasswordPromptMatch, compile_prompt_patterns, is_remote_masked_prompt_line,
+    is_valid_prompt_pattern, match_password_prompt, match_password_prompt_with_context,
+    read_cursor_line, read_prompt_context,
 };
 use crate::grid::{CellSize, GridSize};
 use crate::terminal::{Config, Terminal};
@@ -202,6 +203,40 @@ fn rejects_malformed_regular_expressions() {
     assert!(!is_valid_prompt_pattern("("));
     assert!(is_valid_prompt_pattern(""));
     assert!(!is_valid_prompt_pattern("\\"));
+}
+
+#[test]
+fn recognizes_remote_masked_prompt_lines() {
+    let prompt = "[sudo] password for stone:";
+    for line in [
+        "[sudo] password for stone: *",
+        "[sudo] password for stone: ***",
+        "[sudo] password for stone: * * * ",
+        "[sudo] password for stone: •••",
+        "[sudo] password for stone: ●●",
+        "[sudo] password for stone: ∗∗∗",
+        "[sudo] password for stone: ····",
+        "left pane │ [sudo] password for stone: ***",
+    ] {
+        assert!(is_remote_masked_prompt_line(line, prompt), "{line}");
+    }
+}
+
+#[test]
+fn rejects_unmasked_or_mixed_prompt_suffixes() {
+    let prompt = "[sudo] password for stone:";
+    for line in [
+        "[sudo] password for stone: ",
+        "[sudo] password for stone: abc",
+        "[sudo] password for stone: **x",
+    ] {
+        assert!(!is_remote_masked_prompt_line(line, prompt), "{line}");
+    }
+    assert!(!is_remote_masked_prompt_line("stone@host:~$ ***", prompt));
+    assert!(!is_remote_masked_prompt_line(
+        "[sudo] password for stone: ***",
+        ""
+    ));
 }
 
 #[test]

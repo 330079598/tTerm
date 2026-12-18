@@ -145,6 +145,39 @@ pub fn is_valid_prompt_pattern(pattern: &str) -> bool {
     Regex::new(pattern).is_ok()
 }
 
+/// Whether `line` is `prompt` followed only by the remote's echoed mask.
+///
+/// Remote sudo and PAM printers with `pwfeedback` enabled, as on Ubuntu by
+/// default, echo mask characters such as `*`, `•` or `●` after the prompt colon
+/// as the user types. Those echoes no longer equal the plain prompt, so the
+/// caller needs this check to still recognize the prompt and attach it to the
+/// active request.
+pub fn is_remote_masked_prompt_line(line: &str, prompt: &str) -> bool {
+    let prompt = js_trim(prompt);
+    if prompt.is_empty() {
+        return false;
+    }
+    is_masked_after_prompt(line, prompt)
+        || context::after_pane_separator(line)
+            .is_some_and(|segment| is_masked_after_prompt(segment, prompt))
+}
+
+fn is_masked_after_prompt(line: &str, prompt: &str) -> bool {
+    let Some(suffix) = js_trim(line).strip_prefix(prompt) else {
+        return false;
+    };
+    !suffix.is_empty()
+        && suffix.chars().any(is_password_mask_char)
+        && suffix
+            .chars()
+            .all(|ch| is_password_mask_char(ch) || matches!(ch, ' ' | '\t'))
+}
+
+/// Whether `ch` is a character a remote password prompt uses to mask input.
+fn is_password_mask_char(ch: char) -> bool {
+    matches!(ch, '*' | '∗' | '•' | '●' | '·' | '▪' | '■')
+}
+
 /// Matches a terminal line against the built-in and custom password prompts.
 ///
 /// `known_user` is the session's login name, used to recognize localized

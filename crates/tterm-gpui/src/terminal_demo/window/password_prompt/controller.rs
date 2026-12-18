@@ -199,16 +199,24 @@ impl PasswordPromptController {
     }
 
     /// How many stars the cursor overlay shows, or `None` when they are off.
+    ///
+    /// Remote output that echoes its own mask (such as Ubuntu's `pwfeedback`)
+    /// already draws the stars, so returning `None` there keeps the key icon
+    /// and Caps Lock warning beside the cursor without duplicate stars.
     pub(super) fn typed_marks(&self) -> Option<usize> {
         if !self.password_feedback {
             return None;
         }
-        Some(match &self.shown {
+        match self.shown.as_ref() {
+            Some(SavedPasswordPromptState::Manual {
+                remote_masked: true,
+                ..
+            }) => None,
             Some(SavedPasswordPromptState::Manual { typed, .. }) => {
-                usize::try_from(*typed).unwrap_or(0)
+                Some(usize::try_from(*typed).unwrap_or(0))
             }
-            _ => 0,
-        })
+            _ => Some(0),
+        }
     }
 
     /// Whether Caps Lock was on when the window last checked.
