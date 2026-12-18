@@ -339,3 +339,27 @@ fn a_prompt_inside_a_dcs_after_esc_is_a_real_prompt() {
     fixture.apply(b"\x1bPpayload\x1b]133;A\x07", now);
     assert!(!fixture.reporting());
 }
+
+#[test]
+fn guarded_ssh_batches_count_line_feeds_and_wake_password_prompts() {
+    let mut fixture = fixture(false);
+    fixture.guard.state.count_line_feeds = true;
+    let mut wake = fixture.guard.state.prompt_refresh.subscribe();
+    let now = Instant::now();
+
+    assert!(fixture.apply(b"sudo -i\r\n", now));
+    assert_eq!(fixture.guard.state.line_feeds.load(Ordering::Relaxed), 1);
+    assert!(
+        wake.has_changed().expect("prompt watch open"),
+        "guarded SSH output must wake the password-prompt watcher"
+    );
+    let _ = wake.borrow_and_update();
+    fixture.guard.state.prompt_refresh.acknowledge();
+
+    assert!(fixture.apply(b"[sudo] password for stone: ", now));
+    assert_eq!(fixture.guard.state.line_feeds.load(Ordering::Relaxed), 1);
+    assert!(
+        wake.has_changed().expect("prompt watch open"),
+        "a split sudo prompt without another newline still wakes the watcher"
+    );
+}

@@ -940,3 +940,34 @@ fn sudo_password_source_json_matches_the_backend_enum() {
         serde_json::from_value(serde_json::json!("login")).expect("the source deserializes");
     assert_eq!(source, SudoPasswordSource::Login);
 }
+
+#[test]
+fn context_aware_prompts_offer_matching_users_and_refuse_other_polkit_users() {
+    let mut harness = Harness::new();
+    let actions = harness.prompts.check_password_prompt_with_context(
+        "Password:",
+        &[
+            "Authenticating as: Alice (alice)".to_string(),
+            "==== AUTHENTICATING FOR org.freedesktop.systemd1.manage-units ====".to_string(),
+        ],
+        &[],
+        100_000,
+    );
+    harness.apply(&actions);
+    assert_eq!(harness.lookups.len(), 1);
+    assert_eq!(harness.lookups[0].user.as_deref(), Some("alice"));
+
+    let mut other = Harness::new();
+    let actions = other.prompts.check_password_prompt_with_context(
+        "Password:",
+        &[
+            "Authenticating as: Bob (bob)".to_string(),
+            "==== AUTHENTICATING FOR org.freedesktop.systemd1.manage-units ====".to_string(),
+        ],
+        &[],
+        100_000,
+    );
+    other.apply(&actions);
+    assert!(other.lookups.is_empty());
+    assert_eq!(other.sensitive, 1);
+}

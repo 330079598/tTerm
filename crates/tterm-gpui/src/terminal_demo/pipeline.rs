@@ -388,6 +388,13 @@ impl SessionState {
         }
         self.terminal.write(bytes);
         self.reports.observe(bytes);
+        self.note_prompt_output(bytes);
+        true
+    }
+
+    /// Counts applied line feeds and wakes the password-prompt watcher for SSH
+    /// sessions.
+    pub(super) fn note_prompt_output(&self, bytes: &[u8]) {
         if self.count_line_feeds {
             let feeds = bytes.iter().filter(|byte| **byte == b'\n').count();
             if feeds > 0 {
@@ -397,7 +404,6 @@ impl SessionState {
             // Line feeds identify the prompt, not when it becomes visible.
             self.prompt_refresh.notify();
         }
-        true
     }
 
     /// The palette color-query replies resolve against.
@@ -601,6 +607,9 @@ impl ParserOutput {
                 deferred: &mut self.ssh_replies,
             };
             applier.flush_intents();
+            if self.state.count_line_feeds {
+                self.state.prompt_refresh.notify();
+            }
             self.state.publish();
         }
         // A no-op flush can mean the model already closed the block. Refresh

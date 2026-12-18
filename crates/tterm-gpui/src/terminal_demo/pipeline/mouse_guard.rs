@@ -155,6 +155,7 @@ impl MouseGuard {
         if start < bytes.len() {
             self.state.terminal.write(&bytes[start..]);
         }
+        self.state.note_prompt_output(bytes);
         gate.deadline = if self.foreground.is_some() && self.state.terminal.is_mouse_reporting() {
             Some(now + SETTLE_DELAY)
         } else {

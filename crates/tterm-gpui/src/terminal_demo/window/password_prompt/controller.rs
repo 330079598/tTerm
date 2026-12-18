@@ -85,9 +85,18 @@ impl SudoPasswordBackend for LiveSudoPasswordBackend {
     ) -> BackendFuture<Result<Option<SudoPasswordSource>, String>> {
         let services = Arc::clone(&self.services);
         Box::pin(async move {
-            let source = services
-                .get_sudo_password_source(request.profile_id, request.profile_name)
-                .await?;
+            // `get_sudo_password_source` uses `run_blocking`, which requires a
+            // Tokio runtime context even when this future is polled on GPUI's
+            // foreground executor.
+            let runtime = services.shared.runtime.clone();
+            let source = runtime
+                .spawn(async move {
+                    services
+                        .get_sudo_password_source(request.profile_id, request.profile_name)
+                        .await
+                })
+                .await
+                .map_err(|error| format!("Failed to look up a saved sudo password: {error}"))??;
             Ok(source.map(|source| match source {
                 tterm_core::core::session::SudoPasswordSource::Sudo => SudoPasswordSource::Sudo,
                 tterm_core::core::session::SudoPasswordSource::Login => SudoPasswordSource::Login,
@@ -101,15 +110,23 @@ impl SudoPasswordBackend for LiveSudoPasswordBackend {
     ) -> BackendFuture<Result<bool, String>> {
         let services = Arc::clone(&self.services);
         Box::pin(async move {
-            services
-                .write_saved_password_for_sudo(
-                    request.tab_id,
-                    request.session_nonce,
-                    request.profile_id,
-                    request.profile_name,
-                    request.prompt,
-                )
+            // `write_saved_password_for_sudo` uses `run_blocking`, so it must
+            // run on the app's Tokio runtime rather than GPUI's executor.
+            let runtime = services.shared.runtime.clone();
+            runtime
+                .spawn(async move {
+                    services
+                        .write_saved_password_for_sudo(
+                            request.tab_id,
+                            request.session_nonce,
+                            request.profile_id,
+                            request.profile_name,
+                            request.prompt,
+                        )
+                        .await
+                })
                 .await
+                .map_err(|error| format!("Failed to write a saved sudo password: {error}"))?
         })
     }
 }
@@ -124,6 +141,10 @@ pub(crate) struct PasswordPromptController {
     shown: Option<SavedPasswordPromptState>,
     /// The session's line-feed count already forwarded to the rules.
     observed_line_feeds: u64,
+    /// The session's line-feed count when the current prompt opened, so stale
+    /// keystrokes queued before that line feed (such as the Enter that ran
+    /// `sudo -i`) cannot dismiss a newly opened offer.
+    prompt_opened_line_feeds: Option<u64>,
     caps_lock: bool,
     /// When the spelled-out notice stops; `None` while it is not up.
     notice_until: Option<Instant>,
@@ -157,6 +178,7 @@ impl PasswordPromptController {
             password_feedback: config.password_feedback,
             shown: None,
             observed_line_feeds: 0,
+            prompt_opened_line_feeds: None,
             caps_lock: false,
             notice_until: None,
             notice_generation: 0,
@@ -208,12 +230,26 @@ impl PasswordPromptController {
     }
 
     /// Checks the line under the cursor after output was parsed.
+    #[cfg(test)]
     pub(super) fn check_line(
         &mut self,
         line_feeds: u64,
         line: &str,
         now_ms: u64,
     ) -> Vec<SavedPasswordPromptAction> {
+        self.check_line_with_context(line_feeds, line, &[], now_ms)
+    }
+
+    /// Checks the line under the cursor together with the non-empty lines
+    /// immediately above it (nearest first).
+    pub(super) fn check_line_with_context(
+        &mut self,
+        line_feeds: u64,
+        line: &str,
+        preceding_lines: &[String],
+        now_ms: u64,
+    ) -> Vec<SavedPasswordPromptAction> {
+        let previous_key = self.prompts.current_prompt_key().map(str::to_owned);
         // The rules key a prompt by their feed count, which only has to differ
         // between two prompts; one step per check keeps a large output batch
         // from walking its whole newline total.
@@ -221,9 +257,18 @@ impl PasswordPromptController {
             self.prompts.note_line_feed();
         }
         self.observed_line_feeds = line_feeds;
-        let actions = self
-            .prompts
-            .check_password_prompt(line, &self.patterns, now_ms);
+        let actions = self.prompts.check_password_prompt_with_context(
+            line,
+            preceding_lines,
+            &self.patterns,
+            now_ms,
+        );
+        let next_key = self.prompts.current_prompt_key();
+        if next_key.is_none() {
+            self.prompt_opened_line_feeds = None;
+        } else if previous_key.as_deref() != next_key {
+            self.prompt_opened_line_feeds = Some(line_feeds);
+        }
         self.apply(actions)
     }
 
@@ -265,6 +310,21 @@ impl PasswordPromptController {
     pub(super) fn type_at_prompt(&mut self, data: &str) -> Vec<SavedPasswordPromptAction> {
         let actions = self.prompts.type_at_prompt(data);
         self.apply(actions)
+    }
+
+    /// Types `data` observed at `input_line_feeds`, ignoring keystrokes that
+    /// were sent before the line feed that opened the current prompt.
+    pub(super) fn type_at_prompt_at(
+        &mut self,
+        data: &str,
+        input_line_feeds: Option<u64>,
+    ) -> Vec<SavedPasswordPromptAction> {
+        if let (Some(input_lf), Some(prompt_lf)) = (input_line_feeds, self.prompt_opened_line_feeds)
+            && input_lf < prompt_lf
+        {
+            return Vec::new();
+        }
+        self.type_at_prompt(data)
     }
 
     /// Sends the offered saved password.

@@ -43,8 +43,9 @@ impl OutputTail {
     }
 }
 
-/// Drops CSI, OSC, and two-byte escape sequences so cursor moves and colors
-/// between the prompt's characters do not hide it.
+/// Drops CSI, OSC, DCS/APC/PM/SOS, charset-designation, and two-byte escape
+/// sequences so cursor moves, tmux passthroughs, and colors between the
+/// prompt's characters do not hide it.
 fn strip_escape_sequences(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -61,7 +62,7 @@ fn strip_escape_sequences(text: &str) -> String {
                     }
                 }
             }
-            Some(']') => {
+            Some(']' | 'P' | 'X' | '^' | '_') => {
                 while let Some(next) = chars.next() {
                     if next == '\x07' {
                         break;
@@ -71,6 +72,9 @@ fn strip_escape_sequences(text: &str) -> String {
                         break;
                     }
                 }
+            }
+            Some('(' | ')' | '*' | '+' | '-' | '.' | '/' | '#') => {
+                let _ = chars.next();
             }
             _ => {}
         }
@@ -128,5 +132,12 @@ mod tests {
         assert!(!tail.awaits_prompt(PROMPT));
         tail.record(PROMPT.as_bytes());
         assert!(tail.awaits_prompt(PROMPT));
+    }
+
+    #[test]
+    fn accepts_sudo_rs_prompt_surrounded_by_dcs_and_charset_escapes() {
+        let tail = OutputTail::default();
+        tail.record(b"\x1b(B\x1bPtmux;status\x1b\\[sudo: authenticate] Password: \x1b(B");
+        assert!(tail.awaits_prompt("[sudo: authenticate] Password:"));
     }
 }

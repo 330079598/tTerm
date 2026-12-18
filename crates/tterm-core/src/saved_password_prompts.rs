@@ -6,7 +6,7 @@
 //! and asynchronous lookups cannot revive an offer for a later prompt.
 
 use serde::{Deserialize, Serialize};
-use tterm_terminal::sudo_prompt::{PasswordPromptMatch, match_password_prompt};
+use tterm_terminal::sudo_prompt::{PasswordPromptMatch, match_password_prompt_with_context};
 use tterm_terminal::terminal_command_capture::{
     TerminalCommandCaptureState, capture_terminal_input, empty_command_capture_state,
 };
@@ -310,6 +310,18 @@ impl SavedPasswordPrompts {
         custom_patterns: &[regress::Regex],
         now_ms: u64,
     ) -> Vec<SavedPasswordPromptAction> {
+        self.check_password_prompt_with_context(line, &[], custom_patterns, now_ms)
+    }
+
+    /// Checks the line under the cursor together with the non-empty lines
+    /// immediately above it (nearest first).
+    pub fn check_password_prompt_with_context(
+        &mut self,
+        line: &str,
+        preceding_lines: &[String],
+        custom_patterns: &[regress::Regex],
+        now_ms: u64,
+    ) -> Vec<SavedPasswordPromptAction> {
         if self.disposed
             || self
                 .connection
@@ -322,7 +334,8 @@ impl SavedPasswordPrompts {
             .connection
             .as_ref()
             .and_then(|connection| connection.username.as_deref());
-        let matched = match_password_prompt(line, known_user, custom_patterns);
+        let matched =
+            match_password_prompt_with_context(line, preceding_lines, known_user, custom_patterns);
         let key = matched
             .as_ref()
             .map(|found| format!("{}:{}", self.line_feed_count, found.prompt));

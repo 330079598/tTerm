@@ -346,6 +346,11 @@ impl Session {
         self.state.line_feeds.load(Ordering::Relaxed)
     }
 
+    /// Whether this generation counts applied line feeds (true for SSH sessions).
+    pub(crate) fn counts_line_feeds(&self) -> bool {
+        self.state.count_line_feeds
+    }
+
     /// Whether this generation can still receive input and clipboard work.
     pub fn is_live(&self) -> bool {
         self.alive.load(Ordering::Acquire) && self.input_open.load(Ordering::Acquire)

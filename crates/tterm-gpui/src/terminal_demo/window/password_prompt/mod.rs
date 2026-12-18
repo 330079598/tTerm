@@ -31,7 +31,6 @@ use tterm_core::saved_password_prompts::{
 };
 use tterm_core::services::AppServices;
 use tterm_core::ssh::store::now_unix_ms;
-use tterm_terminal::sudo_prompt::read_cursor_line;
 use tterm_ui::components::toast::ToastVariant;
 
 use self::controller::{
@@ -96,19 +95,23 @@ pub(super) fn attach_password_prompt_with_backend(
         config,
     );
     if let Some(session) = binding.session() {
-        let (sender, mut receiver) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (sender, mut receiver) = mpsc::unbounded_channel::<(Vec<u8>, Option<u64>)>();
+        let observer_session = Arc::clone(&session);
         let observer = Arc::new(move |bytes: &[u8]| {
             if bytes.is_empty() {
                 return;
             }
-            let _ = sender.send(bytes.to_vec());
+            let input_line_feeds = observer_session
+                .counts_line_feeds()
+                .then(|| observer_session.line_feeds());
+            let _ = sender.send((bytes.to_vec(), input_line_feeds));
         });
         let input_observer = session.add_input_observer(observer);
         controller.set_input_observer(Arc::clone(&session), input_observer);
         cx.spawn(async move |prototype, cx| {
-            while let Some(bytes) = receiver.recv().await {
+            while let Some((bytes, input_line_feeds)) = receiver.recv().await {
                 let updated = prototype.update(cx, |prototype, cx| {
-                    prototype.type_at_password_prompt(tab, &bytes, cx);
+                    prototype.type_at_password_prompt_at(tab, &bytes, input_line_feeds, cx);
                 });
                 if updated.is_err() {
                     break;
@@ -224,10 +227,13 @@ impl Prototype {
                 return;
             };
             let line_feeds = session.line_feeds();
-            let snapshot = session.model().snapshot();
-            let line = read_cursor_line(&snapshot);
-            tab.password_prompt
-                .check_line(line_feeds, &line, password_prompt_now_ms())
+            let context = session.model().prompt_context();
+            tab.password_prompt.check_line_with_context(
+                line_feeds,
+                &context.line,
+                &context.preceding_lines,
+                password_prompt_now_ms(),
+            )
         };
         if !actions.is_empty() {
             self.dispatch_password_prompt_actions(tab_id, actions, cx);
@@ -238,10 +244,11 @@ impl Prototype {
     ///
     /// Replies the terminal itself sends start with ESC and are not typing, exactly
     /// as `terminalInput.ts` decides.
-    pub(super) fn type_at_password_prompt(
+    fn type_at_password_prompt_at(
         &mut self,
         tab_id: usize,
         bytes: &[u8],
+        input_line_feeds: Option<u64>,
         cx: &mut Context<Self>,
     ) {
         if bytes.first() == Some(&0x1b) {
@@ -255,7 +262,8 @@ impl Prototype {
             if !tab.password_prompt.is_at_password_prompt() {
                 return;
             }
-            tab.password_prompt.type_at_prompt(&data)
+            tab.password_prompt
+                .type_at_prompt_at(&data, input_line_feeds)
         };
         if !actions.is_empty() {
             self.dispatch_password_prompt_actions(tab_id, actions, cx);

@@ -18,6 +18,7 @@ use tterm_core::saved_password_prompts::{
     PromptConnection, PromptConnectionKind, SavedPasswordPromptAction, SavedPasswordPromptState,
     SudoPasswordSource,
 };
+use tterm_core::ssh::secret_store::types::SecretStoreState;
 use tterm_core::ssh::store::now_unix_ms;
 use tterm_terminal::sudo_prompt::compile_prompt_patterns;
 use tterm_terminal_view::view::cursor_box::CursorCellBox;
@@ -26,14 +27,15 @@ use super::super::split_session_tests::make_workspace_with;
 use super::super::{CommandSpec, Prototype, WindowTab};
 use super::bar::{BAR_ID, DISMISS_ID, FILL_ID};
 use super::controller::{
-    BackendFuture, PasswordPromptController, SavedPasswordWrite, SourceLookup, SudoPasswordBackend,
+    BackendFuture, LiveSudoPasswordBackend, PasswordPromptController, SavedPasswordWrite,
+    SourceLookup, SudoPasswordBackend,
 };
 use super::layout::{
     FeedbackLayout, PROMPT_BAR_HEIGHT, PROMPT_BAR_INSET, PromptBarPlacement, SurfaceRect,
     after_cursor, feedback_layout, prompt_bar_placement, prompt_bar_size, prompt_input_rect,
     text_cells,
 };
-use super::{AttachOptions, attach_password_prompt_with_backend};
+use super::{AttachOptions, attach_password_prompt, attach_password_prompt_with_backend};
 use crate::broadcast::BROADCAST_DIALOG_CONFIRM_ID;
 use crate::broadcast::controls::{
     BROADCAST_CONTROLS_ID, BROADCAST_PAUSE_ID, BROADCAST_START_LIVE_ID,
@@ -43,7 +45,7 @@ use crate::broadcast::panel::{
 };
 use crate::broadcast::store::LiveBroadcastState;
 use crate::terminal_demo::injection::{InjectionPayload, InjectionScope, InputPath};
-use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime, test_runtime_with_secrets};
 
 const SUDO_PROMPT: &str = "[sudo] password for alice:";
 
@@ -653,6 +655,46 @@ fn checking_the_same_line_twice_does_not_offer_it_again() {
         "the same prompt under the same feed count changes nothing"
     );
     let _ = backend;
+}
+
+#[test]
+fn stale_enter_from_before_the_prompts_line_feed_does_not_dismiss_the_offer() {
+    let backend = FakeBackend::new(Some(SudoPasswordSource::Sudo), Ok(true));
+    let mut controller = controller_with(ssh_connection(Some("alice")), backend);
+    let actions = controller.check_line_with_context(
+        1,
+        "[sudo: authenticate] Password:",
+        &["➜  ~ sudo -i".to_string()],
+        100,
+    );
+    let check_id = actions
+        .iter()
+        .find_map(|action| match action {
+            SavedPasswordPromptAction::LookupSource { check_id, .. } => Some(*check_id),
+            _ => None,
+        })
+        .expect("prompt starts a saved-password lookup");
+    // The Enter key that ran `sudo -i` was observed at line_feeds = 0, before
+    // the remote echoed `\r\n[sudo: authenticate] Password: ` (line_feeds = 1).
+    let stale_actions = controller.type_at_prompt_at("\r", Some(0));
+    assert!(
+        stale_actions.is_empty(),
+        "input queued before the prompt line feed must not cancel the pending lookup"
+    );
+    let resolved = controller.resolve_source(check_id, Ok(Some(SudoPasswordSource::Sudo)));
+    assert!(
+        resolved.iter().any(|action| matches!(
+            action,
+            SavedPasswordPromptAction::Show(Some(SavedPasswordPromptState::Available { .. }))
+        )),
+        "the saved-password bar still appears after the stale Enter is ignored"
+    );
+    // Input typed at line_feeds = 1 belongs to the prompt and switches it to manual typing.
+    let typed = controller.type_at_prompt_at("x", Some(1));
+    assert!(typed.iter().any(|action| matches!(
+        action,
+        SavedPasswordPromptAction::Show(Some(SavedPasswordPromptState::Manual { typed: 1, .. }))
+    )));
 }
 
 #[test]
@@ -1339,4 +1381,122 @@ fn type_into_session(root: &Entity<Prototype>, visual: &mut VisualTestContext, b
             .expect("the session takes the typing");
     });
     visual.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn live_backend_resolves_prompt_from_gpui_executor(cx: &mut TestAppContext) {
+    assert!(
+        tokio::runtime::Handle::try_current().is_err(),
+        "GPUI foreground tests run without an entered Tokio runtime"
+    );
+    let mut runtime = test_runtime_with_secrets(SecretStoreState::with_keyring_available(false));
+    let services = Arc::clone(&runtime.services);
+    let events = std::mem::replace(
+        &mut runtime.events,
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_terminal_view::view::bind_keys(cx);
+    });
+    let (root, visual) = cx.add_window_view(|_, cx| {
+        make_workspace_with(&runtime, events, shell(), AppConfig::default(), cx)
+    });
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.select_tab(1, window, cx));
+    });
+    render(visual);
+
+    let tab_id = 1;
+    let binding = visual.update(|_, cx| {
+        root.read(cx)
+            .tabs
+            .get(tab_id)
+            .and_then(|tab| tab.binding.clone())
+            .expect("the tab has a binding")
+    });
+    let session_nonce = binding.scoped_state().session_nonce();
+    let connection = PromptConnection {
+        kind: PromptConnectionKind::Ssh,
+        username: Some("stone".to_string()),
+        profile_id: None,
+        profile_name: Some("stone@prod".to_string()),
+        login_script: None,
+    };
+    visual.update(|_, cx| {
+        root.update(cx, |workspace, cx| {
+            let mut controller = attach_password_prompt(
+                AttachOptions {
+                    tab: tab_id,
+                    binding: &binding,
+                    connection: Some(connection),
+                    session_nonce,
+                    config: &AppConfig::default(),
+                },
+                Arc::clone(&services),
+                cx,
+            );
+            let actions = controller.check_line_with_context(
+                1,
+                "[sudo] password for stone: ",
+                &["stone@host:~$ sudo -i".to_string()],
+                prompt_now_ms(),
+            );
+            if let Some(tab) = workspace.tabs.get_mut(tab_id) {
+                tab.password_prompt = controller;
+            }
+            workspace.dispatch_password_prompt_actions(tab_id, actions, cx);
+        });
+    });
+
+    // Reaching a shown state proves `LiveSudoPasswordBackend::lookup_source`
+    // ran on the app's Tokio runtime and resolved back into GPUI instead of
+    // panicking on `tokio::task::spawn_blocking` outside a Tokio context.
+    wait_until(visual, "live backend prompt resolution", |visual| {
+        shown_prompt(&root, visual).is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn live_backend_write_runs_on_app_runtime_from_gpui_executor(cx: &mut TestAppContext) {
+    assert!(
+        tokio::runtime::Handle::try_current().is_err(),
+        "GPUI foreground tests run without an entered Tokio runtime"
+    );
+    let runtime = test_runtime_with_secrets(SecretStoreState::with_keyring_available(false));
+    let backend = LiveSudoPasswordBackend::new(Arc::clone(&runtime.services));
+    let outcome: Arc<Mutex<Option<Result<bool, String>>>> = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&outcome);
+    cx.executor().allow_parking();
+    cx.spawn(async move |_| {
+        let result = backend
+            .write_saved_password(SavedPasswordWrite {
+                tab_id: "missing-tab".to_string(),
+                session_nonce: 1,
+                profile_id: None,
+                profile_name: Some("stone@prod".to_string()),
+                prompt: "[sudo] password for stone:".to_string(),
+            })
+            .await;
+        *slot.lock().expect("store write result") = Some(result);
+    })
+    .detach();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        if let Some(result) = outcome.lock().expect("read write result").clone() {
+            assert!(
+                result.is_err(),
+                "a missing session returns a normal backend error instead of panicking: {result:?}"
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "live write_saved_password never completed on the app runtime"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

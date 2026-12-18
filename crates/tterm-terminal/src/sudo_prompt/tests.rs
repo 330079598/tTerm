@@ -1,6 +1,6 @@
 use super::{
     PasswordPromptMatch, compile_prompt_patterns, is_valid_prompt_pattern, match_password_prompt,
-    read_cursor_line,
+    match_password_prompt_with_context, read_cursor_line, read_prompt_context,
 };
 use crate::grid::{CellSize, GridSize};
 use crate::terminal::{Config, Terminal};
@@ -123,6 +123,30 @@ fn matches_doas_prompts() {
         match_with("doas (ops@web-1) password: ", Some("ops")).and_then(|found| found.user),
         Some("ops".to_owned())
     );
+}
+
+#[test]
+fn matches_doas_and_opendoas_colon_password_prompts() {
+    for line in [
+        "doas: password:",
+        "doas : password :",
+        "opendoas: Password：",
+    ] {
+        assert_eq!(
+            match_with(line, Some("stone")),
+            Some(PasswordPromptMatch {
+                prompt: String::from(line),
+                user: None,
+            }),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn rejects_bare_password_prompt_without_elevation_context() {
+    assert_eq!(match_with("Password:", Some("stone")), None);
+    assert_eq!(match_with("Password for alice:", Some("alice")), None);
 }
 
 #[test]
@@ -264,5 +288,242 @@ fn joins_a_prompt_that_wrapped_across_rows() {
     assert_eq!(
         read_cursor_line(&terminal.snapshot()).trim(),
         "[sudo] password for stone:"
+    );
+}
+
+fn match_screen(output: &[u8], user: Option<&str>) -> Option<PasswordPromptMatch> {
+    let terminal = terminal(80, 16);
+    terminal.write(output);
+    let context = read_prompt_context(&terminal.snapshot());
+    match_password_prompt_with_context(&context.line, &context.preceding_lines, user, &[])
+}
+
+#[test]
+fn matches_sudo_rs_custom_tags_and_pam_locales_while_rejecting_second_factors() {
+    for line in [
+        "[sudo: authenticate] 口令：",
+        "[sudo: custom prompt] Password: ",
+        "[sudo: 认证] 密码：",
+        "[sudo: authenticate] Hasło:",
+        "[sudo: authenticate] Wachtwoord:",
+        "[sudo: authenticate] UNIX password: ",
+    ] {
+        assert_eq!(
+            match_with(line, Some("stone")),
+            Some(PasswordPromptMatch {
+                prompt: line.trim().to_owned(),
+                user: None,
+            }),
+            "{line}"
+        );
+    }
+
+    assert_eq!(
+        match_with("[sudo: authenticate] Password for stone: ", Some("stone")),
+        Some(PasswordPromptMatch {
+            prompt: "[sudo: authenticate] Password for stone:".to_owned(),
+            user: Some("stone".to_owned()),
+        })
+    );
+    assert_eq!(
+        match_with("[sudo: authenticate] Password for root: ", Some("stone")),
+        Some(PasswordPromptMatch {
+            prompt: "[sudo: authenticate] Password for root:".to_owned(),
+            user: Some("root".to_owned()),
+        })
+    );
+
+    for rejected in [
+        "[sudo: authenticate] One-time password: ",
+        "[sudo: authenticate] OTP password: ",
+        "[sudo: authenticate] Security key PIN: ",
+        "[sudo: authenticate] 验证码：",
+    ] {
+        assert_eq!(match_with(rejected, Some("stone")), None, "{rejected}");
+    }
+}
+
+#[test]
+fn ignores_standalone_named_user_prompts_without_an_elevation_marker() {
+    for (line, known_user) in [
+        ("Password for alice: ", Some("alice")),
+        ("Enter password for alice: ", Some("alice")),
+        ("Password for root: ", Some("alice")),
+    ] {
+        assert_eq!(match_with(line, known_user), None, "{line}");
+    }
+}
+
+#[test]
+fn matches_cross_distro_sudo_doas_dzdo_and_pkexec_variants() {
+    for (line, expected_user) in [
+        ("[sudo] Password for admin: ", Some("admin")),
+        ("[sudo] password for \"admin\": ", Some("admin")),
+        ("[sudo] password for admin : ", Some("admin")),
+        ("[sudo] password for admin：", Some("admin")),
+        ("[sudo] stone 的口令：", Some("stone")),
+        ("[sudo] stone のパスワード: ", Some("stone")),
+        ("[sudo] stone의 암호: ", Some("stone")),
+        ("sudo password for admin: ", Some("admin")),
+        ("[dzdo] password for admin: ", Some("admin")),
+        ("doas (ops@web-1) Password : ", Some("ops")),
+        ("doas (ops) password: ", Some("ops")),
+        ("opendoas password for ops: ", Some("ops")),
+        ("[sudo] Password: ", None),
+        ("[sudo] 密码：", None),
+        ("[sudo] 口令：", None),
+        ("sudo password: ", None),
+    ] {
+        assert_eq!(
+            match_with(line, expected_user),
+            Some(PasswordPromptMatch {
+                prompt: line.trim().to_owned(),
+                user: expected_user.map(str::to_owned),
+            }),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn matches_bare_pam_prompts_after_two_line_sudo_rs_polkit_and_elevation_commands() {
+    assert_eq!(
+        match_screen(
+            b"\xe2\x9e\x9c  ~ sudo -i\r\n[sudo: authenticate]\r\nPassword: ",
+            Some("stone")
+        ),
+        Some(PasswordPromptMatch {
+            prompt: "Password:".to_owned(),
+            user: None,
+        })
+    );
+    assert_eq!(
+        match_screen(b"\xe2\x9e\x9c  ~ sudo -i\r\nPassword: ", Some("stone")),
+        Some(PasswordPromptMatch {
+            prompt: "Password:".to_owned(),
+            user: None,
+        })
+    );
+    assert_eq!(
+        match_screen(
+            "➜  project git:(main) ✗ sudo -i\r\n密码：".as_bytes(),
+            Some("stone")
+        ),
+        Some(PasswordPromptMatch {
+            prompt: "密码：".to_owned(),
+            user: None,
+        })
+    );
+    assert_eq!(
+        match_screen(
+            b"user@host:~$ sudo -i\r\nSorry, try again.\r\nPassword: ",
+            Some("stone")
+        ),
+        Some(PasswordPromptMatch {
+            prompt: "Password:".to_owned(),
+            user: None,
+        })
+    );
+    assert_eq!(
+        match_screen(
+            b"user@host:~$ sudo -i\r\n\r\nWe trust you have received the usual lecture from the local System\r\nAdministrator. It usually boils down to these three things:\r\n\r\n    #1) Respect the privacy of others.\r\n    #2) Think before you type.\r\n    #3) With great power comes great responsibility.\r\n\r\nPassword: ",
+            Some("stone")
+        ),
+        Some(PasswordPromptMatch {
+            prompt: "Password:".to_owned(),
+            user: None,
+        })
+    );
+    assert_eq!(
+        match_screen("➜  ~ su -\r\n口令：".as_bytes(), Some("stone")),
+        Some(PasswordPromptMatch {
+            prompt: "口令：".to_owned(),
+            user: None,
+        })
+    );
+    assert_eq!(
+        match_screen(b"user@host:~$ doas -s\r\nPassword: ", Some("stone")),
+        Some(PasswordPromptMatch {
+            prompt: "Password:".to_owned(),
+            user: None,
+        })
+    );
+    assert_eq!(
+        match_screen(
+            b"==== AUTHENTICATING FOR org.freedesktop.systemd1.manage-units ====\r\nAuthentication is required to manage system services.\r\nAuthenticating as: Alice (alice)\r\nPassword: ",
+            Some("alice")
+        ),
+        Some(PasswordPromptMatch {
+            prompt: "Password:".to_owned(),
+            user: Some("alice".to_owned()),
+        })
+    );
+}
+
+#[test]
+fn matches_bare_pam_prompts_after_wrapped_commands_and_ksu() {
+    for (output, label) in [
+        (
+            &b"user@host:~$ exec sudo -i\r\nPassword: "[..],
+            "exec sudo -i",
+        ),
+        (
+            &b"user@host:~$ stdbuf -o0 sudo -i\r\nPassword: "[..],
+            "stdbuf -o0 sudo -i",
+        ),
+        (
+            &b"user@host:~$ env VAR=value sudo -i\r\nPassword: "[..],
+            "env VAR=value sudo -i",
+        ),
+        (&b"user@host:~$ ksu\r\nPassword: "[..], "ksu"),
+    ] {
+        assert_eq!(
+            match_screen(output, Some("stone")),
+            Some(PasswordPromptMatch {
+                prompt: "Password:".to_owned(),
+                user: None,
+            }),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn ignores_bare_password_prompts_for_non_elevation_commands_and_other_su_users() {
+    assert_eq!(
+        match_screen(b"user@host:~$ ssh otherhost\r\nPassword: ", Some("stone")),
+        None
+    );
+    assert_eq!(
+        match_screen(
+            b"user@host:~$ mysql -u root -p\r\nEnter password: ",
+            Some("stone")
+        ),
+        None
+    );
+    assert_eq!(
+        match_screen(b"user@host:~$ su bob\r\nPassword: ", Some("stone")),
+        None
+    );
+    assert_eq!(
+        match_screen(
+            b"user@host:~$ sudo ls\r\nfile1 file2\r\nuser@host:~$ ssh db\r\nPassword: ",
+            Some("stone")
+        ),
+        None
+    );
+}
+
+#[test]
+fn matches_sudo_prompt_inside_a_tmux_vertical_split_pane() {
+    assert_eq!(
+        match_screen(
+            "left pane output │ [sudo: authenticate] Password: ".as_bytes(),
+            Some("stone")
+        ),
+        Some(PasswordPromptMatch {
+            prompt: "[sudo: authenticate] Password:".to_owned(),
+            user: None,
+        })
     );
 }
