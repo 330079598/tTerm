@@ -16,10 +16,10 @@ use super::super::{
 };
 use super::{harness, selector, serial_options};
 use crate::terminal_demo::binding::scoped::ConnectionState;
+use crate::terminal_demo::test_support::quiet_child;
 use crate::terminal_demo::window::generation::GenerationKind;
 use crate::terminal_demo::window::reconnect::reconnect_plan;
 use crate::terminal_demo::window::reconnect_tests::{mark_ssh, ssh_options, with_workspace};
-use crate::terminal_demo::window::split_session_tests::quiet_child;
 
 #[gpui_kit::test]
 fn a_serial_tab_draws_its_port_details_and_actions(cx: &mut TestAppContext) {

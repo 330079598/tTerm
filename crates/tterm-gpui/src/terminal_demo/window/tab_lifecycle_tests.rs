@@ -19,22 +19,7 @@ use crate::sftp_drawer::dialog_state::SftpDialogState;
 use crate::sftp_drawer::edit_state::RemoteFileEditState;
 use crate::sftp_drawer::loader::SftpDirectoryLoader;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
-
-fn shell() -> CommandSpec {
-    #[cfg(windows)]
-    let (program, args) = ("cmd.exe", vec!["/d".into(), "/q".into()]);
-    #[cfg(not(windows))]
-    let (program, args) = ("/bin/sh", vec!["-i".into()]);
-    CommandSpec::Program {
-        program: program.into(),
-        args,
-    }
-}
-
-/// The launcher's plain new tab, whose saved connection a copy reopens.
-fn local_shell() -> CommandSpec {
-    CommandSpec::Shell
-}
+use crate::terminal_demo::test_support::quiet_child;
 
 struct Harness<'a> {
     _runtime: GpuiRuntime,
@@ -43,7 +28,7 @@ struct Harness<'a> {
 }
 
 fn harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
-    harness_with(cx, shell())
+    harness_with(cx, quiet_child())
 }
 
 fn harness_with<'a>(cx: &'a mut TestAppContext, command: CommandSpec) -> Harness<'a> {
@@ -117,7 +102,7 @@ impl Harness<'_> {
             workspace.tabs.push(|id| {
                 workspace
                     .factory
-                    .open(id, shell(), &workspace.ui.locale, cx)
+                    .open(id, quiet_child(), &workspace.ui.locale, cx)
             });
             let id = workspace.tabs.active_id();
             workspace.splits.open(id);

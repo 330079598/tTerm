@@ -35,20 +35,9 @@ use crate::collapsed_tabs::set_item::{
     COLLAPSED_SET_RESTORE_PREFIX,
 };
 use crate::collapsed_tabs::trigger::COLLAPSED_TABS_TRIGGER_ID;
-use crate::terminal_demo::command::{CommandSpec, TabLaunch};
+use crate::terminal_demo::command::TabLaunch;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
-
-/// The local shell every test opens its first card with.
-fn shell() -> CommandSpec {
-    #[cfg(windows)]
-    let (program, args) = ("cmd.exe", vec!["/d".into(), "/q".into()]);
-    #[cfg(not(windows))]
-    let (program, args) = ("/bin/sh", vec!["-i".into()]);
-    CommandSpec::Program {
-        program: program.into(),
-        args,
-    }
-}
+use crate::terminal_demo::test_support::quiet_child;
 
 struct Harness<'a> {
     _runtime: GpuiRuntime,
@@ -68,7 +57,7 @@ fn harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
         tterm_terminal_view::view::bind_keys(cx);
     });
     let (root, visual) = cx.add_window_view(|_, cx| {
-        make_workspace_with(&runtime, events, shell(), AppConfig::default(), cx)
+        make_workspace_with(&runtime, events, quiet_child(), AppConfig::default(), cx)
     });
     Harness {
         _runtime: runtime,
@@ -142,7 +131,7 @@ impl Harness<'_> {
             workspace.tabs.push(|id| {
                 workspace
                     .factory
-                    .open(id, shell(), &workspace.ui.locale, cx)
+                    .open(id, quiet_child(), &workspace.ui.locale, cx)
             });
             let id = workspace.tabs.active_id();
             workspace.splits.open(id);

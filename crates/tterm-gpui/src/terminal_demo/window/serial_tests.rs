@@ -24,8 +24,8 @@ use super::Prototype;
 use super::generation::GenerationKind;
 use super::reconnect::reconnect_plan;
 use super::reconnect_tests::{binding, dispatch, exit, model, scoped, screen, with_workspace};
-use super::split_session_tests::quiet_child;
 use crate::terminal_demo::binding::scoped::ConnectionState;
+use crate::terminal_demo::test_support::quiet_child;
 
 fn serial_options(port: &str) -> PtyConnectionOptions {
     PtyConnectionOptions {

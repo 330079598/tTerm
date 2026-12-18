@@ -11,7 +11,7 @@ use super::super::{
     SEND_REPEAT_ID, SEND_SUBMIT_ID, SEND_TOGGLE_ID,
 };
 use super::{harness, serial_options};
-use crate::terminal_demo::window::split_session_tests::quiet_child;
+use crate::terminal_demo::test_support::quiet_child;
 use std::time::Duration;
 
 #[gpui_kit::test]

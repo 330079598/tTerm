@@ -21,6 +21,8 @@ mod pipeline;
 mod prompt;
 pub(crate) mod runtime;
 pub mod session;
+#[cfg(test)]
+pub(crate) mod test_support;
 /// The workspace window.
 ///
 /// Public because the Port Forwarding page keeps its draft, credential and

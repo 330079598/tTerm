@@ -272,7 +272,7 @@ fn the_rename_dialog_shows_the_icon_picker_while_icons_are_on(cx: &mut TestAppCo
 fn the_rename_dialog_hides_the_icon_picker_while_icons_are_off(cx: &mut TestAppContext) {
     let mut config = AppConfig::default();
     config.tab_icons.enabled = false;
-    let mut harness = harness_with_config(cx, shell(), config);
+    let mut harness = harness_with_config(cx, quiet_child(), config);
     harness.update(|workspace, window, cx| {
         assert!(workspace.open_tab_rename(1, window, cx));
     });

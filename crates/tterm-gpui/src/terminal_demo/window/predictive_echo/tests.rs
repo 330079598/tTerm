@@ -27,11 +27,10 @@ use super::PredictiveEchoController;
 use crate::config_state::ConfigState;
 use crate::config_state::connection::ConnectionSettingsWriter;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::test_support::quiet_child;
 use crate::terminal_demo::window::Prototype;
 use crate::terminal_demo::window::generation::GenerationKind;
-use crate::terminal_demo::window::split_session_tests::{
-    make_workspace_with_config_state, quiet_child,
-};
+use crate::terminal_demo::window::split_session_tests::make_workspace_with_config_state;
 
 // ---------------------------------------------------------------------------
 // Controller cases

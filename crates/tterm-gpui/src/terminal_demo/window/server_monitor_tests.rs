@@ -147,16 +147,7 @@ fn ssh_options() -> PtyConnectionOptions {
     }
 }
 
-fn local_shell() -> CommandSpec {
-    #[cfg(windows)]
-    let (program, args) = ("cmd.exe", vec!["/d".into(), "/q".into()]);
-    #[cfg(not(windows))]
-    let (program, args) = ("/bin/sh", vec!["-i".into()]);
-    CommandSpec::Program {
-        program: program.into(),
-        args,
-    }
-}
+use crate::terminal_demo::test_support::quiet_child;
 
 /// The Connection settings writer that answers without touching the file.
 fn memory_writer() -> ConnectionSettingsWriter {
@@ -208,7 +199,7 @@ impl<'a> Harness<'a> {
         });
         let services = Arc::clone(&runtime.services);
         let (root, visual) = cx.add_window_view(|_, cx| {
-            make_workspace_with_config_state(&runtime, events, local_shell(), config.clone(), cx)
+            make_workspace_with_config_state(&runtime, events, quiet_child(), config.clone(), cx)
         });
         visual.update(|window, cx| {
             root.update(cx, |workspace, cx| {
@@ -240,7 +231,7 @@ impl<'a> Harness<'a> {
                 workspace.tabs.push(|id| {
                     workspace
                         .factory
-                        .open(id, local_shell(), &workspace.ui.locale, cx)
+                        .open(id, quiet_child(), &workspace.ui.locale, cx)
                 });
                 let opened = workspace.tabs.active_id();
                 workspace.splits.open(opened);

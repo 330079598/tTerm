@@ -20,11 +20,11 @@ use tterm_core::workspace::tab_attention::{
 use tterm_core::workspace::tab_icons::{TabIconConfig, TabIconStyle};
 
 use super::icon_for;
+use crate::terminal_demo::test_support::quiet_child;
 use crate::terminal_demo::window::connection_header::SPINNER_ID;
 use crate::terminal_demo::window::reconnect_tests::{
     dispatch, mark_ssh, progress, selector, ssh_options, with_workspace,
 };
-use crate::terminal_demo::window::split_session_tests::quiet_child;
 
 /// The default settings, with no shell choice saved.
 fn config() -> TabIconConfig {

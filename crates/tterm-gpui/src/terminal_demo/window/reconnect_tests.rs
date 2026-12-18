@@ -25,11 +25,12 @@ use super::Prototype;
 use super::events::exited_state;
 use super::keyboard::{reconnects_on_key, reconnects_on_keystroke};
 use super::reconnect::{press_any_key_hint_for_locale, reconnect_hint_content};
-use super::split_session_tests::{make_workspace_with, quiet_child};
+use super::split_session_tests::make_workspace_with;
 use crate::locale::Locale;
 use crate::terminal_demo::binding::scoped::ConnectionState;
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::test_runtime;
+use crate::terminal_demo::test_support::quiet_child;
 
 mod connection_header;
 mod failed_tab;

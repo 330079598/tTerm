@@ -24,10 +24,11 @@ use tterm_platform::PlatformFuture;
 use tterm_platform::open::{ApplicationChoice, OpenTargets};
 use tterm_terminal_view::view::TerminalView;
 
-use super::split_session_tests::{make_workspace_with, quiet_child};
+use super::split_session_tests::make_workspace_with;
 use super::*;
 use crate::config_state::general::LanguageChanged;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime, test_runtime_with_open};
+use crate::terminal_demo::test_support::quiet_child;
 
 /// The URI the link tests put in the grid.
 const LINK_URI: &str = "https://example.com";

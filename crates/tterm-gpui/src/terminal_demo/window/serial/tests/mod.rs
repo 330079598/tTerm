@@ -30,9 +30,10 @@ use tterm_core::serial::settings::default_serial_options;
 use super::SerialTabBar;
 use super::actions::{RecordingSerialBackend, SerialRequest};
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::test_support::quiet_child;
 use crate::terminal_demo::window::Prototype;
 use crate::terminal_demo::window::reconnect_tests::{binding, dispatch, model, screen};
-use crate::terminal_demo::window::split_session_tests::{make_workspace_with, quiet_child};
+use crate::terminal_demo::window::split_session_tests::make_workspace_with;
 
 /// Serial options for a tab that only has to look like a port.
 fn serial_options(port: &str, encoding: Option<&str>) -> PtyConnectionOptions {

@@ -36,7 +36,7 @@ fn tab_saved_ids(workspace: &Prototype) -> Vec<String> {
 
 #[gpui_kit::test]
 fn duplicating_an_un_named_local_tab_keeps_automatic_naming(cx: &mut TestAppContext) {
-    let mut harness = harness_with(cx, local_shell());
+    let mut harness = harness_with(cx, quiet_child());
     let copy = harness
         .update(|workspace, window, cx| workspace.duplicate_tab(1, window, cx))
         .expect("a local tab can be copied");
@@ -111,7 +111,7 @@ fn duplicating_an_ssh_tab_opens_another_ssh_tab(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_copied_local_tab_takes_a_saved_id_of_its_own(cx: &mut TestAppContext) {
-    let mut harness = harness_with(cx, local_shell());
+    let mut harness = harness_with(cx, quiet_child());
     let source_id = harness.read(|workspace, _| {
         workspace
             .tabs
@@ -202,7 +202,7 @@ fn a_copied_ssh_tab_takes_a_saved_id_of_its_own(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_duplicated_workspace_saves_and_restores_with_unique_ids(cx: &mut TestAppContext) {
-    let mut harness = harness_with(cx, local_shell());
+    let mut harness = harness_with(cx, quiet_child());
     harness.update(|workspace, window, cx| {
         workspace.open_tab_rename(1, window, cx);
     });

@@ -8,8 +8,8 @@ use tterm_core::i18n::language::Language;
 
 use super::{TabLogRecording, log_target, menu_rows};
 use crate::locale::Locale;
+use crate::terminal_demo::test_support::quiet_child;
 use crate::terminal_demo::window::reconnect_tests::with_workspace;
-use crate::terminal_demo::window::split_session_tests::quiet_child;
 use crate::terminal_demo::window::tab_context_menu::TabMenuTarget;
 
 /// A status naming `ids` as the sessions being logged.

@@ -23,7 +23,7 @@ use tterm_core::ssh::store::now_unix_ms;
 use tterm_terminal::sudo_prompt::compile_prompt_patterns;
 use tterm_terminal_view::view::cursor_box::CursorCellBox;
 
-use super::super::split_session_tests::{make_workspace_with, quiet_child};
+use super::super::split_session_tests::make_workspace_with;
 use super::super::{CommandSpec, Prototype, WindowTab};
 use super::bar::{BAR_ID, DISMISS_ID, FILL_ID};
 use super::controller::{
@@ -46,6 +46,7 @@ use crate::broadcast::panel::{
 use crate::broadcast::store::LiveBroadcastState;
 use crate::terminal_demo::injection::{InjectionPayload, InjectionScope, InputPath};
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime, test_runtime_with_secrets};
+use crate::terminal_demo::test_support::quiet_child;
 
 const SUDO_PROMPT: &str = "[sudo] password for alice:";
 
