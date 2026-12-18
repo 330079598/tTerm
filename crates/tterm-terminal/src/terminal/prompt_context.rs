@@ -12,6 +12,7 @@ use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell as AnsiCell, Flags};
 
 use super::Terminal;
+use crate::grid::GridSize;
 use crate::grid_text;
 use crate::js_text::{js_trim, utf16_len};
 use crate::sudo_prompt::context::{MAX_CONTEXT_LINES, MAX_SCAN_ROWS};
@@ -52,6 +53,22 @@ impl Terminal {
             line,
             preceding_lines,
         }
+    }
+
+    /// Returns the cursor's visible screen row and column with the grid size.
+    ///
+    /// The position is read live from the grid under the lock, without copying
+    /// the viewport or consuming pending damage, so an overlay follows output
+    /// in the same frame. It returns `None` when the viewport is scrolled back
+    /// far enough that the cursor row is below it.
+    pub fn cursor_screen_position(&self) -> Option<(usize, usize, GridSize)> {
+        let state = self.state.lock();
+        let grid = state.term.grid();
+        let size = GridSize::new(grid.columns(), grid.screen_lines());
+        let cursor = grid.cursor.point;
+        let row =
+            crate::snapshot::screen_row(cursor.line.0, grid.display_offset(), size.screen_lines)?;
+        Some((row, cursor.column.0, size))
     }
 }
 
@@ -120,7 +137,7 @@ fn row_text_prefix(row: &Row<AnsiCell>, end: usize, trim_right: bool) -> String 
 mod tests {
     use crate::damage::Damage;
     use crate::grid::{CellSize, GridSize};
-    use crate::terminal::{Config, Terminal};
+    use crate::terminal::{Config, Scroll, Terminal};
 
     fn terminal(columns: usize, lines: usize) -> Terminal {
         Terminal::new(
@@ -187,5 +204,33 @@ mod tests {
         let context = model.prompt_context();
         assert_eq!(context.line, "[sudo] password for:");
         assert!(context.preceding_lines.is_empty());
+    }
+
+    #[test]
+    fn cursor_screen_position_reads_live_output_without_consuming_damage() {
+        let model = terminal(80, 24);
+        let _ = model.snapshot();
+
+        model.write(b"hello\r\nwor");
+        assert_eq!(
+            model.cursor_screen_position(),
+            Some((1, 3, GridSize::new(80, 24)))
+        );
+        let frame = model.snapshot();
+        assert!(
+            !matches!(frame.damage(), Damage::Rows(rows) if rows.is_empty()),
+            "reading the cursor position must leave pending damage intact"
+        );
+
+        model.write(b"\r\n");
+        for index in 0..30 {
+            model.write(format!("line-{index:02}\r\n").as_bytes());
+        }
+        model.scroll(Scroll::Delta(1));
+        assert_eq!(
+            model.cursor_screen_position(),
+            None,
+            "scrolling back puts the cursor below the viewport"
+        );
     }
 }

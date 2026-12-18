@@ -194,7 +194,7 @@ impl PasswordPromptController {
     }
 
     /// Whether any prompt state is being drawn.
-    pub(super) fn has_prompt(&self) -> bool {
+    pub(in crate::terminal_demo::window) fn has_prompt(&self) -> bool {
         self.shown.is_some()
     }
 

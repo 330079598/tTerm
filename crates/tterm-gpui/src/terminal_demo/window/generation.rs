@@ -205,6 +205,13 @@ pub(super) fn spawn_output_wake(
                     && let Some(tab) = prototype.tabs.get(tab_id)
                 {
                     tab.view.update(cx, |view, cx| view.notify_output(cx));
+                    if tab.password_prompt.has_prompt() {
+                        // Remote output moves the cursor during a password
+                        // prompt, such as Ubuntu `pwfeedback` stars, so the
+                        // window must repaint for the key overlay to follow
+                        // the live cursor column on the same frame.
+                        cx.notify();
+                    }
                 }
                 // The echo a guess waits for arrives whether or not the pane
                 // is in sight, so the prediction is checked for a hidden tab

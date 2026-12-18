@@ -48,10 +48,14 @@ pub struct CursorCellBox {
 impl TerminalView {
     /// The cell under the cursor, in view-local logical pixels.
     ///
-    /// It is `None` before the first frame and while the viewport is scrolled
-    /// back far enough that the cursor sits below it, which is where
-    /// [`tterm_terminal::snapshot::Snapshot::screen_row`] already answers; an overlay has nowhere to
-    /// draw in that case.
+    /// The cursor position is read live from the model without taking a
+    /// snapshot or consuming pending damage, so an overlay stays aligned on
+    /// the same frame as new output, such as remote `pwfeedback` stars. If the
+    /// live grid size no longer matches the last prepared frame, the frame's
+    /// own cursor is used so the cell and its metrics agree until the next
+    /// frame. It is `None` before the first frame and while the viewport is
+    /// scrolled back far enough that the cursor sits below it; an overlay has
+    /// nowhere to draw in that case.
     ///
     /// A hidden cursor still has a cell. `DECTCEM` only stops the cursor from
     /// being painted while `cursor.point` keeps moving with the output, and
@@ -61,12 +65,15 @@ impl TerminalView {
         let frame = self.last_frame.as_ref()?;
         let bounds = self.last_bounds?;
         let origin = self.input_origin?;
-        let snapshot = &frame.snapshot;
-        let cursor = snapshot.cursor();
-        // The one conversion from an absolute grid line to a viewport row.
-        let row = snapshot.screen_row(cursor.point.line)?;
-        let col = cursor.point.column;
-        let grid = snapshot.grid();
+        let (row, col, grid) = match self.terminal.cursor_screen_position()? {
+            (row, col, grid) if grid == frame.snapshot.grid() => (row, col, grid),
+            _ => {
+                let snapshot = &frame.snapshot;
+                let cursor = snapshot.cursor();
+                let row = snapshot.screen_row(cursor.point.line)?;
+                (row, cursor.point.column, snapshot.grid())
+            }
+        };
         let metrics = frame.metrics;
         let content = layout::content_bounds(bounds, self.padding);
         let origin_left = origin.x.as_f32() - bounds.origin.x.as_f32();
@@ -95,6 +102,7 @@ mod tests {
     use super::super::layout::TerminalPadding;
     use super::CursorCellBox;
     use gpui_kit::TestAppContext;
+    use tterm_terminal::grid::{CellSize, GridSize};
     use tterm_terminal::terminal::Scroll;
 
     /// The grid numbers one assertion set is written against.
@@ -250,5 +258,44 @@ mod tests {
             hidden.left,
             metrics(&h, cx).origin_left + 2.0 * hidden.cell_width,
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_cell_reads_live_output_before_the_next_frame(cx: &mut TestAppContext) {
+        let h = Harness::new(cx);
+        // Write straight to the model, as remote pwfeedback stars do, without
+        // preparing another frame.
+        h.terminal.write(b"***");
+        let live = cell_box(&h, cx).expect("the live cursor is on screen");
+        assert_eq!((live.col, live.row), (3, 0));
+        close(
+            live.left,
+            metrics(&h, cx).origin_left + 3.0 * live.cell_width,
+        );
+
+        let snapshot = h.terminal.snapshot();
+        let damage = snapshot.damage();
+        assert!(
+            damage.is_full() || !damage.rows().is_empty(),
+            "reading the live cursor must leave pending damage intact"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_resize_before_the_next_frame_keeps_the_cell_consistent(cx: &mut TestAppContext) {
+        let h = Harness::new(cx);
+        h.terminal.write(b"ab");
+        h.draw(cx);
+        let before = metrics(&h, cx);
+        h.terminal
+            .resize(GridSize::new(40, 12), CellSize::new(8, 16));
+        let resized = cell_box(&h, cx).expect("the frame cursor is still on screen");
+        assert_eq!(
+            (resized.columns, resized.rows),
+            (before.columns, before.rows),
+            "the cell keeps the last prepared frame's grid size"
+        );
+        assert_eq!((resized.col, resized.row), (2, 0));
+        close(resized.left, before.origin_left + 2.0 * resized.cell_width);
     }
 }

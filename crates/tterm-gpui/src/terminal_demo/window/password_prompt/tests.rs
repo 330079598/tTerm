@@ -23,7 +23,7 @@ use tterm_core::ssh::store::now_unix_ms;
 use tterm_terminal::sudo_prompt::compile_prompt_patterns;
 use tterm_terminal_view::view::cursor_box::CursorCellBox;
 
-use super::super::split_session_tests::make_workspace_with;
+use super::super::split_session_tests::{make_workspace_with, quiet_child};
 use super::super::{CommandSpec, Prototype, WindowTab};
 use super::bar::{BAR_ID, DISMISS_ID, FILL_ID};
 use super::controller::{
@@ -781,6 +781,19 @@ fn shell() -> CommandSpec {
 fn open_workspace(
     cx: &mut TestAppContext,
 ) -> (GpuiRuntime, Entity<Prototype>, &mut VisualTestContext) {
+    open_workspace_with(cx, shell())
+}
+
+fn open_quiet_workspace(
+    cx: &mut TestAppContext,
+) -> (GpuiRuntime, Entity<Prototype>, &mut VisualTestContext) {
+    open_workspace_with(cx, quiet_child())
+}
+
+fn open_workspace_with(
+    cx: &mut TestAppContext,
+    command: CommandSpec,
+) -> (GpuiRuntime, Entity<Prototype>, &mut VisualTestContext) {
     let mut runtime = test_runtime();
     let events = std::mem::replace(
         &mut runtime.events,
@@ -792,7 +805,7 @@ fn open_workspace(
         tterm_terminal_view::view::bind_keys(cx);
     });
     let (root, visual) = cx.add_window_view(|_, cx| {
-        make_workspace_with(&runtime, events, shell(), AppConfig::default(), cx)
+        make_workspace_with(&runtime, events, command, AppConfig::default(), cx)
     });
     visual.update(|window, cx| {
         root.update(cx, |workspace, cx| workspace.select_tab(1, window, cx));
@@ -1226,6 +1239,47 @@ fn typing_at_the_prompt_draws_stars_and_ctrl_u_clears_them(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn remote_mask_stars_keep_the_key_beside_the_live_cursor(cx: &mut TestAppContext) {
+    let (_runtime, root, visual) = open_quiet_workspace(cx);
+    let backend = FakeBackend::new(None, Ok(true));
+    install_fake_prompt(
+        &root,
+        visual,
+        backend,
+        ssh_connection(Some("alice")),
+        &AppConfig::default(),
+        Some(SUDO_PROMPT),
+    );
+    type_into_session(&root, visual, b"x");
+    render(visual);
+    assert!(
+        visual.debug_bounds("password-feedback-text").is_some(),
+        "typing draws the client stars before the remote masks them"
+    );
+
+    write_remote_output(&root, visual, b"***");
+    check_prompt_again(&root, visual, 1, "[sudo] password for alice: ***");
+    render(visual);
+    let before = visual
+        .debug_bounds("password-feedback-key")
+        .expect("the key icon stays beside the remote-masked prompt");
+    assert!(
+        visual.debug_bounds("password-feedback-text").is_none(),
+        "the client does not draw a second set of stars"
+    );
+
+    write_remote_output(&root, visual, b"*");
+    render(visual);
+    let after = visual
+        .debug_bounds("password-feedback-key")
+        .expect("the key icon still marks the prompt");
+    assert!(
+        after.origin.x > before.origin.x,
+        "the key icon follows the cursor column the remote star advances"
+    );
+}
+
+#[gpui_kit::test]
 fn the_feedback_switch_hides_the_stars(cx: &mut TestAppContext) {
     let (_runtime, root, visual) = open_workspace(cx);
     let backend = FakeBackend::new(None, Ok(true));
@@ -1409,6 +1463,20 @@ fn type_into_session(root: &Entity<Prototype>, visual: &mut VisualTestContext, b
         session
             .inject(InjectionPayload::RawBytes(bytes), InjectionScope::LocalOnly)
             .expect("the session takes the typing");
+    });
+    visual.run_until_parked();
+}
+
+fn write_remote_output(root: &Entity<Prototype>, visual: &mut VisualTestContext, bytes: &[u8]) {
+    visual.update(|_, cx| {
+        let session = root
+            .read(cx)
+            .tabs
+            .get(1)
+            .and_then(|tab| tab.binding.as_ref())
+            .and_then(|binding| binding.session())
+            .expect("the tab session is live");
+        session.model().write(bytes);
     });
     visual.run_until_parked();
 }
