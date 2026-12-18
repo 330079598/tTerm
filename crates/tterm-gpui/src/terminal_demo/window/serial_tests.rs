@@ -23,9 +23,8 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use super::Prototype;
 use super::generation::GenerationKind;
 use super::reconnect::reconnect_plan;
-use super::reconnect_tests::{
-    binding, dispatch, exit, local_shell, model, scoped, screen, with_workspace,
-};
+use super::reconnect_tests::{binding, dispatch, exit, model, scoped, screen, with_workspace};
+use super::split_session_tests::quiet_child;
 use crate::terminal_demo::binding::scoped::ConnectionState;
 
 fn serial_options(port: &str) -> PtyConnectionOptions {
@@ -67,7 +66,7 @@ fn start(transfer_id: &str) -> TransferEvent {
 fn a_serial_transfer_reaches_the_transfer_manager(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             let tab_id = binding(visual, &root, 1).tab_id().to_owned();
@@ -151,7 +150,7 @@ fn manager_transferred(
 fn a_serial_exit_shows_the_port_and_waits_for_a_key(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_serial(visual, &root, 1, serial_options("/dev/ttyUSB-close"));
@@ -190,7 +189,7 @@ fn a_serial_exit_shows_the_port_and_waits_for_a_key(cx: &mut TestAppContext) {
 fn a_key_press_reconnects_a_serial_tab_with_its_current_hex_view(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_serial(visual, &root, 1, serial_options("tterm-no-such-port"));

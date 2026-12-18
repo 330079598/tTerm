@@ -8,7 +8,8 @@ use tterm_core::i18n::language::Language;
 
 use super::{TabLogRecording, log_target, menu_rows};
 use crate::locale::Locale;
-use crate::terminal_demo::window::reconnect_tests::{local_shell, with_workspace};
+use crate::terminal_demo::window::reconnect_tests::with_workspace;
+use crate::terminal_demo::window::split_session_tests::quiet_child;
 use crate::terminal_demo::window::tab_context_menu::TabMenuTarget;
 
 /// A status naming `ids` as the sessions being logged.
@@ -81,7 +82,7 @@ fn the_menu_row_switches_between_starting_and_stopping() {
 fn the_row_acts_on_the_card_it_was_opened_on(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             visual.update(|window, cx| {
@@ -89,7 +90,7 @@ fn the_row_acts_on_the_card_it_was_opened_on(cx: &mut TestAppContext) {
                     workspace.tabs.push(|id| {
                         workspace
                             .factory
-                            .open(id, local_shell(), &workspace.ui.locale, cx)
+                            .open(id, quiet_child(), &workspace.ui.locale, cx)
                     });
                     // The first card stays in front while the menu names the
                     // second, so the two ids cannot be confused.

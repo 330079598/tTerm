@@ -81,7 +81,7 @@ fn the_fallback_restarts_the_tab_with_a_working_shell(cx: &mut TestAppContext) {
 fn an_ssh_pane_never_shows_the_local_alert(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        super::local_shell(),
+        super::quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             super::mark_ssh(visual, &root, 1, super::ssh_options(None));

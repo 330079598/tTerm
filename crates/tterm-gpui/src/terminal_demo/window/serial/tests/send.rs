@@ -11,7 +11,7 @@ use super::super::{
     SEND_REPEAT_ID, SEND_SUBMIT_ID, SEND_TOGGLE_ID,
 };
 use super::{harness, serial_options};
-use crate::terminal_demo::window::reconnect_tests::local_shell;
+use crate::terminal_demo::window::split_session_tests::quiet_child;
 use std::time::Duration;
 
 #[gpui_kit::test]
@@ -334,7 +334,7 @@ fn closing_the_tab_stops_its_repeat(cx: &mut TestAppContext) {
             prototype.tabs.push(|id| {
                 prototype
                     .factory
-                    .open(id, local_shell(), &prototype.ui.locale, cx)
+                    .open(id, quiet_child(), &prototype.ui.locale, cx)
             });
             prototype.select_tab(2, window, cx);
             prototype.close_tab(tab_id, window, cx);

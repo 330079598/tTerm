@@ -22,8 +22,9 @@ use tterm_core::workspace::tab_icons::{TabIconConfig, TabIconStyle};
 use super::icon_for;
 use crate::terminal_demo::window::connection_header::SPINNER_ID;
 use crate::terminal_demo::window::reconnect_tests::{
-    dispatch, local_shell, mark_ssh, progress, selector, ssh_options, with_workspace,
+    dispatch, mark_ssh, progress, selector, ssh_options, with_workspace,
 };
+use crate::terminal_demo::window::split_session_tests::quiet_child;
 
 /// The default settings, with no shell choice saved.
 fn config() -> TabIconConfig {
@@ -168,7 +169,7 @@ fn drawn(visual: &mut gpui_kit::VisualTestContext, selector: &'static str) -> bo
 fn a_recording_tab_carries_the_log_mark(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             let mark = selector("tab-log-recording-1".to_string());
@@ -202,7 +203,7 @@ fn a_recording_tab_carries_the_log_mark(cx: &mut TestAppContext) {
 fn a_card_draws_the_icons_the_tab_resolves(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             assert!(drawn(visual, "tab-card-icon-1"), "the local tab shows one");
@@ -248,7 +249,7 @@ fn turning_tab_icons_off_keeps_the_card_iconless(cx: &mut TestAppContext) {
         },
         ..AppConfig::default()
     };
-    with_workspace(cx, local_shell(), config, |root, visual, _services| {
+    with_workspace(cx, quiet_child(), config, |root, visual, _services| {
         assert!(!drawn(visual, "tab-card-icon-1"));
         let icon = visual.update(|_, cx| root.read(cx).resolved_tab_icon(1, &[1], cx));
         assert!(icon.is_none());
@@ -259,7 +260,7 @@ fn turning_tab_icons_off_keeps_the_card_iconless(cx: &mut TestAppContext) {
 fn the_agent_badge_outranks_the_news_dot(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             let dot = selector("tab-attention-dot-gpui-1".to_string());
@@ -293,7 +294,7 @@ fn the_agent_badge_outranks_the_news_dot(cx: &mut TestAppContext) {
 fn the_password_prompt_outranks_the_agent_and_the_news_dot(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -350,7 +351,7 @@ fn the_password_prompt_outranks_the_agent_and_the_news_dot(cx: &mut TestAppConte
 fn the_connection_header_spins_while_the_connection_opens(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));

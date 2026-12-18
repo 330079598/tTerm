@@ -20,7 +20,7 @@ use tterm_terminal::terminal::Terminal;
 
 use super::super::Prototype;
 use super::{
-    binding, dispatch, exit, local_shell, mark_ssh, model, progress, scoped, screen, ssh_options,
+    binding, dispatch, exit, mark_ssh, model, progress, quiet_child, scoped, screen, ssh_options,
     with_workspace,
 };
 use crate::terminal_demo::binding::scoped::ConnectionState;
@@ -203,7 +203,7 @@ fn reconnecting_focuses_the_new_view_so_a_second_disconnect_still_reconnects_on_
 ) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -260,7 +260,7 @@ fn reconnecting_focuses_the_new_view_so_a_second_disconnect_still_reconnects_on_
 fn a_prefer_character_input_key_still_reconnects_a_waiting_ssh_tab(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -291,7 +291,7 @@ fn disconnect_disables_terminal_text_input_and_retry_or_reconnect_re_enables_it(
 ) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -329,7 +329,7 @@ fn disconnect_disables_terminal_text_input_and_retry_or_reconnect_re_enables_it(
 fn a_platform_chord_does_not_reconnect_a_waiting_ssh_tab(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -364,7 +364,7 @@ fn an_unfocused_window_with_no_other_input_still_reconnects_the_active_waiting_t
 ) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -407,7 +407,7 @@ fn an_unfocused_window_with_no_other_input_still_reconnects_the_active_waiting_t
 fn chinese_locale_shows_disconnected_banner_and_retry_hint(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             // The test workspace builds its locale entity directly instead of
@@ -438,7 +438,7 @@ fn chinese_locale_shows_disconnected_banner_and_retry_hint(cx: &mut TestAppConte
 fn chinese_locale_shows_failed_reconnect_before_the_retry_hint(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             switch_language(visual, &root, Language::Zh);
@@ -477,7 +477,7 @@ fn chinese_locale_shows_failed_reconnect_before_the_retry_hint(cx: &mut TestAppC
 fn a_local_exit_never_shows_the_reconnect_hint_bar(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             dispatch(visual, &root, &services, 1, exit(None));
@@ -499,7 +499,7 @@ fn a_local_exit_never_shows_the_reconnect_hint_bar(cx: &mut TestAppContext) {
 fn a_failed_initial_serial_launch_waits_for_a_key_and_shows_the_hint_bar(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             let tab_id = visual.update(|_, cx| {
@@ -565,7 +565,7 @@ fn a_failed_initial_serial_launch_waits_for_a_key_and_shows_the_hint_bar(cx: &mu
 fn a_closed_banner_after_a_newline_needs_no_leading_blank_line(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -602,7 +602,7 @@ fn a_closed_banner_after_a_newline_needs_no_leading_blank_line(cx: &mut TestAppC
 fn a_closed_banner_after_a_prompt_moves_to_the_next_line(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -645,7 +645,7 @@ fn a_failed_reconnect_after_the_closed_hint_starts_below_it_with_no_blank_line(
 ) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_serial(visual, &root, 1, serial_options("tterm-no-such-port"));

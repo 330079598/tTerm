@@ -31,10 +31,8 @@ use super::SerialTabBar;
 use super::actions::{RecordingSerialBackend, SerialRequest};
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 use crate::terminal_demo::window::Prototype;
-use crate::terminal_demo::window::reconnect_tests::{
-    binding, dispatch, local_shell, model, screen,
-};
-use crate::terminal_demo::window::split_session_tests::make_workspace_with;
+use crate::terminal_demo::window::reconnect_tests::{binding, dispatch, model, screen};
+use crate::terminal_demo::window::split_session_tests::{make_workspace_with, quiet_child};
 
 /// Serial options for a tab that only has to look like a port.
 fn serial_options(port: &str, encoding: Option<&str>) -> PtyConnectionOptions {
@@ -84,7 +82,7 @@ fn harness<'a>(cx: &'a mut TestAppContext, connection: PtyConnectionOptions) -> 
         tterm_terminal_view::view::bind_keys(cx);
     });
     let (root, visual) = cx.add_window_view(|_, cx| {
-        make_workspace_with(&runtime, events, local_shell(), AppConfig::default(), cx)
+        make_workspace_with(&runtime, events, quiet_child(), AppConfig::default(), cx)
     });
     let tab_id = root.read_with(visual, |prototype, _| prototype.tabs.active_id());
     let backend = visual.update(|_, cx| {

@@ -3,7 +3,7 @@
 use gpui_kit::TestAppContext;
 use tterm_core::config::AppConfig;
 
-use super::{binding, broken_shell, local_shell, scoped, screen, with_workspace};
+use super::{binding, broken_shell, quiet_child, scoped, screen, with_workspace};
 
 #[gpui_kit::test]
 fn a_failed_local_launch_records_its_reason_on_the_binding(cx: &mut TestAppContext) {
@@ -58,7 +58,7 @@ fn a_failed_local_tab_keeps_the_shell_it_tried(cx: &mut TestAppContext) {
 fn a_working_local_tab_records_no_start_failure(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             assert!(scoped(visual, &root, 1).start_error().is_none());

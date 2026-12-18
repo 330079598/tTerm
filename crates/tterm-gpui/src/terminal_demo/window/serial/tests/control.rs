@@ -18,9 +18,8 @@ use super::{harness, selector, serial_options};
 use crate::terminal_demo::binding::scoped::ConnectionState;
 use crate::terminal_demo::window::generation::GenerationKind;
 use crate::terminal_demo::window::reconnect::reconnect_plan;
-use crate::terminal_demo::window::reconnect_tests::{
-    local_shell, mark_ssh, ssh_options, with_workspace,
-};
+use crate::terminal_demo::window::reconnect_tests::{mark_ssh, ssh_options, with_workspace};
+use crate::terminal_demo::window::split_session_tests::quiet_child;
 
 #[gpui_kit::test]
 fn a_serial_tab_draws_its_port_details_and_actions(cx: &mut TestAppContext) {
@@ -81,7 +80,7 @@ fn a_port_without_a_usb_device_shows_only_its_framing(cx: &mut TestAppContext) {
 fn a_local_and_an_ssh_tab_draw_no_serial_bar(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             assert!(

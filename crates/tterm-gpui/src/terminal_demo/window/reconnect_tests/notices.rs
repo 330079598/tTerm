@@ -8,7 +8,7 @@ use tterm_core::events::ssh::{
     ShellIntegrationStatus, SshConnectionProgressPayload, UnavailableReason,
 };
 
-use super::{dispatch, local_shell, mark_ssh, progress, ssh_options, with_workspace};
+use super::{dispatch, mark_ssh, progress, quiet_child, ssh_options, with_workspace};
 use crate::terminal_demo::binding::jump_route::JumpHostRouteInfo;
 use crate::terminal_demo::window::Prototype;
 
@@ -34,7 +34,7 @@ fn ready_with(status: Option<ShellIntegrationStatus>) -> AppEvent {
 fn a_shell_integration_fallback_is_announced_once_per_generation(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(Some(true)));
@@ -58,7 +58,7 @@ fn a_shell_integration_fallback_is_announced_once_per_generation(cx: &mut TestAp
 fn a_fallback_the_connection_expected_stays_quiet(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -80,7 +80,7 @@ fn a_jump_host_route_is_announced_when_the_dialog_is_off(cx: &mut TestAppContext
         show_jump_host_connection_info: false,
         ..AppConfig::default()
     };
-    with_workspace(cx, local_shell(), config, |root, visual, services| {
+    with_workspace(cx, quiet_child(), config, |root, visual, services| {
         let binding = super::binding(visual, &root, 1);
         binding.set_jump_host_route(Some(JumpHostRouteInfo {
             host: "target.internal".to_string(),
@@ -114,7 +114,7 @@ fn a_jump_host_route_is_announced_when_the_dialog_is_off(cx: &mut TestAppContext
 fn a_jump_host_route_keeps_its_dialog_when_the_setting_is_on(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             let binding = super::binding(visual, &root, 1);

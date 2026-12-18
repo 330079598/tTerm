@@ -4,7 +4,8 @@
 //! dispatch path, the banners land in the real terminal model and the
 //! strip's labels are the ones the pane draws. A tab is marked as an SSH
 //! session with [`TabBinding::set_test_sftp_connection`], so no test opens a
-//! socket to a server.
+//! socket to a server, and its local tab runs `quiet_child`, so the model
+//! only ever holds lines a test dispatched itself.
 
 use std::sync::Arc;
 
@@ -24,7 +25,7 @@ use super::Prototype;
 use super::events::exited_state;
 use super::keyboard::{reconnects_on_key, reconnects_on_keystroke};
 use super::reconnect::{press_any_key_hint_for_locale, reconnect_hint_content};
-use super::split_session_tests::make_workspace_with;
+use super::split_session_tests::{make_workspace_with, quiet_child};
 use crate::locale::Locale;
 use crate::terminal_demo::binding::scoped::ConnectionState;
 use crate::terminal_demo::command::CommandSpec;
@@ -35,18 +36,6 @@ mod failed_tab;
 mod local_shell_failed_bar;
 mod notices;
 mod press_any_key;
-
-/// A shell every platform has, so a local tab starts in the test.
-pub(super) fn local_shell() -> CommandSpec {
-    #[cfg(windows)]
-    let (program, args) = ("cmd.exe", vec!["/d".into(), "/q".into()]);
-    #[cfg(not(windows))]
-    let (program, args) = ("/bin/sh", vec!["-i".into()]);
-    CommandSpec::Program {
-        program: program.into(),
-        args,
-    }
-}
 
 /// A program no machine has, so starting it answers with an error.
 pub(super) fn broken_shell() -> CommandSpec {
@@ -317,7 +306,7 @@ fn a_clipboard_chord_never_counts_as_the_reconnect_press() {
 fn a_retrying_phase_marks_the_session_reconnecting(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -339,7 +328,7 @@ fn a_retrying_phase_marks_the_session_reconnecting(cx: &mut TestAppContext) {
 fn a_ready_after_a_retry_announces_the_connection_was_re_established(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -376,7 +365,7 @@ fn a_ready_after_a_retry_announces_the_connection_was_re_established(cx: &mut Te
 fn an_exhausted_retry_announces_the_give_up_line(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -413,7 +402,7 @@ fn an_exhausted_retry_announces_the_give_up_line(cx: &mut TestAppContext) {
 fn an_ssh_exit_shows_the_disconnected_banner_and_waits_for_a_key(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -444,7 +433,7 @@ fn an_ssh_exit_shows_the_disconnected_banner_and_waits_for_a_key(cx: &mut TestAp
 fn an_ssh_exit_without_a_reason_is_a_plain_disconnect(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -460,7 +449,7 @@ fn an_ssh_exit_without_a_reason_is_a_plain_disconnect(cx: &mut TestAppContext) {
 fn a_local_exit_leaves_the_notice_to_the_sink(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             dispatch(visual, &root, &services, 1, exit(Some("exit code 1")));
@@ -483,7 +472,7 @@ fn a_local_exit_leaves_the_notice_to_the_sink(cx: &mut TestAppContext) {
 fn a_waiting_ssh_pane_offers_a_reconnect_hint(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             use crate::terminal_demo::window::reconnect::{
@@ -524,7 +513,7 @@ fn a_waiting_ssh_pane_offers_a_reconnect_hint(cx: &mut TestAppContext) {
 fn a_key_press_reconnects_a_waiting_ssh_tab(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -547,7 +536,7 @@ fn a_key_press_reconnects_a_waiting_ssh_tab(cx: &mut TestAppContext) {
 fn a_pure_modifier_does_not_reconnect_a_waiting_ssh_tab(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -566,7 +555,7 @@ fn a_pure_modifier_does_not_reconnect_a_waiting_ssh_tab(cx: &mut TestAppContext)
 fn output_marks_a_lagging_connection_connected(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -601,7 +590,7 @@ fn output_marks_a_lagging_connection_connected(cx: &mut TestAppContext) {
 fn the_cold_path_connecting_line_marks_the_session_connecting(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -623,7 +612,7 @@ fn the_cold_path_connecting_line_marks_the_session_connecting(cx: &mut TestAppCo
 fn a_generation_is_forgotten_when_the_session_restarts(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));

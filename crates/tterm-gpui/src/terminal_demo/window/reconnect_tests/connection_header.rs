@@ -9,7 +9,7 @@ use tterm_core::workspace::tab::TabConnection;
 use tterm_terminal::palette::Rgba;
 use tterm_ui::tokens::gpui::hsla;
 
-use super::{dispatch, local_shell, mark_ssh, progress, selector, ssh_options, with_workspace};
+use super::{dispatch, mark_ssh, progress, quiet_child, selector, ssh_options, with_workspace};
 use crate::terminal_demo::window::connection_header::{
     DETAIL_ID, PROGRESS_ID, RESTORE_ID, UNPIN_ID,
 };
@@ -48,7 +48,7 @@ fn drawn(visual: &mut gpui_kit::VisualTestContext, selector: &'static str) -> bo
 fn a_connection_theme_paints_the_strip_with_the_tab_palette(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -104,7 +104,7 @@ fn a_connection_theme_paints_the_strip_with_the_tab_palette(cx: &mut TestAppCont
 fn the_strip_shows_the_progress_label_while_a_connection_opens(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -141,7 +141,7 @@ fn the_strip_shows_the_progress_label_while_a_connection_opens(cx: &mut TestAppC
 fn the_unpinned_strip_leaves_a_compact_chip_in_the_corner(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, _services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
@@ -169,7 +169,7 @@ fn the_unpinned_strip_leaves_a_compact_chip_in_the_corner(cx: &mut TestAppContex
 fn a_visible_pane_behind_the_focused_one_follows_the_connection(cx: &mut TestAppContext) {
     with_workspace(
         cx,
-        local_shell(),
+        quiet_child(),
         AppConfig::default(),
         |root, visual, services| {
             visual.update(|window, cx| {
@@ -177,7 +177,7 @@ fn a_visible_pane_behind_the_focused_one_follows_the_connection(cx: &mut TestApp
                     workspace.tabs.push(|id| {
                         workspace
                             .factory
-                            .open(id, local_shell(), &workspace.ui.locale, cx)
+                            .open(id, quiet_child(), &workspace.ui.locale, cx)
                     });
                     workspace.select_tab(1, window, cx);
                     workspace.split_tab(2, 1, Edge::Right, window, cx);
