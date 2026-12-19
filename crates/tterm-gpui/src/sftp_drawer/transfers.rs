@@ -142,7 +142,11 @@ impl SftpDrawerState {
                     remote_path: payload.remote_path.clone(),
                     transferred: 0,
                     total: payload.file_size,
-                    status: SftpTransferStatus::Transferring,
+                    status: if payload.queued {
+                        SftpTransferStatus::Pending
+                    } else {
+                        SftpTransferStatus::Transferring
+                    },
                     error: None,
                 });
                 true

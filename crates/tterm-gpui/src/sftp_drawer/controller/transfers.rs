@@ -109,6 +109,7 @@ impl SftpDrawerController {
                         connection: connection.clone(),
                         local_paths: paths,
                         remote_base_path,
+                        transfer_id: None,
                         conflict_policy: None,
                         skip_existing: None,
                     };
@@ -307,6 +308,7 @@ impl SftpDrawerController {
                     connection: connection.clone(),
                     local_paths,
                     remote_base_path,
+                    transfer_id: None,
                     conflict_policy: Some(policy),
                     skip_existing: None,
                 };

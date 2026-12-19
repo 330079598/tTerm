@@ -1,6 +1,7 @@
 use crate::events::sftp::SftpEvent;
 use crate::events::{AppEvent, EventSink};
 mod batch;
+pub mod discard;
 mod items;
 pub mod operations;
 use crate::sftp::internal::transfer;
@@ -289,6 +290,19 @@ fn next_transfer_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+async fn register_upload_signal(
+    cancel_map: &TransferCancelMap,
+    transfer_id: &str,
+) -> (watch::Sender<bool>, watch::Receiver<bool>) {
+    let mut signals = cancel_map.write().await;
+    let sender = signals
+        .entry(transfer_id.to_owned())
+        .or_insert_with(|| watch::channel(false).0)
+        .clone();
+    let receiver = sender.subscribe();
+    (sender, receiver)
+}
+
 fn is_cancelled(cancel_rx: &mut watch::Receiver<bool>) -> bool {
     *cancel_rx.borrow_and_update()
 }
@@ -337,11 +351,13 @@ async fn upload_single_file_with_progress(
     plan_item: &UploadFilePlanItem,
     transfer_id: &str,
 ) -> Result<(), String> {
-    let (cancel_tx, cancel_rx) = watch::channel(false);
-    cancel_map
-        .write()
-        .await
-        .insert(transfer_id.to_string(), cancel_tx.clone());
+    let (cancel_tx, cancel_rx) = register_upload_signal(cancel_map, transfer_id).await;
+    if batch_cancel_rx
+        .as_ref()
+        .is_some_and(|receiver| *receiver.borrow())
+    {
+        let _ = cancel_tx.send(true);
+    }
 
     let events_for_progress = events.clone();
     let tab_id_for_progress = tab_id.to_string();
@@ -386,13 +402,21 @@ async fn upload_single_file_with_progress(
         )),
     };
 
-    let result = transfer::upload_file(
-        channels,
-        PathBuf::from(&plan_item.local_path),
-        plan_item.remote_path.clone(),
-        options,
-        cancel_rx,
-        progress,
+    let result = transfer::owner::run_owned(
+        transfer::TransferDirection::Upload,
+        channels.server.clone(),
+        tab_id,
+        transfer_id,
+        &plan_item.remote_path,
+        cancel_rx.clone(),
+        transfer::upload_file(
+            channels,
+            PathBuf::from(&plan_item.local_path),
+            plan_item.remote_path.clone(),
+            options,
+            cancel_rx,
+            progress,
+        ),
     )
     .await;
 

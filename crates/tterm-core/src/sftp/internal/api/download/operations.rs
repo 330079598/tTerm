@@ -1,5 +1,7 @@
-use crate::core::session::types::PtyConnectionOptions;
-use crate::events::EventSink;
+use crate::core::session::types::{PtyConnectionOptions, SessionPlan};
+use crate::events::sftp::SftpEvent;
+use crate::events::sftp::download::DownloadBatchCompleteEvent;
+use crate::events::{AppEvent, EventSink};
 use crate::prompts::PromptBroker;
 use crate::sftp::conflict::ConflictPolicy;
 use crate::sftp::internal::api::conflict;
@@ -10,15 +12,42 @@ use crate::sftp::internal::api::download::directory::DownloadTarget;
 use crate::sftp::internal::api::download::directory::collect_download_plan;
 use crate::sftp::internal::api::download::directory::download_directory_with_progress;
 use crate::sftp::internal::api::download::directory::remote_basename;
-use crate::sftp::internal::api::download::download_file_with_progress;
-use crate::sftp::internal::api::prepare_transfer;
+use crate::sftp::internal::api::download::download_registered_file;
+use crate::sftp::internal::api::download::register_download;
+use crate::sftp::internal::api::prepare_transfer_with_parallelism;
+use crate::sftp::internal::api::transfer_scheduler;
 use crate::sftp::internal::connection::SftpContext;
 use crate::sftp::internal::connection::ensure_ssh_plan;
+use crate::sftp::internal::transfer::TransferDirection;
+use crate::sftp::internal::transfer::scheduler::AcquireRequest;
 use crate::sftp::internal::types::SftpConnectionPool;
 use crate::sftp::internal::types::TransferCancelMap;
+use crate::sftp::view::transfer::TransferPriority;
 use crate::ssh::secret_store::types::SecretStoreState;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tokio::sync::watch;
+
+fn emit_download_batch_aborted(
+    events: &Arc<dyn EventSink>,
+    tab_id: &str,
+    transfer_id: &str,
+    cancelled: bool,
+    error: Option<String>,
+) {
+    let _ = events.emit(AppEvent::Sftp(SftpEvent::DownloadBatchComplete {
+        tab_id: tab_id.to_string(),
+        payload: DownloadBatchCompleteEvent {
+            batch_id: transfer_id.to_string(),
+            cancelled,
+            error,
+            transferred: 0,
+            total: 0,
+            skipped: 0,
+            resumed: 0,
+        },
+    }));
+}
 
 pub struct SftpDownloadFileInput {
     pub tab_id: String,
@@ -57,18 +86,89 @@ pub async fn sftp_download_file_service(
 
     let plan = ensure_ssh_plan(&secrets, connection)?;
 
-    let (_sftp, channels) = prepare_transfer(&context, &tab_id, &plan, prompts, &pool).await?;
+    let mut cancel_rx = register_download(&cancel, &transfer_id).await?;
 
-    download_file_with_progress(
-        &events,
-        &tab_id,
-        channels,
-        &cancel,
-        &transfer_id,
-        &remote_path,
-        &local_path,
-    )
-    .await
+    let permit = match transfer_scheduler()
+        .acquire(
+            AcquireRequest {
+                tab_id: &tab_id,
+                id: &transfer_id,
+                batch_id: None,
+                direction: TransferDirection::Download,
+                priority: TransferPriority::Normal,
+            },
+            &mut cancel_rx,
+        )
+        .await
+    {
+        Ok(permit) => permit,
+        Err(error) => {
+            cancel.write().await.remove(&transfer_id);
+            return if error.is_cancelled() {
+                Err("Download cancelled by user".to_string())
+            } else {
+                Err(error.message())
+            };
+        }
+    };
+
+    let result = {
+        let (_sftp, channels) = match prepare_transfer_with_parallelism(
+            &context,
+            &tab_id,
+            &plan,
+            prompts,
+            &pool,
+            permit.channels(),
+        )
+        .await
+        {
+            Ok(pair) => pair,
+            Err(error) => {
+                cancel.write().await.remove(&transfer_id);
+                return Err(error);
+            }
+        };
+
+        if *cancel_rx.borrow_and_update() {
+            cancel.write().await.remove(&transfer_id);
+            return Err("Download cancelled by user".to_string());
+        }
+
+        download_registered_file(
+            &events,
+            &tab_id,
+            channels,
+            cancel_rx.clone(),
+            &transfer_id,
+            &remote_path,
+            &local_path,
+        )
+        .await
+    };
+    cancel.write().await.remove(&transfer_id);
+    drop(permit);
+    result
+}
+
+/// The panel waits for both the service result and the batch notification
+/// before reusing the id, even if setup fails during a stop request.
+async fn prepare_download_batch(
+    events: &Arc<dyn EventSink>,
+    secrets: &SecretStoreState,
+    cancel: &TransferCancelMap,
+    tab_id: &str,
+    transfer_id: &str,
+    connection: Option<PtyConnectionOptions>,
+) -> Result<(SessionPlan, watch::Receiver<bool>), String> {
+    let report_failure = |error: &String| {
+        emit_download_batch_aborted(events, tab_id, transfer_id, false, Some(error.clone()));
+    };
+    let plan = ensure_ssh_plan(secrets, connection).inspect_err(report_failure)?;
+    let signal = register_download(cancel, transfer_id)
+        .await
+        .inspect_err(report_failure)?;
+    Ok((plan, signal))
 }
 
 pub struct SftpDownloadPathsInput {
@@ -110,27 +210,106 @@ pub async fn sftp_download_paths_service(
         conflict_policy,
     } = input;
 
-    let plan = ensure_ssh_plan(&secrets, connection)?;
-
-    let (sftp, channels) = prepare_transfer(&context, &tab_id, &plan, prompts, &pool).await?;
-
-    download_directory_with_progress(
-        DownloadTarget {
-            events: &events,
-            tab_id: &tab_id,
-            cancel_map: &cancel,
-        },
-        &sftp,
-        &channels,
-        DirectoryDownloadRequest {
-            transfer_id: &transfer_id,
-            remote_paths: &remote_paths,
-            local_parent_path: &local_parent_path,
-            skip_existing,
-            policy: conflict_policy.unwrap_or_default(),
-        },
+    let (plan, mut cancel_rx) = prepare_download_batch(
+        &events,
+        &secrets,
+        &cancel,
+        &tab_id,
+        &transfer_id,
+        connection,
     )
-    .await
+    .await?;
+
+    let permit = match transfer_scheduler()
+        .acquire(
+            AcquireRequest {
+                tab_id: &tab_id,
+                id: &transfer_id,
+                batch_id: Some(&transfer_id),
+                direction: TransferDirection::Download,
+                priority: TransferPriority::Normal,
+            },
+            &mut cancel_rx,
+        )
+        .await
+    {
+        Ok(permit) => permit,
+        Err(error) => {
+            cancel.write().await.remove(&transfer_id);
+            let cancelled = error.is_cancelled();
+            let message = if cancelled {
+                "Download cancelled by user".to_string()
+            } else {
+                error.message()
+            };
+            emit_download_batch_aborted(
+                &events,
+                &tab_id,
+                &transfer_id,
+                cancelled,
+                if cancelled {
+                    None
+                } else {
+                    Some(message.clone())
+                },
+            );
+            return Err(message);
+        }
+    };
+
+    let result = {
+        let (sftp, channels) = match prepare_transfer_with_parallelism(
+            &context,
+            &tab_id,
+            &plan,
+            prompts,
+            &pool,
+            permit.channels(),
+        )
+        .await
+        {
+            Ok(pair) => pair,
+            Err(error) => {
+                cancel.write().await.remove(&transfer_id);
+                emit_download_batch_aborted(
+                    &events,
+                    &tab_id,
+                    &transfer_id,
+                    false,
+                    Some(error.clone()),
+                );
+                return Err(error);
+            }
+        };
+
+        if *cancel_rx.borrow_and_update() {
+            cancel.write().await.remove(&transfer_id);
+            emit_download_batch_aborted(&events, &tab_id, &transfer_id, true, None);
+            return Err("Download cancelled by user".to_string());
+        }
+
+        download_directory_with_progress(
+            DownloadTarget {
+                events: &events,
+                tab_id: &tab_id,
+                cancel_map: &cancel,
+            },
+            &sftp,
+            &channels,
+            DirectoryDownloadRequest {
+                transfer_id: &transfer_id,
+                remote_paths: &remote_paths,
+                local_parent_path: &local_parent_path,
+                skip_existing,
+                policy: conflict_policy.unwrap_or_default(),
+            },
+            cancel_rx.clone(),
+        )
+        .await
+    };
+    cancel.write().await.remove(&transfer_id);
+    drop(permit);
+    result
 }
 
 pub struct SftpCheckDownloadConflictsInput {
@@ -204,4 +383,40 @@ pub async fn sftp_check_download_conflicts_service(
 
         Ok(report)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::recording::RecordingEventSink;
+
+    #[tokio::test]
+    async fn setup_failure_closes_the_download_batch_once() {
+        let sink = RecordingEventSink::default();
+        let events: Arc<dyn EventSink> = Arc::new(sink.clone());
+        let cancel = TransferCancelMap::default();
+        let result = prepare_download_batch(
+            &events,
+            &SecretStoreState::new(),
+            &cancel,
+            "tab",
+            "batch",
+            None,
+        )
+        .await;
+        let Err(error) = result else {
+            panic!("a download needs an SSH connection");
+        };
+        let recorded = sink.events();
+        let [AppEvent::Sftp(SftpEvent::DownloadBatchComplete { tab_id, payload })] =
+            recorded.as_slice()
+        else {
+            panic!("expected exactly one batch completion");
+        };
+        assert_eq!(tab_id, "tab");
+        assert_eq!(payload.batch_id, "batch");
+        assert_eq!(payload.error.as_deref(), Some(error.as_str()));
+        assert!(!payload.cancelled);
+        assert!(cancel.read().await.is_empty());
+    }
 }

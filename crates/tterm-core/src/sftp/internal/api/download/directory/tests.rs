@@ -1,6 +1,69 @@
 use crate::sftp::conflict::ConflictPolicy;
 use crate::sftp::internal::api::download::directory::*;
 
+use crate::sftp::internal::api::download::register_download;
+use crate::sftp::internal::types::TransferCancelMap;
+
+#[tokio::test]
+async fn a_registered_download_is_cancellable_before_it_starts() {
+    let cancel_map = TransferCancelMap::default();
+    let mut cancel_rx = register_download(&cancel_map, "batch-1").await.unwrap();
+    assert!(!*cancel_rx.borrow_and_update());
+
+    let sender = cancel_map.read().await.get("batch-1").cloned().unwrap();
+    sender.send(true).unwrap();
+
+    assert!(*cancel_rx.borrow_and_update());
+}
+
+#[tokio::test]
+async fn a_second_download_with_a_running_id_is_rejected() {
+    let cancel_map = TransferCancelMap::default();
+    let _first = register_download(&cancel_map, "batch-1").await.unwrap();
+
+    let error = register_download(&cancel_map, "batch-1").await.unwrap_err();
+
+    assert!(error.contains("already running"), "{error}");
+}
+
+#[tokio::test]
+async fn a_batch_and_its_child_share_one_cancellation_signal() {
+    let cancel_map = TransferCancelMap::default();
+    let mut batch_rx = register_download(&cancel_map, "batch-1").await.unwrap();
+    let child_rx = batch_rx.clone();
+    register_download_child(&cancel_map, "batch-1", "item-1")
+        .await
+        .unwrap();
+
+    // Cancelling through the child's alias reaches the batch receiver.
+    let child_sender = cancel_map.read().await.get("item-1").cloned().unwrap();
+    child_sender.send(true).unwrap();
+    assert!(*batch_rx.borrow_and_update());
+    assert!(*child_rx.borrow());
+
+    // Cancelling through the batch sender reaches the child receiver.
+    let other_map = TransferCancelMap::default();
+    let mut other_batch_rx = register_download(&other_map, "batch-2").await.unwrap();
+    let other_child_rx = other_batch_rx.clone();
+    register_download_child(&other_map, "batch-2", "item-2")
+        .await
+        .unwrap();
+    let batch_sender = other_map.read().await.get("batch-2").cloned().unwrap();
+    batch_sender.send(true).unwrap();
+    assert!(*other_child_rx.borrow());
+    assert!(*other_batch_rx.borrow_and_update());
+}
+
+#[tokio::test]
+async fn a_child_without_a_running_batch_cannot_register() {
+    let cancel_map = TransferCancelMap::default();
+
+    let error = register_download_child(&cancel_map, "batch-1", "item-1")
+        .await
+        .unwrap_err();
+
+    assert!(error.contains("not registered"), "{error}");
+}
 fn item(name: &str, size: u64, mtime: i64) -> DirectoryDownloadItem {
     DirectoryDownloadItem {
         remote_path: format!("/remote/{name}"),

@@ -126,6 +126,9 @@ pub struct SftpUploadPathsRequest {
     pub local_paths: Vec<String>,
     /// The remote directory they land in.
     pub remote_base_path: String,
+    /// The transfer id to report under, reused when a retried batch runs.
+    /// `None` asks the service for a new id.
+    pub transfer_id: Option<String>,
     /// How existing destination files are resolved, or `None` for the
     /// service's default.
     pub conflict_policy: Option<ConflictPolicy>,

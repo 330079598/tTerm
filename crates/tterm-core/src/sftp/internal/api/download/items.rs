@@ -8,6 +8,7 @@ use crate::sftp::internal::api::download::directory::BatchProgress;
 use crate::sftp::internal::api::download::directory::DirectoryDownloadItem;
 use crate::sftp::internal::api::download::directory::DownloadTarget;
 use crate::sftp::internal::api::download::directory::download_file_into_directory;
+use crate::sftp::internal::api::download::directory::register_download_child;
 use crate::sftp::internal::api::download::directory::resolve_download_target;
 use crate::sftp::internal::api::download::next_transfer_id;
 use crate::sftp::internal::transfer::RemoteChannels;
@@ -68,6 +69,11 @@ pub(super) async fn download_item(
         _ => local_path,
     };
     let local_path_string = local_path.display().to_string();
+    // Register the per-item id before the start event, so a cancel that
+    // arrives right after it finds the child.
+    if matches!(&resolved, Ok(Some(_))) {
+        register_download_child(target.cancel_map, transfer_id, &item_transfer_id).await?;
+    }
     let _ = events.emit(AppEvent::Sftp(SftpEvent::DownloadItemStart {
         tab_id: tab_id.to_string(),
         payload: DownloadItemStartEvent {
@@ -109,7 +115,7 @@ pub(super) async fn download_item(
     let item_result = download_file_into_directory(
         target,
         channels.instance(),
-        Some(cancel_rx.clone()),
+        cancel_rx.clone(),
         BatchProgress {
             batch_transfer_id: transfer_id,
             total_size,
@@ -121,6 +127,7 @@ pub(super) async fn download_item(
         &local_path,
     )
     .await;
+    target.cancel_map.write().await.remove(&item_transfer_id);
 
     match item_result {
         Ok(item_resumed) => {

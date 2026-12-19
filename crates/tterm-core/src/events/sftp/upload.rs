@@ -13,6 +13,24 @@ pub struct UploadItemStartEvent {
     pub local_path: String,
     /// The destination after applying the conflict policy.
     pub remote_path: String,
+    /// True while the item is waiting for a scheduler slot before data moves.
+    #[serde(default)]
+    pub queued: bool,
+    /// The inputs a queued single-file upload reuses when it is retried.
+    #[serde(skip)]
+    pub queued_request: Option<QueuedUploadRequest>,
+}
+
+/// The inputs of a single-file upload that waited for a scheduler slot.
+#[derive(Clone, Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedUploadRequest {
+    /// The remote directory the file was planned to land in.
+    pub remote_base_path: String,
+    /// The conflict policy the upload was started under.
+    pub conflict_policy: crate::sftp::conflict::ConflictPolicy,
+    /// Whether an existing destination should be skipped on a retry.
+    pub skip_existing: Option<bool>,
 }
 
 /// The original inputs and conflict policy of an upload batch.

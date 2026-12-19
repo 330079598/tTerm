@@ -48,6 +48,8 @@ pub enum TransferRetry {
         remote_base_path: String,
         /// The policy the batch was started under.
         conflict_policy: ConflictPolicy,
+        /// Whether an existing destination should be skipped on the retry.
+        skip_existing: Option<bool>,
     },
     /// Download one file to the destination it already resolved.
     DownloadFile {

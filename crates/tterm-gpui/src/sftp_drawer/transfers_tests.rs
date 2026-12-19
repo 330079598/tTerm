@@ -504,6 +504,30 @@ fn cancelling_a_transfer_asks_the_service_and_the_event_marks_it_canceled() {
 }
 
 #[test]
+fn a_queued_upload_item_start_replaces_its_row_when_the_upload_begins() {
+    let mut state = SftpDrawerState::default();
+
+    let mut queued = upload_item_start("tab", "transfer-1");
+    if let SftpEvent::UploadItemStart { payload, .. } = &mut queued {
+        payload.queued = true;
+    }
+    assert!(state.apply_transfer_event(&queued));
+    assert_eq!(
+        state.transfer("transfer-1").map(|row| row.status),
+        Some(SftpTransferStatus::Pending)
+    );
+
+    let started = upload_item_start("tab", "transfer-1");
+    assert!(state.apply_transfer_event(&started));
+
+    assert_eq!(state.transfers.len(), 1);
+    assert_eq!(
+        state.transfer("transfer-1").map(|row| row.status),
+        Some(SftpTransferStatus::Transferring)
+    );
+}
+
+#[test]
 fn a_download_progress_event_advances_its_row_and_completion_finishes_it() {
     let mut state = SftpDrawerState::default();
     let id = "download-1";
@@ -759,6 +783,8 @@ fn upload_item_start(tab_id: &str, transfer_id: &str) -> SftpEvent {
             file_size: 100,
             local_path: "/local/report.txt".to_owned(),
             remote_path: "/home/user/report.txt".to_owned(),
+            queued: false,
+            queued_request: None,
         },
     }
 }

@@ -15,6 +15,7 @@ pub(super) struct UploadBatch {
     pub events: Arc<dyn EventSink>,
     pub tab_id: String,
     pub batch_id: String,
+    pub pre_transfer_id: Option<String>,
     pub directories: Vec<String>,
     pub files: Vec<UploadFilePlanItem>,
     pub batch_cancel_rx: Option<watch::Receiver<bool>>,
@@ -32,6 +33,7 @@ pub(super) async fn run(
         events,
         tab_id,
         batch_id,
+        mut pre_transfer_id,
         directories,
         files,
         mut batch_cancel_rx,
@@ -66,6 +68,18 @@ pub(super) async fn run(
         for plan_item in files {
             if batch_cancel_rx.as_mut().map(is_cancelled).unwrap_or(false) {
                 cancelled = true;
+                // A single-file upload was announced under its own id, so its row
+                // still needs the one event that ends it.
+                if let Some(single_id) = pre_transfer_id.take() {
+                    super::operations::emit_upload_item_outcome(
+                        &events,
+                        &tab_id,
+                        &single_id,
+                        &plan_item,
+                        true,
+                        Some("Upload cancelled by user".to_string()),
+                    );
+                }
                 break;
             }
 
@@ -82,6 +96,7 @@ pub(super) async fn run(
                     skip_existing: skip_existing.unwrap_or(false),
                 },
                 plan_item,
+                pre_transfer_id.take(),
                 batch_cancel_rx.clone(),
             )
             .await

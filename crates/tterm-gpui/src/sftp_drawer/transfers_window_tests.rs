@@ -68,6 +68,8 @@ fn upload_start(tab_id: &str, transfer_id: &str) -> SftpEvent {
             file_size: 1024,
             local_path: "/local/report.txt".to_owned(),
             remote_path: "/home/user/report.txt".to_owned(),
+            queued: false,
+            queued_request: None,
         },
     }
 }

@@ -53,6 +53,7 @@ impl TransferStore {
                 local_paths: payload.local_paths.clone(),
                 remote_base_path: payload.remote_base_path.clone(),
                 conflict_policy: payload.conflict_policy,
+                skip_existing: Some(true),
             }),
             cancel: CancelTarget::Sftp,
         };
@@ -76,7 +77,11 @@ impl TransferStore {
             remote_path: payload.remote_path.clone(),
             file_size: payload.file_size,
             transferred: 0,
-            status: TransferStatus::Transferring,
+            status: if payload.queued {
+                TransferStatus::Pending
+            } else {
+                TransferStatus::Transferring
+            },
             start_ms: now_ms,
             end_ms: None,
             speed: 0.0,
@@ -85,15 +90,28 @@ impl TransferStore {
             size_unknown: false,
             resumed_from: 0,
             parallelism: 0,
-            retry: Some(TransferRetry::UploadFile {
-                tab_id: tab_id.to_owned(),
-                local_path: payload.local_path.clone(),
-                remote_path: payload.remote_path.clone(),
+            // A queued file has no resolved destination yet, so its retry
+            // re-runs the batch under the policy it was started with.
+            retry: Some(match &payload.queued_request {
+                Some(queued) => TransferRetry::UploadBatch {
+                    tab_id: tab_id.to_owned(),
+                    local_paths: vec![payload.local_path.clone()],
+                    remote_base_path: queued.remote_base_path.clone(),
+                    conflict_policy: queued.conflict_policy,
+                    skip_existing: queued.skip_existing,
+                },
+                None => TransferRetry::UploadFile {
+                    tab_id: tab_id.to_owned(),
+                    local_path: payload.local_path.clone(),
+                    remote_path: payload.remote_path.clone(),
+                },
             }),
             cancel: CancelTarget::Sftp,
         };
         self.upsert(task);
-        if let Some(batch_id) = &payload.batch_id {
+        if !payload.queued
+            && let Some(batch_id) = &payload.batch_id
+        {
             self.sync_batch(batch_id, Some(TransferStatus::Transferring));
         }
     }

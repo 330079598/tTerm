@@ -230,11 +230,32 @@ pub async fn prepare_transfer(
     prompts: std::sync::Arc<crate::prompts::PromptBroker>,
     pool: &SftpConnectionPool,
 ) -> Result<(Arc<SftpSession>, RemoteChannels), String> {
+    prepare_transfer_with_parallelism(
+        app,
+        tab_id,
+        plan,
+        prompts,
+        pool,
+        resolve_transfer_parallelism(),
+    )
+    .await
+}
+
+/// Same as [`prepare_transfer`] with an explicit channel budget allocated by
+/// [`transfer_scheduler`].
+pub async fn prepare_transfer_with_parallelism(
+    app: &SftpContext,
+    tab_id: &str,
+    plan: &SessionPlan,
+    prompts: std::sync::Arc<crate::prompts::PromptBroker>,
+    pool: &SftpConnectionPool,
+    parallelism: usize,
+) -> Result<(Arc<SftpSession>, RemoteChannels), String> {
     let key = SftpConnectionKey::from_plan(tab_id, plan)?;
 
     get_or_create_sftp_connection(app, tab_id, plan, prompts, pool).await?;
 
-    let parallelism = resolve_transfer_parallelism();
+    let parallelism = parallelism.clamp(1, MAX_PARALLELISM);
 
     // Clone the pooled handles out from under the pool read lock. Channel
     // setup is network I/O (one or more SSH round trips per channel); doing
@@ -305,7 +326,11 @@ pub async fn prepare_transfer(
     // Elastic degradation: with at least one channel open, run the transfer
     // with as many lanes as we actually got instead of failing the transfer
     // over a rejected extra channel.
-    Ok((sftp, RemoteChannels::new(sessions, limits)))
+    let mut channels = RemoteChannels::new(sessions, limits);
+    channels.server = Some(Arc::new(
+        crate::sftp::internal::transfer::owner::Server::from_plan(plan)?,
+    ));
+    Ok((sftp, channels))
 }
 
 #[cfg(test)]

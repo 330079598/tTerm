@@ -40,6 +40,7 @@ mod checkpoint;
 mod chunks;
 mod files;
 mod lanes;
+pub mod owner;
 pub mod rate_limit;
 mod run;
 pub mod scheduler;
@@ -209,11 +210,17 @@ fn failed(message: impl Into<String>) -> TransferError {
 pub struct RemoteChannels {
     pub sessions: Vec<Arc<RawSftpSession>>,
     pub limits: Option<LimitsExtension>,
+    /// Raw test sessions can run without an SSH plan.
+    pub(crate) server: Option<Arc<owner::Server>>,
 }
 
 impl RemoteChannels {
     pub fn new(sessions: Vec<Arc<RawSftpSession>>, limits: Option<LimitsExtension>) -> Self {
-        Self { sessions, limits }
+        Self {
+            sessions,
+            limits,
+            server: None,
+        }
     }
 
     /// A cheap, independent copy that shares the same channels. Used to run a
@@ -221,6 +228,7 @@ impl RemoteChannels {
     pub fn instance(&self) -> Self {
         Self {
             sessions: self.sessions.clone(),
+            server: self.server.clone(),
             limits: self.limits.as_ref().map(|limits| LimitsExtension {
                 max_packet_len: limits.max_packet_len,
                 max_read_len: limits.max_read_len,

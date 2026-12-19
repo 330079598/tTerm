@@ -434,6 +434,8 @@ fn upload_start(tab_id: &str, transfer_id: &str) -> SftpEvent {
             file_size: 1024,
             local_path: "/local/report.txt".to_owned(),
             remote_path: format!("{START_DIR}/report.txt"),
+            queued: false,
+            queued_request: None,
         },
     }
 }
@@ -1044,6 +1046,7 @@ fn retry_runs_the_matching_operation(cx: &mut TestAppContext) {
     let retried = harness.ops.log.upload_batches();
     assert_eq!(retried[0].local_paths, ["/local/photos"]);
     assert_eq!(retried[0].remote_base_path, START_DIR);
+    assert_eq!(retried[0].transfer_id.as_deref(), Some("upload-batch-1"));
     assert_eq!(retried[0].conflict_policy, Some(ConflictPolicy::Rename));
     assert_eq!(retried[0].skip_existing, Some(true));
 

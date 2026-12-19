@@ -52,8 +52,31 @@ fn transfer_result_message(
     transfer_outcome(result).map(|_| ())
 }
 
-/// Downloads one file through the transfer engine, reporting progress to
-/// the tab and cancellable under `transfer_id`.
+/// Claims `transfer_id` for cancellation and returns the signal the transfer
+/// watches.
+///
+/// A live entry under the same id means another transfer still runs, so the id
+/// is refused; a stale entry whose receiver is gone is replaced.
+pub(crate) async fn register_download(
+    cancel_map: &TransferCancelMap,
+    transfer_id: &str,
+) -> Result<watch::Receiver<bool>, String> {
+    let mut map = cancel_map.write().await;
+    if map
+        .get(transfer_id)
+        .is_some_and(|sender| !sender.is_closed())
+    {
+        return Err(format!("Download '{transfer_id}' is already running"));
+    }
+
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    map.insert(transfer_id.to_string(), cancel_tx);
+    Ok(cancel_rx)
+}
+
+/// Downloads one file through the transfer engine, registering cancellation
+/// for it so a transfer started outside the directory pipeline can be
+/// cancelled by its own id.
 pub(crate) async fn download_file_with_progress(
     events: &Arc<dyn EventSink>,
     tab_id: &str,
@@ -63,12 +86,32 @@ pub(crate) async fn download_file_with_progress(
     remote_path: &str,
     local_path: &str,
 ) -> Result<(), String> {
-    let (cancel_tx, cancel_rx) = watch::channel(false);
-    cancel_map
-        .write()
-        .await
-        .insert(transfer_id.to_string(), cancel_tx);
+    let cancel_rx = register_download(cancel_map, transfer_id).await?;
+    let result = download_registered_file(
+        events,
+        tab_id,
+        channels,
+        cancel_rx.clone(),
+        transfer_id,
+        remote_path,
+        local_path,
+    )
+    .await;
+    cancel_map.write().await.remove(transfer_id);
+    result
+}
 
+/// Downloads one file whose cancellation is already registered; the caller
+/// owns the registration.
+pub(crate) async fn download_registered_file(
+    events: &Arc<dyn EventSink>,
+    tab_id: &str,
+    channels: RemoteChannels,
+    cancel_rx: watch::Receiver<bool>,
+    transfer_id: &str,
+    remote_path: &str,
+    local_path: &str,
+) -> Result<(), String> {
     let events_for_progress = events.clone();
     let tab_id_for_progress = tab_id.to_string();
     let transfer_id_for_progress = transfer_id.to_string();
@@ -97,16 +140,23 @@ pub(crate) async fn download_file_with_progress(
         }));
     });
 
-    let result = transfer::download_file(
-        channels,
-        PathBuf::from(local_path),
-        remote_path.to_string(),
-        transfer_options(),
-        cancel_rx,
-        progress,
+    let result = transfer::owner::run_owned(
+        transfer::TransferDirection::Download,
+        None,
+        tab_id,
+        transfer_id,
+        local_path,
+        cancel_rx.clone(),
+        transfer::download_file(
+            channels,
+            PathBuf::from(local_path),
+            remote_path.to_string(),
+            transfer_options(),
+            cancel_rx,
+            progress,
+        ),
     )
     .await;
 
-    cancel_map.write().await.remove(transfer_id);
     transfer_result_message(result)
 }

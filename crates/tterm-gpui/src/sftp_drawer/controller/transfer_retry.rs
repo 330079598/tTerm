@@ -156,14 +156,16 @@ impl SftpDrawerController {
                 local_paths,
                 remote_base_path,
                 conflict_policy,
+                skip_existing,
             } => {
                 let request = SftpUploadPathsRequest {
                     tab_id,
                     connection,
                     local_paths,
                     remote_base_path,
+                    transfer_id: Some(transfer_id),
                     conflict_policy: Some(conflict_policy),
-                    skip_existing: Some(true),
+                    skip_existing,
                 };
                 runtime.spawn(async move {
                     let _ = (operations.upload_paths)(request).await;

@@ -210,31 +210,42 @@ pub(super) struct BatchProgress<'a> {
     pub existing_base: u64,
 }
 
+/// Registers `item_id` as a child of the running `batch_id` batch.
+///
+/// The child shares the batch's cancellation channel instead of owning one, so
+/// a batch cancel reaches a running child immediately and a child cancel stops
+/// the batch.
+pub(super) async fn register_download_child(
+    cancel_map: &TransferCancelMap,
+    batch_id: &str,
+    item_id: &str,
+) -> Result<(), String> {
+    let mut map = cancel_map.write().await;
+    let parent = match map.get(batch_id) {
+        Some(parent) if !parent.is_closed() => parent.clone(),
+        Some(_) => return Err(format!("Download batch '{batch_id}' is no longer running")),
+        None => return Err(format!("Download batch '{batch_id}' is not registered")),
+    };
+    map.insert(item_id.to_string(), parent);
+    Ok(())
+}
+
 pub(super) async fn download_file_into_directory(
     target: DownloadTarget<'_>,
     channels: RemoteChannels,
-    batch_cancel_rx: Option<watch::Receiver<bool>>,
+    cancel_rx: watch::Receiver<bool>,
     batch: BatchProgress<'_>,
     item_transfer_id: &str,
     item: &DirectoryDownloadItem,
     local_path: &Path,
 ) -> Result<u64, String> {
-    let DownloadTarget {
-        events,
-        tab_id,
-        cancel_map,
-    } = target;
+    let DownloadTarget { events, tab_id, .. } = target;
     let BatchProgress {
         batch_transfer_id,
         total_size,
         aggregate_base,
         existing_base,
     } = batch;
-    let (cancel_tx, cancel_rx) = watch::channel(false);
-    cancel_map
-        .write()
-        .await
-        .insert(item_transfer_id.to_string(), cancel_tx.clone());
 
     let events_for_progress = events.clone();
     let tab_id_for_progress = tab_id.to_string();
@@ -244,12 +255,6 @@ pub(super) async fn download_file_into_directory(
     let remote_path_for_progress = item.remote_path.clone();
     let item_size = item.size;
     let progress: ProgressSink = Arc::new(move |update: TransferProgress| {
-        if let Some(receiver) = batch_cancel_rx.as_ref()
-            && *receiver.borrow()
-        {
-            let _ = cancel_tx.send(true);
-        }
-
         let item_progress = if item_size > 0 {
             ((update.transferred as f64 / item_size as f64) * 100.0).min(100.0) as u32
         } else {
@@ -297,17 +302,29 @@ pub(super) async fn download_file_into_directory(
         }));
     });
 
-    let result = transfer::download_file(
-        channels,
-        local_path.to_path_buf(),
-        item.remote_path.clone(),
-        transfer_options(),
-        cancel_rx,
-        progress,
+    if *cancel_rx.borrow() {
+        return Err("Download cancelled by user".to_string());
+    }
+
+    let destination = local_path.to_string_lossy().into_owned();
+    let result = transfer::owner::run_owned(
+        transfer::TransferDirection::Download,
+        None,
+        tab_id,
+        item_transfer_id,
+        &destination,
+        cancel_rx.clone(),
+        transfer::download_file(
+            channels,
+            local_path.to_path_buf(),
+            item.remote_path.clone(),
+            transfer_options(),
+            cancel_rx,
+            progress,
+        ),
     )
     .await;
 
-    cancel_map.write().await.remove(item_transfer_id);
     // The item's resumed bytes are handed back so the caller can keep the
     // aggregate speed honest: they were already on disk before this run.
     transfer_outcome(result).map(|outcome| outcome.resumed_from)
@@ -318,12 +335,9 @@ pub(super) async fn download_directory_with_progress(
     sftp: &SftpSession,
     channels: &RemoteChannels,
     request: DirectoryDownloadRequest<'_>,
+    mut cancel_rx: watch::Receiver<bool>,
 ) -> Result<(), String> {
-    let DownloadTarget {
-        events,
-        tab_id,
-        cancel_map,
-    } = target;
+    let DownloadTarget { events, tab_id, .. } = target;
     let DirectoryDownloadRequest {
         transfer_id,
         remote_paths,
@@ -331,11 +345,6 @@ pub(super) async fn download_directory_with_progress(
         skip_existing,
         policy,
     } = request;
-    let (cancel_tx, mut cancel_rx) = watch::channel(false);
-    cancel_map
-        .write()
-        .await
-        .insert(transfer_id.to_string(), cancel_tx);
 
     let mut final_transferred = 0u64;
     let mut final_total = 0u64;
@@ -437,7 +446,6 @@ pub(super) async fn download_directory_with_progress(
         },
     }));
 
-    cancel_map.write().await.remove(transfer_id);
     result
 }
 

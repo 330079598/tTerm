@@ -199,6 +199,7 @@ pub(super) fn live_upload_paths(services: Arc<AppServices>) -> SftpUploadPaths {
                     connection: Some(request.connection),
                     local_paths: request.local_paths,
                     remote_base_path: request.remote_base_path,
+                    transfer_id: request.transfer_id,
                     skip_existing: request.skip_existing,
                     conflict_policy: request.conflict_policy,
                 },

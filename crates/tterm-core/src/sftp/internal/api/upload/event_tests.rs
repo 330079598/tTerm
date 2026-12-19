@@ -74,3 +74,31 @@ async fn container_upload_download_and_cancel_record_events() {
         .finish()
         .await;
 }
+
+#[tokio::test]
+async fn upload_signal_survives_queue_handoff() {
+    let cancel_map = TransferCancelMap::default();
+    let (original_tx, mut original_rx) = watch::channel(false);
+    cancel_map
+        .write()
+        .await
+        .insert("queued".to_string(), original_tx.clone());
+
+    original_tx.send(true).unwrap();
+    let (sender, mut receiver) = register_upload_signal(&cancel_map, "queued").await;
+    assert!(sender.same_channel(&original_tx));
+    assert!(*receiver.borrow_and_update());
+    assert!(*original_rx.borrow_and_update());
+
+    sender.send(false).unwrap();
+    assert!(!*receiver.borrow_and_update());
+    assert!(!*original_rx.borrow_and_update());
+    original_tx.send(true).unwrap();
+    assert!(*receiver.borrow_and_update());
+    assert!(*original_rx.borrow_and_update());
+
+    let (other_tx, mut other_rx) = register_upload_signal(&cancel_map, "pending-child").await;
+    assert!(!other_tx.same_channel(&original_tx));
+    other_tx.send(true).unwrap();
+    assert!(*other_rx.borrow_and_update());
+}

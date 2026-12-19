@@ -53,6 +53,8 @@ fn upload_start(tab_id: &str, transfer_id: &str, file_size: u64) -> SftpEvent {
             file_size,
             local_path: format!("/local/{transfer_id}.bin"),
             remote_path: format!("/remote/{transfer_id}.bin"),
+            queued: false,
+            queued_request: None,
         },
     }
 }
@@ -67,6 +69,8 @@ fn upload_child_start(tab_id: &str, batch_id: &str, transfer_id: &str) -> SftpEv
             file_size: 100,
             local_path: format!("/local/{transfer_id}.bin"),
             remote_path: format!("/remote/{transfer_id}.bin"),
+            queued: false,
+            queued_request: None,
         },
     }
 }
