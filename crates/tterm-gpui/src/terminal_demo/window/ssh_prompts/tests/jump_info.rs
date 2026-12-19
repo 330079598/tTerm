@@ -400,3 +400,47 @@ fn a_background_tabs_notice_waits_for_the_user_to_switch_to_it(cx: &mut TestAppC
         "switching to the tab shows the notice it was waiting on"
     );
 }
+
+#[gpui_kit::test]
+fn long_jump_host_values_stay_inside_the_notice_dialog(cx: &mut TestAppContext) {
+    let runtime = test_runtime();
+    let config = scratch_state(cx, &runtime, AppConfig::default());
+    let mut harness = open_with_config(cx, runtime, config);
+    let binding = binding(harness.visual, &harness.root);
+    binding.set_jump_host_route(Some(JumpHostRouteInfo {
+        host: "production-target-node-01.internal-infrastructure.example.com".to_string(),
+        port: 22222,
+        username: "very-long-deploy-account".to_string(),
+        jump_hosts: vec![JumpHostConnection {
+            host: "production-bastion-gateway-01.internal-infrastructure.example.com".to_string(),
+            port: 22022,
+            username: "bastion-operator-account".to_string(),
+            auth_method: "key".to_string(),
+            private_key_path: Some(
+                "/Users/operator/.ssh/production/infrastructure/cluster-access/id_ed25519_very_long_key_name"
+                    .to_string(),
+            ),
+        }],
+    }));
+    show_notice(&mut harness, &binding);
+
+    let dialog = harness
+        .visual
+        .debug_bounds(JUMP_HOST_INFO_DIALOG_ID)
+        .expect("the jump-host notice is rendered");
+    for selector in [
+        "jump-host-info-address-0",
+        "jump-host-info-key-0",
+        "jump-host-info-value-jumpHostInfo.target",
+        "jump-host-info-value-jumpHostInfo.sshCommand",
+    ] {
+        let bounds = harness
+            .visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is rendered"));
+        assert!(
+            bounds.left() >= dialog.left() && bounds.right() <= dialog.right(),
+            "{selector} overflows the jump-host notice: bounds={bounds:?}, dialog={dialog:?}"
+        );
+    }
+}

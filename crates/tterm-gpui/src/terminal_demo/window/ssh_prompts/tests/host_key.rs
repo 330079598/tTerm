@@ -15,7 +15,8 @@ use tterm_core::prompts::{
 
 use super::super::super::Prototype;
 use super::super::host_key::{
-    HOST_KEY_DIALOG_ID, HOST_KEY_KNOWN_FINGERPRINT_ID, HOST_KEY_REJECT_ID, HOST_KEY_TRUST_ID,
+    HOST_KEY_DIALOG_ID, HOST_KEY_INFO_ID, HOST_KEY_KNOWN_FINGERPRINT_ID, HOST_KEY_REJECT_ID,
+    HOST_KEY_TRUST_ID,
 };
 use super::dialog::{
     answer_probe, harness, probe_view, pump_until, render, wait_for_answer, workbench_focus,
@@ -636,4 +637,61 @@ fn an_expired_tunnel_question_is_dismissed(cx: &mut TestAppContext) {
             "the page the user was reading stays open"
         );
     });
+}
+
+#[gpui_kit::test]
+fn full_fingerprints_and_long_host_fields_stay_inside_the_dialog(cx: &mut TestAppContext) {
+    let harness = harness(cx);
+    let binding = binding(harness.visual, &harness.root);
+    let tab_id = binding.tab_id().to_string();
+    let fingerprint = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+    let known = "SHA256:9xK2mP7qR4sT1vW8yZ3aB6cD0eF5gH2jL4nM7pQ9rS1";
+    let _wait = request_host_key(
+        &harness.runtime,
+        &tab_id,
+        SshHostKeyPromptPayload {
+            request_id: "host-long-values".to_string(),
+            profile_name: "corp".to_string(),
+            host: "production-edge-gateway-node-01.internal-infrastructure.example.com".to_string(),
+            port: 22222,
+            algorithm: "ecdsa-sha2-nistp256-cert-v01@openssh.com".to_string(),
+            fingerprint: fingerprint.to_string(),
+            reason: "mismatch".to_string(),
+            known_fingerprint: Some(known.to_string()),
+        },
+    );
+    wait_for_dialog(harness.visual, &harness.root, &tab_id);
+
+    let dialog = harness
+        .visual
+        .debug_bounds(HOST_KEY_DIALOG_ID)
+        .expect("the dialog is rendered");
+    let info = harness
+        .visual
+        .debug_bounds(HOST_KEY_INFO_ID)
+        .expect("the info card is rendered");
+    assert!(
+        info.left() >= dialog.left() && info.right() <= dialog.right(),
+        "the info card stays inside the dialog: card={info:?}, dialog={dialog:?}"
+    );
+    for selector in [
+        "host-key-value-ssh.host",
+        "host-key-value-ssh.algorithm",
+        "host-key-value-ssh.fingerprint",
+        HOST_KEY_KNOWN_FINGERPRINT_ID,
+        "host-key-value-ssh.knownFingerprint",
+    ] {
+        let bounds = harness
+            .visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is rendered"));
+        assert!(
+            bounds.left() >= info.left() && bounds.right() <= info.right(),
+            "{selector} overflows the info card: bounds={bounds:?}, card={info:?}"
+        );
+        assert!(
+            bounds.right() <= dialog.right(),
+            "{selector} overflows the dialog: bounds={bounds:?}, dialog={dialog:?}"
+        );
+    }
 }

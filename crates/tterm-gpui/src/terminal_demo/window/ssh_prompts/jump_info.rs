@@ -299,14 +299,21 @@ impl Prototype {
             .flex()
             .items_center()
             .gap(px(8.0))
+            .w_full()
+            .min_w_0()
             .child(icon(WAYPOINTS, hsla(colors.primary, 1.0), 18.0))
             .child(
                 div()
                     .flex()
                     .flex_col()
+                    .flex_1()
+                    .min_w_0()
                     .gap(px(2.0))
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
                             .text_size(px(16.0))
                             .font_weight(gpui_kit::FontWeight(600.0))
                             .child(title.to_string()),
@@ -314,6 +321,9 @@ impl Prototype {
                     .child(
                         div()
                             .id("jump-host-info-description")
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
                             .aria_label(description.to_string())
                             .text_size(px(12.0))
                             .line_height(px(20.0))
@@ -331,6 +341,8 @@ impl Prototype {
             .flex()
             .flex_col()
             .gap(px(8.0))
+            .w_full()
+            .min_w_0()
             .aria_label(
                 self.ssh_prompt_text(TranslationRequest::new(keys::JUMP_HOST_INFO_ROUTE), cx),
             );
@@ -354,7 +366,7 @@ impl Prototype {
             (keys::JUMP_HOST_INFO_METHOD, "ProxyJump".to_string()),
             (keys::JUMP_HOST_INFO_SSH_COMMAND, command),
         ];
-        let mut detail_list = div().flex().flex_col().gap(px(8.0));
+        let mut detail_list = div().flex().flex_col().gap(px(8.0)).w_full().min_w_0();
         for (label_key, value) in details {
             let label = self.ssh_prompt_text(TranslationRequest::new(label_key), cx);
             let arguments = [("label", ArgumentValue::Text(&label))];
@@ -384,6 +396,8 @@ impl Prototype {
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
+                    .w_full()
+                    .min_w_0()
                     .child(
                         div()
                             .flex()
@@ -400,6 +414,10 @@ impl Prototype {
                     .child(
                         div()
                             .id(format!("jump-host-info-value-{label_key}"))
+                            .debug_selector(move || format!("jump-host-info-value-{label_key}"))
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
                             .aria_label(value.clone())
                             .font_family("monospace")
                             .text_size(px(12.0))
@@ -525,6 +543,8 @@ impl Prototype {
             .flex()
             .flex_col()
             .gap(px(2.0))
+            .w_full()
+            .min_w_0()
             .px(px(12.0))
             .py(px(8.0))
             .rounded(px(6.0))
@@ -559,6 +579,10 @@ impl Prototype {
             .child(
                 div()
                     .id(format!("jump-host-info-address-{index}"))
+                    .debug_selector(move || format!("jump-host-info-address-{index}"))
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
                     .aria_label(address.clone())
                     .font_family("monospace")
                     .text_size(px(13.0))
@@ -569,6 +593,9 @@ impl Prototype {
             card = card.child(
                 div()
                     .id(format!("jump-host-info-user-{index}"))
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
                     .aria_label(hop.username.clone())
                     .text_size(px(12.0))
                     .text_color(hsla(colors.muted_foreground, 1.0))
@@ -591,6 +618,10 @@ impl Prototype {
             card = card.child(
                 div()
                     .id(format!("jump-host-info-key-{index}"))
+                    .debug_selector(move || format!("jump-host-info-key-{index}"))
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
                     .aria_label(format!("{label}: {shown}"))
                     .text_size(px(12.0))
                     .text_color(hsla(colors.muted_foreground, 1.0))

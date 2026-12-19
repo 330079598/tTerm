@@ -21,13 +21,14 @@ use tterm_ui::tokens::gpui::hsla;
 use crate::terminal_demo::binding::TabBinding;
 use crate::terminal_demo::window::Prototype;
 
-const DIALOG_WIDTH: f32 = 480.0;
+const DIALOG_WIDTH: f32 = 520.0;
 const DIALOG_PADDING: f32 = 24.0;
 const DIALOG_RADIUS: f32 = 8.0;
 
 pub(crate) const HOST_KEY_DIALOG_ID: &str = "host-key-dialog";
 pub(crate) const HOST_KEY_OVERLAY_ID: &str = "host-key-overlay";
 pub(crate) const HOST_KEY_TITLE_ID: &str = "host-key-title";
+pub(crate) const HOST_KEY_INFO_ID: &str = "host-key-info";
 pub(crate) const HOST_KEY_KNOWN_FINGERPRINT_ID: &str = "host-key-known-fingerprint";
 pub(crate) const HOST_KEY_REJECT_ID: &str = "host-key-reject";
 pub(crate) const HOST_KEY_TRUST_ID: &str = "host-key-trust";
@@ -312,6 +313,8 @@ impl Prototype {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
+                    .w_full()
+                    .min_w_0()
                     .text_size(px(16.0))
                     .font_weight(gpui_kit::FontWeight(600.0))
                     .text_color(accent)
@@ -320,6 +323,9 @@ impl Prototype {
                         div()
                             .id(HOST_KEY_TITLE_ID)
                             .debug_selector(|| HOST_KEY_TITLE_ID.to_string())
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_normal()
                             .aria_label(title.clone())
                             .child(title)
                             .test_support(),
@@ -369,10 +375,13 @@ impl Prototype {
             ),
         ];
         let mut info = div()
+            .id(HOST_KEY_INFO_ID)
+            .debug_selector(|| HOST_KEY_INFO_ID.to_string())
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(8.0))
             .w_full()
+            .min_w_0()
             .px(px(12.0))
             .py(px(10.0))
             .rounded(px(4.0))
@@ -388,6 +397,8 @@ impl Prototype {
                 div()
                     .id(HOST_KEY_KNOWN_FINGERPRINT_ID)
                     .debug_selector(|| HOST_KEY_KNOWN_FINGERPRINT_ID.to_string())
+                    .w_full()
+                    .min_w_0()
                     .aria_label(known.to_string())
                     .text_color(hsla(colors.destructive, 1.0))
                     .child(self.host_key_row(
@@ -453,17 +464,38 @@ impl Prototype {
         color: gpui_kit::Hsla,
         cx: &App,
     ) -> AnyElement {
-        let label = self.ssh_prompt_text(TranslationRequest::new(label), cx);
+        let label_text = self.ssh_prompt_text(TranslationRequest::new(label), cx);
+        let value_id = format!("host-key-value-{}", label.as_str());
+        let selector = value_id.clone();
+        // Stack label and value so a full 50-character SHA-256 fingerprint gets
+        // the whole card width, and wrap long unbroken values inside the card
+        // instead of overflowing or truncating characters the user must verify.
         div()
             .flex()
-            .gap(px(4.0))
+            .flex_col()
+            .gap(px(1.0))
+            .w_full()
+            .min_w_0()
             .text_color(color)
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_size(px(12.0))
+                    .line_height(px(18.0))
                     .font_weight(gpui_kit::FontWeight(600.0))
-                    .child(format!("{label}:")),
+                    .child(format!("{label_text}:")),
             )
-            .child(div().child(value.to_string()))
+            .child(
+                div()
+                    .id(value_id)
+                    .debug_selector(move || selector.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .child(value.to_string()),
+            )
             .into_any_element()
     }
 }

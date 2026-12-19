@@ -15,7 +15,9 @@ use tterm_core::prompts::{
 };
 
 use super::super::super::Prototype;
-use super::super::auth::{SSH_AUTH_CANCEL_ID, SSH_AUTH_DIALOG_ID, SSH_AUTH_RETRY_ID};
+use super::super::auth::{
+    SSH_AUTH_CANCEL_ID, SSH_AUTH_DIALOG_ID, SSH_AUTH_ENDPOINT_ID, SSH_AUTH_RETRY_ID,
+};
 use super::dialog::{
     answer_probe, harness, probe_view, pump_until, render, wait_for_answer, workbench_focus,
 };
@@ -427,4 +429,34 @@ fn a_background_tab_keeps_its_question_until_the_user_switches_to_it(cx: &mut Te
     );
     render(harness.visual);
     assert!(!dialog_open(harness.visual), "the closed dialog is gone");
+}
+
+#[gpui_kit::test]
+fn a_long_endpoint_stays_inside_the_auth_dialog(cx: &mut TestAppContext) {
+    let harness = harness(cx);
+    let binding = binding(harness.visual, &harness.root);
+    let tab_id = binding.tab_id().to_string();
+    let _wait = request_auth(
+        &harness.runtime,
+        &tab_id,
+        AuthPromptPayload {
+            host: "production-edge-gateway-node-01.internal-infrastructure.example.com".to_string(),
+            username: "very-long-deployment-service-account".to_string(),
+            ..password_payload("auth-long-endpoint")
+        },
+    );
+    wait_for_dialog(harness.visual, &harness.root, &tab_id);
+
+    let dialog = harness
+        .visual
+        .debug_bounds(SSH_AUTH_DIALOG_ID)
+        .expect("the auth dialog is rendered");
+    let endpoint = harness
+        .visual
+        .debug_bounds(SSH_AUTH_ENDPOINT_ID)
+        .expect("the endpoint is rendered");
+    assert!(
+        endpoint.left() >= dialog.left() && endpoint.right() <= dialog.right(),
+        "the endpoint overflows the auth dialog: endpoint={endpoint:?}, dialog={dialog:?}"
+    );
 }

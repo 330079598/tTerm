@@ -222,6 +222,9 @@ impl SavedConnectionsUi {
             .child(section_label(theme, label))
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
                     .font_family("monospace")
                     .text_size(px(12.0))
                     .text_color(hsla(colors.muted_foreground, 1.0))
