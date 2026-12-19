@@ -275,8 +275,10 @@ impl SftpDrawerView {
         }
         // A file or folder dropped anywhere on the drawer lands in the
         // directory on screen, like the WebView's drop target.
-        self.drag_over = false;
-        self.start_upload_paths(external_paths(paths), cx);
+        let was_drag_over = std::mem::replace(&mut self.drag_over, false);
+        if !self.start_upload_paths(external_paths(paths), cx) && was_drag_over {
+            cx.notify();
+        }
     }
 }
 

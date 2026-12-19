@@ -744,6 +744,9 @@ impl Render for SftpDrawerView {
         if !snapshot.path_editing {
             self.discard_path_input();
         }
+        if self.drag_over && !cx.has_active_drag() {
+            self.drag_over = false;
+        }
         self.sync_search_input(&snapshot, window, cx);
         let colors = self.theme.colors;
         div()
