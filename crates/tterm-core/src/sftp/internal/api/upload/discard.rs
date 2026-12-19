@@ -2,12 +2,14 @@ use std::sync::Arc;
 
 use tokio::fs;
 
-use crate::core::session::types::PtyConnectionOptions;
+use crate::core::session::types::{PtyConnectionOptions, SessionPlan};
 use crate::prompts::PromptBroker;
-use crate::sftp::internal::connection::{SftpContext, ensure_ssh_plan};
+use crate::sftp::internal::connection::{
+    SftpContext, ensure_ssh_plan, evict_connection, get_or_create_sftp_connection, session_answers,
+};
 use crate::sftp::internal::transfer::owner::CleanupTicket;
 use crate::sftp::internal::transfer::{TransferDirection, part_path, sidecar_path};
-use crate::sftp::internal::types::SftpConnectionPool;
+use crate::sftp::internal::types::{SftpConnectionKey, SftpConnectionPool};
 use crate::ssh::secret_store::types::SecretStoreState;
 
 /// Input for discarding the checkpoint files owned by a transfer.
@@ -40,6 +42,7 @@ pub async fn sftp_discard_transfer_checkpoint_service(
     } = dependencies;
     let SftpDiscardCheckpointInput { connection, ticket } = input;
     let tab_id = ticket.tab_id().to_owned();
+    let transfer_id = ticket.transfer_id().to_owned();
     let direction = ticket.direction();
     let destination = ticket.destination().to_owned();
 
@@ -50,17 +53,59 @@ pub async fn sftp_discard_transfer_checkpoint_service(
                 .await
         }
         TransferDirection::Upload => {
-            let plan = ensure_ssh_plan(&secrets, connection)?;
-            ticket.verify_server(&plan)?;
-            with_sftp!(&context, &tab_id, &plan, prompts, &pool, sftp => {
-                ticket
-                    .cleanup(async move {
-                        remove_remote_checkpoint_files(sftp, &destination).await
-                    })
-                    .await
-            })
+            let Some(connection) = connection else {
+                ticket.restore_stopped();
+                return Err(format!(
+                    "Cannot discard checkpoint for upload '{transfer_id}': connection for tab '{tab_id}' is unavailable"
+                ));
+            };
+            let plan = match ensure_ssh_plan(&secrets, Some(connection)) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    ticket.restore_stopped();
+                    return Err(format!(
+                        "Cannot discard checkpoint for upload '{transfer_id}': {error}"
+                    ));
+                }
+            };
+            if let Err(error) = ticket.verify_server(&plan) {
+                ticket.restore_stopped();
+                return Err(error);
+            }
+            let (key, sftp) =
+                match open_cleanup_sftp(&context, &tab_id, &plan, prompts, &pool).await {
+                    Ok(opened) => opened,
+                    Err(error) => {
+                        ticket.restore_stopped();
+                        return Err(format!(
+                            "Cannot discard checkpoint for upload '{transfer_id}': {error}"
+                        ));
+                    }
+                };
+            let liveness = sftp.clone();
+            let result = ticket
+                .cleanup(async move { remove_remote_checkpoint_files(&sftp, &destination).await })
+                .await;
+            if result.is_err() && !session_answers(liveness.as_ref()).await {
+                evict_connection(&pool, &key).await;
+            }
+            result
         }
     }
+}
+
+async fn open_cleanup_sftp(
+    context: &SftpContext,
+    tab_id: &str,
+    plan: &SessionPlan,
+    prompts: Arc<PromptBroker>,
+    pool: &SftpConnectionPool,
+) -> Result<(SftpConnectionKey, Arc<russh_sftp::client::SftpSession>), String> {
+    let key = SftpConnectionKey::from_plan(tab_id, plan)?;
+    get_or_create_sftp_connection(context, tab_id, plan, prompts, pool).await?;
+    let pool_guard = pool.read().await;
+    let cached = pool_guard.get(&key).ok_or("Connection not found")?;
+    Ok((key, cached.connection.sftp.clone()))
 }
 
 fn checkpoint_paths(path: &str) -> [String; 3] {
@@ -242,5 +287,126 @@ mod tests {
             .expect_err("directory failure");
 
         assert!(error.contains(&blocked_remote), "{error}");
+    }
+
+    fn test_discard_dependencies() -> SftpDiscardCheckpointDependencies {
+        let app = crate::services::test_support::app();
+        let dependencies = SftpDiscardCheckpointDependencies {
+            context: crate::connection_context::sftp(&app.services),
+            prompts: app.services.shared.prompts.clone(),
+            secrets: app.services.shared.secrets.clone(),
+            pool: crate::sftp::internal::types::SftpConnectionPool::default(),
+        };
+        // The fixture owns a runtime that cannot be dropped from an async test.
+        std::mem::forget(app);
+        dependencies
+    }
+
+    #[tokio::test]
+    async fn restored_download_transfer_discard_removes_all_checkpoint_files() {
+        use crate::sftp::internal::transfer::owner::{cleanup_ticket, register_recovered};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let destination_path = dir.path().join("restored-download.bin");
+        let destination = destination_path.to_string_lossy().into_owned();
+        tokio::fs::write(&destination_path, b"final")
+            .await
+            .expect("write destination");
+        let checkpoint_files = checkpoint_paths(&destination);
+        for checkpoint in &checkpoint_files {
+            tokio::fs::write(checkpoint, b"checkpoint")
+                .await
+                .expect("write checkpoint");
+        }
+
+        register_recovered(
+            "tab-restored-download",
+            "restored-download",
+            TransferDirection::Download,
+            &destination,
+            None,
+        )
+        .await
+        .expect("register the restored download");
+        let ticket = cleanup_ticket("tab-restored-download", "restored-download")
+            .expect("the restored download owns a ticket");
+        let dependencies = test_discard_dependencies();
+        sftp_discard_transfer_checkpoint_service(
+            dependencies,
+            SftpDiscardCheckpointInput {
+                connection: None,
+                ticket,
+            },
+        )
+        .await
+        .expect("discard the restored download checkpoints");
+
+        assert_eq!(
+            tokio::fs::read(&destination_path)
+                .await
+                .expect("read destination"),
+            b"final"
+        );
+        for checkpoint in &checkpoint_files {
+            assert!(!Path::new(checkpoint).exists(), "{checkpoint}");
+        }
+        assert!(cleanup_ticket("tab-restored-download", "restored-download").is_none());
+    }
+
+    #[tokio::test]
+    async fn restored_upload_transfer_discard_without_connection_keeps_retryable_owner() {
+        use crate::sftp::internal::transfer::owner::{cleanup_ticket, register_recovered};
+
+        let server = TestServer::start(ServerOptions::default()).await;
+        let remote_destination = "/restored-upload.bin";
+        let local_destination = server_local_path(&server, remote_destination);
+        tokio::fs::write(&local_destination, b"final")
+            .await
+            .expect("write destination");
+        let checkpoint_files = checkpoint_paths(remote_destination);
+        for checkpoint in &checkpoint_files {
+            tokio::fs::write(server_local_path(&server, checkpoint), b"checkpoint")
+                .await
+                .expect("write checkpoint");
+        }
+
+        register_recovered(
+            "tab-restored-upload",
+            "restored-upload",
+            TransferDirection::Upload,
+            remote_destination,
+            None,
+        )
+        .await
+        .expect("register the restored upload");
+        let ticket = cleanup_ticket("tab-restored-upload", "restored-upload")
+            .expect("the restored upload owns a ticket");
+        let dependencies = test_discard_dependencies();
+        let error = sftp_discard_transfer_checkpoint_service(
+            dependencies,
+            SftpDiscardCheckpointInput {
+                connection: None,
+                ticket,
+            },
+        )
+        .await
+        .expect_err("an upload without a connection cannot clean remotely");
+        assert!(error.contains("tab-restored-upload"), "{error}");
+        assert!(error.contains("unavailable"), "{error}");
+
+        assert!(local_destination.exists());
+        for checkpoint in &checkpoint_files {
+            assert!(
+                server_local_path(&server, checkpoint).exists(),
+                "{checkpoint}"
+            );
+        }
+
+        let retry = cleanup_ticket("tab-restored-upload", "restored-upload")
+            .expect("the unchanged stopped owner can retry cleanup");
+        retry
+            .cleanup(async { Ok(()) })
+            .await
+            .expect("claim the retried cleanup");
     }
 }

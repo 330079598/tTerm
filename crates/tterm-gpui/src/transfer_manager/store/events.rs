@@ -70,6 +70,7 @@ impl TransferStore {
             cancel: CancelTarget::Sftp,
         };
         self.upsert(task);
+        self.record_job_change(&payload.batch_id, now_ms);
     }
 
     /// Starts or refreshes one upload item and its batch aggregate.
@@ -132,7 +133,9 @@ impl TransferStore {
             && let Some(batch_id) = &payload.batch_id
         {
             self.sync_batch(batch_id, Some(TransferStatus::Transferring));
+            self.record_job_change(batch_id, now_ms);
         }
+        self.record_job_change(&payload.transfer_id, now_ms);
     }
 
     /// Applies one sampled upload progress snapshot.
@@ -228,6 +231,7 @@ impl TransferStore {
         self.last_progress_ms.remove(&payload.batch_id);
         self.clear_child_progress(&payload.batch_id);
         self.confirm_batch_stopped(&payload.batch_id);
+        self.record_job_change(&payload.batch_id, now_ms);
     }
 
     /// Replaces an upload batch's failure with the message the view localized.
@@ -285,6 +289,8 @@ impl TransferStore {
         };
         self.upsert(task);
         self.sync_batch(&payload.batch_id, Some(TransferStatus::Transferring));
+        self.record_job_change(&payload.batch_id, now_ms);
+        self.record_job_change(&payload.transfer_id, now_ms);
     }
 
     /// Applies one sampled download progress snapshot.
@@ -405,6 +411,7 @@ impl TransferStore {
         self.last_progress_ms.remove(&payload.batch_id);
         self.clear_child_progress(&payload.batch_id);
         self.acknowledge_download(&payload.batch_id, DownloadNotice::Batch);
+        self.record_job_change(&payload.batch_id, now_ms);
     }
 
     /// Starts a deletion row from its bounded pre-scan totals.
@@ -612,7 +619,9 @@ impl TransferStore {
         self.last_progress_ms.remove(id);
         if let Some(batch_id) = batch_id {
             self.sync_batch(&batch_id, None);
+            self.record_job_change(&batch_id, now_ms);
         }
+        self.record_job_change(id, now_ms);
     }
 
     /// Recomputes a batch's total size, transferred bytes, speed and status
@@ -677,6 +686,7 @@ impl TransferStore {
                 self.queue_discard_if_cancelled(&child_id);
             }
             self.last_progress_ms.remove(&child_id);
+            self.record_job_change(&child_id, now_ms);
         }
     }
 
@@ -693,6 +703,7 @@ impl TransferStore {
                 child.speed = 0.0;
             }
             self.last_progress_ms.remove(&child_id);
+            self.record_job_change(&child_id, now_ms);
         }
     }
 

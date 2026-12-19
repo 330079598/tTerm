@@ -301,7 +301,9 @@ impl TransferStore {
         self.last_progress_ms.remove(id);
         if let Some(batch_id) = batch_id {
             self.sync_batch(&batch_id, None);
+            self.record_job_change(&batch_id, now_ms);
         }
+        self.record_job_change(id, now_ms);
     }
 
     /// Queues pending-stop paused rows and returns those that can resume now.
@@ -429,7 +431,9 @@ impl TransferStore {
         }
         if let Some(parent_id) = batch_id {
             self.sync_batch(&parent_id, None);
+            self.record_job_change(&parent_id, now_ms);
         }
+        self.record_job_change_for_family(id, now_ms);
         Some((id.to_owned(), cancel))
     }
 
@@ -495,6 +499,10 @@ impl TransferStore {
             task.speed = 0.0;
         }
         self.last_progress_ms.remove(id);
+        self.record_job_change_for_family(id, now_ms);
+        if let Some(parent_id) = self.batch_id_of(id) {
+            self.record_job_change(&parent_id, now_ms);
+        }
     }
 
     /// Promotes `id` to high priority, pausing at most one competing active
@@ -660,7 +668,9 @@ impl TransferStore {
         }
         if let Some(parent_id) = batch_id {
             self.sync_batch(&parent_id, None);
+            self.record_job_change(&parent_id, now_ms);
         }
+        self.record_job_change_for_family(id, now_ms);
         if return_cancel {
             Some((id.to_owned(), cancel))
         } else {

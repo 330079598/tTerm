@@ -26,7 +26,7 @@ use std::sync::Arc;
 /// Separate servers may expose the same absolute path. Tabs reaching the
 /// same account through the same route must share checkpoint ownership.
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
-pub(crate) struct Server {
+pub struct Server {
     host: String,
     port: u16,
     username: String,
@@ -37,7 +37,7 @@ pub(crate) struct Server {
 
 impl Server {
     /// Capture only the routing information, never the credentials.
-    pub(crate) fn from_plan(plan: &SessionPlan) -> Result<Self, String> {
+    pub fn from_plan(plan: &SessionPlan) -> Result<Self, String> {
         Ok(Self {
             host: plan
                 .host
@@ -307,6 +307,69 @@ where
     result
 }
 
+/// Registers a transfer recovered after a restart as a stopped owner.
+///
+/// There is no in-process completion future to turn a recovered job into a
+/// stopped claim, so this creates one directly before the row is shown or a
+/// connection is restored. `server` carries the secret-free routing identity
+/// when the caller knows it. A destination already held by a running or
+/// cleaning transfer is never replaced; `Ok(())` means the stopped record now
+/// owns its destination and can issue a [`CleanupTicket`].
+pub async fn register_recovered(
+    tab_id: &str,
+    transfer_id: &str,
+    direction: TransferDirection,
+    destination: &str,
+    server: Option<Arc<Server>>,
+) -> Result<(), String> {
+    if tab_id.trim().is_empty() {
+        return Err("A recovered transfer needs a tab id".into());
+    }
+    if transfer_id.trim().is_empty() {
+        return Err("A recovered transfer needs a transfer id".into());
+    }
+    if destination.trim().is_empty() {
+        return Err("A recovered transfer needs a destination".into());
+    }
+
+    let path = destination_key(direction, destination).await;
+    let key = Destination { server, path };
+    let mut registry = lock();
+    let active_conflict = registry.iter().any(|(entry_key, entry)| {
+        matches!(entry.state, State::Running | State::Cleaning)
+            && (entry_key == &key
+                || (entry_key.path == key.path
+                    && (entry_key.server.is_none() || key.server.is_none()))
+                || (entry.tab_id == tab_id && entry.transfer_id == transfer_id))
+    });
+    if active_conflict {
+        return Err(format!(
+            "Destination '{destination}' is already owned by a running transfer"
+        ));
+    }
+
+    let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+    // A recovered job replaces only this transfer's own stale stopped record,
+    // so two tabs can never claim the same recovered cleanup twice.
+    registry.retain(|_, entry| {
+        !(entry.tab_id == tab_id
+            && entry.transfer_id == transfer_id
+            && matches!(entry.state, State::Stopped | State::Ticketed))
+    });
+    registry.insert(
+        key,
+        Ownership {
+            generation,
+            tab_id: tab_id.to_string(),
+            transfer_id: transfer_id.to_string(),
+            direction,
+            destination: destination.to_string(),
+            state: State::Stopped,
+        },
+    );
+    Ok(())
+}
+
 /// Proof that a stopped transfer owned a destination path, together with the
 /// cleanup it is allowed to run.
 #[derive(Debug)]
@@ -317,15 +380,42 @@ pub struct CleanupTicket {
     transfer_id: String,
     direction: TransferDirection,
     destination: String,
+    /// Set when an unstarted cleanup is returned to [`State::Stopped`].
+    released: bool,
 }
 
 impl CleanupTicket {
     /// Refuse deletion if a tab now points at a different account or server.
+    ///
+    /// A recovered transfer may not know its routing identity yet, so `None`
+    /// keeps the generation and path guards without rejecting the next live
+    /// connection that reconnects for the same destination.
     pub(crate) fn verify_server(&self, plan: &SessionPlan) -> Result<(), String> {
-        if self.key.server.as_deref() != Some(&Server::from_plan(plan)?) {
+        let Some(expected) = self.key.server.as_deref() else {
+            return Ok(());
+        };
+        if expected != &Server::from_plan(plan)? {
             return Err("The upload connection changed. Check the transfer destination.".into());
         }
         Ok(())
+    }
+
+    /// Returns an unstarted cleanup to the stopped state so it can be retried.
+    ///
+    /// Callers use this before [`Self::cleanup`] when a temporary condition,
+    /// such as an unavailable upload connection, must not drop the only owner
+    /// that can delete the checkpoint later.
+    pub(crate) fn restore_stopped(mut self) {
+        let mut registry = lock();
+        if let Some(entry) = registry.get_mut(&self.key)
+            && entry.generation == self.generation
+            && entry.tab_id == self.tab_id
+            && entry.transfer_id == self.transfer_id
+            && matches!(entry.state, State::Ticketed | State::Cleaning)
+        {
+            entry.state = State::Stopped;
+            self.released = true;
+        }
     }
 
     /// The original destination path the stopped transfer wrote to.
@@ -362,6 +452,22 @@ impl CleanupTicket {
         }
         {
             let mut registry = lock();
+            let active_conflict = registry.iter().any(|(other_key, entry)| {
+                other_key != &self.key
+                    && other_key.path == self.key.path
+                    && matches!(entry.state, State::Running | State::Cleaning)
+                    && (self.key.server.is_none()
+                        || other_key.server.is_none()
+                        || other_key.server == self.key.server)
+            });
+            if active_conflict {
+                let destination = self.destination.clone();
+                drop(registry);
+                self.restore_stopped();
+                return Err(format!(
+                    "Destination '{destination}' is already being written by another transfer"
+                ));
+            }
             let current = registry.get_mut(&self.key).filter(|entry| {
                 entry.generation == self.generation
                     && entry.state == State::Ticketed
@@ -380,6 +486,9 @@ impl CleanupTicket {
 
 impl Drop for CleanupTicket {
     fn drop(&mut self) {
+        if self.released {
+            return;
+        }
         // Dropping the ticket either abandons a planned deletion or releases
         // the path when a cleanup ends or is interrupted. A newer record at the
         // key has another generation and is left alone.
@@ -412,6 +521,7 @@ pub fn cleanup_ticket(tab_id: &str, transfer_id: &str) -> Option<CleanupTicket> 
         transfer_id: entry.transfer_id.clone(),
         direction: entry.direction,
         destination: entry.destination.clone(),
+        released: false,
     })
 }
 

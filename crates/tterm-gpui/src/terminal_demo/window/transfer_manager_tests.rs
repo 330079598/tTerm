@@ -52,7 +52,7 @@ use crate::transfer_manager::item::{
     TRANSFER_ITEM_RESUME_PREFIX, TRANSFER_ITEM_RETRY_PREFIX,
 };
 use crate::transfer_manager::panel::{TRANSFER_BACKDROP_ID, TRANSFER_PANEL_ID};
-use crate::transfer_manager::store::TransferTask;
+use crate::transfer_manager::store::{TransferRetry, TransferTask};
 use crate::transfer_manager::trigger::{TRANSFER_TRIGGER_BADGE_ID, TRANSFER_TRIGGER_ID};
 
 const START_DIR: &str = "/home/user";
@@ -1409,5 +1409,254 @@ fn a_workspace_shortcut_runs_its_handler_once(cx: &mut TestAppContext) {
         calls.get(),
         1,
         "the workspace shortcut runs its handler exactly once"
+    );
+}
+
+/// A transfer-job backend over one isolated in-memory database.
+struct DatabaseJobBackend {
+    database: Arc<tterm_core::db::Database>,
+    fail: bool,
+    attempts: std::sync::atomic::AtomicUsize,
+}
+
+impl DatabaseJobBackend {
+    fn new(database: Arc<tterm_core::db::Database>) -> Self {
+        Self {
+            database,
+            fail: false,
+            attempts: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn failing() -> Self {
+        Self {
+            database: Arc::new(
+                tterm_core::db::Database::open_in_memory().expect("open in-memory database"),
+            ),
+            fail: true,
+            attempts: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn load(&self) -> Result<Vec<tterm_core::transfer_jobs::TransferJob>, String> {
+        self.attempts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.fail {
+            return Err("the test database is unavailable".to_owned());
+        }
+        super::transfer_persistence::load_unfinished_in(&self.database)
+    }
+
+    fn apply(
+        &self,
+        change: &crate::transfer_manager::store::TransferJobChange,
+    ) -> Result<(), String> {
+        self.attempts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.fail {
+            return Err("the test database is unavailable".to_owned());
+        }
+        super::transfer_persistence::apply_change_in(&self.database, change)
+    }
+}
+
+impl super::transfer_persistence::TransferJobPersistence for DatabaseJobBackend {
+    fn load_unfinished(&self) -> Result<Vec<tterm_core::transfer_jobs::TransferJob>, String> {
+        self.load()
+    }
+
+    fn apply_change(
+        &self,
+        change: &crate::transfer_manager::store::TransferJobChange,
+    ) -> Result<(), String> {
+        self.apply(change)
+    }
+}
+
+fn saved_upload_job(id: &str, tab_id: &str, state: &str) -> tterm_core::transfer_jobs::TransferJob {
+    use tterm_core::transfer_jobs::TransferJob;
+
+    let retry = TransferRetry::UploadFile {
+        tab_id: tab_id.to_owned(),
+        local_path: format!("/local/{id}.bin"),
+        remote_path: format!("/remote/{id}.bin"),
+    };
+    let mut job: TransferJob = retry
+        .to_transfer_job(id, 1_000)
+        .expect("build saved transfer job");
+    job.host_label = "prod.example.com".to_owned();
+    job.state = state.to_owned();
+    job
+}
+
+fn seed_job(database: &tterm_core::db::Database, job: &tterm_core::transfer_jobs::TransferJob) {
+    super::transfer_persistence::apply_change_in(
+        database,
+        &crate::transfer_manager::store::TransferJobChange::Upsert(job.clone()),
+    )
+    .expect("seed the saved transfer job");
+}
+
+fn stored_jobs(database: &tterm_core::db::Database) -> Vec<tterm_core::transfer_jobs::TransferJob> {
+    database
+        .read(tterm_core::transfer_jobs::load)
+        .expect("read stored transfer jobs")
+}
+
+#[gpui_kit::test]
+fn startup_restores_running_jobs_as_paused_and_resume_reuses_the_retry_hook(
+    cx: &mut TestAppContext,
+) {
+    use tterm_core::transfer_jobs::{STATE_PENDING, STATE_RUNNING};
+
+    let database =
+        Arc::new(tterm_core::db::Database::open_in_memory().expect("open in-memory database"));
+    let saved = saved_upload_job("restored-1", "gpui-1", STATE_RUNNING);
+    seed_job(&database, &saved);
+    let backend = Arc::new(DatabaseJobBackend::new(Arc::clone(&database)));
+    let persistence: Arc<dyn super::transfer_persistence::TransferJobPersistence> = backend.clone();
+    let guard = super::transfer_persistence::install_test_backend(persistence);
+    let mock = MockSftp::new();
+    let mut harness = Harness::new(cx, &mock, MockOptions::default());
+    drop(guard);
+
+    harness.wait_until("the restored transfer row", |harness| {
+        harness.manager_task("restored-1").is_some()
+    });
+    let restored = harness.manager_task("restored-1").expect("restored row");
+    assert_eq!(restored.status, TransferStatus::Paused);
+    assert_eq!(restored.direction, TransferDirection::Upload);
+    assert_eq!(restored.tab_id, "gpui-1");
+    assert_eq!(restored.file_size, 0);
+    assert_eq!(
+        restored.retry,
+        Some(TransferRetry::UploadFile {
+            tab_id: "gpui-1".to_owned(),
+            local_path: "/local/restored-1.bin".to_owned(),
+            remote_path: "/remote/restored-1.bin".to_owned(),
+        })
+    );
+    assert!(!harness.manager_active(), "a restored row is not active");
+    assert!(
+        harness.ops.log.upload_files().is_empty(),
+        "restoring must not start network work"
+    );
+    assert_eq!(harness.manager_summary().paused_count, 1);
+    harness.wait_until("the paused title-bar trigger", |harness| {
+        harness.shown(TRANSFER_TRIGGER_ID)
+    });
+    assert!(harness.shown(TRANSFER_TRIGGER_BADGE_ID));
+
+    let active = harness.active_id();
+    harness.mark_ssh(active);
+    assert!(harness.click(TRANSFER_TRIGGER_ID));
+    assert!(harness.shown(TRANSFER_PANEL_ID));
+    assert!(harness.shown(&item_id("restored-1")));
+    assert!(harness.click(&format!("{TRANSFER_ITEM_RESUME_PREFIX}restored-1")));
+    harness.wait_until("the resumed upload request", |harness| {
+        !harness.ops.log.upload_files().is_empty()
+    });
+    let request = harness.ops.log.upload_files()[0].clone();
+    assert_eq!(request.transfer_id, "restored-1");
+    assert_eq!(request.local_path, "/local/restored-1.bin");
+    assert_eq!(request.remote_path, "/remote/restored-1.bin");
+    harness.wait_until("the resumed job row to keep its routing metadata", |_| {
+        stored_jobs(&database).first().is_some_and(|job| {
+            job.state == STATE_PENDING
+                && job.connection_ref == "gpui-1"
+                && job.host_label == "prod.example.com"
+                && job.local_path == "/local/restored-1.bin"
+                && job.remote_path == "/remote/restored-1.bin"
+        })
+    });
+
+    harness.emit(SftpEvent::UploadItemComplete {
+        tab_id: "gpui-1".to_owned(),
+        payload: UploadItemCompleteEvent {
+            transfer_id: "restored-1".to_owned(),
+            error: None,
+            local_path: "/local/restored-1.bin".to_owned(),
+            remote_path: "/remote/restored-1.bin".to_owned(),
+            cancelled: false,
+            success: true,
+            skipped: false,
+        },
+    });
+    harness.wait_status("restored-1", TransferStatus::Completed);
+    harness.wait_until("the completed job row to leave the database", |_| {
+        stored_jobs(&database).is_empty()
+    });
+    assert!(backend.attempts.load(std::sync::atomic::Ordering::SeqCst) >= 3);
+}
+
+#[gpui_kit::test]
+fn cancelling_a_restored_job_deletes_its_database_row(cx: &mut TestAppContext) {
+    use tterm_core::transfer_jobs::STATE_PENDING;
+
+    let database =
+        Arc::new(tterm_core::db::Database::open_in_memory().expect("open in-memory database"));
+    let saved = saved_upload_job("restored-cancel", "gpui-1", STATE_PENDING);
+    seed_job(&database, &saved);
+    let backend = Arc::new(DatabaseJobBackend::new(Arc::clone(&database)));
+    let persistence: Arc<dyn super::transfer_persistence::TransferJobPersistence> = backend;
+    let guard = super::transfer_persistence::install_test_backend(persistence);
+    let mock = MockSftp::new();
+    let mut harness = Harness::new(cx, &mock, MockOptions::default());
+    drop(guard);
+
+    harness.wait_until("the restored transfer row", |harness| {
+        harness.manager_task("restored-cancel").is_some()
+    });
+    assert_eq!(
+        harness
+            .manager_task("restored-cancel")
+            .map(|task| task.status),
+        Some(TransferStatus::Paused)
+    );
+    assert!(harness.click(TRANSFER_TRIGGER_ID));
+    assert!(harness.shown(TRANSFER_PANEL_ID));
+    assert!(harness.click(&format!("{TRANSFER_ITEM_CANCEL_PREFIX}restored-cancel")));
+    harness.wait_status("restored-cancel", TransferStatus::Cancelled);
+    harness.wait_until("the cancelled job row to leave the database", |_| {
+        stored_jobs(&database).is_empty()
+    });
+    assert!(
+        harness.ops.log.cancellations().is_empty(),
+        "cancelling a restored paused row needs no backend stop"
+    );
+}
+
+#[gpui_kit::test]
+fn database_errors_leave_the_transfer_panel_operable(cx: &mut TestAppContext) {
+    let backend = Arc::new(DatabaseJobBackend::failing());
+    let persistence: Arc<dyn super::transfer_persistence::TransferJobPersistence> = backend.clone();
+    let guard = super::transfer_persistence::install_test_backend(persistence);
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 2048)]);
+    let mut harness = Harness::new(cx, &mock, MockOptions::default());
+    drop(guard);
+    harness.render();
+
+    let tab_id = harness.open_drawer();
+    harness.emit(upload_start(&tab_id, "upload-error"));
+    harness.wait_until("the new transfer despite the database error", |harness| {
+        harness.manager_task("upload-error").is_some()
+    });
+    assert_eq!(
+        harness.manager_task("upload-error").map(|task| task.status),
+        Some(TransferStatus::Transferring)
+    );
+    harness.wait_until("the transfer panel trigger", |harness| {
+        harness.shown(TRANSFER_TRIGGER_ID)
+    });
+    assert!(harness.click(TRANSFER_TRIGGER_ID));
+    assert!(harness.shown(TRANSFER_PANEL_ID));
+    assert!(harness.click(&format!("{TRANSFER_ITEM_PAUSE_PREFIX}upload-error")));
+    harness.wait_status("upload-error", TransferStatus::Paused);
+    assert!(harness.shown(&item_id("upload-error")));
+    assert!(harness.click(&format!("{TRANSFER_ITEM_RESUME_PREFIX}upload-error")));
+    assert!(
+        backend.attempts.load(std::sync::atomic::Ordering::SeqCst) >= 2,
+        "both the startup read and later writes reached the failing database"
     );
 }

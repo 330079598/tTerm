@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::{oneshot, watch};
 
-use super::{cleanup_ticket, forget_stopped, run_owned};
+use super::{cleanup_ticket, forget_stopped, register_recovered, run_owned};
 use crate::core::session::types::{PtyConnectionOptions, SessionPlan};
 use crate::sftp::internal::transfer::{TransferDirection, TransferError, TransferOutcome};
 
@@ -423,4 +423,280 @@ async fn replacing_a_symlink_does_not_change_its_sibling_checkpoint_key() {
     let key = super::normalize_local(&dest.to_string_lossy()).await;
     tokio::fs::symlink(&target, &dest).await.unwrap();
     assert_eq!(key, super::normalize_local(&dest.to_string_lossy()).await);
+}
+
+#[tokio::test]
+async fn recovered_transfer_registers_stopped_and_cleans_after_restart() {
+    let path = unique_path("recovered-upload");
+    register_recovered(
+        "tab-recovered",
+        "recovered-upload",
+        TransferDirection::Upload,
+        &path,
+        Some(server("recovered.example")),
+    )
+    .await
+    .expect("register the recovered upload");
+
+    let ticket = cleanup_ticket("tab-recovered", "recovered-upload")
+        .expect("a recovered transfer owns a cleanup ticket");
+    assert_eq!(ticket.destination(), path.as_str());
+    assert_eq!(ticket.tab_id(), "tab-recovered");
+    assert_eq!(ticket.transfer_id(), "recovered-upload");
+    assert_eq!(ticket.direction(), TransferDirection::Upload);
+    ticket
+        .verify_server(&plan("recovered.example"))
+        .expect("the recovered server identity matches");
+    assert!(ticket.verify_server(&plan("other.example")).is_err());
+    let mut other_account = plan("recovered.example");
+    other_account.username = Some("other-account".into());
+    assert!(ticket.verify_server(&other_account).is_err());
+
+    let polled = Arc::new(AtomicBool::new(false));
+    let probe = polled.clone();
+    ticket
+        .cleanup(async move {
+            probe.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .expect("clean the recovered upload");
+    assert!(polled.load(Ordering::SeqCst));
+    assert!(cleanup_ticket("tab-recovered", "recovered-upload").is_none());
+
+    let local = unique_path("recovered-download");
+    register_recovered(
+        "tab-recovered-download",
+        "recovered-download",
+        TransferDirection::Download,
+        &local,
+        None,
+    )
+    .await
+    .expect("register the recovered download without server identity");
+    let ticket = cleanup_ticket("tab-recovered-download", "recovered-download")
+        .expect("a recovered download owns a cleanup ticket");
+    assert_eq!(ticket.direction(), TransferDirection::Download);
+    ticket
+        .verify_server(&plan("any.example"))
+        .expect("an unknown recovered server identity accepts the reconnected server");
+    ticket
+        .cleanup(async { Ok(()) })
+        .await
+        .expect("clean the recovered download");
+}
+
+#[tokio::test]
+async fn recovered_registration_does_not_overwrite_a_running_owner() {
+    let path = unique_path("recovered-running");
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel::<()>();
+    let running_path = path.clone();
+    let running = tokio::spawn(async move {
+        let (_cancel_tx, cancel_rx) = watch::channel(false);
+        run_owned(
+            TransferDirection::Upload,
+            Some(server("live.example")),
+            "tab-live",
+            "live",
+            &running_path,
+            cancel_rx,
+            async move {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok::<_, TransferError>(outcome())
+            },
+        )
+        .await
+    });
+    started_rx.await.expect("the running transfer started");
+
+    let known = register_recovered(
+        "tab-restored",
+        "restored",
+        TransferDirection::Upload,
+        &path,
+        Some(server("live.example")),
+    )
+    .await;
+    assert!(known.is_err(), "a running destination must not be replaced");
+    assert!(cleanup_ticket("tab-restored", "restored").is_none());
+
+    let unknown = register_recovered(
+        "tab-restored",
+        "restored",
+        TransferDirection::Upload,
+        &path,
+        None,
+    )
+    .await;
+    assert!(
+        unknown.is_err(),
+        "an unknown server identity must still respect a running destination"
+    );
+    assert!(cleanup_ticket("tab-restored", "restored").is_none());
+
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let competing = run_owned(
+        TransferDirection::Upload,
+        Some(server("live.example")),
+        "tab-competing",
+        "competing",
+        &path,
+        cancel_rx,
+        async { Ok::<_, TransferError>(outcome()) },
+    )
+    .await;
+    assert!(matches!(competing, Err(TransferError::Failed(_))));
+
+    release_tx.send(()).unwrap();
+    assert!(running.await.unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn recovered_registration_does_not_overwrite_a_cleaning_owner() {
+    let path = unique_path("recovered-cleaning");
+    let identity = Some(server("clean.example"));
+    register_recovered(
+        "tab-cleaning",
+        "cleaning",
+        TransferDirection::Upload,
+        &path,
+        identity.clone(),
+    )
+    .await
+    .expect("register the first responder");
+    let ticket = cleanup_ticket("tab-cleaning", "cleaning").expect("claim the cleanup ticket");
+
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel::<()>();
+    let cleaning = tokio::spawn(async move {
+        ticket
+            .cleanup(async move {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .await
+    });
+    started_rx.await.expect("the cleanup started");
+
+    let conflict = register_recovered(
+        "tab-cleaning-two",
+        "cleaning-two",
+        TransferDirection::Upload,
+        &path,
+        identity,
+    )
+    .await;
+    assert!(
+        conflict.is_err(),
+        "a cleaning destination must not be replaced"
+    );
+    assert!(cleanup_ticket("tab-cleaning-two", "cleaning-two").is_none());
+
+    release_tx.send(()).unwrap();
+    cleaning.await.unwrap().expect("original cleanup finishes");
+}
+
+#[tokio::test]
+async fn reregistering_a_recovered_transfer_invalidates_its_old_ticket() {
+    let path = unique_path("recovered-reregister");
+    register_recovered(
+        "tab-reregister",
+        "reregister",
+        TransferDirection::Upload,
+        &path,
+        None,
+    )
+    .await
+    .expect("register the recovered transfer");
+    let old = cleanup_ticket("tab-reregister", "reregister").expect("claim the old ticket");
+    register_recovered(
+        "tab-reregister",
+        "reregister",
+        TransferDirection::Upload,
+        &path,
+        None,
+    )
+    .await
+    .expect("register the recovered transfer again");
+
+    let polled = Arc::new(AtomicBool::new(false));
+    let probe = polled.clone();
+    let stale = old
+        .cleanup(async move {
+            probe.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(stale.is_err());
+    assert!(!polled.load(Ordering::SeqCst));
+
+    cleanup_ticket("tab-reregister", "reregister")
+        .expect("the newer recovered record owns a fresh ticket")
+        .cleanup(async { Ok(()) })
+        .await
+        .expect("clean the newer record");
+}
+
+#[tokio::test]
+async fn recovered_cleanup_refuses_a_running_transfer_on_the_same_path() {
+    let path = unique_path("recovered-active-conflict");
+    register_recovered(
+        "tab-recovered-conflict",
+        "recovered-conflict",
+        TransferDirection::Upload,
+        &path,
+        None,
+    )
+    .await
+    .expect("register the recovered transfer");
+    let ticket = cleanup_ticket("tab-recovered-conflict", "recovered-conflict")
+        .expect("claim the recovered ticket");
+
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel::<()>();
+    let running_path = path.clone();
+    let running = tokio::spawn(async move {
+        let (_cancel_tx, cancel_rx) = watch::channel(false);
+        run_owned(
+            TransferDirection::Upload,
+            Some(server("live-conflict.example")),
+            "tab-live-conflict",
+            "live-conflict",
+            &running_path,
+            cancel_rx,
+            async move {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok::<_, TransferError>(outcome())
+            },
+        )
+        .await
+    });
+    started_rx.await.expect("the live transfer started");
+
+    let polled = Arc::new(AtomicBool::new(false));
+    let probe = polled.clone();
+    let refused = ticket
+        .cleanup(async move {
+            probe.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    assert!(
+        refused.is_err(),
+        "a live writer on the path must block cleanup"
+    );
+    assert!(!polled.load(Ordering::SeqCst));
+
+    let retried = cleanup_ticket("tab-recovered-conflict", "recovered-conflict")
+        .expect("the refused cleanup stays retryable");
+    release_tx.send(()).unwrap();
+    assert!(running.await.unwrap().is_ok());
+    retried
+        .cleanup(async { Ok(()) })
+        .await
+        .expect("the recovered cleanup runs after the live transfer ends");
 }

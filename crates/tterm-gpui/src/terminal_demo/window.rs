@@ -119,6 +119,7 @@ pub(super) mod toast;
 #[cfg(test)]
 mod transfer_manager_tests;
 mod transfer_panel;
+mod transfer_persistence;
 /// The Port Forwarding page, its dialogs and its card actions.
 pub(super) mod tunnel_page;
 #[cfg(test)]

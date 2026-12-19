@@ -10,13 +10,17 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
+
 pub mod cancel;
 mod controls;
 mod events;
+pub mod jobs;
 mod removal;
 mod zmodem;
 
 pub use self::controls::CheckpointDiscardTarget;
+pub use self::jobs::TransferJobChange;
 
 use self::cancel::CancelTarget;
 use self::controls::{DeferredResume, DownloadNotice, is_top_level_download_batch};
@@ -32,7 +36,8 @@ use tterm_core::sftp::view::transfer::{
 /// The inputs are kept as plain data rather than closures, so the store can be
 /// cloned, compared and tested. The window turns one into the matching service
 /// call when the user presses Retry.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TransferRetry {
     /// Upload one file to the destination it already resolved.
     UploadFile {
@@ -193,6 +198,10 @@ pub struct TransferStore {
     deferred_resumes: Vec<DeferredResume>,
     /// The first of two independent notices for a stopping directory download.
     download_notices: HashMap<String, DownloadNotice>,
+    /// Job ids already queued or restored for persistence.
+    job_ids: HashSet<String>,
+    /// Persistence changes waiting for the window to apply.
+    job_changes: Vec<TransferJobChange>,
 }
 
 impl TransferStore {
@@ -316,6 +325,7 @@ impl TransferStore {
             cancel: CancelTarget::Sftp,
         };
         self.upsert(task);
+        self.record_job_change(id, now_ms);
         true
     }
 
@@ -333,7 +343,7 @@ impl TransferStore {
         }
         let remote_path = registration.remote_paths.join(", ");
         let task = TransferTask {
-            id: registration.id,
+            id: registration.id.clone(),
             tab_id: registration.tab_id.clone(),
             batch_id: None,
             direction: TransferDirection::Download,
@@ -361,6 +371,7 @@ impl TransferStore {
             cancel: CancelTarget::Sftp,
         };
         self.upsert(task);
+        self.record_job_change(&registration.id, now_ms);
         true
     }
 
@@ -514,6 +525,7 @@ impl TransferStore {
             }
         }
         self.last_progress_ms.remove(id);
+        self.record_job_change(id, now_ms);
     }
 
     /// Marks a retry that could not reach its service as failed again, so the
@@ -533,6 +545,7 @@ impl TransferStore {
         task.end_ms = Some(now_ms);
         task.speed = 0.0;
         self.last_progress_ms.remove(id);
+        self.record_job_change(id, now_ms);
     }
 
     /// The task `id` names, when the store still holds it.

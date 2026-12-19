@@ -139,6 +139,8 @@ pub mod text_search;
 pub mod theme;
 /// The custom themes the user saved as rows in the database.
 pub mod themes;
+/// Resumable SFTP transfer jobs persisted across restarts.
+pub mod transfer_jobs;
 /// SSH tunnel rules, forwarding specs and the SOCKS5 handshake.
 pub mod tunnel;
 /// The updater's state machine, independent of the platform's IPC.

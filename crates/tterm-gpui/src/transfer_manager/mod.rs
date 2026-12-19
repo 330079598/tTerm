@@ -22,11 +22,13 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequ
 use tterm_core::sftp::view::transfer::{
     TransferDirection, TransferDirectionPreference, TransferStatus,
 };
+use tterm_core::transfer_jobs::TransferJob;
 use tterm_ui::tokens::theme::Theme;
 
 use self::store::cancel::CancelTarget;
 use self::store::{
-    CheckpointDiscardTarget, DownloadBatchRegistration, TransferRetry, TransferStore, now_unix_ms,
+    CheckpointDiscardTarget, DownloadBatchRegistration, TransferJobChange, TransferRetry,
+    TransferStore, now_unix_ms,
 };
 use crate::locale::Locale;
 
@@ -79,6 +81,13 @@ pub struct TransferManagerHooks {
 #[derive(Clone, Debug)]
 pub(crate) struct TransferRowsRemoved(pub(crate) HashSet<String>);
 
+/// Emitted after a transfer mutation queues database changes.
+///
+/// The window persists each batch in order off the UI thread; a restored
+/// job does not emit one because its row is already stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TransferJobChanges(pub(crate) Vec<TransferJobChange>);
+
 /// The title-bar transfer button and its floating panel.
 pub struct TransferManagerView {
     /// The transfer rows, shared with every tab in the window.
@@ -120,6 +129,43 @@ impl TransferManagerView {
             scroll_handle: ScrollHandle::new(),
             trigger_bounds: Rc::new(Cell::new(None)),
         }
+    }
+
+    /// Restores unfinished saved jobs as paused rows without starting work.
+    ///
+    /// The cached host label travels with the row so its card still names
+    /// the host after the tab that started it is gone.
+    pub fn restore_jobs(&mut self, jobs: &[TransferJob], cx: &mut Context<Self>) -> usize {
+        self.restore_jobs_at(jobs, now_unix_ms(), cx)
+    }
+
+    /// Restores unfinished jobs at an explicit timestamp.
+    pub(crate) fn restore_jobs_at(
+        &mut self,
+        jobs: &[TransferJob],
+        now_ms: u64,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let restored = self.store.restore_jobs(jobs, now_ms);
+        if restored == 0 {
+            return 0;
+        }
+        for job in jobs {
+            let Some(task) = self.store.task(&job.job_id) else {
+                continue;
+            };
+            if job.host_label.trim().is_empty() {
+                continue;
+            }
+            if !job.connection_ref.trim().is_empty() {
+                self.tab_hosts
+                    .insert(job.connection_ref.clone(), job.host_label.clone());
+            }
+            self.tab_hosts
+                .insert(task.tab_id.clone(), job.host_label.clone());
+        }
+        cx.notify();
+        restored
     }
 
     /// Repaints with a new palette without touching any transfer state.
@@ -496,6 +542,7 @@ impl TransferManagerView {
         self.tab_hosts.retain(|tab_id, _| tab_ids.contains(tab_id));
         cx.emit(TransferRowsRemoved(tab_ids));
         if empty {
+            self.emit_job_changes(cx);
             if self.open {
                 self.close(window, cx);
             } else {
@@ -540,10 +587,28 @@ impl TransferManagerView {
         for (id, target) in self.store.take_ready_resume_targets(now) {
             (self.hooks.on_retry)(id, target, cx);
         }
+        self.emit_job_changes(cx);
         if self.store.visible_top_level().is_empty() {
             self.open = false;
         }
         cx.notify();
+    }
+
+    /// Drains queued persistence changes, filling each row's cached host label.
+    fn emit_job_changes(&mut self, cx: &mut Context<Self>) {
+        let mut changes = self.store.take_persistence_changes();
+        if changes.is_empty() {
+            return;
+        }
+        for change in &mut changes {
+            if let TransferJobChange::Upsert(job) | TransferJobChange::Update(job) = change
+                && job.host_label.trim().is_empty()
+                && let Some(host) = self.tab_hosts.get(&job.connection_ref)
+            {
+                job.host_label = host.clone();
+            }
+        }
+        cx.emit(TransferJobChanges(changes));
     }
 
     /// Translates one label in the window's current language.
@@ -574,6 +639,8 @@ impl TransferManagerView {
 }
 
 impl EventEmitter<TransferRowsRemoved> for TransferManagerView {}
+
+impl EventEmitter<TransferJobChanges> for TransferManagerView {}
 
 impl Render for TransferManagerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

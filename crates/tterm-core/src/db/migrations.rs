@@ -67,6 +67,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "nested_profile_groups",
         sql: include_str!("../../migrations/0012_nested_profile_groups.sql"),
     },
+    Migration {
+        version: 13,
+        name: "transfer_jobs",
+        sql: include_str!("../../migrations/0013_transfer_jobs.sql"),
+    },
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> Result<(), String> {
@@ -149,7 +154,7 @@ mod tests {
                 row.get(0)
             })
             .expect("read schema version");
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
 
         let table_count: i64 = connection
             .query_row(
@@ -225,6 +230,72 @@ mod tests {
         assert_eq!(data("b"), r#"{"id":"b","name":"B","group_id":"web"}"#);
         assert_eq!(data("c"), r#"{"id":"c","name":"C"}"#);
         assert_eq!(data("d"), r#"{"id":"d","name":"D"}"#);
+    }
+
+    #[test]
+    fn transfer_jobs_migration_is_idempotent_and_has_its_columns_and_indexes() {
+        let connection = Connection::open_in_memory().expect("open database");
+        let migration = MIGRATIONS
+            .iter()
+            .find(|migration| migration.name == "transfer_jobs")
+            .expect("transfer_jobs migration is registered");
+
+        connection
+            .execute_batch(migration.sql)
+            .expect("first direct application");
+        connection
+            .execute_batch(migration.sql)
+            .expect("second direct application");
+
+        let columns: Vec<String> = connection
+            .prepare("PRAGMA table_info(transfer_jobs)")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .expect("read transfer_jobs columns");
+        let expected = [
+            "job_id",
+            "kind",
+            "connection_ref",
+            "host_label",
+            "local_path",
+            "remote_path",
+            "payload_json",
+            "state",
+            "created_at",
+            "updated_at",
+        ];
+        assert_eq!(
+            columns,
+            expected
+                .iter()
+                .map(|column| (*column).to_string())
+                .collect::<Vec<_>>()
+        );
+
+        let indexes: Vec<String> = connection
+            .prepare(
+                "SELECT name FROM sqlite_master \
+                 WHERE type = 'index' AND tbl_name = 'transfer_jobs' ORDER BY name",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .expect("read transfer_jobs indexes");
+        assert!(
+            indexes
+                .iter()
+                .any(|name| name == "idx_transfer_jobs_state_updated_at")
+        );
+        assert!(
+            indexes
+                .iter()
+                .any(|name| name == "idx_transfer_jobs_updated_at")
+        );
     }
 
     #[test]

@@ -21,13 +21,15 @@ use tterm_core::sftp::internal::api::upload::discard::{
     SftpDiscardCheckpointDependencies, SftpDiscardCheckpointInput,
     sftp_discard_transfer_checkpoint_service,
 };
-use tterm_core::sftp::internal::transfer::TransferDirection as CoreTransferDirection;
-use tterm_core::sftp::view::transfer::TransferDirectionPreference;
+use tterm_core::sftp::view::transfer::{
+    TransferDirection as ViewTransferDirection, TransferDirectionPreference,
+};
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::theme::Theme;
 
 use super::live_theme::WindowSurfaces;
 use super::toast::ToastCenter;
+use super::transfer_persistence;
 use super::{Prototype, broadcast_panel, collapsed_panel, command_tools, sftp_panel};
 use crate::config_state::ConfigState;
 use crate::config_state::general::save_transfer_direction_preference;
@@ -35,11 +37,12 @@ use crate::locale::Locale;
 use crate::sftp_drawer::controller::SftpDrawerController;
 use crate::sftp_drawer::controller::transfer_retry::{TransferLifecycleEvent, TransferObserver};
 use crate::sftp_drawer::panel::SftpDrawerView;
+use crate::transfer_manager::store::TransferJobChange;
 use crate::transfer_manager::store::TransferRetry;
 use crate::transfer_manager::store::cancel::CancelTarget;
 use crate::transfer_manager::{
     CancelHook, CloseHook, DiscardCheckpointHook, PreferenceHook, PrioritizeHook, RetryHook,
-    TransferManagerHooks, TransferManagerView, TransferRowsRemoved,
+    TransferJobChanges, TransferManagerHooks, TransferManagerView, TransferRowsRemoved,
 };
 
 /// Builds the window's SFTP drawer, the transfer manager that listens on it,
@@ -201,7 +204,7 @@ fn new_transfer_manager(
     })
     .detach();
     let on_discard_checkpoint =
-        make_discard_checkpoint_hook(services, discard_controller, cx.weak_entity());
+        make_discard_checkpoint_hook(Arc::clone(&services), discard_controller, cx.weak_entity());
     let manager = cx.new(|cx| {
         let mut view = TransferManagerView::new(
             locale,
@@ -220,7 +223,62 @@ fn new_transfer_manager(
         view
     });
     forward_lifecycle(manager.clone(), receiver, cx);
+    install_transfer_persistence(manager.clone(), services, cx);
     manager
+}
+
+/// Loads unfinished saved transfers and writes later job changes off the UI
+/// thread. A database failure leaves the panel usable and is only logged.
+fn install_transfer_persistence(
+    manager: Entity<TransferManagerView>,
+    services: Arc<AppServices>,
+    cx: &mut Context<Prototype>,
+) {
+    let backend = transfer_persistence::active_backend();
+    let runtime = services.shared.runtime.clone();
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<Vec<TransferJobChange>>();
+    cx.subscribe(
+        &manager,
+        move |_prototype, _manager, event: &TransferJobChanges, _cx| {
+            if !event.0.is_empty() {
+                let _ = sender.send(event.0.clone());
+            }
+        },
+    )
+    .detach();
+    let writer_backend = Arc::clone(&backend);
+    runtime.spawn(async move {
+        while let Some(changes) = receiver.recv().await {
+            if let Err(error) =
+                transfer_persistence::persist_changes(Arc::clone(&writer_backend), changes).await
+            {
+                eprintln!("tterm-gpui: {error}");
+            }
+        }
+    });
+    let loader = runtime.spawn(transfer_persistence::load_unfinished(backend));
+    let loading = manager;
+    cx.spawn(async move |workspace, cx| {
+        let loaded = match loader.await {
+            Ok(Ok(jobs)) => Ok(jobs),
+            Ok(Err(error)) => Err(error),
+            Err(error) => Err(format!("Transfer job load task failed: {error}")),
+        };
+        match loaded {
+            Ok(jobs) if !jobs.is_empty() => {
+                transfer_persistence::register_restored_jobs(&jobs).await;
+                let restored = loading.update(cx, |view, cx| view.restore_jobs(&jobs, cx));
+                if restored > 0 {
+                    let _ = workspace.update(cx, |_prototype, cx| cx.notify());
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("tterm-gpui: Failed to load transfer jobs: {error}");
+            }
+        }
+    })
+    .detach();
 }
 
 /// Builds the hook that deletes `.tterm.part` checkpoint files after an
@@ -232,28 +290,35 @@ fn make_discard_checkpoint_hook(
     discarding: WeakEntity<Prototype>,
 ) -> DiscardCheckpointHook {
     Rc::new(move |target, cx| {
-        let Some(ticket) = tterm_core::sftp::internal::transfer::owner::cleanup_ticket(
-            &target.tab_id,
-            &target.transfer_id,
-        ) else {
-            return;
-        };
-        let is_upload = matches!(ticket.direction(), CoreTransferDirection::Upload);
-        let refresh_tab_id = ticket.tab_id().to_owned();
-        let refresh_remote_path = ticket.destination().to_owned();
+        let is_upload = matches!(target.direction, ViewTransferDirection::Upload);
+        let tab_id = target.tab_id.clone();
+        let transfer_id = target.transfer_id.clone();
         let discarding = discarding.clone();
         let services = Arc::clone(&services);
         let controller = Arc::clone(&controller);
         cx.defer(move |cx| {
             let connection = discarding
-                .update(cx, |prototype, _| {
-                    prototype.transfer_connection(&refresh_tab_id)
-                })
+                .update(cx, |prototype, _| prototype.transfer_connection(&tab_id))
                 .ok()
                 .flatten();
             if is_upload && connection.is_none() {
+                // Leave the stopped owner in place so a later reconnect can
+                // still claim its cleanup ticket instead of losing the path.
+                eprintln!(
+                    "tterm-gpui: Cannot discard upload checkpoint for transfer '{transfer_id}': connection for tab '{tab_id}' is unavailable"
+                );
                 return;
             }
+            let Some(ticket) =
+                tterm_core::sftp::internal::transfer::owner::cleanup_ticket(
+                    &tab_id,
+                    &transfer_id,
+                )
+            else {
+                return;
+            };
+            let refresh_tab_id = ticket.tab_id().to_owned();
+            let refresh_remote_path = ticket.destination().to_owned();
             let refresh_connection = connection.clone();
             let runtime = services.shared.runtime.clone();
             runtime.spawn(async move {
@@ -294,15 +359,16 @@ fn forward_lifecycle(
             let cache_tab_id = match &event {
                 TransferLifecycleEvent::DownloadFileStarted { tab_id, .. } => Some(tab_id.clone()),
                 TransferLifecycleEvent::DownloadBatchStarted(reg) => Some(reg.tab_id.clone()),
+                TransferLifecycleEvent::RemoteOpStarted { tab_id, .. } => Some(tab_id.clone()),
                 _ => None,
             };
-            manager.update(cx, |view, cx| apply_lifecycle(view, event, cx));
-            let notified = workspace.update(cx, |prototype, cx| {
-                if let Some(tab_id) = cache_tab_id {
+            if let Some(tab_id) = cache_tab_id {
+                let _ = workspace.update(cx, |prototype, cx| {
                     prototype.cache_transfer_connection(&tab_id, cx);
-                }
-                cx.notify();
-            });
+                });
+            }
+            manager.update(cx, |view, cx| apply_lifecycle(view, event, cx));
+            let notified = workspace.update(cx, |_prototype, cx| cx.notify());
             if notified.is_err() {
                 break;
             }

@@ -111,6 +111,7 @@ impl TransferStore {
         self.deferred_resumes
             .retain(|request| !removed.contains(&request.id));
         self.expanded_batches.retain(|id| !removed.contains(id));
+        self.record_jobs_removed(&removed);
         true
     }
 }
