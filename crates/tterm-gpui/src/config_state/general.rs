@@ -8,11 +8,12 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{Context, EventEmitter, Task};
+use gpui_kit::{AsyncApp, Context, Entity, EventEmitter, Task};
 use tterm_core::config::AppConfig;
 use tterm_core::config::general_file::GeneralSettingsEdit;
 use tterm_core::core::blocking::run_blocking;
 use tterm_core::i18n::language::Language;
+use tterm_core::sftp::view::transfer::TransferDirectionPreference;
 
 #[cfg(test)]
 use super::isolated_writers::echo_local_shells_writer;
@@ -185,6 +186,41 @@ fn general_fields_changed(before: &AppConfig, after: &AppConfig) -> bool {
         || before.zmodem_auto_detect_enabled != after.zmodem_auto_detect_enabled
         || before.zmodem_download_directory != after.zmodem_download_directory
         || before.background_throttling != after.background_throttling
+}
+
+/// Saves the transfer direction preference the user picked, coalescing a
+/// rapid series of choices into the last one.
+///
+/// The preference reaches the scheduler before the file write, so running
+/// transfers follow the newest choice. A save only starts once no other
+/// settings save holds the state's pending guard, which refuses a second
+/// save. The caller restores the scheduler and the panel when this fails.
+pub(crate) async fn save_transfer_direction_preference(
+    config: &Entity<ConfigState>,
+    receiver: &mut tokio::sync::watch::Receiver<TransferDirectionPreference>,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    loop {
+        while config.update(cx, |state, _| state.pending) {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(20))
+                .await;
+        }
+        let requested = *receiver.borrow_and_update();
+        // Running transfers adopt the choice before the write, so the
+        // scheduler does not wait on the disk.
+        tterm_core::sftp::internal::api::transfer_scheduler().set_direction_preference(requested);
+        let edit = GeneralSettingsEdit {
+            sftp_transfer_direction_preference: Some(requested.as_config_str().to_owned()),
+            ..GeneralSettingsEdit::default()
+        };
+        let result = config
+            .update(cx, |state, cx| state.save_general_settings(edit, cx))
+            .await;
+        if *receiver.borrow() == requested {
+            return result;
+        }
+    }
 }
 
 fn general_settings_saver_stopped() -> String {

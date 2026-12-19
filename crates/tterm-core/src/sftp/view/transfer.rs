@@ -30,6 +30,8 @@ pub enum TransferStatus {
     Pending,
     /// Moving bytes or running on the server.
     Transferring,
+    /// Paused by the user with its checkpoint kept for resuming.
+    Paused,
     /// Finished without an error.
     Completed,
     /// Stopped on an error.
@@ -42,6 +44,19 @@ impl TransferStatus {
     /// Whether the transfer is still moving bytes or running on the server.
     pub fn is_active(self) -> bool {
         matches!(self, TransferStatus::Pending | TransferStatus::Transferring)
+    }
+
+    /// Whether the transfer is paused and waiting for the user to resume it.
+    pub fn is_paused(self) -> bool {
+        matches!(self, TransferStatus::Paused)
+    }
+
+    /// Whether the transfer has not reached a terminal state yet.
+    pub fn is_unfinished(self) -> bool {
+        matches!(
+            self,
+            TransferStatus::Pending | TransferStatus::Transferring | TransferStatus::Paused
+        )
     }
 }
 
@@ -120,6 +135,8 @@ pub struct TransferSummary {
     pub kind: TransferKind,
     /// How many transfers are still active.
     pub active_count: usize,
+    /// How many transfers are paused.
+    pub paused_count: usize,
     /// How many transfers failed, over the whole list.
     pub failed_count: usize,
     /// Share of the active bytes moved, 0 to 1; `None` when no active
@@ -184,6 +201,10 @@ pub fn summarize_transfers(items: &[TransferSummaryItem]) -> TransferSummary {
     TransferSummary {
         kind,
         active_count: active.len(),
+        paused_count: items
+            .iter()
+            .filter(|item| item.status == TransferStatus::Paused)
+            .count(),
         failed_count: items
             .iter()
             .filter(|item| item.status == TransferStatus::Failed)

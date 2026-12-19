@@ -27,6 +27,9 @@ fn transfer(
 fn only_pending_and_transferring_transfers_are_active() {
     assert!(TransferStatus::Pending.is_active());
     assert!(TransferStatus::Transferring.is_active());
+    assert!(!TransferStatus::Paused.is_active());
+    assert!(TransferStatus::Paused.is_paused());
+    assert!(TransferStatus::Paused.is_unfinished());
     assert!(!TransferStatus::Completed.is_active());
     assert!(!TransferStatus::Failed.is_active());
     assert!(!TransferStatus::Cancelled.is_active());

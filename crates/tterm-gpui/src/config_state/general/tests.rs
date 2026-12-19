@@ -12,8 +12,11 @@ use tterm_core::config::AppConfig;
 use tterm_core::config::general_file::GeneralSettingsEdit;
 use tterm_core::config::limits::MAX_BANDWIDTH_LIMIT_KIB;
 use tterm_core::i18n::language::Language;
+use tterm_core::sftp::view::transfer::TransferDirectionPreference;
 
-use super::{ConfigState, GeneralSettingsWriter, LanguageChanged};
+use super::{
+    ConfigState, GeneralSettingsWriter, LanguageChanged, save_transfer_direction_preference,
+};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
@@ -126,6 +129,207 @@ async fn wait_until(cx: &TestAppContext, mut condition: impl FnMut(&TestAppConte
         assert!(Instant::now() < deadline, "timed out waiting for the save");
         cx.executor().timer(Duration::from_millis(10)).await;
     }
+}
+
+fn config_with_direction(language: &str, direction: &str) -> AppConfig {
+    AppConfig {
+        language: language.to_string(),
+        sftp_transfer_direction_preference: direction.to_string(),
+        ..AppConfig::default()
+    }
+}
+
+/// Records every edit and blocks the first call until the latch opens, so a
+/// test can queue a newer choice while a save is still pending.
+fn block_once_writer(
+    writes: Arc<Mutex<Vec<GeneralSettingsEdit>>>,
+    entered: mpsc::Sender<()>,
+    latch: WriterLatch,
+) -> GeneralSettingsWriter {
+    let remaining = Arc::new(AtomicUsize::new(1));
+    Arc::new(move |edit| {
+        writes.lock().expect("general writes").push(edit.clone());
+        if remaining.swap(0, Ordering::SeqCst) > 0 {
+            let _ = entered.send(());
+            let (lock, condvar) = &*latch;
+            let mut released = lock
+                .lock()
+                .map_err(|_| "the writer latch was poisoned".to_string())?;
+            while !*released {
+                released = condvar
+                    .wait(released)
+                    .map_err(|_| "the writer latch was poisoned".to_string())?;
+            }
+        }
+        Ok(())
+    })
+}
+
+fn spawn_direction_saver(
+    cx: &mut TestAppContext,
+    state: &Entity<ConfigState>,
+    receiver: tokio::sync::watch::Receiver<TransferDirectionPreference>,
+) -> gpui_kit::Task<Result<(), String>> {
+    let config = state.clone();
+    cx.update(|cx| {
+        state.update(cx, |_, cx| {
+            cx.spawn(async move |_, cx| {
+                let mut receiver = receiver;
+                save_transfer_direction_preference(&config, &mut receiver, cx).await
+            })
+        })
+    })
+}
+
+fn saved_direction(cx: &TestAppContext, state: &Entity<ConfigState>) -> String {
+    cx.read(|app| {
+        state
+            .read(app)
+            .config()
+            .sftp_transfer_direction_preference
+            .clone()
+    })
+}
+
+fn saved_direction_edits(writes: &Arc<Mutex<Vec<GeneralSettingsEdit>>>) -> Vec<String> {
+    writes
+        .lock()
+        .expect("general writes")
+        .iter()
+        .filter_map(|edit| edit.sftp_transfer_direction_preference.clone())
+        .collect()
+}
+
+#[gpui_kit::test]
+async fn a_direction_choice_waits_for_pending_and_keeps_the_latest(cx: &mut TestAppContext) {
+    let _restore = UnlimitedOnDrop;
+    let runtime = runtime();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let latch: WriterLatch = Arc::new((Mutex::new(false), Condvar::new()));
+    let release_on_drop = ReleaseOnDrop(Arc::clone(&latch));
+    let writer = block_once_writer(Arc::clone(&writes), entered_tx, Arc::clone(&latch));
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_general_settings_writer(
+                config_with_direction("en", "balanced"),
+                runtime.handle(),
+                writer,
+            )
+        })
+    });
+    cx.executor().allow_parking();
+
+    let language_save = save_language(cx, &state, Language::Zh);
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the language write entered its blocking section");
+
+    let (preference_tx, preference_rx) =
+        tokio::sync::watch::channel(TransferDirectionPreference::Balanced);
+    let first = TransferDirectionPreference::UploadFirst;
+    let latest = TransferDirectionPreference::DownloadFirst;
+    let latest_saved = latest.as_config_str().to_owned();
+    preference_tx.send_replace(first);
+    let worker = spawn_direction_saver(cx, &state, preference_rx);
+
+    // The worker sees the pending language save before the newer choice.
+    cx.executor().timer(Duration::from_millis(60)).await;
+    preference_tx.send_replace(latest);
+
+    {
+        let (lock, condvar) = &*latch;
+        *lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        condvar.notify_all();
+    }
+    assert_eq!(language_save.await, Ok(()));
+    assert_eq!(worker.await, Ok(()));
+
+    assert_eq!(saved_direction_edits(&writes), ["download_first"]);
+    assert_eq!(saved_direction(cx, &state), latest_saved);
+    drop(release_on_drop);
+}
+
+#[gpui_kit::test]
+async fn a_direction_choice_arriving_during_its_write_is_saved_after_it(cx: &mut TestAppContext) {
+    let _restore = UnlimitedOnDrop;
+    let runtime = runtime();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let latch: WriterLatch = Arc::new((Mutex::new(false), Condvar::new()));
+    let release_on_drop = ReleaseOnDrop(Arc::clone(&latch));
+    let writer = block_once_writer(Arc::clone(&writes), entered_tx, Arc::clone(&latch));
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_general_settings_writer(
+                config_with_direction("en", "balanced"),
+                runtime.handle(),
+                writer,
+            )
+        })
+    });
+    cx.executor().allow_parking();
+
+    let (preference_tx, preference_rx) =
+        tokio::sync::watch::channel(TransferDirectionPreference::Balanced);
+    let first = TransferDirectionPreference::UploadFirst;
+    let latest = TransferDirectionPreference::DownloadFirst;
+    let first_saved = first.as_config_str().to_owned();
+    let latest_saved = latest.as_config_str().to_owned();
+    preference_tx.send_replace(first);
+    let worker = spawn_direction_saver(cx, &state, preference_rx);
+
+    wait_until(cx, |_| entered_rx.try_recv().is_ok()).await;
+    preference_tx.send_replace(latest);
+
+    {
+        let (lock, condvar) = &*latch;
+        *lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        condvar.notify_all();
+    }
+    assert_eq!(worker.await, Ok(()));
+
+    assert_eq!(
+        saved_direction_edits(&writes),
+        [first_saved, latest_saved.clone()]
+    );
+    assert_eq!(saved_direction(cx, &state), latest_saved);
+    drop(release_on_drop);
+}
+
+#[gpui_kit::test]
+async fn a_failed_direction_save_returns_the_error_and_keeps_the_stored_choice(
+    cx: &mut TestAppContext,
+) {
+    let _restore = UnlimitedOnDrop;
+    let runtime = runtime();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&writes);
+    let writer: GeneralSettingsWriter = Arc::new(move |edit| {
+        recorded.lock().expect("general writes").push(edit.clone());
+        Err("disk is full".to_string())
+    });
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_general_settings_writer(
+                config_with_direction("en", "balanced"),
+                runtime.handle(),
+                writer,
+            )
+        })
+    });
+    cx.executor().allow_parking();
+
+    let (preference_tx, preference_rx) =
+        tokio::sync::watch::channel(TransferDirectionPreference::Balanced);
+    let wanted = TransferDirectionPreference::DownloadFirst;
+    let wanted_saved = wanted.as_config_str().to_owned();
+    preference_tx.send_replace(wanted);
+    let worker = spawn_direction_saver(cx, &state, preference_rx);
+
+    assert_eq!(worker.await, Err("disk is full".to_string()));
+    assert_eq!(saved_direction_edits(&writes), [wanted_saved]);
+    assert_eq!(saved_direction(cx, &state), "balanced");
 }
 
 #[gpui_kit::test]

@@ -16,7 +16,7 @@ use tterm_core::events::sftp::download::{
     DownloadProgressEvent,
 };
 use tterm_core::events::sftp::upload::{
-    UploadBatchCompleteEvent, UploadBatchStartEvent, UploadItemCompleteEvent,
+    QueuedUploadRequest, UploadBatchCompleteEvent, UploadBatchStartEvent, UploadItemCompleteEvent,
     UploadItemProgressEvent, UploadItemStartEvent,
 };
 use tterm_core::events::zmodem::{
@@ -381,6 +381,56 @@ mod store_tests {
     }
 
     #[test]
+    fn restarting_an_upload_batch_keeps_only_its_new_children() {
+        let mut store = TransferStore::new();
+        store.apply_sftp_event_at(&upload_batch_start("retry"), 1000);
+        store.apply_sftp_event_at(&upload_child_start("tab", "retry", "old-1"), 1100);
+        store.apply_sftp_event_at(&upload_child_start("tab", "retry", "old-2"), 1200);
+        store.apply_sftp_event_at(&upload_progress("old-1", 100, 100, 100), 1300);
+        store.apply_sftp_event_at(&upload_complete("old-1", true, false, None, false), 1400);
+        store.apply_sftp_event_at(&upload_progress("old-2", 100, 100, 100), 1500);
+        store.apply_sftp_event_at(&upload_complete("old-2", true, false, None, false), 1600);
+        let parent = store.task("retry").expect("the first batch");
+        assert_eq!(parent.file_size, 200);
+        assert_eq!(parent.transferred, 200);
+
+        store.mark_paused("retry", 1700).expect("pause batch");
+        store.apply_sftp_event_at(&upload_batch_complete("retry", true, None, 0, 2), 1800);
+        assert!(store.resume_target("retry").is_some());
+        store.prepare_resume("retry", 1900);
+
+        store.apply_sftp_event_at(&upload_batch_start("retry"), 2000);
+        let parent = store.task("retry").expect("the restarted batch");
+        assert_eq!(parent.file_size, 0);
+        assert_eq!(parent.transferred, 0);
+        assert_eq!(parent.status, TransferStatus::Pending);
+        assert!(parent.size_unknown);
+        assert!(store.task("old-1").is_none());
+        assert!(store.task("old-2").is_none());
+
+        store.apply_sftp_event_at(&upload_child_start("tab", "retry", "new-1"), 2100);
+        store.apply_sftp_event_at(&upload_child_start("tab", "retry", "new-2"), 2200);
+        let parent = store.task("retry").expect("the restarted batch");
+        assert_eq!(parent.file_size, 200);
+        assert_eq!(parent.transferred, 0);
+        assert_eq!(parent.status, TransferStatus::Transferring);
+
+        store.apply_sftp_event_at(&upload_progress("new-1", 100, 100, 100), 2300);
+        store.apply_sftp_event_at(&upload_complete("new-1", true, false, None, false), 2400);
+        let parent = store.task("retry").expect("the restarted batch");
+        assert_eq!(parent.transferred, 100);
+        assert_eq!(parent.file_size, 200);
+        assert_eq!(parent.status, TransferStatus::Transferring);
+
+        store.apply_sftp_event_at(&upload_progress("new-2", 100, 100, 100), 2500);
+        store.apply_sftp_event_at(&upload_complete("new-2", true, false, None, false), 2600);
+        let parent = store.task("retry").expect("the restarted batch");
+        assert_eq!(parent.transferred, 200);
+        assert_eq!(parent.file_size, 200);
+        assert_eq!(parent.status, TransferStatus::Pending);
+    }
+
+    #[test]
     fn upload_batch_aggregates_children_and_propagates_cancellation() {
         let mut store = TransferStore::new();
         store.apply_sftp_event_at(&upload_batch_start("batch"), 1000);
@@ -699,6 +749,80 @@ mod store_tests {
     }
 
     #[test]
+    fn queued_upload_keeps_conflict_policy() {
+        let mut store = TransferStore::new();
+        let queued = SftpEvent::UploadItemStart {
+            tab_id: "tab".to_owned(),
+            payload: UploadItemStartEvent {
+                transfer_id: "queued".to_owned(),
+                batch_id: None,
+                file_name: "report.txt".to_owned(),
+                file_size: 100,
+                local_path: "/local/report.txt".to_owned(),
+                remote_path: "/remote/report.txt".to_owned(),
+                queued: true,
+                queued_request: Some(QueuedUploadRequest {
+                    remote_base_path: "/remote".to_owned(),
+                    conflict_policy: ConflictPolicy::Rename,
+                    skip_existing: Some(false),
+                }),
+            },
+        };
+        store.apply_sftp_event_at(&queued, 1000);
+        store
+            .mark_paused("queued", 1500)
+            .expect("pause queued upload");
+        store.apply_sftp_event_at(&upload_complete("queued", false, true, None, false), 2000);
+        match store.resume_target("queued") {
+            Some(TransferRetry::UploadBatch {
+                remote_base_path,
+                conflict_policy,
+                skip_existing,
+                ..
+            }) => {
+                assert_eq!(remote_base_path, "/remote");
+                assert_eq!(conflict_policy, ConflictPolicy::Rename);
+                assert_eq!(skip_existing, Some(false));
+            }
+            other => panic!("the queued upload retries as a batch, got {other:?}"),
+        }
+
+        // A start with the resolved path retries the file itself.
+        store.prepare_resume("queued", 2500);
+        let resolved_start = SftpEvent::UploadItemStart {
+            tab_id: "tab".to_owned(),
+            payload: UploadItemStartEvent {
+                transfer_id: "queued".to_owned(),
+                batch_id: None,
+                file_name: "report (1).txt".to_owned(),
+                file_size: 100,
+                local_path: "/local/report.txt".to_owned(),
+                remote_path: "/remote/report (1).txt".to_owned(),
+                queued: false,
+                queued_request: None,
+            },
+        };
+        store.apply_sftp_event_at(&resolved_start, 3000);
+        let row = store.task("queued").expect("the resolved row");
+        assert_eq!(row.file_name, "report (1).txt");
+        store.apply_sftp_event_at(
+            &upload_complete("queued", false, false, Some("no"), false),
+            4000,
+        );
+        match store.retry_target("queued") {
+            Some(TransferRetry::UploadFile {
+                local_path,
+                remote_path,
+                ..
+            }) => {
+                assert_eq!(local_path, "/local/report.txt");
+                assert_eq!(remote_path, "/remote/report (1).txt");
+            }
+            other => panic!("the resolved upload retries as a file, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn clear_keeps_active_batches_whole_and_remove_drops_children() {
         let mut store = TransferStore::new();
         store.apply_sftp_event_at(&upload_batch_start("live"), 1000);
@@ -916,6 +1040,9 @@ impl HookLog {
                     retries.borrow_mut().push((id, target));
                 })
             },
+            on_prioritize: None,
+            on_direction_preference: None,
+            on_discard_checkpoint: None,
             on_close: {
                 let closes = Rc::clone(&closes);
                 Some(Rc::new(move |_window, _cx: &mut App| {

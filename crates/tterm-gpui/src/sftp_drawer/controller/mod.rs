@@ -19,7 +19,7 @@ pub mod transfers;
 #[cfg(test)]
 mod extra_tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -56,6 +56,12 @@ struct Shared {
     tabs: HashMap<String, SftpDrawerState>,
     /// The newest generation handed to any tab.
     next_generation: u64,
+    /// Monotonic token per `(tab_id, dir)` used to debounce rapid refreshes.
+    next_refresh_token: u64,
+    /// Pending debounced directory refresh tokens keyed by `(tab_id, dir)`.
+    pending_dir_refreshes: HashMap<(String, String), u64>,
+    /// Upload transfer ids that have already triggered their initial start refresh.
+    upload_started_refreshed: HashSet<String>,
     /// Who hears about every transfer the drawer starts, once the window
     /// installs its transfer manager.
     observer: Option<TransferObserver>,
@@ -156,6 +162,9 @@ impl SftpDrawerController {
                 column_widths,
                 tabs: HashMap::new(),
                 next_generation: 0,
+                next_refresh_token: 0,
+                pending_dir_refreshes: HashMap::new(),
+                upload_started_refreshed: HashSet::new(),
                 observer: None,
                 drag_out: DragOutActivity::default(),
             })),

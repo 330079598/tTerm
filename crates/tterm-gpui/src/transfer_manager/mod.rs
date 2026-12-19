@@ -7,20 +7,27 @@
 //! root, so it is never clipped by the title bar that owns the trigger.
 
 use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Entity, Pixels, Render, ScrollHandle, Window, div};
+use gpui_kit::{
+    App, Bounds, Context, Entity, EventEmitter, Pixels, Render, ScrollHandle, Window, div,
+};
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::events::sftp::upload::UploadBatchCompleteEvent;
 use tterm_core::events::zmodem::TransferEvent;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_core::sftp::view::transfer::{TransferDirection, TransferStatus};
+use tterm_core::sftp::view::transfer::{
+    TransferDirection, TransferDirectionPreference, TransferStatus,
+};
 use tterm_ui::tokens::theme::Theme;
 
 use self::store::cancel::CancelTarget;
-use self::store::{DownloadBatchRegistration, TransferRetry, TransferStore, now_unix_ms};
+use self::store::{
+    CheckpointDiscardTarget, DownloadBatchRegistration, TransferRetry, TransferStore, now_unix_ms,
+};
 use crate::locale::Locale;
 
 pub mod item;
@@ -33,8 +40,14 @@ mod tests;
 
 /// Cancels one transfer, given its id and the service that owns it.
 pub type CancelHook = Rc<dyn Fn(String, CancelTarget, &mut App)>;
-/// Re-runs a failed or cancelled transfer from its recorded inputs.
+/// Re-runs a failed, paused, or cancelled transfer from its recorded inputs.
 pub type RetryHook = Rc<dyn Fn(String, TransferRetry, &mut App)>;
+/// Promotes a queued transfer to high priority in the backend scheduler.
+pub type PrioritizeHook = Rc<dyn Fn(String, &mut App)>;
+/// Updates the backend scheduler's direction preference.
+pub type PreferenceHook = Rc<dyn Fn(TransferDirectionPreference, &mut App)>;
+/// Deletes `.tterm.part` and `.tterm.part.json` for an explicitly cancelled transfer.
+pub type DiscardCheckpointHook = Rc<dyn Fn(CheckpointDiscardTarget, &mut App)>;
 /// Restores the terminal's focus after the panel closes.
 pub type CloseHook = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -46,11 +59,25 @@ pub type CloseHook = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct TransferManagerHooks {
     /// Cancels one transfer.
     pub on_cancel: CancelHook,
-    /// Re-runs a failed or cancelled transfer.
+    /// Re-runs a failed, paused, or cancelled transfer.
     pub on_retry: RetryHook,
+    /// Promotes one queued transfer to high priority.
+    pub on_prioritize: Option<PrioritizeHook>,
+    /// Updates the queue's upload/download direction preference.
+    pub on_direction_preference: Option<PreferenceHook>,
+    /// Cleans up partial checkpoint files after an explicit cancellation.
+    pub on_discard_checkpoint: Option<DiscardCheckpointHook>,
     /// Runs after the panel closes. The hook must not update the panel again.
     pub on_close: Option<CloseHook>,
 }
+
+/// Emitted after rows leave the transfer list, naming the tabs that still
+/// have a row.
+///
+/// The window drops the connection options it cached for every tab missing
+/// from the set, so a closed tab's options do not outlive its last transfer.
+#[derive(Clone, Debug)]
+pub(crate) struct TransferRowsRemoved(pub(crate) HashSet<String>);
 
 /// The title-bar transfer button and its floating panel.
 pub struct TransferManagerView {
@@ -62,6 +89,10 @@ pub struct TransferManagerView {
     pub(super) theme: Theme,
     /// Whether the floating panel is on screen.
     open: bool,
+    /// Current queue scheduling preference for uploads vs. downloads.
+    pub(super) direction_preference: TransferDirectionPreference,
+    /// Display host labels per `tab_id` (e.g. `user@host`) shown on cards.
+    pub(super) tab_hosts: HashMap<String, String>,
     /// What the buttons ask the window to do.
     pub(super) hooks: TransferManagerHooks,
     /// Keeps the panel's scroll position across renders.
@@ -83,6 +114,8 @@ impl TransferManagerView {
             locale,
             theme,
             open: false,
+            direction_preference: TransferDirectionPreference::Balanced,
+            tab_hosts: HashMap::new(),
             hooks,
             scroll_handle: ScrollHandle::new(),
             trigger_bounds: Rc::new(Cell::new(None)),
@@ -98,6 +131,19 @@ impl TransferManagerView {
         cx.notify();
     }
 
+    /// Initializes or syncs the displayed direction preference from config.
+    pub fn set_direction_preference(
+        &mut self,
+        preference: TransferDirectionPreference,
+        cx: &mut Context<Self>,
+    ) {
+        if self.direction_preference == preference {
+            return;
+        }
+        self.direction_preference = preference;
+        cx.notify();
+    }
+
     /// Whether the floating panel is on screen.
     pub fn is_open(&self) -> bool {
         self.open
@@ -107,9 +153,6 @@ impl TransferManagerView {
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open {
             self.close(window, cx);
-            return;
-        }
-        if self.store.visible_top_level().is_empty() {
             return;
         }
         self.open = true;
@@ -292,6 +335,17 @@ impl TransferManagerView {
         self.store.active_count_for_tabs(tab_ids)
     }
 
+    /// The remote path recorded for one transfer id, when known.
+    pub fn remote_path_of(&self, id: &str) -> Option<String> {
+        self.store.task(id).map(|task| task.remote_path.clone())
+    }
+
+    /// Records a short host label (such as `user@host`) for `tab_id` so cards
+    /// still show which server a transfer belongs to after its tab closes.
+    pub fn set_tab_host(&mut self, tab_id: &str, host: String) {
+        self.tab_hosts.insert(tab_id.to_owned(), host);
+    }
+
     /// One transfer's row, for the window's end-to-end transfer tests.
     #[cfg(test)]
     pub(crate) fn task(&self, id: &str) -> Option<store::TransferTask> {
@@ -306,14 +360,106 @@ impl TransferManagerView {
 
     /// Cancels one row and forwards the request to the window.
     pub(super) fn cancel_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        let was_unfinished = self
+            .store
+            .task(id)
+            .is_some_and(|task| task.status.is_unfinished());
         if let Some((id, target)) = self.store.mark_cancelled(id, now_unix_ms()) {
+            (self.hooks.on_cancel)(id, target, cx);
+            self.after_store_change(cx);
+        } else if was_unfinished {
+            self.after_store_change(cx);
+        }
+    }
+
+    /// Pauses one active SFTP transfer while keeping its checkpoint.
+    pub(super) fn pause_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some((id, target)) = self.store.mark_paused(id, now_unix_ms()) {
             (self.hooks.on_cancel)(id, target, cx);
             self.after_store_change(cx);
         }
     }
 
+    /// Resumes one paused SFTP transfer from its saved checkpoint.
+    pub(super) fn resume_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.store.is_stopping(id) {
+            self.store.queue_resume(id);
+            cx.notify();
+            return;
+        }
+        if let Some(target) = self.store.resume_target(id) {
+            self.store.prepare_resume(id, now_unix_ms());
+            (self.hooks.on_retry)(id.to_owned(), target, cx);
+            self.after_store_change(cx);
+        }
+    }
+
+    /// Pauses every active SFTP transfer in the panel.
+    pub(super) fn pause_all_transfers(&mut self, cx: &mut Context<Self>) {
+        let stopped = self.store.mark_all_paused(now_unix_ms());
+        if stopped.is_empty() {
+            return;
+        }
+        for (id, target) in stopped {
+            (self.hooks.on_cancel)(id, target, cx);
+        }
+        self.after_store_change(cx);
+    }
+
+    /// Resumes every paused SFTP transfer in the panel.
+    pub(super) fn resume_all_transfers(&mut self, cx: &mut Context<Self>) {
+        let targets = self.store.request_all_paused_resumes();
+        if targets.is_empty() {
+            cx.notify();
+            return;
+        }
+        let now = now_unix_ms();
+        for (id, target) in targets {
+            self.store.prepare_resume(&id, now);
+            (self.hooks.on_retry)(id, target, cx);
+        }
+        self.after_store_change(cx);
+    }
+
+    /// Promotes one specific transfer to high priority, pausing competing
+    /// SFTP transfers so it runs first and resuming it if it was paused.
+    pub(super) fn prioritize_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        let now = now_unix_ms();
+        let has_capacity = self.store.task(id).is_some_and(|task| {
+            tterm_core::sftp::internal::api::transfer_has_free_slot(&task.tab_id)
+        });
+        let Some(plan) = self.store.prioritize_transfer(id, now, has_capacity) else {
+            return;
+        };
+        if let Some(hook) = self.hooks.on_prioritize.clone() {
+            hook(id.to_owned(), cx);
+        }
+        for (other_id, target) in plan.preempted {
+            (self.hooks.on_cancel)(other_id, target, cx);
+        }
+        if let Some(retry) = plan.resume {
+            (self.hooks.on_retry)(id.to_owned(), retry, cx);
+        }
+        self.after_store_change(cx);
+    }
+
+    /// Cycles the queue direction preference between balanced, upload-first,
+    /// and download-first.
+    pub(super) fn cycle_direction_preference(&mut self, cx: &mut Context<Self>) {
+        self.direction_preference = self.direction_preference.next();
+        if let Some(hook) = self.hooks.on_direction_preference.clone() {
+            hook(self.direction_preference, cx);
+        }
+        cx.notify();
+    }
+
     /// Resets one row and asks the window to run it again.
     pub(super) fn retry_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.store.is_stopping(id) {
+            self.store.queue_resume(id);
+            cx.notify();
+            return;
+        }
         if let Some(target) = self.store.retry_target(id) {
             self.store.prepare_retry(id, now_unix_ms());
             (self.hooks.on_retry)(id.to_owned(), target, cx);
@@ -342,7 +488,14 @@ impl TransferManagerView {
     /// Repaints after a row is removed, closing the panel through its close
     /// hook when the last row went with it.
     fn finish_mutation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.store.visible_top_level().is_empty() {
+        let remaining = self.store.visible_top_level();
+        let tab_ids: HashSet<String> = remaining.iter().map(|task| task.tab_id.clone()).collect();
+        let empty = remaining.is_empty();
+        // The window only needs connection options for tabs that still have a
+        // row, so the set travels with the removal.
+        self.tab_hosts.retain(|tab_id, _| tab_ids.contains(tab_id));
+        cx.emit(TransferRowsRemoved(tab_ids));
+        if empty {
             if self.open {
                 self.close(window, cx);
             } else {
@@ -353,14 +506,40 @@ impl TransferManagerView {
         self.after_store_change(cx);
     }
 
+    /// Marks a row whose retry could not start as failed again with `error`,
+    /// so the user can retry once the connection exists.
+    pub(super) fn fail_transfer_start(&mut self, id: &str, error: String, cx: &mut Context<Self>) {
+        self.store.mark_retry_failed(id, error, now_unix_ms());
+        self.after_store_change(cx);
+    }
+
     /// Opens or closes one batch's files.
     pub(super) fn toggle_expanded(&mut self, batch_id: &str, cx: &mut Context<Self>) {
         self.store.toggle_batch_expanded(batch_id);
         cx.notify();
     }
 
-    /// Repaints after a store change, hiding the panel once it is empty.
+    /// Repaints after a store change, automatically resuming preempted
+    /// transfers once prioritized work finishes, discarding cancelled
+    /// checkpoints, and hiding an empty panel.
     fn after_store_change(&mut self, cx: &mut Context<Self>) {
+        let discards = self.store.take_pending_discards();
+        if !discards.is_empty()
+            && let Some(hook) = self.hooks.on_discard_checkpoint.clone()
+        {
+            for target in discards {
+                hook(target, cx);
+            }
+        }
+        let now = now_unix_ms();
+        let auto_resume = self.store.take_auto_resume_targets();
+        for (id, target) in auto_resume {
+            self.store.prepare_resume(&id, now);
+            (self.hooks.on_retry)(id, target, cx);
+        }
+        for (id, target) in self.store.take_ready_resume_targets(now) {
+            (self.hooks.on_retry)(id, target, cx);
+        }
         if self.store.visible_top_level().is_empty() {
             self.open = false;
         }
@@ -393,6 +572,8 @@ impl TransferManagerView {
             })
     }
 }
+
+impl EventEmitter<TransferRowsRemoved> for TransferManagerView {}
 
 impl Render for TransferManagerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

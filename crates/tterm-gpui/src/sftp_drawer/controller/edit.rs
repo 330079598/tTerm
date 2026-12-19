@@ -277,6 +277,115 @@ impl SftpDrawerController {
         (self.wake)();
     }
 
+    /// Schedules a debounced directory refresh (150 ms) for `target_dir` so
+    /// rapid back-to-back events in the same folder (such as cancelling a
+    /// batch or finishing multiple uploads) coalesce into a single listing.
+    ///
+    /// Nothing is listed if the drawer is closed or has navigated away from
+    /// `target_dir` by the time the debounce window fires.
+    pub fn schedule_directory_refresh(
+        &self,
+        tab_id: &str,
+        connection: PtyConnectionOptions,
+        target_dir: &str,
+    ) {
+        let dir = normalize_remote_dir(target_dir);
+        let key = (tab_id.to_owned(), dir.clone());
+        let loader = self.loader_snapshot();
+        let shared = Arc::clone(&self.shared);
+        let wake = Arc::clone(&self.wake);
+        let tab = tab_id.to_owned();
+        let connection = self.connection_for(tab_id, &connection);
+        let token = {
+            let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let showing = shared
+                .tabs
+                .get(&tab)
+                .is_some_and(|state| state.open && same_remote_dir(&state.current_path, &dir));
+            if !showing {
+                return;
+            }
+            shared.next_refresh_token = shared.next_refresh_token.wrapping_add(1);
+            let token = shared.next_refresh_token;
+            shared.pending_dir_refreshes.insert(key.clone(), token);
+            token
+        };
+        self.runtime.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            let request = {
+                let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                if shared.pending_dir_refreshes.get(&key).copied() != Some(token) {
+                    return;
+                }
+                shared.pending_dir_refreshes.remove(&key);
+                let showing = shared
+                    .tabs
+                    .get(&tab)
+                    .is_some_and(|state| state.open && same_remote_dir(&state.current_path, &dir));
+                if !showing {
+                    return;
+                }
+                begin_refresh(&mut shared, &tab)
+            };
+            let Some((generation, path)) = request else {
+                return;
+            };
+            refresh_listing(&loader, &shared, &tab, connection, generation, path).await;
+            (wake)();
+        });
+    }
+
+    /// Schedules a debounced directory refresh for the parent folder of
+    /// `remote_path`.
+    pub fn schedule_directory_refresh_for_path(
+        &self,
+        tab_id: &str,
+        connection: PtyConnectionOptions,
+        remote_path: &str,
+    ) {
+        let target_dir = parent_remote_path(remote_path);
+        self.schedule_directory_refresh(tab_id, connection, &target_dir);
+    }
+
+    /// Triggers one debounced directory refresh when an upload starts writing
+    /// its `.tterm.part` file, if the drawer is showing hidden files in that
+    /// directory.
+    pub fn refresh_on_upload_started(
+        &self,
+        tab_id: &str,
+        connection: impl FnOnce() -> Option<PtyConnectionOptions>,
+        transfer_id: &str,
+        remote_path: &str,
+    ) {
+        let target_dir = parent_remote_path(remote_path);
+        let should_refresh = {
+            let mut shared = self.shared();
+            if !shared
+                .upload_started_refreshed
+                .insert(transfer_id.to_owned())
+            {
+                return;
+            }
+            shared.tabs.get(tab_id).is_some_and(|state| {
+                state.open
+                    && state.preferences.show_hidden
+                    && same_remote_dir(&state.current_path, &target_dir)
+            })
+        };
+        if should_refresh {
+            let Some(connection) = connection() else {
+                return;
+            };
+            self.schedule_directory_refresh(tab_id, connection, &target_dir);
+        }
+    }
+
+    /// Clears the start-refresh guard when an upload finishes, pauses, or is
+    /// cancelled so a subsequent resume or retry refreshes again.
+    pub fn clear_upload_started_refresh(&self, transfer_id: &str) {
+        self.shared().upload_started_refreshed.remove(transfer_id);
+    }
+
     /// Asks to close the editor: `true` when it may close, `false` when
     /// unsaved changes raised the question [`Self::cancel_close_remote_file_edit`]
     /// drops.
@@ -451,4 +560,21 @@ async fn refresh_current_directory(
         return;
     };
     refresh_listing(loader, shared, tab_id, connection, generation, path).await;
+}
+
+/// Normalizes a remote directory path by trimming trailing slashes while
+/// preserving `"/"`.
+fn normalize_remote_dir(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        "/".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Whether two remote directory paths refer to the same folder regardless of
+/// trailing slashes.
+fn same_remote_dir(left: &str, right: &str) -> bool {
+    normalize_remote_dir(left) == normalize_remote_dir(right)
 }

@@ -8,7 +8,7 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::sftp::view::transfer::{TransferDirection, TransferStatus};
 use tterm_ui::components::icons::{
     ARROW_DOWN_TO_LINE, ARROW_UP_FROM_LINE, CHECK_CIRCLE_2, CLOCK, FILE_ARCHIVE, PACKAGE_OPEN,
-    TRASH_2, X_CIRCLE,
+    PAUSE, TRASH_2, X_CIRCLE,
 };
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::theme::Theme;
@@ -71,6 +71,7 @@ pub(super) fn status_badge(task: &TransferTask, theme: Theme) -> Option<(&'stati
     let c = theme.colors;
     match task.status {
         TransferStatus::Pending => Some((CLOCK, c.muted_foreground)),
+        TransferStatus::Paused => Some((PAUSE, c.muted_foreground)),
         TransferStatus::Completed => Some((
             CHECK_CIRCLE_2,
             if task.skipped {
@@ -101,6 +102,7 @@ pub(super) fn status_key(status: TransferStatus) -> TranslationKey {
     match status {
         TransferStatus::Pending => keys::transfer::STATUS_PENDING,
         TransferStatus::Transferring => keys::transfer::STATUS_TRANSFERRING,
+        TransferStatus::Paused => keys::transfer::STATUS_PAUSED,
         TransferStatus::Completed => keys::transfer::STATUS_COMPLETED,
         TransferStatus::Failed => keys::transfer::STATUS_FAILED,
         TransferStatus::Cancelled => keys::transfer::STATUS_CANCELLED,

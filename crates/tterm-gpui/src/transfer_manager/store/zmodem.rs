@@ -9,7 +9,7 @@
 use tterm_core::events::zmodem::{
     TransferCompletePayload, TransferEvent, TransferProgressPayload, TransferStartPayload,
 };
-use tterm_core::sftp::view::transfer::{TransferDirection, TransferStatus};
+use tterm_core::sftp::view::transfer::{TransferDirection, TransferPriority, TransferStatus};
 
 use super::cancel::CancelTarget;
 use super::{TransferStore, TransferTask, now_unix_ms};
@@ -60,6 +60,7 @@ impl TransferStore {
             size_unknown: payload.size_unknown,
             resumed_from: 0,
             parallelism: 0,
+            priority: TransferPriority::Normal,
             retry: None,
             cancel: CancelTarget::Zmodem {
                 tab_id: tab_id.to_owned(),

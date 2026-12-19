@@ -11,8 +11,11 @@ use gpui_kit::{
     StatefulInteractiveElement, Window, div, px,
 };
 use tterm_core::i18n::keys;
+use tterm_core::sftp::view::transfer::TransferDirectionPreference;
 use tterm_ui::components::card::card;
-use tterm_ui::components::icons::{X, icon};
+use tterm_ui::components::icons::{
+    ARROW_DOWN_TO_LINE, ARROW_DOWN_UP, ARROW_UP_FROM_LINE, PAUSE, PLAY, X, icon,
+};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::TransferManagerView;
@@ -22,6 +25,12 @@ use super::store::{PanelRow, PanelSection};
 pub const TRANSFER_PANEL_ID: &str = "transfer-manager-panel";
 /// The scrolling list inside the panel.
 pub const TRANSFER_LIST_ID: &str = "transfer-manager-list";
+/// The button that cycles queue direction preference.
+pub const TRANSFER_PREFERENCE_ID: &str = "transfer-manager-preference";
+/// The button that pauses all active SFTP transfers.
+pub const TRANSFER_PAUSE_ALL_ID: &str = "transfer-manager-pause-all";
+/// The button that resumes all paused SFTP transfers.
+pub const TRANSFER_RESUME_ALL_ID: &str = "transfer-manager-resume-all";
 /// The button that drops every finished transfer.
 pub const TRANSFER_CLEAR_COMPLETED_ID: &str = "transfer-manager-clear-completed";
 /// The panel's close button.
@@ -57,13 +66,13 @@ pub(super) fn panel_origin(
 
 impl TransferManagerView {
     /// The full-window overlay with the open panel, or `None` while it is
-    /// closed or there is nothing to show.
+    /// closed.
     pub fn overlay_element(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.open || self.store.visible_top_level().is_empty() {
+        if !self.open {
             return None;
         }
         let viewport_width = f32::from(window.viewport_size().width);
@@ -72,15 +81,21 @@ impl TransferManagerView {
             || (viewport_width - PANEL_MARGIN - panel_width, PANEL_TOP),
             |trigger| panel_origin(trigger, viewport_width, panel_width),
         );
-        let backdrop = div()
+        // While an external drag (such as dropping another file onto the SFTP
+        // drawer below) is active, let the transparent backdrop pass drop
+        // events through instead of occluding the drawer underneath.
+        let dragging = cx.has_active_drag();
+        let mut backdrop = div()
             .id(TRANSFER_BACKDROP_ID)
             .debug_selector(|| TRANSFER_BACKDROP_ID.to_string())
             .absolute()
             .inset_0()
-            .occlude()
             .on_click(cx.listener(|this, _, window, cx| {
                 this.close(window, cx);
             }));
+        if !dragging {
+            backdrop = backdrop.occlude();
+        }
         let anchor = div()
             .absolute()
             .top(px(top))
@@ -91,7 +106,6 @@ impl TransferManagerView {
             div()
                 .absolute()
                 .inset_0()
-                .occlude()
                 .child(backdrop)
                 .child(anchor)
                 .into_any_element(),
@@ -115,12 +129,21 @@ impl TransferManagerView {
             .into_any_element()
     }
 
-    /// The title, Clear Completed and Close controls.
+    /// The title, queue controls, Clear Completed and Close controls.
     fn panel_header(&self, cx: &mut Context<Self>) -> Div {
         let colors = self.theme.colors;
         let title = self.text(cx, keys::transfer::TITLE);
         let close_label = self.text(cx, keys::COMMON_CLOSE);
         let mut actions = div().flex().items_center().gap(px(4.0));
+        if self.store.has_pausable() || self.store.has_paused() {
+            actions = actions.child(self.direction_preference_button(cx));
+        }
+        if self.store.has_pausable() {
+            actions = actions.child(self.pause_all_button(cx));
+        }
+        if self.store.has_paused() {
+            actions = actions.child(self.resume_all_button(cx));
+        }
         if self.store.has_completed() {
             actions = actions.child(self.clear_completed_button(cx));
         }
@@ -164,6 +187,89 @@ impl TransferManagerView {
             .child(actions)
     }
 
+    /// Cycles queue direction preference between balanced, upload-first, and download-first.
+    fn direction_preference_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let (glyph, key) = match self.direction_preference {
+            TransferDirectionPreference::Balanced => (ARROW_DOWN_UP, keys::transfer::PREF_BALANCED),
+            TransferDirectionPreference::UploadFirst => {
+                (ARROW_UP_FROM_LINE, keys::transfer::PREF_UPLOAD_FIRST)
+            }
+            TransferDirectionPreference::DownloadFirst => {
+                (ARROW_DOWN_TO_LINE, keys::transfer::PREF_DOWNLOAD_FIRST)
+            }
+        };
+        let label = self.text(cx, key);
+        let tint = if self.direction_preference == TransferDirectionPreference::Balanced {
+            colors.muted_foreground
+        } else {
+            colors.primary
+        };
+        div()
+            .id(TRANSFER_PREFERENCE_ID)
+            .debug_selector(|| TRANSFER_PREFERENCE_ID.to_string())
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(24.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.cycle_direction_preference(cx);
+            }))
+            .child(icon(glyph, hsla(tint, 1.0), 12.0))
+    }
+
+    /// Pauses all active SFTP transfers.
+    fn pause_all_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let label = self.text(cx, keys::transfer::PAUSE_ALL);
+        div()
+            .id(TRANSFER_PAUSE_ALL_ID)
+            .debug_selector(|| TRANSFER_PAUSE_ALL_ID.to_string())
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(24.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.pause_all_transfers(cx);
+            }))
+            .child(icon(PAUSE, hsla(colors.foreground, 1.0), 12.0))
+    }
+
+    /// Resumes all paused SFTP transfers.
+    fn resume_all_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let label = self.text(cx, keys::transfer::RESUME_ALL);
+        div()
+            .id(TRANSFER_RESUME_ALL_ID)
+            .debug_selector(|| TRANSFER_RESUME_ALL_ID.to_string())
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(24.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.resume_all_transfers(cx);
+            }))
+            .child(icon(PLAY, hsla(colors.primary, 1.0), 12.0))
+    }
+
     /// The small ghost button that drops the finished rows.
     fn clear_completed_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = self.theme.colors;
@@ -201,7 +307,22 @@ impl TransferManagerView {
             .max_h(px(LIST_MAX_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle);
-        for row in self.store.flattened_rows() {
+        let rows = self.store.flattened_rows();
+        if rows.is_empty() {
+            let empty = self.text(cx, keys::transfer::NO_TRANSFERS);
+            let colors = self.theme.colors;
+            return list.child(
+                div()
+                    .py(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(13.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(empty),
+            );
+        }
+        for row in rows {
             match row {
                 PanelRow::Section { section, count } => {
                     list = list.child(self.section_header(section, count, cx));

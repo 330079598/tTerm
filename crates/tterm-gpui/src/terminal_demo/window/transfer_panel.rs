@@ -10,12 +10,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, Window};
+use gpui_kit::{AnyElement, Context, Entity, WeakEntity, Window};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tterm_core::connection_context;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::i18n::keys;
 use tterm_core::services::AppServices;
+use tterm_core::sftp::internal::api::upload::discard::{
+    SftpDiscardCheckpointDependencies, SftpDiscardCheckpointInput,
+    sftp_discard_transfer_checkpoint_service,
+};
+use tterm_core::sftp::internal::transfer::TransferDirection as CoreTransferDirection;
+use tterm_core::sftp::view::transfer::TransferDirectionPreference;
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::theme::Theme;
 
@@ -23,13 +30,16 @@ use super::live_theme::WindowSurfaces;
 use super::toast::ToastCenter;
 use super::{Prototype, broadcast_panel, collapsed_panel, command_tools, sftp_panel};
 use crate::config_state::ConfigState;
+use crate::config_state::general::save_transfer_direction_preference;
 use crate::locale::Locale;
+use crate::sftp_drawer::controller::SftpDrawerController;
 use crate::sftp_drawer::controller::transfer_retry::{TransferLifecycleEvent, TransferObserver};
 use crate::sftp_drawer::panel::SftpDrawerView;
 use crate::transfer_manager::store::TransferRetry;
 use crate::transfer_manager::store::cancel::CancelTarget;
 use crate::transfer_manager::{
-    CancelHook, CloseHook, RetryHook, TransferManagerHooks, TransferManagerView,
+    CancelHook, CloseHook, DiscardCheckpointHook, PreferenceHook, PrioritizeHook, RetryHook,
+    TransferManagerHooks, TransferManagerView, TransferRowsRemoved,
 };
 
 /// Builds the window's SFTP drawer, the transfer manager that listens on it,
@@ -56,9 +66,26 @@ pub(super) fn new_surfaces(
         cx,
     );
     cx.observe(&sftp_drawer, |_, _, cx| cx.notify()).detach();
-    let transfer_manager = new_transfer_manager(locale.clone(), theme, &sftp_drawer, cx);
+    let transfer_manager = new_transfer_manager(
+        locale.clone(),
+        theme,
+        Arc::clone(&services),
+        config,
+        &sftp_drawer,
+        cx,
+    );
     cx.observe(&transfer_manager, |_, _, cx| cx.notify())
         .detach();
+    cx.subscribe(
+        &transfer_manager,
+        |prototype, _manager, event: &TransferRowsRemoved, _cx| {
+            prototype
+                .ui
+                .transfer_connections
+                .retain(|tab_id, _| event.0.contains(tab_id));
+        },
+    )
+    .detach();
     let broadcast =
         broadcast_panel::new_surfaces(Arc::clone(&services), locale.clone(), theme, config, cx);
     let tab_icons = config.read(cx).config().tab_icons.clone();
@@ -80,6 +107,8 @@ pub(super) fn new_surfaces(
 fn new_transfer_manager(
     locale: Entity<Locale>,
     theme: Theme,
+    services: Arc<AppServices>,
+    config: &Entity<ConfigState>,
     sftp_drawer: &Entity<SftpDrawerView>,
     cx: &mut Context<Prototype>,
 ) -> Entity<TransferManagerView> {
@@ -89,6 +118,7 @@ fn new_transfer_manager(
     });
     sftp_drawer.update(cx, |drawer, _| drawer.set_transfer_observer(observer));
     let controller = sftp_drawer.read(cx).controller();
+    let discard_controller = Arc::clone(&controller);
     // Cancelling needs no drawer and no tab: the manager's row names the id
     // the service registered, and the controller keeps the operations. A
     // ZMODEM row names the session it ran on instead, because that protocol
@@ -98,15 +128,24 @@ fn new_transfer_manager(
         CancelTarget::Sftp => controller.cancel_transfer_by_id(&id),
         CancelTarget::RemoteOperation => controller.cancel_remote_operation(&id),
         CancelTarget::Zmodem { tab_id } => {
-            let _ = cancelling.update(cx, |prototype, cx| {
-                prototype.cancel_zmodem_transfer(&tab_id, cx);
+            let cancelling = cancelling.clone();
+            cx.defer(move |cx| {
+                let _ = cancelling.update(cx, |prototype, cx| {
+                    prototype.cancel_zmodem_transfer(&tab_id, cx);
+                });
             });
         }
     });
     let retrying = cx.weak_entity();
     let on_retry: RetryHook = Rc::new(move |id, target, cx| {
-        let _ = retrying.update(cx, |prototype, cx| {
-            prototype.retry_transfer(id, target, cx);
+        // Defer so hooks triggered from inside a `Prototype` update (for
+        // example, auto-resuming a preempted transfer inside
+        // `handle_transfer_sftp_event`) never re-enter `Prototype::update`.
+        let retrying = retrying.clone();
+        cx.defer(move |cx| {
+            let _ = retrying.update(cx, |prototype, cx| {
+                prototype.retry_transfer(id, target, cx);
+            });
         });
     });
     let closing = cx.weak_entity();
@@ -120,20 +159,127 @@ fn new_transfer_manager(
             });
         });
     });
+    let on_prioritize: PrioritizeHook = Rc::new(|id, _| {
+        tterm_core::sftp::internal::api::transfer_scheduler().prioritize(&id);
+    });
+    let initial_preference = TransferDirectionPreference::from_config_str(
+        &config.read(cx).config().sftp_transfer_direction_preference,
+    );
+    let (preference_tx, preference_rx) = tokio::sync::watch::channel(initial_preference);
+    let on_direction_preference: PreferenceHook = Rc::new(move |preference, _| {
+        // Running transfers follow the choice at once, and the worker keeps
+        // only the last of a rapid series for the file.
+        tterm_core::sftp::internal::api::transfer_scheduler().set_direction_preference(preference);
+        preference_tx.send_replace(preference);
+    });
+    let saving_config = config.clone();
+    cx.spawn(async move |workspace, cx| {
+        let mut receiver = preference_rx;
+        while receiver.changed().await.is_ok() {
+            if let Err(error) =
+                save_transfer_direction_preference(&saving_config, &mut receiver, cx).await
+            {
+                let restored = saving_config.update(cx, |state, _| {
+                    TransferDirectionPreference::from_config_str(
+                        &state.config().sftp_transfer_direction_preference,
+                    )
+                });
+                tterm_core::sftp::internal::api::transfer_scheduler()
+                    .set_direction_preference(restored);
+                let shown = workspace.update(cx, |prototype, cx| {
+                    prototype.ui.transfer_manager.update(cx, |manager, cx| {
+                        manager.set_direction_preference(restored, cx);
+                    });
+                    let title = prototype.sftp_text(cx, keys::ERRORS_CONFIG_SAVE_FAILED);
+                    prototype.push_toast(ToastVariant::Destructive, title, Some(error), cx);
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
+        }
+    })
+    .detach();
+    let on_discard_checkpoint =
+        make_discard_checkpoint_hook(services, discard_controller, cx.weak_entity());
     let manager = cx.new(|cx| {
-        TransferManagerView::new(
+        let mut view = TransferManagerView::new(
             locale,
             theme,
             TransferManagerHooks {
                 on_cancel,
                 on_retry,
+                on_prioritize: Some(on_prioritize),
+                on_direction_preference: Some(on_direction_preference),
+                on_discard_checkpoint: Some(on_discard_checkpoint),
                 on_close: Some(on_close),
             },
             cx,
-        )
+        );
+        view.set_direction_preference(initial_preference, cx);
+        view
     });
     forward_lifecycle(manager.clone(), receiver, cx);
     manager
+}
+
+/// Builds the hook that deletes `.tterm.part` checkpoint files after an
+/// explicit cancellation and refreshes the SFTP directory if it is currently
+/// showing the cleaned-up upload folder.
+fn make_discard_checkpoint_hook(
+    services: Arc<AppServices>,
+    controller: Arc<SftpDrawerController>,
+    discarding: WeakEntity<Prototype>,
+) -> DiscardCheckpointHook {
+    Rc::new(move |target, cx| {
+        let Some(ticket) = tterm_core::sftp::internal::transfer::owner::cleanup_ticket(
+            &target.tab_id,
+            &target.transfer_id,
+        ) else {
+            return;
+        };
+        let is_upload = matches!(ticket.direction(), CoreTransferDirection::Upload);
+        let refresh_tab_id = ticket.tab_id().to_owned();
+        let refresh_remote_path = ticket.destination().to_owned();
+        let discarding = discarding.clone();
+        let services = Arc::clone(&services);
+        let controller = Arc::clone(&controller);
+        cx.defer(move |cx| {
+            let connection = discarding
+                .update(cx, |prototype, _| {
+                    prototype.transfer_connection(&refresh_tab_id)
+                })
+                .ok()
+                .flatten();
+            if is_upload && connection.is_none() {
+                return;
+            }
+            let refresh_connection = connection.clone();
+            let runtime = services.shared.runtime.clone();
+            runtime.spawn(async move {
+                if let Err(error) = sftp_discard_transfer_checkpoint_service(
+                    SftpDiscardCheckpointDependencies {
+                        context: connection_context::sftp(&services),
+                        prompts: Arc::clone(&services.shared.prompts),
+                        secrets: services.shared.secrets.clone(),
+                        pool: Arc::clone(&services.sftp.pool),
+                    },
+                    SftpDiscardCheckpointInput { connection, ticket },
+                )
+                .await
+                {
+                    eprintln!("Failed to discard transfer checkpoint: {error}");
+                }
+                if is_upload && let Some(conn) = refresh_connection {
+                    controller.schedule_directory_refresh_for_path(
+                        &refresh_tab_id,
+                        conn,
+                        &refresh_remote_path,
+                    );
+                }
+            });
+        });
+    })
 }
 
 /// Moves each lifecycle event onto the UI thread and into the manager.
@@ -145,8 +291,18 @@ fn forward_lifecycle(
     let workspace = cx.weak_entity();
     cx.spawn(async move |_, cx| {
         while let Some(event) = receiver.recv().await {
+            let cache_tab_id = match &event {
+                TransferLifecycleEvent::DownloadFileStarted { tab_id, .. } => Some(tab_id.clone()),
+                TransferLifecycleEvent::DownloadBatchStarted(reg) => Some(reg.tab_id.clone()),
+                _ => None,
+            };
             manager.update(cx, |view, cx| apply_lifecycle(view, event, cx));
-            let notified = workspace.update(cx, |_, cx| cx.notify());
+            let notified = workspace.update(cx, |prototype, cx| {
+                if let Some(tab_id) = cache_tab_id {
+                    prototype.cache_transfer_connection(&tab_id, cx);
+                }
+                cx.notify();
+            });
             if notified.is_err() {
                 break;
             }
@@ -228,28 +384,68 @@ impl Prototype {
     /// shows the active tab. The manager keeps every transfer of the window,
     /// so it hears the events whether or not that drawer is open.
     pub(super) fn handle_transfer_sftp_event(&mut self, event: &SftpEvent, cx: &mut Context<Self>) {
+        if let Some(tab_id) = sftp_event_tab_id(event) {
+            self.cache_transfer_connection(tab_id, cx);
+        }
+        match event {
+            SftpEvent::UploadProgress { tab_id, payload } => {
+                if let (Some(drawer), Some(remote_path)) = (
+                    self.ui.sftp_drawer.as_ref(),
+                    self.ui
+                        .transfer_manager
+                        .read(cx)
+                        .remote_path_of(&payload.transfer_id),
+                ) {
+                    drawer.read(cx).controller().refresh_on_upload_started(
+                        tab_id,
+                        || self.transfer_connection(tab_id),
+                        &payload.transfer_id,
+                        &remote_path,
+                    );
+                }
+            }
+            SftpEvent::UploadItemComplete { tab_id, payload } => {
+                if let Some(drawer) = self.ui.sftp_drawer.as_ref() {
+                    let controller = drawer.read(cx).controller();
+                    controller.clear_upload_started_refresh(&payload.transfer_id);
+                    if payload.success
+                        && !payload.skipped
+                        && let Some(connection) = self.transfer_connection(tab_id)
+                    {
+                        controller.schedule_directory_refresh_for_path(
+                            tab_id,
+                            connection,
+                            &payload.remote_path,
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
         self.ui
             .transfer_manager
             .update(cx, |view, cx| view.handle_sftp_event(event, cx));
     }
 
-    /// Runs one failed or cancelled transfer again.
+    /// Runs one failed, paused, or cancelled transfer again.
     ///
-    /// The tab may be gone, or no longer an SSH session, so a retry without a
-    /// connection reports why instead of running against nothing.
+    /// Even if the originating terminal tab has been closed, the cached
+    /// connection options allow paused transfers to resume from the window's
+    /// transfer panel.
     fn retry_transfer(&mut self, id: String, target: TransferRetry, cx: &mut Context<Self>) {
-        let Some(drawer) = self.ui.sftp_drawer.clone() else {
-            return;
-        };
-        let tab_id = match &target {
+        let connection = match &target {
             TransferRetry::UploadFile { tab_id, .. }
             | TransferRetry::UploadBatch { tab_id, .. }
             | TransferRetry::DownloadFile { tab_id, .. }
-            | TransferRetry::DownloadBatch { tab_id, .. } => tab_id,
+            | TransferRetry::DownloadBatch { tab_id, .. } => self.transfer_connection(tab_id),
         };
-        let Some(connection) = self.transfer_connection(tab_id) else {
-            let title = self.sftp_text(cx, keys::sftp::CONNECTION_REQUIRED);
-            self.push_toast(ToastVariant::Destructive, title, None, cx);
+        let drawer = self.ui.sftp_drawer.clone();
+        let (Some(drawer), Some(connection)) = (drawer, connection) else {
+            let message = self.sftp_text(cx, keys::sftp::CONNECTION_REQUIRED);
+            self.ui.transfer_manager.update(cx, |view, cx| {
+                view.fail_transfer_start(&id, message.clone(), cx);
+            });
+            self.push_toast(ToastVariant::Destructive, message, None, cx);
             return;
         };
         drawer.update(cx, |drawer, _| {
@@ -257,9 +453,24 @@ impl Prototype {
         });
     }
 
-    /// The connection options the tab whose binding names `tab_id` was opened
-    /// with.
-    fn transfer_connection(&self, tab_id: &str) -> Option<PtyConnectionOptions> {
+    /// Remembers `tab_id`'s live SSH connection options and host label so
+    /// paused transfers can still be identified, resumed, or cleaned up after
+    /// the tab is closed.
+    fn cache_transfer_connection(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        if let Some(connection) = self.live_transfer_connection(tab_id) {
+            if let Some(label) = connection_host_label(&connection) {
+                self.ui
+                    .transfer_manager
+                    .update(cx, |view, _| view.set_tab_host(tab_id, label));
+            }
+            self.ui
+                .transfer_connections
+                .insert(tab_id.to_owned(), connection);
+        }
+    }
+
+    /// Live connection options from the currently open tab matching `tab_id`.
+    fn live_transfer_connection(&self, tab_id: &str) -> Option<PtyConnectionOptions> {
         self.tabs.ordered().find_map(|(_, tab)| {
             let binding = tab.binding.as_ref()?;
             if binding.tab_id() != tab_id {
@@ -267,5 +478,47 @@ impl Prototype {
             }
             binding.sftp_connection()
         })
+    }
+
+    /// The connection options for `tab_id`, falling back to cached options if
+    /// the tab has already been closed.
+    fn transfer_connection(&self, tab_id: &str) -> Option<PtyConnectionOptions> {
+        self.live_transfer_connection(tab_id)
+            .or_else(|| self.ui.transfer_connections.get(tab_id).cloned())
+    }
+}
+
+fn connection_host_label(connection: &PtyConnectionOptions) -> Option<String> {
+    if let Some(profile) = connection
+        .profile_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        return Some(profile.to_owned());
+    }
+    let host = connection
+        .host
+        .as_deref()
+        .map(str::trim)
+        .filter(|host| !host.is_empty())?;
+    match connection
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|user| !user.is_empty())
+    {
+        Some(user) => Some(format!("{user}@{host}")),
+        None => Some(host.to_owned()),
+    }
+}
+
+fn sftp_event_tab_id(event: &SftpEvent) -> Option<&str> {
+    match event {
+        SftpEvent::UploadBatchStart { tab_id, .. }
+        | SftpEvent::UploadItemStart { tab_id, .. }
+        | SftpEvent::DownloadItemStart { tab_id, .. }
+        | SftpEvent::DeleteBatchStart { tab_id, .. } => Some(tab_id.as_str()),
+        _ => None,
     }
 }

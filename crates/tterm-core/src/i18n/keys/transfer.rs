@@ -14,9 +14,16 @@ translation_keys! {
     NO_TRANSFERS => "transfer.noTransfers",
     SIZE_UNKNOWN => "transfer.sizeUnknown",
     CANCEL => "transfer.cancel",
+    PAUSE => "transfer.pause",
+    RESUME => "transfer.resume",
+    PAUSE_ALL => "transfer.pauseAll",
+    RESUME_ALL => "transfer.resumeAll",
+    PRIORITIZE => "transfer.prioritize",
+    HIGH_PRIORITY => "transfer.highPriority",
     REMOVE => "transfer.remove",
     CLEAR_COMPLETED => "transfer.clearCompleted",
     PENDING => "transfer.pending",
+    PAUSED => "transfer.paused",
     COMPLETED => "transfer.completed",
     FAILED => "transfer.failed",
     CANCELLED => "transfer.cancelled",
@@ -26,6 +33,7 @@ translation_keys! {
     RUNNING_ON_SERVER => "transfer.runningOnServer",
     // The short state labels a row appends to its name.
     COMPLETED_SHORT => "transfer.completedShort",
+    PAUSED_SHORT => "transfer.pausedShort",
     FAILED_SHORT => "transfer.failedShort",
     CANCELLED_SHORT => "transfer.cancelledShort",
     SKIPPED_SHORT => "transfer.skippedShort",
@@ -35,6 +43,10 @@ translation_keys! {
     // A folder row's disclosure control.
     COLLAPSE_FOLDER => "transfer.collapseFolder",
     EXPAND_FOLDER => "transfer.expandFolder",
+    // Queue direction preference labels.
+    PREF_BALANCED => "transfer.preference.balanced",
+    PREF_UPLOAD_FIRST => "transfer.preference.uploadFirst",
+    PREF_DOWNLOAD_FIRST => "transfer.preference.downloadFirst",
     // What a transfer moves.
     DIRECTION_UPLOAD => "transfer.direction.upload",
     DIRECTION_DOWNLOAD => "transfer.direction.download",
@@ -44,6 +56,7 @@ translation_keys! {
     // Where a transfer is in its life.
     STATUS_PENDING => "transfer.status.pending",
     STATUS_TRANSFERRING => "transfer.status.transferring",
+    STATUS_PAUSED => "transfer.status.paused",
     STATUS_COMPLETED => "transfer.status.completed",
     STATUS_FAILED => "transfer.status.failed",
     STATUS_CANCELLED => "transfer.status.cancelled",
@@ -51,6 +64,7 @@ translation_keys! {
     // The title-bar button's tooltip, whose counts are plural keys.
     TRIGGER_ACTIVE => "transfer.trigger.active",
     TRIGGER_ACTIVE_WITH_PROGRESS => "transfer.trigger.activeWithProgress",
+    TRIGGER_PAUSED => "transfer.trigger.paused",
     TRIGGER_FAILED => "transfer.trigger.failed",
     TRIGGER_IDLE => "transfer.trigger.idle",
 }

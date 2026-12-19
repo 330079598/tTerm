@@ -9,8 +9,10 @@ use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, Hsla, IntoElement, ParentElement, Styled,
     Subscription, Window, div, px,
 };
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::services::AppServices;
 use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::components::toast::ToastVariant;
@@ -296,6 +298,9 @@ pub(super) struct WindowUi {
     pub(super) sftp_drawer: Option<Entity<crate::sftp_drawer::panel::SftpDrawerView>>,
     /// The window-wide transfer list, its title-bar trigger and its panel.
     pub(super) transfer_manager: Entity<crate::transfer_manager::TransferManagerView>,
+    /// Cached SSH connection options per tab id so paused transfers can still
+    /// resume or clean up checkpoints after their terminal tab is closed.
+    pub(super) transfer_connections: HashMap<String, PtyConnectionOptions>,
     /// The command library and the compose bar.
     pub(super) command_tools: command_tools::CommandTools,
     /// The broadcast manager and the live broadcast it installed.
@@ -357,6 +362,7 @@ impl WindowUi {
             lifecycle: TabLifecycleState::default(),
             sftp_drawer: Some(surfaces.sftp_drawer),
             transfer_manager: surfaces.transfer_manager,
+            transfer_connections: HashMap::new(),
             command_tools: surfaces.command_tools,
             broadcast: surfaces.broadcast,
             collapsed_tabs: surfaces.collapsed_tabs,

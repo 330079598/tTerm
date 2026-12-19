@@ -21,10 +21,16 @@ use tterm_core::sftp::view::transfer::{TransferKind, TransferSummary};
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::icons::{
     ARROW_DOWN_TO_LINE, ARROW_DOWN_UP, ARROW_UP_FROM_LINE, CHEVRON_DOWN, CHEVRON_UP, FILE_ARCHIVE,
-    PACKAGE_OPEN, TRASH_2, icon,
+    PACKAGE_OPEN, PAUSE, TRASH_2, icon,
 };
+use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
+
+/// Tailwind's `amber-600` and `amber-400`, used to distinguish paused
+/// transfers from completed ones in the title bar.
+const AMBER_600: Hsl = Hsl::new(32.0, 95.0, 44.0);
+const AMBER_400: Hsl = Hsl::new(43.0, 96.0, 56.0);
 
 use super::TransferManagerView;
 use super::percent_argument;
@@ -53,24 +59,34 @@ impl TransferManagerView {
         }
         let summary: TransferSummary = self.store.summary();
         let active = summary.active_count > 0;
+        let paused = !active && summary.paused_count > 0;
         let percent = progress_percent(summary.progress);
         let total = self.store.visible_top_level().len();
         let label = self.trigger_label(cx, summary, active, percent, total);
         let (badge_count, badge_variant) = if active {
             (summary.active_count, BadgeVariant::Default)
+        } else if paused {
+            (summary.paused_count, BadgeVariant::Secondary)
         } else if summary.failed_count > 0 {
             (summary.failed_count, BadgeVariant::Destructive)
         } else {
             (total, BadgeVariant::Secondary)
         };
         let colors = self.theme.colors;
+        let amber = if self.theme.uses_dark_variant() {
+            AMBER_400
+        } else {
+            AMBER_600
+        };
         let tint = if active {
             colors.primary
+        } else if paused {
+            amber
         } else {
             colors.foreground
         };
         // The direction icon sits inside the ring, which stays visible for
-        // every active transfer; only an idle or failed trigger drops it.
+        // every active transfer; a paused trigger shows an amber pause glyph.
         let glyph = if active {
             div()
                 .debug_selector(|| TRANSFER_TRIGGER_RING_ID.to_string())
@@ -88,6 +104,8 @@ impl TransferManagerView {
                 ))
                 .child(icon(kind_icon(summary.kind), hsla(tint, 1.0), 12.0))
                 .into_any_element()
+        } else if paused {
+            icon(PAUSE, hsla(amber, 1.0), 15.0).into_any_element()
         } else {
             icon(kind_icon(summary.kind), hsla(tint, 1.0), 16.0).into_any_element()
         };
@@ -109,18 +127,23 @@ impl TransferManagerView {
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)))
             .child(glyph);
-        trigger = trigger.child(
-            badge(
-                badge_count.to_string(),
-                badge_variant,
-                self.theme,
-                UiTypography::default(),
-            )
-            .debug_selector(|| TRANSFER_TRIGGER_BADGE_ID.to_string())
-            .h(px(20.0))
-            .min_w(px(20.0))
-            .px(px(6.0)),
-        );
+        let mut count_badge = badge(
+            badge_count.to_string(),
+            badge_variant,
+            self.theme,
+            UiTypography::default(),
+        )
+        .debug_selector(|| TRANSFER_TRIGGER_BADGE_ID.to_string())
+        .h(px(20.0))
+        .min_w(px(20.0))
+        .px(px(6.0));
+        if paused {
+            count_badge = count_badge
+                .bg(hsla(amber, 0.18))
+                .border_color(hsla(amber, 0.45))
+                .text_color(hsla(amber, 1.0));
+        }
+        trigger = trigger.child(count_badge);
         trigger = trigger.child(icon(
             if self.open { CHEVRON_UP } else { CHEVRON_DOWN },
             hsla(colors.muted_foreground, 1.0),
@@ -163,6 +186,9 @@ impl TransferManagerView {
                 return self.text_with(cx, request);
             }
             return self.text_count(cx, keys::transfer::TRIGGER_ACTIVE, summary.active_count);
+        }
+        if summary.paused_count > 0 {
+            return self.text_count(cx, keys::transfer::TRIGGER_PAUSED, summary.paused_count);
         }
         if summary.failed_count > 0 {
             return self.text_count(cx, keys::transfer::TRIGGER_FAILED, summary.failed_count);

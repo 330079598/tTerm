@@ -47,7 +47,8 @@ use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 use crate::terminal_demo::window::connection_header::SFTP_BUTTON_ID;
 use crate::transfer_manager::TransferManagerView;
 use crate::transfer_manager::item::{
-    TRANSFER_ITEM_CANCEL_PREFIX, TRANSFER_ITEM_PREFIX, TRANSFER_ITEM_RETRY_PREFIX,
+    TRANSFER_ITEM_CANCEL_PREFIX, TRANSFER_ITEM_PAUSE_PREFIX, TRANSFER_ITEM_PREFIX,
+    TRANSFER_ITEM_RESUME_PREFIX, TRANSFER_ITEM_RETRY_PREFIX,
 };
 use crate::transfer_manager::panel::{TRANSFER_BACKDROP_ID, TRANSFER_PANEL_ID};
 use crate::transfer_manager::store::TransferTask;
@@ -978,6 +979,71 @@ fn cancel_from_the_panel_uses_the_matching_cancel(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn removing_rows_releases_the_closed_tabs_connection_cache(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 2048)]);
+    let mut harness = Harness::new(cx, &mock, MockOptions::default());
+    let initial_pane = harness.active_id();
+    let initial_tab = harness.open_drawer();
+
+    harness.emit(upload_start(&initial_tab, "upload-1"));
+    harness.emit(upload_failed(&initial_tab, "upload-1"));
+    harness.wait_status("upload-1", TransferStatus::Failed);
+    harness.emit(upload_start(&initial_tab, "upload-2"));
+    harness.emit(upload_failed(&initial_tab, "upload-2"));
+    harness.wait_status("upload-2", TransferStatus::Failed);
+
+    // The second tab owns no transfers, so closing the first keeps its rows
+    // and the connection options they still need.
+    harness.add_tab();
+    harness.update(|workspace, window, cx| {
+        workspace.close_tab(initial_pane, window, cx);
+    });
+    harness.render();
+    assert!(
+        harness.read(|workspace, _| workspace.ui.transfer_connections.contains_key(&initial_tab)),
+        "a closed tab keeps its connection while a row still needs it"
+    );
+
+    assert!(harness.click(TRANSFER_TRIGGER_ID));
+    assert!(harness.shown(TRANSFER_PANEL_ID));
+
+    // Removing one row leaves the other, so the cache survives.
+    assert!(harness.click(&format!(
+        "{}{}",
+        crate::transfer_manager::item::TRANSFER_ITEM_REMOVE_PREFIX,
+        "upload-1"
+    )));
+    assert!(!harness.shown(&item_id("upload-1")));
+    assert!(harness.shown(&item_id("upload-2")));
+    assert!(
+        harness.read(|workspace, _| workspace.ui.transfer_connections.contains_key(&initial_tab)),
+        "the remaining row still needs the closed tab's connection"
+    );
+
+    // The remaining row retries through the cached connection; the mock only
+    // records the request and never emits a completion of its own.
+    assert!(harness.click(&format!("{}{}", TRANSFER_ITEM_RETRY_PREFIX, "upload-2")));
+    harness.wait_until("the retried upload request", |harness| {
+        !harness.ops.log.upload_files().is_empty()
+    });
+    assert_eq!(harness.ops.log.upload_files()[0].transfer_id, "upload-2");
+
+    // Failing the retried row lets Clear completed drop the last row, which
+    // releases the closed tab's cache.
+    harness.emit(upload_failed(&initial_tab, "upload-2"));
+    harness.wait_status("upload-2", TransferStatus::Failed);
+    assert!(harness.click(crate::transfer_manager::panel::TRANSFER_CLEAR_COMPLETED_ID));
+    harness.wait_until("the transfer panel to close", |harness| {
+        !harness.shown(TRANSFER_PANEL_ID)
+    });
+    assert!(
+        harness.read(|workspace, _| !workspace.ui.transfer_connections.contains_key(&initial_tab)),
+        "the cache is released once no row names the tab"
+    );
+}
+
+#[gpui_kit::test]
 fn retry_runs_the_matching_operation(cx: &mut TestAppContext) {
     let mock = MockSftp::new();
     mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 2048)]);
@@ -1068,6 +1134,38 @@ fn retry_runs_the_matching_operation(cx: &mut TestAppContext) {
     assert_eq!(retried[1].transfer_id, batch_id);
     assert_eq!(retried[1].local_parent_path, "/local/downloads");
     assert_eq!(retried[1].skip_existing, Some(true));
+}
+
+#[gpui_kit::test]
+fn retrying_a_transfer_without_its_connection_keeps_it_retryable(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    let mut harness = Harness::new(cx, &mock, MockOptions::default());
+
+    harness.emit(upload_start("gone", "upload-1"));
+    harness.emit(upload_failed("gone", "upload-1"));
+    harness.wait_status("upload-1", TransferStatus::Failed);
+
+    harness.wait_until("the title-bar transfer button", |harness| {
+        harness.shown(TRANSFER_TRIGGER_ID)
+    });
+    assert!(harness.click(TRANSFER_TRIGGER_ID));
+    assert!(harness.shown(TRANSFER_PANEL_ID));
+    assert!(harness.click(&format!("{TRANSFER_ITEM_RETRY_PREFIX}upload-1")));
+    harness.wait_until("the retry to fail locally", |harness| {
+        harness
+            .manager_task("upload-1")
+            .and_then(|task| task.error)
+            .is_some_and(|error| error != "the upload failed")
+    });
+
+    let task = harness.manager_task("upload-1").expect("the row stays");
+    assert_eq!(task.status, TransferStatus::Failed);
+    assert!(
+        harness.shown(&format!("{TRANSFER_ITEM_RETRY_PREFIX}upload-1")),
+        "the row still offers Retry"
+    );
+    assert!(!harness.manager_active());
+    assert!(harness.ops.log.upload_files().is_empty());
 }
 
 #[gpui_kit::test]
@@ -1170,4 +1268,72 @@ fn escape_closes_the_panel_and_returns_the_keyboard_to_the_pane(cx: &mut TestApp
     harness.press("escape");
     assert!(harness.shown(DRAWER_ID));
     assert!(harness.pane_focused(pane_id));
+}
+
+fn upload_cancelled(tab_id: &str, transfer_id: &str) -> SftpEvent {
+    SftpEvent::UploadItemComplete {
+        tab_id: tab_id.to_owned(),
+        payload: UploadItemCompleteEvent {
+            transfer_id: transfer_id.to_owned(),
+            error: None,
+            local_path: "/local/report.txt".to_owned(),
+            remote_path: format!("{START_DIR}/report.txt"),
+            cancelled: true,
+            success: false,
+            skipped: false,
+        },
+    }
+}
+
+#[gpui_kit::test]
+fn pausing_and_resuming_after_closing_the_tab_reuses_the_upload(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 2048)]);
+    let mut harness = Harness::new(cx, &mock, MockOptions::default());
+    let initial_pane = harness.active_id();
+    let tab_id = harness.open_drawer();
+
+    harness.emit(upload_start(&tab_id, "upload-1"));
+    harness.wait_until("the running upload", |harness| harness.manager_active());
+    assert!(harness.click(TRANSFER_TRIGGER_ID));
+    assert!(harness.shown(TRANSFER_PANEL_ID));
+
+    assert!(harness.click(&format!("{TRANSFER_ITEM_PAUSE_PREFIX}upload-1")));
+    harness.wait_until("the upload pause", |harness| {
+        !harness.ops.log.cancellations().is_empty()
+    });
+    assert_eq!(harness.ops.log.cancellations()[0].transfer_id, "upload-1");
+    assert!(
+        harness.ops.log.remote_cancellations().is_empty(),
+        "a byte transfer pauses through the transfer map"
+    );
+
+    // Close the tab that owns the upload while its row still needs it.
+    harness.add_tab();
+    harness.update(|workspace, window, cx| {
+        workspace.close_tab(initial_pane, window, cx);
+    });
+    harness.render();
+    if !harness.shown(TRANSFER_PANEL_ID) {
+        assert!(harness.click(TRANSFER_TRIGGER_ID));
+    }
+
+    // Resume while the cancellation is still in flight records the intent and
+    // waits for the acknowledgement before running anything.
+    assert!(harness.click(&format!("{TRANSFER_ITEM_RESUME_PREFIX}upload-1")));
+    harness.render();
+    assert!(
+        harness.ops.log.upload_files().is_empty(),
+        "resume waits for the cancellation acknowledgement"
+    );
+
+    harness.emit(upload_cancelled(&tab_id, "upload-1"));
+    harness.wait_until("the resumed upload", |harness| {
+        !harness.ops.log.upload_files().is_empty()
+    });
+    let resumed = harness.ops.log.upload_files();
+    assert_eq!(resumed.len(), 1, "the resume uploads exactly once");
+    assert_eq!(resumed[0].transfer_id, "upload-1");
+    assert_eq!(resumed[0].local_path, "/local/report.txt");
+    assert_eq!(resumed[0].remote_path, format!("{START_DIR}/report.txt"));
 }

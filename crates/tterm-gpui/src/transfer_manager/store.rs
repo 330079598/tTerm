@@ -11,15 +11,20 @@ use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod cancel;
+mod controls;
 mod events;
+mod removal;
 mod zmodem;
 
+pub use self::controls::CheckpointDiscardTarget;
+
 use self::cancel::CancelTarget;
+use self::controls::{DeferredResume, DownloadNotice, is_top_level_download_batch};
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::sftp::conflict::ConflictPolicy;
 use tterm_core::sftp::view::transfer::{
-    TransferDirection, TransferStatus, TransferSummary, TransferSummaryItem, is_remote_operation,
-    summarize_transfers,
+    TransferDirection, TransferPriority, TransferStatus, TransferSummary, TransferSummaryItem,
+    is_remote_operation, summarize_transfers,
 };
 
 /// Why a finished transfer can be run again.
@@ -133,6 +138,8 @@ pub struct TransferTask {
     pub resumed_from: u64,
     /// The transfer lanes the engine selected.
     pub parallelism: u32,
+    /// Queue scheduling priority for this transfer.
+    pub priority: TransferPriority,
     /// What to run again after a failure or a cancellation.
     pub retry: Option<TransferRetry>,
     /// Which service call cancelling this row makes.
@@ -142,7 +149,7 @@ pub struct TransferTask {
 /// The section a flattened panel row belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelSection {
-    /// Transfers that are pending or still moving.
+    /// Transfers that are pending, moving, or paused.
     Active,
     /// Transfers that finished, failed or were cancelled.
     History,
@@ -173,6 +180,19 @@ pub struct TransferStore {
     transfers: Vec<TransferTask>,
     expanded_batches: HashSet<String>,
     last_progress_ms: HashMap<String, u64>,
+    paused_ids: HashSet<String>,
+    /// Transfers temporarily paused so a prioritized transfer can run first.
+    preempted_ids: HashSet<String>,
+    /// Cancelled transfers waiting for backend stop before deleting `.tterm.part`.
+    discard_on_cancel_ids: HashSet<String>,
+    /// Checkpoints ready to be deleted by the window hook.
+    pending_discards: Vec<CheckpointDiscardTarget>,
+    /// Transfers whose backend stop was requested and not acknowledged yet.
+    stopping_ids: HashSet<String>,
+    /// Ordered resume or retry clicks waiting for a stop acknowledgement.
+    deferred_resumes: Vec<DeferredResume>,
+    /// The first of two independent notices for a stopping directory download.
+    download_notices: HashMap<String, DownloadNotice>,
 }
 
 impl TransferStore {
@@ -265,6 +285,9 @@ impl TransferStore {
         local_path: &str,
         now_ms: u64,
     ) -> bool {
+        if self.is_late_update_blocked(id) {
+            return false;
+        }
         let task = TransferTask {
             id: id.to_owned(),
             tab_id: tab_id.to_owned(),
@@ -284,6 +307,7 @@ impl TransferStore {
             size_unknown: false,
             resumed_from: 0,
             parallelism: 0,
+            priority: TransferPriority::Normal,
             retry: Some(TransferRetry::DownloadFile {
                 tab_id: tab_id.to_owned(),
                 remote_path: remote_path.to_owned(),
@@ -304,6 +328,9 @@ impl TransferStore {
         registration: DownloadBatchRegistration,
         now_ms: u64,
     ) -> bool {
+        if self.is_late_update_blocked(&registration.id) {
+            return false;
+        }
         let remote_path = registration.remote_paths.join(", ");
         let task = TransferTask {
             id: registration.id,
@@ -324,6 +351,7 @@ impl TransferStore {
             size_unknown: true,
             resumed_from: 0,
             parallelism: 0,
+            priority: TransferPriority::Normal,
             retry: Some(TransferRetry::DownloadBatch {
                 tab_id: registration.tab_id,
                 remote_paths: registration.remote_paths,
@@ -349,6 +377,9 @@ impl TransferStore {
         remote_path: &str,
         now_ms: u64,
     ) -> bool {
+        if self.is_late_update_blocked(id) {
+            return false;
+        }
         let task = TransferTask {
             id: id.to_owned(),
             tab_id: tab_id.to_owned(),
@@ -368,6 +399,7 @@ impl TransferStore {
             size_unknown: false,
             resumed_from: 0,
             parallelism: 0,
+            priority: TransferPriority::Normal,
             retry: None,
             cancel: if is_remote_operation(direction) {
                 CancelTarget::RemoteOperation
@@ -381,40 +413,7 @@ impl TransferStore {
 
     /// Records the outcome of a download the caller started manually.
     pub fn finish_download(&mut self, id: &str, outcome: Result<(), String>, now_ms: u64) {
-        let Some(task) = self.task_mut(id) else {
-            return;
-        };
-        if task.status == TransferStatus::Cancelled {
-            return;
-        }
-        task.end_ms = Some(now_ms);
-        task.speed = 0.0;
-        match outcome {
-            Ok(()) => {
-                let size = if task.file_size > 0 {
-                    task.file_size
-                } else {
-                    task.transferred
-                };
-                task.file_size = size;
-                task.transferred = size;
-                task.status = TransferStatus::Completed;
-                task.error = None;
-            }
-            Err(error) => {
-                if is_cancellation(&error) {
-                    task.status = TransferStatus::Cancelled;
-                    task.error = None;
-                } else {
-                    task.status = TransferStatus::Failed;
-                    task.error = Some(error);
-                }
-            }
-        }
-        self.last_progress_ms.remove(id);
-        if let Some(batch_id) = self.batch_id_of(id) {
-            self.sync_batch(&batch_id, None);
-        }
+        self.finish_download_impl(id, outcome, now_ms);
     }
 
     /// Records the outcome of a server command.
@@ -430,6 +429,9 @@ impl TransferStore {
         let Some(task) = self.task_mut(id) else {
             return;
         };
+        if task.end_ms.is_some() {
+            return;
+        }
         task.end_ms = Some(now_ms);
         task.speed = 0.0;
         match outcome {
@@ -449,86 +451,6 @@ impl TransferStore {
         self.last_progress_ms.remove(id);
     }
 
-    /// Marks an active transfer cancelled and reports what the window should
-    /// ask the service to cancel: its id and which service owns it.
-    ///
-    /// A batch marks its still-active children cancelled too, so a cancelled
-    /// folder never leaves files that look like they are still moving.
-    pub fn mark_cancelled(&mut self, id: &str, now_ms: u64) -> Option<(String, CancelTarget)> {
-        let (cancel, batch_id) = {
-            let task = self.task(id)?;
-            if !task.status.is_active() {
-                return None;
-            }
-            (task.cancel.clone(), task.batch_id.clone())
-        };
-        if let Some(task) = self.task_mut(id) {
-            task.status = TransferStatus::Cancelled;
-            task.end_ms = Some(now_ms);
-            task.error = None;
-            task.speed = 0.0;
-        }
-        self.last_progress_ms.remove(id);
-        let children = self.child_ids(id);
-        for child_id in &children {
-            if let Some(child) = self.task_mut(child_id)
-                && child.status.is_active()
-            {
-                child.status = TransferStatus::Cancelled;
-                child.end_ms = Some(now_ms);
-                child.error = None;
-                child.speed = 0.0;
-            }
-            self.last_progress_ms.remove(child_id);
-        }
-        if let Some(parent_id) = batch_id {
-            self.sync_batch(&parent_id, None);
-        }
-        Some((id.to_owned(), cancel))
-    }
-
-    /// Removes one transfer, and every child when it is a batch.
-    pub fn remove(&mut self, id: &str) -> bool {
-        let parent_id = self.batch_id_of(id);
-        let mut removed = self.child_ids(id);
-        removed.push(id.to_owned());
-        let before = self.transfers.len();
-        self.transfers.retain(|task| !removed.contains(&task.id));
-        for removed_id in &removed {
-            self.last_progress_ms.remove(removed_id);
-        }
-        self.expanded_batches.remove(id);
-        if let Some(parent_id) = parent_id {
-            self.sync_batch(&parent_id, None);
-        }
-        before != self.transfers.len()
-    }
-
-    /// Drops every finished top-level transfer and its children.
-    ///
-    /// A batch that is still active keeps all of its children, including the
-    /// ones that already finished, because the expanded folder still lists
-    /// them. Returns whether anything was removed.
-    pub fn clear_completed(&mut self) -> bool {
-        let active_batches: HashSet<String> = self
-            .transfers
-            .iter()
-            .filter(|task| task.batch_id.is_none() && task.status.is_active())
-            .map(|task| task.id.clone())
-            .collect();
-        let before = self.transfers.len();
-        self.transfers.retain(|task| match &task.batch_id {
-            Some(batch_id) => active_batches.contains(batch_id),
-            None => task.status.is_active(),
-        });
-        let retained: HashSet<&str> = self.transfers.iter().map(|task| task.id.as_str()).collect();
-        self.last_progress_ms
-            .retain(|id, _| retained.contains(id.as_str()));
-        self.expanded_batches
-            .retain(|batch_id| retained.contains(batch_id.as_str()));
-        before != self.transfers.len()
-    }
-
     /// Opens or closes one batch's files in the panel.
     pub fn toggle_batch_expanded(&mut self, batch_id: &str) {
         if !self.expanded_batches.remove(batch_id) {
@@ -543,6 +465,9 @@ impl TransferStore {
 
     /// What Retry should run again, when the row can be retried.
     pub fn retry_target(&self, id: &str) -> Option<TransferRetry> {
+        if self.stopping_ids.contains(id) {
+            return None;
+        }
         let task = self.task(id)?;
         if task.status.is_active()
             || !matches!(
@@ -557,13 +482,56 @@ impl TransferStore {
 
     /// Resets a row before Retry runs it again.
     pub fn prepare_retry(&mut self, id: &str, now_ms: u64) {
+        if self.stopping_ids.contains(id) {
+            return;
+        }
+        self.remove_deferred_resume(id);
+        self.paused_ids.remove(id);
+        self.preempted_ids.remove(id);
+        self.discard_on_cancel_ids.remove(id);
+        let is_download_batch = self.task(id).is_some_and(is_top_level_download_batch);
+        let children = self.child_ids(id);
+        for child_id in &children {
+            self.paused_ids.remove(child_id);
+            self.preempted_ids.remove(child_id);
+            self.discard_on_cancel_ids.remove(child_id);
+            self.remove_deferred_resume(child_id);
+        }
+        if is_download_batch {
+            self.clear_batch_children(id);
+        }
         if let Some(task) = self.task_mut(id) {
             task.status = TransferStatus::Transferring;
             task.error = None;
             task.end_ms = None;
             task.start_ms = now_ms;
             task.speed = 0.0;
+            if is_download_batch {
+                task.file_size = 0;
+                task.transferred = 0;
+                task.skipped = false;
+                task.size_unknown = true;
+            }
         }
+        self.last_progress_ms.remove(id);
+    }
+
+    /// Marks a retry that could not reach its service as failed again, so the
+    /// row keeps its retry target instead of hanging as pending.
+    pub fn mark_retry_failed(&mut self, id: &str, error: String, now_ms: u64) {
+        self.remove_deferred_resume(id);
+        self.confirm_batch_stopped(id);
+        self.stopping_ids.remove(id);
+        self.paused_ids.remove(id);
+        self.preempted_ids.remove(id);
+        self.discard_on_cancel_ids.remove(id);
+        let Some(task) = self.task_mut(id) else {
+            return;
+        };
+        task.status = TransferStatus::Failed;
+        task.error = Some(error);
+        task.end_ms = Some(now_ms);
+        task.speed = 0.0;
         self.last_progress_ms.remove(id);
     }
 
@@ -635,7 +603,7 @@ impl TransferStore {
     pub fn has_completed(&self) -> bool {
         self.visible_top_level()
             .into_iter()
-            .any(|task| !task.status.is_active())
+            .any(|task| !task.status.is_unfinished())
     }
 
     /// The panel's rows in paint order: section titles, top-level cards, and
@@ -643,15 +611,23 @@ impl TransferStore {
     pub fn flattened_rows(&self) -> Vec<PanelRow> {
         let mut rows = Vec::new();
         let visible: Vec<&TransferTask> = self.visible_top_level();
-        let active: Vec<&TransferTask> = visible
+        let mut active: Vec<&TransferTask> = visible
             .iter()
             .copied()
-            .filter(|task| task.status.is_active())
+            .filter(|task| task.status.is_unfinished())
             .collect();
+        // Keep actively moving rows first, then high-priority queued rows.
+        active.sort_by_key(|task| match (task.status, task.priority) {
+            (TransferStatus::Transferring, _) => 0_u8,
+            (TransferStatus::Pending, TransferPriority::High) => 1_u8,
+            (TransferStatus::Pending, TransferPriority::Normal) => 2_u8,
+            (TransferStatus::Paused, TransferPriority::High) => 3_u8,
+            _ => 4_u8,
+        });
         let history: Vec<&TransferTask> = visible
             .iter()
             .copied()
-            .filter(|task| !task.status.is_active())
+            .filter(|task| !task.status.is_unfinished())
             .collect();
         self.push_section(&mut rows, PanelSection::Active, &active);
         self.push_section(&mut rows, PanelSection::History, &history);
@@ -695,9 +671,11 @@ impl TransferStore {
         if let Some(existing) = self.transfers.iter_mut().find(|held| held.id == task.id) {
             let start_ms = existing.start_ms;
             let transferred = existing.transferred;
+            let priority = existing.priority;
             *existing = task;
             existing.start_ms = start_ms;
             existing.transferred = transferred;
+            existing.priority = priority;
             return;
         }
         self.transfers.insert(0, task);
@@ -720,6 +698,13 @@ impl TransferStore {
     /// A mutable task by id.
     fn task_mut(&mut self, id: &str) -> Option<&mut TransferTask> {
         self.transfers.iter_mut().find(|task| task.id == id)
+    }
+
+    /// Whether a cancelled SFTP row must stay until its backend stop is acknowledged.
+    fn is_retained_until_stopped(&self, task: &TransferTask) -> bool {
+        task.cancel == CancelTarget::Sftp
+            && task.status == TransferStatus::Cancelled
+            && self.stopping_ids.contains(&task.id)
     }
 
     /// Whether a progress sample for `id` should be applied.

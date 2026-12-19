@@ -14,11 +14,13 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::sftp::view::transfer::{
-    TransferDirection, TransferStatus, format_duration_ms, format_eta_secs, format_transfer_bytes,
-    format_transfer_speed, is_remote_operation,
+    TransferDirection, TransferPriority, TransferStatus, format_duration_ms, format_eta_secs,
+    format_transfer_bytes, format_transfer_speed, is_remote_operation,
 };
 use tterm_ui::components::card::card;
-use tterm_ui::components::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, ROTATE_CCW, X, icon};
+use tterm_ui::components::icons::{
+    ARROW_UP, CHEVRON_DOWN, CHEVRON_RIGHT, PAUSE, PLAY, ROTATE_CCW, X, icon,
+};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -31,6 +33,12 @@ use badges::{direction_icon, direction_key, direction_tint, status_badge, status
 
 /// The prefix of one transfer card.
 pub const TRANSFER_ITEM_PREFIX: &str = "transfer-manager-item-";
+/// The prefix of a card's pause button.
+pub const TRANSFER_ITEM_PAUSE_PREFIX: &str = "transfer-manager-item-pause-";
+/// The prefix of a card's resume button.
+pub const TRANSFER_ITEM_RESUME_PREFIX: &str = "transfer-manager-item-resume-";
+/// The prefix of a card's prioritize button.
+pub const TRANSFER_ITEM_PRIORITIZE_PREFIX: &str = "transfer-manager-item-prioritize-";
 /// The prefix of a card's cancel button.
 pub const TRANSFER_ITEM_CANCEL_PREFIX: &str = "transfer-manager-item-cancel-";
 /// The prefix of a card's retry button.
@@ -203,21 +211,49 @@ impl TransferManagerView {
         self.text_with(cx, request)
     }
 
-    /// The file name and the path the subtitle shows.
+    /// The file name, optional server host badge, and the path the subtitle shows.
     fn task_identity(&self, task: &TransferTask) -> Div {
         let colors = self.theme.colors;
         let path = match task.direction {
             TransferDirection::Download => task.local_path.clone(),
             _ => task.remote_path.clone(),
         };
-        let mut identity = div().flex().flex_col().flex_1().min_w(px(0.0)).child(
-            div()
-                .truncate()
-                .text_size(px(12.0))
-                .font_weight(FontWeight(500.0))
-                .text_color(hsla(colors.foreground, 1.0))
-                .child(task.file_name.clone()),
-        );
+        let mut title_row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .min_w(px(0.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight(500.0))
+                    .text_color(hsla(colors.foreground, 1.0))
+                    .child(task.file_name.clone()),
+            );
+        if let Some(host) = self.tab_hosts.get(&task.tab_id) {
+            title_row = title_row.child(
+                div()
+                    .flex_none()
+                    .max_w(px(140.0))
+                    .truncate()
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(4.0))
+                    .bg(hsla(colors.muted, 0.85))
+                    .text_size(px(10.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(host.clone()),
+            );
+        }
+        let mut identity = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(title_row);
         if !path.is_empty() {
             identity = identity.child(
                 div()
@@ -231,24 +267,65 @@ impl TransferManagerView {
         identity
     }
 
-    /// The Cancel button while active, Retry and Remove once it stops.
+    /// Pause/Prioritize/Cancel while active, Resume/Cancel while paused, Retry/Remove once finished.
     fn task_actions(&self, task: &TransferTask, cx: &mut Context<Self>) -> Div {
         let colors = self.theme.colors;
         let mut actions = div().flex().flex_none().items_center().gap(px(2.0));
         if task.status.is_active() {
+            if self.store.can_prioritize(&task.id) {
+                actions = actions.child(self.prioritize_action(&task.id, cx));
+            }
+            if self.store.can_pause(&task.id) {
+                let label = self.text(cx, keys::transfer::PAUSE);
+                let selector = format!("{TRANSFER_ITEM_PAUSE_PREFIX}{}", task.id);
+                let target = task.id.clone();
+                actions = actions.child(icon_action(
+                    selector,
+                    PAUSE,
+                    label,
+                    colors.foreground,
+                    cx.listener(move |this, _, _, cx| this.pause_task(&target, cx)),
+                ));
+            }
             let label = self.text(cx, keys::transfer::CANCEL);
             let selector = format!("{TRANSFER_ITEM_CANCEL_PREFIX}{}", task.id);
             let target = task.id.clone();
-            actions = actions.child(icon_action(
+            return actions.child(icon_action(
                 selector,
                 X,
                 label,
                 colors.foreground,
                 cx.listener(move |this, _, _, cx| this.cancel_task(&target, cx)),
             ));
-            return actions;
         }
-        if self.store.retry_target(&task.id).is_some() {
+        if task.status == TransferStatus::Paused {
+            if self.store.can_prioritize(&task.id) {
+                actions = actions.child(self.prioritize_action(&task.id, cx));
+            }
+            if self.store.resume_target(&task.id).is_some() || self.store.is_stopping(&task.id) {
+                let label = self.text(cx, keys::transfer::RESUME);
+                let selector = format!("{TRANSFER_ITEM_RESUME_PREFIX}{}", task.id);
+                let target = task.id.clone();
+                actions = actions.child(icon_action(
+                    selector,
+                    PLAY,
+                    label,
+                    colors.primary,
+                    cx.listener(move |this, _, _, cx| this.resume_task(&target, cx)),
+                ));
+            }
+            let label = self.text(cx, keys::transfer::CANCEL);
+            let selector = format!("{TRANSFER_ITEM_CANCEL_PREFIX}{}", task.id);
+            let target = task.id.clone();
+            return actions.child(icon_action(
+                selector,
+                X,
+                label,
+                colors.foreground,
+                cx.listener(move |this, _, _, cx| this.cancel_task(&target, cx)),
+            ));
+        }
+        if self.store.retry_target(&task.id).is_some() || self.store.is_stopping(&task.id) {
             let label = self.text(cx, keys::transfer::RETRY);
             let selector = format!("{TRANSFER_ITEM_RETRY_PREFIX}{}", task.id);
             let target = task.id.clone();
@@ -272,6 +349,20 @@ impl TransferManagerView {
                 this.remove_task(&target, window, cx);
             }),
         ))
+    }
+
+    /// The prioritize action button for a single SFTP transfer card.
+    fn prioritize_action(&self, id: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let label = self.text(cx, keys::transfer::PRIORITIZE);
+        let selector = format!("{TRANSFER_ITEM_PRIORITIZE_PREFIX}{id}");
+        let target = id.to_owned();
+        icon_action(
+            selector,
+            ARROW_UP,
+            label,
+            self.theme.colors.primary,
+            cx.listener(move |this, _, _, cx| this.prioritize_task(&target, cx)),
+        )
     }
 
     /// The progress bar and figures of a running transfer.
@@ -391,9 +482,17 @@ impl TransferManagerView {
         match task.status {
             TransferStatus::Pending => {
                 let mut footer = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
                     .text_size(px(10.0))
                     .text_color(hsla(colors.muted_foreground, 1.0))
                     .child(self.text(cx, keys::transfer::PENDING));
+                if task.priority == TransferPriority::High {
+                    footer = footer.child(div().text_color(hsla(colors.primary, 1.0)).child(
+                        format!("[{}]", self.text(cx, keys::transfer::HIGH_PRIORITY)),
+                    ));
+                }
                 if !is_remote_operation(task.direction) {
                     let size = if task.direction == TransferDirection::Delete {
                         self.item_count_text(cx, task.file_size)
@@ -401,6 +500,23 @@ impl TransferManagerView {
                         format_transfer_bytes(task.file_size)
                     };
                     footer = footer.child(format!(" - {size}"));
+                }
+                footer
+            }
+            TransferStatus::Paused => {
+                let mut footer = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(10.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(self.text(cx, keys::transfer::PAUSED));
+                if task.file_size > 0 {
+                    footer = footer.child(format!(
+                        " - {} / {}",
+                        format_transfer_bytes(task.transferred),
+                        format_transfer_bytes(task.file_size)
+                    ));
                 }
                 footer
             }

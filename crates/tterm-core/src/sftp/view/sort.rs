@@ -92,9 +92,12 @@ pub const DEFAULT_SFTP_VIEW_PREFERENCES: SftpViewPreferences = SftpViewPreferenc
     show_hidden: true,
 };
 
-/// Whether the entry is a dotfile.
+/// Whether the entry is a dotfile or a tTerm resumable transfer checkpoint
+/// temporary file (`.tterm.part` / `.tterm.part.json`).
 pub fn is_hidden_entry(entry: &SftpDirectoryEntry) -> bool {
     entry.name.starts_with('.')
+        || entry.name.ends_with(".tterm.part")
+        || entry.name.ends_with(".tterm.part.json")
 }
 
 /// Clicking the sorted column flips its direction; another column starts
