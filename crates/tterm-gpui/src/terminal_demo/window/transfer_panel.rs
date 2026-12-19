@@ -378,6 +378,19 @@ impl Prototype {
             .update(cx, |view, cx| view.close(window, cx))
     }
 
+    /// Opens or closes the transfer panel via keyboard shortcut.
+    pub(super) fn toggle_transfer_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.ui
+            .transfer_manager
+            .update(cx, |view, cx| view.toggle(window, cx));
+        cx.notify();
+        true
+    }
+
     /// Folds one SFTP event into the transfer manager's rows.
     ///
     /// The drawer keeps the same events in its own tab state, but it only

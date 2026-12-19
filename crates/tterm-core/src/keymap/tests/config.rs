@@ -324,6 +324,7 @@ fn action_groups_preserve_order_strings_and_members() {
         get_actions_by_group(KeymapActionGroup::Sftp),
         vec![
             A::SftpToggle,
+            A::SftpToggleTransfers,
             A::SftpSelectAll,
             A::SftpFocusPath,
             A::SftpPasteUpload,

@@ -56,6 +56,7 @@ pub enum KeymapActionId {
     TerminalPaste,
     TerminalToggleComposer,
     SftpToggle,
+    SftpToggleTransfers,
     SftpSelectAll,
     SftpFocusPath,
     SftpPasteUpload,
@@ -249,6 +250,11 @@ pub const KEYMAP_ACTIONS: &[(KeymapActionId, KeymapActionGroup, bool)] = &[
     ),
     (KeymapActionId::SftpToggle, KeymapActionGroup::Sftp, true),
     (
+        KeymapActionId::SftpToggleTransfers,
+        KeymapActionGroup::Sftp,
+        true,
+    ),
+    (
         KeymapActionId::SftpSelectAll,
         KeymapActionGroup::Sftp,
         false,
@@ -355,6 +361,7 @@ impl KeymapActionId {
         Self::TerminalPaste,
         Self::TerminalToggleComposer,
         Self::SftpToggle,
+        Self::SftpToggleTransfers,
         Self::SftpSelectAll,
         Self::SftpFocusPath,
         Self::SftpPasteUpload,
@@ -374,7 +381,7 @@ impl KeymapActionId {
         (g, a)
     }
 }
-const ACTION_NAMES: [&str; 48] = [
+const ACTION_NAMES: [&str; 49] = [
     "workspace.newTab",
     "workspace.splitRight",
     "workspace.splitBelow",
@@ -413,6 +420,7 @@ const ACTION_NAMES: [&str; 48] = [
     "terminal.paste",
     "terminal.toggleComposer",
     "sftp.toggle",
+    "sftp.toggleTransfers",
     "sftp.selectAll",
     "sftp.focusPath",
     "sftp.pasteUpload",

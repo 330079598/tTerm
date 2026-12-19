@@ -587,6 +587,7 @@
       },
       "sftp": {
         "toggle": "切换 SFTP 面板",
+        "toggleTransfers": "切换传输面板",
         "selectAll": "选择全部文件",
         "focusPath": "聚焦远程路径",
         "pasteUpload": "上传已复制的文件",

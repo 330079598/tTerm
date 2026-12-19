@@ -122,6 +122,7 @@ fn defaults(mac: bool) -> BTreeMap<KeymapActionId, Option<Vec<String>>> {
     );
     s!(TerminalToggleComposer, "mod+shift+.");
     s!(SftpToggle, "mod+shift+e");
+    s!(SftpToggleTransfers, "mod+shift+j");
     s!(SftpSelectAll, "mod+a");
     s!(SftpFocusPath, "mod+l");
     s!(SftpPasteUpload, "mod+v");

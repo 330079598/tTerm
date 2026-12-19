@@ -6,6 +6,7 @@
 //! application mounts it, so the title-bar trigger, the drawer and the panel
 //! are the real ones and the events travel the real path.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -1286,6 +1287,44 @@ fn upload_cancelled(tab_id: &str, transfer_id: &str) -> SftpEvent {
 }
 
 #[gpui_kit::test]
+fn the_transfer_shortcut_opens_and_closes_an_empty_panel(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 2048)]);
+    let mut harness = Harness::new(cx, &mock, MockOptions::default());
+
+    assert!(
+        !harness.manager_active(),
+        "the window starts with no transfers"
+    );
+    let pane_id = harness.active_id();
+    harness.update(|prototype, window, cx| prototype.focus_active_view(window, cx));
+    harness.render();
+    assert!(harness.pane_focused(pane_id));
+    let chord = if cfg!(target_os = "macos") {
+        "cmd-shift-j"
+    } else {
+        "ctrl-shift-j"
+    };
+
+    harness.press(chord);
+    assert!(
+        harness.shown(TRANSFER_PANEL_ID),
+        "the shortcut opens the panel"
+    );
+    assert!(!harness.manager_active(), "the opened panel is empty");
+
+    harness.press(chord);
+    assert!(
+        !harness.shown(TRANSFER_PANEL_ID),
+        "the same shortcut closes the panel"
+    );
+    assert!(
+        !harness.manager_active(),
+        "closing the panel changes no transfer"
+    );
+}
+
+#[gpui_kit::test]
 fn pausing_and_resuming_after_closing_the_tab_reuses_the_upload(cx: &mut TestAppContext) {
     let mock = MockSftp::new();
     mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 2048)]);
@@ -1336,4 +1375,39 @@ fn pausing_and_resuming_after_closing_the_tab_reuses_the_upload(cx: &mut TestApp
     assert_eq!(resumed[0].transfer_id, "upload-1");
     assert_eq!(resumed[0].local_path, "/local/report.txt");
     assert_eq!(resumed[0].remote_path, format!("{START_DIR}/report.txt"));
+}
+
+#[gpui_kit::test]
+fn a_workspace_shortcut_runs_its_handler_once(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![file(START_DIR, "notes.txt", 2048)]);
+    let mut harness = Harness::new(cx, &mock, MockOptions::default());
+    let pane_id = harness.active_id();
+    harness.update(|prototype, window, cx| prototype.focus_active_view(window, cx));
+    harness.render();
+    assert!(harness.pane_focused(pane_id));
+
+    let calls = Rc::new(Cell::new(0usize));
+    let counter = Rc::clone(&calls);
+    harness.update(|workspace, _, _| {
+        workspace.factory.keymap.register(
+            tterm_core::keymap::actions::KeymapActionId::TerminalClear,
+            Box::new(move |_, _| {
+                counter.set(counter.get() + 1);
+                true
+            }),
+        );
+    });
+
+    let chord = if cfg!(target_os = "macos") {
+        "cmd-shift-k"
+    } else {
+        "ctrl-shift-k"
+    };
+    harness.press(chord);
+    assert_eq!(
+        calls.get(),
+        1,
+        "the workspace shortcut runs its handler exactly once"
+    );
 }

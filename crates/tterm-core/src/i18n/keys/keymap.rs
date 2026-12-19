@@ -73,6 +73,7 @@ translation_keys! {
     ACTION_TERMINAL_TOGGLE_COMPOSER =>
         "keymap.actions.terminal.toggleComposer",
     ACTION_SFTP_TOGGLE => "keymap.actions.sftp.toggle",
+    ACTION_SFTP_TOGGLE_TRANSFERS => "keymap.actions.sftp.toggleTransfers",
     ACTION_SFTP_SELECT_ALL => "keymap.actions.sftp.selectAll",
     ACTION_SFTP_FOCUS_PATH => "keymap.actions.sftp.focusPath",
     ACTION_SFTP_PASTE_UPLOAD => "keymap.actions.sftp.pasteUpload",
@@ -186,6 +187,7 @@ pub fn action_key(action: KeymapActionId) -> TranslationKey {
         KeymapActionId::TerminalPaste => ACTION_TERMINAL_PASTE,
         KeymapActionId::TerminalToggleComposer => ACTION_TERMINAL_TOGGLE_COMPOSER,
         KeymapActionId::SftpToggle => ACTION_SFTP_TOGGLE,
+        KeymapActionId::SftpToggleTransfers => ACTION_SFTP_TOGGLE_TRANSFERS,
         KeymapActionId::SftpSelectAll => ACTION_SFTP_SELECT_ALL,
         KeymapActionId::SftpFocusPath => ACTION_SFTP_FOCUS_PATH,
         KeymapActionId::SftpPasteUpload => ACTION_SFTP_PASTE_UPLOAD,

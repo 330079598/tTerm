@@ -24,14 +24,14 @@ use crate::terminal_demo::binding::TabBinding;
 
 pub(super) fn register_actions(router: &KeymapRouter) {
     use KeymapActionId::{
-        BroadcastTogglePanel, CommandLibraryOpen, EditorSave, SettingsOpen, TabsCloseActive,
-        TabsDuplicateActive, TabsNext, TabsPrev, TabsRenameActive, TabsReopenClosed,
-        TabsSwitchToNth, TerminalClear, TerminalCopyLastCommandOutput, TerminalFillSavedPassword,
-        TerminalFind, TerminalNextCommand, TerminalPreviousCommand, TerminalReset,
-        TerminalSaveSelection, TerminalToggleComposer, TerminalZoomIn, TerminalZoomOut,
-        TerminalZoomReset, WorkspaceMovePaneToNewTab, WorkspaceNewTab, WorkspaceRestoreSingleGroup,
-        WorkspaceSplitBelow, WorkspaceSplitRight, WorkspaceTogglePaneZoom, ZmodemReceiveFiles,
-        ZmodemSendFiles,
+        BroadcastTogglePanel, CommandLibraryOpen, EditorSave, SettingsOpen, SftpToggleTransfers,
+        TabsCloseActive, TabsDuplicateActive, TabsNext, TabsPrev, TabsRenameActive,
+        TabsReopenClosed, TabsSwitchToNth, TerminalClear, TerminalCopyLastCommandOutput,
+        TerminalFillSavedPassword, TerminalFind, TerminalNextCommand, TerminalPreviousCommand,
+        TerminalReset, TerminalSaveSelection, TerminalToggleComposer, TerminalZoomIn,
+        TerminalZoomOut, TerminalZoomReset, WorkspaceMovePaneToNewTab, WorkspaceNewTab,
+        WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
+        WorkspaceTogglePaneZoom, ZmodemReceiveFiles, ZmodemSendFiles,
     };
     for action in [
         WorkspaceNewTab,
@@ -54,6 +54,7 @@ pub(super) fn register_actions(router: &KeymapRouter) {
         TerminalZoomReset,
         CommandLibraryOpen,
         BroadcastTogglePanel,
+        SftpToggleTransfers,
         TerminalToggleComposer,
         TerminalFillSavedPassword,
         TerminalClear,

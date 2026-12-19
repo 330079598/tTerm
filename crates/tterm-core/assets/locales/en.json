@@ -596,6 +596,7 @@
       },
       "sftp": {
         "toggle": "Toggle SFTP panel",
+        "toggleTransfers": "Toggle transfer panel",
         "selectAll": "Select all files",
         "focusPath": "Focus remote path",
         "pasteUpload": "Upload copied files",

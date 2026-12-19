@@ -212,6 +212,9 @@ impl Prototype {
         };
         match action {
             KeymapActionId::SettingsOpen => self.activate_settings(window, cx),
+            KeymapActionId::SftpToggleTransfers => {
+                self.toggle_transfer_overlay(window, cx);
+            }
             KeymapActionId::TabsNext | KeymapActionId::TabsPrev => {
                 self.navigate_tab_or_nudge(action == KeymapActionId::TabsNext, window, cx);
             }
@@ -276,6 +279,9 @@ impl Prototype {
             }
             KeymapActionId::TabsSwitchToNth => self.switch_to_nth_or_nudge(event, window, cx),
             KeymapActionId::WorkspaceNewTab => self.new_tab(window, cx),
+            KeymapActionId::SftpToggleTransfers => {
+                self.toggle_transfer_overlay(window, cx);
+            }
             // Settings is already the active tab, so the chord only flashes
             // it, the way naming the active session card does.
             KeymapActionId::SettingsOpen => self.activate_settings(window, cx),
@@ -456,6 +462,12 @@ impl Prototype {
             }
             return;
         };
+        if action == KeymapActionId::SftpToggleTransfers {
+            self.toggle_transfer_overlay(window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         let from_composer = matches!(
             action,
             KeymapActionId::TerminalToggleComposer
@@ -517,6 +529,7 @@ impl Prototype {
                 self.activate_settings(window, cx);
                 true
             }
+            KeymapActionId::SftpToggleTransfers => self.toggle_transfer_overlay(window, cx),
             _ => false,
         }
     }
