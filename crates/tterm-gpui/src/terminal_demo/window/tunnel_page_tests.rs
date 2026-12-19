@@ -593,9 +593,12 @@ fn naming_the_active_page_tab_flashes_it(cx: &mut TestAppContext) {
 
     click(harness.visual, OPEN_BUTTON_ID);
     // Position nine is the last tab, which is the page itself.
-    let flashed = press_and_read(harness.visual, &root, &format!("{modifier}-9"), |workspace| {
-        workspace.nudge.map(|(tab, _)| tab)
-    });
+    let flashed = press_and_read(
+        harness.visual,
+        &root,
+        &format!("{modifier}-9"),
+        |workspace| workspace.nudge.map(|(tab, _)| tab),
+    );
     assert_eq!(
         flashed,
         Some(super::remote_editor_tabs::FrontTab::Tunnels),
