@@ -10,11 +10,26 @@
 //! The file is never truncated on open: a client that loses the lock still
 //! reads the active holder's metadata, so truncating first would erase the
 //! very information the conflict message reports.
+//!
+//! Windows blocks reads of a locked region, so on that platform the lock
+//! covers a single byte far past the stored metadata. Older clients that lock
+//! the whole file through `File::try_lock` overlap that byte, so the two kinds
+//! of lock still exclude each other.
 
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Seek, SeekFrom, Write};
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, HANDLE};
+#[cfg(windows)]
+use windows::Win32::Storage::FileSystem::{
+    LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, UnlockFileEx,
+};
+#[cfg(windows)]
+use windows::Win32::System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
 
 /// The lock file shared by both clients inside the config directory.
 pub const CLIENT_LOCK_FILE: &str = "tterm.client.lock";
@@ -97,7 +112,7 @@ impl Drop for ClientLockGuard {
         // Closing the file releases the lock too; the explicit call keeps the
         // intent visible, and a failing handle is already as unlocked as it
         // gets.
-        let _ = self.file.unlock();
+        let _ = unlock(&self.file);
     }
 }
 
@@ -128,7 +143,7 @@ pub fn acquire_client_lock(
         .write(true)
         .open(&path)
         .map_err(|error| format!("Failed to open client lock '{}': {error}", path.display()))?;
-    match file.try_lock() {
+    match try_lock(&file) {
         Ok(()) => {
             let holder = ClientLockHolder {
                 client,
@@ -147,6 +162,78 @@ pub fn acquire_client_lock(
         Err(TryLockError::Error(error)) => {
             Err(format!("Failed to lock '{}': {error}", path.display()))
         }
+    }
+}
+
+/// The byte Windows clients lock instead of the whole file.
+///
+/// The offset sits far past the JSON metadata, so another client can still
+/// read who holds the lock. A whole-file lock, which older clients take
+/// through `File::try_lock`, covers this byte as well and conflicts with it.
+#[cfg(windows)]
+const WINDOWS_LOCK_OFFSET: u64 = 1 << 32;
+
+/// Takes the client lock on `file`, or reports that another client holds it.
+#[cfg(not(windows))]
+fn try_lock(file: &File) -> Result<(), TryLockError> {
+    file.try_lock()
+}
+
+#[cfg(windows)]
+fn try_lock(file: &File) -> Result<(), TryLockError> {
+    match lock_byte(file) {
+        Ok(()) => Ok(()),
+        Err(error) if error.code() == ERROR_LOCK_VIOLATION.to_hresult() => {
+            Err(TryLockError::WouldBlock)
+        }
+        Err(error) => Err(TryLockError::Error(std::io::Error::other(error))),
+    }
+}
+
+/// Releases the lock `try_lock` took on `file`.
+#[cfg(not(windows))]
+fn unlock(file: &File) -> std::io::Result<()> {
+    file.unlock()
+}
+
+#[cfg(windows)]
+fn unlock(file: &File) -> std::io::Result<()> {
+    let mut overlapped = byte_lock_overlapped();
+    // SAFETY: the handle comes from a live `File` and `overlapped` outlives
+    // the call, naming the same byte range that was locked.
+    unsafe { UnlockFileEx(HANDLE(file.as_raw_handle()), None, 1, 0, &mut overlapped) }
+        .map_err(std::io::Error::other)
+}
+
+/// Locks one byte at [`WINDOWS_LOCK_OFFSET`], leaving the metadata readable.
+#[cfg(windows)]
+fn lock_byte(file: &File) -> windows::core::Result<()> {
+    let mut overlapped = byte_lock_overlapped();
+    // SAFETY: the handle comes from a live `File`, `overlapped` outlives the
+    // call, and the range lies outside the metadata the lock file stores.
+    unsafe {
+        LockFileEx(
+            HANDLE(file.as_raw_handle()),
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            None,
+            1,
+            0,
+            &mut overlapped,
+        )
+    }
+}
+
+/// The overlapped structure naming the byte [`WINDOWS_LOCK_OFFSET`] starts.
+#[cfg(windows)]
+fn byte_lock_overlapped() -> OVERLAPPED {
+    OVERLAPPED {
+        Anonymous: OVERLAPPED_0 {
+            Anonymous: OVERLAPPED_0_0 {
+                Offset: WINDOWS_LOCK_OFFSET as u32,
+                OffsetHigh: (WINDOWS_LOCK_OFFSET >> 32) as u32,
+            },
+        },
+        ..Default::default()
     }
 }
 
@@ -277,5 +364,33 @@ mod tests {
             assert!(conflict.summary().contains("holds the lock"));
             holder.unlock().expect("release the lock");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_legacy_whole_file_lock_cannot_share_with_the_byte_lock() {
+        let root = config_dir();
+        let directory = root.path();
+        let guard = acquire_client_lock(directory, ClientKind::Gpui, "1.0.0")
+            .expect("lock the free file")
+            .expect("the first client gets the lock");
+        let legacy = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(guard.path())
+            .expect("open the lock file");
+
+        // Older clients lock every byte through `File::try_lock`, which
+        // overlaps the byte this client locks.
+        assert!(
+            matches!(legacy.try_lock(), Err(TryLockError::WouldBlock)),
+            "a whole-file lock must not slip past the byte lock"
+        );
+
+        drop(guard);
+        legacy
+            .try_lock()
+            .expect("the released byte no longer blocks the whole file");
+        legacy.unlock().expect("release the whole-file lock");
     }
 }
