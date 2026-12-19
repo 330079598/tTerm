@@ -17,7 +17,8 @@ use tterm_core::config::bandwidth_limit::{
 };
 use tterm_core::config::general_file::GeneralSettingsEdit;
 use tterm_core::config::limits::{
-    SFTP_DELETE_COMMAND_THRESHOLD_RANGE, SFTP_TRANSFER_PARALLELISM_RANGE,
+    SFTP_DELETE_COMMAND_THRESHOLD_RANGE, SFTP_MAX_CONCURRENT_TRANSFERS_RANGE,
+    SFTP_TRANSFER_PARALLELISM_RANGE,
 };
 use tterm_core::i18n::keys;
 use tterm_ui::components::input::{InputOptions, input};
@@ -29,6 +30,9 @@ use super::GeneralValues;
 
 /// The debug selector of the parallel-channel field.
 pub(crate) const SFTP_PARALLELISM_INPUT_ID: &str = "settings-general-sftp-parallelism-input";
+/// The debug selector of the per-tab concurrent transfer limit field.
+pub(crate) const SFTP_MAX_CONCURRENT_TRANSFERS_INPUT_ID: &str =
+    "settings-general-sftp-max-concurrent-transfers-input";
 /// The debug selector of the upload-limit field.
 pub(crate) const SFTP_UPLOAD_LIMIT_INPUT_ID: &str = "settings-general-sftp-upload-limit-input";
 /// The debug selector of the download-limit field.
@@ -51,8 +55,10 @@ const NUMBER_FIELD_WIDTH: f32 = 96.0;
 /// One of the transfer-limit fields the page owns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TransferField {
-    /// The number of SFTP channels a resumable transfer may use.
+    /// The per-tab SFTP channel budget shared across active transfers.
     Parallelism,
+    /// Maximum concurrent SFTP file transfers per tab.
+    MaxConcurrentTransfers,
     /// The combined upload cap.
     Upload,
     /// The combined download cap.
@@ -67,6 +73,7 @@ impl TransferField {
     fn input_id(self) -> &'static str {
         match self {
             Self::Parallelism => SFTP_PARALLELISM_INPUT_ID,
+            Self::MaxConcurrentTransfers => SFTP_MAX_CONCURRENT_TRANSFERS_INPUT_ID,
             Self::Upload => SFTP_UPLOAD_LIMIT_INPUT_ID,
             Self::Download => SFTP_DOWNLOAD_LIMIT_INPUT_ID,
             Self::DeleteCommandThreshold => SFTP_DELETE_COMMAND_THRESHOLD_INPUT_ID,
@@ -113,11 +120,14 @@ impl BandwidthField {
 /// The transfer-limit fields and the subscriptions that commit them.
 pub(crate) struct TransferLimits {
     parallelism: Entity<InputState>,
+    max_concurrent: Entity<InputState>,
     upload: BandwidthField,
     download: BandwidthField,
     delete_command_threshold: Entity<InputState>,
     /// The stored channel count the field last showed.
     synced_parallelism: u16,
+    /// The stored per-tab concurrent transfer count the field last showed.
+    synced_max_concurrent: u16,
     /// The stored delete-command threshold the field last showed.
     synced_delete_command_threshold: u32,
     _events: Vec<Subscription>,
@@ -127,6 +137,8 @@ impl TransferLimits {
     /// Creates every field from the saved values and subscribes to commits.
     fn new(values: &GeneralValues, window: &mut Window, cx: &mut Context<GeneralSetting>) -> Self {
         let parallelism = number_input(values.sftp_transfer_parallelism.to_string(), window, cx);
+        let max_concurrent =
+            number_input(values.sftp_max_concurrent_transfers.to_string(), window, cx);
         let upload = BandwidthField::new(values.sftp_upload_limit_kib, window, cx);
         let download = BandwidthField::new(values.sftp_download_limit_kib, window, cx);
         let delete_command_threshold =
@@ -134,12 +146,14 @@ impl TransferLimits {
         let mut events = Vec::new();
         for field in [
             TransferField::Parallelism,
+            TransferField::MaxConcurrentTransfers,
             TransferField::Upload,
             TransferField::Download,
             TransferField::DeleteCommandThreshold,
         ] {
             let input = match field {
                 TransferField::Parallelism => &parallelism,
+                TransferField::MaxConcurrentTransfers => &max_concurrent,
                 TransferField::Upload => &upload.input,
                 TransferField::Download => &download.input,
                 TransferField::DeleteCommandThreshold => &delete_command_threshold,
@@ -154,10 +168,12 @@ impl TransferLimits {
         }
         Self {
             parallelism,
+            max_concurrent,
             upload,
             download,
             delete_command_threshold,
             synced_parallelism: values.sftp_transfer_parallelism,
+            synced_max_concurrent: values.sftp_max_concurrent_transfers,
             synced_delete_command_threshold: values.sftp_delete_command_threshold,
             _events: events,
         }
@@ -167,6 +183,7 @@ impl TransferLimits {
     fn input(&self, field: TransferField) -> &Entity<InputState> {
         match field {
             TransferField::Parallelism => &self.parallelism,
+            TransferField::MaxConcurrentTransfers => &self.max_concurrent,
             TransferField::Upload => &self.upload.input,
             TransferField::Download => &self.download.input,
             TransferField::DeleteCommandThreshold => &self.delete_command_threshold,
@@ -176,7 +193,9 @@ impl TransferLimits {
     /// The unit state of a bandwidth field; the channel count has none.
     fn bandwidth(&self, field: TransferField) -> Option<&BandwidthField> {
         match field {
-            TransferField::Parallelism | TransferField::DeleteCommandThreshold => None,
+            TransferField::Parallelism
+            | TransferField::MaxConcurrentTransfers
+            | TransferField::DeleteCommandThreshold => None,
             TransferField::Upload => Some(&self.upload),
             TransferField::Download => Some(&self.download),
         }
@@ -185,7 +204,9 @@ impl TransferLimits {
     /// The mutable unit state of a bandwidth field.
     fn bandwidth_mut(&mut self, field: TransferField) -> Option<&mut BandwidthField> {
         match field {
-            TransferField::Parallelism | TransferField::DeleteCommandThreshold => None,
+            TransferField::Parallelism
+            | TransferField::MaxConcurrentTransfers
+            | TransferField::DeleteCommandThreshold => None,
             TransferField::Upload => Some(&mut self.upload),
             TransferField::Download => Some(&mut self.download),
         }
@@ -203,6 +224,15 @@ impl TransferLimits {
             write_text(
                 &self.parallelism,
                 values.sftp_transfer_parallelism.to_string(),
+                window,
+                cx,
+            );
+        }
+        if self.synced_max_concurrent != values.sftp_max_concurrent_transfers {
+            self.synced_max_concurrent = values.sftp_max_concurrent_transfers;
+            write_text(
+                &self.max_concurrent,
+                values.sftp_max_concurrent_transfers.to_string(),
                 window,
                 cx,
             );
@@ -266,6 +296,12 @@ impl GeneralSetting {
             self.saving,
             self.theme,
         );
+        let max_concurrent = number_field(
+            &transfer.max_concurrent,
+            TransferField::MaxConcurrentTransfers,
+            self.saving,
+            self.theme,
+        );
         let upload = self.bandwidth_action(TransferField::Upload, transfer, cx);
         let download = self.bandwidth_action(TransferField::Download, transfer, cx);
         let delete_command_threshold = number_field(
@@ -282,6 +318,11 @@ impl GeneralSetting {
                 self.text(cx, keys::general::SFTP_TRANSFER_PARALLELISM),
                 self.text(cx, keys::general::SFTP_TRANSFER_PARALLELISM_DESC),
                 parallelism,
+            ))
+            .child(self.transfer_row(
+                self.text(cx, keys::general::SFTP_MAX_CONCURRENT_TRANSFERS),
+                self.text(cx, keys::general::SFTP_MAX_CONCURRENT_TRANSFERS_DESC),
+                max_concurrent,
             ))
             .child(self.transfer_row(
                 self.text(cx, keys::general::SFTP_UPLOAD_LIMIT),
@@ -457,6 +498,10 @@ impl GeneralSetting {
                 keys::general::SFTP_TRANSFER_PARALLELISM,
                 TransferField::Parallelism,
             ),
+            (
+                keys::general::SFTP_MAX_CONCURRENT_TRANSFERS,
+                TransferField::MaxConcurrentTransfers,
+            ),
             (keys::general::SFTP_UPLOAD_LIMIT, TransferField::Upload),
             (keys::general::SFTP_DOWNLOAD_LIMIT, TransferField::Download),
             (
@@ -481,6 +526,7 @@ impl GeneralSetting {
         }
         match field {
             TransferField::Parallelism => self.commit_parallelism(window, cx),
+            TransferField::MaxConcurrentTransfers => self.commit_max_concurrent(window, cx),
             TransferField::DeleteCommandThreshold => {
                 self.commit_delete_command_threshold(window, cx);
             }
@@ -514,6 +560,33 @@ impl GeneralSetting {
         self.save_edit(
             GeneralSettingsEdit {
                 sftp_transfer_parallelism: Some(normalized),
+                ..GeneralSettingsEdit::default()
+            },
+            cx,
+        );
+    }
+
+    /// Saves the per-tab concurrent transfer file count, clamped to the accepted range.
+    fn commit_max_concurrent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = self.config.read(cx).config().sftp_max_concurrent_transfers;
+        let Some(transfer) = self.transfer.as_ref() else {
+            return;
+        };
+        let input = transfer.max_concurrent.clone();
+        let draft = input.read(cx).value().to_string();
+        let Ok(parsed) = draft.trim().parse::<u16>() else {
+            write_text(&input, saved.to_string(), window, cx);
+            return;
+        };
+        let range = SFTP_MAX_CONCURRENT_TRANSFERS_RANGE;
+        let normalized = parsed.clamp(*range.start(), *range.end());
+        write_text(&input, normalized.to_string(), window, cx);
+        if normalized == saved {
+            return;
+        }
+        self.save_edit(
+            GeneralSettingsEdit {
+                sftp_max_concurrent_transfers: Some(normalized),
                 ..GeneralSettingsEdit::default()
             },
             cx,
@@ -616,9 +689,10 @@ impl GeneralSetting {
         match field {
             TransferField::Upload => config.sftp_upload_limit_kib,
             TransferField::Download => config.sftp_download_limit_kib,
-            // The channel count and the delete threshold have no bandwidth
-            // draft of their own.
-            TransferField::Parallelism | TransferField::DeleteCommandThreshold => 0,
+            // Non-bandwidth fields have no bandwidth draft of their own.
+            TransferField::Parallelism
+            | TransferField::MaxConcurrentTransfers
+            | TransferField::DeleteCommandThreshold => 0,
         }
     }
 
@@ -628,8 +702,9 @@ impl GeneralSetting {
         match field {
             TransferField::Upload => edit.sftp_upload_limit_kib = Some(kib),
             TransferField::Download => edit.sftp_download_limit_kib = Some(kib),
-            TransferField::Parallelism => return,
-            TransferField::DeleteCommandThreshold => return,
+            TransferField::Parallelism
+            | TransferField::MaxConcurrentTransfers
+            | TransferField::DeleteCommandThreshold => return,
         }
         self.save_edit(edit, cx);
     }
@@ -662,9 +737,10 @@ fn unit_ids(field: TransferField) -> Option<(&'static str, &'static str)> {
     match field {
         TransferField::Upload => Some((SFTP_UPLOAD_UNIT_KB_ID, SFTP_UPLOAD_UNIT_MB_ID)),
         TransferField::Download => Some((SFTP_DOWNLOAD_UNIT_KB_ID, SFTP_DOWNLOAD_UNIT_MB_ID)),
-        // The channel count and the delete threshold have no unit, so their
-        // rows never build a button.
-        TransferField::Parallelism | TransferField::DeleteCommandThreshold => None,
+        // Non-bandwidth fields have no unit, so their rows never build a button.
+        TransferField::Parallelism
+        | TransferField::MaxConcurrentTransfers
+        | TransferField::DeleteCommandThreshold => None,
     }
 }
 

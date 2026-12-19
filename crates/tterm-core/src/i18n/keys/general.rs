@@ -32,6 +32,8 @@ translation_keys! {
     // The transfer channels and the per-direction bandwidth caps.
     SFTP_TRANSFER_PARALLELISM => "settings.sftpTransferParallelism",
     SFTP_TRANSFER_PARALLELISM_DESC => "settings.sftpTransferParallelismDesc",
+    SFTP_MAX_CONCURRENT_TRANSFERS => "settings.sftpMaxConcurrentTransfers",
+    SFTP_MAX_CONCURRENT_TRANSFERS_DESC => "settings.sftpMaxConcurrentTransfersDesc",
     SFTP_UPLOAD_LIMIT => "settings.sftpUploadLimit",
     SFTP_UPLOAD_LIMIT_DESC => "settings.sftpUploadLimitDesc",
     SFTP_DOWNLOAD_LIMIT => "settings.sftpDownloadLimit",

@@ -139,11 +139,45 @@ pub fn transfer_rate_limiter(direction: TransferDirection) -> Arc<RateLimiter> {
     }
 }
 
-/// Applies the configured SFTP bandwidth limits (KiB/s, 0 = unlimited). Takes
-/// effect immediately, including for transfers already running.
+/// Process-wide file-level transfer scheduler, limiting concurrent file
+/// transfers while supporting task prioritization and direction preference.
+static TRANSFER_SCHEDULER: LazyLock<
+    Arc<crate::sftp::internal::transfer::scheduler::TransferScheduler>,
+> = LazyLock::new(|| {
+    Arc::new(
+        crate::sftp::internal::transfer::scheduler::TransferScheduler::new(
+            crate::sftp::internal::transfer::scheduler::DEFAULT_MAX_CONCURRENT_TRANSFERS,
+        ),
+    )
+});
+
+/// Shared file-level transfer scheduler for SFTP uploads and downloads.
+pub fn transfer_scheduler() -> Arc<crate::sftp::internal::transfer::scheduler::TransferScheduler> {
+    TRANSFER_SCHEDULER.clone()
+}
+
+/// Whether `tab_id` can start another SFTP transfer right now, so the
+/// interface can reflect the scheduler's remaining capacity.
+pub fn transfer_has_free_slot(tab_id: &str) -> bool {
+    transfer_scheduler().has_free_slot(tab_id)
+}
+
+/// Applies the configured SFTP bandwidth limits (KiB/s, 0 = unlimited) and
+/// per-tab scheduler settings (concurrent files, channel budget, direction
+/// preference). Takes effect immediately, waking the queued transfers the new
+/// settings allow.
 pub fn apply_bandwidth_limits(config: &crate::config::AppConfig) {
     UPLOAD_LIMITER.set_rate(u64::from(config.sftp_upload_limit_kib) * 1024);
     DOWNLOAD_LIMITER.set_rate(u64::from(config.sftp_download_limit_kib) * 1024);
+    // One atomic update: waking the queue per field would start work against a
+    // half-applied configuration and then have to hold it back again.
+    transfer_scheduler().apply_settings(
+        config.sftp_max_concurrent_transfers as usize,
+        config.sftp_transfer_parallelism as usize,
+        crate::sftp::view::transfer::TransferDirectionPreference::from_config_str(
+            &config.sftp_transfer_direction_preference,
+        ),
+    );
 }
 
 /// What a command that works on the tab's host needs to reach it.

@@ -83,6 +83,8 @@ fn all_default_and_normalized_fields_match_the_platform_oracle() {
     // Added after the frozen P1-11c TypeScript oracle snapshot.
     expected["sftp_delete_command_threshold"] =
         json!(limits::DEFAULT_SFTP_DELETE_COMMAND_THRESHOLD);
+    expected["sftp_max_concurrent_transfers"] = json!(2);
+    expected["sftp_transfer_direction_preference"] = json!("balanced");
     if !cfg!(windows) {
         expected["secret_storage_mode"] = json!("hybrid");
     }

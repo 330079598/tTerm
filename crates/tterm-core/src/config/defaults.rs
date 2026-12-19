@@ -159,6 +159,14 @@ pub(super) fn default_sftp_transfer_parallelism() -> u16 {
     4
 }
 
+pub(super) fn default_sftp_max_concurrent_transfers() -> u16 {
+    2
+}
+
+pub(super) fn default_sftp_transfer_direction_preference() -> String {
+    "balanced".to_string()
+}
+
 /// How many queued deletes an SFTP delete batches into one recursive server
 /// command instead of removing entry by entry.
 pub(super) fn default_sftp_delete_command_threshold() -> u32 {
@@ -301,6 +309,8 @@ impl Default for AppConfig {
             terminal_log_retention_days: 0,
             terminal_log_max_total_mb: 0,
             sftp_transfer_parallelism: default_sftp_transfer_parallelism(),
+            sftp_max_concurrent_transfers: default_sftp_max_concurrent_transfers(),
+            sftp_transfer_direction_preference: default_sftp_transfer_direction_preference(),
             sftp_upload_limit_kib: 0,
             sftp_download_limit_kib: 0,
             sftp_delete_command_threshold: default_sftp_delete_command_threshold(),

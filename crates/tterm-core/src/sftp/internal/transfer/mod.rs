@@ -42,6 +42,7 @@ mod files;
 mod lanes;
 pub mod rate_limit;
 mod run;
+pub mod scheduler;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_server;
 #[cfg(test)]

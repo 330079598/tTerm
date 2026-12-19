@@ -210,6 +210,13 @@ pub struct AppConfig {
     pub terminal_log_max_total_mb: u32,
     #[serde(default = "defaults::default_sftp_transfer_parallelism")]
     pub sftp_transfer_parallelism: u16,
+    /// Maximum concurrent SFTP file transfers allowed per tab.
+    #[serde(default = "defaults::default_sftp_max_concurrent_transfers")]
+    pub sftp_max_concurrent_transfers: u16,
+    /// Preferred transfer direction when choosing queued files: `"balanced"`,
+    /// `"upload_first"`, or `"download_first"`.
+    #[serde(default = "defaults::default_sftp_transfer_direction_preference")]
+    pub sftp_transfer_direction_preference: String,
     /// SFTP upload bandwidth cap in KiB/s shared by all transfers; 0 = none.
     #[serde(default)]
     pub sftp_upload_limit_kib: u32,

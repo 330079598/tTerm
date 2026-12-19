@@ -145,4 +145,24 @@ mod tests {
         assert_eq!(config.ui_style, "islands");
         assert_eq!(config.secret_storage_mode, "system");
     }
+
+    #[test]
+    fn transfer_direction_preference_and_concurrency_survive_normalization() {
+        for (stored, expected) in [
+            (None, "balanced"),
+            (Some("upload_first"), "upload_first"),
+            (Some("download_first"), "download_first"),
+            (Some("balanced"), "balanced"),
+            (Some("invalid"), "balanced"),
+        ] {
+            let mut value = json!({"theme": "default", "sftp_max_concurrent_transfers": 4});
+            if let Some(stored) = stored {
+                value["sftp_transfer_direction_preference"] = json!(stored);
+            }
+            let loaded: AppConfig = serde_json::from_value(value).unwrap();
+            let config = normalize_loaded_config(&loaded).unwrap();
+            assert_eq!(config.sftp_transfer_direction_preference, expected);
+            assert_eq!(config.sftp_max_concurrent_transfers, 4);
+        }
+    }
 }

@@ -45,6 +45,57 @@ impl TransferStatus {
     }
 }
 
+/// Queue priority for a file transfer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TransferPriority {
+    /// Standard FIFO scheduling order.
+    #[default]
+    Normal,
+    /// Promoted ahead of normal queued transfers.
+    High,
+}
+
+/// Which transfer direction the queue prefers when picking the next waiting file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TransferDirectionPreference {
+    /// Schedule uploads and downloads strictly by priority and arrival order.
+    #[default]
+    Balanced,
+    /// Prefer queued uploads over queued downloads of the same priority.
+    UploadFirst,
+    /// Prefer queued downloads over queued uploads of the same priority.
+    DownloadFirst,
+}
+
+impl TransferDirectionPreference {
+    /// Cycles through the three scheduling preferences.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Balanced => Self::UploadFirst,
+            Self::UploadFirst => Self::DownloadFirst,
+            Self::DownloadFirst => Self::Balanced,
+        }
+    }
+
+    /// Stable config value stored in `config.json`.
+    pub fn as_config_str(self) -> &'static str {
+        match self {
+            Self::Balanced => "balanced",
+            Self::UploadFirst => "upload_first",
+            Self::DownloadFirst => "download_first",
+        }
+    }
+
+    /// Parses a stored config value, defaulting unknown strings to [`Self::Balanced`].
+    pub fn from_config_str(value: &str) -> Self {
+        match value.trim() {
+            "upload_first" => Self::UploadFirst,
+            "download_first" => Self::DownloadFirst,
+            _ => Self::Balanced,
+        }
+    }
+}
+
 /// What the transfers being summed up move: one direction, or more than one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransferKind {

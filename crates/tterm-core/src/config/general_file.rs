@@ -15,11 +15,13 @@ use serde_json::value::{RawValue, to_raw_value};
 use super::AppConfig;
 use super::atomic::atomic_write;
 use super::limits::{
-    MAX_BANDWIDTH_LIMIT_KIB, SFTP_DELETE_COMMAND_THRESHOLD_RANGE, SFTP_TRANSFER_PARALLELISM_RANGE,
+    MAX_BANDWIDTH_LIMIT_KIB, SFTP_DELETE_COMMAND_THRESHOLD_RANGE,
+    SFTP_MAX_CONCURRENT_TRANSFERS_RANGE, SFTP_TRANSFER_PARALLELISM_RANGE,
 };
 use super::paths::ensure_config_dir;
 use crate::config::sftp_start_directory::{SftpStartDirectory, normalize_sftp_start_directory};
 use crate::i18n::language::Language;
+use crate::sftp::view::transfer::TransferDirectionPreference;
 use tterm_terminal::js_text::js_trim;
 
 /// One top-level config file field, kept as raw JSON so a value this version
@@ -46,9 +48,15 @@ pub struct GeneralSettingsEdit {
     /// What a saved change to a file opened in another program does: `"ask"`
     /// before uploading it, or `"auto"` at once.
     pub sftp_external_upload: Option<String>,
-    /// The number of SFTP channels a resumable transfer may use, clamped to
+    /// The number of SFTP channels a tab's transfers share, clamped to
     /// [`SFTP_TRANSFER_PARALLELISM_RANGE`].
     pub sftp_transfer_parallelism: Option<u16>,
+    /// Maximum concurrent SFTP file transfers per tab, clamped to
+    /// [`SFTP_MAX_CONCURRENT_TRANSFERS_RANGE`].
+    pub sftp_max_concurrent_transfers: Option<u16>,
+    /// Preferred queued transfer direction (`"balanced"`, `"upload_first"`, or
+    /// `"download_first"`).
+    pub sftp_transfer_direction_preference: Option<String>,
     /// The combined upload cap in KiB/s, clamped to
     /// `0..=MAX_BANDWIDTH_LIMIT_KIB`; 0 is unlimited.
     pub sftp_upload_limit_kib: Option<u32>,
@@ -104,6 +112,15 @@ impl GeneralSettingsEdit {
         }
         if let Some(parallelism) = self.sftp_transfer_parallelism {
             config.sftp_transfer_parallelism = clamp_parallelism(parallelism);
+        }
+        if let Some(max_concurrent) = self.sftp_max_concurrent_transfers {
+            config.sftp_max_concurrent_transfers = clamp_max_concurrent_transfers(max_concurrent);
+        }
+        if let Some(preference) = self.sftp_transfer_direction_preference.as_deref() {
+            config.sftp_transfer_direction_preference =
+                TransferDirectionPreference::from_config_str(preference)
+                    .as_config_str()
+                    .to_owned();
         }
         if let Some(limit) = self.sftp_upload_limit_kib {
             config.sftp_upload_limit_kib = clamp_bandwidth_limit(limit);
@@ -171,6 +188,20 @@ impl GeneralSettingsEdit {
                 fields,
                 "sftp_transfer_parallelism",
                 &clamp_parallelism(parallelism),
+            )?;
+        }
+        if let Some(max_concurrent) = self.sftp_max_concurrent_transfers {
+            insert(
+                fields,
+                "sftp_max_concurrent_transfers",
+                &clamp_max_concurrent_transfers(max_concurrent),
+            )?;
+        }
+        if let Some(preference) = self.sftp_transfer_direction_preference.as_deref() {
+            insert(
+                fields,
+                "sftp_transfer_direction_preference",
+                TransferDirectionPreference::from_config_str(preference).as_config_str(),
             )?;
         }
         if let Some(limit) = self.sftp_upload_limit_kib {
@@ -298,6 +329,13 @@ fn clamp_parallelism(value: u16) -> u16 {
     )
 }
 
+fn clamp_max_concurrent_transfers(value: u16) -> u16 {
+    value.clamp(
+        *SFTP_MAX_CONCURRENT_TRANSFERS_RANGE.start(),
+        *SFTP_MAX_CONCURRENT_TRANSFERS_RANGE.end(),
+    )
+}
+
 /// The bandwidth cap an edit asks for, kept within the supported maximum.
 fn clamp_bandwidth_limit(value: u32) -> u32 {
     value.min(MAX_BANDWIDTH_LIMIT_KIB)
@@ -391,6 +429,8 @@ mod tests {
                 sftp_paste_upload_enabled: Some(true),
                 sftp_external_upload: Some("auto".to_string()),
                 sftp_transfer_parallelism: Some(8),
+                sftp_max_concurrent_transfers: Some(4),
+                sftp_transfer_direction_preference: Some("upload_first".to_string()),
                 sftp_upload_limit_kib: Some(512),
                 sftp_download_limit_kib: Some(0),
                 sftp_delete_command_threshold: Some(400),
@@ -414,6 +454,8 @@ mod tests {
         assert!(reloaded.sftp_paste_upload_enabled);
         assert_eq!(reloaded.sftp_external_upload, "auto");
         assert_eq!(reloaded.sftp_transfer_parallelism, 8);
+        assert_eq!(reloaded.sftp_max_concurrent_transfers, 4);
+        assert_eq!(reloaded.sftp_transfer_direction_preference, "upload_first");
         assert_eq!(reloaded.sftp_upload_limit_kib, 512);
         assert_eq!(reloaded.sftp_download_limit_kib, 0);
         assert_eq!(reloaded.sftp_delete_command_threshold, 400);

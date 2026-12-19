@@ -176,6 +176,8 @@ fn general_fields_changed(before: &AppConfig, after: &AppConfig) -> bool {
         || before.sftp_paste_upload_enabled != after.sftp_paste_upload_enabled
         || before.sftp_external_upload != after.sftp_external_upload
         || before.sftp_transfer_parallelism != after.sftp_transfer_parallelism
+        || before.sftp_max_concurrent_transfers != after.sftp_max_concurrent_transfers
+        || before.sftp_transfer_direction_preference != after.sftp_transfer_direction_preference
         || before.sftp_upload_limit_kib != after.sftp_upload_limit_kib
         || before.sftp_download_limit_kib != after.sftp_download_limit_kib
         || before.sftp_delete_command_threshold != after.sftp_delete_command_threshold

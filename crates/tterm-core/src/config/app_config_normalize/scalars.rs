@@ -2,6 +2,7 @@
 
 use super::{normalize_terminal_line_height, normalize_ui_scale_percent};
 use crate::config::{AppConfig, limits, sftp_start_directory::normalize_sftp_start_directory};
+use crate::sftp::view::transfer::TransferDirectionPreference;
 use crate::ssh::secret_store::types::SecretStorageMode;
 use serde_json::Value;
 use tterm_terminal::{js_text::js_trim, theme::js::js_round};
@@ -76,6 +77,10 @@ pub(super) fn choices(config: &mut AppConfig, input: &Value) {
         normalize_sftp_start_directory(input["sftp_start_directory"].as_str())
             .map_or("last", |id| id.as_str())
             .to_owned();
+    config.sftp_transfer_direction_preference =
+        TransferDirectionPreference::from_config_str(text("sftp_transfer_direction_preference"))
+            .as_config_str()
+            .to_owned();
     for (key, field) in [
         ("theme_light", &mut config.theme_light),
         ("theme_dark", &mut config.theme_dark),
@@ -129,6 +134,10 @@ pub(super) fn numbers(config: &mut AppConfig, input: &Value) {
     ranged!(
         sftp_transfer_parallelism,
         limits::SFTP_TRANSFER_PARALLELISM_RANGE
+    );
+    ranged!(
+        sftp_max_concurrent_transfers,
+        limits::SFTP_MAX_CONCURRENT_TRANSFERS_RANGE
     );
     rounded!(sftp_upload_limit_kib, 0, limits::MAX_BANDWIDTH_LIMIT_KIB);
     rounded!(sftp_download_limit_kib, 0, limits::MAX_BANDWIDTH_LIMIT_KIB);

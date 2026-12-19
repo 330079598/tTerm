@@ -25,9 +25,10 @@ pub const TERMINAL_LOG_MAX_RETENTION_DAYS: u32 = 3_650;
 pub const TERMINAL_LOG_MAX_TOTAL_MB: u32 = 1024 * 1024;
 /// Maximum SFTP rate in KiB per second.
 pub const MAX_BANDWIDTH_LIMIT_KIB: u32 = 10 * 1024 * 1024;
-/// Accepted counts of SFTP transfer channels per resumable transfer; 1 keeps
-/// a transfer sequential.
+/// Accepted counts of SFTP transfer channels per tab; 1 keeps transfers sequential.
 pub const SFTP_TRANSFER_PARALLELISM_RANGE: RangeInclusive<u16> = 1..=16;
+/// Accepted counts of concurrent SFTP file transfers per tab.
+pub const SFTP_MAX_CONCURRENT_TRANSFERS_RANGE: RangeInclusive<u16> = 1..=8;
 /// Queue size at which an SFTP delete asks the server to remove a tree with
 /// one recursive command instead of deleting each entry itself.
 pub const DEFAULT_SFTP_DELETE_COMMAND_THRESHOLD: u32 = 300;

@@ -94,8 +94,10 @@ pub(crate) struct GeneralValues {
     pub(crate) sftp_paste_upload: bool,
     /// Whether saving a file opened in another program uploads it at once.
     pub(crate) sftp_external_upload_auto: bool,
-    /// The number of SFTP channels a resumable transfer may use.
+    /// The per-tab SFTP channel budget shared across active transfers.
     pub(crate) sftp_transfer_parallelism: u16,
+    /// Maximum concurrent SFTP file transfers per tab.
+    pub(crate) sftp_max_concurrent_transfers: u16,
     /// The combined upload cap in KiB/s; 0 is unlimited.
     pub(crate) sftp_upload_limit_kib: u32,
     /// The combined download cap in KiB/s; 0 is unlimited.
@@ -132,6 +134,7 @@ impl From<&AppConfig> for GeneralValues {
             sftp_paste_upload: config.sftp_paste_upload_enabled,
             sftp_external_upload_auto: config.sftp_external_upload == "auto",
             sftp_transfer_parallelism: config.sftp_transfer_parallelism,
+            sftp_max_concurrent_transfers: config.sftp_max_concurrent_transfers,
             sftp_upload_limit_kib: config.sftp_upload_limit_kib,
             sftp_download_limit_kib: config.sftp_download_limit_kib,
             sftp_delete_command_threshold: config.sftp_delete_command_threshold,
