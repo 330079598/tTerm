@@ -11,7 +11,10 @@ use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, FontWeight, Hsla, Role, SharedString, Stateful, div, px, svg};
+use gpui_kit::{
+    App, Context, Div, FontWeight, Hsla, Role, SharedString, Stateful, TestSupportExt as _, div,
+    px, svg,
+};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::i18n::keys;
@@ -405,7 +408,8 @@ impl Prototype {
                     .truncate()
                     .text_size(px(10.0))
                     .text_color(palette.muted)
-                    .child(detail),
+                    .child(detail)
+                    .test_support(),
             );
         }
         div()
@@ -498,7 +502,7 @@ impl Prototype {
                 cx,
                 keys::sftp::SESSION_JUMP_COUNT,
                 Some(jumps),
-                &[("count", ArgumentValue::Number(jumps as f64))],
+                &[],
             ));
         }
         if let Some(latency) = latency {
@@ -524,12 +528,7 @@ impl Prototype {
         let mut actions = div().flex_none().flex().items_center().gap(px(2.0));
         if jumps > 0 {
             let route_label: SharedString = self
-                .header_text_with(
-                    cx,
-                    keys::sftp::SESSION_JUMP_ROUTE,
-                    Some(jumps),
-                    &[("count", ArgumentValue::Number(jumps as f64))],
-                )
+                .header_text_with(cx, keys::sftp::SESSION_JUMP_ROUTE, Some(jumps), &[])
                 .into();
             let route_tooltip = route_label.clone();
             actions = actions.child(
@@ -548,7 +547,8 @@ impl Prototype {
                         Tooltip::new(route_tooltip.clone()).build(window, cx)
                     })
                     .child(icon(ROUTE, palette.muted, 13.0))
-                    .child(format!("{jumps}")),
+                    .child(format!("{jumps}"))
+                    .test_support(),
             );
         }
         let reconnect_label = self.header_text(cx, keys::sftp::SESSION_RECONNECT);

@@ -1,11 +1,12 @@
 //! The SSH strip's progress label over a live workspace window.
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     Bounds, Entity, Hsla, Modifiers, Pixels, Rgba as GpuiRgba, TestAppContext, VisualTestContext,
     point, px,
 };
 use tterm_core::config::AppConfig;
+use tterm_core::core::session::types::JumpHostOptions;
 use tterm_core::events::AppEvent;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::workspace::tab::TabConnection;
@@ -324,6 +325,75 @@ fn a_visible_pane_behind_the_focused_one_follows_the_connection(cx: &mut TestApp
                 drawn(visual, label),
                 "the pane without the keyboard still repaints its strip"
             );
+        },
+    );
+}
+
+fn jump_host(host: &str) -> JumpHostOptions {
+    JumpHostOptions {
+        host: Some(host.to_string()),
+        port: Some(22),
+        username: Some("bastion".to_string()),
+        password: None,
+        auth_method: None,
+        private_key_path: None,
+        private_key_passphrase: None,
+        certificate_path: None,
+        profile_id: None,
+    }
+}
+
+#[gpui_kit::test]
+fn jump_host_labels_translate_with_plural_count(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        quiet_child(),
+        AppConfig::default(),
+        |root, visual, _services| {
+            let mut single_hop = ssh_options(None);
+            single_hop.jump_hosts = vec![jump_host("bastion-1.example")];
+            mark_ssh(visual, &root, 1, single_hop);
+            visual.update(|window, cx| {
+                window.render_frame(cx);
+                assert!(
+                    window.find_by_label("1 jump").visible(),
+                    "one jump host formats the singular count label"
+                );
+                assert!(
+                    window.find_by_label("1 jump host route").visible(),
+                    "one jump host formats the route badge label"
+                );
+                assert!(
+                    window
+                        .try_find_by_label("sessionHeader.jumpCount")
+                        .is_none(),
+                    "the jump count does not fall back to its raw catalogue key"
+                );
+                assert!(
+                    window
+                        .try_find_by_label("sessionHeader.jumpRoute")
+                        .is_none(),
+                    "the jump route does not fall back to its raw catalogue key"
+                );
+            });
+
+            let mut two_hops = ssh_options(None);
+            two_hops.jump_hosts = vec![
+                jump_host("bastion-1.example"),
+                jump_host("bastion-2.example"),
+            ];
+            mark_ssh(visual, &root, 1, two_hops);
+            visual.update(|window, cx| {
+                window.render_frame(cx);
+                assert!(
+                    window.find_by_label("2 jumps").visible(),
+                    "multiple jump hosts format the plural count label"
+                );
+                assert!(
+                    window.find_by_label("2 jump host route").visible(),
+                    "multiple jump hosts format the route badge label"
+                );
+            });
         },
     );
 }
