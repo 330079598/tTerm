@@ -10,7 +10,7 @@ use gpui_kit::{
     Context, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     Window, px,
 };
-use tterm_terminal::{grid::GridPoint, selection::Side, terminal::Scroll};
+use tterm_terminal::{grid::GridPoint, selection::Side};
 
 #[derive(Default)]
 pub(super) struct PointerState {
@@ -18,6 +18,12 @@ pub(super) struct PointerState {
     selecting: bool,
     reported_press: bool,
     last_cell: Option<GridPoint>,
+    /// The grab offset in logical pixels from the thumb's top edge while a
+    /// scrollbar drag is active.
+    ///
+    /// Keeping the distance the pointer took the thumb at stops a drag from
+    /// snapping the thumb under the cursor on the next move.
+    scrollbar_drag: Option<f32>,
 }
 
 impl PointerState {
@@ -27,6 +33,15 @@ impl PointerState {
     /// shared handler tells a fresh move from a drag.
     pub(super) fn is_pressed(&self) -> bool {
         self.held.is_some()
+    }
+
+    /// Whether the pointer is dragging the scrollbar thumb.
+    ///
+    /// A scrollbar drag never sets `held`, because the gutter is outside the
+    /// grid and must not start a selection or a mouse report, so callers that
+    /// freeze hover or smooth scrolling ask about it separately.
+    pub(super) fn is_dragging_scrollbar(&self) -> bool {
+        self.scrollbar_drag.is_some()
     }
 }
 
@@ -92,6 +107,103 @@ impl TerminalView {
         ))
     }
 
+    /// Starts a scrollbar drag when a press lands in the gutter.
+    ///
+    /// A press on the thumb keeps the distance the pointer took it at, so the
+    /// thumb follows the pointer instead of jumping under it. A press on the
+    /// empty track is a request to bring the thumb there, so that one jumps
+    /// immediately and the drag continues from its center.
+    fn try_start_scrollbar_drag(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
+        if event.button != MouseButton::Left {
+            return false;
+        }
+        let Some(frame) = self.last_frame.as_ref() else {
+            return false;
+        };
+        let Some(scrollbar_bounds) = self.scrollbar_bounds() else {
+            return false;
+        };
+        let Some(origin) = self.input_origin else {
+            return false;
+        };
+        let gutter_starts_at =
+            origin.x + px(frame.grid().columns as f32 * frame.metrics.cell_width);
+        if scrollbar_bounds.size.width < px(SCROLLBAR_WIDTH)
+            || event.position.x < gutter_starts_at
+            || event.position.x >= scrollbar_bounds.right()
+            || event.position.y < scrollbar_bounds.origin.y
+            || event.position.y >= scrollbar_bounds.bottom()
+            || frame.snapshot.history_size() == 0
+        {
+            return false;
+        }
+        // The frame's snapshot is released before the drag mutates the view, so
+        // the geometry is built from copies of the values it needs.
+        let screen_lines = frame.snapshot.grid().screen_lines;
+        let history_size = frame.snapshot.history_size();
+        let display_offset = frame.snapshot.display_offset();
+        let y = (event.position.y - scrollbar_bounds.origin.y).as_f32();
+        let geometry = ScrollbarGeometry::new(
+            scrollbar_bounds.size.height.as_f32(),
+            screen_lines,
+            history_size,
+            display_offset,
+        );
+        self.cancel_smooth(cx);
+        if geometry.contains_thumb(y) {
+            self.pointer.scrollbar_drag = Some((y - geometry.top).clamp(0.0, geometry.thumb));
+        } else {
+            let grab_offset = geometry.thumb / 2.0;
+            let target = geometry.offset_at_grab(y, grab_offset, history_size);
+            self.pointer.scrollbar_drag = Some(grab_offset);
+            if self.terminal.scroll_to_offset(target) {
+                self.invalidate(cx);
+            }
+        }
+        cx.stop_propagation();
+        true
+    }
+
+    /// Continues a scrollbar drag, mapping the pointer row back to an offset.
+    ///
+    /// Every move carries the absolute pointer position, so the offset is
+    /// recomputed rather than accumulated and the thumb can never drift away
+    /// from the pointer when the platform coalesces or reorders moves.
+    fn update_scrollbar_drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
+        let Some(grab_offset) = self.pointer.scrollbar_drag else {
+            return false;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            // A release outside the native window may never be delivered, so
+            // the first move without the button ends the drag and lets the
+            // normal hover and selection handling resume from here.
+            self.pointer.scrollbar_drag = None;
+            return false;
+        }
+        self.cancel_smooth(cx);
+        let Some(frame) = self.last_frame.as_ref() else {
+            return true;
+        };
+        let Some(scrollbar_bounds) = self.scrollbar_bounds() else {
+            return true;
+        };
+        let screen_lines = frame.snapshot.grid().screen_lines;
+        let history_size = frame.snapshot.history_size();
+        let display_offset = frame.snapshot.display_offset();
+        let geometry = ScrollbarGeometry::new(
+            scrollbar_bounds.size.height.as_f32(),
+            screen_lines,
+            history_size,
+            display_offset,
+        );
+        let y = (event.position.y - scrollbar_bounds.origin.y).as_f32();
+        let target = geometry.offset_at_grab(y, grab_offset, history_size);
+        if self.terminal.scroll_to_offset(target) {
+            self.invalidate(cx);
+        }
+        true
+    }
+
     pub(super) fn on_pointer_down(
         &mut self,
         event: &MouseDownEvent,
@@ -101,33 +213,7 @@ impl TerminalView {
         // Hit-test the frame before cancelling, so a click lands on the row
         // that was actually painted at the pointer position.
         let hit = self.pointer_cell(event.position);
-        if let Some(frame) = self.last_frame.as_ref()
-            && let Some(scrollbar_bounds) = self.scrollbar_bounds()
-            && scrollbar_bounds.size.width >= gpui_kit::px(SCROLLBAR_WIDTH)
-            && let Some(origin) = self.input_origin
-            && event.position.x
-                >= origin.x + gpui_kit::px(frame.grid().columns as f32 * frame.metrics.cell_width)
-            && event.position.x < scrollbar_bounds.right()
-            && event.position.y >= scrollbar_bounds.origin.y
-            && event.position.y < scrollbar_bounds.bottom()
-            && frame.snapshot.history_size() > 0
-        {
-            let track = scrollbar_bounds.size.height.as_f32();
-            let geometry = ScrollbarGeometry::new(
-                track,
-                frame.snapshot.grid().screen_lines,
-                frame.snapshot.history_size(),
-                frame.snapshot.display_offset(),
-            );
-            let y = (event.position.y - scrollbar_bounds.origin.y).as_f32();
-            let target = geometry.offset_at(y, frame.snapshot.history_size());
-            let current = frame.snapshot.display_offset();
-            self.cancel_smooth(cx);
-            self.terminal
-                .scroll(Scroll::Delta(target as i32 - current as i32));
-            self.scrollbar_drag = true;
-            self.invalidate(cx);
-            cx.stop_propagation();
+        if self.try_start_scrollbar_drag(event, cx) {
             return;
         }
         let Some(button) = protocol_button(event.button) else {
@@ -230,29 +316,11 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pointer.is_pressed() || self.scrollbar_drag {
-            self.cancel_smooth(cx);
-        }
-        if self.scrollbar_drag {
-            if let Some(frame) = self.last_frame.as_ref()
-                && let Some(scrollbar_bounds) = self.scrollbar_bounds()
-            {
-                let geometry = ScrollbarGeometry::new(
-                    scrollbar_bounds.size.height.as_f32(),
-                    frame.snapshot.grid().screen_lines,
-                    frame.snapshot.history_size(),
-                    frame.snapshot.display_offset(),
-                );
-                let y = (event.position.y - scrollbar_bounds.origin.y).as_f32();
-                let target = geometry.offset_at(y, frame.snapshot.history_size());
-                let current = frame.snapshot.display_offset();
-                if target != current {
-                    self.terminal
-                        .scroll(Scroll::Delta(target as i32 - current as i32));
-                    self.invalidate(cx);
-                }
-            }
+        if self.update_scrollbar_drag(event, cx) {
             return;
+        }
+        if self.pointer.is_pressed() {
+            self.cancel_smooth(cx);
         }
         // A release outside the native window may not be delivered. Recover
         // from the platform's button state when the pointer returns instead.
@@ -311,8 +379,8 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.scrollbar_drag {
-            self.scrollbar_drag = false;
+        if event.button == MouseButton::Left && self.pointer.scrollbar_drag.is_some() {
+            self.pointer.scrollbar_drag = None;
             cx.stop_propagation();
             return;
         }

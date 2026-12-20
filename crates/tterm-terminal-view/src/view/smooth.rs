@@ -258,7 +258,7 @@ impl TerminalView {
             || bounds_changed
             || !self.visible
             || self.pointer.is_pressed()
-            || self.scrollbar_drag
+            || self.pointer.is_dragging_scrollbar()
             || self.composition.active()
             || self.ime_confirm
             || self.preedit.is_some()

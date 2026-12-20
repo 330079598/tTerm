@@ -5,9 +5,10 @@
 //! the frame the view prepared, not a separately constructed snapshot.
 
 use super::input_tests::Harness;
+use super::scrollbar::ScrollbarGeometry;
 use gpui_kit::{
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent,
-    TestAppContext, point, px,
+    AppContext as _, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ScrollDelta, ScrollEvent, TestAppContext, point, px,
 };
 
 const CAPACITY: usize = 6;
@@ -112,6 +113,40 @@ fn track_position(
         let x = metrics.cell_width * frame.grid().columns as f32 + 5.0;
         point(origin.x + px(x), scrollbar.origin.y + px(y))
     })
+}
+
+fn scrollbar_geometry(h: &Harness, cx: &mut TestAppContext) -> ScrollbarGeometry {
+    h.view.read_with(cx, |view, _| {
+        let frame = view.last_frame.as_ref().expect("a prepared frame");
+        let scrollbar = view.scrollbar_bounds().expect("a scrollbar rectangle");
+        ScrollbarGeometry::new(
+            scrollbar.size.height.as_f32(),
+            frame.snapshot.grid().screen_lines,
+            frame.snapshot.history_size(),
+            frame.snapshot.display_offset(),
+        )
+    })
+}
+
+fn dispatch_left_moves(
+    h: &Harness,
+    cx: &mut TestAppContext,
+    positions: &[gpui_kit::Point<gpui_kit::Pixels>],
+) {
+    cx.update_window(h.window, |_, window, cx| {
+        for position in positions {
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position: *position,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+        }
+    })
+    .expect("dispatch coalesced pointer moves");
 }
 
 fn wheel(h: &Harness, cx: &mut TestAppContext, pixels: f32) {
@@ -240,11 +275,11 @@ fn output_while_scrolled_keeps_the_anchor_until_it_is_evicted(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn dragging_the_scrollbar_reaches_the_history_bounds(cx: &mut TestAppContext) {
-    let h = Harness::with_scrollback(cx, 30);
-    fill(&h, cx, 100);
+    let h = Harness::with_scrollback(cx, 120);
+    fill(&h, cx, 250);
     let bottom = visible_text(&h, cx);
     let history = history_size(&h, cx);
-    assert_eq!(history, 30);
+    assert_eq!(history, 120);
     let track = h.view.read_with(cx, |view, _| {
         let frame = view.last_frame.as_ref().expect("a prepared frame");
         let metrics = view.geometry.expect("prepared metrics");
@@ -398,5 +433,166 @@ fn clearing_the_viewport_or_alternate_screen_is_not_clearing_main_history(cx: &m
     assert!(
         visible_text(&h, cx).iter().any(|line| line == "line-199"),
         "the main history still holds its newest output"
+    );
+}
+
+#[gpui_kit::test]
+fn coalesced_scrollbar_drag_moves_in_one_frame_do_not_oscillate(cx: &mut TestAppContext) {
+    let h = Harness::with_scrollback(cx, 200);
+    fill(&h, cx, 350);
+    let geometry = scrollbar_geometry(&h, cx);
+    let history = history_size(&h, cx);
+    let start_y = geometry.top + geometry.thumb / 2.0;
+    let grab = start_y - geometry.top;
+    let start = track_position(&h, cx, start_y);
+    mouse_down(&h, cx, start);
+
+    let first_ys: Vec<f32> = [15.0, 30.0, 45.0, 60.0]
+        .into_iter()
+        .map(|step| (start_y - step).max(0.0))
+        .collect();
+    let first_positions: Vec<_> = first_ys
+        .iter()
+        .map(|&y| track_position(&h, cx, y))
+        .collect();
+    dispatch_left_moves(&h, cx, &first_positions);
+    h.draw(cx);
+    let first_offset = display_offset(&h, cx) as i32;
+    let y1 = *first_ys.last().expect("a last move");
+    let first_target = geometry.offset_at_grab(y1, grab, history) as i32;
+    assert!(
+        (first_offset - first_target).abs() <= 1,
+        "a coalesced burst lands on the offset of its last move: {first_offset} vs {first_target}"
+    );
+
+    let second_ys: Vec<f32> = [75.0, 90.0, 105.0, 120.0]
+        .into_iter()
+        .map(|step| (start_y - step).max(0.0))
+        .collect();
+    let second_positions: Vec<_> = second_ys
+        .iter()
+        .map(|&y| track_position(&h, cx, y))
+        .collect();
+    dispatch_left_moves(&h, cx, &second_positions);
+    h.draw(cx);
+    let second_offset = display_offset(&h, cx) as i32;
+    let y2 = *second_ys.last().expect("a last move");
+    let second_target = geometry.offset_at_grab(y2, grab, history) as i32;
+    assert!(
+        second_offset > first_offset,
+        "each upward burst advances the offset instead of oscillating: {first_offset} then {second_offset}"
+    );
+    assert!(
+        (second_offset - second_target).abs() <= 1,
+        "the second burst lands on the offset of its last move: {second_offset} vs {second_target}"
+    );
+    let end = track_position(&h, cx, y2);
+    mouse_up(&h, cx, end);
+}
+
+#[gpui_kit::test]
+fn pressing_on_the_thumb_preserves_the_grab_point_without_jumping(cx: &mut TestAppContext) {
+    let h = Harness::with_scrollback(cx, 40);
+    fill(&h, cx, 150);
+    let geometry = scrollbar_geometry(&h, cx);
+    let history = history_size(&h, cx);
+    let start_y = geometry.top + 2.0;
+    let grab = start_y - geometry.top;
+
+    let start = track_position(&h, cx, start_y);
+    mouse_down(&h, cx, start);
+    h.draw(cx);
+    assert_eq!(
+        display_offset(&h, cx),
+        0,
+        "a press on the thumb keeps the offset instead of jumping"
+    );
+
+    let end_y = (start_y - 30.0).max(0.0);
+    let end = track_position(&h, cx, end_y);
+    mouse_move(&h, cx, end);
+    h.draw(cx);
+    let offset = display_offset(&h, cx) as i32;
+    let target = geometry.offset_at_grab(end_y, grab, history) as i32;
+    assert!(
+        (offset - target).abs() <= 1,
+        "the thumb keeps the grab point while dragging: {offset} vs {target}"
+    );
+    mouse_up(&h, cx, end);
+}
+
+#[gpui_kit::test]
+fn non_left_click_and_off_window_release_do_not_stick_scrollbar_drag(cx: &mut TestAppContext) {
+    let h = Harness::with_scrollback(cx, 120);
+    fill(&h, cx, 250);
+    let geometry = scrollbar_geometry(&h, cx);
+
+    let right_down = track_position(&h, cx, 4.0);
+    h.event(
+        cx,
+        MouseDownEvent {
+            button: MouseButton::Right,
+            position: right_down,
+            click_count: 1,
+            modifiers: Modifiers::default(),
+            ..Default::default()
+        },
+    );
+    let right_move = track_position(&h, cx, 100.0);
+    h.event(
+        cx,
+        MouseMoveEvent {
+            position: right_move,
+            pressed_button: Some(MouseButton::Right),
+            modifiers: Modifiers::default(),
+        },
+    );
+    h.draw(cx);
+    assert_eq!(
+        display_offset(&h, cx),
+        0,
+        "a right button never starts a scrollbar drag"
+    );
+
+    let left_down = track_position(&h, cx, 4.0);
+    mouse_down(&h, cx, left_down);
+    h.draw(cx);
+    assert_eq!(
+        display_offset(&h, cx),
+        120,
+        "a left press on the empty track jumps to the oldest line"
+    );
+
+    let bottom = geometry.track - 2.0;
+    let bottom_position = track_position(&h, cx, bottom);
+
+    h.event(
+        cx,
+        MouseMoveEvent {
+            position: bottom_position,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        },
+    );
+    h.draw(cx);
+    assert_eq!(
+        display_offset(&h, cx),
+        120,
+        "a move without the left button ends the drag where it was"
+    );
+
+    h.event(
+        cx,
+        MouseMoveEvent {
+            position: bottom_position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        },
+    );
+    h.draw(cx);
+    assert_eq!(
+        display_offset(&h, cx),
+        120,
+        "a move that claims a button never started cannot resume the drag"
     );
 }

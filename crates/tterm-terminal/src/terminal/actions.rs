@@ -143,4 +143,32 @@ impl Terminal {
         text.push('\n');
         text
     }
+
+    /// Sets the viewport's display offset directly under the model lock.
+    ///
+    /// A pointer drag can deliver several moves between two frames, and every
+    /// move is a relative scroll. Comparing the requested offset with the one
+    /// the grid holds right now, rather than with the frame the view last
+    /// drew, stops those moves from stacking stale deltas and leaving the
+    /// viewport somewhere the pointer never was.
+    pub fn scroll_to_offset(&self, offset: usize) -> bool {
+        let mut state = self.state.lock();
+        let history = state.term.history_size();
+        let target = offset.min(history);
+        let current = state.term.grid().display_offset();
+        if target == current {
+            return false;
+        }
+        let scroll = if target == 0 {
+            AnsiScroll::Bottom
+        } else if target == history {
+            AnsiScroll::Top
+        } else {
+            let delta =
+                (target as i64 - current as i64).clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+            AnsiScroll::Delta(delta as i32)
+        };
+        state.term.scroll_display(scroll);
+        true
+    }
 }

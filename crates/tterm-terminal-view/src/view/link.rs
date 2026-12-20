@@ -370,7 +370,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         self.link.set_modifiers(event.modifiers);
-        if self.pointer.is_pressed() || self.scrollbar_drag {
+        if self.pointer.is_pressed() || self.pointer.is_dragging_scrollbar() {
             return;
         }
         let cell = self.link.pointer_cell();

@@ -67,15 +67,35 @@ impl ScrollbarGeometry {
         Some((self.track - 1.0).max(0.0) * line as f32 / total_lines as f32)
     }
 
-    /// Converts a pointer position within the track to a display offset.
-    pub fn offset_at(&self, pointer_y: f32, history_size: usize) -> usize {
+    /// Reports whether `pointer_y` lands on the thumb.
+    ///
+    /// Both edges count as inside, so a press that lands exactly on the drawn
+    /// boundary starts a drag instead of jumping the view.
+    pub fn contains_thumb(&self, pointer_y: f32) -> bool {
+        pointer_y >= self.top && pointer_y <= self.top + self.thumb
+    }
+
+    /// Converts a pointer position within the track to a display offset while
+    /// keeping `grab_offset` under the pointer.
+    ///
+    /// `grab_offset` is the distance in logical pixels between the pointer and
+    /// the thumb's top edge when the drag began. Holding it constant lets the
+    /// thumb follow the pointer without jumping, and clamping it to the travel
+    /// range makes the drag stop cleanly at offset `0` and at `history_size`.
+    pub fn offset_at_grab(&self, pointer_y: f32, grab_offset: f32, history_size: usize) -> usize {
         let travel = (self.track - self.thumb).max(0.0);
         if travel == 0.0 || history_size == 0 {
             return 0;
         }
-        let thumb_center = (pointer_y - self.thumb / 2.0).clamp(0.0, travel);
-        let fraction_from_bottom = 1.0 - thumb_center / travel;
+        let thumb_top = (pointer_y - grab_offset).clamp(0.0, travel);
+        let fraction_from_bottom = 1.0 - thumb_top / travel;
         (fraction_from_bottom * history_size as f32).round() as usize
+    }
+
+    /// Converts a pointer position within the track to a display offset for a
+    /// press that centers the thumb on the pointer.
+    pub fn offset_at(&self, pointer_y: f32, history_size: usize) -> usize {
+        self.offset_at_grab(pointer_y, self.thumb / 2.0, history_size)
     }
 }
 
@@ -96,6 +116,45 @@ mod tests {
         let geometry = ScrollbarGeometry::new(300.0, 20, 180, 90);
         let center = geometry.top + geometry.thumb / 2.0;
         assert!((geometry.offset_at(center, 180) as i32 - 90).abs() <= 1);
+    }
+
+    #[test]
+    fn contains_thumb_includes_both_drawn_edges() {
+        let geometry = ScrollbarGeometry {
+            track: 240.0,
+            thumb: 40.0,
+            top: 100.0,
+        };
+        assert!(geometry.contains_thumb(100.0), "the top edge is a hit");
+        assert!(geometry.contains_thumb(120.0), "the interior is a hit");
+        assert!(geometry.contains_thumb(140.0), "the bottom edge is a hit");
+        assert!(!geometry.contains_thumb(99.5), "just above misses");
+        assert!(!geometry.contains_thumb(140.5), "just below misses");
+    }
+
+    #[test]
+    fn grabbing_the_thumb_edges_keeps_the_current_offset() {
+        let geometry = ScrollbarGeometry::new(300.0, 20, 180, 90);
+        let near_top = geometry.top + 1.0;
+        let offset = geometry.offset_at_grab(near_top, near_top - geometry.top, 180);
+        assert!(
+            (offset as i32 - 90).abs() <= 1,
+            "a grab near the top edge keeps the offset"
+        );
+        let near_bottom = geometry.top + geometry.thumb - 1.0;
+        let offset = geometry.offset_at_grab(near_bottom, near_bottom - geometry.top, 180);
+        assert!(
+            (offset as i32 - 90).abs() <= 1,
+            "a grab near the bottom edge keeps the offset"
+        );
+    }
+
+    #[test]
+    fn grab_tracks_cleanly_to_both_scroll_bounds() {
+        let geometry = ScrollbarGeometry::new(300.0, 20, 180, 90);
+        let grab_offset = geometry.thumb / 2.0;
+        assert_eq!(geometry.offset_at_grab(0.0, grab_offset, 180), 180);
+        assert_eq!(geometry.offset_at_grab(geometry.track, grab_offset, 180), 0);
     }
 
     #[test]

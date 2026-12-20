@@ -2012,3 +2012,74 @@ fn resize_reflows_output_after_leaving_a_redrawable_prompt() {
         assert_eq!(model.buffer_text(), original);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Viewport offset
+// ---------------------------------------------------------------------------
+
+/// A model with enough history on four screen rows to scroll through.
+fn terminal_with_history() -> (Terminal, usize) {
+    let terminal = terminal(20, 4, 100);
+    for index in 0..40 {
+        terminal.write(format!("line {index}\r\n").as_bytes());
+    }
+    let history = terminal.snapshot().history_size();
+    assert!(history >= 12, "the fixture needs room to scroll: {history}");
+    (terminal, history)
+}
+
+#[test]
+fn scroll_to_offset_moves_to_the_requested_offset_once() {
+    let (terminal, _) = terminal_with_history();
+
+    assert!(terminal.scroll_to_offset(7));
+    assert_eq!(terminal.snapshot().display_offset(), 7);
+
+    assert!(
+        !terminal.scroll_to_offset(7),
+        "an offset already showing is not a move"
+    );
+    assert_eq!(terminal.snapshot().display_offset(), 7);
+}
+
+#[test]
+fn scroll_to_offset_clamps_past_the_history_size() {
+    let (terminal, history) = terminal_with_history();
+
+    assert!(terminal.scroll_to_offset(history + 25));
+    let frame = terminal.snapshot();
+    assert_eq!(frame.display_offset(), history);
+    assert!(frame.is_scrolled_to_top());
+}
+
+#[test]
+fn scroll_to_offset_zero_returns_to_the_bottom() {
+    let (terminal, _) = terminal_with_history();
+
+    assert!(terminal.scroll_to_offset(9));
+    assert!(terminal.snapshot().is_scrolled_back());
+
+    assert!(terminal.scroll_to_offset(0));
+    let frame = terminal.snapshot();
+    assert_eq!(frame.display_offset(), 0);
+    assert!(frame.is_scrolled_to_bottom());
+
+    assert!(
+        !terminal.scroll_to_offset(0),
+        "the bottom is already showing"
+    );
+}
+
+#[test]
+fn scroll_to_offset_does_not_accumulate_successive_targets() {
+    let (terminal, _) = terminal_with_history();
+
+    for target in [5, 8, 12, 6] {
+        assert!(terminal.scroll_to_offset(target));
+        assert_eq!(
+            terminal.snapshot().display_offset(),
+            target,
+            "each target is absolute, not a delta from the previous one"
+        );
+    }
+}
