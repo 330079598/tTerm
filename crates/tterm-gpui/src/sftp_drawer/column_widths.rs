@@ -12,6 +12,22 @@ use tterm_core::sftp::view::sort::{SFTP_SORT_COLUMNS, SftpSortColumn};
 /// The number of columns the file table shows.
 pub const SFTP_COLUMN_COUNT: usize = 6;
 
+/// One drag of a column divider, measured from the press that started it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ColumnResizeDrag {
+    /// The position of the column whose right edge is dragged, which is also
+    /// the one its weight moves out of.
+    pub(super) index: usize,
+    /// Where the pointer went down, in window coordinates.
+    pub(super) start_x: f32,
+    /// The weights the drag started from, so every move is measured from the
+    /// press instead of accumulating rounding.
+    pub(super) start_weights: [f32; SFTP_COLUMN_COUNT],
+    /// How many pixels one unit of weight takes on screen, which never
+    /// changes during one drag.
+    pub(super) pixels_per_weight: f32,
+}
+
 /// The weight each column starts with, in table order.
 pub const SFTP_COLUMN_DEFAULT_WEIGHTS: [f32; SFTP_COLUMN_COUNT] =
     [300.0, 170.0, 100.0, 100.0, 126.0, 148.0];

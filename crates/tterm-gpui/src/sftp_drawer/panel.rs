@@ -37,7 +37,7 @@ use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
-use super::column_widths::{SFTP_COLUMN_COUNT, SftpColumnWidths};
+use super::column_widths::{ColumnResizeDrag, SftpColumnWidths};
 use super::context_menu::SftpEntryMenu;
 use super::controller::transfer_retry::TransferObserver;
 use super::controller::{SftpDrawerController, SftpWake};
@@ -150,22 +150,6 @@ pub(super) struct DrawerSnapshot {
     pub(super) external_menu_open: bool,
     /// The file table's column weights, which its header and rows share.
     pub(super) column_widths: SftpColumnWidths,
-}
-
-/// One drag of a column divider, measured from the press that started it.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ColumnResizeDrag {
-    /// The position of the column whose right edge is dragged, which is also
-    /// the one its weight moves out of.
-    pub(super) index: usize,
-    /// Where the pointer went down, in window coordinates.
-    pub(super) start_x: f32,
-    /// The weights the drag started from, so every move is measured from the
-    /// press instead of accumulating rounding.
-    pub(super) start_weights: [f32; SFTP_COLUMN_COUNT],
-    /// How many pixels one unit of weight takes on screen, which never
-    /// changes during one drag.
-    pub(super) pixels_per_weight: f32,
 }
 
 impl DrawerSnapshot {

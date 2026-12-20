@@ -28,8 +28,8 @@ use tterm_ui::components::icons::{
 use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
-use super::column_widths::{SFTP_COLUMN_COUNT, column_index, resize_column_pair};
-use super::panel::{ColumnResizeDrag, DrawerSnapshot, SftpDrawerView, TABLE_HEADER_HEIGHT};
+use super::column_widths::{ColumnResizeDrag, SFTP_COLUMN_COUNT, column_index, resize_column_pair};
+use super::panel::{DrawerSnapshot, SftpDrawerView, TABLE_HEADER_HEIGHT};
 use super::row::{
     CELL_TEXT, CHECKBOX_SIZE, COLUMN_GAP, ICON_SIZE, KindLabels, ROW_PADDING, RowPaint,
 };
