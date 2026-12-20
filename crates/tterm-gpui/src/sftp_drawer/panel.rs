@@ -46,6 +46,7 @@ use super::dialogs::{self, DialogInput};
 use super::drag_out::DragOutPressState;
 use super::notices;
 use super::search_state::SftpSearchState;
+use super::side_buttons::SideButtonPressState;
 use crate::locale::Locale;
 
 #[path = "pointer_selection.rs"]
@@ -199,6 +200,8 @@ pub struct SftpDrawerView {
     /// The press that may become a drag out of the list, and the click that a
     /// started drag must swallow.
     pub(super) drag_out: DragOutPressState,
+    /// The side-button press waiting for its release inside the drawer.
+    pub(super) side_button_press: SideButtonPressState,
     /// The column divider a press is dragging, until the pointer comes up.
     pub(super) column_resize: Option<ColumnResizeDrag>,
     /// The table's width, measured on every paint so a divider drag can turn
@@ -290,6 +293,7 @@ impl SftpDrawerView {
             pointer_sweep: None,
             pointer_moved: false,
             drag_out: DragOutPressState::default(),
+            side_button_press: SideButtonPressState::default(),
             column_resize: None,
             table_room: Rc::new(Cell::new(0.0)),
             drag_over: false,
@@ -337,6 +341,7 @@ impl SftpDrawerView {
             // A press belongs to one tab's listing, so switching tabs drops it
             // and the click suppression it may still carry.
             self.drag_out.cancel();
+            self.side_button_press.cancel();
             self.discard_path_input();
             self.discard_search_input();
             self.terminal_cwd = None;
@@ -478,6 +483,7 @@ impl SftpDrawerView {
         // A press left over from a drag that ended outside the window must
         // not act on a drawer that is gone.
         self.drag_out.cancel();
+        self.side_button_press.cancel();
         if let Some((tab_id, connection)) = self.active_target()
             && self.controller.is_open(&tab_id)
         {
@@ -496,6 +502,7 @@ impl SftpDrawerView {
         self.controller.remove_tab(tab_id);
         if self.active_tab_id.as_deref() == Some(tab_id) {
             self.drag_out.cancel();
+            self.side_button_press.cancel();
             self.active_tab_id = None;
             self.active_connection = None;
             self.discard_path_input();
@@ -662,7 +669,7 @@ impl SftpDrawerView {
     }
 
     /// Whether the files button shows its menu of open copies.
-    fn external_menu_open(&self) -> bool {
+    pub(super) fn external_menu_open(&self) -> bool {
         self.active_tab_id
             .as_deref()
             .and_then(|tab_id| {
@@ -673,7 +680,7 @@ impl SftpDrawerView {
     }
 
     /// Whether the active tab's controller still names a context menu.
-    fn context_menu_open(&self) -> bool {
+    pub(super) fn context_menu_open(&self) -> bool {
         self.active_tab_id
             .as_deref()
             .and_then(|tab_id| {
@@ -733,7 +740,7 @@ impl Render for SftpDrawerView {
         }
         self.sync_search_input(&snapshot, window, cx);
         let colors = self.theme.colors;
-        div()
+        let root = div()
             .id(DRAWER_ID)
             .debug_selector(|| DRAWER_ID.to_string())
             .relative()
@@ -764,7 +771,8 @@ impl Render for SftpDrawerView {
                     this.drag_over = false;
                     cx.notify();
                 }
-            }))
+            }));
+        self.attach_side_button_handlers(root, cx)
             .child(self.header(&snapshot, window, cx))
             .child(self.error_alert(&snapshot, cx))
             .child(self.search_status(&snapshot, cx))

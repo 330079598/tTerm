@@ -30,6 +30,7 @@ pub(crate) mod search_bar;
 pub mod search_state;
 pub(crate) mod search_status;
 pub mod selection;
+mod side_buttons;
 pub mod state;
 pub(crate) mod table;
 mod transfer_actions;

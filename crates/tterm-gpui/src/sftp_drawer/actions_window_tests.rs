@@ -2134,6 +2134,10 @@ mod pointer_selection_window;
 #[path = "drag_out_tests.rs"]
 mod drag_out_window;
 
+#[cfg(test)]
+#[path = "side_buttons_window_tests.rs"]
+mod side_buttons_window;
+
 #[gpui_kit::test]
 fn dragging_a_column_divider_moves_weight_between_its_pair(cx: &mut TestAppContext) {
     let mock = MockSftp::new();
