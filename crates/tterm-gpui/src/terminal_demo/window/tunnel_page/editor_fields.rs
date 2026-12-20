@@ -11,6 +11,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::profiles::launch::SavedSshProfileSummary;
 use tterm_core::tunnel::types::TunnelKind;
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -136,12 +137,14 @@ pub(super) fn profile_picker(
         )
         .child(
             // A long host list scrolls here instead of stretching the dialog.
-            div()
-                .id(EDITOR_PROFILE_CHOICES_ID)
-                .debug_selector(|| EDITOR_PROFILE_CHOICES_ID.to_string())
-                .max_h(px(72.0))
-                .overflow_y_scroll()
-                .child(chips),
+            ScrollContainer::with_vertical_scrollbar(
+                EDITOR_PROFILE_CHOICES_ID,
+                div()
+                    .id(EDITOR_PROFILE_CHOICES_ID)
+                    .debug_selector(|| EDITOR_PROFILE_CHOICES_ID.to_string())
+                    .max_h(px(72.0))
+                    .child(chips),
+            ),
         );
     if model.profiles.is_empty() {
         field = field.child(

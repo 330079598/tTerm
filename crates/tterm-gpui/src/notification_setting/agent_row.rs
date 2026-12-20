@@ -18,6 +18,7 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
 use tterm_core::workspace::tab_icons::AGENT_LOGO_COLORS;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{BOT, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::tab_icons::{agent_logo_bytes, parse_hex_color};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::Colors;
@@ -299,6 +300,7 @@ impl AgentIntegrationRow {
     ) -> Div {
         let colors = host.row_theme().colors;
         let id = agent_action_id(status.agent, "preview");
+        let scroll_id = format!("{id}-scroll");
         div()
             .ml(px(24.0))
             .flex()
@@ -312,19 +314,22 @@ impl AgentIntegrationRow {
                     .child(changes_description(host, status, cx)),
             )
             .child(
-                div()
-                    .id(id.clone())
-                    .debug_selector(move || id.clone())
-                    .max_h(px(240.0))
-                    .overflow_y_scroll()
-                    .rounded(px(6.0))
-                    .bg(hsla(colors.muted, 1.0))
-                    .p(px(12.0))
-                    .font_family("monospace")
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
-                    .text_color(hsla(colors.foreground, 1.0))
-                    .child(status.preview.clone()),
+                ScrollContainer::with_vertical_scrollbar(
+                    scroll_id,
+                    div()
+                        .id(id.clone())
+                        .debug_selector(move || id.clone())
+                        .max_h(px(240.0))
+                        .rounded(px(6.0))
+                        .bg(hsla(colors.muted, 1.0))
+                        .p(px(12.0))
+                        .font_family("monospace")
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                        .text_color(hsla(colors.foreground, 1.0))
+                        .child(status.preview.clone()),
+                )
+                .stop_scroll_propagation(),
             )
     }
 

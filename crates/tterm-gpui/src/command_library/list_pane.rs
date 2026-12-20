@@ -16,6 +16,7 @@ use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{CLOCK, FILE_CODE_2, PLUS, SEARCH, STAR, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{
@@ -270,16 +271,14 @@ fn list(
     rows: &ListRows<'_>,
     selected_saved: Option<String>,
     selected_recent: Option<String>,
-) -> Stateful<Div> {
+) -> impl IntoElement {
     let mut list = div()
         .id(COMMAND_LIBRARY_LIST_ID)
         .debug_selector(|| COMMAND_LIBRARY_LIST_ID.to_string())
         .flex()
         .flex_col()
         .flex_1()
-        .min_h(px(0.0))
-        .overflow_y_scroll()
-        .track_scroll(&view.scroll);
+        .min_h(px(0.0));
     if view.mode.is_recent() {
         for command in rows.recent {
             list = list.child(recent_row(
@@ -301,7 +300,11 @@ fn list(
             ));
         }
     }
-    list
+    ScrollContainer::with_tracked_vertical_scrollbar(
+        "command-library-list-scroll",
+        &view.scroll,
+        list,
+    )
 }
 
 /// One saved command's row.

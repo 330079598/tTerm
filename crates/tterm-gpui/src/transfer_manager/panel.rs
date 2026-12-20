@@ -16,6 +16,7 @@ use tterm_ui::components::card::card;
 use tterm_ui::components::icons::{
     ARROW_DOWN_TO_LINE, ARROW_DOWN_UP, ARROW_UP_FROM_LINE, PAUSE, PLAY, X, icon,
 };
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::TransferManagerView;
@@ -295,7 +296,7 @@ impl TransferManagerView {
     }
 
     /// The list body: section titles, cards and expanded batch files.
-    fn panel_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn panel_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list = div()
             .id(TRANSFER_LIST_ID)
             .debug_selector(|| TRANSFER_LIST_ID.to_string())
@@ -304,14 +305,12 @@ impl TransferManagerView {
             .gap(px(8.0))
             .px(px(16.0))
             .py(px(12.0))
-            .max_h(px(LIST_MAX_HEIGHT))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll_handle);
+            .max_h(px(LIST_MAX_HEIGHT));
         let rows = self.store.flattened_rows();
         if rows.is_empty() {
             let empty = self.text(cx, keys::transfer::NO_TRANSFERS);
             let colors = self.theme.colors;
-            return list.child(
+            list = list.child(
                 div()
                     .py(px(24.0))
                     .flex()
@@ -320,6 +319,11 @@ impl TransferManagerView {
                     .text_size(px(13.0))
                     .text_color(hsla(colors.muted_foreground, 1.0))
                     .child(empty),
+            );
+            return ScrollContainer::with_tracked_vertical_scrollbar(
+                "transfer-manager-list-scroll",
+                &self.scroll_handle,
+                list,
             );
         }
         for row in rows {
@@ -332,7 +336,11 @@ impl TransferManagerView {
                 }
             }
         }
-        list
+        ScrollContainer::with_tracked_vertical_scrollbar(
+            "transfer-manager-list-scroll",
+            &self.scroll_handle,
+            list,
+        )
     }
 
     /// One `Active (N)` or `History (N)` title.

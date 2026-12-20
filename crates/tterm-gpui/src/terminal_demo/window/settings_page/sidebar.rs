@@ -11,6 +11,7 @@ use gpui_kit::{Context, Div, FontWeight, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::icons::icon;
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -39,7 +40,7 @@ pub(super) fn sidebar(
     window: &Window,
     typography: UiTypography,
     cx: &mut Context<SettingsPage>,
-) -> Stateful<Div> {
+) -> ScrollContainer {
     let colors = page.theme.colors;
     // The Workspace group lists the Groups page first, then Connection and the
     // proxy page, and omits the pages this window has no services for.
@@ -156,10 +157,11 @@ pub(super) fn sidebar(
             ],
             cx,
         ));
-    div()
+    let sidebar = div()
         .id(SETTINGS_SIDEBAR_ID)
         .debug_selector(|| SETTINGS_SIDEBAR_ID.to_string())
         .w(px(SIDEBAR_WIDTH))
+        .h_full()
         .flex_none()
         .min_h(px(0.0))
         .border_r(px(1.0))
@@ -169,12 +171,10 @@ pub(super) fn sidebar(
         .pb(px(SIDEBAR_PAD))
         .pl(px(SIDEBAR_PAD))
         .pr(px(SIDEBAR_PAD + SIDEBAR_SCROLLBAR))
-        // The reference sidebar scrolls, so the lower tabs stay reachable in
-        // a short window instead of clipping below the edge.
-        .overflow_y_scroll()
         // The production sidebar spaces groups 16px apart and the items
         // inside a group 2px apart.
-        .child(groups)
+        .child(groups);
+    ScrollContainer::with_vertical_scrollbar("settings-sidebar-scroll", sidebar)
 }
 
 /// One sidebar group: the uppercase heading over the tabs it lists.

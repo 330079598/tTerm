@@ -1,9 +1,10 @@
 //! The library browser's detail panel for the highlighted theme.
 
-use gpui_kit::{Div, FontWeight, MouseButton, Role, Stateful, div, px};
+use gpui_kit::{Div, FontWeight, MouseButton, Role, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{STAR, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -19,7 +20,7 @@ const STAR_COLOR: Hsl = Hsl::new(48.0, 96.0, 53.0);
 
 impl ThemeSetting {
     /// The highlighted theme's name, swatches and terminal sample.
-    pub(crate) fn library_detail(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn library_detail(&mut self, cx: &mut Context<Self>) -> ScrollContainer {
         let colors = self.theme.colors;
         let selected = self.library.selected_theme().cloned();
         let current = self.effective_theme(cx).id;
@@ -31,23 +32,25 @@ impl ThemeSetting {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .p(px(12.0))
-            .overflow_y_scroll();
+            .p(px(12.0));
         let Some(theme) = selected else {
-            return detail.child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .border(px(1.0))
-                    .border_color(hsla(colors.border, 1.0))
-                    .p(px(16.0))
-                    .text_size(px(12.0))
-                    .line_height(px(17.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(self.text(cx, keys::THEME_GALLERY_PICK_HINT)),
+            return ScrollContainer::with_vertical_scrollbar(
+                "settings-theme-library-detail-scroll",
+                detail.child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .border(px(1.0))
+                        .border_color(hsla(colors.border, 1.0))
+                        .p(px(16.0))
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(hsla(colors.muted_foreground, 1.0))
+                        .child(self.text(cx, keys::THEME_GALLERY_PICK_HINT)),
+                ),
             );
         };
         let kind = if theme.is_dark() {
@@ -123,12 +126,15 @@ impl ThemeSetting {
                 theme.terminal(),
                 self.typography(cx),
             ));
-        detail.child(header).child(preview).child(
-            div()
-                .text_size(px(12.0))
-                .line_height(px(17.0))
-                .text_color(hsla(colors.muted_foreground, 1.0))
-                .child(self.text(cx, keys::THEME_GALLERY_PREVIEW_HINT)),
+        ScrollContainer::with_vertical_scrollbar(
+            "settings-theme-library-detail-scroll",
+            detail.child(header).child(preview).child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(17.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(self.text(cx, keys::THEME_GALLERY_PREVIEW_HINT)),
+            ),
         )
     }
 

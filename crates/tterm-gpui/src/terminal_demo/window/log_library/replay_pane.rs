@@ -6,6 +6,7 @@ use tterm_core::i18n::keys;
 use tterm_terminal::palette::Rgba;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{PAUSE, PLAY, ROTATE_CCW, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::slider::{SliderSpec, slider};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -108,7 +109,6 @@ fn render_player(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stat
         .id("log-library-replay-screen")
         .flex_1()
         .min_h(px(0.0))
-        .overflow_scroll()
         .p(px(12.0))
         .rounded(px(6.0))
         .border(px(1.0))
@@ -123,6 +123,7 @@ fn render_player(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stat
     for row in rows {
         screen = screen.child(render_row(row, line_px));
     }
+    let screen = ScrollContainer::with_both_scrollbars("log-library-replay-screen", screen);
     div()
         .id(REPLAY_ID)
         .debug_selector(|| REPLAY_ID.to_string())

@@ -8,6 +8,7 @@ use tterm_core::i18n::keys;
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -75,7 +76,6 @@ pub(super) fn render(
         .gap(px(2.0))
         .flex_1()
         .min_h(px(0.0))
-        .overflow_y_scroll()
         .px(px(8.0))
         .py(px(4.0))
         .role(Role::ListBox);
@@ -173,7 +173,7 @@ pub(super) fn render(
         .flex_1()
         .min_h(px(0.0))
         .child(filter_box)
-        .child(list)
+        .child(ScrollContainer::with_vertical_scrollbar(LIST_ID, list))
         .into_any_element()
 }
 

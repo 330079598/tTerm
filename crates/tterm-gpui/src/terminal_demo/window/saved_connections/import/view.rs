@@ -8,6 +8,7 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::profiles::types::{SshConfigImportHost, SshConfigImportProxy};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -52,7 +53,6 @@ impl SavedConnectionsUi {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .overflow_y_scroll()
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0))
@@ -91,8 +91,13 @@ impl SavedConnectionsUi {
                 Role::Status,
             ));
         }
-        body.child(self.import_list(cx, dialog))
-            .child(self.import_footer(cx, dialog))
+        body = body
+            .child(self.import_list(cx, dialog))
+            .child(self.import_footer(cx, dialog));
+        // The focus trap needs a stateful frame around the scrolling viewport.
+        div().id("saved-connections-import-dialog-frame").child(
+            ScrollContainer::with_vertical_scrollbar(IMPORT_DIALOG_ID, body),
+        )
     }
 
     fn import_paths(&self, cx: &mut Context<Self>, dialog: &ImportDialog) -> Div {
@@ -326,7 +331,7 @@ impl SavedConnectionsUi {
             )
     }
 
-    fn import_list(&self, cx: &mut Context<Self>, dialog: &ImportDialog) -> Stateful<Div> {
+    fn import_list(&self, cx: &mut Context<Self>, dialog: &ImportDialog) -> ScrollContainer {
         let colors = self.theme.colors;
         let mut list = div()
             .id(IMPORT_LIST_ID)
@@ -334,8 +339,6 @@ impl SavedConnectionsUi {
             .flex()
             .flex_col()
             .max_h(px(LIST_MAX_HEIGHT))
-            .overflow_y_scroll()
-            .track_scroll(&dialog.scroll)
             .rounded(px(6.0))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0));
@@ -346,24 +349,21 @@ impl SavedConnectionsUi {
                 colors.muted_foreground,
                 Role::Status,
             ));
-            return list;
+        } else if let Some(preview) = &dialog.preview {
+            if preview.hosts.is_empty() {
+                list = list.child(status_line(
+                    IMPORT_EMPTY_ID,
+                    self.text(cx, keys::SSH_CONFIG_IMPORT_EMPTY),
+                    colors.muted_foreground,
+                    Role::Status,
+                ));
+            } else {
+                for (index, host) in preview.hosts.iter().enumerate() {
+                    list = list.child(self.import_row(cx, dialog, index, host));
+                }
+            }
         }
-        let Some(preview) = &dialog.preview else {
-            return list;
-        };
-        if preview.hosts.is_empty() {
-            list = list.child(status_line(
-                IMPORT_EMPTY_ID,
-                self.text(cx, keys::SSH_CONFIG_IMPORT_EMPTY),
-                colors.muted_foreground,
-                Role::Status,
-            ));
-            return list;
-        }
-        for (index, host) in preview.hosts.iter().enumerate() {
-            list = list.child(self.import_row(cx, dialog, index, host));
-        }
-        list
+        ScrollContainer::with_tracked_vertical_scrollbar(IMPORT_LIST_ID, &dialog.scroll, list)
     }
 
     fn import_row(

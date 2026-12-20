@@ -11,6 +11,7 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{COPY, ROTATE_CCW, SEARCH, STAR, X, icon};
 use tterm_ui::components::input::caret::caret_overlay;
 use tterm_ui::components::input::field_fill;
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -314,8 +315,6 @@ impl ThemeSetting {
                     .id("settings-theme-library-rows")
                     .min_h(px(0.0))
                     .flex_1()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.library.scroll)
                     .p(px(4.0))
                     .flex()
                     .flex_col()
@@ -329,7 +328,11 @@ impl ThemeSetting {
                         cx,
                     ));
                 }
-                list = list.child(rows);
+                list = list.child(ScrollContainer::with_tracked_vertical_scrollbar(
+                    "settings-theme-library-rows-scroll",
+                    &self.library.scroll,
+                    rows,
+                ));
             }
         }
         list

@@ -373,6 +373,33 @@ fn wheel_at(
     });
 }
 
+fn drag_font_list_scrollbar(visual: &mut VisualTestContext, delta_y: f32) {
+    let list = page_bounds(visual, crate::font_setting::FONT_LIST_ID);
+    let start = point(
+        list.origin.x + list.size.width - gpui_kit::px(13.0),
+        list.origin.y + gpui_kit::px(20.0),
+    );
+    let end = start + point(gpui_kit::px(0.0), gpui_kit::px(delta_y));
+    visual.simulate_mouse_down(
+        start,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.simulate_mouse_move(
+        end,
+        Some(gpui_kit::MouseButton::Left),
+        gpui_kit::Modifiers::default(),
+    );
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.simulate_mouse_up(
+        end,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
 fn visible_font_rows_in_page(visual: &mut VisualTestContext) -> Vec<usize> {
     (0..40)
         .filter(|index| {
@@ -468,6 +495,71 @@ fn mouse_wheel_scrolls_the_font_list_without_moving_the_settings_panel(cx: &mut 
         section.origin,
         "the settings panel content should stay in place"
     );
+}
+
+#[gpui_kit::test]
+fn dragging_the_font_list_scrollbar_scrolls_only_the_list(cx: &mut TestAppContext) {
+    let fonts: Vec<String> = (0..500).map(|index| format!("Font {index:03}")).collect();
+    let (harness, _page) = open_final_page_with_fonts(cx, fonts);
+
+    let list = page_bounds(harness.visual, crate::font_setting::FONT_LIST_ID);
+    let section = page_bounds(harness.visual, crate::font_setting::SECTION_ID);
+    let initial_rows = visible_font_rows_in_page(harness.visual);
+    assert_eq!(initial_rows.first(), Some(&0), "{initial_rows:?}");
+    let initial_last = *initial_rows
+        .last()
+        .expect("the first font rows are visible");
+
+    drag_font_list_scrollbar(harness.visual, 5.0);
+    let rows = visible_font_rows_in_page(harness.visual);
+    assert!(!rows.contains(&0), "row 0 should scroll out: {rows:?}");
+    assert!(
+        rows.iter().any(|index| *index > initial_last),
+        "later rows should appear: before={initial_rows:?}, after={rows:?}"
+    );
+    assert_eq!(
+        page_bounds(harness.visual, crate::font_setting::FONT_LIST_ID).origin,
+        list.origin,
+        "the font list viewport should stay in place inside the panel"
+    );
+    assert_eq!(
+        page_bounds(harness.visual, crate::font_setting::SECTION_ID).origin,
+        section.origin,
+        "dragging the font scrollbar should not move the settings content"
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_a_short_font_list_scrollbar_does_not_scroll(cx: &mut TestAppContext) {
+    let fonts = vec![
+        "Menlo".to_string(),
+        "Fira Code".to_string(),
+        "JetBrains Mono".to_string(),
+    ];
+    let (harness, _page) = open_final_page_with_fonts(cx, fonts);
+    let list = page_bounds(harness.visual, crate::font_setting::FONT_LIST_ID);
+    let section = page_bounds(harness.visual, crate::font_setting::SECTION_ID);
+    let row0_id: &'static str =
+        Box::leak(format!("{}0", crate::font_setting::FONT_ROW_PREFIX).into_boxed_str());
+    let row0 = page_bounds(harness.visual, row0_id);
+
+    drag_font_list_scrollbar(harness.visual, 40.0);
+    assert_eq!(
+        page_bounds(harness.visual, row0_id).origin,
+        row0.origin,
+        "a short font list has no thumb to drag"
+    );
+    assert_eq!(
+        page_bounds(harness.visual, crate::font_setting::FONT_LIST_ID).origin,
+        list.origin,
+        "the short font list viewport should stay in place"
+    );
+    assert_eq!(
+        page_bounds(harness.visual, crate::font_setting::SECTION_ID).origin,
+        section.origin,
+        "dragging the short font list edge should not move the settings content"
+    );
+    assert!(visible_font_rows_in_page(harness.visual).contains(&2));
 }
 
 #[gpui_kit::test]

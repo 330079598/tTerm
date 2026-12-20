@@ -16,6 +16,7 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{DOWNLOAD, FILE_UP, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -147,23 +148,25 @@ impl ThemeImportDialog {
             )
     }
 
-    fn body(&self, cx: &mut Context<Self>, typography: UiTypography) -> Stateful<Div> {
-        div()
-            .id("settings-theme-import-body")
-            .flex()
-            .flex_1()
-            .min_h(px(0.0))
-            .overflow_y_scroll()
-            .px(px(DIALOG_PADDING))
-            .py(px(14.0))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(16.0))
-                    .child(self.source_column(cx, typography))
-                    .child(self.preview_column(cx, typography)),
-            )
+    fn body(&self, cx: &mut Context<Self>, typography: UiTypography) -> ScrollContainer {
+        ScrollContainer::with_vertical_scrollbar(
+            "settings-theme-import-body-scroll",
+            div()
+                .id("settings-theme-import-body")
+                .flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .px(px(DIALOG_PADDING))
+                .py(px(14.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(16.0))
+                        .child(self.source_column(cx, typography))
+                        .child(self.preview_column(cx, typography)),
+                ),
+        )
     }
 
     fn source_column(&self, cx: &mut Context<Self>, typography: UiTypography) -> Div {
@@ -367,7 +370,7 @@ impl ThemeImportDialog {
     }
 
     /// The selectable rows of a multi-scheme file.
-    fn scheme_list(&self, cx: &mut Context<Self>, typography: UiTypography) -> Stateful<Div> {
+    fn scheme_list(&self, cx: &mut Context<Self>, typography: UiTypography) -> ScrollContainer {
         let colors = self.theme.colors;
         let mut list = div()
             .id(IMPORT_LIST_ID)
@@ -376,7 +379,6 @@ impl ThemeImportDialog {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .overflow_y_scroll()
             .rounded(px(PANEL_RADIUS))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0))
@@ -386,7 +388,7 @@ impl ThemeImportDialog {
         for (index, theme) in self.themes().iter().enumerate() {
             list = list.child(self.scheme_row(cx, typography, index, theme));
         }
-        list
+        ScrollContainer::with_vertical_scrollbar("settings-theme-import-list-scroll", list)
     }
 
     fn scheme_row(

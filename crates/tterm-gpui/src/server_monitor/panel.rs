@@ -14,6 +14,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::monitor::compute::format_bytes;
 use tterm_ui::components::icons::{CHEVRON_DOWN, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::tabs::{self, TriggerState};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -223,7 +224,6 @@ impl ServerMonitorPanel<'_> {
             .debug_selector(|| PANEL_BODY_ID.to_string())
             .flex_1()
             .min_h(px(0.0))
-            .overflow_y_scroll()
             .px(px(16.0))
             .py(px(14.0));
         section = match self.view.active_tab {
@@ -233,7 +233,8 @@ impl ServerMonitorPanel<'_> {
             MonitorTab::Network => section.child(self.network_body(snapshot, cx)),
             MonitorTab::Disk => section.child(self.disk_body(snapshot, cx)),
         };
-        section.into_any_element()
+        ScrollContainer::with_vertical_scrollbar("server-monitor-panel-body-scroll", section)
+            .into_any_element()
     }
 
     /// One `Label: value` pair, with the value in the foreground colour.

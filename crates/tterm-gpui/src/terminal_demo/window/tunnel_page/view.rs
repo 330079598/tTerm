@@ -21,6 +21,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{PLUS, WAYPOINTS, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
@@ -195,16 +196,16 @@ impl TunnelPageView {
             .bg(hsla(colors.background, 1.0))
             .text_color(hsla(colors.foreground, 1.0))
             .child(self.header(model, cx))
-            .child(
+            .child(ScrollContainer::with_vertical_scrollbar(
+                TUNNEL_PAGE_CONTENT_ID,
                 div()
                     .id(TUNNEL_PAGE_CONTENT_ID)
                     .debug_selector(|| TUNNEL_PAGE_CONTENT_ID.to_string())
                     .min_h(px(0.0))
                     .flex_1()
-                    .overflow_y_scroll()
                     .p(px(CONTENT_PADDING))
                     .child(self.body(model, now, cx)),
-            )
+            ))
             .children(self.dialog_layer(model, window, cx))
             .into_any_element()
     }

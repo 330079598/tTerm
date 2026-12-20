@@ -14,6 +14,7 @@ use tterm_core::profiles::group_service::{list_profile_groups, move_profiles_to_
 use tterm_core::profiles::groups::group_paths;
 use tterm_core::profiles::types::ProfileGroup;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::SavedConnectionsUi;
@@ -432,8 +433,7 @@ impl SavedConnectionsUi {
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .max_h(px(140.0))
-                .overflow_y_scroll();
+                .max_h(px(140.0));
             for (group, path) in targets {
                 list = list.child(self.move_target_row(
                     format!("{MOVE_GROUP_PREFIX}{}", group.id),
@@ -444,13 +444,18 @@ impl SavedConnectionsUi {
                 ));
             }
             let ungrouped_label = self.text(cx, keys::PROFILES_UNGROUPED);
-            panel = panel.child(list).child(self.move_target_row(
-                MOVE_UNGROUPED_ID.to_string(),
-                ungrouped_label,
-                None,
-                picker.moving,
-                cx,
-            ));
+            panel = panel
+                .child(ScrollContainer::with_vertical_scrollbar(
+                    "saved-connections-move-groups",
+                    list,
+                ))
+                .child(self.move_target_row(
+                    MOVE_UNGROUPED_ID.to_string(),
+                    ungrouped_label,
+                    None,
+                    picker.moving,
+                    cx,
+                ));
         }
         let cancel = button(
             MOVE_CANCEL_ID,

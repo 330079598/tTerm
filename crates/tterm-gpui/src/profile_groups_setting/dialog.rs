@@ -12,6 +12,7 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -51,7 +52,6 @@ pub(super) fn render(
         .relative()
         .w(px(CARD_WIDTH))
         .max_h(px(560.0))
-        .overflow_y_scroll()
         .flex()
         .flex_col()
         .rounded(px(8.0))
@@ -67,8 +67,15 @@ pub(super) fn render(
         .child(header)
         .child(div().flex().justify_end().gap(px(8.0)).child(footer))
         .child(close);
+    let card = ScrollContainer::with_vertical_scrollbar(
+        "settings-profile-groups-delete-card-scroll",
+        card,
+    );
     let focus = page.focus.clone();
-    let trapped = card.focus_trap(DELETE_TRAP_ID, &focus);
+    let trapped = div()
+        .w(px(CARD_WIDTH))
+        .focus_trap(DELETE_TRAP_ID, &focus)
+        .child(card);
     div()
         .absolute()
         .inset_0()

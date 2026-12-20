@@ -22,6 +22,7 @@ use tterm_core::workspace::pane_templates::{
 use tterm_core::workspace::tab_groups::{PaneNode, get_pane_ids};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -551,13 +552,13 @@ impl TemplateUi {
             }));
             grid = grid.child(div().relative().child(card).child(delete));
         }
-        section = section.child(
+        section = section.child(ScrollContainer::with_vertical_scrollbar(
+            "layout-template-saved-list",
             div()
                 .id("layout-template-saved-list")
                 .max_h(px(SAVED_LIST_MAX_HEIGHT))
-                .overflow_y_scroll()
                 .child(grid),
-        );
+        ));
         section
     }
 

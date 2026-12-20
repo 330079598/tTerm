@@ -15,6 +15,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{BAN, CHECK, SQUARE, X, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -405,7 +406,7 @@ fn actions(
 }
 
 /// One row per line, with its state marker.
-fn line_list(view: &CommandComposerView, run: &ComposerRun) -> Stateful<Div> {
+fn line_list(view: &CommandComposerView, run: &ComposerRun) -> impl IntoElement {
     let colors = view.theme.colors;
     let mut lines = div()
         .id("command-composer-run-lines")
@@ -413,7 +414,6 @@ fn line_list(view: &CommandComposerView, run: &ComposerRun) -> Stateful<Div> {
         .flex_col()
         .gap(px(1.0))
         .max_h(px(112.0))
-        .overflow_y_scroll()
         .font_family("monospace");
     for (index, line) in run.lines.iter().enumerate() {
         let color = match line.status {
@@ -439,5 +439,5 @@ fn line_list(view: &CommandComposerView, run: &ComposerRun) -> Stateful<Div> {
                 ),
         );
     }
-    lines
+    ScrollContainer::with_vertical_scrollbar("command-composer-run-lines-scroll", lines)
 }

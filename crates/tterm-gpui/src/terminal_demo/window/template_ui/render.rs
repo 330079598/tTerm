@@ -6,6 +6,7 @@ use gpui_kit::{Context, Div, MouseButton, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{
@@ -31,7 +32,6 @@ impl TemplateUi {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .overflow_y_scroll()
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
             .border_color(hsla(theme.colors.border, 1.0))
@@ -57,7 +57,7 @@ impl TemplateUi {
         if let Some(feedback) = &self.feedback {
             content = content.child(feedback_line(feedback.clone(), theme));
         }
-        content.child(
+        content = content.child(
             div().flex().justify_end().child(
                 button(
                     CANCEL_BUTTON_ID,
@@ -72,7 +72,11 @@ impl TemplateUi {
                 .aria_label(cancel)
                 .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             ),
-        )
+        );
+        // The focus trap needs a stateful frame around the scrolling viewport.
+        div()
+            .id("layout-template-dialog-frame")
+            .child(ScrollContainer::with_vertical_scrollbar(DIALOG_ID, content))
     }
 }
 

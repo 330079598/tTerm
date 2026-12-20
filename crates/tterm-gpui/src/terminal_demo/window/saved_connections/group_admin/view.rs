@@ -17,6 +17,7 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -163,7 +164,7 @@ impl SavedConnectionsUi {
         Some(body)
     }
 
-    fn group_admin_rows(&self, panel: &GroupPanel, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn group_admin_rows(&self, panel: &GroupPanel, cx: &mut Context<Self>) -> AnyElement {
         if panel.groups.is_empty() {
             return div()
                 .id("saved-connections-groups-empty-wrap")
@@ -172,7 +173,8 @@ impl SavedConnectionsUi {
                     self.text(cx, keys::SAVED_CONNECTIONS_GROUP_EMPTY),
                     self.theme.colors.muted_foreground,
                     Role::Status,
-                ));
+                ))
+                .into_any_element();
         }
         let colors = self.theme.colors;
         let paths = group_paths(&panel.groups);
@@ -195,7 +197,6 @@ impl SavedConnectionsUi {
             .flex_col()
             .gap(px(2.0))
             .max_h(px(150.0))
-            .overflow_y_scroll()
             .role(Role::ListBox)
             .aria_label(self.text(cx, keys::SAVED_CONNECTIONS_GROUPS));
         for (group, path) in targets {
@@ -225,7 +226,8 @@ impl SavedConnectionsUi {
                     .child(path),
             );
         }
-        list
+        ScrollContainer::with_vertical_scrollbar("saved-connections-groups-list", list)
+            .into_any_element()
     }
 
     fn group_select_label(&self, name: &str, cx: &Context<Self>) -> String {
@@ -318,8 +320,7 @@ impl SavedConnectionsUi {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .max_h(px(120.0))
-            .overflow_y_scroll();
+            .max_h(px(120.0));
         let mut targets = 0;
         if can_move_group_to(&panel.groups, selected_id, None) {
             targets += 1;
@@ -361,7 +362,10 @@ impl SavedConnectionsUi {
                 Role::Status,
             )));
         }
-        Some(section.child(list))
+        Some(section.child(ScrollContainer::with_vertical_scrollbar(
+            "saved-connections-groups-move-targets",
+            list,
+        )))
     }
 
     fn group_admin_move_title(&self, path: &str, cx: &Context<Self>) -> String {

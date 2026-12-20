@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -78,7 +79,8 @@ pub(super) fn modal(
         .p(px(24.0))
         .gap(px(16.0))
         .child(header)
-        .child(
+        .child(ScrollContainer::with_vertical_scrollbar(
+            format!("{id}-body-scroll"),
             div()
                 .flex()
                 .flex_col()
@@ -86,9 +88,8 @@ pub(super) fn modal(
                 .min_h(px(0.0))
                 .flex_1()
                 .id(format!("{id}-body"))
-                .overflow_y_scroll()
                 .child(body),
-        )
+        ))
         .child(div().flex().justify_end().gap(px(8.0)).child(footer));
     let trapped = card.focus_trap(trap_id, focus);
     div()

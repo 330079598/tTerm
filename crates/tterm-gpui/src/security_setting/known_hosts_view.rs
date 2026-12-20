@@ -7,6 +7,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::ssh::store::KnownHostEntry;
 use tterm_ui::components::button::Variant;
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -143,14 +144,16 @@ pub(super) fn render(
             .flex()
             .flex_col()
             .max_h(px(320.0))
-            .overflow_y_scroll()
             .rounded(px(6.0))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0));
         for (index, entry) in entries.iter().enumerate() {
             rows = rows.child(host_row(page, entry, index < last, cx));
         }
-        body = body.child(rows);
+        body = body.child(
+            ScrollContainer::with_vertical_scrollbar("known-hosts-rows-scroll", rows)
+                .stop_scroll_propagation(),
+        );
     }
     card(theme)
         .id(KNOWN_HOSTS_CARD_ID)

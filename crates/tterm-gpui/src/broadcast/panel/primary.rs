@@ -4,6 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, CursorStyle, Div, FontWeight, Role, Stateful, div, px, relative};
 use tterm_core::i18n::keys;
 use tterm_ui::components::icons::{CHEVRON_DOWN, KEYBOARD, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::BroadcastManagerView;
@@ -177,13 +178,12 @@ impl BroadcastManagerView {
         max_height: f32,
         primary: Option<&str>,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> impl IntoElement {
         let colors = self.theme.colors;
         let mut options = div()
             .id(BROADCAST_PRIMARY_OPTIONS_ID)
             .debug_selector(|| BROADCAST_PRIMARY_OPTIONS_ID.to_string())
             .flex()
-            .flex_none()
             .flex_col()
             .gap(px(2.0))
             .p(px(4.0))
@@ -193,13 +193,12 @@ impl BroadcastManagerView {
             .border_color(hsla(colors.border, 1.0))
             .bg(hsla(colors.popover, 1.0))
             .max_h(px(max_height))
-            .overflow_y_scroll()
             .role(Role::ListBox);
         for tab in self.store.tabs() {
             let selected = primary == Some(tab.tab_id.as_str());
             options = options.child(self.primary_option(tab, selected, cx));
         }
-        options
+        ScrollContainer::with_vertical_scrollbar("broadcast-primary-options-scroll", options)
     }
 
     /// One row of the expanded primary-input chooser.

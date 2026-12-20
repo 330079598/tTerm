@@ -13,6 +13,7 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::serial::history::SerialSendMode;
 use tterm_ui::components::icons::TRASH_2;
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::actions::SerialRequest;
@@ -31,7 +32,7 @@ const ROW_HEIGHT: f32 = 24.0;
 
 impl SerialTabBar {
     /// The dropdown under the history toggle.
-    pub(super) fn render_history_menu(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn render_history_menu(&self, cx: &mut Context<Self>) -> ScrollContainer {
         let colors = self.theme.colors;
         let mut menu = div()
             .id(SEND_HISTORY_MENU_ID)
@@ -40,7 +41,6 @@ impl SerialTabBar {
             .mb(px(4.0))
             .w(px(MENU_WIDTH))
             .max_h(px(MENU_MAX_HEIGHT))
-            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(1.0))
@@ -53,7 +53,7 @@ impl SerialTabBar {
             .role(Role::Menu);
         if self.state.history.is_empty() {
             let label: SharedString = self.text(cx, keys::serial::SEND_HISTORY_EMPTY).into();
-            return menu.child(
+            let menu = menu.child(
                 div()
                     .id(SEND_HISTORY_EMPTY_ID)
                     .debug_selector(|| SEND_HISTORY_EMPTY_ID.to_string())
@@ -64,11 +64,13 @@ impl SerialTabBar {
                     .text_color(hsla(colors.muted_foreground, 1.0))
                     .child(label),
             );
+            return ScrollContainer::with_vertical_scrollbar(SEND_HISTORY_MENU_ID, menu);
         }
         for index in 0..self.state.history.len() {
             menu = menu.child(self.render_history_row(index, cx));
         }
-        menu.child(self.render_history_footer(cx))
+        let menu = menu.child(self.render_history_footer(cx));
+        ScrollContainer::with_vertical_scrollbar(SEND_HISTORY_MENU_ID, menu)
     }
 
     /// One send: its mode, its text and the action that forgets it.

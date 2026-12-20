@@ -22,6 +22,7 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -654,16 +655,16 @@ fn modal(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(header);
     if let Some(body) = body {
-        card = card.child(
+        card = card.child(ScrollContainer::with_vertical_scrollbar(
+            "settings-theme-dialog-body-scroll",
             div()
                 .id("settings-theme-dialog-body")
                 .flex()
                 .min_h(px(0.0))
                 .flex_col()
                 .gap(px(14.0))
-                .overflow_y_scroll()
                 .child(body),
-        );
+        ));
     }
     let card = card
         .child(div().flex().justify_end().gap(px(8.0)).child(footer))

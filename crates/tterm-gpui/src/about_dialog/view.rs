@@ -16,6 +16,7 @@ use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{ARROW_UP_RIGHT, FOLDER_OPEN, GITHUB, TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::projects::{PROJECTS, Project, REPOSITORY_URL};
@@ -212,8 +213,7 @@ impl AboutDialog {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .max_h(px(LIST_MAX_HEIGHT))
-            .overflow_y_scroll();
+            .max_h(px(LIST_MAX_HEIGHT));
         for (row, pair) in PROJECTS.chunks(2).enumerate() {
             let mut cards = div().flex().gap(px(4.0));
             for (offset, project) in pair.iter().enumerate() {
@@ -221,6 +221,8 @@ impl AboutDialog {
             }
             list = list.child(cards);
         }
+        let list =
+            ScrollContainer::with_vertical_scrollbar("about-dialog-acknowledgements-scroll", list);
         div()
             .flex()
             .flex_col()

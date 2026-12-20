@@ -8,6 +8,7 @@ use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{PLUS, X, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -163,7 +164,7 @@ impl SavedConnectionsUi {
             .child(self.search_controls(cx))
     }
 
-    fn list_body(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn list_body(&self, cx: &mut Context<Self>) -> ScrollContainer {
         let colors = self.theme.colors;
         let mut body = div()
             .flex()
@@ -175,9 +176,7 @@ impl SavedConnectionsUi {
             .pt(px(4.0))
             .pb(px(12.0))
             .id(LIST_ID)
-            .debug_selector(|| LIST_ID.to_string())
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll_handle);
+            .debug_selector(|| LIST_ID.to_string());
         if self.loading {
             body = body.child(status_line(
                 LOADING_ID,
@@ -206,7 +205,7 @@ impl SavedConnectionsUi {
                 body = body.child(self.listing_content(cx));
             }
         }
-        body
+        ScrollContainer::with_tracked_vertical_scrollbar(LIST_ID, &self.scroll_handle, body)
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> Stateful<Div> {

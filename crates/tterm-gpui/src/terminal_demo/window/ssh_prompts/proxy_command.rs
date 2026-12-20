@@ -20,6 +20,7 @@ use tterm_core::proxy::approval::{
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{SQUARE_TERMINAL, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::Prototype;
@@ -255,14 +256,14 @@ impl Prototype {
                     .text_color(hsla(colors.muted_foreground, 1.0))
                     .child(description),
             )
-            .child(
+            .child(ScrollContainer::with_vertical_scrollbar(
+                PROXY_COMMAND_TEXT_ID,
                 div()
                     .id(PROXY_COMMAND_TEXT_ID)
                     .debug_selector(|| PROXY_COMMAND_TEXT_ID.to_string())
                     .w_full()
                     .min_w_0()
                     .max_h(px(COMMAND_MAX_HEIGHT))
-                    .overflow_y_scroll()
                     .px(px(12.0))
                     .py(px(8.0))
                     .rounded(px(6.0))
@@ -272,7 +273,7 @@ impl Prototype {
                     .line_height(px(20.0))
                     .whitespace_normal()
                     .child(command),
-            )
+            ))
             .child(
                 div()
                     .id(PROXY_COMMAND_REMEMBER_ID)

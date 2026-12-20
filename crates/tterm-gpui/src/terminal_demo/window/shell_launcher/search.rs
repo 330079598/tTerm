@@ -28,6 +28,7 @@ use tterm_core::profiles::launch::SavedProfileSummary;
 use tterm_core::profiles::types::SavedProfile;
 use tterm_core::workspace::local_shells::types::LocalShellChoice;
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::picker::TabPicker;
@@ -453,7 +454,11 @@ impl Render for LauncherSearch {
         let locale = ui.locale.clone();
         let rows = self.rows(cx);
         let selected = self.selected.min(rows.len().saturating_sub(1));
-        let mut list = div().id("launcher-search-results").flex().flex_col();
+        let mut list = div()
+            .id("launcher-search-results")
+            .flex()
+            .flex_col()
+            .max_h(px(390.));
         if rows.is_empty() {
             let key = match &self.catalog {
                 None => keys::SAVED_CONNECTIONS_LOADING,
@@ -519,7 +524,10 @@ impl Render for LauncherSearch {
                             ..Default::default()
                         },
                     ))
-                    .child(list.overflow_y_scroll().max_h(px(390.))),
+                    .child(ScrollContainer::with_vertical_scrollbar(
+                        "launcher-search-results",
+                        list,
+                    )),
             )
     }
 }

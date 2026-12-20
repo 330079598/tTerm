@@ -3,6 +3,7 @@
 use gpui_kit::{
     Bounds, FontFeatures, Hsla, Pixels, ScrollEvent, TextRun, canvas, font, point, uniform_list,
 };
+use tterm_ui::components::scrollbar::vertical_scrollbar;
 
 use super::*;
 
@@ -501,6 +502,7 @@ impl FontSetting {
         div()
             .id(FONT_LIST_ID)
             .debug_selector(|| FONT_LIST_ID.to_string())
+            .relative()
             .flex()
             .flex_col()
             .h(px(FONT_LIST_HEIGHT))
@@ -525,6 +527,10 @@ impl FontSetting {
                     .min_h(px(0.0))
                     .track_scroll(&self.font_list_scroll),
             )
+            .child(vertical_scrollbar(
+                "settings-font-list-scrollbar",
+                &self.font_list_scroll,
+            ))
     }
 
     fn font_row(

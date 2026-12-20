@@ -14,6 +14,7 @@ use tterm_core::workspace::tab::TabConnection;
 use tterm_core::workspace::tab_icons::ResolvedTabIcon;
 use tterm_ui::components::icons::{FILE_PEN, SETTINGS, WAYPOINTS, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::Colors;
@@ -396,7 +397,6 @@ impl Prototype {
         let colors = theme.colors;
         let mut results = div()
             .id("tab-picker-results")
-            .overflow_y_scroll()
             .max_h((window.viewport_size().height - px(105.)).min(px(366.)));
         if rows.is_empty() {
             results = results.child(div().p_2().child(text(locale, keys::TAB_NO_MATCH)));
@@ -494,7 +494,10 @@ impl Prototype {
             .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(search)
-            .child(results);
+            .child(ScrollContainer::with_vertical_scrollbar(
+                "tab-picker-results",
+                results,
+            ));
         Some(
             div()
                 .absolute()

@@ -19,6 +19,7 @@ use tterm_ui::components::icons::{
 };
 use tterm_ui::components::input::caret::caret_overlay;
 use tterm_ui::components::input::field_fill;
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -65,9 +66,9 @@ pub(super) fn page(
     let searching = page.has_query();
     let body: AnyElement = if searching {
         let results = page.results(cx);
-        search_results(page, &results, cx).into_any_element()
+        search_results(page, &results, cx)
     } else {
-        content(page, window, cx).into_any_element()
+        content(page, window, cx)
     };
     let (body_size, body_line) = typography.body();
     // The Clear Session confirmation is owned by the General page but mounted
@@ -224,17 +225,15 @@ fn content(
     page: &mut SettingsPage,
     window: &mut Window,
     cx: &mut Context<SettingsPage>,
-) -> Stateful<Div> {
+) -> AnyElement {
     let mut panel = div()
         .id(SETTINGS_PANEL_ID)
-        .track_scroll(&page.content_scroll)
         .debug_selector(|| SETTINGS_PANEL_ID.to_string())
         .min_w(px(0.0))
         .flex_1()
-        .overflow_y_scroll()
         .p(px(CONTENT_PAD))
         .pr(px(CONTENT_PAD + CONTENT_SCROLLBAR));
-    match page.active_tab {
+    let panel = match page.active_tab {
         SettingsTab::ProfileGroups => {
             if let Some(setting) = &page.profile_groups {
                 let section = setting.update(cx, |setting, cx| setting.render(cx));
@@ -322,7 +321,13 @@ fn content(
             panel.child(section)
         }
         SettingsTab::Updates => panel.child(page.updates_section(window, cx)),
-    }
+    };
+    ScrollContainer::with_tracked_vertical_scrollbar(
+        "settings-panel-scroll",
+        &page.content_scroll,
+        panel,
+    )
+    .into_any_element()
 }
 
 /// Renders one Terminal-page section in the shared order.
@@ -420,7 +425,7 @@ fn search_results(
     page: &mut SettingsPage,
     results: &[SettingsSearchResult],
     cx: &mut Context<SettingsPage>,
-) -> Stateful<Div> {
+) -> AnyElement {
     let colors = page.theme.colors;
     let query = page.query.clone();
     let label = search::text(page.locale.read(cx), keys::SETTINGS_SEARCH_LABEL);
@@ -441,7 +446,8 @@ fn search_results(
             .line_height(px(19.0))
             .text_color(hsla(colors.muted_foreground, 1.0))
             .child(icon(SEARCH_X, hsla(colors.muted_foreground, 1.0), 24.0))
-            .child(search::empty_text(page.locale.read(cx), &query));
+            .child(search::empty_text(page.locale.read(cx), &query))
+            .into_any_element();
     }
 
     let list = div()
@@ -449,7 +455,6 @@ fn search_results(
         .debug_selector(|| SETTINGS_SEARCH_RESULTS_ID.to_string())
         .min_w(px(0.0))
         .flex_1()
-        .overflow_y_scroll()
         .p(px(24.0))
         .child(
             div()
@@ -471,7 +476,8 @@ fn search_results(
     for (index, result) in results.iter().enumerate() {
         rows = rows.child(result_row(page, index, result, cx));
     }
-    list.child(rows)
+    ScrollContainer::with_vertical_scrollbar("settings-search-results-scroll", list.child(rows))
+        .into_any_element()
 }
 
 fn result_row(

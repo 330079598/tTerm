@@ -17,6 +17,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -142,7 +143,7 @@ impl SavedConnectionsUi {
         window: &Window,
         cx: &mut Context<Self>,
         editor: &Editor,
-    ) -> Stateful<Div> {
+    ) -> ScrollContainer {
         let columns = if editor.kind == ProfileKind::Serial {
             self.serial_editor_columns(cx, editor).into_any_element()
         } else {
@@ -154,7 +155,7 @@ impl SavedConnectionsUi {
                 .child(self.editor_auth_column(window, cx, editor))
                 .into_any_element()
         };
-        div()
+        let body = div()
             .id(EDITOR_BODY_ID)
             .debug_selector(|| EDITOR_BODY_ID.to_string())
             .flex_1()
@@ -162,10 +163,9 @@ impl SavedConnectionsUi {
             .flex()
             .flex_col()
             .gap(px(ROW_GAP))
-            .overflow_y_scroll()
-            .track_scroll(&editor.body_scroll)
             .child(self.editor_kind_switcher(cx, editor))
-            .child(columns)
+            .child(columns);
+        ScrollContainer::with_tracked_vertical_scrollbar(EDITOR_BODY_ID, &editor.body_scroll, body)
     }
 
     /// The address, the group and the options every sign-in method shares.

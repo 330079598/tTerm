@@ -12,6 +12,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_core::sftp::conflict::ConflictPolicy;
 use tterm_ui::components::button::Variant;
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -68,7 +69,6 @@ pub(super) fn render(
     let mut list = div()
         .id("sftp-conflict-list")
         .max_h(px(LIST_MAX_HEIGHT))
-        .overflow_y_scroll()
         .rounded(px(6.0))
         .border(px(1.0))
         .border_color(hsla(theme.colors.border, 1.0));
@@ -85,6 +85,7 @@ pub(super) fn render(
                 .child(view.text_with(cx, keys::sftp::CONFLICT_MORE, Some(hidden), &[])),
         );
     }
+    let list = ScrollContainer::with_vertical_scrollbar("sftp-conflict-list-scroll", list);
     let policies = policies(view, policy, cx);
     let body = div()
         .flex()

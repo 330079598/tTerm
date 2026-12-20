@@ -9,8 +9,8 @@ use gpui_kit::base::FocusTrapElement;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, KeyDownEvent, MouseButton, Role, SharedString, Stateful,
-    Window, div, px,
+    AnyElement, App, Context, Div, Entity, KeyDownEvent, MouseButton, Role, SharedString, Window,
+    div, px,
 };
 use tterm_core::config::tab_icons::TabIconConfig as SavedTabIconConfig;
 use tterm_core::i18n::keys;
@@ -21,6 +21,7 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{PENCIL, X, icon};
 use tterm_ui::components::input::{InputOptions, input as text_input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -497,15 +498,17 @@ impl Prototype {
     }
 
     /// The picker, in a box that scrolls once it outgrows the dialog.
-    fn rename_icon_area(&self, picker: Entity<TabIconPicker>) -> Stateful<Div> {
-        div()
-            .id(RENAME_ICON_AREA_ID)
-            .debug_selector(|| RENAME_ICON_AREA_ID.to_string())
-            .flex_none()
-            .w_full()
-            .max_h(px(ICON_AREA_MAX_HEIGHT))
-            .overflow_y_scroll()
-            .child(picker)
+    fn rename_icon_area(&self, picker: Entity<TabIconPicker>) -> ScrollContainer {
+        ScrollContainer::with_vertical_scrollbar(
+            RENAME_ICON_AREA_ID,
+            div()
+                .id(RENAME_ICON_AREA_ID)
+                .debug_selector(|| RENAME_ICON_AREA_ID.to_string())
+                .flex_none()
+                .w_full()
+                .max_h(px(ICON_AREA_MAX_HEIGHT))
+                .child(picker),
+        )
     }
 
     /// The hint that a saved connection's tabs all show this icon.

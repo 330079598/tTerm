@@ -4,6 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, CursorStyle, Div, FontWeight, Role, Stateful, TextAlign, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::icons::{CHECK, KEYBOARD, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::BroadcastManagerView;
@@ -12,7 +13,7 @@ use super::{BROADCAST_EMPTY_ID, BROADCAST_TARGET_LIST_ID, BROADCAST_TARGET_PREFI
 
 impl BroadcastManagerView {
     /// Every listed tab with its last write, between the list's two borders.
-    pub(super) fn target_list(&self, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn target_list(&self, cx: &Context<Self>) -> impl IntoElement {
         let colors = self.theme.colors;
         let mut list = div()
             .id(BROADCAST_TARGET_LIST_ID)
@@ -22,13 +23,12 @@ impl BroadcastManagerView {
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))
-            .overflow_y_scroll()
             .border_t(px(1.0))
             .border_b(px(1.0))
             .border_color(hsla(colors.border, 1.0))
             .role(Role::ListBox);
         if self.store.tabs().is_empty() {
-            return list.child(
+            list = list.child(
                 div()
                     .id(BROADCAST_EMPTY_ID)
                     .debug_selector(|| BROADCAST_EMPTY_ID.to_string())
@@ -42,11 +42,12 @@ impl BroadcastManagerView {
                     .text_align(TextAlign::Center)
                     .child(self.text(cx, keys::broadcast::NO_TERMINALS)),
             );
+        } else {
+            for tab in self.store.tabs() {
+                list = list.child(self.target_row(tab, cx));
+            }
         }
-        for tab in self.store.tabs() {
-            list = list.child(self.target_row(tab, cx));
-        }
-        list
+        ScrollContainer::with_vertical_scrollbar("broadcast-target-list-scroll", list)
     }
 
     /// One target row: its checkbox, title, kind and last write.

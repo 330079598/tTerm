@@ -17,6 +17,7 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -106,15 +107,17 @@ pub(super) fn modal(
         .child(
             // Only the body scrolls, so a dialog whose fields do not fit
             // keeps its action buttons inside the card.
-            div()
-                .id("settings-security-dialog-body")
-                .flex()
-                .flex_col()
-                .min_h(px(0.0))
-                .flex_1()
-                .overflow_y_scroll()
-                .gap(px(14.0))
-                .child(body),
+            ScrollContainer::with_vertical_scrollbar(
+                "settings-security-dialog-body-scroll",
+                div()
+                    .id("settings-security-dialog-body")
+                    .flex()
+                    .flex_col()
+                    .min_h(px(0.0))
+                    .flex_1()
+                    .gap(px(14.0))
+                    .child(body),
+            ),
         )
         .child(div().flex().justify_end().gap(px(8.0)).child(footer));
     let trapped = card.focus_trap(trap_id, focus);

@@ -18,6 +18,7 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{PALETTE, SAVE, TERMINAL, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::Colors;
 use tterm_ui::tokens::theme::Theme;
@@ -150,26 +151,28 @@ impl ThemeEditor {
             .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
     }
 
-    fn body(&self, cx: &mut Context<Self>, typography: UiTypography) -> Stateful<Div> {
-        div()
-            .id("settings-theme-editor-body")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.0))
-            .gap(px(12.0))
-            .overflow_y_scroll()
-            .px(px(DIALOG_PADDING))
-            .py(px(14.0))
-            .child(self.metadata(cx, typography))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(16.0))
-                    .child(self.form(cx, typography))
-                    .child(self.preview(cx, typography)),
-            )
+    fn body(&self, cx: &mut Context<Self>, typography: UiTypography) -> ScrollContainer {
+        ScrollContainer::with_vertical_scrollbar(
+            "settings-theme-editor-body-scroll",
+            div()
+                .id("settings-theme-editor-body")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .gap(px(12.0))
+                .px(px(DIALOG_PADDING))
+                .py(px(14.0))
+                .child(self.metadata(cx, typography))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(16.0))
+                        .child(self.form(cx, typography))
+                        .child(self.preview(cx, typography)),
+                ),
+        )
     }
 
     fn metadata(&self, cx: &mut Context<Self>, typography: UiTypography) -> Div {

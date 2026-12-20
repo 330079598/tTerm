@@ -17,6 +17,7 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -214,14 +215,11 @@ fn shell_card(
     if let Some(body) = parts.body {
         // Only the body scrolls, so a long form never pushes the footer out
         // of reach.
-        card = card.child(
-            div()
-                .id(body_id)
-                .min_h(px(0.0))
-                .flex_1()
-                .overflow_y_scroll()
-                .child(body),
-        );
+        let viewport = div().id(body_id).min_h(px(0.0)).flex_1().child(body);
+        card = card.child(ScrollContainer::with_vertical_scrollbar(
+            format!("{id}-body-scroll"),
+            viewport,
+        ));
     }
     card.child(div().flex().justify_end().gap(px(8.0)).child(parts.footer))
         .child(close_button(

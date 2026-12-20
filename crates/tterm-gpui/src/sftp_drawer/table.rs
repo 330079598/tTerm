@@ -25,6 +25,7 @@ use tterm_core::sftp::view::sort::{SFTP_SORT_COLUMNS, SftpSortColumn, SftpSortDi
 use tterm_ui::components::icons::{
     ARROW_DOWN, ARROW_UP, ARROW_UP_FROM_LINE, FILE, FOLDER_PLUS, ROTATE_CCW, TRIANGLE_ALERT, icon,
 };
+use tterm_ui::components::scrollbar::vertical_scrollbar;
 use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -493,6 +494,10 @@ impl SftpDrawerView {
                     .size_full()
                     .track_scroll(&self.list_scroll),
             )
+            .child(vertical_scrollbar(
+                "sftp-entry-rows-scrollbar",
+                &self.list_scroll,
+            ))
             .child(self.pointer_selection_tracker(cx))
     }
 

@@ -15,6 +15,7 @@ use tterm_core::events::sftp::external::{EditStatus, ExternalEdit};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
 use tterm_ui::components::icons::{EXTERNAL_LINK, FILE_PEN, FOLDER_OPEN, UPLOAD, X, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::external_state::needs_attention;
@@ -173,12 +174,13 @@ impl SftpDrawerView {
         let mut rows = div()
             .id("sftp-external-edits-rows")
             .max_h(px(MENU_MAX_HEIGHT))
-            .overflow_y_scroll()
             .flex()
             .flex_col();
         for edit in &snapshot.external_edits {
             rows = rows.child(self.external_edit_row(edit, cx));
         }
+        let rows =
+            ScrollContainer::with_vertical_scrollbar("sftp-external-edits-rows-scroll", rows);
         let heading = self.text_with(
             cx,
             keys::sftp::EXTERNAL_EDIT_MENU,

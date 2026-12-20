@@ -31,6 +31,7 @@ use tterm_core::services::AppServices;
 use tterm_core::sftp::internal::api::SftpHost;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -488,16 +489,16 @@ impl RemoteAgentIntegrationDialog {
                     )
                     .child(close),
             )
-            .child(
+            .child(ScrollContainer::with_vertical_scrollbar(
+                "remote-agent-rows",
                 div()
                     .id("remote-agent-rows")
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .overflow_y_scroll()
                     .max_h(px(480.0))
                     .children(self.content(cx)),
-            )
+            ))
     }
 }
 

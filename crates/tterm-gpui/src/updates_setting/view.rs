@@ -19,6 +19,7 @@ use tterm_ui::components::card::card;
 use tterm_ui::components::icons::{
     CHECK_CIRCLE_2, CLOCK, DOWNLOAD, PACKAGE_OPEN, REFRESH_CW, ROTATE_CCW, SEND, UPLOAD, icon,
 };
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::spinner::{WorkingStyle, spinner};
 use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
@@ -338,19 +339,22 @@ impl UpdatesSetting {
                             .child(self.text(cx, keys::updates::RELEASE_NOTES)),
                     )
                     .child(
-                        div()
-                            .id(RELEASE_NOTES_ID)
-                            .debug_selector(|| RELEASE_NOTES_ID.to_string())
-                            .min_w(px(0.0))
-                            .max_h(px(NOTES_MAX_HEIGHT))
-                            .overflow_y_scroll()
-                            .child(render_release_notes(
-                                &notes,
-                                RELEASE_NOTES_BODY_ID,
-                                self.theme,
-                                typography,
-                                url_callback,
-                            )),
+                        ScrollContainer::with_vertical_scrollbar(
+                            "updates-release-notes-scroll",
+                            div()
+                                .id(RELEASE_NOTES_ID)
+                                .debug_selector(|| RELEASE_NOTES_ID.to_string())
+                                .min_w(px(0.0))
+                                .max_h(px(NOTES_MAX_HEIGHT))
+                                .child(render_release_notes(
+                                    &notes,
+                                    RELEASE_NOTES_BODY_ID,
+                                    self.theme,
+                                    typography,
+                                    url_callback,
+                                )),
+                        )
+                        .stop_scroll_propagation(),
                     ),
             );
         }

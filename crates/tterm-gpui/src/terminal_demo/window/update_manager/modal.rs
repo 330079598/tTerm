@@ -17,6 +17,7 @@ use tterm_core::i18n::keys;
 use tterm_core::update_state::UpdateStatus;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::UpdateManager;
@@ -241,11 +242,11 @@ impl UpdateManager {
                     .font_weight(FontWeight(500.0))
                     .child(heading),
             )
-            .child(
+            .child(ScrollContainer::with_vertical_scrollbar(
+                "update-manager-release-notes-scroll",
                 div()
                     .id("update-manager-release-notes-scroll")
                     .max_h(px(NOTES_MAX_HEIGHT))
-                    .overflow_y_scroll()
                     .child(render_release_notes(
                         notes,
                         RELEASE_NOTES_ID,
@@ -253,7 +254,7 @@ impl UpdateManager {
                         typography,
                         on_open_url,
                     )),
-            )
+            ))
             .into_any_element()
     }
 

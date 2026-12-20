@@ -10,6 +10,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_ui::components::button::Variant;
 use tterm_ui::components::icons::{APP_WINDOW, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::dialog_state::SftpDialogState;
@@ -71,35 +72,40 @@ fn apps(
     view: &SftpDrawerView,
     dialog: &OpenWithDialogState,
     cx: &mut Context<SftpDrawerView>,
-) -> Stateful<Div> {
+) -> impl IntoElement {
     let theme = view.theme;
     let colors = theme.colors;
     let mut list = div()
         .id("sftp-open-with-apps")
         .max_h(px(LIST_MAX_HEIGHT))
-        .overflow_y_scroll()
         .rounded(px(6.0))
         .border(px(1.0))
         .border_color(hsla(colors.border, 1.0));
     if dialog.loading {
-        return list.child(
-            div()
-                .px(px(12.0))
-                .py(px(10.0))
-                .text_size(px(12.0))
-                .text_color(hsla(colors.muted_foreground, 1.0))
-                .child(view.text(cx, keys::sftp::LOADING)),
+        return ScrollContainer::with_vertical_scrollbar(
+            "sftp-open-with-apps-scroll",
+            list.child(
+                div()
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .text_size(px(12.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(view.text(cx, keys::sftp::LOADING)),
+            ),
         );
     }
     if let Some(error) = dialog.error.clone() {
-        return list.child(
-            div()
-                .px(px(12.0))
-                .py(px(10.0))
-                .text_size(px(12.0))
-                .line_height(px(18.0))
-                .text_color(hsla(colors.destructive, 1.0))
-                .child(error),
+        return ScrollContainer::with_vertical_scrollbar(
+            "sftp-open-with-apps-scroll",
+            list.child(
+                div()
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .text_size(px(12.0))
+                    .line_height(px(18.0))
+                    .text_color(hsla(colors.destructive, 1.0))
+                    .child(error),
+            ),
         );
     }
     let default_label = view.text(cx, keys::sftp::OPEN_WITH_DEFAULT_BADGE);
@@ -112,7 +118,7 @@ fn apps(
             cx,
         ));
     }
-    list
+    ScrollContainer::with_vertical_scrollbar("sftp-open-with-apps-scroll", list)
 }
 
 /// One application the list offers.

@@ -5,6 +5,7 @@ use gpui_kit::{AnyElement, Context, Div, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{FILE_DOWN, FOLDER_OPEN, TRASH_2, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -342,21 +343,22 @@ fn action_error(library: &LogLibrary, _cx: &mut Context<LogLibrary>) -> Option<S
 }
 
 /// The detail area: replay view, plain-text log, loading or error state.
-fn content(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stateful<Div> {
+fn content(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> AnyElement {
     let theme = library.theme;
     let colors = theme.colors;
     let shown = library
         .selected_entry()
         .and_then(|entry| library.shown_view(entry));
     match shown {
-        Some(LogViewMode::Replay) => return replay_pane::render(library, cx),
+        Some(LogViewMode::Replay) => return replay_pane::render(library, cx).into_any_element(),
         Some(LogViewMode::Text) => {}
         None => {
             return message(
                 TEXT_MISSING_ID,
                 library.text(cx, keys::log_library::TEXT_MISSING),
                 colors.muted_foreground,
-            );
+            )
+            .into_any_element();
         }
     }
     match &library.text {
@@ -364,43 +366,47 @@ fn content(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stateful<D
             TEXT_LOADING_ID,
             library.text(cx, keys::log_library::LOADING),
             colors.muted_foreground,
-        ),
+        )
+        .into_any_element(),
         TextState::Failed(error) => {
             let error = error.clone();
             let retry = library.text(cx, keys::log_library::RETRY);
-            message(TEXT_ERROR_ID, error, colors.destructive).child(
-                button(
-                    TEXT_RETRY_ID,
-                    retry,
-                    Variant::Outline,
-                    ButtonSize::Sm,
-                    ButtonState::default(),
-                    theme,
+            message(TEXT_ERROR_ID, error, colors.destructive)
+                .child(
+                    button(
+                        TEXT_RETRY_ID,
+                        retry,
+                        Variant::Outline,
+                        ButtonSize::Sm,
+                        ButtonState::default(),
+                        theme,
+                    )
+                    .debug_selector(|| TEXT_RETRY_ID.to_string())
+                    .role(Role::Button)
+                    .on_click(cx.listener(|library, _, _, cx| library.retry_text(cx))),
                 )
-                .debug_selector(|| TEXT_RETRY_ID.to_string())
-                .role(Role::Button)
-                .on_click(cx.listener(|library, _, _, cx| library.retry_text(cx))),
-            )
+                .into_any_element()
         }
         TextState::Unavailable | TextState::None => message(
             TEXT_MISSING_ID,
             library.text(cx, keys::log_library::TEXT_MISSING),
             colors.muted_foreground,
-        ),
+        )
+        .into_any_element(),
         TextState::Loaded(text) => {
             let text = text.clone();
-            div()
+            let viewport = div()
                 .id(TEXT_ID)
                 .debug_selector(|| TEXT_ID.to_string())
                 .flex_1()
                 .min_h(px(0.0))
-                .overflow_y_scroll()
                 .px(px(16.0))
                 .py(px(10.0))
                 .font_family("monospace")
                 .text_size(px(12.0))
                 .line_height(px(18.0))
-                .child(text)
+                .child(text);
+            ScrollContainer::with_vertical_scrollbar(TEXT_ID, viewport).into_any_element()
         }
     }
 }

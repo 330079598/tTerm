@@ -14,6 +14,7 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_ui::components::card::card;
 use tterm_ui::components::icons::{X, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{COLLAPSED_TABS_ICON, CollapsedTabsView};
@@ -236,14 +237,17 @@ impl CollapsedTabsView {
             .flex_col()
             .px(px(8.0))
             .py(px(8.0))
-            .max_h(px(max_height))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll);
+            .max_h(px(max_height));
         let now = chrono::Utc::now().timestamp_millis();
         let last = self.sets.len().saturating_sub(1);
         for (index, set) in self.sets.iter().enumerate() {
             list = list.child(self.set_item_element(set, index == last, now, cx));
         }
+        let list = ScrollContainer::with_tracked_vertical_scrollbar(
+            "collapsed-tabs-list-scroll",
+            &self.scroll,
+            list,
+        );
         body.child(list)
     }
 

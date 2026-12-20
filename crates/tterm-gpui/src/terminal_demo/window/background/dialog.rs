@@ -13,6 +13,7 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequ
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -335,7 +336,6 @@ impl Prototype {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .overflow_y_scroll()
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0))
@@ -355,6 +355,10 @@ impl Prototype {
         dialog = dialog
             .child(self.background_footer(window, cx, request))
             .child(close);
+        // The focus trap needs a stateful frame around the scrolling viewport.
+        let dialog = div()
+            .id(format!("{dialog_id}-frame"))
+            .child(ScrollContainer::with_vertical_scrollbar(dialog_id, dialog));
         let trapped = dialog.focus_trap(
             "background-request-focus-trap",
             &self.background.focus.dialog,

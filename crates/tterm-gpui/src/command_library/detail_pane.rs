@@ -18,6 +18,7 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
     BRACES, COPY, FILE_CODE_2, LIBRARY, PENCIL, STAR, TRASH_2, icon,
 };
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{
@@ -30,7 +31,7 @@ use super::{
 pub(super) fn render(
     view: &mut CommandLibraryView,
     cx: &mut Context<CommandLibraryView>,
-) -> Stateful<Div> {
+) -> impl IntoElement {
     let theme = view.theme;
     let colors = theme.colors;
     let mut pane = div()
@@ -39,18 +40,17 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .flex_1()
-        .min_h(px(0.0))
-        .overflow_y_scroll();
+        .min_h(px(0.0));
     if view.mode.is_recent() {
         if let Some(recent) = view.selected_recent_command() {
             pane = pane.child(recent_detail(view, cx, &recent));
-            return pane;
+            return ScrollContainer::with_vertical_scrollbar("command-library-detail-scroll", pane);
         }
     } else if let Some(command) = view.selected_saved_command() {
         pane = pane.child(saved_detail(view, cx, &command));
-        return pane;
+        return ScrollContainer::with_vertical_scrollbar("command-library-detail-scroll", pane);
     }
-    pane.child(
+    pane = pane.child(
         div()
             .flex()
             .flex_col()
@@ -67,7 +67,8 @@ pub(super) fn render(
                     .text_size(px(12.0))
                     .child(view.text(cx, keys::command_library::SELECT_HINT)),
             ),
-    )
+    );
+    ScrollContainer::with_vertical_scrollbar("command-library-detail-scroll", pane)
 }
 
 /// One saved command's detail.

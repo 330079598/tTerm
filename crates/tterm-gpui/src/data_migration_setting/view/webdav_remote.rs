@@ -6,6 +6,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{ARROW_DOWN, ROTATE_CCW, X, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -82,12 +83,14 @@ impl DataMigrationSetting {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .max_h(px(320.0))
-            .overflow_y_scroll();
+            .max_h(px(320.0));
         for entry in entries {
             list = list.child(self.remote_backup_row(entry, cx));
         }
-        card.child(selection_bar).child(list)
+        card.child(selection_bar).child(
+            ScrollContainer::with_vertical_scrollbar("data-migration-webdav-list-scroll", list)
+                .stop_scroll_propagation(),
+        )
     }
 
     /// The card title, its description and the refresh button.
