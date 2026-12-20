@@ -36,6 +36,10 @@ use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 /// The family the tests save into the config.
 const FAMILY: &str = "\"Fira Code\", monospace";
 const SIZE: u16 = 20;
+/// The family the Settings workflow starts on and picks from the system list.
+const INITIAL_FAMILY: &str = "Menlo, monospace";
+const PICKED_FAMILY: &str = "Fira Code Nerd Font";
+const PICKED_CHAIN: &str = r#""Fira Code Nerd Font", monospace"#;
 
 fn shell() -> CommandSpec {
     #[cfg(windows)]
@@ -182,6 +186,19 @@ impl Harness<'_> {
                 .read(cx)
                 .stats()
                 .font_measurements
+        })
+    }
+
+    fn rows_laid_out(&self, id: usize) -> u64 {
+        self.root.read_with(self.visual, |workspace, cx| {
+            workspace
+                .tabs
+                .get(id)
+                .expect("the tab")
+                .view
+                .read(cx)
+                .stats()
+                .rows_laid_out
         })
     }
 
@@ -620,5 +637,227 @@ async fn a_failed_font_save_leaves_every_pane_on_the_committed_font(cx: &mut Tes
         h.measurements(1),
         measurements,
         "a rejected save must not re-measure a pane"
+    );
+}
+
+fn click(visual: &mut VisualTestContext, id: &str) {
+    let id: &'static str = Box::leak(id.to_string().into_boxed_str());
+    visual.update(|window, cx| window.render_frame(cx));
+    let bounds = visual
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} should be laid out"));
+    let center = bounds.center();
+    visual.simulate_mouse_down(center, gpui_kit::MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(center, gpui_kit::MouseButton::Left, Default::default());
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+fn wait_for_font_save(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    config: &Entity<ConfigState>,
+    family: &str,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        visual.update(|window, cx| window.render_frame(cx));
+        let saved = visual.update(|_, cx| {
+            let page = root.read(cx).ui.settings_page.read(cx);
+            page.font_saved(cx) && config.read(cx).config().font_family == family
+        });
+        if saved {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for the settings font save"
+        );
+        visual.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[gpui_kit::test]
+fn saving_a_settings_font_family_updates_existing_split_panes_and_command_surfaces(
+    cx: &mut TestAppContext,
+) {
+    use super::settings_page::{SETTINGS_CLOSE_BUTTON_ID, SETTINGS_SAVE_ID};
+
+    let mut h = harness_with(
+        cx,
+        AppConfig {
+            font_family: INITIAL_FAMILY.to_string(),
+            font_size: SIZE,
+            ..AppConfig::default()
+        },
+        echoing_font(),
+    );
+    h.open_tab();
+    h.draw();
+    let root = h.root.clone();
+    h.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.select_tab(1, window, cx);
+            workspace.split_tab(2, 1, Edge::Bottom, window, cx);
+        });
+    });
+    for id in [1, 2] {
+        h.model(id).write(b"existing split output\r\n");
+    }
+    h.draw();
+    assert!(
+        h.visible(1) && h.visible(2),
+        "both split panes start visible"
+    );
+
+    let models = [h.model(1), h.model(2)];
+    let measurements_before = [h.measurements(1), h.measurements(2)];
+    let laid_before = [h.rows_laid_out(1), h.rows_laid_out(2)];
+    for id in [1, 2] {
+        assert_eq!(
+            h.font(id),
+            (
+                vec!["Menlo".to_string(), "monospace".to_string()],
+                f32::from(SIZE)
+            )
+        );
+    }
+
+    h.visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
+    pick_settings_font_family(h.visual, &root, &h.config);
+
+    click(h.visual, SETTINGS_SAVE_ID);
+    wait_for_font_save(h.visual, &root, &h.config, PICKED_CHAIN);
+    assert_eq!(
+        h.config
+            .read_with(h.visual, |state, _| state.config().font_family.clone()),
+        PICKED_CHAIN
+    );
+    assert_eq!(
+        h.config
+            .read_with(h.visual, |state, _| state.config().font_size),
+        SIZE
+    );
+
+    // The save reaches every pane while Settings still covers them, without
+    // replacing a view or its session.
+    for (index, id) in [1, 2].into_iter().enumerate() {
+        assert_eq!(
+            h.font(id),
+            (
+                vec![PICKED_FAMILY.to_string(), "monospace".to_string()],
+                f32::from(SIZE)
+            )
+        );
+        assert_eq!(h.measurements(id), measurements_before[index]);
+        assert!(Arc::ptr_eq(&models[index], &h.model(id)));
+    }
+
+    click(h.visual, SETTINGS_CLOSE_BUTTON_ID);
+    h.draw();
+    assert_command_surfaces_use_resolved_family(h.visual, &root);
+
+    for (index, id) in [1, 2].into_iter().enumerate() {
+        assert!(h.visible(id), "pane {id} is visible again after Settings");
+        let font = h.font(id);
+        assert_eq!(
+            font,
+            (
+                vec![PICKED_FAMILY.to_string(), "monospace".to_string()],
+                f32::from(SIZE)
+            )
+        );
+        assert_eq!(
+            h.measurements(id),
+            measurements_before[index] + 1,
+            "pane {id} re-measures the committed family once"
+        );
+        assert!(
+            h.rows_laid_out(id) > laid_before[index],
+            "pane {id} re-shapes its rows with the new family"
+        );
+        assert!(
+            Arc::ptr_eq(&models[index], &h.model(id)),
+            "pane {id} keeps the existing session model"
+        );
+        assert_eq!(h.model(id).grid_size(), h.grid(id));
+    }
+}
+
+/// Opens Settings, picks the new family from the font list and checks that the
+/// choice only changed the draft until Save is pressed.
+fn pick_settings_font_family(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    config: &Entity<ConfigState>,
+) {
+    use super::settings_page::{SETTINGS_OPEN_BUTTON_ID, SETTINGS_TAB_TERMINAL_ID};
+
+    click(visual, SETTINGS_OPEN_BUTTON_ID);
+    click(visual, SETTINGS_TAB_TERMINAL_ID);
+    let page = root.read_with(visual, |workspace, _| workspace.ui.settings_page.clone());
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.set_font_system_fonts(vec!["Menlo".to_string(), PICKED_FAMILY.to_string()], cx);
+        });
+    });
+    click(visual, crate::font_setting::SEARCH_INPUT_ID);
+    visual.simulate_input("fira");
+    visual.update(|window, cx| window.render_frame(cx));
+    click(
+        visual,
+        &format!("{}0", crate::font_setting::FONT_ROW_PREFIX),
+    );
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(
+            page.font_values(cx),
+            (PICKED_CHAIN.to_string(), SIZE.to_string())
+        );
+        assert_eq!(
+            config.read(cx).config().font_family,
+            INITIAL_FAMILY,
+            "picking a font only edits the draft"
+        );
+    });
+}
+
+/// Both command surfaces receive one bare family name that belongs to the
+/// saved chain, never the CSS chain GPUI cannot resolve.
+fn assert_command_surfaces_use_resolved_family(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+) {
+    let resolved = root.read_with(visual, |workspace, cx| {
+        workspace.factory.resolved_font_family(cx)
+    });
+    assert!(
+        [PICKED_FAMILY, "monospace"].contains(&resolved.as_str()),
+        "the resolved family must come from the saved chain: {resolved}"
+    );
+    assert!(
+        !resolved.contains('"') && !resolved.contains(','),
+        "GPUI font_family takes one bare family name: {resolved}"
+    );
+    let composer_family = root.read_with(visual, |workspace, _| {
+        workspace.ui.command_tools.font_family_for_test()
+    });
+    assert_eq!(
+        composer_family.as_deref(),
+        Some(resolved.as_str()),
+        "the compose bar takes the resolved family, not the CSS chain"
+    );
+    let broadcast_family = root.read_with(visual, |workspace, cx| {
+        workspace.ui.broadcast.manager.read(cx).font_family.clone()
+    });
+    assert!(
+        [PICKED_FAMILY, "monospace"].contains(&broadcast_family.as_str()),
+        "the broadcast field takes a family from the saved chain: {broadcast_family}"
+    );
+    assert!(
+        !broadcast_family.contains('"') && !broadcast_family.contains(','),
+        "the broadcast field takes one bare family name: {broadcast_family}"
     );
 }

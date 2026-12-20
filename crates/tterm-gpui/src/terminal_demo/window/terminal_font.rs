@@ -25,7 +25,7 @@
 
 use gpui_kit::{App, Context, Subscription};
 use tterm_terminal::snapshot::CursorShape;
-use tterm_terminal_view::view::font::TerminalFont;
+use tterm_terminal_view::view::font::{FontSet, TerminalFont};
 use tterm_terminal_view::view::layout::TerminalPadding;
 
 use crate::config_state::TerminalFontChanged;
@@ -54,6 +54,20 @@ impl TabFactory {
             letter_spacing: f32::from(config.terminal_letter_spacing),
             ..TerminalFont::from_shared(&config.font_family, self.zoomed_size(config.font_size))
         }
+    }
+
+    /// The single installed family the command surfaces edit in.
+    ///
+    /// GPUI takes one family name, not a CSS `font-family` list. Passing the
+    /// saved chain verbatim makes GPUI look for a literal family containing
+    /// the quotes and commas, fail, and drop the composer and broadcast
+    /// fields onto the UI font. Resolving it the way the panes do keeps them
+    /// on the same face as the terminals.
+    pub(super) fn resolved_font_family(&self, cx: &App) -> String {
+        let font = self.shared_font(cx);
+        FontSet::resolve(&font, cx.text_system())
+            .family()
+            .to_owned()
     }
 
     /// The configured size plus the runtime zoom, clamped to the range the
@@ -130,6 +144,7 @@ impl Prototype {
             &config,
             |prototype, _, changed: &TerminalFontChanged, cx| {
                 let font = prototype.factory.shared_font(cx);
+                let family = prototype.factory.resolved_font_family(cx);
                 let padding = prototype.factory.shared_padding(cx);
                 let cursor = prototype.factory.shared_cursor_shape(cx);
                 let saved = prototype.factory.config.read(cx).config();
@@ -146,15 +161,13 @@ impl Prototype {
                 prototype.factory.keyboard = keyboard;
                 prototype.factory.sessions.set_default_cursor_shape(cursor);
                 // The command surfaces edit commands in the same font as the
-                // term, so a committed change reaches them too.
-                let family = saved.font_family.clone();
+                // term, so a committed change reaches them too. They need the
+                // resolved family, not the CSS chain, because GPUI names one
+                // family at a time.
                 prototype
                     .ui
                     .command_tools
-                    .composer
-                    .update(cx, |composer, cx| {
-                        composer.set_font_family(family.clone(), cx);
-                    });
+                    .set_font_family(family.clone(), cx);
                 prototype.ui.broadcast.manager.update(cx, |manager, cx| {
                     manager.set_font_family(family, cx);
                 });

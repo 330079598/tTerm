@@ -63,6 +63,10 @@ pub(super) struct CommandTools {
     /// The target the bar was last told about, so an unchanged frame does not
     /// re-mark it dirty.
     last_target: RefCell<Option<ComposerTargetInfo>>,
+    /// The resolved family last handed to the compose bar, recorded so tests
+    /// can assert the CSS chain never reaches GPUI.
+    #[cfg(test)]
+    font_family: RefCell<Option<String>>,
 }
 
 /// Builds the library and the compose bar over the window's own state.
@@ -83,6 +87,24 @@ pub(super) fn new_surfaces(
         composer,
         recent: RefCell::new(Vec::new()),
         last_target: RefCell::new(None),
+        #[cfg(test)]
+        font_family: RefCell::new(None),
+    }
+}
+
+impl CommandTools {
+    /// Gives the compose bar the single installed family the panes draw with.
+    pub(super) fn set_font_family(&self, family: String, cx: &mut App) {
+        #[cfg(test)]
+        self.font_family.replace(Some(family.clone()));
+        self.composer
+            .update(cx, |composer, cx| composer.set_font_family(family, cx));
+    }
+
+    /// The family the compose bar was last given.
+    #[cfg(test)]
+    pub(super) fn font_family_for_test(&self) -> Option<String> {
+        self.font_family.borrow().clone()
     }
 }
 
@@ -357,7 +379,7 @@ impl Prototype {
     pub(super) fn sync_command_tools(&mut self, cx: &mut Context<Self>) {
         let target = self.composer_target(cx);
         let count = self.ui.broadcast.manager.read(cx).broadcast_target_count();
-        let font = self.factory.config.read(cx).config().font_family.clone();
+        let font = self.factory.resolved_font_family(cx);
         let working = WorkingStyle::from_id(
             &self
                 .factory
@@ -375,9 +397,9 @@ impl Prototype {
                 .update(cx, |composer, cx| composer.set_target(next, cx));
             *tools.last_target.borrow_mut() = target;
         }
+        tools.set_font_family(font, cx);
         tools.composer.update(cx, |composer, cx| {
             composer.set_broadcast_target_count(count, cx);
-            composer.set_font_family(font, cx);
             composer.set_working_style(working, cx);
         });
     }

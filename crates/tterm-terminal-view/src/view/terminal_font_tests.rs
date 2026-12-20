@@ -121,6 +121,11 @@ impl Harness {
         self.view.read_with(cx, |view, _| view.font().clone())
     }
 
+    fn resolved_family(&self, cx: &mut TestAppContext) -> String {
+        self.view
+            .read_with(cx, |view, _| view.fonts.family().to_owned())
+    }
+
     fn measurements(&self, cx: &mut TestAppContext) -> u64 {
         self.view
             .read_with(cx, |view, _| view.stats().font_measurements)
@@ -352,5 +357,170 @@ fn changing_the_font_size_keeps_the_grid_origin_fixed(cx: &mut TestAppContext) {
     assert!(
         after.0.y + px(after.2.screen_lines as f32 * after.3.cell_height) < after.1.bottom(),
         "the larger font must still leave a partial row below the grid"
+    );
+}
+
+#[gpui_kit::test]
+fn changing_only_the_font_family_reshapes_an_existing_visible_view(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.output(cx, b"existing-output\r\n");
+    let before_font = h.font(cx);
+    let before_family = h.resolved_family(cx);
+    let measurements_before = h.measurements(cx);
+    let misses_before = h.cache_misses(cx);
+    let laid_before = h.rows_laid_out(cx);
+
+    assert!(h.apply(cx, r#""Menlo", monospace"#, DEFAULT_SIZE as u16));
+    h.draw(cx);
+
+    let after_font = h.font(cx);
+    assert_eq!(after_font.size, before_font.size);
+    assert_eq!(after_font.families, ["Menlo", "monospace"]);
+    let after_family = h.resolved_family(cx);
+    assert_ne!(after_family, before_family);
+    assert!(
+        ["Menlo", "monospace"].contains(&after_family.as_str()),
+        "the resolved family must come from the new chain: {after_family}"
+    );
+    assert_eq!(h.measurements(cx), measurements_before + 1);
+    assert!(
+        h.cache_misses(cx) > misses_before,
+        "rows shaped with the old family must not be reused"
+    );
+    assert!(h.rows_laid_out(cx) > laid_before);
+    assert_eq!(h.model.grid_size(), h.grid(cx));
+    assert!(Arc::ptr_eq(
+        &h.model,
+        &h.view.read_with(cx, |view, _| view.model())
+    ));
+}
+
+#[gpui_kit::test]
+fn changing_only_the_font_family_reaches_a_hidden_view_when_it_is_shown(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.output(cx, b"hidden-output\r\n");
+    let before_font = h.font(cx);
+    let before_family = h.resolved_family(cx);
+    h.update(cx, |view, _, cx| view.set_visible(false, cx));
+    let resizes_before = h.resized();
+    let measurements_before = h.measurements(cx);
+    let misses_before = h.cache_misses(cx);
+    let laid_before = h.rows_laid_out(cx);
+
+    assert!(h.apply(cx, r#""Courier New", monospace"#, DEFAULT_SIZE as u16));
+    let after_font = h.font(cx);
+    assert_eq!(after_font.size, before_font.size);
+    assert_eq!(after_font.families, ["Courier New", "monospace"]);
+    assert!(
+        h.view
+            .read_with(cx, |view, _| view.cell_geometry())
+            .is_none(),
+        "a hidden view defers measuring the new family until it is shown"
+    );
+    assert_eq!(h.resized(), resizes_before);
+    assert_eq!(h.measurements(cx), measurements_before);
+
+    h.update(cx, |view, _, cx| view.set_visible(true, cx));
+    h.draw(cx);
+
+    let after_family = h.resolved_family(cx);
+    assert_ne!(after_family, before_family);
+    assert!(
+        ["Courier New", "monospace"].contains(&after_family.as_str()),
+        "the resolved family must come from the new chain: {after_family}"
+    );
+    assert_eq!(h.measurements(cx), measurements_before + 1);
+    assert_eq!(h.resized(), resizes_before + 1);
+    assert!(h.cache_misses(cx) > misses_before);
+    assert!(h.rows_laid_out(cx) > laid_before);
+    assert_eq!(h.model.grid_size(), h.grid(cx));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn directwrite_resolves_distinct_families_and_shapes_rows_with_each() {
+    use gpui_kit::{TextSystem, WindowTextSystem};
+    use tterm_terminal::cell::{Attributes, Cell};
+    use tterm_terminal::color::{Color, NamedColor};
+    use tterm_terminal::palette::TerminalPalette;
+
+    use super::font::{FontSet, measure_cell};
+    use super::row::{plan_row, shape_row};
+
+    let platform = gpui_kit::platform::current_platform(false);
+    let text_system = Arc::new(TextSystem::new(platform.text_system()));
+    let installed = text_system.all_font_names();
+    assert!(!installed.is_empty(), "Windows should list installed fonts");
+    let pick = |name: &str| {
+        installed
+            .iter()
+            .find(|found| found.eq_ignore_ascii_case(name))
+            .cloned()
+    };
+    let first = pick("Consolas")
+        .or_else(|| installed.first().cloned())
+        .expect("an installed Windows font");
+    let second = pick("Courier New")
+        .filter(|name| *name != first)
+        .or_else(|| installed.iter().find(|name| **name != first).cloned())
+        .expect("two distinct installed Windows fonts");
+
+    let window_text = WindowTextSystem::new(Arc::clone(&text_system));
+    let palette = TerminalPalette::default();
+    let cells = vec![Cell {
+        ch: 'm',
+        foreground: Color::Named(NamedColor::Foreground),
+        background: Color::Named(NamedColor::Background),
+        attributes: Attributes::default(),
+        underline_color: None,
+        hyperlink: None,
+        zerowidth: None,
+    }];
+
+    let resolve_family = |family: &str| {
+        let chain = format!(r#""{family}", monospace"#);
+        let font = TerminalFont::from_shared(&chain, DEFAULT_SIZE as u16);
+        let fonts = FontSet::resolve(&font, &text_system);
+        assert_eq!(
+            fonts.family(),
+            family,
+            "an installed family must resolve to itself"
+        );
+        let id = text_system.resolve_font(fonts.regular());
+        let geometry = measure_cell(&text_system, &fonts, &font, 1.0);
+        assert_eq!(geometry.font_size, DEFAULT_SIZE);
+        assert!(geometry.cell_width > 0.0 && geometry.cell_height > 0.0);
+        let plan = plan_row(&cells, &palette, geometry.device_metrics());
+        let layout = shape_row(plan, &window_text, &fonts, geometry.font_size);
+        assert_eq!(layout.glyphs.len(), 1);
+        assert!(
+            layout.glyphs.iter().all(|glyph| glyph.font_id == id),
+            "the shaped glyph must use the resolved face"
+        );
+        id
+    };
+
+    let first_id = resolve_family(&first);
+    let second_id = resolve_family(&second);
+    assert_ne!(
+        first_id, second_id,
+        "{first} and {second} must resolve to distinct DirectWrite faces"
+    );
+
+    let lower = first.to_lowercase();
+    let lower_chain = format!(r#""{lower}", monospace"#);
+    let lower_font = TerminalFont::from_shared(&lower_chain, DEFAULT_SIZE as u16);
+    assert_eq!(
+        FontSet::resolve(&lower_font, &text_system).family(),
+        lower,
+        "DirectWrite matches an installed family case-insensitively"
+    );
+
+    let missing = format!(r#""tterm Missing Font 9c1f", "{second}", monospace"#);
+    let fallback_font = TerminalFont::from_shared(&missing, DEFAULT_SIZE as u16);
+    assert_eq!(
+        FontSet::resolve(&fallback_font, &text_system).family(),
+        second,
+        "a missing first family must fall through to the next installed one"
     );
 }
