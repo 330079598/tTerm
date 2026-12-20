@@ -14,7 +14,7 @@ use super::overview::OverviewLayout;
 use super::paint::{CursorPaint, PaintContext};
 use super::predictive_echo::VisiblePrediction;
 use super::row::RowLayout;
-use super::scrollbar::{SCROLLBAR_THUMB, SCROLLBAR_TRACK, ScrollbarGeometry};
+use super::scrollbar::{SCROLLBAR_THUMB, SCROLLBAR_TRACK, SCROLLBAR_WIDTH, ScrollbarGeometry};
 use super::search::VisibleSearch;
 use super::smooth::SmoothPaint;
 use super::style::hsla;
@@ -59,7 +59,15 @@ pub enum PreparedFrame {
         /// The snapshot and shaped rows.
         data: Arc<FrameData>,
         /// The element rectangle inside the pane padding.
+        ///
+        /// It starts below the top inset a pinned header reserves, so rows and
+        /// cell hit tests never use that band.
         content: Bounds<Pixels>,
+        /// The full-height scrollbar track rectangle.
+        ///
+        /// It ignores the top inset a pinned header reserves, so the track and
+        /// the overview marks run from the element's top edge to its bottom.
+        scrollbar_bounds: Bounds<Pixels>,
         /// The top-left corner of the grid.
         origin: Point<Pixels>,
         /// The cursor, after focus and blink, when one is drawn.
@@ -95,6 +103,7 @@ impl PreparedFrame {
             Self::Full {
                 data,
                 content,
+                scrollbar_bounds,
                 origin,
                 cursor,
                 prediction,
@@ -176,16 +185,21 @@ impl PreparedFrame {
                     }
                 });
                 if let Some(scrollbar) = scrollbar
-                    && content.size.width >= gpui_kit::px(10.0)
+                    && scrollbar_bounds.size.width >= gpui_kit::px(SCROLLBAR_WIDTH)
                 {
-                    let mask = ContentMask { bounds: *content };
+                    let mask = ContentMask {
+                        bounds: *scrollbar_bounds,
+                    };
                     window.with_content_mask(Some(mask), |window| {
                         let track = Bounds {
                             origin: gpui_kit::point(
-                                content.right() - gpui_kit::px(10.0),
-                                content.origin.y,
+                                scrollbar_bounds.right() - gpui_kit::px(SCROLLBAR_WIDTH),
+                                scrollbar_bounds.origin.y,
                             ),
-                            size: gpui_kit::size(gpui_kit::px(10.0), gpui_kit::px(scrollbar.track)),
+                            size: gpui_kit::size(
+                                gpui_kit::px(SCROLLBAR_WIDTH),
+                                gpui_kit::px(scrollbar.track),
+                            ),
                         };
                         window.paint_quad(gpui_kit::fill(track, hsla(SCROLLBAR_TRACK)));
                         for mark in &overview.rects {
@@ -209,7 +223,10 @@ impl PreparedFrame {
                                 track.origin.x,
                                 track.origin.y + gpui_kit::px(scrollbar.top),
                             ),
-                            size: gpui_kit::size(gpui_kit::px(10.0), gpui_kit::px(scrollbar.thumb)),
+                            size: gpui_kit::size(
+                                gpui_kit::px(SCROLLBAR_WIDTH),
+                                gpui_kit::px(scrollbar.thumb),
+                            ),
                         };
                         window.paint_quad(gpui_kit::fill(thumb, hsla(SCROLLBAR_THUMB)));
                     });

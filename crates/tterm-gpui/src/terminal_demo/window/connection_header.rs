@@ -18,6 +18,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_terminal::palette::{Rgba, TerminalPalette};
+use tterm_terminal_view::view::scrollbar::SCROLLBAR_WIDTH;
 use tterm_ui::components::icons::{ACTIVITY, GLOBE, PIN, PIN_OFF, ROTATE_CCW, ROUTE, icon};
 use tterm_ui::components::spinner::{WorkingStyle, spinner};
 use tterm_ui::tokens::color::Hsl;
@@ -51,19 +52,23 @@ pub(super) const SPINNER_ID: &str = "connection-header-spinner";
 /// One static detail of a settled connection.
 pub(super) const DETAIL_ID: &str = "connection-header-detail";
 
-/// The strip's height, which React sets with `min-height: 28px`.
-const HEADER_HEIGHT: f32 = 28.0;
+/// The strip's height, which is also the band the Terminal reserves for it.
+///
+/// React sets the strip's `min-height: 28px`; the native strip uses the exact
+/// height so the band it paints in and the band the Terminal keeps clear can
+/// never disagree.
+pub(super) const HEADER_HEIGHT: f32 = 28.0;
 /// The height of one action's hit area.
 const ACTION_HEIGHT: f32 = 22.0;
 /// The size Lucide draws an action's icon at.
 const ACTION_ICON_SIZE: f32 = 14.0;
 
-/// The colors an SSH strip and its restore chip paint with, derived from the
-/// tab's terminal palette so the strip blends into the pane below it.
+/// The colors an SSH strip paints its text and actions with, derived from the
+/// tab's terminal palette so the text stays legible over the terminal's own
+/// background. The pinned strip has no background of its own: the terminal
+/// behind it paints one continuous color from the pane's top edge down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct HeaderPalette {
-    /// The strip's background, the terminal background at the pane's alpha.
-    pub(super) background: Hsla,
     /// The connection's primary text.
     pub(super) foreground: Hsla,
     /// Labels and icons that should recede behind the connection name.
@@ -87,11 +92,9 @@ pub(super) struct HeaderPalette {
 impl HeaderPalette {
     /// Derives the strip's colors from a palette and the theme that supplies
     /// its semantic status colors.
-    fn from_palette(palette: &TerminalPalette, colors: Colors, background_alpha: f32) -> Self {
-        let background = terminal_hsla(palette.background);
+    fn from_palette(palette: &TerminalPalette, colors: Colors) -> Self {
         let foreground = terminal_hsla(palette.foreground);
         Self {
-            background: background.alpha(background_alpha),
             foreground,
             muted: foreground.alpha(0.68),
             separator: foreground.alpha(0.42),
@@ -126,7 +129,6 @@ impl Prototype {
     pub(super) fn connection_header(
         &self,
         tab_id: usize,
-        background_alpha: f32,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let tab = self.tabs.get(tab_id)?;
@@ -135,20 +137,57 @@ impl Prototype {
             return None;
         }
         let connection = binding.sftp_connection()?;
-        let palette = self.connection_header_palette(tab, background_alpha, cx);
-        Some(self.render_connection_header(tab_id, binding, &connection, palette, cx))
+        // The Terminal's track plus its right padding is the width the strip
+        // has to leave uncovered, so a click there reaches the scrollbar.
+        let scrollbar_gutter = f32::from(tab.view.read(cx).padding().right) + SCROLLBAR_WIDTH;
+        let palette = self.connection_header_palette(tab, cx);
+        Some(self.render_connection_header(
+            tab_id,
+            binding,
+            &connection,
+            palette,
+            scrollbar_gutter,
+            cx,
+        ))
+    }
+
+    /// The band a pinned strip covers at the top of `tab_id`'s terminal.
+    ///
+    /// It is zero unless the tab has a pinned SSH strip to draw: the Terminal
+    /// only reserves space that something is actually painted in.
+    pub(super) fn connection_header_inset(&self, tab_id: usize) -> f32 {
+        let Some(tab) = self.tabs.get(tab_id) else {
+            return 0.0;
+        };
+        let Some(binding) = tab.binding.as_ref().filter(|binding| binding.is_ssh()) else {
+            return 0.0;
+        };
+        if !self.connection_header_pinned(tab) || binding.sftp_connection().is_none() {
+            return 0.0;
+        }
+        HEADER_HEIGHT
+    }
+
+    /// Tells every terminal view how much of its top the pinned strip covers.
+    ///
+    /// The render pass owns this band rather than the tab's own creation, so a
+    /// pin, an unpin or a change of binding takes effect on the next frame.
+    pub(super) fn sync_connection_header_insets(&self, cx: &mut Context<Self>) {
+        let insets = self
+            .tabs
+            .ordered()
+            .map(|(tab_id, tab)| (tab.view.clone(), self.connection_header_inset(tab_id)))
+            .collect::<Vec<_>>();
+        for (view, inset) in insets {
+            view.update(cx, |view, cx| view.set_top_inset(inset, cx));
+        }
     }
 
     /// The strip's colors, taken from the tab's terminal palette. A
     /// connection theme that resolves also supplies the semantic status
     /// colors, so an active action and the state dot belong to the same theme
     /// as the pane; without one they stay on the window theme.
-    pub(super) fn connection_header_palette(
-        &self,
-        tab: &WindowTab,
-        background_alpha: f32,
-        cx: &App,
-    ) -> HeaderPalette {
+    pub(super) fn connection_header_palette(&self, tab: &WindowTab, cx: &App) -> HeaderPalette {
         let palette = self.tab_palette(&tab.saved, cx);
         let config = self.factory.config.read(cx);
         let resolved = tab
@@ -158,7 +197,7 @@ impl Prototype {
             .and_then(|connection| connection.terminal_theme.as_deref())
             .and_then(|theme_id| theme::resolve_theme_id(theme_id, config.custom_themes()));
         let colors = resolved.map_or(self.ui.theme.colors, |resolved| resolved.ui.colors);
-        HeaderPalette::from_palette(&palette, colors, background_alpha)
+        HeaderPalette::from_palette(&palette, colors)
     }
 
     /// The floating chip an unpinned SSH header leaves behind, which pins the
@@ -173,7 +212,10 @@ impl Prototype {
         if self.connection_header_pinned(tab) {
             return None;
         }
-        let palette = self.connection_header_palette(tab, 1.0, cx);
+        let palette = self.connection_header_palette(tab, cx);
+        // The chip floats over terminal text, so unlike the pinned strip it
+        // paints its own translucent pill to keep the label readable.
+        let chip_bg = terminal_hsla(self.tab_palette(&tab.saved, cx).background);
         let label: SharedString = self
             .header_text(cx, keys::sftp::SESSION_CONNECTION_INFO)
             .into();
@@ -192,7 +234,7 @@ impl Prototype {
                 .rounded_full()
                 .border(px(1.0))
                 .border_color(palette.foreground.alpha(0.18))
-                .bg(palette.background.alpha(0.88))
+                .bg(chip_bg.alpha(0.88))
                 .text_size(px(12.0))
                 .font_weight(FontWeight(500.0))
                 .text_color(palette.foreground.alpha(0.72))
@@ -200,7 +242,7 @@ impl Prototype {
                 .role(Role::Button)
                 .aria_label(label.clone())
                 .hover(move |chip| {
-                    chip.bg(palette.background)
+                    chip.bg(chip_bg)
                         .text_color(palette.foreground)
                         .border_color(palette.foreground.alpha(0.38))
                 })
@@ -216,12 +258,17 @@ impl Prototype {
 
     /// The whole strip: the connection's state and details on the left, the
     /// actions on the right.
+    ///
+    /// The strip is transparent: the terminal underneath paints the background,
+    /// and `scrollbar_gutter` keeps its right end clear of the scrollbar track
+    /// so the pointer reaches the track at the very top of the pane.
     fn render_connection_header(
         &self,
         tab_id: usize,
         binding: &Rc<TabBinding>,
         connection: &PtyConnectionOptions,
         palette: HeaderPalette,
+        scrollbar_gutter: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let scoped = binding.scoped_state();
@@ -234,22 +281,27 @@ impl Prototype {
         div()
             .id(HEADER_ID)
             .debug_selector(|| HEADER_ID.to_string())
-            .bg(palette.background)
+            .occlude()
             .flex_none()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(12.0))
             // `TerminalShell.css` gives the strip a 28 px minimum height and
-            // 12 px left and 10 px right insets. The background follows the
-            // tab's terminal palette so it meets the pane below without a seam.
-            .min_h(px(HEADER_HEIGHT))
+            // 12 px left and 10 px right insets. Without a background it has to
+            // be exactly as tall as the inset the terminal reserves, or it
+            // would cover the first row.
+            .h(px(HEADER_HEIGHT))
             .pl(px(12.0))
-            .pr(px(10.0))
+            .pr(px(6.0))
+            // The margin, not padding, is what takes the strip out of the
+            // scrollbar's way: the right edge has to stop before the track.
+            .mr(px(scrollbar_gutter))
             .on_click(cx.listener(move |this, _, window, cx| {
-                // The actions stop their own clicks, so this is the strip's
-                // background: it closes an open drawer and gives the keyboard
-                // back to the terminal, as `useSftpDrawerToggle` does.
+                // The actions stop their own clicks, so this is the strip
+                // itself, which occludes the terminal below it: it closes an
+                // open drawer and gives the keyboard back to the terminal,
+                // as `useSftpDrawerToggle` does.
                 this.focus_pane(tab_id, window, cx);
                 this.close_active_sftp(window, cx);
             }))

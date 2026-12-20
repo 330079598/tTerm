@@ -38,7 +38,7 @@ mod prepare;
 mod render;
 pub mod row;
 mod scroll;
-mod scrollbar;
+pub mod scrollbar;
 pub mod search;
 mod smooth;
 mod style;
@@ -290,6 +290,12 @@ pub struct TerminalView {
     link_open_hint: Option<SharedString>,
     primary: Option<PrimarySelection>,
     padding: layout::TerminalPadding,
+    /// Space reserved at the top for a transparent pinned header.
+    ///
+    /// The terminal surface and scrollbar still reach the top edge; only the
+    /// grid and the overlays that clamp to [`TerminalView::bounds`] start
+    /// below this band.
+    top_inset: f32,
     composition: composition::Composition,
     ime_confirm: bool,
     preedit: Option<composition::PreeditPaint>,
@@ -361,6 +367,7 @@ impl TerminalView {
             link_open_hint: config.link_open_hint,
             primary,
             padding: config.padding,
+            top_inset: 0.0,
             composition: composition::Composition::default(),
             ime_confirm: false,
             preedit: None,
@@ -408,14 +415,6 @@ impl TerminalView {
     /// The grid size from the last prepared frame.
     pub fn grid_size(&self) -> Option<GridSize> {
         self.last_grid
-    }
-
-    /// The element bounds from the last prepared frame.
-    ///
-    /// The search bar clamps itself to this rectangle, which is the pane's
-    /// content area. Before the first frame it is `None`.
-    pub fn bounds(&self) -> Option<Bounds<Pixels>> {
-        self.last_bounds
     }
 
     /// The current palette.
@@ -645,7 +644,7 @@ impl TerminalView {
         let geometry = measure_cell(text_system, &self.fonts, &self.font, self.geometry_scale);
         self.stats.font_measurements = self.stats.font_measurements.saturating_add(1);
         self.geometry = Some(geometry);
-        let content = layout::content_bounds(bounds, self.padding);
+        let content = self.content_bounds_for(bounds);
         self.last_grid = Some(grid_for(
             content.size.width,
             content.size.height,

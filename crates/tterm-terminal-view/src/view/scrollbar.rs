@@ -5,6 +5,12 @@ use tterm_terminal::palette::Rgba;
 /// The minimum thumb size keeps a large scrollback usable on a short track.
 const MIN_THUMB: f32 = 18.0;
 
+/// The logical width of the vertical scrollbar track and thumb.
+///
+/// Painting and pointer input share it so the gutter a click can grab is the
+/// same width the user sees.
+pub const SCROLLBAR_WIDTH: f32 = 10.0;
+
 /// The fixed, low-contrast gray behind the thumb.
 ///
 /// The Tauri scrollbar uses the theme's muted gray at 30 percent opacity.

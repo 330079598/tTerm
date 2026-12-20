@@ -1,17 +1,22 @@
 //! The SSH strip's progress label over a live workspace window.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Hsla, Rgba as GpuiRgba, TestAppContext};
+use gpui_kit::{
+    Bounds, Entity, Hsla, Modifiers, Pixels, Rgba as GpuiRgba, TestAppContext, VisualTestContext,
+    point, px,
+};
 use tterm_core::config::AppConfig;
 use tterm_core::events::AppEvent;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::workspace::tab::TabConnection;
 use tterm_terminal::palette::Rgba;
+use tterm_terminal_view::view::scrollbar::SCROLLBAR_WIDTH;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{dispatch, mark_ssh, progress, quiet_child, selector, ssh_options, with_workspace};
+use crate::terminal_demo::window::Prototype;
 use crate::terminal_demo::window::connection_header::{
-    DETAIL_ID, PROGRESS_ID, RESTORE_ID, UNPIN_ID,
+    DETAIL_ID, HEADER_HEIGHT, HEADER_ID, PROGRESS_ID, RESTORE_ID, UNPIN_ID,
 };
 use crate::terminal_demo::window::split_state::Edge;
 
@@ -44,6 +49,76 @@ fn drawn(visual: &mut gpui_kit::VisualTestContext, selector: &'static str) -> bo
     visual.debug_bounds(selector).is_some()
 }
 
+/// Writes `lines` numbered lines into one pane's model and asks for the frame
+/// that shows them, so the pane has history for its scrollbar to scroll.
+fn fill_history(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    tab_id: usize,
+    lines: usize,
+) {
+    let mut bytes = Vec::new();
+    for index in 0..lines {
+        bytes.extend_from_slice(format!("line-{index:03}\r\n").as_bytes());
+    }
+    visual.update(|_, cx| {
+        let view = root
+            .read(cx)
+            .tabs
+            .get(tab_id)
+            .expect("the tab is open")
+            .view
+            .clone();
+        view.update(cx, |view, cx| {
+            view.model().write(&bytes);
+            view.notify_output(cx);
+        });
+    });
+}
+
+/// One pane's reserved band, content rectangle and scrollbar track, as the
+/// last frame laid them out.
+fn layout(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    tab_id: usize,
+) -> (f32, Bounds<Pixels>, Bounds<Pixels>) {
+    visual.update(|_, cx| {
+        let view = root
+            .read(cx)
+            .tabs
+            .get(tab_id)
+            .expect("the tab is open")
+            .view
+            .clone();
+        let view = view.read(cx);
+        (
+            view.top_inset(),
+            view.content_bounds().expect("the terminal is laid out"),
+            view.scrollbar_bounds().expect("the terminal is laid out"),
+        )
+    })
+}
+
+/// How many lines one pane's model shows above its bottom row.
+fn display_offset(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    tab_id: usize,
+) -> usize {
+    visual.update(|_, cx| {
+        root.read(cx)
+            .tabs
+            .get(tab_id)
+            .expect("the tab is open")
+            .view
+            .read(cx)
+            .model()
+            .snapshot()
+            .display_offset()
+    })
+}
+
 #[gpui_kit::test]
 fn a_connection_theme_paints_the_strip_with_the_tab_palette(cx: &mut TestAppContext) {
     with_workspace(
@@ -70,32 +145,85 @@ fn a_connection_theme_paints_the_strip_with_the_tab_palette(cx: &mut TestAppCont
                 let workspace = root.read(cx);
                 let tab = workspace.tabs.get(1).expect("the first tab");
                 let palette = workspace.tab_palette(&tab.saved, cx);
-                let background = terminal_hsla(palette.background);
                 let foreground = terminal_hsla(palette.foreground);
 
-                let opaque = workspace.connection_header_palette(tab, 1.0, cx);
+                let header = workspace.connection_header_palette(tab, cx);
                 assert_eq!(
-                    opaque.background, background,
-                    "the strip takes the connection theme's terminal background"
+                    header.foreground, foreground,
+                    "the strip's text takes the connection theme's terminal foreground"
                 );
-                assert_eq!(
-                    opaque.foreground, foreground,
-                    "the strip takes the connection theme's terminal foreground"
-                );
-                for alpha in [0.35, 0.75] {
-                    let translucent = workspace.connection_header_palette(tab, alpha, cx);
-                    assert_eq!(
-                        translucent.background,
-                        background.alpha(alpha),
-                        "the pane alpha applies to the strip background without changing its hue"
-                    );
-                }
-                let window_background = hsla(workspace.ui.theme.colors.background, 1.0);
                 assert_ne!(
-                    opaque.background, window_background,
+                    header.muted, foreground,
+                    "the muted labels recede behind the connection name"
+                );
+                let window_foreground = hsla(workspace.ui.theme.colors.foreground, 1.0);
+                assert_ne!(
+                    header.foreground, window_foreground,
                     "the strip follows the connection theme, not the window theme"
                 );
             });
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn pinned_header_leaves_room_for_a_full_height_scrollbar(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        quiet_child(),
+        AppConfig::default(),
+        |root, visual, _services| {
+            mark_ssh(visual, &root, 1, ssh_options(None));
+            fill_history(visual, &root, 1, 200);
+            visual.update(|window, cx| window.render_frame(cx));
+
+            let pane = visual
+                .debug_bounds(selector("workspace-pane-1".to_string()))
+                .expect("the pane is laid out");
+            let header = visual
+                .debug_bounds(HEADER_ID)
+                .expect("the pinned strip is drawn");
+            let (inset, content, scrollbar) = layout(visual, &root, 1);
+            assert_eq!(
+                inset, HEADER_HEIGHT,
+                "the pinned strip reserves its own band at the top of the terminal"
+            );
+            assert_eq!(
+                scrollbar.origin.y, pane.origin.y,
+                "the scrollbar track reaches the pane's top edge"
+            );
+            assert_eq!(
+                content.origin.y,
+                pane.origin.y + px(HEADER_HEIGHT),
+                "the rows start below the band the strip covers"
+            );
+            assert!(
+                header.right() <= scrollbar.right() - px(SCROLLBAR_WIDTH),
+                "the strip stops before the scrollbar track: {header:?} against {scrollbar:?}"
+            );
+
+            // The top of the track lies inside the band the strip covers, and
+            // it still belongs to the terminal rather than to the strip.
+            let track_top = point(scrollbar.right() - px(5.0), scrollbar.origin.y + px(4.0));
+            visual.simulate_click(track_top, Modifiers::default());
+            visual.update(|window, cx| window.render_frame(cx));
+            assert!(
+                display_offset(visual, &root, 1) > 0,
+                "a click at the top of the track scrolls to the oldest retained line"
+            );
+
+            // Unpinning gives the band back, so the rows reach the top edge.
+            let unpin = visual
+                .debug_bounds(UNPIN_ID)
+                .expect("the pinned strip shows its unpin action");
+            visual.simulate_click(unpin.center(), Modifiers::default());
+            visual.update(|window, cx| window.render_frame(cx));
+            let (inset, content, scrollbar) = layout(visual, &root, 1);
+            assert_eq!(inset, 0.0, "an unpinned pane reserves no band");
+            assert_eq!(
+                content.origin.y, scrollbar.origin.y,
+                "the rows reach the top edge once the strip is unpinned"
+            );
         },
     );
 }

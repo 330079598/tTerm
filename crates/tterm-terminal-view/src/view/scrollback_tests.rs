@@ -99,6 +99,21 @@ fn gutter_position(
     })
 }
 
+fn track_position(
+    h: &Harness,
+    cx: &mut TestAppContext,
+    y: f32,
+) -> gpui_kit::Point<gpui_kit::Pixels> {
+    h.view.read_with(cx, |view, _| {
+        let origin = view.input_origin.expect("prepared origin");
+        let metrics = view.geometry.expect("prepared metrics");
+        let frame = view.last_frame.as_ref().expect("a prepared frame");
+        let scrollbar = view.scrollbar_bounds().expect("a scrollbar rectangle");
+        let x = metrics.cell_width * frame.grid().columns as f32 + 5.0;
+        point(origin.x + px(x), scrollbar.origin.y + px(y))
+    })
+}
+
 fn wheel(h: &Harness, cx: &mut TestAppContext, pixels: f32) {
     let position = grid_position(h, cx);
     h.event(
@@ -271,6 +286,49 @@ fn dragging_the_scrollbar_reaches_the_history_bounds(cx: &mut TestAppContext) {
     assert!(middle_text[0].starts_with("line-"));
     assert!(line_number(&middle_text[0]) < line_number(&bottom[0]));
     mouse_up(&h, cx, middle_gutter);
+}
+
+#[gpui_kit::test]
+fn scrollbar_reaches_top_edge_across_a_reserved_top_inset(cx: &mut TestAppContext) {
+    let h = Harness::with_scrollback(cx, 30);
+    h.update(cx, |view, _, cx| view.set_top_inset(28.0, cx));
+    fill(&h, cx, 100);
+    let history = history_size(&h, cx);
+    assert_eq!(history, 30);
+
+    let (content, scrollbar, surface) = h.view.read_with(cx, |view, _| {
+        (
+            view.content_bounds().expect("a content rectangle"),
+            view.scrollbar_bounds().expect("a scrollbar rectangle"),
+            view.bounds().expect("a pane surface"),
+        )
+    });
+    assert!(
+        scrollbar.origin.y < content.origin.y,
+        "the track starts above the band the pinned header covers"
+    );
+    assert_eq!(content.origin.y - scrollbar.origin.y, px(28.0));
+    assert_eq!(scrollbar.size.height - content.size.height, px(28.0));
+    assert_eq!(surface.origin.y, content.origin.y);
+
+    // Inside the reserved band, above every row, the track still grabs the
+    // pointer and jumps to the oldest retained line.
+    let top_of_track = track_position(&h, cx, 4.0);
+    assert!(top_of_track.y < content.origin.y);
+    mouse_down(&h, cx, top_of_track);
+    h.draw(cx);
+    assert_eq!(display_offset(&h, cx), history);
+    mouse_up(&h, cx, top_of_track);
+
+    h.update(cx, |view, _, cx| view.set_top_inset(0.0, cx));
+    h.draw(cx);
+    let (content, scrollbar) = h.view.read_with(cx, |view, _| {
+        (
+            view.content_bounds().expect("a content rectangle"),
+            view.scrollbar_bounds().expect("a scrollbar rectangle"),
+        )
+    });
+    assert_eq!(content.origin.y, scrollbar.origin.y);
 }
 
 #[gpui_kit::test]

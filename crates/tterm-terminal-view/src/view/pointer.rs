@@ -3,7 +3,7 @@
 use super::TerminalView;
 use super::layout::cell_at;
 use super::link::LinkState;
-use super::scrollbar::ScrollbarGeometry;
+use super::scrollbar::{SCROLLBAR_WIDTH, ScrollbarGeometry};
 use crate::input::click::{ClickCount, selection_kind};
 use crate::input::mouse::{self, ButtonAction, ButtonState};
 use gpui_kit::{
@@ -102,24 +102,24 @@ impl TerminalView {
         // that was actually painted at the pointer position.
         let hit = self.pointer_cell(event.position);
         if let Some(frame) = self.last_frame.as_ref()
-            && let Some(content) = self.content_bounds()
-            && content.size.width >= gpui_kit::px(10.0)
+            && let Some(scrollbar_bounds) = self.scrollbar_bounds()
+            && scrollbar_bounds.size.width >= gpui_kit::px(SCROLLBAR_WIDTH)
             && let Some(origin) = self.input_origin
             && event.position.x
                 >= origin.x + gpui_kit::px(frame.grid().columns as f32 * frame.metrics.cell_width)
-            && event.position.x < content.right()
-            && event.position.y >= content.origin.y
-            && event.position.y < content.bottom()
+            && event.position.x < scrollbar_bounds.right()
+            && event.position.y >= scrollbar_bounds.origin.y
+            && event.position.y < scrollbar_bounds.bottom()
             && frame.snapshot.history_size() > 0
         {
-            let track = content.size.height.as_f32();
+            let track = scrollbar_bounds.size.height.as_f32();
             let geometry = ScrollbarGeometry::new(
                 track,
                 frame.snapshot.grid().screen_lines,
                 frame.snapshot.history_size(),
                 frame.snapshot.display_offset(),
             );
-            let y = (event.position.y - content.origin.y).as_f32();
+            let y = (event.position.y - scrollbar_bounds.origin.y).as_f32();
             let target = geometry.offset_at(y, frame.snapshot.history_size());
             let current = frame.snapshot.display_offset();
             self.cancel_smooth(cx);
@@ -235,15 +235,15 @@ impl TerminalView {
         }
         if self.scrollbar_drag {
             if let Some(frame) = self.last_frame.as_ref()
-                && let Some(content) = self.content_bounds()
+                && let Some(scrollbar_bounds) = self.scrollbar_bounds()
             {
                 let geometry = ScrollbarGeometry::new(
-                    content.size.height.as_f32(),
+                    scrollbar_bounds.size.height.as_f32(),
                     frame.snapshot.grid().screen_lines,
                     frame.snapshot.history_size(),
                     frame.snapshot.display_offset(),
                 );
-                let y = (event.position.y - content.origin.y).as_f32();
+                let y = (event.position.y - scrollbar_bounds.origin.y).as_f32();
                 let target = geometry.offset_at(y, frame.snapshot.history_size());
                 let current = frame.snapshot.display_offset();
                 if target != current {

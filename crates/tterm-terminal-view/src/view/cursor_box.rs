@@ -11,10 +11,12 @@ use super::layout;
 
 /// Where the cursor cell sits inside the terminal element, in logical pixels.
 ///
-/// Every coordinate is relative to the element's top-left corner, which is
-/// what an absolutely positioned overlay inside the pane's surface container
-/// is measured from. The content rectangle comes along so an overlay can stay
-/// inside the padded grid instead of sliding under the scrollbar gutter.
+/// Every coordinate is relative to the pane surface's top-left corner, which
+/// is the element's own corner until a pinned header reserves a top inset,
+/// and what an absolutely positioned overlay inside the pane's surface
+/// container is measured from. The content rectangle comes along so an
+/// overlay can stay inside the padded grid instead of sliding under the
+/// scrollbar gutter.
 ///
 /// This names the cursor's own cell, while `useCursorCellBox.ts` names the one
 /// after it. The React layout moved there because the stars it draws follow
@@ -75,16 +77,19 @@ impl TerminalView {
             }
         };
         let metrics = frame.metrics;
-        let content = layout::content_bounds(bounds, self.padding);
-        let origin_left = origin.x.as_f32() - bounds.origin.x.as_f32();
-        let origin_top = origin.y.as_f32() - bounds.origin.y.as_f32();
+        let content = self.content_bounds_for(bounds);
+        // A pinned header overlays the top of the element, so the surface the
+        // cursor and its overlay live on starts below the reserved band.
+        let surface = layout::surface_bounds(bounds, self.top_inset);
+        let origin_left = origin.x.as_f32() - surface.origin.x.as_f32();
+        let origin_top = origin.y.as_f32() - surface.origin.y.as_f32();
         Some(CursorCellBox {
             left: origin_left + col as f32 * metrics.cell_width,
             top: origin_top + row as f32 * metrics.cell_height,
             cell_width: metrics.cell_width,
             cell_height: metrics.cell_height,
-            content_left: content.origin.x.as_f32() - bounds.origin.x.as_f32(),
-            content_top: content.origin.y.as_f32() - bounds.origin.y.as_f32(),
+            content_left: content.origin.x.as_f32() - surface.origin.x.as_f32(),
+            content_top: content.origin.y.as_f32() - surface.origin.y.as_f32(),
             content_width: content.size.width.as_f32(),
             content_height: content.size.height.as_f32(),
             col,

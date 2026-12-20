@@ -179,6 +179,9 @@ impl Prototype {
                 .child(view);
         }
         self.sync_sftp_active_tab(cx);
+        // The strip's own band has to be reserved in the terminal view before the
+        // panes draw it, so a pin or unpin lands on the same frame as the strip.
+        self.sync_connection_header_insets(cx);
         self.workspace_panes(window, cx)
     }
 

@@ -55,7 +55,10 @@ impl TerminalView {
         let output_pending = std::mem::take(&mut self.output_pending);
         let now = cx.background_executor().now();
         let bounds_changed = previous_bounds.is_some_and(|previous| previous.size != bounds.size);
-        let content = layout::content_bounds(bounds, self.padding);
+        // The grid starts below the pinned-header band, while the scrollbar
+        // track and the background keep the element's full height.
+        let content = self.content_bounds_for(bounds);
+        let scrollbar_bounds = layout::content_bounds(bounds, self.padding);
 
         let scale_factor = window.scale_factor();
         let text_system = window.text_system().clone();
@@ -160,11 +163,12 @@ impl TerminalView {
         self.input_origin = Some(origin);
         self.composition.refresh(&data.snapshot, now);
         self.prepare_ime(&data, content, origin, window, cx);
-        let (scrollbar, overview) = self.prepare_chrome(&data, content);
+        let (scrollbar, overview) = self.prepare_chrome(&data, scrollbar_bounds);
         let hovered_link = self.visible_link().filter(|link| !link.is_empty());
         PreparedFrame::Full {
             data,
             content,
+            scrollbar_bounds,
             origin,
             cursor,
             prediction,
@@ -181,11 +185,11 @@ impl TerminalView {
     fn prepare_chrome(
         &mut self,
         data: &FrameData,
-        content: Bounds<Pixels>,
+        scrollbar_bounds: Bounds<Pixels>,
     ) -> (Option<ScrollbarGeometry>, OverviewLayout) {
         let scrollbar = (data.snapshot.history_size() > 0).then(|| {
             ScrollbarGeometry::new(
-                content.size.height.as_f32(),
+                scrollbar_bounds.size.height.as_f32(),
                 data.snapshot.grid().screen_lines,
                 data.snapshot.history_size(),
                 data.snapshot.display_offset(),

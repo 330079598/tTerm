@@ -5,7 +5,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Div, Hsla, Pixels, Point, Window, canvas, div, fill, outline, px,
+    App, Bounds, Context, Div, Hsla, Pixels, Point, Stateful, Window, canvas, div, fill, outline,
+    px,
 };
 use tterm_core::workspace::{
     pane_layout::{PaneMinimum, minimum_extent},
@@ -260,6 +261,34 @@ impl Prototype {
         }
     }
 
+    /// The inactive tile's dim veil and the focused tile's accent frame.
+    ///
+    /// Both are inert: neither occludes nor handles the mouse, so a click on a
+    /// dimmed pane still focuses it. `Workspace.css` marks the pane with the
+    /// keyboard with a thin accent frame, so it is found at a glance.
+    fn pane_frame_overlays(&self, tab_id: usize, frame: &PaneFrame, window: &Window) -> Div {
+        let mut overlays = div().absolute().inset_0();
+        if frame.look.split && tab_id != frame.active && frame.look.dim_percent > 0 {
+            let dim = f32::from(frame.look.dim_percent.min(60)) / 100.0;
+            overlays = overlays.child(
+                div()
+                    .debug_selector(|| format!("workspace-pane-dim-{tab_id}"))
+                    .absolute()
+                    .inset_0()
+                    .bg(hsla(self.ui.theme.colors.background, dim)),
+            );
+        }
+        if frame.look.split && tab_id == frame.active {
+            overlays = overlays.child(active_pane_frame(
+                tab_id,
+                frame.look,
+                self.ui.theme.colors.primary,
+                window.is_window_active(),
+            ));
+        }
+        overlays
+    }
+
     fn render_pane(
         &self,
         tab_id: usize,
@@ -274,7 +303,7 @@ impl Prototype {
         let owner = cx.entity_id();
         let workspace = cx.weak_entity();
         let armed = source.is_some_and(|source| self.splits.can_split(source, tab_id));
-        let header = self.connection_header(tab_id, frame.look.background_alpha, cx);
+        let header = self.connection_header(tab_id, cx);
         let drawer_open = self.sftp_drawer_open_for(tab_id, cx);
         let restore = self
             .connection_header_restore(tab_id, cx)
@@ -286,7 +315,6 @@ impl Prototype {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .child(tab.view.clone())
             .children(tab.context_menu.clone())
             .children(
                 tab.search_bar
@@ -316,6 +344,9 @@ impl Prototype {
                 .child(self.sftp_peek_backdrop(tab_id, cx))
                 .child(self.sftp_drawer_overlay(drawer));
         }
+        // The terminal keeps the whole stage, while the strip and the overlays
+        // float above it.
+        let stage = pane_stage(tab.view.clone(), header, surface);
         let mut pane = div()
             .debug_selector(|| format!("workspace-pane-{tab_id}"))
             .relative()
@@ -334,36 +365,15 @@ impl Prototype {
             ));
         }
         pane = pane
-            .children(header)
             .children(tab.serial_bar.clone())
             .children(self.broadcast_source_controls(tab_id, cx))
-            .child(surface)
+            .child(stage)
             // The monitor bar and its panel sit under the pane's terminal, drawn
             // before the dim veil and the drop surface like the WebView's.
-            .children(tab.server_monitor.clone());
-        if frame.look.split && tab_id != frame.active && frame.look.dim_percent > 0 {
-            // The veil is inert: it neither occludes nor handles the mouse, so
-            // a click on the dimmed pane still focuses it. It stays below the
-            // drop surface so a drag preview is never dimmed.
-            let dim = f32::from(frame.look.dim_percent.min(60)) / 100.0;
-            pane = pane.child(
-                div()
-                    .debug_selector(|| format!("workspace-pane-dim-{tab_id}"))
-                    .absolute()
-                    .inset_0()
-                    .bg(hsla(self.ui.theme.colors.background, dim)),
-            );
-        }
-        if frame.look.split && tab_id == frame.active {
-            // `Workspace.css` marks the pane with the keyboard with a thin
-            // accent frame, so it is found at a glance.
-            pane = pane.child(active_pane_frame(
-                tab_id,
-                frame.look,
-                self.ui.theme.colors.primary,
-                window.is_window_active(),
-            ));
-        }
+            .children(tab.server_monitor.clone())
+            // The veils belong to the pane's frame rather than its content, and
+            // stay below the drop surface so a drag preview is never dimmed.
+            .child(self.pane_frame_overlays(tab_id, frame, window));
         let mut pane = pane.capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
             if this.tabs.active_id() != tab_id {
                 if this
@@ -403,6 +413,34 @@ impl Prototype {
         ));
         pane
     }
+}
+
+/// The strip and the pane's overlays, stacked over a full-height terminal.
+///
+/// The terminal keeps the stage's whole height, so it paints one continuous
+/// background and its scrollbar runs to the pane's top edge. The strip and the
+/// surface sit above it in a transparent column: the column holds no hitbox,
+/// and the strip leaves the scrollbar's gutter uncovered, so a click in that
+/// gutter reaches the terminal underneath.
+fn pane_stage(view: impl IntoElement, header: Option<Stateful<Div>>, surface: Div) -> Div {
+    div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .overflow_hidden()
+        .child(div().absolute().inset_0().size_full().child(view))
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .min_h_0()
+                .children(header)
+                .child(surface),
+        )
 }
 
 /// The thin accent frame marking the pane with the keyboard, faint while
