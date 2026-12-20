@@ -8,6 +8,7 @@
 //! root; highlight movement, choosing and outside clicks are handled here.
 
 use super::icons::{CHEVRON_DOWN, icon};
+use super::scrollbar::ScrollContainer;
 use super::surface::{css_group_color, shadow_xs, surface};
 use crate::tokens::color::Hsl;
 use crate::tokens::gpui::hsla;
@@ -282,7 +283,8 @@ impl Select {
                 .blur_radius(px(blur / 2.0))
                 .spread_radius(px(spread))
         };
-        deferred(
+        deferred(ScrollContainer::with_vertical_scrollbar(
+            ElementId::Name(format!("{}-list-scroll", self.id).into()),
             div()
                 .id(ElementId::Name(format!("{}-list", self.id).into()))
                 .track_focus(&self.list_focus)
@@ -291,7 +293,6 @@ impl Select {
                 .left_0()
                 .w_full()
                 .max_h(px(288.0))
-                .overflow_y_scroll()
                 .p(px(4.0))
                 .rounded(px(6.0))
                 .border(px(1.0))
@@ -311,7 +312,7 @@ impl Select {
                     },
                 ))
                 .children(items),
-        )
+        ))
         .with_priority(1)
     }
 }

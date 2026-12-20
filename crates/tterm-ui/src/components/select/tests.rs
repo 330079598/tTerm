@@ -30,6 +30,18 @@ fn harness(
     &mut VisualTestContext,
     Rc<RefCell<Vec<usize>>>,
 ) {
+    harness_with_options(cx, disabled, OPTIONS.to_vec())
+}
+
+fn harness_with_options<'a>(
+    cx: &'a mut TestAppContext,
+    disabled: bool,
+    options: Vec<&'static str>,
+) -> (
+    Entity<Probe>,
+    &'a mut VisualTestContext,
+    Rc<RefCell<Vec<usize>>>,
+) {
     cx.update(gpui_kit::init);
     let changes = Rc::new(RefCell::new(Vec::new()));
     let recorded = changes.clone();
@@ -37,7 +49,7 @@ fn harness(
         let select = cx.new(|cx| {
             Select::new(
                 "select",
-                OPTIONS
+                options
                     .iter()
                     .map(|label| SharedString::from(*label))
                     .collect(),
@@ -158,4 +170,35 @@ fn the_control_follows_the_css_states() {
     assert_eq!(style(true, false, DARK).border, DARK.colors.ring);
     assert_eq!(style(false, true, DARK).opacity, 0.5);
     assert_eq!(idle.padding, (4.0, 36.0, 4.0, 12.0));
+}
+
+#[gpui_kit::test]
+fn a_long_option_list_renders_with_its_scrollbar(cx: &mut TestAppContext) {
+    let options = (0..24).map(|_| "Option").collect::<Vec<_>>();
+    let (probe, visual, changes) = harness_with_options(cx, false, options);
+    let select = select_of(&probe, visual);
+    visual.update(|window, cx| {
+        select.read(cx).focus_handle().clone().focus(window, cx);
+    });
+    redraw(visual);
+    visual.simulate_keystrokes("down");
+    redraw(visual);
+    assert_eq!(state(&select, visual), (true, 0));
+
+    visual.simulate_event(gpui_kit::ScrollEvent {
+        position: at(50.0, 90.0),
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, -3.0)),
+        ..Default::default()
+    });
+    redraw(visual);
+    assert_eq!(state(&select, visual), (true, 0));
+
+    // The list remains scrollable and keyboard-navigable after the wheel
+    // event; the chosen entry still reports through the regular channel.
+    visual.simulate_keystrokes("down");
+    redraw(visual);
+    visual.simulate_keystrokes("enter");
+    redraw(visual);
+    assert_eq!(state(&select, visual), (false, 1));
+    assert_eq!(changes.borrow().as_slice(), &[1]);
 }
