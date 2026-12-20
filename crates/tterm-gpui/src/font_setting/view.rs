@@ -1,6 +1,8 @@
 //! Rendering for the Terminal font editor: inputs, picker and preview.
 
-use gpui_kit::{Bounds, FontFeatures, Hsla, Pixels, TextRun, canvas, font, point, uniform_list};
+use gpui_kit::{
+    Bounds, FontFeatures, Hsla, Pixels, ScrollEvent, TextRun, canvas, font, point, uniform_list,
+};
 
 use super::*;
 
@@ -499,15 +501,28 @@ impl FontSetting {
         div()
             .id(FONT_LIST_ID)
             .debug_selector(|| FONT_LIST_ID.to_string())
+            .flex()
+            .flex_col()
             .h(px(FONT_LIST_HEIGHT))
             .overflow_hidden()
             .rounded(px(4.0))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0))
             .p(px(4.0))
+            // `Interactivity::paint_scroll_listener` does not stop propagation,
+            // so stop it once the list has scrolled to keep the settings panel
+            // from scrolling with the font list. A short list still bubbles so
+            // the wheel continues to work over it.
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _window, cx| {
+                if this.font_list_scroll.is_scrollable() {
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 uniform_list("settings-font-rows", count, render)
-                    .size_full()
+                    .w_full()
+                    .flex_1()
+                    .min_h(px(0.0))
                     .track_scroll(&self.font_list_scroll),
             )
     }

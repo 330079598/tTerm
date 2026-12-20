@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::*;
+use gpui_kit::InputEvent as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{IntoElement, Render, TestAppContext};
+use gpui_kit::{IntoElement, Render, ScrollDelta, ScrollEvent, TestAppContext, point};
 use tterm_core::config::AppConfig;
 use tterm_core::config::terminal_font_file::SavedTerminalFont;
 use tterm_core::i18n::language::Language;
@@ -643,6 +644,120 @@ fn font_list_virtualizes_large_system_font_lists(cx: &mut TestAppContext) {
         visual.debug_bounds("settings-font-row-0").is_some(),
         "filtering should surface the matching row at index 0"
     );
+}
+
+fn visible_font_rows(visual: &mut gpui_kit::VisualTestContext) -> Vec<usize> {
+    (0..40)
+        .filter(|index| {
+            let selector: &'static str =
+                Box::leak(format!("{FONT_ROW_PREFIX}{index}").into_boxed_str());
+            visual.debug_bounds(selector).is_some()
+        })
+        .collect()
+}
+
+fn scroll_font_list(visual: &mut gpui_kit::VisualTestContext, delta: ScrollDelta) {
+    let center = visual
+        .debug_bounds(FONT_LIST_ID)
+        .expect("the font list is laid out")
+        .center();
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            ScrollEvent {
+                position: center,
+                delta,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    });
+}
+
+fn font_list_offset(setting: &FontSetting) -> f32 {
+    setting
+        .font_list_scroll
+        .0
+        .borrow()
+        .base_handle
+        .offset()
+        .y
+        .as_f32()
+}
+
+#[gpui_kit::test]
+fn mouse_wheel_scrolls_the_font_list_and_scrolls_back_to_the_first_row(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        AppConfig::default(),
+        save_echo(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let fonts: Vec<String> = (0..200).map(|index| format!("Font {index:03}")).collect();
+    setting.update(cx, |setting, cx| {
+        setting.set_system_fonts(fonts);
+        cx.notify();
+    });
+    let visual = show(cx, setting.clone());
+    visual.simulate_resize(gpui_kit::size(px(800.0), px(1200.0)));
+    open(visual, &setting);
+    visual.update(|window, cx| window.render_frame(cx));
+
+    let initial_offset = visual.update(|_, cx| font_list_offset(setting.read(cx)));
+    assert_eq!(initial_offset, 0.0);
+    let initial_rows = visible_font_rows(visual);
+    assert_eq!(initial_rows.first(), Some(&0));
+    assert!(!initial_rows.contains(&30), "{initial_rows:?}");
+    let initial_last = *initial_rows.last().expect("the first rows are visible");
+
+    scroll_font_list(visual, ScrollDelta::Lines(point(0.0, -3.0)));
+    let after_lines = visual.update(|_, cx| font_list_offset(setting.read(cx)));
+    assert!(
+        after_lines < 0.0,
+        "wheel lines should scroll the font list, offset={after_lines}"
+    );
+    let line_rows = visible_font_rows(visual);
+    assert!(!line_rows.contains(&0), "{line_rows:?}");
+    assert!(
+        line_rows.iter().any(|index| *index > initial_last),
+        "later rows should appear after wheel lines, before={initial_rows:?}, after={line_rows:?}"
+    );
+
+    scroll_font_list(visual, ScrollDelta::Pixels(point(px(0.0), px(-100.0))));
+    let after_pixels = visual.update(|_, cx| font_list_offset(setting.read(cx)));
+    assert!(
+        after_pixels < after_lines - 50.0,
+        "pixel wheel deltas should scroll further, before={after_lines}, after={after_pixels}"
+    );
+    assert!(!visible_font_rows(visual).contains(&0));
+
+    scroll_font_list(visual, ScrollDelta::Pixels(point(px(0.0), px(1000.0))));
+    let restored = visual.update(|_, cx| font_list_offset(setting.read(cx)));
+    assert_eq!(restored, 0.0);
+    assert!(visible_font_rows(visual).contains(&0));
+}
+
+#[gpui_kit::test]
+fn a_short_font_list_is_not_scrollable(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        AppConfig::default(),
+        save_echo(Arc::new(Mutex::new(Vec::new()))),
+    );
+    setting.update(cx, |setting, cx| {
+        setting.set_system_fonts(vec![
+            "Menlo".to_string(),
+            "Fira Code".to_string(),
+            "JetBrains Mono".to_string(),
+        ]);
+        cx.notify();
+    });
+    let visual = show(cx, setting.clone());
+    visual.simulate_resize(gpui_kit::size(px(800.0), px(1200.0)));
+    open(visual, &setting);
+    visual.update(|window, cx| window.render_frame(cx));
+    let scrollable = visual.update(|_, cx| setting.read(cx).font_list_scroll.is_scrollable());
+    assert!(!scrollable);
 }
 
 #[cfg(target_os = "windows")]

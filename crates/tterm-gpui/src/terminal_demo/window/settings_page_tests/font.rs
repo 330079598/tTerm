@@ -1,3 +1,6 @@
+use gpui_kit::InputEvent as _;
+use gpui_kit::{ScrollDelta, ScrollEvent, point};
+
 use super::*;
 
 #[gpui_kit::test]
@@ -349,4 +352,152 @@ fn chinese_search_finds_the_font_family_and_size(cx: &mut TestAppContext) {
 
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     harness.visual.update(|window, _| window.remove_window());
+}
+
+fn wheel_at(
+    visual: &mut VisualTestContext,
+    position: gpui_kit::Point<gpui_kit::Pixels>,
+    delta: ScrollDelta,
+) {
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            ScrollEvent {
+                position,
+                delta,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    });
+}
+
+fn visible_font_rows_in_page(visual: &mut VisualTestContext) -> Vec<usize> {
+    (0..40)
+        .filter(|index| {
+            let selector: &'static str = Box::leak(
+                format!("{}{}", crate::font_setting::FONT_ROW_PREFIX, index).into_boxed_str(),
+            );
+            visual.debug_bounds(selector).is_some()
+        })
+        .collect()
+}
+
+fn open_final_page_with_fonts(
+    cx: &mut TestAppContext,
+    fonts: Vec<String>,
+) -> (Harness<'_>, Entity<SettingsPage>) {
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(800.0), gpui_kit::px(636.0)));
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
+    let page = harness
+        .visual
+        .update(|_, cx| root.read(cx).ui.settings_page.clone());
+    harness.visual.update(|_, cx| {
+        page.update(cx, |page, cx| page.set_font_system_fonts(fonts, cx));
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    (harness, page)
+}
+
+#[gpui_kit::test]
+fn mouse_wheel_scrolls_the_font_list_without_moving_the_settings_panel(cx: &mut TestAppContext) {
+    let fonts: Vec<String> = (0..500).map(|index| format!("Font {index:03}")).collect();
+    let (harness, _page) = open_final_page_with_fonts(cx, fonts);
+
+    let list = page_bounds(harness.visual, crate::font_setting::FONT_LIST_ID);
+    let section = page_bounds(harness.visual, crate::font_setting::SECTION_ID);
+    let initial_rows = visible_font_rows_in_page(harness.visual);
+    assert_eq!(initial_rows.first(), Some(&0), "{initial_rows:?}");
+    assert!(!initial_rows.contains(&30), "{initial_rows:?}");
+    let initial_last = *initial_rows
+        .last()
+        .expect("the first font rows are visible");
+
+    wheel_at(
+        harness.visual,
+        list.center(),
+        ScrollDelta::Lines(point(0.0, -3.0)),
+    );
+    let lines_rows = visible_font_rows_in_page(harness.visual);
+    assert!(
+        !lines_rows.contains(&0),
+        "row 0 should scroll out: {lines_rows:?}"
+    );
+    assert!(
+        lines_rows.iter().any(|index| *index > initial_last),
+        "later rows should appear: before={initial_rows:?}, after={lines_rows:?}"
+    );
+    assert_eq!(
+        page_bounds(harness.visual, crate::font_setting::FONT_LIST_ID).origin,
+        list.origin,
+        "the font list should stay inside the unscrolled panel"
+    );
+    assert_eq!(
+        page_bounds(harness.visual, crate::font_setting::SECTION_ID).origin,
+        section.origin,
+        "the settings panel content should not move"
+    );
+
+    wheel_at(
+        harness.visual,
+        list.center(),
+        ScrollDelta::Pixels(point(gpui_kit::px(0.0), gpui_kit::px(-100.0))),
+    );
+    let pixels_rows = visible_font_rows_in_page(harness.visual);
+    assert!(
+        !pixels_rows.contains(&0),
+        "row 0 should stay out: {pixels_rows:?}"
+    );
+    assert!(
+        pixels_rows.iter().any(|index| *index > initial_last),
+        "later rows should still be visible: {pixels_rows:?}"
+    );
+    assert_eq!(
+        page_bounds(harness.visual, crate::font_setting::FONT_LIST_ID).origin,
+        list.origin,
+        "pixel wheel deltas should not move the settings panel either"
+    );
+    assert_eq!(
+        page_bounds(harness.visual, crate::font_setting::SECTION_ID).origin,
+        section.origin,
+        "the settings panel content should stay in place"
+    );
+}
+
+#[gpui_kit::test]
+fn mouse_wheel_over_a_short_font_list_scrolls_the_settings_panel(cx: &mut TestAppContext) {
+    let fonts = vec![
+        "Menlo".to_string(),
+        "Fira Code".to_string(),
+        "JetBrains Mono".to_string(),
+    ];
+    let (harness, _page) = open_final_page_with_fonts(cx, fonts);
+
+    let list = page_bounds(harness.visual, crate::font_setting::FONT_LIST_ID);
+    let panel = page_bounds(harness.visual, super::settings_page::SETTINGS_PANEL_ID);
+    wheel_at(
+        harness.visual,
+        list.center(),
+        ScrollDelta::Lines(point(0.0, -3.0)),
+    );
+    let list_after = page_bounds(harness.visual, crate::font_setting::FONT_LIST_ID);
+    assert!(
+        list_after.origin.y < list.origin.y - gpui_kit::px(1.0),
+        "a short font list should let the panel scroll: before={}, after={}",
+        list.origin.y.as_f32(),
+        list_after.origin.y.as_f32()
+    );
+    assert_eq!(
+        page_bounds(harness.visual, super::settings_page::SETTINGS_PANEL_ID)
+            .origin
+            .y,
+        panel.origin.y,
+        "the scroll panel itself stays fixed in the viewport"
+    );
 }
