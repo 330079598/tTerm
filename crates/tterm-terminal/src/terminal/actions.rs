@@ -84,6 +84,7 @@ impl Terminal {
             word_selection,
             word_drag,
             scrollback_generation,
+            scrollback_evictions,
             content_version,
             ..
         } = &mut *state;
@@ -97,6 +98,7 @@ impl Terminal {
         *word_drag = None;
         command_marks.dispose_markers();
         *scrollback_generation = scrollback_generation.wrapping_add(1);
+        *scrollback_evictions = scrollback_evictions.wrapping_add(1);
         *content_version = content_version.wrapping_add(1);
     }
 

@@ -114,7 +114,7 @@ impl Harness {
 
     fn tick(&mut self) -> Option<PredictionView> {
         let screen = self.model.prediction_screen();
-        self.echo.tick(&screen)
+        self.echo.tick(&screen, screen.state(true))
     }
 }
 
@@ -305,6 +305,110 @@ fn an_overdue_guess_expires_and_leaves_the_predictor_idle() {
 }
 
 #[test]
+fn tick_drops_a_guess_the_moment_the_grid_moves_under_it() {
+    for alternate in [false, true] {
+        let mut harness = Harness::new("always", 30);
+        harness.model.write(b"$ ");
+        harness.type_and_echo("l", 100.0);
+        assert_eq!(drawn(harness.type_keys("s")), ("s".to_string(), Some(4)));
+
+        if alternate {
+            harness.model.write(b"\x1b[?1049h");
+        } else {
+            harness
+                .model
+                .resize(GridSize::new(40, 4), CellSize::new(8, 16));
+        }
+
+        assert_eq!(
+            drawn(harness.tick()),
+            (String::new(), None),
+            "{alternate}: the timer drops the guess without a key or an echo"
+        );
+        assert!(!harness.echo.busy(), "{alternate}");
+    }
+}
+
+#[test]
+fn a_full_scrollback_drops_the_guess_on_the_rows_it_evicted() {
+    let mut harness = Harness::new("always", 30);
+    harness.model.write(b"$ ");
+    harness.type_and_echo("l", 100.0);
+    assert_eq!(drawn(harness.type_keys("s")), ("s".to_string(), Some(4)));
+
+    // Twenty retained rows plus the four on screen, so this output evicts the
+    // row the guess sits on and moves every absolute row below it.
+    for line in 0..30 {
+        harness.model.write(format!("line {line}\r\n").as_bytes());
+    }
+
+    assert_eq!(drawn(harness.tick()), (String::new(), None));
+    assert!(!harness.echo.busy());
+}
+
+/// The OSC 133 marks a shell with integration prints around a command.
+const PROMPT_MARK: &str = "\x1b]133;A\x07";
+const COMMAND_MARK: &str = "\x1b]133;C\x07";
+const DONE_MARK: &str = "\x1b]133;D;0\x07";
+
+#[test]
+fn a_marked_prompt_predicts_its_first_key_and_a_tainted_one_waits_for_its_echo() {
+    let mut harness = Harness::new("auto", 30);
+    // The first prompt carries its mark but no command has finished yet, so
+    // the marks report no prompt sequence and nothing is trusted.
+    harness.model.write(format!("{PROMPT_MARK}$ ").as_bytes());
+    harness.type_and_echo("l", 166.0);
+
+    // Enter, then the shell announces the command and prints the next prompt.
+    harness.type_keys("\r");
+    harness
+        .model
+        .write(format!("\r\n{COMMAND_MARK}{DONE_MARK}{PROMPT_MARK}$ ").as_bytes());
+    harness.reconcile();
+
+    assert_eq!(
+        drawn(harness.type_keys("c")),
+        ("c".to_string(), Some(3)),
+        "a fresh prompt on a slow link places its very first key at once"
+    );
+
+    // Enter taints the prompt it was typed at: whatever follows may be a
+    // password the tty will not echo.
+    harness.type_keys("\r");
+    assert_eq!(
+        drawn(harness.type_keys("s")),
+        (String::new(), None),
+        "type-ahead at a tainted prompt is not shown"
+    );
+
+    harness
+        .model
+        .write(format!("\r\n{COMMAND_MARK}").as_bytes());
+    harness.reconcile();
+    assert_eq!(
+        drawn(harness.type_keys("p")),
+        (String::new(), None),
+        "a running command may read the key itself"
+    );
+
+    // The command's output is long enough to evict the rows the type-ahead
+    // was guessed on, so the prompt that follows starts from a clean line.
+    let mut output = String::new();
+    for line in 0..30 {
+        output.push_str(&format!("line {line}\r\n"));
+    }
+    output.push_str(&format!("{DONE_MARK}{PROMPT_MARK}$ "));
+    harness.model.write(output.as_bytes());
+    harness.reconcile();
+
+    assert_eq!(
+        drawn(harness.type_keys("g")),
+        ("g".to_string(), Some(3)),
+        "the next prompt carries a new sequence and is trusted again"
+    );
+}
+
+#[test]
 fn bytes_that_are_not_utf8_drop_the_guess_instead_of_placing_it() {
     let mut harness = Harness::new("always", 30);
     harness.model.write(b"$ ");
@@ -326,6 +430,12 @@ fn bytes_that_are_not_utf8_drop_the_guess_instead_of_placing_it() {
 // ---------------------------------------------------------------------------
 // Window wiring
 // ---------------------------------------------------------------------------
+
+/// How many quiet polls a settled local PTY must show before a test types.
+///
+/// A resize reaches the child's pseudo-terminal asynchronously, and its
+/// repaint homes the cursor, so one quiet poll is not enough.
+const QUIET_CHECKS: usize = 4;
 
 /// A window with one real local PTY and a Connection writer a test controls.
 struct WindowHarness<'a> {
@@ -498,6 +608,61 @@ impl WindowHarness<'_> {
             });
         });
     }
+
+    /// Delivers `keys` through the session's input path, as the keyboard does.
+    ///
+    /// The input observer runs here, before the bytes are written, so this is
+    /// the one path that exercises the real prediction timestamp.
+    fn send_keys(&mut self, tab_id: usize, keys: &str) {
+        let bytes = keys.as_bytes().to_vec();
+        self.visual.update(|_, cx| {
+            self.root.update(cx, |workspace, cx| {
+                let session = workspace
+                    .tabs
+                    .get(tab_id)
+                    .and_then(|tab| tab.binding.as_ref())
+                    .and_then(|binding| binding.session())
+                    .expect("a session");
+                session.input()(&bytes);
+                cx.notify();
+            });
+        });
+    }
+
+    fn busy(&self, tab_id: usize) -> bool {
+        self.root.read_with(self.visual, |workspace, _| {
+            workspace
+                .tabs
+                .get(tab_id)
+                .expect("the tab")
+                .predictive_echo
+                .busy()
+        })
+    }
+
+    /// Waits until the quiet child stops answering the last frame.
+    ///
+    /// A local PTY repaints asynchronously after a resize, and that repaint
+    /// can move the cursor under a guess typed before it lands. Nothing is
+    /// typed here until the screen has been still across a frame.
+    fn settle(&mut self, tab_id: usize) {
+        let model = self.model(tab_id);
+        let mut quiet = 0;
+        for _ in 0..100 {
+            let version = model.content_version();
+            std::thread::sleep(Duration::from_millis(5));
+            self.visual.run_until_parked();
+            quiet = if model.content_version() == version {
+                quiet + 1
+            } else {
+                0
+            };
+            if quiet == QUIET_CHECKS {
+                return;
+            }
+        }
+        panic!("the local PTY never stopped repainting");
+    }
 }
 
 #[gpui_kit::test]
@@ -541,15 +706,7 @@ async fn a_connection_edit_changes_the_mode_of_open_tabs_without_restarting_them
 
 #[gpui_kit::test]
 fn the_expiry_timer_runs_only_while_a_guess_waits_for_its_echo(cx: &mut TestAppContext) {
-    let config = configured("always", 30);
-    let mut harness = window_harness(cx, config);
-    harness.render();
-    let tab_id = harness.tab_id();
-    harness.install_ssh_generation(tab_id);
-    // The child never draws, so this prompt is the whole screen the predictor
-    // reads and the cursor stays where it puts it.
-    harness.model(tab_id).write(b"\x1b[2J\x1b[H$ ");
-    harness.pump();
+    let (mut harness, tab_id) = ssh_window(cx);
     assert!(!harness.ticking(tab_id), "an idle tab schedules no timer");
 
     harness.type_keys(tab_id, "l");
@@ -578,5 +735,65 @@ fn the_expiry_timer_runs_only_while_a_guess_waits_for_its_echo(cx: &mut TestAppC
     assert!(
         !harness.ticking(tab_id),
         "nothing re-arms the timer once the guesses are gone"
+    );
+}
+
+/// Opens a window whose one tab is an SSH generation over a quiet local PTY.
+fn ssh_window<'a>(cx: &'a mut TestAppContext) -> (WindowHarness<'a>, usize) {
+    let mut harness = window_harness(cx, configured("always", 30));
+    harness.render();
+    let tab_id = harness.tab_id();
+    harness.install_ssh_generation(tab_id);
+    harness.pump();
+    // The child never draws, so this prompt is the whole screen the predictor
+    // reads. It is written only after the pseudo-terminal stopped answering
+    // the frame, because a repaint homes the cursor and would move it under
+    // the first guess.
+    harness.settle(tab_id);
+    harness.model(tab_id).write(b"\x1b[2J\x1b[H$ ");
+    (harness, tab_id)
+}
+
+#[gpui_kit::test]
+fn the_input_observer_predicts_the_key_the_keyboard_sent(cx: &mut TestAppContext) {
+    let (mut harness, tab_id) = ssh_window(cx);
+    // The first measured echo is what lets later keys be placed at all.
+    harness.type_keys(tab_id, "a");
+    harness.echo(tab_id, "a");
+    assert_eq!(drawn(harness.prediction(tab_id)), (String::new(), None));
+
+    harness.send_keys(tab_id, "b");
+    harness.pump();
+
+    assert_eq!(
+        drawn(harness.prediction(tab_id)),
+        ("b".to_string(), Some(4)),
+        "the bytes the session's own input path saw are predicted"
+    );
+    assert!(harness.busy(tab_id), "the guess waits for its echo");
+}
+
+#[gpui_kit::test]
+fn an_echo_that_lands_before_the_observer_drains_leaves_no_guess(cx: &mut TestAppContext) {
+    let (mut harness, tab_id) = ssh_window(cx);
+    harness.type_keys(tab_id, "a");
+    harness.echo(tab_id, "a");
+    assert_eq!(drawn(harness.prediction(tab_id)), (String::new(), None));
+
+    // The input path observes the key before it writes, then this echo lands
+    // while the byte is still queued for the window's update, as a sub-ms LAN
+    // or loopback reply does.
+    harness.send_keys(tab_id, "c");
+    harness.model(tab_id).write(b"c");
+    harness.pump();
+
+    assert_eq!(
+        drawn(harness.prediction(tab_id)),
+        (String::new(), None),
+        "the echo the queued snapshot predates leaves no phantom guess"
+    );
+    assert!(
+        !harness.busy(tab_id),
+        "the reconciled guess is gone, so no timer keeps waking"
     );
 }

@@ -7,7 +7,7 @@
 //! element paints: the prediction, the cursor it replaces and the opaque
 //! cover that hides the cells the remote has not echoed yet.
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{Bounds, Pixels, TestAppContext, px, size};
 use tterm_terminal::grid::GridPoint;
 use tterm_terminal::grid::{CellSize, GridSize};
 use tterm_terminal::palette::{Rgba, TerminalPalette};
@@ -55,6 +55,11 @@ fn prepare(h: &Harness, cx: &mut TestAppContext, view: Option<PredictionView>) -
             .expect("the harness laid out the first frame");
         state.prepare(bounds, window, cx)
     })
+}
+
+/// Prepares a frame at `bounds` without touching the installed prediction.
+fn prepare_at(h: &Harness, cx: &mut TestAppContext, bounds: Bounds<Pixels>) -> PreparedFrame {
+    h.update(cx, |state, window, cx| state.prepare(bounds, window, cx))
 }
 
 /// The prediction a frame paints, or a failure explaining that it paints none.
@@ -156,6 +161,61 @@ fn clearing_the_view_drops_the_prediction(cx: &mut TestAppContext) {
         view_state.clear(cx);
         assert!(view_state.predictive_echo().is_none());
     });
+}
+
+#[gpui_kit::test]
+fn a_grid_resize_drops_the_prediction_on_the_same_frame(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    // The harness already drew a frame, but preparing once more at the
+    // current rectangle pins down the grid the later frames compare against.
+    let bounds = h.update(cx, |state, window, cx| {
+        let bounds = state
+            .content_bounds()
+            .expect("the harness laid out the first frame");
+        state.prepare(bounds, window, cx);
+        bounds
+    });
+    let prediction = echo(vec![cell(2, "x", false)], 3);
+    h.update(cx, |state, _, cx| {
+        state.set_predictive_echo(Some(prediction.clone()), cx);
+    });
+
+    // The same rectangle keeps the grid, so the guess still belongs to the
+    // columns it was placed on and is drawn as stored.
+    let same = prepare_at(&h, cx, bounds);
+    let same_grid = h.view.read_with(cx, |state, _| {
+        assert_eq!(state.predictive_echo(), Some(&prediction));
+        state.grid_size()
+    });
+    assert_eq!(
+        painted(same).cursor.map(|cursor| cursor.column),
+        Some(3),
+        "an unchanged grid keeps painting the predicted cursor"
+    );
+
+    // Half the width is fewer columns than the guess was placed on, so it
+    // has to disappear with the resize instead of painting stale columns.
+    let narrower = Bounds::new(
+        bounds.origin,
+        size(px(bounds.size.width.as_f32() / 2.0), bounds.size.height),
+    );
+    let (frame, narrow_grid) = h.update(cx, |state, window, cx| {
+        let frame = state.prepare(narrower, window, cx);
+        (frame, state.grid_size())
+    });
+    assert_ne!(
+        narrow_grid, same_grid,
+        "the narrower view has fewer columns"
+    );
+    assert!(
+        h.view
+            .read_with(cx, |state, _| state.predictive_echo().is_none()),
+        "the resize clears the stored guess on the same frame"
+    );
+    assert!(
+        paint_details(frame).prediction.is_none(),
+        "the resized frame paints no prediction"
+    );
 }
 
 #[gpui_kit::test]

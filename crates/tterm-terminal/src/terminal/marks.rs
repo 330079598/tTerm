@@ -174,10 +174,19 @@ impl State {
 }
 
 /// Applies the history changes the parser made during one slice.
-pub(super) fn apply_mark_changes(command_marks: &mut CommandMarkState, changes: MarkChanges) {
+///
+/// A change to the oldest retained rows also moves every absolute line, so it
+/// counts as an eviction for readers that cache a row.
+pub(super) fn apply_mark_changes(
+    command_marks: &mut CommandMarkState,
+    scrollback_evictions: &mut u64,
+    changes: MarkChanges,
+) {
     if changes.dispose {
         command_marks.dispose_markers();
+        *scrollback_evictions = scrollback_evictions.wrapping_add(1);
     } else if changes.shift > 0 {
         command_marks.trim_scrollback(changes.shift);
+        *scrollback_evictions = scrollback_evictions.wrapping_add(1);
     }
 }

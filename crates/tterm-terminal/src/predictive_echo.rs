@@ -40,6 +40,10 @@ pub trait PredictionScreen {
     fn cols(&self) -> usize;
     /// The text in a cell, or a space when it is empty.
     fn char_at(&self, row: i64, col: usize) -> String;
+    /// Changes whenever oldest retained history rows are evicted or cleared.
+    fn scrollback_epoch(&self) -> u64 {
+        0
+    }
 }
 
 /// A cell the predicted echo changes.
@@ -94,6 +98,7 @@ pub fn ends_line(data: &str) -> bool {
 pub struct EchoPredictor {
     now: Box<dyn Fn() -> f64>,
     row: Option<i64>,
+    row_epoch: u64,
     line_start: usize,
     base: usize,
     pending: Vec<Keystroke>,
@@ -112,6 +117,7 @@ impl EchoPredictor {
         Self {
             now: Box::new(now),
             row: None,
+            row_epoch: 0,
             line_start: 0,
             base: 0,
             pending: Vec::new(),
@@ -163,15 +169,25 @@ impl EchoPredictor {
 
     /// Notes `data` typed, before it is sent.
     pub fn type_input(&mut self, data: &str, screen: &impl PredictionScreen) {
+        let now = self.now();
+        self.type_input_at(data, screen, now);
+    }
+
+    /// Notes `data` typed at `at_ms`, before it is sent.
+    ///
+    /// A caller that captures the send time before writing to the connection
+    /// passes it here, so the measured round trip includes the write.
+    pub fn type_input_at(&mut self, data: &str, screen: &impl PredictionScreen, at_ms: f64) {
+        self.check_scrollback(screen);
         if ends_line(data) {
             self.masked_row = None;
             self.suspect = None;
         }
         for character in data.chars() {
             let typed = if character == '\u{007F}' || character == '\u{0008}' {
-                self.erase(screen, (self.now)())
+                self.erase(screen, at_ms)
             } else {
-                is_predictable(character) && self.insert(character, screen, (self.now)())
+                is_predictable(character) && self.insert(character, screen, at_ms)
             };
             if !typed {
                 self.reset();
@@ -182,6 +198,9 @@ impl EchoPredictor {
 
     /// Checks the guesses against the terminal after output was parsed.
     pub fn reconcile(&mut self, screen: &impl PredictionScreen) {
+        if self.check_scrollback(screen) {
+            return;
+        }
         let Some(row) = self.row else {
             return;
         };
@@ -214,7 +233,7 @@ impl EchoPredictor {
             return;
         };
         let key = self.pending[echoed].clone();
-        self.sample((self.now)() - key.at);
+        self.sample((self.now() - key.at).max(0.0));
         let masked = Some(row) == self.masked_row
             || self
                 .suspect
@@ -233,7 +252,10 @@ impl EchoPredictor {
 
     /// Drops guesses the remote never confirmed.
     pub fn expire(&mut self, screen: &impl PredictionScreen) {
-        let now = (self.now)();
+        if self.check_scrollback(screen) {
+            return;
+        }
+        let now = self.now();
         if let Some(doubt_since) = self.doubt_since
             && now - doubt_since > DOUBT_MS
         {
@@ -261,7 +283,7 @@ impl EchoPredictor {
             return None;
         }
         let last = self.pending.last()?;
-        let now = (self.now)();
+        let now = self.now();
         let stall_ms = STALL_MS.max(2.0 * self.srtt.unwrap_or(0.0));
         let mut cells: Vec<PredictedCell> = Vec::new();
         for key in &self.pending {
@@ -284,9 +306,38 @@ impl EchoPredictor {
 
     fn clear(&mut self) {
         self.row = None;
+        self.row_epoch = 0;
         self.pending.clear();
         self.confirmed = false;
         self.doubt_since = None;
+    }
+
+    fn now(&self) -> f64 {
+        (self.now)()
+    }
+
+    /// Forgets guesses when the rows they sat on were dropped.
+    fn check_scrollback(&mut self, screen: &impl PredictionScreen) -> bool {
+        if self.row.is_some() && screen.scrollback_epoch() != self.row_epoch {
+            self.reset();
+            return true;
+        }
+        false
+    }
+
+    /// Marks `row` as confirmed when shell integration guarantees a prompt.
+    ///
+    /// A row already observed masking typed characters is never trusted.
+    pub fn trust_prompt_row(&mut self, row: i64) {
+        let masked = self.masked_row == Some(row)
+            || self
+                .suspect
+                .as_ref()
+                .is_some_and(|(suspect_row, _)| *suspect_row == row);
+        if self.row == Some(row) && !masked {
+            self.confirmed = true;
+            self.tentative = false;
+        }
     }
 
     fn place(&mut self, row: i64, screen: &impl PredictionScreen) {
@@ -377,6 +428,7 @@ impl EchoPredictor {
         if self.row != Some(screen.cursor_row()) {
             self.clear();
             self.row = Some(screen.cursor_row());
+            self.row_epoch = screen.scrollback_epoch();
             self.line_start = screen.cursor_col();
         }
         self.line_start = self.line_start.min(screen.cursor_col());
@@ -442,6 +494,8 @@ pub struct PredictiveEchoState {
     pub mouse_tracking: bool,
     /// Whether typing may echo at the cursor.
     pub can_predict: bool,
+    /// The OSC 133 prompt sequence when shell integration confirms a prompt.
+    pub prompt_seq: Option<u64>,
 }
 
 /// Connects the predictor to the rules that decide when its view is shown.
@@ -450,6 +504,7 @@ pub struct PredictiveEcho {
     mode: PredictiveEchoMode,
     threshold_ms: f64,
     prompt_row: Option<i64>,
+    tainted_prompt_seq: Option<u64>,
 }
 
 impl PredictiveEcho {
@@ -464,6 +519,7 @@ impl PredictiveEcho {
             mode,
             threshold_ms,
             prompt_row: None,
+            tainted_prompt_seq: None,
         }
     }
 
@@ -480,19 +536,60 @@ impl PredictiveEcho {
         screen: &impl PredictionScreen,
         state: PredictiveEchoState,
     ) -> Option<PredictionView> {
+        let now = self.predictor.now();
+        self.note_input_at(data, screen, state, now)
+    }
+
+    /// Notes input sent at `at_ms` before its bytes go out.
+    ///
+    /// The caller passes the timestamp it captured before writing, so the
+    /// measured round trip starts when the keys were handed to the connection.
+    pub fn note_input_at(
+        &mut self,
+        data: &str,
+        screen: &impl PredictionScreen,
+        state: PredictiveEchoState,
+        at_ms: f64,
+    ) -> Option<PredictionView> {
         if ends_line(data) {
             self.prompt_row = None;
         } else if !state.can_predict {
             self.prompt_row = Some(screen.cursor_row());
         }
         if !self.allowed(state) || Some(screen.cursor_row()) == self.prompt_row {
+            self.taint(state.prompt_seq);
             // The key went out unguessed, so keys after it must be placed
             // tentatively even when there was no row to forget.
             self.predictor.reset();
             return None;
         }
-        self.predictor.type_input(data, screen);
+        let fresh_prompt = state
+            .prompt_seq
+            .is_some_and(|seq| self.tainted_prompt_seq != Some(seq));
+        let has_non_editable = data.chars().any(|character| {
+            character != '\u{007F}' && character != '\u{0008}' && !is_predictable(character)
+        });
+        self.predictor.type_input_at(data, screen, at_ms);
+        if has_non_editable {
+            self.taint(state.prompt_seq);
+        } else if fresh_prompt
+            && data.chars().any(is_predictable)
+            && self.predictor.active_row() == Some(screen.cursor_row())
+        {
+            // Shell integration says the shell is waiting at a prompt it
+            // printed itself, so the first key lands on a line nothing else
+            // can have changed.
+            self.predictor.trust_prompt_row(screen.cursor_row());
+        }
         self.render(screen)
+    }
+
+    /// Remembers that keys typed at this prompt may have been echoed as
+    /// something else, so the prompt must echo once more before it is trusted.
+    fn taint(&mut self, prompt_seq: Option<u64>) {
+        if prompt_seq.is_some() {
+            self.tainted_prompt_seq = prompt_seq;
+        }
     }
 
     /// Reconciles after the terminal parsed output and returns the view.
@@ -502,6 +599,9 @@ impl PredictiveEcho {
     }
 
     /// Drops predictions after a resize, buffer change or marker move.
+    ///
+    /// A tainted prompt stays tainted: keys sent before this may still reach
+    /// the prompt they were typed at.
     pub fn reset(&mut self, screen: &impl PredictionScreen) -> Option<PredictionView> {
         self.predictor.reset();
         self.render(screen)

@@ -169,6 +169,7 @@ pub struct CommandMarks {
     output_since_prompt: bool,
     status_since_prompt: Option<i64>,
     revision: u64,
+    prompt_seq: u64,
 }
 
 impl Default for CommandMarks {
@@ -194,6 +195,7 @@ impl CommandMarks {
             output_since_prompt: false,
             status_since_prompt: None,
             revision: 0,
+            prompt_seq: 0,
         }
     }
 
@@ -320,6 +322,9 @@ impl CommandMarks {
                 self.output_since_prompt = false;
                 self.status_since_prompt = None;
                 self.marks_prompts = true;
+                // Every prompt gets its own number, so a caller can tell a new
+                // prompt from the one it already saw.
+                self.prompt_seq = self.prompt_seq.wrapping_add(1);
                 self.start_prompt(view);
                 if self.prompt_listener_active {
                     self.prompt_events.push(event);
@@ -344,6 +349,14 @@ impl CommandMarks {
         self.entries
             .last()
             .is_some_and(|entry| entry.output.is_none() && entry.end.is_none())
+    }
+
+    /// The sequence number of the current prompt when the shell waits at one.
+    ///
+    /// Returns `None` until the shell has reported a finished command mark,
+    /// while a command runs, or while the alternate screen is active.
+    pub fn prompt_seq(&self, view: &impl CommandMarkViewport) -> Option<u64> {
+        self.is_at_prompt(view).then_some(self.prompt_seq)
     }
 
     /// The prompt state known without needing a still-live prompt marker.

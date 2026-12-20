@@ -50,6 +50,7 @@ impl Terminal {
                 parser,
                 term,
                 command_marks,
+                scrollback_evictions,
                 scroll_region,
                 ordered_replies,
                 ..
@@ -67,12 +68,13 @@ impl Terminal {
             parser.stop_sync(&mut handler);
             region = handler.region();
             cleared_main = handler.cleared_main();
-            apply_mark_changes(command_marks, handler.mark_changes());
+            apply_mark_changes(command_marks, scrollback_evictions, handler.mark_changes());
             *scroll_region = region;
         }
         let is_alternate = state.term.mode().contains(TermMode::ALT_SCREEN);
         if was_alternate != is_alternate || cleared_main {
             state.scrollback_generation = state.scrollback_generation.wrapping_add(1);
+            state.scrollback_evictions = state.scrollback_evictions.wrapping_add(1);
         }
         if let Some(ordered) = state.ordered_replies.as_mut() {
             ordered.after_write(&[], MarkerSource::Remote, true, 0);

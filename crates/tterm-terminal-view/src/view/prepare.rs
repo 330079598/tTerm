@@ -89,6 +89,12 @@ impl TerminalView {
         );
         let cell_size = metrics.model_cell_size();
         if metrics_changed || self.last_grid != Some(grid) {
+            if self.last_grid.is_some_and(|previous| previous != grid) {
+                // A grid resize renumbers the columns and lines the guesses
+                // were placed on, so drop any stale prediction on the same
+                // frame instead of letting it draw at the old coordinates.
+                self.predictive_echo = None;
+            }
             self.terminal.resize(grid, cell_size);
             if let Some(resize) = &self.resize {
                 resize(grid, cell_size);

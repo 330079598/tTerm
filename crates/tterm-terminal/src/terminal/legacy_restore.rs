@@ -117,6 +117,7 @@ impl Terminal {
         // Inserted rows shift the absolute coordinates every cached history
         // row is keyed by, even when the bounded length does not change.
         state.scrollback_generation = state.scrollback_generation.wrapping_add(1);
+        state.scrollback_evictions = state.scrollback_evictions.wrapping_add(1);
         state.word_selection = false;
         state.word_drag = None;
         state.term.selection = None;

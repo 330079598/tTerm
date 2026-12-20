@@ -11,6 +11,7 @@ struct FakeLine {
     cursor_row: i64,
     cursor_col: usize,
     cols: usize,
+    epoch: u64,
 }
 
 impl FakeLine {
@@ -20,6 +21,7 @@ impl FakeLine {
             cursor_row: 5,
             cursor_col,
             cols: 80,
+            epoch: 0,
         }
     }
 
@@ -31,6 +33,7 @@ impl FakeLine {
             cursor_row: 5,
             cursor_col,
             cols: 80,
+            epoch: 0,
         }
     }
 
@@ -81,6 +84,10 @@ impl PredictionScreen for FakeLine {
         } else {
             " ".to_string()
         }
+    }
+
+    fn scrollback_epoch(&self) -> u64 {
+        self.epoch
     }
 }
 
@@ -488,6 +495,15 @@ fn echo_state(can_predict: bool) -> PredictiveEchoState {
         normal_screen: true,
         mouse_tracking: false,
         can_predict,
+        prompt_seq: None,
+    }
+}
+
+/// A state that also carries the prompt sequence shell integration reported.
+fn echo_state_at(prompt_seq: Option<u64>, can_predict: bool) -> PredictiveEchoState {
+    PredictiveEchoState {
+        prompt_seq,
+        ..echo_state(can_predict)
     }
 }
 
@@ -573,4 +589,276 @@ fn draws_nothing_when_off_on_a_fast_link_or_when_typing_may_not_echo() {
         let view = echo.note_input("s", &line, echo_state(can_predict));
         assert_eq!(predicted_text(view, &line), "", "{mode:?}");
     }
+}
+
+#[test]
+fn forgets_guesses_when_the_oldest_rows_are_evicted_before_reconciling() {
+    let mut harness = harness_with(FakeLine::at_end("$ "));
+    harness.type_and_echo("a", 100.0);
+    harness.predictor.type_input("b", &harness.line);
+    harness.line.epoch += 1;
+
+    harness.predictor.reconcile(&harness.line);
+
+    assert_eq!(harness.predictor.active_row(), None);
+    assert!(!harness.predictor.busy());
+    assert_eq!(harness.shown(), None);
+}
+
+#[test]
+fn forgets_guesses_when_the_oldest_rows_are_evicted_before_expiring() {
+    let mut harness = harness_with(FakeLine::at_end("$ "));
+    harness.type_and_echo("a", 100.0);
+    harness.predictor.type_input("b", &harness.line);
+    harness.line.epoch += 1;
+
+    harness.predictor.expire(&harness.line);
+
+    assert_eq!(harness.predictor.active_row(), None);
+    assert!(!harness.predictor.busy());
+}
+
+#[test]
+fn places_a_key_typed_after_an_eviction_on_the_current_screen() {
+    let mut harness = harness_with(FakeLine::at_end("$ "));
+    harness.type_and_echo("a", 100.0);
+    harness.predictor.type_input("b", &harness.line);
+    harness.line.epoch += 1;
+
+    harness.predictor.type_input_at("c", &harness.line, 1_000.0);
+
+    assert_eq!(harness.predictor.active_row(), Some(5));
+    assert_eq!(
+        harness.shown(),
+        None,
+        "the stale guess and its confirmation are gone"
+    );
+    harness.line.echo("c");
+    harness.predictor.reconcile(&harness.line);
+    harness.predictor.type_input("d", &harness.line);
+    assert_eq!(harness.shown(), Some(("d".to_string(), 5)));
+}
+
+#[test]
+fn measures_the_round_trip_from_the_timestamp_the_caller_passed() {
+    let clock = Rc::new(Cell::new(0.0));
+    let read_clock = Rc::clone(&clock);
+    let mut line = FakeLine::at_end("$ ");
+    let mut echo = PredictiveEcho::new(move || read_clock.get(), PredictiveEchoMode::Always, 30.0);
+
+    echo.note_input_at("a", &line, echo_state(true), -1_000.0);
+    line.echo("a");
+    echo.on_output_parsed(&line);
+
+    assert_eq!(echo.predictor().round_trip_ms(), Some(1_000.0));
+}
+
+#[test]
+fn counts_the_timeout_from_the_timestamp_the_caller_passed() {
+    let clock = Rc::new(Cell::new(0.0));
+    let read_clock = Rc::clone(&clock);
+    let line = FakeLine::at_end("$ ");
+    let mut echo = PredictiveEcho::new(move || read_clock.get(), PredictiveEchoMode::Always, 30.0);
+
+    echo.note_input_at("a", &line, echo_state(true), 10_000.0);
+    clock.set(2_500.0);
+    let _ = echo.tick(&line);
+    assert_eq!(
+        echo.predictor().active_row(),
+        Some(5),
+        "the guess was placed at the passed timestamp, not at the clock's zero"
+    );
+
+    clock.set(12_500.0);
+    let _ = echo.tick(&line);
+    assert_eq!(echo.predictor().active_row(), None, "the guess timed out");
+}
+
+#[test]
+fn never_trusts_a_prompt_row_that_masked_a_typed_character() {
+    let mut harness = harness_with(FakeLine::at_end("$ "));
+    harness.predictor.type_input("p", &harness.line);
+    harness.tick(100.0);
+    harness.line.echo("*");
+    harness.predictor.reconcile(&harness.line);
+    harness.predictor.type_input("a", &harness.line);
+
+    harness.predictor.trust_prompt_row(5);
+
+    assert_eq!(harness.shown(), None, "a masked row proves nothing echoed");
+}
+
+#[test]
+fn trusts_a_prompt_row_it_has_never_seen_mask() {
+    let mut harness = harness_with(FakeLine::at_end("$ "));
+    harness.predictor.type_input("a", &harness.line);
+
+    harness.predictor.trust_prompt_row(5);
+
+    assert_eq!(harness.shown(), Some(("a".to_string(), 3)));
+}
+
+/// Predicts through [`PredictiveEcho`] with a clock a test can move.
+struct EchoHarness {
+    clock: Rc<Cell<f64>>,
+    line: FakeLine,
+    echo: PredictiveEcho,
+}
+
+impl EchoHarness {
+    /// An `Auto` predictor whose threshold hides typing on a fast link.
+    fn auto() -> Self {
+        let clock = Rc::new(Cell::new(0.0));
+        let read_clock = Rc::clone(&clock);
+        Self {
+            line: FakeLine::at_end("$ "),
+            echo: PredictiveEcho::new(move || read_clock.get(), PredictiveEchoMode::Auto, 30.0),
+            clock,
+        }
+    }
+
+    /// Types at an unmarked prompt, waits `rtt` and lets the echo arrive.
+    fn measure_round_trip(&mut self, keys: &str, rtt: f64) {
+        let state = echo_state_at(None, true);
+        let _ = self.echo.note_input(keys, &self.line, state);
+        self.clock.set(self.clock.get() + rtt);
+        self.line.echo(keys);
+        let _ = self.echo.on_output_parsed(&self.line);
+    }
+
+    /// Starts a new row holding a fresh prompt, as the shell does.
+    fn next_prompt(&mut self) {
+        self.line.cursor_row += 1;
+        self.line.set_text("$ ");
+        self.line.cursor_col = self.line.text().chars().count();
+    }
+
+    /// Types `keys` at the prompt carrying `seq` and returns what is drawn.
+    fn type_keys(&mut self, keys: &str, seq: Option<u64>) -> String {
+        let state = echo_state_at(seq, true);
+        let view = self.echo.note_input(keys, &self.line, state);
+        predicted_text(view, &self.line)
+    }
+
+    /// Echoes `keys` and lets the predictor reconcile them.
+    fn echo_back(&mut self, keys: &str) {
+        self.clock.set(self.clock.get() + 100.0);
+        self.line.echo(keys);
+        let _ = self.echo.on_output_parsed(&self.line);
+    }
+
+    /// Makes the measured round trip slow enough for `Auto` to predict.
+    fn slow_link(&mut self) {
+        self.measure_round_trip("a", 100.0);
+        self.measure_round_trip("b", 100.0);
+        assert!(self.echo.predictor().round_trip_ms().unwrap_or(0.0) > 30.0);
+    }
+}
+
+#[test]
+fn predicts_the_first_key_at_a_fresh_prompt_once_the_link_is_slow() {
+    let mut harness = EchoHarness::auto();
+    harness.slow_link();
+    harness.next_prompt();
+
+    assert_eq!(harness.type_keys("l", Some(1)), "l ");
+}
+
+#[test]
+fn hides_the_first_key_at_a_fresh_prompt_before_a_round_trip_is_measured() {
+    let mut harness = EchoHarness::auto();
+
+    assert_eq!(harness.echo.predictor().round_trip_ms(), None);
+    assert_eq!(harness.type_keys("l", Some(1)), "");
+}
+
+#[test]
+fn hides_the_first_key_at_a_fresh_prompt_on_a_fast_link() {
+    let mut harness = EchoHarness::auto();
+    harness.measure_round_trip("a", 5.0);
+    harness.measure_round_trip("b", 5.0);
+    assert!(harness.echo.predictor().round_trip_ms().unwrap_or(100.0) < 30.0);
+    harness.next_prompt();
+
+    assert_eq!(harness.type_keys("l", Some(1)), "");
+}
+
+#[test]
+fn keeps_type_ahead_typed_after_enter_untouched_until_the_next_prompt() {
+    let mut harness = EchoHarness::auto();
+    harness.slow_link();
+
+    let enter = echo_state_at(Some(1), true);
+    let _ = harness.echo.note_input("\r", &harness.line, enter);
+    harness.next_prompt();
+    assert_eq!(
+        harness.type_keys("l", Some(1)),
+        "",
+        "the shell has not started a command yet, but this prompt was typed at"
+    );
+    harness.echo_back("l");
+
+    harness.next_prompt();
+    assert_eq!(harness.type_keys("h", Some(2)), "h ");
+}
+
+#[test]
+fn does_not_trust_the_first_key_while_no_prompt_is_marked() {
+    let mut harness = EchoHarness::auto();
+    harness.slow_link();
+
+    let enter = echo_state_at(None, true);
+    let _ = harness.echo.note_input("\r", &harness.line, enter);
+    assert_eq!(
+        harness.type_keys("x", None),
+        "",
+        "a running command may read the key itself"
+    );
+    harness.echo_back("x");
+
+    harness.next_prompt();
+    assert_eq!(harness.type_keys("y", Some(1)), "y ");
+}
+
+#[test]
+fn keeps_keys_after_tab_or_arrow_untouched_until_the_same_prompt_echoes() {
+    for key in ["\t", "\x1b[A"] {
+        let mut harness = EchoHarness::auto();
+        harness.slow_link();
+
+        let state = echo_state_at(Some(3), true);
+        let _ = harness.echo.note_input(key, &harness.line, state);
+        assert_eq!(harness.type_keys("x", Some(3)), "", "{key:?}");
+
+        harness.echo_back("x");
+        assert_eq!(harness.type_keys("y", Some(3)), "y ", "{key:?}");
+
+        harness.echo_back("y");
+        harness.next_prompt();
+        assert_eq!(harness.type_keys("z", Some(4)), "z ", "{key:?}");
+    }
+}
+
+#[test]
+fn a_password_prompt_blocks_prediction_and_taints_its_prompt() {
+    let mut harness = EchoHarness::auto();
+    harness.slow_link();
+
+    let password = echo_state_at(Some(4), false);
+    assert_eq!(
+        harness.echo.note_input("p", &harness.line, password),
+        None,
+        "a prompt that does not echo is never predicted"
+    );
+    let enter = echo_state_at(Some(4), true);
+    let _ = harness.echo.note_input("\r", &harness.line, enter);
+    assert_eq!(
+        harness.type_keys("q", Some(4)),
+        "",
+        "the prompt that asked for the password is still tainted"
+    );
+    harness.echo_back("q");
+
+    harness.next_prompt();
+    assert_eq!(harness.type_keys("r", Some(5)), "r ");
 }

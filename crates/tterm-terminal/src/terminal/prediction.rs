@@ -23,6 +23,9 @@ pub struct TerminalPredictionScreen {
     cursor_hidden: bool,
     normal_screen: bool,
     mouse_tracking: bool,
+    scrollback_epoch: u64,
+    content_version: u64,
+    prompt_seq: Option<u64>,
     rows: Vec<Vec<String>>,
 }
 
@@ -34,7 +37,18 @@ impl TerminalPredictionScreen {
             normal_screen: self.normal_screen,
             mouse_tracking: self.mouse_tracking,
             can_predict,
+            prompt_seq: self.prompt_seq,
         }
+    }
+
+    /// The text version the cells were copied at.
+    pub fn content_version(&self) -> u64 {
+        self.content_version
+    }
+
+    /// The eviction count the rows were copied at.
+    pub fn scrollback_epoch(&self) -> u64 {
+        self.scrollback_epoch
     }
 
     /// The cursor's row, counting from the oldest retained one.
@@ -56,6 +70,10 @@ impl TerminalPredictionScreen {
 impl PredictionScreen for TerminalPredictionScreen {
     fn cursor_row(&self) -> i64 {
         self.cursor_row
+    }
+
+    fn scrollback_epoch(&self) -> u64 {
+        self.scrollback_epoch
     }
 
     fn cursor_col(&self) -> usize {
@@ -108,6 +126,9 @@ impl Terminal {
             cursor_hidden: !mode.contains(TermMode::SHOW_CURSOR),
             normal_screen: !mode.contains(TermMode::ALT_SCREEN),
             mouse_tracking: mode.intersects(TermMode::MOUSE_MODE),
+            scrollback_epoch: state.scrollback_evictions,
+            content_version: state.content_version,
+            prompt_seq: state.command_marks.prompt_seq(term),
             rows,
         }
     }

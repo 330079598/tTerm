@@ -263,6 +263,8 @@ struct State {
     cell_size: CellSize,
     version: u64,
     scrollback_generation: u64,
+    /// Counts dropped oldest rows, so cached absolute rows can be told apart.
+    scrollback_evictions: u64,
     content_version: u64,
     scroll_region: ScrollRegion,
     absolute_redraw: bool,
@@ -309,6 +311,7 @@ impl Terminal {
             cell_size,
             version: 0,
             scrollback_generation: 0,
+            scrollback_evictions: 0,
             content_version: 0,
             scroll_region: ScrollRegion::full(grid.clamped().screen_lines),
             absolute_redraw: false,
@@ -378,6 +381,7 @@ impl Terminal {
             parser,
             term,
             command_marks,
+            scrollback_evictions,
             scroll_region,
             ordered_replies,
             ..
@@ -404,7 +408,7 @@ impl Terminal {
                 (handler.mark_changes(), handler.cleared_main())
             };
             cleared_main |= cleared;
-            apply_mark_changes(command_marks, changes);
+            apply_mark_changes(command_marks, scrollback_evictions, changes);
             if let Some(text) = store {
                 self.intents
                     .lock()
@@ -440,7 +444,7 @@ impl Terminal {
             parser.advance(&mut handler, &bytes[start..]);
             region = handler.region();
             cleared_main |= handler.cleared_main();
-            apply_mark_changes(command_marks, handler.mark_changes());
+            apply_mark_changes(command_marks, scrollback_evictions, handler.mark_changes());
         }
         let buffered_after = parser.sync_bytes_count();
         *scroll_region = region;
@@ -450,6 +454,7 @@ impl Terminal {
             // main scroll before the switch were already applied at their
             // exact byte offsets; a new generation drops cached rows.
             state.scrollback_generation = state.scrollback_generation.wrapping_add(1);
+            state.scrollback_evictions = state.scrollback_evictions.wrapping_add(1);
         } else if !is_alternate {
             let history_size = term.total_lines().saturating_sub(term.screen_lines());
             let full_damage = matches!(term.damage(), TermDamage::Full);
@@ -508,6 +513,7 @@ impl Terminal {
             lines < state.config.scrollback && (was_alternate || lines < state.term.history_size());
         if invalidates {
             state.scrollback_generation = state.scrollback_generation.wrapping_add(1);
+            state.scrollback_evictions = state.scrollback_evictions.wrapping_add(1);
             // The same shrink drops rows from the text a search can see.
             state.content_version = state.content_version.wrapping_add(1);
         }

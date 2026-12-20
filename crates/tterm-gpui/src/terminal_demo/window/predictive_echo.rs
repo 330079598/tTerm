@@ -12,6 +12,7 @@
 //! and every entry point returns before capturing the screen.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Task};
@@ -55,6 +56,11 @@ pub(super) struct PredictiveEchoController {
     /// Whether the last screen the predictor read was the normal one, so
     /// leaving it for the alternate screen resets the guesses.
     was_normal: bool,
+    /// Whether the mode allows any guess, shared with the input observer.
+    ///
+    /// The observer reads it before it captures a screen, so a tab configured
+    /// off costs no snapshot on the input path.
+    enabled: Arc<AtomicBool>,
     /// The generation whose input the observer receives.
     session: Option<Arc<Session>>,
     /// The observer registered beside AgentResume's and the password prompt's.
@@ -74,7 +80,15 @@ impl Drop for PredictiveEchoController {
 impl PredictiveEchoController {
     /// Creates the predictor a tab opens with.
     pub(super) fn new(is_ssh: bool, config: &AppConfig) -> Self {
-        let start = Instant::now();
+        Self::new_with_start(is_ssh, config, Instant::now())
+    }
+
+    /// Creates the predictor over the `start` instant the input observer shares.
+    ///
+    /// The observer timestamps the bytes it sees go out, so it and the
+    /// predictor must measure from the same instant or the measured round trip
+    /// carries whatever offset separates the two clocks.
+    pub(super) fn new_with_start(is_ssh: bool, config: &AppConfig, start: Instant) -> Self {
         Self::with_now(is_ssh, config, move || {
             start.elapsed().as_secs_f64() * 1000.0
         })
@@ -105,6 +119,7 @@ impl PredictiveEchoController {
             echo: PredictiveEcho::new(now, mode, f64::from(config.predictive_echo_threshold_ms)),
             mode,
             is_ssh,
+            enabled: Arc::new(AtomicBool::new(mode != PredictiveEchoMode::Off)),
             last_cols: None,
             // A session opens on the normal screen, so entering the alternate
             // one later is a change the predictor resets on.
@@ -119,11 +134,23 @@ impl PredictiveEchoController {
     pub(super) fn configure(&mut self, mode: PredictiveEchoMode, threshold_ms: f64) {
         self.mode = mode;
         self.echo.configure(mode, threshold_ms);
+        // The observer checks this before it captures a screen, so it must see
+        // the new mode before the next keystroke reaches it.
+        self.enabled
+            .store(mode != PredictiveEchoMode::Off, Ordering::Release);
+    }
+
+    /// The flag the input observer checks before it captures a screen.
+    fn enabled_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.enabled)
     }
 
     /// Notes bytes the user typed, before they are sent.
     ///
     /// `state` carries the model's mode bits and whether typing may echo here.
+    /// Only tests call this: the input observer knows when the bytes went out
+    /// and uses [`PredictiveEchoController::note_input_at`] instead.
+    #[cfg(test)]
     pub(super) fn note_input(
         &mut self,
         bytes: &[u8],
@@ -133,19 +160,54 @@ impl PredictiveEchoController {
         if !self.is_ssh {
             return None;
         }
-        if self.resized_or_switched(screen, state.normal_screen) {
+        let text = self.input_text(bytes, screen, state.normal_screen)?;
+        self.echo.note_input(text, screen, state)
+    }
+
+    /// Notes bytes the user typed at `at_ms`, the instant they went out.
+    ///
+    /// The input observer passes the time it captured before the bytes reached
+    /// SSH, so the measured round trip is not shortened by however long the
+    /// bytes waited in the window's task queue before they were predicted.
+    pub(super) fn note_input_at(
+        &mut self,
+        bytes: &[u8],
+        screen: &impl PredictionScreen,
+        state: PredictiveEchoState,
+        at_ms: f64,
+    ) -> Option<PredictionView> {
+        if !self.is_ssh {
+            return None;
+        }
+        let text = self.input_text(bytes, screen, state.normal_screen)?;
+        self.echo.note_input_at(text, screen, state, at_ms)
+    }
+
+    /// Drops the guesses a moved screen makes stale, then decodes the bytes.
+    ///
+    /// Returns none for bytes that are not UTF-8: a paste that split a
+    /// character cannot be placed cell by cell.
+    fn input_text<'a>(
+        &mut self,
+        bytes: &'a [u8],
+        screen: &impl PredictionScreen,
+        normal: bool,
+    ) -> Option<&'a str> {
+        if self.resized_or_switched(screen, normal) {
             // A resize renumbers the columns the guesses were placed on, and
             // the alternate screen belongs to another program entirely.
             self.echo.reset(screen);
         }
-        self.track(screen, state.normal_screen);
-        let Ok(text) = std::str::from_utf8(bytes) else {
-            // A paste that split a character cannot be placed cell by cell, so
-            // the guesses are dropped rather than placed wrongly.
-            self.echo.reset(screen);
-            return None;
-        };
-        self.echo.note_input(text, screen, state)
+        self.track(screen, normal);
+        match std::str::from_utf8(bytes) {
+            Ok(text) => Some(text),
+            Err(_) => {
+                // The guesses cannot be placed on a partial character, so they
+                // are dropped rather than placed wrongly.
+                self.echo.reset(screen);
+                None
+            }
+        }
     }
 
     /// Checks the guesses against the model after its output was parsed.
@@ -176,11 +238,26 @@ impl PredictiveEchoController {
     }
 
     /// Expires overdue guesses and returns what should be drawn.
-    pub(super) fn tick(&mut self, screen: &impl PredictionScreen) -> Option<PredictionView> {
+    ///
+    /// A resize or a switch to the alternate screen is checked here as well as
+    /// on typing, because the rows the guesses were placed on are already gone
+    /// by the time the next key arrives.
+    pub(super) fn tick(
+        &mut self,
+        screen: &impl PredictionScreen,
+        state: PredictiveEchoState,
+    ) -> Option<PredictionView> {
         if !self.is_ssh {
             return None;
         }
-        self.echo.tick(screen)
+        let normal = state.normal_screen;
+        let view = if self.resized_or_switched(screen, normal) {
+            self.echo.reset(screen)
+        } else {
+            self.echo.tick(screen)
+        };
+        self.track(screen, normal);
+        view
     }
 
     /// The prediction the current mode allows, without checking for echoes.
@@ -237,12 +314,27 @@ impl PredictiveEchoController {
     }
 }
 
+/// What the model showed when the observer saw the user's bytes.
+///
+/// The observer runs before the write reaches SSH, so this snapshot predates
+/// the echo the prediction will be reconciled against. The mode bits are
+/// captured beside the screen because `can_predict` depends on the tab's
+/// password prompt and is only known when the window updates.
+pub(super) struct ObservedInput<S: PredictionScreen> {
+    bytes: Vec<u8>,
+    at_ms: f64,
+    screen: S,
+    state: PredictiveEchoState,
+    content_version: u64,
+}
+
 /// Attaches the predictive echo a new generation needs.
 ///
 /// An SSH session registers an input observer beside AgentResume's and the
-/// password prompt's, so those keep seeing the bytes they stop on. The
-/// observer only forwards the bytes; the predictor reads them on the window's
-/// own update, where the model and the view are reachable.
+/// password prompt's, so those keep seeing the bytes they stop on. The input
+/// path notifies its observers before it writes, so the observer captures the
+/// screen and the send time here rather than in the window's update: the RTT
+/// it measures then starts when the keys left, not when a queued task ran.
 pub(super) fn attach_predictive_echo(
     tab_id: usize,
     binding: &TabBinding,
@@ -250,27 +342,40 @@ pub(super) fn attach_predictive_echo(
     config: &AppConfig,
     cx: &mut Context<Prototype>,
 ) -> PredictiveEchoController {
-    let mut controller = PredictiveEchoController::new(is_ssh, config);
+    let start = Instant::now();
+    let mut controller = PredictiveEchoController::new_with_start(is_ssh, config, start);
     if !is_ssh {
         return controller;
     }
     let Some(session) = binding.session() else {
         return controller;
     };
-    let (sender, mut receiver) = mpsc::unbounded_channel::<Vec<u8>>();
+    let model = session.model();
+    let enabled = controller.enabled_flag();
+    let (sender, mut receiver) = mpsc::unbounded_channel();
     let observer = Arc::new(move |bytes: &[u8]| {
-        if bytes.is_empty() {
+        if bytes.is_empty() || !enabled.load(Ordering::Acquire) {
             return;
         }
-        let _ = sender.send(bytes.to_vec());
+        let at_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let screen = model.prediction_screen();
+        let state = screen.state(true);
+        let content_version = screen.content_version();
+        let _ = sender.send(ObservedInput {
+            bytes: bytes.to_vec(),
+            at_ms,
+            screen,
+            state,
+            content_version,
+        });
     });
     let input_observer = session.add_input_observer(observer);
     controller.session = Some(Arc::clone(&session));
     controller.input_observer = Some(input_observer);
     cx.spawn(async move |prototype, cx| {
-        while let Some(bytes) = receiver.recv().await {
+        while let Some(observed) = receiver.recv().await {
             let updated = prototype.update(cx, |prototype, cx| {
-                prototype.note_predictive_echo_input(tab_id, &bytes, cx);
+                prototype.note_observed_predictive_echo_input(tab_id, observed, cx);
             });
             if updated.is_err() {
                 break;
@@ -298,6 +403,10 @@ fn session_model(tab: &WindowTab) -> Option<Arc<Terminal>> {
 
 impl Prototype {
     /// Notes what the user typed into `tab_id` and shows its predicted echo.
+    ///
+    /// Only tests call this; the keyboard reaches the predictor through the
+    /// generation's input observer, which knows when the bytes went out.
+    #[cfg(test)]
     pub(super) fn note_predictive_echo_input(
         &mut self,
         tab_id: usize,
@@ -315,6 +424,48 @@ impl Prototype {
         let prediction = tab
             .predictive_echo
             .note_input(bytes, &screen, screen.state(can_predict));
+        tab.view
+            .update(cx, |view, cx| view.set_predictive_echo(prediction, cx));
+        self.ensure_predictive_echo_tick(tab_id, cx);
+    }
+
+    /// Notes bytes the input observer saw go out and shows their prediction.
+    ///
+    /// The snapshot the observer took predates the write, so on a link fast
+    /// enough for the echo to land before this update runs, the model has
+    /// already moved past it. Reconciling against the live screen first keeps
+    /// that echo from leaving a guess behind that nothing will clear.
+    pub(super) fn note_observed_predictive_echo_input<S: PredictionScreen>(
+        &mut self,
+        tab_id: usize,
+        observed: ObservedInput<S>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.get_mut(tab_id) else {
+            return;
+        };
+        let can_predict = can_predict(tab);
+        let Some(model) = session_model(tab) else {
+            return;
+        };
+        let state = PredictiveEchoState {
+            can_predict,
+            ..observed.state
+        };
+        let mut prediction = tab.predictive_echo.note_input_at(
+            &observed.bytes,
+            &observed.screen,
+            state,
+            observed.at_ms,
+        );
+        if tab.predictive_echo.observes_output() {
+            let live_screen = model.prediction_screen();
+            if live_screen.content_version() != observed.content_version {
+                prediction = tab
+                    .predictive_echo
+                    .on_output_parsed(&live_screen, live_screen.state(can_predict));
+            }
+        }
         tab.view
             .update(cx, |view, cx| view.set_predictive_echo(prediction, cx));
         self.ensure_predictive_echo_tick(tab_id, cx);
@@ -397,11 +548,12 @@ impl Prototype {
         let Some(tab) = self.tabs.get_mut(tab_id) else {
             return false;
         };
+        let can_predict = can_predict(tab);
         let Some(model) = session_model(tab) else {
             return false;
         };
         let screen = model.prediction_screen();
-        let prediction = tab.predictive_echo.tick(&screen);
+        let prediction = tab.predictive_echo.tick(&screen, screen.state(can_predict));
         tab.view
             .update(cx, |view, cx| view.set_predictive_echo(prediction, cx));
         tab.predictive_echo.busy()

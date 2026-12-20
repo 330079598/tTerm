@@ -122,3 +122,93 @@ fn reports_mouse_tracking() {
     model.write(b"\x1b[?1000l");
     assert!(!model.prediction_screen().state(true).mouse_tracking);
 }
+
+#[test]
+fn scrolling_before_the_history_is_full_keeps_the_scrollback_epoch() {
+    let model = model(10, 2);
+    model.write(b"one\r\ntwo\r\n");
+    let before = model.prediction_screen().scrollback_epoch();
+
+    model.scroll(Scroll::Top);
+    assert!(model.snapshot().display_offset() > 0);
+
+    assert_eq!(
+        model.prediction_screen().scrollback_epoch(),
+        before,
+        "scrolling moves the viewport without dropping a retained row"
+    );
+}
+
+#[test]
+fn evicting_the_oldest_history_rows_advances_the_scrollback_epoch() {
+    let model = model(10, 2);
+    model.write(b"one\r\ntwo\r\n");
+    let before = model.prediction_screen().scrollback_epoch();
+
+    for index in 0..120 {
+        model.write(format!("row{index}\r\n").as_bytes());
+    }
+
+    assert!(
+        model.prediction_screen().scrollback_epoch() > before,
+        "a full scrollback drops its oldest rows and moves every line"
+    );
+}
+
+#[test]
+fn clearing_the_history_advances_the_scrollback_epoch() {
+    let model = model(10, 4);
+    model.write(b"one\r\ntwo\r\n");
+    let before = model.prediction_screen().scrollback_epoch();
+
+    model.clear_history();
+
+    assert!(model.prediction_screen().scrollback_epoch() > before);
+}
+
+#[test]
+fn reports_the_prompt_sequence_shell_integration_leaves_behind() {
+    let model = model(10, 4);
+    assert_eq!(
+        model.prediction_screen().state(true).prompt_seq,
+        None,
+        "no prompt was marked yet"
+    );
+
+    model.write(b"\x1b]133;A\x07$ ls\r\n");
+    assert_eq!(
+        model.prediction_screen().state(true).prompt_seq,
+        None,
+        "no finished command has confirmed a prompt yet"
+    );
+
+    model.write(b"\x1b]133;C\x07out\r\n\x1b]133;D;0\x07");
+    assert_eq!(
+        model.prediction_screen().state(true).prompt_seq,
+        None,
+        "the command just finished"
+    );
+
+    model.write(b"\x1b]133;A\x07");
+    assert_eq!(model.prediction_screen().state(true).prompt_seq, Some(2));
+
+    model.write(b"\x1b]133;C\x07");
+    assert_eq!(
+        model.prediction_screen().state(true).prompt_seq,
+        None,
+        "the command is running"
+    );
+
+    model.write(b"\x1b]133;D;0\x07\x1b]133;A\x07");
+    assert_eq!(model.prediction_screen().state(true).prompt_seq, Some(3));
+}
+
+#[test]
+fn reports_the_text_version_the_cells_were_copied_at() {
+    let model = model(10, 4);
+    let before = model.prediction_screen().content_version();
+
+    model.write(b"abc");
+
+    assert!(model.prediction_screen().content_version() > before);
+}

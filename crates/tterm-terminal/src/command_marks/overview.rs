@@ -198,6 +198,11 @@ impl CommandMarkState {
         self.marks.is_at_prompt(&ModelReadViewport { term })
     }
 
+    /// The sequence number of the current prompt when the shell waits at one.
+    pub(crate) fn prompt_seq<T: EventListener>(&self, term: &Term<T>) -> Option<u64> {
+        self.marks.prompt_seq(&ModelReadViewport { term })
+    }
+
     /// Scrolls the viewport to the previous prompt, if one is known.
     pub(crate) fn scroll_to_previous_prompt<T: EventListener>(
         &mut self,
