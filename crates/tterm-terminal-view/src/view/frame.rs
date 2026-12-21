@@ -146,8 +146,12 @@ impl PreparedFrame {
                         display_offset: data.snapshot.display_offset(),
                         show_cursor: *show_cursor,
                         cursor: *cursor,
-                        search: if smooth.is_some() { None } else { Some(search) },
-                        highlights: if smooth.is_some() {
+                        search: if smooth.is_none() && !search.is_empty() {
+                            Some(search)
+                        } else {
+                            None
+                        },
+                        highlights: if smooth.is_some() || highlights.is_empty() {
                             None
                         } else {
                             Some(highlights.as_ref())
