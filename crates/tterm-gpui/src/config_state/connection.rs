@@ -14,9 +14,10 @@ use tterm_core::config::AppConfig;
 use tterm_core::config::connection_file::ConnectionSettingsEdit;
 use tterm_core::core::blocking::run_blocking;
 
+use super::ConfigState;
+use super::errors::pending_save_error;
 #[cfg(test)]
 use super::isolated_writers::echo_local_shells_writer;
-use super::{ConfigState, pending_save_error};
 
 const CONNECTION_SETTINGS_SAVER_STOPPED: &str =
     "The Connection settings saver stopped before it reported a result.";

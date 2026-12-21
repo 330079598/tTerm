@@ -7,7 +7,8 @@ use gpui_kit::{Context, Task};
 use tterm_core::config::AppConfig;
 use tterm_core::core::blocking::run_blocking;
 
-use super::{ConfigState, pending_save_error};
+use super::ConfigState;
+use super::errors::pending_save_error;
 #[cfg(test)]
 use super::{DefaultProxyWriter, isolated_writers::echo_local_shells_writer};
 

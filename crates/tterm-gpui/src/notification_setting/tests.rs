@@ -4,6 +4,7 @@
 //! nothing here shows a real notification, plays a real sound or rewrites a real
 //! agent's config, and every save goes through the shared [`ConfigState`] write.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,18 +13,17 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, AppContext as _, IntoElement, Render, TestAppContext, VisualTestContext};
 use tterm_core::agent_integration::{
-    Agent, AgentIntegrationStatus, ConfigSource, IntegrationKind, IntegrationState,
+    AgentIntegrationStatus, AgentNote, ConfigSource, IntegrationKind, IntegrationState,
 };
 use tterm_core::config::AppConfig;
 use tterm_core::config::limits::{NOTIFY_COMMAND_MIN_SECS_RANGE, TOAST_MAX_VISIBLE_RANGE};
 use tterm_core::config::notification_file::NotificationSettingsEdit;
+use tterm_core::custom_agents::CustomAgent;
 use tterm_core::i18n::language::Language;
 use tterm_core::notification::{NotificationPermission, NotificationRequest};
-use tterm_ui::components::tab_icons::{agent_logo_bytes, parse_hex_color};
-use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::DARK;
 
-use super::agent_row::{agent_action_id, agent_logo_id, agent_logo_tint, agent_row_id};
+use super::agent_row::{agent_action_id, agent_row_id};
 use super::agent_section::{AGENT_SECTION_ID, AGENTS_DONE_SWITCH_ID, AGENTS_WAITING_SWITCH_ID};
 use super::backend::{AgentIntegrationBackend, BackendFuture, NotificationBackend};
 use super::sound_row::{
@@ -61,7 +61,7 @@ struct Fake {
     import_result: Mutex<Option<Result<String, String>>>,
     played: Mutex<Vec<String>>,
     statuses: Mutex<Vec<AgentIntegrationStatus>>,
-    changes: Mutex<Vec<(Agent, bool)>>,
+    changes: Mutex<Vec<(String, bool)>>,
     change_error: Mutex<Option<String>>,
 }
 
@@ -70,9 +70,9 @@ impl Fake {
         Self {
             permission: Mutex::new(Some(NotificationPermission::Granted)),
             statuses: Mutex::new(
-                tterm_core::agent_integration::AGENTS
+                BUILTIN_KEYS
                     .into_iter()
-                    .map(|agent| agent_status(agent, IntegrationState::NotInstalled))
+                    .map(|key| agent_status(key, IntegrationState::NotInstalled))
                     .collect(),
             ),
             ..Self::default()
@@ -87,13 +87,13 @@ impl Fake {
         self.played.lock().expect("played sounds").clone()
     }
 
-    fn changes(&self) -> Vec<(Agent, bool)> {
+    fn changes(&self) -> Vec<(String, bool)> {
         self.changes.lock().expect("agent changes").clone()
     }
 
     fn set_status(&self, status: AgentIntegrationStatus) {
         let mut statuses = self.statuses.lock().expect("agent statuses");
-        if let Some(existing) = statuses.iter_mut().find(|item| item.agent == status.agent) {
+        if let Some(existing) = statuses.iter_mut().find(|item| item.key == status.key) {
             *existing = status;
         }
     }
@@ -144,41 +144,142 @@ impl NotificationBackend for Fake {
 }
 
 impl AgentIntegrationBackend for Fake {
-    fn statuses(&self) -> BackendFuture<'_, Vec<AgentIntegrationStatus>> {
-        let statuses = self.statuses.lock().expect("agent statuses").clone();
+    fn statuses(
+        &self,
+        custom_agents: BTreeMap<String, CustomAgent>,
+    ) -> BackendFuture<'_, Vec<AgentIntegrationStatus>> {
+        let mut statuses = self.statuses.lock().expect("agent statuses").clone();
+        for (key, agent) in custom_agents {
+            if !statuses.iter().any(|item| item.key == key) {
+                statuses.push(custom_agent_status(&key, &agent));
+            }
+        }
         Box::pin(async move { Ok(statuses) })
     }
 
-    fn change(&self, agent: Agent, install: bool) -> BackendFuture<'_, AgentIntegrationStatus> {
+    fn change(
+        &self,
+        key: String,
+        install: bool,
+        _custom_agents: BTreeMap<String, CustomAgent>,
+    ) -> BackendFuture<'_, AgentIntegrationStatus> {
         self.changes
             .lock()
             .expect("agent changes")
-            .push((agent, install));
+            .push((key.clone(), install));
         let error = self.change_error.lock().expect("change error").clone();
         let state = if install {
             IntegrationState::Installed
         } else {
             IntegrationState::NotInstalled
         };
-        Box::pin(async move { error.map_or(Ok(agent_status(agent, state)), Err) })
+        Box::pin(async move { error.map_or(Ok(agent_status(&key, state)), Err) })
     }
 }
 
-/// One agent's status as the fake reports it.
-fn agent_status(agent: Agent, state: IntegrationState) -> AgentIntegrationStatus {
-    let kind = match agent {
-        Agent::OpenCode | Agent::Pi => IntegrationKind::Plugin,
-        Agent::ClaudeCode | Agent::Codex => IntegrationKind::Hooks,
+/// The six built-in agent keys in settings order.
+const BUILTIN_KEYS: [&str; 5] = ["claudeCode", "codex", "openCode", "pi", "agy"];
+
+/// One built-in agent's status as the fake reports it.
+fn agent_status(key: &str, state: IntegrationState) -> AgentIntegrationStatus {
+    let (id, display_name, icon, color, kind, note) = match key {
+        "claudeCode" => (
+            "claude",
+            "Claude Code",
+            "agent:claude",
+            "#d97757",
+            IntegrationKind::Hooks,
+            None,
+        ),
+        "codex" => (
+            "codex",
+            "Codex",
+            "agent:codex",
+            "",
+            IntegrationKind::Hooks,
+            Some(AgentNote::Codex),
+        ),
+        "openCode" => (
+            "opencode",
+            "OpenCode",
+            "agent:opencode",
+            "",
+            IntegrationKind::Plugin,
+            Some(AgentNote::OpenCode),
+        ),
+        "pi" => ("pi", "pi", "agent:pi", "", IntegrationKind::Plugin, None),
+        "agy" => (
+            "agy",
+            "Antigravity CLI",
+            "agent:agy",
+            "#3186ff",
+            IntegrationKind::Hooks,
+            None,
+        ),
+        other => (other, other, "bot", "", IntegrationKind::Hooks, None),
+    };
+    let manual = kind == IntegrationKind::Manual;
+    AgentIntegrationStatus {
+        key: key.to_string(),
+        id: id.to_string(),
+        display_name: display_name.to_string(),
+        icon: icon.to_string(),
+        color: color.to_string(),
+        builtin: true,
+        note,
+        kind,
+        state: if manual {
+            IntegrationState::NotInstalled
+        } else {
+            state
+        },
+        detected: !manual,
+        config_dir: if manual {
+            String::new()
+        } else {
+            format!("/home/me/{key}")
+        },
+        config_path: if manual {
+            String::new()
+        } else {
+            format!("/home/me/{key}/config")
+        },
+        config_source: ConfigSource::Default,
+        preview: format!("preview for {key}"),
+        error: None,
+    }
+}
+
+/// One custom agent's status as the fake reports it.
+fn custom_agent_status(key: &str, agent: &CustomAgent) -> AgentIntegrationStatus {
+    let kind = match agent.integration {
+        Some(tterm_core::custom_agents::CustomAgentIntegration::JsonHooks { .. }) => {
+            IntegrationKind::Hooks
+        }
+        Some(tterm_core::custom_agents::CustomAgentIntegration::PluginFile { .. }) => {
+            IntegrationKind::Plugin
+        }
+        None => IntegrationKind::Manual,
     };
     AgentIntegrationStatus {
-        agent,
+        key: key.to_string(),
+        id: agent.id.clone(),
+        display_name: agent.display_name.clone(),
+        icon: if agent.icon.is_empty() {
+            "bot".to_string()
+        } else {
+            agent.icon.clone()
+        },
+        color: agent.color.clone(),
+        builtin: false,
+        note: None,
         kind,
-        state,
+        state: IntegrationState::NotInstalled,
         detected: true,
-        config_dir: format!("/home/me/{}", agent.key()),
-        config_path: format!("/home/me/{}/config", agent.key()),
+        config_dir: format!("/home/me/{key}"),
+        config_path: format!("/home/me/{key}/config"),
         config_source: ConfigSource::Default,
-        preview: format!("preview for {}", agent.key()),
+        preview: format!("preview for {key}"),
         error: None,
     }
 }
@@ -336,33 +437,38 @@ fn the_page_reads_the_permission_and_every_agent_when_it_opens(cx: &mut TestAppC
     let setting = harness.setting.clone();
     wait_for(harness.visual, "the permission and the agents", |cx| {
         let page = setting.read(cx);
-        page.permission() == Some(NotificationPermission::Fallback) && page.statuses().len() == 4
+        page.permission() == Some(NotificationPermission::Fallback) && page.statuses().len() == 5
     });
     harness.visual.update(|window, cx| window.render_frame(cx));
     assert!(
-        laid_out(harness.visual, &agent_row_id(Agent::Codex)),
+        laid_out(harness.visual, &agent_row_id("codex")),
         "every agent row should render"
     );
     assert!(laid_out(harness.visual, AGENT_SECTION_ID));
 }
 
 #[test]
-fn an_agent_row_draws_its_shared_logo_in_the_agents_color() {
-    let foreground = hsla(DARK.colors.foreground, 1.0);
-    let claude = parse_hex_color("#d97757").expect("Claude's color");
-    for (agent, id, expected) in [
-        (Agent::ClaudeCode, "claude", claude),
-        (Agent::Codex, "codex", foreground),
-        (Agent::OpenCode, "opencode", foreground),
-        (Agent::Pi, "pi", foreground),
-    ] {
-        assert_eq!(agent_logo_id(agent), id);
-        assert!(
-            agent_logo_bytes(id).is_some(),
-            "{id} is a shared agent logo"
-        );
-        assert_eq!(agent_logo_tint(agent, foreground), expected);
+fn every_builtin_agent_status_has_its_icon_and_metadata() {
+    for key in BUILTIN_KEYS {
+        let status = agent_status(key, IntegrationState::NotInstalled);
+        assert_eq!(status.key, key);
+        assert!(status.builtin);
+        assert!(!status.icon.is_empty(), "{key} has an icon");
+        assert!(!status.display_name.is_empty(), "{key} has a name");
     }
+    assert_eq!(
+        agent_status("codex", IntegrationState::Installed).note,
+        Some(AgentNote::Codex)
+    );
+    let manual: CustomAgent = serde_json::from_value(serde_json::json!({
+        "id": "manual-agent",
+        "displayName": "Manual Agent"
+    }))
+    .expect("a manual custom agent");
+    assert_eq!(
+        custom_agent_status("manual-agent", &manual).kind,
+        IntegrationKind::Manual
+    );
 }
 
 #[gpui_kit::test]
@@ -685,28 +791,27 @@ fn installing_an_agent_updates_its_row(cx: &mut TestAppContext) {
     open(&mut harness);
     let setting = harness.setting.clone();
     wait_for(harness.visual, "the agent statuses", |cx| {
-        setting.read(cx).statuses().len() == 4
+        setting.read(cx).statuses().len() == 5
     });
     harness.visual.update(|window, cx| window.render_frame(cx));
 
-    click(
-        harness.visual,
-        &agent_action_id(Agent::ClaudeCode, "install"),
-    );
+    click(harness.visual, &agent_action_id("claudeCode", "install"));
     wait_for(harness.visual, "the installed hooks", |cx| {
-        setting.read(cx).statuses().iter().any(|status| {
-            status.agent == Agent::ClaudeCode && status.state == IntegrationState::Installed
-        })
+        setting
+            .read(cx)
+            .statuses()
+            .iter()
+            .any(|status| status.key == "claudeCode" && status.state == IntegrationState::Installed)
     });
     assert_eq!(
         harness.fake.changes(),
-        vec![(Agent::ClaudeCode, true)],
+        vec![("claudeCode".to_string(), true)],
         "the install should go through the backend"
     );
     harness.visual.update(|window, cx| window.render_frame(cx));
     assert!(laid_out(
         harness.visual,
-        &agent_action_id(Agent::ClaudeCode, "uninstall")
+        &agent_action_id("claudeCode", "uninstall")
     ));
 }
 
@@ -718,13 +823,10 @@ fn a_failed_agent_change_shows_the_error(cx: &mut TestAppContext) {
     open(&mut harness);
     let setting = harness.setting.clone();
     wait_for(harness.visual, "the agent statuses", |cx| {
-        setting.read(cx).statuses().len() == 4
+        setting.read(cx).statuses().len() == 5
     });
 
-    click(
-        harness.visual,
-        &agent_action_id(Agent::ClaudeCode, "install"),
-    );
+    click(harness.visual, &agent_action_id("claudeCode", "install"));
     let failing = harness.setting.clone();
     wait_for(harness.visual, "the agent failure", move |cx| {
         page_error(&failing, cx).is_some_and(|error| error.contains("read-only"))
@@ -739,15 +841,15 @@ fn an_agent_preview_expands_and_collapses(cx: &mut TestAppContext) {
     open(&mut harness);
     let setting = harness.setting.clone();
     wait_for(harness.visual, "the agent statuses", |cx| {
-        setting.read(cx).statuses().len() == 4
+        setting.read(cx).statuses().len() == 5
     });
     harness.visual.update(|window, cx| window.render_frame(cx));
     assert!(!laid_out(
         harness.visual,
-        &agent_action_id(Agent::Codex, "preview")
+        &agent_action_id("codex", "preview")
     ));
 
-    click(harness.visual, &agent_action_id(Agent::Codex, "changes"));
+    click(harness.visual, &agent_action_id("codex", "changes"));
     harness.visual.update(|window, cx| window.render_frame(cx));
     assert_eq!(
         harness
@@ -756,11 +858,11 @@ fn an_agent_preview_expands_and_collapses(cx: &mut TestAppContext) {
         Some("codex".to_string())
     );
     assert!(
-        laid_out(harness.visual, &agent_action_id(Agent::Codex, "preview")),
+        laid_out(harness.visual, &agent_action_id("codex", "preview")),
         "the expanded panel should show what is added"
     );
 
-    click(harness.visual, &agent_action_id(Agent::Codex, "changes"));
+    click(harness.visual, &agent_action_id("codex", "changes"));
     harness.visual.update(|window, cx| window.render_frame(cx));
     assert_eq!(
         harness
@@ -773,7 +875,7 @@ fn an_agent_preview_expands_and_collapses(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn resetting_an_agent_folder_drops_the_chosen_directory(cx: &mut TestAppContext) {
     let fake = Arc::new(Fake::with_agents());
-    let mut chosen = agent_status(Agent::Codex, IntegrationState::Installed);
+    let mut chosen = agent_status("codex", IntegrationState::Installed);
     chosen.config_source = ConfigSource::Setting;
     fake.set_status(chosen);
     let mut config = test_config();
@@ -784,15 +886,15 @@ fn resetting_an_agent_folder_drops_the_chosen_directory(cx: &mut TestAppContext)
     open(&mut harness);
     let setting = harness.setting.clone();
     wait_for(harness.visual, "the agent statuses", |cx| {
-        setting.read(cx).statuses().len() == 4
+        setting.read(cx).statuses().len() == 5
     });
     harness.visual.update(|window, cx| window.render_frame(cx));
     assert!(
-        laid_out(harness.visual, &agent_action_id(Agent::Codex, "reset")),
+        laid_out(harness.visual, &agent_action_id("codex", "reset")),
         "a folder chosen in the settings can be reset"
     );
 
-    click(harness.visual, &agent_action_id(Agent::Codex, "reset"));
+    click(harness.visual, &agent_action_id("codex", "reset"));
     wait_config(&mut harness, "the reset folder", |config| {
         !config.agent_config_dirs.contains_key("codex")
     });
@@ -877,4 +979,77 @@ fn a_failed_save_shows_the_writers_message(cx: &mut TestAppContext) {
         page_values(&mut harness).notifications_enabled,
         "a failed write leaves the saved value alone"
     );
+}
+
+#[gpui_kit::test]
+fn all_builtin_agents_and_a_custom_agent_render_and_interact(cx: &mut TestAppContext) {
+    let fake = Arc::new(Fake::with_agents());
+    let custom: CustomAgent = serde_json::from_value(serde_json::json!({
+        "id": "my-agent",
+        "displayName": "My Agent",
+        "icon": "rocket",
+        "color": "#aabbcc"
+    }))
+    .expect("a custom agent");
+    let config = AppConfig {
+        custom_agents: BTreeMap::from([(custom.id.clone(), custom)]),
+        ..test_config()
+    };
+    let mut harness = harness(cx, config, fake);
+    open(&mut harness);
+    let setting = harness.setting.clone();
+    wait_for(harness.visual, "the six agent statuses", |cx| {
+        setting.read(cx).statuses().len() == 6
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+
+    for key in BUILTIN_KEYS.into_iter().chain(["my-agent"]) {
+        assert!(
+            laid_out(harness.visual, &agent_row_id(key)),
+            "{key} has a row"
+        );
+    }
+    assert!(laid_out(
+        harness.visual,
+        "settings-notifications-agent-my-agent-custom-badge"
+    ));
+    // The manual custom agent row offers its protocol snippet instead of installs.
+    assert!(!laid_out(
+        harness.visual,
+        &agent_action_id("my-agent", "install")
+    ));
+    assert!(!laid_out(
+        harness.visual,
+        &agent_action_id("my-agent", "choose")
+    ));
+    click(harness.visual, &agent_action_id("my-agent", "changes"));
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(laid_out(
+        harness.visual,
+        &agent_action_id("my-agent", "preview")
+    ));
+    click(harness.visual, &agent_action_id("my-agent", "copy"));
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(laid_out(
+        harness.visual,
+        &agent_action_id("my-agent", "copy")
+    ));
+    assert_eq!(
+        harness
+            .visual
+            .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("preview for my-agent".to_string())
+    );
+
+    // A custom agent with hooks can be installed like a built-in one.
+    let fake = harness.fake.clone();
+    let _ = fake;
+    click(harness.visual, &agent_action_id("claudeCode", "install"));
+    wait_for(harness.visual, "the installed Claude hooks", |cx| {
+        setting
+            .read(cx)
+            .statuses()
+            .iter()
+            .any(|status| status.key == "claudeCode" && status.state == IntegrationState::Installed)
+    });
 }

@@ -5,11 +5,17 @@
 //! lives in `src-tauri/src/agent_integration/`; the field and enum strings
 //! here are copied from that format verbatim.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
+
+use crate::agent_status::resume_cwd::agent_resume_cwd_matches;
+use crate::agent_status::resume_cwd::resume_agent_name;
+use crate::custom_agents::CustomAgent;
+
+mod resume_cwd;
 
 use tterm_terminal::js_encoding::decode_uri_component;
 use tterm_terminal::js_text::{contains_control, utf16_len};
@@ -181,9 +187,22 @@ pub fn agent_display_name(agent: &str) -> String {
         "codex" => "Codex",
         "opencode" => "OpenCode",
         "pi" => "pi",
+        "agy" => "Antigravity CLI",
         _ => agent,
     }
     .to_owned()
+}
+
+/// The name a tab shows for an agent, preferring a custom agent's display
+/// name when one is configured.
+pub fn agent_display_name_with_custom(
+    agent: &str,
+    custom_agents: &BTreeMap<String, CustomAgent>,
+) -> String {
+    match custom_agents.get(agent) {
+        Some(custom) => custom.display_name.clone(),
+        None => agent_display_name(agent),
+    }
 }
 
 /// What a tab shows while an agent in it is busy or asking.
@@ -234,7 +253,56 @@ const AGENT_ECHO_WINDOW_MS: u64 = 10_000;
 /// How long after Enter a terminal may take a session it hears about.
 pub const AGENT_CLAIM_WINDOW_MS: u64 = 10_000;
 
-const AGENTS_REPORTING_STOPS: [&str; 3] = ["codex", "opencode", "pi"];
+/// How agents behave when tTerm watches them: which report their own
+/// stops, which prefer the hook's directory over the shell's, and which can
+/// be resumed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentBehaviorPolicy {
+    /// Agents that report when they stop, so an interrupt leaves them waiting.
+    pub reports_stops: HashSet<String>,
+    /// Agents whose report's cwd is preferred over the shell's start cwd.
+    pub prefer_report_cwd: HashSet<String>,
+    /// Agents whose direct reports establish a resume session.
+    pub resumable_agents: HashSet<String>,
+}
+
+impl Default for AgentBehaviorPolicy {
+    fn default() -> Self {
+        Self {
+            reports_stops: ["codex", "opencode", "pi"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            prefer_report_cwd: ["opencode", "pi", "agy"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            resumable_agents: ["claude", "codex", "opencode", "pi", "agy"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+}
+
+impl AgentBehaviorPolicy {
+    /// The default behaviors plus those configured on the custom agents.
+    fn with_custom_agents(custom_agents: &BTreeMap<String, CustomAgent>) -> Self {
+        let mut policy = Self::default();
+        for agent in custom_agents.values() {
+            if agent.reports_stops {
+                policy.reports_stops.insert(agent.id.clone());
+            }
+            if agent.prefer_report_cwd {
+                policy.prefer_report_cwd.insert(agent.id.clone());
+            }
+            if !agent.resume_argv.is_empty() {
+                policy.resumable_agents.insert(agent.id.clone());
+            }
+        }
+        policy
+    }
+}
 
 /// The callbacks and restored state a tracker starts with.
 pub struct AgentTrackerCallbacks {
@@ -310,6 +378,7 @@ pub struct AgentTracker {
     submitted_at: Option<u64>,
     sessions: HashSet<String>,
     resume_claims: HashSet<String>,
+    behavior: AgentBehaviorPolicy,
 }
 
 impl AgentTracker {
@@ -339,6 +408,7 @@ impl AgentTracker {
             submitted_at: None,
             sessions: HashSet::new(),
             resume_claims: HashSet::new(),
+            behavior: AgentBehaviorPolicy::default(),
         };
         tracker.resume = tracker.callbacks.initial_session.clone();
         if let Some(resume) = &tracker.resume {
@@ -351,6 +421,12 @@ impl AgentTracker {
             }
         }
         tracker
+    }
+
+    /// Applies the configured custom agents' behavior to this tracker so
+    /// runtime config updates take effect immediately.
+    pub fn set_custom_agents(&mut self, custom_agents: &BTreeMap<String, CustomAgent>) {
+        self.behavior = AgentBehaviorPolicy::with_custom_agents(custom_agents);
     }
 
     /// An agent is at work, waiting, or has just reported: notifications it
@@ -389,17 +465,14 @@ impl AgentTracker {
                     .session_owners
                     .insert(session.clone(), self.id);
                 self.sessions.insert(session.clone());
-                if matches!(
-                    report.agent.as_str(),
-                    "claude" | "codex" | "opencode" | "pi"
-                ) {
+                if self.behavior.resumable_agents.contains(&report.agent) {
                     let mapped = resume_agent_name(&report.agent);
                     let same = self.resume.as_ref().is_some_and(|resume| {
                         resume.session_id == *session && resume.agent == mapped
                     });
                     let start_cwd = if same {
                         self.resume.as_ref().and_then(|resume| resume.cwd.clone())
-                    } else if matches!(report.agent.as_str(), "opencode" | "pi") {
+                    } else if self.behavior.prefer_report_cwd.contains(&report.agent) {
                         // These agents report their own session directory, which
                         // can differ from the shell's start directory.
                         report
@@ -441,7 +514,7 @@ impl AgentTracker {
                 if !restored
                     && owner.is_none()
                     && self.resume_claims.contains(session)
-                    && report.agent == "codex"
+                    && self.behavior.resumable_agents.contains(&report.agent)
                     && !matches!(
                         report.state,
                         AgentReportState::Idle | AgentReportState::Ended
@@ -541,7 +614,7 @@ impl AgentTracker {
         let Some(status) = &self.status else {
             return;
         };
-        if AGENTS_REPORTING_STOPS.contains(&status.agent.as_str()) {
+        if self.behavior.reports_stops.contains(&status.agent) {
             return;
         }
         self.cancel_wait();
@@ -555,7 +628,7 @@ impl AgentTracker {
             return;
         };
         if status.activity != AgentActivity::Waiting
-            || !AGENTS_REPORTING_STOPS.contains(&status.agent.as_str())
+            || !self.behavior.reports_stops.contains(&status.agent)
         {
             return;
         }
@@ -676,51 +749,3 @@ impl AgentTracker {
         (self.callbacks.on_status)(status);
     }
 }
-
-fn resume_agent_name(agent: &str) -> String {
-    match agent {
-        "claude" => "claudeCode".to_owned(),
-        "opencode" => "openCode".to_owned(),
-        _ => agent.to_owned(),
-    }
-}
-
-fn agent_resume_cwd_matches(hook_cwd: Option<&str>, shell_cwd: Option<&str>) -> bool {
-    let (Some(hook_cwd), Some(shell_cwd)) = (hook_cwd, shell_cwd) else {
-        return false;
-    };
-    if hook_cwd.is_empty() || shell_cwd.is_empty() {
-        return false;
-    }
-    if contains_control(&format!("{hook_cwd}{shell_cwd}")) {
-        return false;
-    }
-    normalize_resume_cwd(hook_cwd) == normalize_resume_cwd(shell_cwd)
-}
-
-fn normalize_resume_cwd(path: &str) -> String {
-    let slashes = path.replace('\\', "/");
-    let unprefixed = if let Some(rest) = slashes.strip_prefix("//?/") {
-        if rest
-            .get(..4)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("UNC/"))
-        {
-            format!("//{}", &rest[4..])
-        } else {
-            rest.to_owned()
-        }
-    } else {
-        slashes
-    };
-    let bytes = unprefixed.as_bytes();
-    let windows_drive =
-        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/';
-    if windows_drive || unprefixed.starts_with("//") {
-        unprefixed.to_lowercase()
-    } else {
-        path.to_owned()
-    }
-}
-
-#[cfg(test)]
-mod tests;

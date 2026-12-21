@@ -13,8 +13,10 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Hsla, div, px};
-use tterm_core::agent_status::agent_display_name;
+use std::collections::BTreeMap;
+use tterm_core::agent_status::agent_display_name_with_custom;
 use tterm_core::config::tab_icons::TabIconConfig as SavedTabIconConfig;
+use tterm_core::custom_agents::CustomAgent;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::workspace::tab::Tab;
@@ -22,7 +24,8 @@ use tterm_core::workspace::tab_attention::{
     AgentActivity as StoreAgentActivity, TabAttentionLevel,
 };
 use tterm_core::workspace::tab_icons::{
-    ResolvedTabIcon, TabIconConfig, TabIconStyle, has_local_badge, resolve_tab_icon,
+    ResolvedTabIcon, TabIconConfig, TabIconStyle, has_local_badge,
+    resolve_tab_icon_with_custom_agents,
 };
 use tterm_ui::components::agent_badge::{
     AgentActivity, TabAgentBadgeProps, WaitingStyle, tab_agent_badge,
@@ -57,8 +60,14 @@ impl Prototype {
             .borrow()
             .tab_running_agent(&binding_ids)
             .map(str::to_owned);
-        let config = workspace_icon_config(&self.factory.config.read(cx).config().tab_icons);
-        icon_for(&tab.saved, &config, running_agent.as_deref())
+        let app_config = self.factory.config.read(cx).config();
+        let config = workspace_icon_config(&app_config.tab_icons);
+        icon_for(
+            &tab.saved,
+            &config,
+            running_agent.as_deref(),
+            &app_config.custom_agents,
+        )
     }
 
     /// The icon in front of a card's title, wrapped so a test can find it.
@@ -212,8 +221,9 @@ fn icon_for(
     tab: &Tab,
     config: &TabIconConfig,
     agent: Option<&str>,
+    custom_agents: &BTreeMap<String, CustomAgent>,
 ) -> Option<(ResolvedTabIcon, bool)> {
-    let resolved = resolve_tab_icon(tab, config, agent)?;
+    let resolved = resolve_tab_icon_with_custom_agents(tab, config, agent, custom_agents)?;
     let local_badge = has_local_badge(tab.tab_type.clone(), tab.shell_name.as_deref(), &resolved);
     Some((resolved, local_badge))
 }
@@ -245,7 +255,10 @@ fn workspace_icon_config(config: &SavedTabIconConfig) -> TabIconConfig {
 
 /// The accessible name of an agent badge: what the agent does, and its name.
 fn badge_label(prototype: &Prototype, cx: &App, key: TranslationKey, agent: &str) -> String {
-    let name = agent_display_name(agent);
+    let name = agent_display_name_with_custom(
+        agent,
+        &prototype.factory.config.read(cx).config().custom_agents,
+    );
     let arguments = [("agent", ArgumentValue::Text(&name))];
     let request = TranslationRequest::new(key).arguments(&arguments);
     prototype

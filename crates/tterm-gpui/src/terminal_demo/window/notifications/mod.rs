@@ -12,7 +12,7 @@
 //! icon. The window wiring is in [`window`].
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ use tterm_core::agent_status::{
 };
 use tterm_core::attention_reports::AttentionReports;
 use tterm_core::config::AppConfig;
+use tterm_core::custom_agents::CustomAgent;
 use tterm_core::terminal_notifications::{
     CommandTimer, NotificationSettings, TabAttentionLevel as NotificationLevel,
     TerminalAttentionEvent, decide_attention,
@@ -127,6 +128,7 @@ pub(super) struct NotificationPreferences {
     pub bell_style: BellStyle,
     pub sound: NotificationSound,
     pub toast_max_visible: usize,
+    pub custom_agents: BTreeMap<String, CustomAgent>,
 }
 
 impl NotificationPreferences {
@@ -149,6 +151,7 @@ impl NotificationPreferences {
                 file: config.notify_sound_file.clone(),
             },
             toast_max_visible: usize::from(config.toast_max_visible),
+            custom_agents: config.custom_agents.clone(),
         }
     }
 }
@@ -390,15 +393,22 @@ impl NotificationController {
 
     fn tab_mut(&mut self, tab_id: &str) -> &mut TabNotifications {
         let registry = Arc::clone(&self.agent_registry);
-        self.tabs
-            .entry(tab_id.to_owned())
-            .or_insert_with(|| TabNotifications::new(registry))
+        let custom_agents = &self.preferences.custom_agents;
+        self.tabs.entry(tab_id.to_owned()).or_insert_with(|| {
+            let mut tab = TabNotifications::new(registry);
+            tab.tracker.set_custom_agents(custom_agents);
+            tab
+        })
     }
 
     /// Adopts the saved preferences; the toast limit is applied by the
     /// window's own stack.
     pub(super) fn set_preferences(&mut self, preferences: NotificationPreferences) {
         self.preferences = preferences;
+        for tab in self.tabs.values_mut() {
+            tab.tracker
+                .set_custom_agents(&self.preferences.custom_agents);
+        }
     }
 
     /// Whether the window's activation observer is installed.
@@ -469,7 +479,8 @@ impl NotificationController {
         // command line confirms its agent, and a command start makes a typed
         // hint durable. An agent report settles it only once the tracker
         // accepts that report, below.
-        if let Some(change) = hint::hint_for_report(&report) {
+        let hint_change = hint::hint_for_report(&report, &self.preferences.custom_agents);
+        if let Some(change) = hint_change {
             self.apply_agent_hint(tab_id, change, now_ms, hooks);
         }
         let (mut events, signals, accepted_agent_report) = {

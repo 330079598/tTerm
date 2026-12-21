@@ -11,6 +11,7 @@
 //! test drives the loading, failure, retry and change states with a fake and
 //! never opens a connection.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -22,9 +23,10 @@ use gpui_kit::{
     App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Role, Window,
     div, px,
 };
+use tterm_core::agent_integration::AgentIntegrationStatus;
 use tterm_core::agent_integration::remote::{remote_change, remote_status};
-use tterm_core::agent_integration::{Agent, AgentIntegrationStatus};
 use tterm_core::core::session::types::PtyConnectionOptions;
+use tterm_core::custom_agents::CustomAgent;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::services::AppServices;
@@ -70,8 +72,7 @@ pub(super) trait RemoteAgentBackend: Send + Sync + 'static {
     /// Every agent's state on the host.
     fn load_statuses(&self) -> RemoteFuture<'_, Vec<AgentIntegrationStatus>>;
     /// Installs or removes one agent's hooks and returns its new state.
-    fn change_agent(&self, agent: Agent, install: bool)
-    -> RemoteFuture<'_, AgentIntegrationStatus>;
+    fn change_agent(&self, key: String, install: bool) -> RemoteFuture<'_, AgentIntegrationStatus>;
 }
 
 /// The production backend over the tab's pooled SFTP connection.
@@ -79,19 +80,23 @@ pub(super) struct LiveRemoteAgentBackend {
     services: Arc<AppServices>,
     tab_id: String,
     connection: Option<PtyConnectionOptions>,
+    custom_agents: BTreeMap<String, CustomAgent>,
 }
 
 impl LiveRemoteAgentBackend {
-    /// Builds the backend for one tab's SSH connection.
+    /// Builds the backend for one tab's SSH connection and the custom agents
+    /// configured when the dialog opened.
     pub(super) fn new(
         services: Arc<AppServices>,
         tab_id: String,
         connection: Option<PtyConnectionOptions>,
+        custom_agents: BTreeMap<String, CustomAgent>,
     ) -> Self {
         Self {
             services,
             tab_id,
             connection,
+            custom_agents,
         }
     }
 }
@@ -124,32 +129,36 @@ impl RemoteAgentBackend for LiveRemoteAgentBackend {
         let services = Arc::clone(&self.services);
         let tab_id = self.tab_id.clone();
         let connection = self.connection.clone();
+        let custom_agents = self.custom_agents.clone();
         Box::pin(async move {
             // GPUI polls its own executor, which has no Tokio reactor, so the
             // SFTP dial has to run on the application runtime.
             runtime
                 .spawn(async move {
-                    remote_status(handles(services, tab_id, connection).await?).await
+                    remote_status(handles(services, tab_id, connection).await?, &custom_agents)
+                        .await
                 })
                 .await
                 .map_err(|error| format!("Remote agent task failed: {error}"))?
         })
     }
 
-    fn change_agent(
-        &self,
-        agent: Agent,
-        install: bool,
-    ) -> RemoteFuture<'_, AgentIntegrationStatus> {
+    fn change_agent(&self, key: String, install: bool) -> RemoteFuture<'_, AgentIntegrationStatus> {
         let runtime = self.services.shared.runtime.clone();
         let services = Arc::clone(&self.services);
         let tab_id = self.tab_id.clone();
         let connection = self.connection.clone();
+        let custom_agents = self.custom_agents.clone();
         Box::pin(async move {
             runtime
                 .spawn(async move {
-                    remote_change(handles(services, tab_id, connection).await?, agent, install)
-                        .await
+                    remote_change(
+                        handles(services, tab_id, connection).await?,
+                        &key,
+                        install,
+                        &custom_agents,
+                    )
+                    .await
                 })
                 .await
                 .map_err(|error| format!("Remote agent task failed: {error}"))?
@@ -178,6 +187,8 @@ pub(super) struct RemoteAgentIntegrationDialog {
     busy: Option<String>,
     /// The agent key whose "what is added" panel is open.
     expanded: Option<String>,
+    /// The agent key whose protocol snippet was just copied.
+    copied_agent: Option<String>,
     /// Why the last change failed, when it did.
     change_error: Option<String>,
     /// Bumped per read, so an older answer cannot replace a newer one.
@@ -204,6 +215,7 @@ impl RemoteAgentIntegrationDialog {
             state: LoadState::Loading,
             busy: None,
             expanded: None,
+            copied_agent: None,
             change_error: None,
             generation: 0,
             focus: cx.focus_handle().tab_stop(false),
@@ -268,16 +280,16 @@ impl RemoteAgentIntegrationDialog {
     }
 
     /// Installs or removes one agent's hooks.
-    pub(super) fn change(&mut self, agent: Agent, install: bool, cx: &mut Context<Self>) {
+    pub(super) fn change(&mut self, key: String, install: bool, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
         }
-        self.busy = Some(agent.key().to_string());
+        self.busy = Some(key.clone());
         self.change_error = None;
         let generation = self.generation;
         let backend = Arc::clone(&self.backend);
         cx.spawn(async move |dialog, cx| {
-            let result = backend.change_agent(agent, install).await;
+            let result = backend.change_agent(key, install).await;
             let _ = dialog.update(cx, |dialog, cx| {
                 if dialog.generation != generation {
                     return;
@@ -286,7 +298,7 @@ impl RemoteAgentIntegrationDialog {
                 match result {
                     Ok(status) => {
                         if let LoadState::Loaded(statuses) = &mut dialog.state {
-                            match statuses.iter_mut().find(|item| item.agent == status.agent) {
+                            match statuses.iter_mut().find(|item| item.key == status.key) {
                                 Some(existing) => *existing = status,
                                 None => statuses.push(status),
                             }
@@ -302,12 +314,11 @@ impl RemoteAgentIntegrationDialog {
     }
 
     /// Opens or closes one agent's "what is added" panel.
-    pub(super) fn toggle_preview(&mut self, agent: Agent, cx: &mut Context<Self>) {
-        let key = agent.key().to_string();
-        self.expanded = if self.expanded.as_deref() == Some(key.as_str()) {
+    pub(super) fn toggle_preview(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.expanded = if self.expanded.as_deref() == Some(key) {
             None
         } else {
-            Some(key)
+            Some(key.to_string())
         };
         cx.notify();
     }
@@ -543,19 +554,29 @@ impl AgentRowHost for RemoteAgentIntegrationDialog {
         self.expanded.as_deref()
     }
 
-    fn row_change_agent(&mut self, agent: Agent, install: bool, cx: &mut Context<Self>) {
-        self.change(agent, install, cx);
+    fn row_copied_agent(&self) -> Option<&str> {
+        self.copied_agent.as_deref()
     }
 
-    fn row_toggle_preview(&mut self, agent: Agent, cx: &mut Context<Self>) {
-        self.toggle_preview(agent, cx);
+    fn row_change_agent(&mut self, key: &str, install: bool, cx: &mut Context<Self>) {
+        self.change(key.to_string(), install, cx);
     }
 
-    fn row_choose_dir(&mut self, _agent: Agent, _window: &mut Window, _cx: &mut Context<Self>) {
+    fn row_toggle_preview(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.toggle_preview(key, cx);
+    }
+
+    fn row_copy_preview(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        self.copied_agent = Some(key.to_string());
+        cx.notify();
+    }
+
+    fn row_choose_dir(&mut self, _key: &str, _window: &mut Window, _cx: &mut Context<Self>) {
         // A remote agent's config directory comes from the server.
     }
 
-    fn row_reset_dir(&mut self, _agent: Agent, _cx: &mut Context<Self>) {
+    fn row_reset_dir(&mut self, _key: &str, _cx: &mut Context<Self>) {
         // A remote agent's config directory comes from the server.
     }
 }
@@ -600,10 +621,12 @@ impl Prototype {
         }) else {
             return;
         };
+        let custom_agents = self.factory.config.read(cx).config().custom_agents.clone();
         let backend: Arc<dyn RemoteAgentBackend> = Arc::new(LiveRemoteAgentBackend::new(
             self.factory.sessions.services(),
             tab_id,
             Some(connection),
+            custom_agents,
         ));
         let root = cx.weak_entity();
         let close: CloseCallback = Rc::new(move |window, cx| {

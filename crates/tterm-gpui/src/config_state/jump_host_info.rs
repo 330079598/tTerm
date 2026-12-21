@@ -7,9 +7,10 @@ use gpui_kit::{Context, Task};
 use tterm_core::config::AppConfig;
 use tterm_core::core::blocking::run_blocking;
 
+use super::ConfigState;
 #[cfg(test)]
 use super::JumpHostInfoWriter;
-use super::{ConfigState, pending_save_error};
+use super::errors::pending_save_error;
 
 const JUMP_HOST_INFO_SAVER_STOPPED: &str =
     "The jump-host notice saver stopped before it reported a result.";

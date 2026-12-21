@@ -32,6 +32,8 @@ use tterm_core::config::terminal_font_file::SavedTerminalFont;
 use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::config::theme_file::ThemeSettings;
 use tterm_core::core::blocking::run_blocking;
+
+use self::errors::{pending_save_error, terminal_page_saver_stopped};
 use tterm_core::terminal::pty::TerminalShellProfile;
 use tterm_core::theme::types::CustomTheme;
 use tterm_core::workspace::local_shells::types::{DefaultShellSettings, LocalShellChoice};
@@ -182,6 +184,7 @@ pub struct ConfigState {
     jump_host_info_writer: JumpHostInfoWriter,
     connection_settings_writer: connection::ConnectionSettingsWriter,
     notification_settings_writer: notifications::NotificationSettingsWriter,
+    custom_agents_writer: custom_agents::CustomAgentsWriter,
     logging_settings_writer: logging::LoggingSettingsWriter,
     keyword_highlight_writer: keyword_highlight::KeywordHighlightWriter,
     keymap_writer: keymap::KeymapWriter,
@@ -241,6 +244,8 @@ impl ConfigState {
             Arc::new(tterm_core::config::connection_file::save_connection_settings);
         state.notification_settings_writer =
             Arc::new(tterm_core::config::notification_file::save_notification_settings);
+        state.custom_agents_writer =
+            Arc::new(tterm_core::config::custom_agents_file::save_custom_agents);
         // The page passes the log manager of its own services, so a window
         // without them still writes the file and only skips the live apply.
         state.logging_settings_writer = Arc::new(|log, edit| match log {
@@ -471,6 +476,7 @@ impl ConfigState {
             jump_host_info_writer: Arc::new(|_| Ok(())),
             connection_settings_writer: Arc::new(|_| Ok(AppConfig::default())),
             notification_settings_writer: Arc::new(|_| Ok(AppConfig::default())),
+            custom_agents_writer: Arc::new(|_| Ok(AppConfig::default())),
             logging_settings_writer: Arc::new(|_, _| Ok(AppConfig::default())),
             keyword_highlight_writer: keyword_highlight::normalized_keyword_highlight_writer(),
             // Tests and captures must never write the user's config file.
@@ -761,22 +767,15 @@ impl ConfigState {
     }
 }
 
-fn pending_save_error() -> String {
-    "A settings save is already in progress. Wait for it to finish before changing a setting again."
-        .to_string()
-}
-
-fn terminal_page_saver_stopped() -> String {
-    "The terminal page saver stopped before it reported a result.".to_string()
-}
-
 #[cfg(any(test, all(debug_assertions, feature = "automation")))]
 pub(crate) mod isolated_writers;
 
 mod close_behavior;
 pub mod connection;
+pub mod custom_agents;
 mod custom_themes;
 mod default_proxy;
+mod errors;
 pub mod general;
 mod jump_host_info;
 pub mod keymap;

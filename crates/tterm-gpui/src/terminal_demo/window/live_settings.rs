@@ -22,6 +22,7 @@ use tterm_terminal_view::view::highlight::KeywordHighlightPolicy;
 
 use super::Prototype;
 use crate::config_state::connection::ConnectionSettingsChanged;
+use crate::config_state::custom_agents::CustomAgentsChanged;
 use crate::config_state::keymap::KeymapChanged;
 use crate::config_state::keyword_highlight::KeywordHighlightChanged;
 use crate::config_state::notifications::NotificationSettingsChanged;
@@ -58,12 +59,19 @@ impl Prototype {
     ///
     /// The window owns the subscriptions, so they stop with it instead of
     /// keeping a closed window's entities alive.
-    pub(super) fn subscribe_live_settings(&mut self, cx: &mut Context<Self>) -> [Subscription; 5] {
+    pub(super) fn subscribe_live_settings(&mut self, cx: &mut Context<Self>) -> [Subscription; 6] {
         self.sync_notification_preferences(cx);
         self.sync_update_preferences(cx);
         let notifications = cx.subscribe(
             &self.factory.config,
             |prototype, _, _: &NotificationSettingsChanged, cx| {
+                prototype.sync_notification_preferences(cx);
+                cx.notify();
+            },
+        );
+        let custom_agents = cx.subscribe(
+            &self.factory.config,
+            |prototype, _, _: &CustomAgentsChanged, cx| {
                 prototype.sync_notification_preferences(cx);
                 cx.notify();
             },
@@ -128,7 +136,14 @@ impl Prototype {
                 });
             },
         );
-        [keymap, highlight, connection, notifications, updates]
+        [
+            keymap,
+            highlight,
+            connection,
+            notifications,
+            updates,
+            custom_agents,
+        ]
     }
 
     /// Pushes the saved update preferences into the window's updater.

@@ -966,6 +966,52 @@ fn imported_settings_bring_their_agent_badge_and_spinner_style_along() {
 }
 
 #[test]
+fn imported_settings_bring_their_custom_agents_along() {
+    let mut exported = AppConfig::default();
+    let agent: crate::custom_agents::CustomAgent = serde_json::from_value(serde_json::json!({
+        "id": "my-agent",
+        "displayName": "My Agent",
+        "icon": "bot",
+        "color": "#a1b2c3",
+        "executables": ["my-agent"],
+        "packages": ["my-agent-pkg"],
+        "headlessSubcommands": ["run"],
+        "headlessFlags": ["--headless"],
+        "valueOptions": ["--model"],
+        "reportsStops": true,
+        "preferReportCwd": true,
+        "resumeArgv": ["my-agent", "--resume", "{session}"],
+        "integration": {
+            "kind": "jsonHooks",
+            "configDirEnv": "MY_AGENT_HOME",
+            "underVariable": [],
+            "defaultDir": [".my-agent"],
+            "file": "settings.json",
+            "schema": "flatCommands",
+            "transport": "directTty",
+            "processName": "my-agent",
+            "includeVersion": true,
+            "events": [{"event": "onStop", "state": "done"}]
+        }
+    }))
+    .expect("valid custom agent");
+    exported
+        .custom_agents
+        .insert("my-agent".to_string(), agent.clone());
+    let mut payload = BackupPayload::default();
+    payload.config = Some(serde_json::to_value(&exported).expect("serialize config"));
+    validate_payload(&payload).expect("backup with custom agents validates");
+
+    let config = payload.config.clone().expect("backup carries config");
+    let mut imported: AppConfig =
+        serde_json::from_value(config).expect("backup config deserializes");
+    keep_device_settings(&mut imported, AppConfig::default());
+
+    assert_eq!(imported.custom_agents.len(), 1);
+    assert_eq!(imported.custom_agents["my-agent"], agent);
+}
+
+#[test]
 fn missing_key_files_are_listed_once_with_the_profiles_using_them() {
     let present = std::env::current_exe().unwrap();
     let present = present.to_string_lossy();

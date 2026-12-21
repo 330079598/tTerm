@@ -9,6 +9,7 @@ pub mod bandwidth_limit;
 pub mod close_behavior_file;
 mod compatible_file;
 pub mod connection_file;
+pub mod custom_agents_file;
 pub mod default_proxy_file;
 mod defaults;
 mod deserialize;
@@ -380,6 +381,10 @@ pub struct AppConfig {
     /// or its default.
     #[serde(default)]
     pub agent_config_dirs: std::collections::BTreeMap<String, String>,
+    /// User-defined AI coding agents kept in the shared config and synced
+    /// across devices.
+    #[serde(default)]
+    pub custom_agents: std::collections::BTreeMap<String, crate::custom_agents::CustomAgent>,
     /// Announce a bell in a terminal the user is not looking at.
     #[serde(default)]
     pub bell_notify: bool,

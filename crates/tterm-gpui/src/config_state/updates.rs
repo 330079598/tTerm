@@ -13,7 +13,8 @@ use tterm_core::config::AppConfig;
 use tterm_core::config::updates_file::UpdateSettingsEdit;
 use tterm_core::core::blocking::run_blocking;
 
-use super::{ConfigState, pending_save_error};
+use super::ConfigState;
+use super::errors::pending_save_error;
 
 const UPDATE_SETTINGS_SAVER_STOPPED: &str =
     "The Updates settings saver stopped before it reported a result.";

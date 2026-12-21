@@ -7,6 +7,7 @@
 //! tasks only hand their input to the controller; they never touch the store
 //! from the parser thread.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, WeakEntity, Window, div};
 use tokio::sync::broadcast::error::RecvError;
+use tterm_core::custom_agents::CustomAgent;
 use tterm_core::i18n::keys;
 use tterm_core::notification::{self, NotificationRequest, badge};
 use tterm_core::services::AppServices;
@@ -42,6 +44,8 @@ struct WindowNotificationHooks<'a> {
     locale: Entity<Locale>,
     /// The label of the tab the current announcement belongs to.
     tab_title: String,
+    /// The user-defined agents whose display names replace their ids.
+    custom_agents: BTreeMap<String, CustomAgent>,
 }
 
 impl NotificationHooks for WindowNotificationHooks<'_> {
@@ -50,6 +54,7 @@ impl NotificationHooks for WindowNotificationHooks<'_> {
             self.locale.read(self.app),
             &self.tab_title,
             &announcement.body,
+            &self.custom_agents,
         );
         let services = Arc::clone(&self.services);
         let runtime = services.shared.runtime.clone();
@@ -77,6 +82,7 @@ impl NotificationHooks for WindowNotificationHooks<'_> {
             self.locale.read(self.app),
             &self.tab_title,
             &announcement.body,
+            &self.custom_agents,
         );
         let show_tab = self
             .locale
@@ -271,6 +277,7 @@ impl Prototype {
         tab_title: String,
         cx: &'a mut Context<Self>,
     ) -> WindowNotificationHooks<'a> {
+        let custom_agents = self.factory.config.read(cx).config().custom_agents.clone();
         let root = cx.weak_entity();
         WindowNotificationHooks {
             app: cx,
@@ -279,6 +286,7 @@ impl Prototype {
             services: self.factory.sessions.services(),
             locale: self.ui.locale.clone(),
             tab_title,
+            custom_agents,
         }
     }
 

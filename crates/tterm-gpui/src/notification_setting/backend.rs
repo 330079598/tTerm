@@ -5,14 +5,16 @@
 //! `tterm-core` and `tterm-platform`, while a test supplies a fake and
 //! never shows a real notification or rewrites a real agent's config.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui_kit::{App, Window};
-use tterm_core::agent_integration::{Agent, AgentIntegrationStatus};
+use tterm_core::agent_integration::AgentIntegrationStatus;
 use tterm_core::core::blocking::run_blocking;
+use tterm_core::custom_agents::CustomAgent;
 use tterm_core::notification::{self, NotificationPermission, NotificationRequest};
 use tterm_core::services::AppServices;
 
@@ -36,10 +38,18 @@ pub trait NotificationBackend: Send + Sync + 'static {
 
 /// The agent side of the page: reading and changing each agent's hooks.
 pub trait AgentIntegrationBackend: Send + Sync + 'static {
-    /// The status of every agent the reference page lists.
-    fn statuses(&self) -> BackendFuture<'_, Vec<AgentIntegrationStatus>>;
+    /// The status of every built-in and custom agent.
+    fn statuses(
+        &self,
+        custom_agents: BTreeMap<String, CustomAgent>,
+    ) -> BackendFuture<'_, Vec<AgentIntegrationStatus>>;
     /// Installs or removes one agent's hooks and returns its new status.
-    fn change(&self, agent: Agent, install: bool) -> BackendFuture<'_, AgentIntegrationStatus>;
+    fn change(
+        &self,
+        key: String,
+        install: bool,
+        custom_agents: BTreeMap<String, CustomAgent>,
+    ) -> BackendFuture<'_, AgentIntegrationStatus>;
 }
 
 /// The production notification backend over the shared platform services.
@@ -96,21 +106,27 @@ impl NotificationBackend for LiveNotificationBackend {
 pub(crate) struct LiveAgentIntegrationBackend;
 
 impl AgentIntegrationBackend for LiveAgentIntegrationBackend {
-    fn statuses(&self) -> BackendFuture<'_, Vec<AgentIntegrationStatus>> {
+    fn statuses(
+        &self,
+        custom_agents: BTreeMap<String, CustomAgent>,
+    ) -> BackendFuture<'_, Vec<AgentIntegrationStatus>> {
         Box::pin(async move {
-            run_blocking(|| {
-                Ok(tterm_core::agent_integration::AGENTS
-                    .into_iter()
-                    .map(tterm_core::agent_integration::status)
-                    .collect())
-            })
-            .await
+            run_blocking(move || Ok(tterm_core::agent_integration::all_statuses(&custom_agents)))
+                .await
         })
     }
 
-    fn change(&self, agent: Agent, install: bool) -> BackendFuture<'_, AgentIntegrationStatus> {
+    fn change(
+        &self,
+        key: String,
+        install: bool,
+        custom_agents: BTreeMap<String, CustomAgent>,
+    ) -> BackendFuture<'_, AgentIntegrationStatus> {
         Box::pin(async move {
-            run_blocking(move || tterm_core::agent_integration::change(agent, install)).await
+            run_blocking(move || {
+                tterm_core::agent_integration::change_by_key(&key, install, &custom_agents)
+            })
+            .await
         })
     }
 }
@@ -143,12 +159,19 @@ impl NotificationBackend for OfflineNotificationBackend {
 }
 
 impl AgentIntegrationBackend for OfflineNotificationBackend {
-    fn statuses(&self) -> BackendFuture<'_, Vec<AgentIntegrationStatus>> {
+    fn statuses(
+        &self,
+        _custom_agents: BTreeMap<String, CustomAgent>,
+    ) -> BackendFuture<'_, Vec<AgentIntegrationStatus>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn change(&self, _agent: Agent, install: bool) -> BackendFuture<'_, AgentIntegrationStatus> {
-        let _ = install;
+    fn change(
+        &self,
+        _key: String,
+        _install: bool,
+        _custom_agents: BTreeMap<String, CustomAgent>,
+    ) -> BackendFuture<'_, AgentIntegrationStatus> {
         Box::pin(async { Err("Agent integrations are unavailable in this build.".to_string()) })
     }
 }

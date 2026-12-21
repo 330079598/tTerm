@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -8,7 +9,8 @@ use super::{
     AGENT_CLAIM_WINDOW_MS, AGENT_WAIT_ANNOUNCE_DELAY_MS, AgentActivity, AgentAnnouncement,
     AgentAnnouncementState, AgentReport, AgentReportState, AgentResumeSession, AgentScope,
     AgentStatus, AgentTracker, AgentTrackerCallbacks, AgentTrackerRegistry, agent_display_name,
-    agent_resume_cwd_matches, parse_agent_report, resume_agent_name,
+    agent_display_name_with_custom, agent_resume_cwd_matches, parse_agent_report,
+    resume_agent_name,
 };
 
 #[derive(Clone, Default)]
@@ -223,7 +225,163 @@ fn names_known_agents_and_keeps_others_as_they_are() {
     assert_eq!(agent_display_name("codex"), "Codex");
     assert_eq!(agent_display_name("opencode"), "OpenCode");
     assert_eq!(agent_display_name("pi"), "pi");
+    assert_eq!(agent_display_name("gemini"), "gemini");
+    assert_eq!(agent_display_name("cursor"), "cursor");
     assert_eq!(agent_display_name("aider"), "aider");
+    assert_eq!(agent_display_name("agy"), "Antigravity CLI");
+    assert_eq!(agent_display_name("my-agent"), "my-agent");
+}
+
+fn custom_agent(id: &str, display_name: &str) -> crate::custom_agents::CustomAgent {
+    serde_json::from_value(json!({
+        "id": id,
+        "displayName": display_name,
+        "reportsStops": true,
+        "preferReportCwd": true,
+        "resumeArgv": ["my-agent", "--resume", "{session}"]
+    }))
+    .expect("custom agent")
+}
+
+#[test]
+fn uses_custom_display_names_when_configured() {
+    let mut custom = BTreeMap::new();
+    let agent = custom_agent("my-agent", "My Agent");
+    custom.insert(agent.id.clone(), agent);
+    assert_eq!(
+        agent_display_name_with_custom("my-agent", &custom),
+        "My Agent"
+    );
+    assert_eq!(agent_display_name_with_custom("agy", &custom), "Antigravity CLI");
+}
+
+#[test]
+fn captures_resume_cwd_for_custom_agents_preferring_the_report_directory() {
+    let harness = Harness::default();
+    *harness.shell_cwd.borrow_mut() = Some("/shell".to_string());
+    let mut tracker = tracker_on(Arc::new(AgentTrackerRegistry::new()), harness.clone());
+    let mut custom = BTreeMap::new();
+    let agent = custom_agent("my-agent", "My Agent");
+    custom.insert(agent.id.clone(), agent);
+    tracker.set_custom_agents(&custom);
+
+    let direct = session_report(
+        "my-agent",
+        AgentReportState::Processing,
+        "session-1",
+        Some(AgentScope::Direct),
+        Some("/hook"),
+    );
+    assert!(tracker.report(&direct, 0));
+    assert_eq!(
+        tracker.resume_session(&direct),
+        Some(AgentResumeSession {
+            agent: "my-agent".to_owned(),
+            session_id: "session-1".to_owned(),
+            cwd: Some("/hook".to_owned()),
+        })
+    );
+}
+
+#[test]
+fn custom_agents_with_resume_argv_capture_direct_and_broadcast_sessions() {
+    for (scope, expected_cwd, submitted) in [
+        (AgentScope::Direct, "/hook", false),
+        (AgentScope::Broadcast, "/shell", true),
+    ] {
+        let (mut tracker, _) = tracker_with_shell(Some("/shell"));
+        let mut custom = BTreeMap::new();
+        let agent = custom_agent("my-agent", "My Agent");
+        custom.insert(agent.id.clone(), agent);
+        tracker.set_custom_agents(&custom);
+        if submitted {
+            tracker.submit(1_000);
+        }
+        let report = session_report(
+            "my-agent",
+            AgentReportState::Processing,
+            "custom-1",
+            Some(scope),
+            Some("/hook"),
+        );
+        assert!(tracker.report(&report, 1_000), "{scope:?}");
+        assert_eq!(
+            tracker.resume_session(&report),
+            Some(AgentResumeSession {
+                agent: "my-agent".to_owned(),
+                session_id: "custom-1".to_owned(),
+                cwd: Some(expected_cwd.to_owned()),
+            }),
+            "{scope:?}"
+        );
+    }
+}
+
+#[test]
+fn custom_agents_without_resume_argv_do_not_capture_sessions() {
+    for scope in [AgentScope::Direct, AgentScope::Broadcast] {
+        let (mut tracker, _) = tracker_with_shell(Some("/shell"));
+        let mut custom = BTreeMap::new();
+        let mut agent = custom_agent("my-agent", "My Agent");
+        agent.resume_argv.clear();
+        custom.insert(agent.id.clone(), agent);
+        tracker.set_custom_agents(&custom);
+        if scope == AgentScope::Broadcast {
+            tracker.submit(1_000);
+        }
+        let report = session_report(
+            "my-agent",
+            AgentReportState::Processing,
+            "custom-1",
+            Some(scope),
+            Some("/hook"),
+        );
+        assert!(tracker.report(&report, 1_000), "{scope:?}");
+        assert_eq!(tracker.resume_session(&report), None, "{scope:?}");
+    }
+}
+
+#[test]
+fn custom_reports_stops_keep_the_agent_waiting_on_interrupt() {
+    let (mut tracker, harness) = tracker();
+    let mut custom = BTreeMap::new();
+    let agent = custom_agent("my-agent", "My Agent");
+    custom.insert(agent.id.clone(), agent);
+    tracker.set_custom_agents(&custom);
+    tracker.report(&report("my-agent", AgentReportState::Processing), 0);
+    tracker.interrupt();
+    assert_eq!(
+        harness.statuses.borrow().last(),
+        Some(&Some(processing("my-agent")))
+    );
+    tracker.report(&report("my-agent", AgentReportState::Waiting), 0);
+    tracker.answer();
+    assert_eq!(
+        harness.statuses.borrow().last(),
+        Some(&Some(processing("my-agent")))
+    );
+}
+
+
+#[test]
+fn direct_antigravity_reports_capture_a_resume_session_preferring_the_report_directory() {
+    let (mut tracker, _) = tracker_with_shell(Some("/shell"));
+    let direct = session_report(
+        "agy",
+        AgentReportState::Processing,
+        "conv-1",
+        Some(AgentScope::Direct),
+        Some("/hook"),
+    );
+    assert!(tracker.report(&direct, 0));
+    assert_eq!(
+        tracker.resume_session(&direct),
+        Some(AgentResumeSession {
+            agent: "agy".to_owned(),
+            session_id: "conv-1".to_owned(),
+            cwd: Some("/hook".to_owned()),
+        })
+    );
 }
 
 #[test]

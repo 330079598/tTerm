@@ -13,9 +13,10 @@ use tterm_core::config::AppConfig;
 use tterm_core::config::window_appearance_file::WindowAppearanceEdit;
 use tterm_core::core::blocking::run_blocking;
 
+use super::ConfigState;
+use super::errors::pending_save_error;
 #[cfg(test)]
 use super::isolated_writers::echo_local_shells_writer;
-use super::{ConfigState, pending_save_error};
 
 const WINDOW_APPEARANCE_SAVER_STOPPED: &str =
     "The Window Appearance settings saver stopped before it reported a result.";

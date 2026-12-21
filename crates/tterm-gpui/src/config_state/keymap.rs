@@ -13,9 +13,10 @@ use tterm_core::config::keymap::KeymapConfig;
 use tterm_core::config::keymap_file::normalize_persisted_keymap;
 use tterm_core::core::blocking::run_blocking;
 
+use super::ConfigState;
+use super::errors::pending_save_error;
 #[cfg(test)]
 use super::isolated_writers::echo_local_shells_writer;
-use super::{ConfigState, pending_save_error};
 
 const KEYMAP_SAVER_STOPPED: &str =
     "The keyboard shortcut saver stopped before it reported a result.";

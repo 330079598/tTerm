@@ -6,7 +6,8 @@ use gpui_kit::{Context, Task};
 use tterm_core::background::CloseBehavior;
 use tterm_core::core::blocking::run_blocking;
 
-use super::{CloseBehaviorChanged, ConfigState, pending_save_error};
+use super::errors::pending_save_error;
+use super::{CloseBehaviorChanged, ConfigState};
 
 const CLOSE_BEHAVIOR_SAVER_STOPPED: &str =
     "The close behavior saver stopped before it reported a result.";

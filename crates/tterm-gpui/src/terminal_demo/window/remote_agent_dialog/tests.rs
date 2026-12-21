@@ -14,8 +14,9 @@ use gpui_kit::{
     Context, Entity, Modifiers, Render, TestAppContext, VisualTestContext, Window, div,
 };
 use tterm_core::agent_integration::{
-    AGENTS, Agent, AgentIntegrationStatus, ConfigSource, IntegrationKind, IntegrationState,
+    AgentIntegrationStatus, ConfigSource, IntegrationKind, IntegrationState,
 };
+use tterm_core::custom_agents::CustomAgent;
 use tterm_core::i18n::language::Language;
 use tterm_ui::tokens::palette::DARK;
 
@@ -27,7 +28,7 @@ use crate::locale::{Locale, LocaleGlobal};
 use crate::notification_setting::agent_row::{agent_action_id, agent_row_id};
 
 type Responses = Arc<Mutex<Vec<Result<Vec<AgentIntegrationStatus>, String>>>>;
-type Changes = Arc<Mutex<Vec<(Agent, bool)>>>;
+type Changes = Arc<Mutex<Vec<(String, bool)>>>;
 
 /// A backend whose answers a test sets up in advance.
 #[derive(Clone, Default)]
@@ -44,7 +45,7 @@ impl MockBackend {
         }
     }
 
-    fn changes(&self) -> Vec<(Agent, bool)> {
+    fn changes(&self) -> Vec<(String, bool)> {
         self.changes
             .lock()
             .map(|changes| changes.clone())
@@ -62,13 +63,9 @@ impl RemoteAgentBackend for MockBackend {
         Box::pin(async move { next.unwrap_or_else(|| Ok(statuses())) })
     }
 
-    fn change_agent(
-        &self,
-        agent: Agent,
-        install: bool,
-    ) -> RemoteFuture<'_, AgentIntegrationStatus> {
+    fn change_agent(&self, key: String, install: bool) -> RemoteFuture<'_, AgentIntegrationStatus> {
         if let Ok(mut changes) = self.changes.lock() {
-            changes.push((agent, install));
+            changes.push((key.clone(), install));
         }
         Box::pin(async move {
             Ok(AgentIntegrationStatus {
@@ -77,16 +74,51 @@ impl RemoteAgentBackend for MockBackend {
                 } else {
                     IntegrationState::NotInstalled
                 },
-                ..status(agent)
+                ..status(&key)
             })
         })
     }
 }
 
-fn status(agent: Agent) -> AgentIntegrationStatus {
+/// The six built-in agent keys in settings order.
+const BUILTIN_KEYS: [&str; 5] = ["claudeCode", "codex", "openCode", "pi", "agy"];
+
+fn status(key: &str) -> AgentIntegrationStatus {
+    let (id, name, icon, color, kind) = match key {
+        "claudeCode" => (
+            "claude",
+            "Claude Code",
+            "agent:claude",
+            "#d97757",
+            IntegrationKind::Hooks,
+        ),
+        "codex" => ("codex", "Codex", "agent:codex", "", IntegrationKind::Hooks),
+        "openCode" => (
+            "opencode",
+            "OpenCode",
+            "agent:opencode",
+            "",
+            IntegrationKind::Plugin,
+        ),
+        "pi" => ("pi", "pi", "agent:pi", "", IntegrationKind::Plugin),
+        "agy" => (
+            "agy",
+            "Antigravity CLI",
+            "agent:agy",
+            "#3186ff",
+            IntegrationKind::Hooks,
+        ),
+        _ => (key, key, "bot", "", IntegrationKind::Hooks),
+    };
     AgentIntegrationStatus {
-        agent,
-        kind: IntegrationKind::Hooks,
+        key: key.to_string(),
+        id: id.to_string(),
+        display_name: name.to_string(),
+        icon: icon.to_string(),
+        color: color.to_string(),
+        builtin: true,
+        note: None,
+        kind,
         state: IntegrationState::NotInstalled,
         detected: true,
         config_dir: "/home/dev/.claude".to_string(),
@@ -98,7 +130,31 @@ fn status(agent: Agent) -> AgentIntegrationStatus {
 }
 
 fn statuses() -> Vec<AgentIntegrationStatus> {
-    AGENTS.into_iter().map(status).collect()
+    BUILTIN_KEYS.into_iter().map(status).collect()
+}
+
+fn custom_status(key: &str, agent: &CustomAgent) -> AgentIntegrationStatus {
+    AgentIntegrationStatus {
+        key: key.to_string(),
+        id: agent.id.clone(),
+        display_name: agent.display_name.clone(),
+        icon: if agent.icon.is_empty() {
+            "bot".to_string()
+        } else {
+            agent.icon.clone()
+        },
+        color: agent.color.clone(),
+        builtin: false,
+        note: None,
+        kind: IntegrationKind::Manual,
+        state: IntegrationState::NotInstalled,
+        detected: false,
+        config_dir: String::new(),
+        config_path: String::new(),
+        config_source: ConfigSource::Default,
+        preview: format!("protocol snippet for {key}"),
+        error: None,
+    }
 }
 
 /// The window's content: the dialog and the record of its close callback.
@@ -206,16 +262,12 @@ fn a_failed_load_offers_a_retry_that_lists_the_agents(cx: &mut TestAppContext) {
     click(visual, RETRY_ID);
     pump_until(visual, "the retried agent list", |visual| {
         visual
-            .debug_bounds(Box::leak(agent_row_id(Agent::ClaudeCode).into_boxed_str()))
+            .debug_bounds(Box::leak(agent_row_id("claudeCode").into_boxed_str()))
             .is_some()
     });
-    for agent in AGENTS {
-        let selector: &'static str = Box::leak(agent_row_id(agent).into_boxed_str());
-        assert!(
-            visual.debug_bounds(selector).is_some(),
-            "{} has a row",
-            agent.display_name()
-        );
+    for key in BUILTIN_KEYS {
+        let selector: &'static str = Box::leak(agent_row_id(key).into_boxed_str());
+        assert!(visual.debug_bounds(selector).is_some(), "{key} has a row");
     }
     assert!(visual.debug_bounds(FAILED_ID).is_none());
     visual.update(|window, _| window.remove_window());
@@ -227,35 +279,38 @@ fn installing_and_removing_an_agent_updates_its_row(cx: &mut TestAppContext) {
     let (harness, _, visual) = open_dialog(cx, Arc::new(backend.clone()));
     pump_until(visual, "the agent list", |visual| {
         visual
-            .debug_bounds(Box::leak(agent_row_id(Agent::ClaudeCode).into_boxed_str()))
+            .debug_bounds(Box::leak(agent_row_id("claudeCode").into_boxed_str()))
             .is_some()
     });
 
-    click(visual, &agent_action_id(Agent::ClaudeCode, "install"));
+    click(visual, &agent_action_id("claudeCode", "install"));
     pump_until(visual, "the installed row", |visual| {
         visual
             .debug_bounds(Box::leak(
-                agent_action_id(Agent::ClaudeCode, "uninstall").into_boxed_str(),
+                agent_action_id("claudeCode", "uninstall").into_boxed_str(),
             ))
             .is_some()
     });
-    assert_eq!(backend.changes(), [(Agent::ClaudeCode, true)]);
+    assert_eq!(backend.changes(), [("claudeCode".to_string(), true)]);
     assert_eq!(
         visual.update(|_, cx| harness.read(cx).dialog.read(cx).statuses()[0].state),
         IntegrationState::Installed
     );
 
-    click(visual, &agent_action_id(Agent::ClaudeCode, "uninstall"));
+    click(visual, &agent_action_id("claudeCode", "uninstall"));
     pump_until(visual, "the removed row", |visual| {
         visual
             .debug_bounds(Box::leak(
-                agent_action_id(Agent::ClaudeCode, "install").into_boxed_str(),
+                agent_action_id("claudeCode", "install").into_boxed_str(),
             ))
             .is_some()
     });
     assert_eq!(
         backend.changes(),
-        [(Agent::ClaudeCode, true), (Agent::ClaudeCode, false)]
+        [
+            ("claudeCode".to_string(), true),
+            ("claudeCode".to_string(), false)
+        ]
     );
     visual.update(|window, _| window.remove_window());
 }
@@ -266,22 +321,22 @@ fn opening_a_row_shows_what_the_dialog_writes(cx: &mut TestAppContext) {
     let (_, _, visual) = open_dialog(cx, Arc::new(backend));
     pump_until(visual, "the agent list", |visual| {
         visual
-            .debug_bounds(Box::leak(agent_row_id(Agent::ClaudeCode).into_boxed_str()))
+            .debug_bounds(Box::leak(agent_row_id("claudeCode").into_boxed_str()))
             .is_some()
     });
     assert!(
         visual
             .debug_bounds(Box::leak(
-                agent_action_id(Agent::ClaudeCode, "preview").into_boxed_str(),
+                agent_action_id("claudeCode", "preview").into_boxed_str(),
             ))
             .is_none(),
         "the preview starts closed"
     );
-    click(visual, &agent_action_id(Agent::ClaudeCode, "changes"));
+    click(visual, &agent_action_id("claudeCode", "changes"));
     assert!(
         visual
             .debug_bounds(Box::leak(
-                agent_action_id(Agent::ClaudeCode, "preview").into_boxed_str(),
+                agent_action_id("claudeCode", "preview").into_boxed_str(),
             ))
             .is_some(),
         "the row shows the file content"
@@ -290,16 +345,16 @@ fn opening_a_row_shows_what_the_dialog_writes(cx: &mut TestAppContext) {
     assert!(
         visual
             .debug_bounds(Box::leak(
-                agent_action_id(Agent::ClaudeCode, "choose").into_boxed_str(),
+                agent_action_id("claudeCode", "choose").into_boxed_str(),
             ))
             .is_none(),
         "a remote agent's directory comes from the server"
     );
-    click(visual, &agent_action_id(Agent::ClaudeCode, "changes"));
+    click(visual, &agent_action_id("claudeCode", "changes"));
     assert!(
         visual
             .debug_bounds(Box::leak(
-                agent_action_id(Agent::ClaudeCode, "preview").into_boxed_str(),
+                agent_action_id("claudeCode", "preview").into_boxed_str(),
             ))
             .is_none(),
         "the row closes again"
@@ -313,7 +368,7 @@ fn escape_and_the_close_button_dismiss_the_dialog(cx: &mut TestAppContext) {
     let (_, closed, visual) = open_dialog(cx, Arc::new(backend));
     pump_until(visual, "the agent list", |visual| {
         visual
-            .debug_bounds(Box::leak(agent_row_id(Agent::ClaudeCode).into_boxed_str()))
+            .debug_bounds(Box::leak(agent_row_id("claudeCode").into_boxed_str()))
             .is_some()
     });
 
@@ -340,10 +395,10 @@ fn the_dialog_shows_its_loading_state_until_the_host_answers(cx: &mut TestAppCon
 
         fn change_agent(
             &self,
-            agent: Agent,
+            key: String,
             _install: bool,
         ) -> RemoteFuture<'_, AgentIntegrationStatus> {
-            Box::pin(async move { Ok(status(agent)) })
+            Box::pin(async move { Ok(status(&key)) })
         }
     }
 
@@ -353,5 +408,49 @@ fn the_dialog_shows_its_loading_state_until_the_host_answers(cx: &mut TestAppCon
     });
     assert!(visual.debug_bounds(LOADING_ID).is_some());
     assert!(visual.debug_bounds(DIALOG_ID).is_some());
+    visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn a_custom_agent_renders_with_its_badge_and_protocol_preview(cx: &mut TestAppContext) {
+    let custom: CustomAgent = serde_json::from_value(serde_json::json!({
+        "id": "my-agent",
+        "displayName": "My Agent",
+        "icon": "rocket",
+        "color": "#aabbcc"
+    }))
+    .expect("a custom agent");
+    let custom_row = custom_status("my-agent", &custom);
+    let backend = MockBackend::with_responses(vec![Ok(vec![custom_row])]);
+    let (_, _, visual) = open_dialog(cx, Arc::new(backend));
+    pump_until(visual, "the custom agent row", |visual| {
+        visual
+            .debug_bounds(Box::leak(agent_row_id("my-agent").into_boxed_str()))
+            .is_some()
+    });
+    assert!(
+        visual
+            .debug_bounds(Box::leak(
+                "settings-notifications-agent-my-agent-custom-badge"
+                    .to_string()
+                    .into_boxed_str(),
+            ))
+            .is_some(),
+        "the custom agent carries its badge"
+    );
+    click(visual, &agent_action_id("my-agent", "changes"));
+    assert!(
+        visual
+            .debug_bounds(Box::leak(
+                agent_action_id("my-agent", "preview").into_boxed_str(),
+            ))
+            .is_some(),
+        "the protocol preview opens"
+    );
+    click(visual, &agent_action_id("my-agent", "copy"));
+    assert_eq!(
+        visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some(custom_status("my-agent", &custom).preview)
+    );
     visual.update(|window, _| window.remove_window());
 }

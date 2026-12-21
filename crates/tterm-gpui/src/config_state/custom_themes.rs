@@ -16,7 +16,8 @@ use tterm_core::theme::custom::is_preset_theme_id;
 use tterm_core::theme::types::{CustomTheme, NewCustomTheme};
 use tterm_core::themes::service::{self, CustomThemeUpdates, DeletedCustomTheme};
 
-use super::{ConfigState, ThemeChanged, pending_save_error};
+use super::errors::pending_save_error;
+use super::{ConfigState, ThemeChanged};
 
 const CUSTOM_THEME_STORE_STOPPED: &str =
     "The custom theme store stopped before it reported a result.";

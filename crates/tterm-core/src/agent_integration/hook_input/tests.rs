@@ -55,7 +55,13 @@ fn run_command(command: &str, input: &str) -> String {
 #[test]
 fn claude_hook_transports_valid_session_and_cwd_as_json() {
     let output = run_command(
-        &crate::agent_integration::claude_code::hook_command("done"),
+        &crate::agent_integration::transport::command(
+            "claude",
+            &crate::custom_agents::HookTransport::ClaudeTerminalSequence,
+            "",
+            "done",
+        )
+        .unwrap(),
         r#"{"session_id":"abc-123","cwd":"/John’s files;100%"}"#,
     );
     let json: serde_json::Value = serde_json::from_str(&output).unwrap();
@@ -67,7 +73,13 @@ fn claude_hook_transports_valid_session_and_cwd_as_json() {
 
 #[test]
 fn codex_hook_wrapper_preserves_json_parser_and_broadcast_scope() {
-    let command = crate::agent_integration::codex::hook_command("done");
+    let command = crate::agent_integration::transport::command(
+        "codex",
+        &crate::custom_agents::HookTransport::PosixTtyWalk,
+        "codex",
+        "done",
+    )
+    .unwrap();
     // ps is empty here: exercise both quoting layers without writing any terminal.
     let output = run_command(&command, r#"{"session_id":"abc-123","cwd":"/a;100%"}"#);
     assert!(output.is_empty());
@@ -112,5 +124,35 @@ fn rejects_injected_ids_control_directories_and_malformed_json() {
         r#"{"cwd":"\ud800"}"#,
     ] {
         assert_eq!(run(input), ";");
+    }
+}
+
+#[test]
+fn reads_antigravity_conversation_ids_with_the_session_id_precedence() {
+    assert_eq!(
+        run(r#"{"rootConversationId":"root-1","conversationId":"conv-1","cwd":"/root"}"#),
+        "root-1;%2F%72%6F%6F%74"
+    );
+    assert_eq!(
+        run(r#"{"conversationId":"conv-1","cwd":"/conv"}"#),
+        "conv-1;%2F%63%6F%6E%76"
+    );
+    assert_eq!(
+        run(r#"{"session_id":"sess-1","rootConversationId":"root-1","conversationId":"conv-1"}"#),
+        "sess-1;"
+    );
+    assert_eq!(
+        run(r#"{"session_id":"","rootConversationId":"root-1"}"#),
+        "root-1;"
+    );
+    assert_eq!(
+        run(r#"{"session_id":"","rootConversationId":"","conversationId":"conv-1"}"#),
+        "conv-1;"
+    );
+    for input in [
+        r#"{"rootConversationId":"a","rootConversationId":"b"}"#,
+        r#"{"conversationId":"a","conversationId":"b"}"#,
+    ] {
+        assert_eq!(run(input), ";", "{input}");
     }
 }

@@ -1,5 +1,6 @@
 //! Unit tests for the pure capture and restore decisions.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,14 +8,16 @@ use tterm_core::agent_status::{
     AgentReport, AgentReportState, AgentResumeSession, AgentScope, AgentTrackerRegistry,
 };
 use tterm_core::config::AppConfig;
-use tterm_core::core::agent_resume::{ResumeRequest, build_resume_command};
+use tterm_core::core::agent_resume::{
+    ArgvResumeRequest, build_resume_command_for_argv, resolve_resume_argv,
+};
 use tterm_core::workspace::tab::Tab;
 
 use crate::terminal_demo::binding::scoped::ConnectionState;
 use crate::terminal_demo::window::failed_tab::saved_agent_resume;
 use crate::terminal_demo::window::session_workspace::launch::launch_for_tab;
 
-use super::controller::{is_terminal_reply, ready_to_resume, resume_agent, should_resume};
+use super::controller::{is_terminal_reply, ready_to_resume, should_resume};
 use super::state::{Capture, NoticeReason, PROMPT_TIMEOUT, Restore};
 
 fn session(agent: &str, id: &str, cwd: Option<&str>) -> AgentResumeSession {
@@ -101,19 +104,24 @@ fn only_an_authenticated_ssh_shell_or_a_starting_local_shell_is_ready() {
 }
 
 #[test]
-fn maps_the_supported_agents_and_rejects_others() {
-    use tterm_core::core::agent_resume::ResumeAgent;
+fn resolves_the_supported_agents_and_rejects_others() {
+    let empty = BTreeMap::new();
     for (name, expected) in [
-        ("claudeCode", ResumeAgent::ClaudeCode),
-        ("claude", ResumeAgent::ClaudeCode),
-        ("codex", ResumeAgent::Codex),
-        ("openCode", ResumeAgent::OpenCode),
-        ("opencode", ResumeAgent::OpenCode),
-        ("pi", ResumeAgent::Pi),
+        ("claudeCode", vec!["claude", "--resume", "{session}"]),
+        ("claude", vec!["claude", "--resume", "{session}"]),
+        ("codex", vec!["codex", "resume", "{session}"]),
+        ("openCode", vec!["opencode", "--session", "{session}"]),
+        ("opencode", vec!["opencode", "--session", "{session}"]),
+        ("pi", vec!["pi", "--session-id", "{session}"]),
+        ("agy", vec!["agy", "--conversation", "{session}"]),
     ] {
-        assert_eq!(resume_agent(name), Some(expected), "{name}");
+        assert_eq!(
+            resolve_resume_argv(name, &empty),
+            Some(expected.into_iter().map(str::to_string).collect()),
+            "{name}"
+        );
     }
-    assert_eq!(resume_agent("aider"), None);
+    assert_eq!(resolve_resume_argv("gemini", &empty), None);
 }
 
 #[test]
@@ -429,16 +437,16 @@ fn a_claude_report_round_trips_to_its_resume_command() {
     assert!(restore.wants_send(), "a known shell at its prompt resumes");
 
     let shell = restore.shell().expect("detected shell");
-    let command_agent = resume_agent(&restored.agent).expect("Claude Code");
+    let argv = resolve_resume_argv(&restored.agent, &BTreeMap::new()).expect("Claude Code");
     assert_eq!(
-        build_resume_command(&ResumeRequest {
-            agent: command_agent,
+        build_resume_command_for_argv(&ArgvResumeRequest {
+            argv: &argv,
             session_id: &restored.session_id,
             cwd: restored.cwd.as_deref().unwrap_or_default(),
             shell,
         }),
         Some(
-            "cd -- '/work dir' && claude --resume '0b28e9a1-6998-4191-8e2b-aed9275e28ab'"
+            "cd -- '/work dir' && claude '--resume' '0b28e9a1-6998-4191-8e2b-aed9275e28ab'"
                 .to_string()
         )
     );
@@ -481,16 +489,16 @@ fn an_opencode_report_round_trips_to_its_resume_command() {
         true
     ));
 
-    let command_agent = resume_agent(&restored.agent).expect("OpenCode");
+    let argv = resolve_resume_argv(&restored.agent, &BTreeMap::new()).expect("OpenCode");
     assert_eq!(
-        build_resume_command(&ResumeRequest {
-            agent: command_agent,
+        build_resume_command_for_argv(&ArgvResumeRequest {
+            argv: &argv,
             session_id: &restored.session_id,
             cwd: restored.cwd.as_deref().unwrap_or_default(),
             shell: "bash",
         }),
         Some(format!(
-            "cd -- '{cwd}' && opencode --session '{session_id}'"
+            "cd -- '{cwd}' && opencode '--session' '{session_id}'"
         ))
     );
 }
@@ -539,16 +547,16 @@ fn pi_reports_round_trip_to_their_resume_commands() {
             true
         ));
 
-        let command_agent = resume_agent(&restored.agent).expect("Pi");
+        let argv = resolve_resume_argv(&restored.agent, &BTreeMap::new()).expect("Pi");
         assert_eq!(
-            build_resume_command(&ResumeRequest {
-                agent: command_agent,
+            build_resume_command_for_argv(&ArgvResumeRequest {
+                argv: &argv,
                 session_id: &restored.session_id,
                 cwd: restored.cwd.as_deref().unwrap_or_default(),
                 shell: "bash",
             }),
             Some(format!(
-                "cd -- '{report_cwd}' && pi --session-id '{session_id}'"
+                "cd -- '{report_cwd}' && pi '--session-id' '{session_id}'"
             ))
         );
     }
@@ -594,7 +602,7 @@ fn missing_or_malformed_resume_data_restores_the_tab_without_a_resume() {
 #[test]
 fn unknown_agents_and_unsafe_values_build_no_resume_command() {
     for resume in [
-        session("aider", "abc-123", Some("/work")),
+        session("unknown-agent", "abc-123", Some("/work")),
         session("claudeCode", "abc; rm -rf ~", Some("/work")),
         session("claudeCode", "abc-123", Some("/work\nrm -rf ~")),
     ] {
@@ -603,9 +611,9 @@ fn unknown_agents_and_unsafe_values_build_no_resume_command() {
         ));
         let launch = launch_for_tab(&tab, &AppConfig::default());
         let restored = saved_agent_resume(launch.saved()).expect("well-formed saved fields");
-        let command = resume_agent(&restored.agent).and_then(|agent| {
-            build_resume_command(&ResumeRequest {
-                agent,
+        let command = resolve_resume_argv(&restored.agent, &BTreeMap::new()).and_then(|argv| {
+            build_resume_command_for_argv(&ArgvResumeRequest {
+                argv: &argv,
                 session_id: &restored.session_id,
                 cwd: restored.cwd.as_deref().unwrap_or_default(),
                 shell: "bash",
@@ -613,4 +621,50 @@ fn unknown_agents_and_unsafe_values_build_no_resume_command() {
         });
         assert_eq!(command, None, "{resume:?}");
     }
+}
+
+#[test]
+fn custom_agents_resume_with_their_argv() {
+    let empty = BTreeMap::new();
+    assert_eq!(resolve_resume_argv("gemini", &empty), None);
+
+    let custom =
+        serde_json::from_value::<tterm_core::custom_agents::CustomAgent>(serde_json::json!({
+            "id": "my-agent",
+            "displayName": "My Agent",
+            "resumeArgv": ["my-agent", "--resume", "{session}"]
+        }))
+        .expect("custom agent");
+    let mut custom_agents = BTreeMap::new();
+    custom_agents.insert(custom.id.clone(), custom);
+    let argv = resolve_resume_argv("my-agent", &custom_agents).expect("custom agent argv");
+    assert_eq!(
+        build_resume_command_for_argv(&ArgvResumeRequest {
+            argv: &argv,
+            session_id: "custom-session-9",
+            cwd: "/work/custom",
+            shell: "bash",
+        }),
+        Some("cd -- '/work/custom' && my-agent '--resume' 'custom-session-9'".to_string())
+    );
+
+    let mut custom_capture = Capture::new(None, Some(Arc::new(AgentTrackerRegistry::new())));
+    custom_capture.set_custom_agents(&custom_agents);
+    let custom_saved = custom_capture
+        .report(
+            &report(
+                "my-agent",
+                AgentReportState::Processing,
+                "custom-session-9",
+                AgentScope::Direct,
+                Some("/work/custom"),
+            ),
+            2_000,
+        )
+        .flatten()
+        .expect("captured custom session");
+    assert_eq!(
+        custom_saved,
+        session("my-agent", "custom-session-9", Some("/work/custom"))
+    );
 }

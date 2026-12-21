@@ -8,7 +8,10 @@
 //! command or another command line ends it. No hint ever claims an agent
 //! status.
 
-use tterm_core::agent_command::agent_for_command;
+use std::collections::BTreeMap;
+
+use tterm_core::agent_command::agent_for_command_with_custom;
+use tterm_core::custom_agents::CustomAgent;
 use tterm_terminal::session_reports::SessionReport;
 
 use super::{NotificationController, NotificationHooks};
@@ -19,10 +22,10 @@ pub(super) const AGENT_HINT_TTL_MS: u64 = 12_000;
 /// How one typed line or one report changes a pane's hint.
 pub(super) enum AgentHintChange {
     /// A typed line starts this agent; the guess expires.
-    Set(&'static str),
+    Set(String),
     /// The shell's reported command line starts this agent; it lasts until
     /// the hint is cleared.
-    Confirm(&'static str),
+    Confirm(String),
     /// The shell started running the command a typed hint names, so the hint
     /// is no longer a guess.
     ConfirmPending,
@@ -49,8 +52,11 @@ pub(super) struct TabInput<'a> {
 }
 
 /// The speculative hint a typed shell command line raises.
-fn hint_for_command(command: &str) -> AgentHintChange {
-    match agent_for_command(command) {
+fn hint_for_command(
+    command: &str,
+    custom_agents: &BTreeMap<String, CustomAgent>,
+) -> AgentHintChange {
+    match agent_for_command_with_custom(command, custom_agents) {
         Some(agent) => AgentHintChange::Set(agent),
         None => AgentHintChange::Clear,
     }
@@ -64,13 +70,18 @@ fn hint_for_command(command: &str) -> AgentHintChange {
 /// raised, since the shell now runs that line. An agent report is absent on
 /// purpose: only the report the tracker accepts ends the hint, so a rejected
 /// one leaves it alone.
-pub(super) fn hint_for_report(report: &SessionReport) -> Option<AgentHintChange> {
+pub(super) fn hint_for_report(
+    report: &SessionReport,
+    custom_agents: &BTreeMap<String, CustomAgent>,
+) -> Option<AgentHintChange> {
     match report {
         SessionReport::Prompt | SessionReport::CommandDone { .. } => Some(AgentHintChange::Clear),
-        SessionReport::CommandLine(command) => Some(match agent_for_command(command) {
-            Some(agent) => AgentHintChange::Confirm(agent),
-            None => AgentHintChange::Clear,
-        }),
+        SessionReport::CommandLine(command) => Some(
+            match agent_for_command_with_custom(command, custom_agents) {
+                Some(agent) => AgentHintChange::Confirm(agent),
+                None => AgentHintChange::Clear,
+            },
+        ),
         SessionReport::CommandStarted => Some(AgentHintChange::ConfirmPending),
         _ => None,
     }
@@ -94,14 +105,14 @@ impl NotificationController {
                 let deadline = now_ms.saturating_add(AGENT_HINT_TTL_MS);
                 let changed =
                     self.store()
-                        .set_tab_running_agent_hint(tab_id, Some(agent), deadline);
+                        .set_tab_running_agent_hint(tab_id, Some(&agent), deadline);
                 if changed {
                     hooks.schedule_poll(tab_id.to_owned(), deadline);
                 }
                 changed
             }
             AgentHintChange::Confirm(agent) => {
-                self.store().confirm_tab_running_agent_hint(tab_id, agent)
+                self.store().confirm_tab_running_agent_hint(tab_id, &agent)
             }
             AgentHintChange::ConfirmPending => {
                 self.store().confirm_pending_tab_running_agent_hint(tab_id)
@@ -156,6 +167,7 @@ impl NotificationController {
             self.tab_mut(tab_id).tracker.answer();
         }
         let mut hint = None;
+        let custom_agents = self.preferences.custom_agents.clone();
         let (mut events, signals) = {
             let tab = self.tab_mut(tab_id);
             if interrupted {
@@ -173,7 +185,7 @@ impl NotificationController {
                             if !line.is_empty() {
                                 tab.timer.set_typed_command(line);
                                 tab.timer.start(now_ms as i64);
-                                hint = Some(hint_for_command(line));
+                                hint = Some(hint_for_command(line, &custom_agents));
                             }
                         }
                         tab.typed.clear();

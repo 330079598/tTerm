@@ -1,15 +1,19 @@
+use std::collections::BTreeMap;
+
 use indexmap::IndexMap;
 
+use crate::custom_agents::CustomAgent;
 use crate::distro::DistroId;
 use crate::workspace::tab::{Tab, TabType};
 use crate::workspace::tab_icons::{
     AGENT_LOGO_COLORS, AGENT_LOGO_IDS, DEFAULT_TAB_ICON_CONFIG, ResolvedTabIcon, TAB_ICON_COLORS,
-    TAB_ICON_IDS, TabIconConfig, TabIconStyle, agent_tab_icon, apply_tab_icon_style,
-    built_in_shell_icon, has_local_badge, has_tab_icon, inherited_tab_icon, is_agent_tab_icon,
-    is_brand_tab_icon, is_distro_tab_icon, normalize_saved_ssh_tab, normalize_tab_icon_config,
-    normalize_tab_icon_style, picked_logo_color, resolve_tab_icon, shell_display_name, shell_key,
-    shell_tab_icon, shells_for_settings, ssh_tab_icon, tab_icon_agent, tab_icon_brand,
-    tab_icon_distro, with_local_distro, with_shell_icon_style,
+    TAB_ICON_IDS, TabIconConfig, TabIconStyle, agent_icon_for, agent_tab_icon,
+    apply_tab_icon_style, built_in_shell_icon, has_local_badge, has_tab_icon, inherited_tab_icon,
+    is_agent_tab_icon, is_brand_tab_icon, is_distro_tab_icon, normalize_saved_ssh_tab,
+    normalize_tab_icon_config, normalize_tab_icon_style, picked_logo_color, resolve_tab_icon,
+    resolve_tab_icon_with_custom_agents, shell_display_name, shell_key, shell_tab_icon,
+    shells_for_settings, ssh_tab_icon, tab_icon_agent, tab_icon_brand, tab_icon_distro,
+    with_local_distro, with_shell_icon_style,
 };
 
 use super::oracle_11d2;
@@ -892,4 +896,98 @@ fn tab_from_partial(value: &serde_json::Value) -> Tab {
     tab.set_shell_name(value["shellName"].as_str().map(str::to_string));
     tab.set_distro_id(value["distroId"].as_str().map(str::to_string));
     tab
+}
+
+fn custom_agent(id: &str, icon: &str, color: &str) -> CustomAgent {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "displayName": "Custom",
+        "icon": icon,
+        "color": color
+    }))
+    .expect("custom agent")
+}
+
+#[test]
+fn resolves_agent_icons_for_builtin_extended_custom_and_unknown_agents() {
+    let custom_agents = BTreeMap::new();
+    assert_eq!(agent_icon_for("", &custom_agents), None);
+    assert_eq!(
+        agent_icon_for("claude", &custom_agents),
+        Some(icon("agent:claude", "#d97757"))
+    );
+    assert_eq!(
+        agent_icon_for("codex", &custom_agents),
+        Some(icon("agent:codex", ""))
+    );
+    assert_eq!(
+        agent_icon_for("aider", &custom_agents),
+        Some(icon("bot", ""))
+    );
+    assert_eq!(
+        agent_icon_for("agy", &custom_agents),
+        Some(icon("agent:agy", "#3186ff"))
+    );
+    assert_eq!(
+        agent_icon_for("gemini", &custom_agents),
+        Some(icon("bot", ""))
+    );
+    assert_eq!(
+        agent_icon_for("cursor", &custom_agents),
+        Some(icon("bot", ""))
+    );
+    assert_eq!(
+        agent_icon_for("unknown-agent", &custom_agents),
+        Some(icon("bot", ""))
+    );
+
+    let mut configured = BTreeMap::new();
+    let with_icon = custom_agent("my-agent", "rocket", "#aabbcc");
+    configured.insert(with_icon.id.clone(), with_icon);
+    let without_icon = custom_agent("plain-agent", "", "");
+    configured.insert(without_icon.id.clone(), without_icon);
+    assert_eq!(
+        agent_icon_for("my-agent", &configured),
+        Some(icon("rocket", "#aabbcc"))
+    );
+    assert_eq!(
+        agent_icon_for("plain-agent", &configured),
+        Some(icon("bot", ""))
+    );
+}
+
+#[test]
+fn resolve_tab_icon_with_custom_agents_handles_extended_custom_and_disabled_agents() {
+    let mut custom = BTreeMap::new();
+    let agent = custom_agent("my-agent", "rocket", "#aabbcc");
+    custom.insert(agent.id.clone(), agent);
+    let tab = tab(TabType::Terminal, Some("pwsh"));
+    assert_eq!(
+        resolve_tab_icon_with_custom_agents(&tab, &DEFAULT_TAB_ICON_CONFIG, Some("agy"), &custom),
+        Some(icon("agent:agy", "#3186ff"))
+    );
+    assert_eq!(
+        resolve_tab_icon_with_custom_agents(
+            &tab,
+            &DEFAULT_TAB_ICON_CONFIG,
+            Some("my-agent"),
+            &custom
+        ),
+        Some(icon("rocket", "#aabbcc"))
+    );
+    assert_eq!(
+        resolve_tab_icon_with_custom_agents(
+            &tab,
+            &DEFAULT_TAB_ICON_CONFIG,
+            Some("unknown-agent"),
+            &custom
+        ),
+        Some(icon("bot", ""))
+    );
+    let mut no_agents = DEFAULT_TAB_ICON_CONFIG.clone();
+    no_agents.agents = false;
+    assert_eq!(
+        resolve_tab_icon_with_custom_agents(&tab, &no_agents, Some("my-agent"), &custom),
+        Some(icon("square-chevron-right", "#3b9ae1"))
+    );
 }

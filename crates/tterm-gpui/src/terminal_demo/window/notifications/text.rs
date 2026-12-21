@@ -4,7 +4,10 @@
 //! module turns it into the same title, subtitle and text the React client
 //! builds in `describeEvent`.
 
-use tterm_core::agent_status::{AgentAnnouncementState, agent_display_name};
+use std::collections::BTreeMap;
+
+use tterm_core::agent_status::{AgentAnnouncementState, agent_display_name_with_custom};
+use tterm_core::custom_agents::CustomAgent;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::terminal_notifications::format_command_duration;
@@ -42,6 +45,7 @@ pub(crate) fn describe(
     locale: &Locale,
     tab_title: &str,
     body: &NotificationBody,
+    custom_agents: &BTreeMap<String, CustomAgent>,
 ) -> NotificationText {
     let tab_title = if tab_title.trim().is_empty() {
         DEFAULT_TITLE.to_string()
@@ -69,7 +73,7 @@ pub(crate) fn describe(
             body: translated(locale, TranslationRequest::new(keys::notifications::BELL)),
         },
         NotificationBody::Agent { agent, state } => {
-            let name = agent_display_name(agent);
+            let name = agent_display_name_with_custom(agent, custom_agents);
             let arguments = [("agent", ArgumentValue::Text(name.as_str()))];
             NotificationText {
                 title: tab_title,

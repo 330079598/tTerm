@@ -1122,6 +1122,7 @@ fn the_window_coming_back_answers_the_panes_in_sight() {
 #[test]
 fn a_program_title_leads_the_toast_and_the_tab_comes_after_it() {
     let locale = Locale::new(tterm_core::i18n::language::Language::En);
+    let empty = std::collections::BTreeMap::new();
     let text = describe(
         &locale,
         "Build shell",
@@ -1129,6 +1130,7 @@ fn a_program_title_leads_the_toast_and_the_tab_comes_after_it() {
             title: Some("Deploy".to_string()),
             body: "Finished".to_string(),
         },
+        &empty,
     );
     assert_eq!(
         text,
@@ -1148,6 +1150,7 @@ fn a_program_title_leads_the_toast_and_the_tab_comes_after_it() {
             exit_code: Some(2),
             duration_ms: 65_000.0,
         },
+        &empty,
     );
     assert_eq!(command.title, "Build shell");
     assert!(command.body.contains("cargo test"), "{}", command.body);

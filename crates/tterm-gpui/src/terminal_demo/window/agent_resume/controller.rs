@@ -13,7 +13,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui_kit::{AppContext, Context, Entity, WeakEntity};
 use tokio::sync::mpsc;
 use tterm_core::agent_status::{AgentResumeSession, AgentTrackerRegistry, parse_agent_report};
-use tterm_core::core::agent_resume::{ResumeAgent, ResumeRequest, build_resume_command};
+use tterm_core::core::agent_resume::{
+    ArgvResumeRequest, build_resume_command_for_argv, resolve_resume_argv,
+};
 use tterm_core::events::ssh::ShellIntegrationStatus;
 use tterm_core::terminal::pty::{LocalTerminalShellNameInput, local_terminal_shell_name_service};
 use tterm_terminal::session_reports::SessionReport;
@@ -82,10 +84,14 @@ impl Controller {
             config,
             registry,
         } = options;
-        let (marks, resume_enabled) = {
+        let (marks, resume_enabled, custom_agents) = {
             let settings = config.read(cx);
             let settings = settings.config();
-            (settings.command_marks, settings.resume_agent_sessions)
+            (
+                settings.command_marks,
+                settings.resume_agent_sessions,
+                settings.custom_agents.clone(),
+            )
         };
 
         let resume_pending = should_resume(restored.is_some(), may_resume, resume_enabled);
@@ -97,7 +103,8 @@ impl Controller {
         } else {
             Restore::disabled()
         };
-        let capture = Capture::new(restored, Some(registry));
+        let mut capture = Capture::new(restored, Some(registry));
+        capture.set_custom_agents(&custom_agents);
         let (backlog, reports, signal) = session.reports().attach();
         let state = Rc::new(RefCell::new(State {
             capture,
@@ -111,6 +118,7 @@ impl Controller {
             session: Arc::downgrade(&session),
             state: Rc::clone(&state),
             reports: signal,
+            config,
         };
         if core.reports_lost() {
             core.lose();
@@ -162,7 +170,7 @@ impl Controller {
 
     /// Sends the saved resume command after the user asked for it.
     pub(crate) fn resume_manually(&mut self, cx: &mut Context<Prototype>) {
-        if self.core.send(true) {
+        if self.core.send(true, cx) {
             cx.notify();
         }
     }
@@ -182,6 +190,7 @@ struct Core {
     session: Weak<Session>,
     state: Rc<RefCell<State>>,
     reports: ReportsSignal,
+    config: Entity<ConfigState>,
 }
 
 impl Core {
@@ -231,6 +240,13 @@ impl Core {
         if self.reports_lost() {
             self.lose();
         }
+        let custom_agents = cx.read_entity(&self.config, |config, _| {
+            config.config().custom_agents.clone()
+        });
+        self.state
+            .borrow_mut()
+            .capture
+            .set_custom_agents(&custom_agents);
         match report {
             SessionReport::Cwd(cwd) => {
                 self.state.borrow_mut().capture.set_cwd(cwd);
@@ -259,7 +275,7 @@ impl Core {
                     self.persist(resume, cx);
                 }
                 if self.wants_send() {
-                    let _ = self.send(false);
+                    let _ = self.send(false, cx);
                 }
             }
             SessionReport::CommandStarted => {
@@ -291,7 +307,7 @@ impl Core {
     /// Builds and sends the command through the core's validated builder.
     ///
     /// Returns whether the restore state changed, so the caller can repaint.
-    fn send(&self, by_button: bool) -> bool {
+    fn send<C: AppContext>(&self, by_button: bool, cx: &mut C) -> bool {
         let (resume, shell) = {
             let state = self.state.borrow();
             let restore = &state.restore;
@@ -326,11 +342,14 @@ impl Core {
             .clone()
             .or_else(|| self.state.borrow().capture.cwd())
             .unwrap_or_default();
-        let Some(agent) = resume_agent(&resume.agent) else {
+        let custom_agents = cx.read_entity(&self.config, |config, _| {
+            config.config().custom_agents.clone()
+        });
+        let Some(argv) = resolve_resume_argv(&resume.agent, &custom_agents) else {
             return self.fail(NoticeReason::Unsafe, false);
         };
-        let command = build_resume_command(&ResumeRequest {
-            agent,
+        let command = build_resume_command_for_argv(&ArgvResumeRequest {
+            argv: &argv,
             session_id: &resume.session_id,
             cwd: &cwd,
             shell: &shell,
@@ -469,7 +488,7 @@ fn spawn_readiness(
                         spawn_timeout(core.clone(), cx);
                     }
                     if send_now {
-                        let _ = core.send(false);
+                        let _ = core.send(false, cx);
                         let _ = prototype.update(cx, |_, cx| cx.notify());
                     }
                 }
@@ -540,17 +559,6 @@ async fn detect_local_shell(
 /// Whether a restored tab may run its saved resume command.
 pub(super) fn should_resume(restored: bool, may_resume: bool, enabled: bool) -> bool {
     restored && may_resume && enabled
-}
-
-/// Maps the saved agent name to a resume command the core builder supports.
-pub(super) fn resume_agent(agent: &str) -> Option<ResumeAgent> {
-    match agent {
-        "claude" | "claudeCode" => Some(ResumeAgent::ClaudeCode),
-        "codex" => Some(ResumeAgent::Codex),
-        "opencode" | "openCode" => Some(ResumeAgent::OpenCode),
-        "pi" => Some(ResumeAgent::Pi),
-        _ => None,
-    }
 }
 
 /// Whether bytes are a terminal reply rather than the user typing.

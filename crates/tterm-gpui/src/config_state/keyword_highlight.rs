@@ -13,9 +13,10 @@ use tterm_core::config::keyword_highlight::KeywordHighlightConfig;
 use tterm_core::config::keyword_highlight_file::normalize_persisted_highlight;
 use tterm_core::core::blocking::run_blocking;
 
+use super::ConfigState;
+use super::errors::pending_save_error;
 #[cfg(test)]
 use super::isolated_writers::echo_local_shells_writer;
-use super::{ConfigState, pending_save_error};
 
 const KEYWORD_HIGHLIGHT_SAVER_STOPPED: &str =
     "The keyword highlight saver stopped before it reported a result.";

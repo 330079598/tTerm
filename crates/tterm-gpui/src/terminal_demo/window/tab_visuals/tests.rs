@@ -7,10 +7,13 @@
 //! tab and the attention store decide the icon, the mark follows
 //! `TabAttentionDot.tsx`'s order, and a connecting strip spins.
 
+use std::collections::BTreeMap;
+
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use tterm_core::config::AppConfig;
 use tterm_core::config::tab_icons::TabIconConfig as SavedTabIconConfig;
+use tterm_core::custom_agents::CustomAgent;
 use tterm_core::events::session_log::TerminalLogStatus;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::workspace::tab::{Tab, TabType};
@@ -60,13 +63,19 @@ fn recorded(ids: &[&str]) -> TerminalLogStatus {
 
 /// The resolved icon id, or `None` while nothing shows.
 fn icon_id(tab: &Tab, config: &TabIconConfig, agent: Option<&str>) -> Option<String> {
-    icon_for(tab, config, agent).map(|(icon, _)| icon.icon)
+    icon_for(tab, config, agent, &BTreeMap::new()).map(|(icon, _)| icon.icon)
+}
+
+/// The custom agent map for an icon case with no user-defined agents.
+fn no_custom_agents() -> BTreeMap<String, CustomAgent> {
+    BTreeMap::new()
 }
 
 #[test]
 fn a_local_tab_shows_its_shells_icon() {
     let bash = tab(TabType::Terminal, Some("bash"));
-    let (icon, local_badge) = icon_for(&bash, &config(), None).expect("a shell icon");
+    let (icon, local_badge) =
+        icon_for(&bash, &config(), None, &no_custom_agents()).expect("a shell icon");
     assert_eq!(icon.icon, "logo:bash");
     assert_eq!(icon.color, "#4eaa25");
     assert!(!local_badge);
@@ -86,7 +95,7 @@ fn a_saved_shell_choice_wins_over_the_built_in_look() {
         .shells
         .insert("bash".to_string(), style("database", "#e5534b"));
     let bash = tab(TabType::Terminal, Some("bash"));
-    let (icon, _) = icon_for(&bash, &config, None).expect("a chosen icon");
+    let (icon, _) = icon_for(&bash, &config, None, &no_custom_agents()).expect("a chosen icon");
     assert_eq!(icon.icon, "database");
     assert_eq!(icon.color, "#e5534b");
 }
@@ -97,7 +106,8 @@ fn an_ssh_tab_shows_its_hosts_distribution_or_the_server_glyph() {
     assert_eq!(icon_id(&ssh, &config(), None).as_deref(), Some("server"));
 
     ssh.set_distro_id(Some("ubuntu".to_string()));
-    let (icon, local_badge) = icon_for(&ssh, &config(), None).expect("a host icon");
+    let (icon, local_badge) =
+        icon_for(&ssh, &config(), None, &no_custom_agents()).expect("a host icon");
     assert_eq!(icon.icon, "distro:ubuntu");
     assert!(!local_badge, "a remote host carries no local badge");
 }
@@ -111,7 +121,8 @@ fn a_chosen_icon_and_color_override_the_inherited_ones() {
     );
 
     local.set_icon_style(Some(style("rocket", "#ff0000")));
-    let (icon, _) = icon_for(&local, &config(), None).expect("the chosen icon");
+    let (icon, _) =
+        icon_for(&local, &config(), None, &no_custom_agents()).expect("the chosen icon");
     assert_eq!(icon.icon, "rocket");
     assert_eq!(icon.color, "#ff0000");
 }
@@ -119,7 +130,8 @@ fn a_chosen_icon_and_color_override_the_inherited_ones() {
 #[test]
 fn a_running_agent_logo_takes_over_the_inherited_icon() {
     let local = tab(TabType::Terminal, Some("bash"));
-    let (icon, _) = icon_for(&local, &config(), Some("claude")).expect("the agent logo");
+    let (icon, _) =
+        icon_for(&local, &config(), Some("claude"), &no_custom_agents()).expect("the agent logo");
     assert_eq!(icon.icon, "agent:claude");
     assert_eq!(icon.color, "#d97757");
 
@@ -144,7 +156,8 @@ fn a_running_agent_logo_takes_over_the_inherited_icon() {
 fn a_wsl_tab_badges_its_distributions_logo_as_local() {
     let mut wsl = tab(TabType::Terminal, Some("wsl"));
     wsl.set_distro_id(Some("ubuntu".to_string()));
-    let (icon, local_badge) = icon_for(&wsl, &config(), None).expect("a distro icon");
+    let (icon, local_badge) =
+        icon_for(&wsl, &config(), None, &no_custom_agents()).expect("a distro icon");
     assert_eq!(icon.icon, "distro:ubuntu");
     assert!(local_badge);
 }
@@ -154,9 +167,9 @@ fn turning_tab_icons_off_hides_every_icon() {
     let mut off = config();
     off.enabled = false;
     let local = tab(TabType::Terminal, Some("bash"));
-    assert!(icon_for(&local, &off, None).is_none());
+    assert!(icon_for(&local, &off, None, &no_custom_agents()).is_none());
     let ssh = tab(TabType::Ssh, None);
-    assert!(icon_for(&ssh, &off, None).is_none());
+    assert!(icon_for(&ssh, &off, None, &no_custom_agents()).is_none());
 }
 
 /// Renders a frame and answers whether `selector` was drawn.

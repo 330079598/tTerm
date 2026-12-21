@@ -85,6 +85,7 @@ fn all_default_and_normalized_fields_match_the_platform_oracle() {
         json!(limits::DEFAULT_SFTP_DELETE_COMMAND_THRESHOLD);
     expected["sftp_max_concurrent_transfers"] = json!(2);
     expected["sftp_transfer_direction_preference"] = json!("balanced");
+    expected["custom_agents"] = json!({});
     if !cfg!(windows) {
         expected["secret_storage_mode"] = json!("hybrid");
     }

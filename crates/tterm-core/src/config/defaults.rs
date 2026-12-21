@@ -348,6 +348,7 @@ impl Default for AppConfig {
             notify_agent_waiting: true,
             notify_agent_done: true,
             agent_config_dirs: Default::default(),
+            custom_agents: std::collections::BTreeMap::new(),
             bell_notify: false,
             toast_max_visible: default_toast_max_visible(),
             notify_sound: true,

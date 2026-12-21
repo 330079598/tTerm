@@ -20,10 +20,16 @@ const OPENCODE: &[u8] = simple_icon!("M22 24H2V0h20zM17 4.8H7v14.4h10z");
 /// `pi`'s mark.
 const PI: &[u8] = simple_icon!("M0 0v24h6v-6h6v-6H6V6h6v6h6V0Zm18 12v12h6V12Z");
 
+/// `agy`'s mark (official Google Antigravity arch).
+const AGY: &[u8] = simple_icon!(
+    "M20.545 21.281C21.723 22.165 23.491 21.576 21.871 19.955C17.009 15.241 18.04 2.277 12 2.277C5.96 2.277 6.991 15.241 2.129 19.955C0.362 21.723 2.277 22.165 3.455 21.281C8.022 18.188 7.728 12.737 12 12.737C16.272 12.737 15.978 18.188 20.545 21.281Z"
+);
+
 /// Every agent logo by the id its `agent:` tab icon uses.
 pub(super) const LOGOS: &[(&str, &[u8])] = &[
     ("claude", CLAUDE),
     ("codex", CODEX),
     ("opencode", OPENCODE),
     ("pi", PI),
+    ("agy", AGY),
 ];

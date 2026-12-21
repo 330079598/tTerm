@@ -34,6 +34,8 @@ pub mod config;
 pub mod connection_context;
 /// The connection launcher's client-side models.
 pub mod connections;
+/// User-defined AI coding agents and their validation.
+pub mod custom_agents;
 
 /// Cross-cutting services shared by the clients, such as the blocking worker.
 pub mod core;

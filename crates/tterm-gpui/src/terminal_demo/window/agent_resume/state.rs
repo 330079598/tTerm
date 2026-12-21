@@ -4,6 +4,7 @@
 //! report becomes the tab's saved resume record, and when a restored tab has
 //! seen enough of a new shell to receive the command built for it.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use tterm_core::agent_status::{
     AgentReport, AgentReportState, AgentResumeSession, AgentTracker, AgentTrackerCallbacks,
     AgentTrackerRegistry,
 };
+use tterm_core::custom_agents::CustomAgent;
 
 /// How long a restored tab waits for a fresh prompt before offering the
 /// manual button.
@@ -226,6 +228,12 @@ impl Capture {
     #[cfg(test)]
     pub(super) fn saved(&self) -> Option<&AgentResumeSession> {
         self.saved.as_ref()
+    }
+
+    /// Applies the configured custom agents so their hooks, stops and resume
+    /// arguments take effect in this tab.
+    pub(super) fn set_custom_agents(&mut self, custom_agents: &BTreeMap<String, CustomAgent>) {
+        self.tracker.set_custom_agents(custom_agents);
     }
 
     /// Records the directory the live shell reported.

@@ -1,5 +1,7 @@
-# Decode only top-level session_id and cwd, after validating the entire JSON.
-# LC_ALL=C makes percent encoding use UTF-8 bytes on every host.
+# Decode only top-level session metadata and cwd, after validating the entire JSON.
+# Antigravity CLI reports rootConversationId (preferred) or conversationId
+# instead of session_id. LC_ALL=C makes percent encoding use UTF-8 bytes on
+# every host.
 function fail() { bad = 1; return "" }
 function ws() { while (substr(text, pos, 1) ~ /[ \t\r\n]/ && pos <= length(text)) pos++ }
 function hex4(    i,c,n) {
@@ -64,6 +66,8 @@ function value(depth,    c,key,v,start,kind) {
             ws(); start = substr(text, pos, 1); v = value(depth+1)
             if (depth == 0 && kind == "{") {
                 if (key == "session_id") { if (seen_sid++) return fail(); if (start == "\"") sid = v }
+                if (key == "rootConversationId") { if (seen_root++) return fail(); if (start == "\"") root_sid = v }
+                if (key == "conversationId") { if (seen_conv++) return fail(); if (start == "\"") conv_sid = v }
                 if (key == "cwd") { if (seen_cwd++) return fail(); if (start == "\"") cwd = v }
             }
             ws(); c = substr(text, pos++, 1)
@@ -84,6 +88,8 @@ END {
     if (substr(text, pos, 1) != "{") bad = 1
     value(0); ws()
     if (bad || pos <= length(text)) { print ";"; exit }
+    if (sid == "") sid = root_sid
+    if (sid == "") sid = conv_sid
     if (sid !~ /^[A-Za-z0-9-]+$/ || length(sid) > 64) sid = ""
     if (length(cwd) > 16384 || cwd ~ /[\001-\037\177]/ || cwd ~ /\302[\200-\237]/) cwd = ""
     for (i = 1; i < 256; i++) bytes[sprintf("%c", i)] = i

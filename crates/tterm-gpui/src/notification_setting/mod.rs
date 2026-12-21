@@ -14,12 +14,18 @@
 
 pub(crate) mod agent_row;
 mod agent_section;
+mod agents;
 mod backend;
+mod custom_agent_actions;
+pub(crate) mod custom_agent_editor;
+mod custom_agent_editor_view;
 mod layout;
 mod sound_row;
 mod values;
 mod view;
 
+#[cfg(test)]
+mod custom_agent_tests;
 #[cfg(test)]
 mod tests;
 
@@ -30,7 +36,7 @@ use std::sync::Arc;
 use gpui_kit::{
     App, Context, Entity, FocusHandle, Subscription, Window, component::input::InputState,
 };
-use tterm_core::agent_integration::{Agent, AgentIntegrationStatus};
+use tterm_core::agent_integration::AgentIntegrationStatus;
 use tterm_core::config::limits::{NOTIFICATION_SOUND_NAMES, NOTIFY_COMMAND_MIN_SECS_RANGE};
 use tterm_core::config::notification_file::NotificationSettingsEdit;
 use tterm_core::i18n::keys;
@@ -41,6 +47,7 @@ use tterm_core::terminal_notifications::{LocalShellMarkConfig, local_shells_mark
 use tterm_ui::tokens::theme::Theme;
 
 use crate::config_state::ConfigState;
+use crate::config_state::custom_agents::CustomAgentsChanged;
 use crate::locale::Locale;
 
 use self::agent_section::AgentIntegrationSection;
@@ -48,6 +55,7 @@ use self::backend::{
     AgentIntegrationBackend, LiveAgentIntegrationBackend, LiveNotificationBackend,
     NotificationBackend, OfflineNotificationBackend, OpenTerminalSettings,
 };
+use self::custom_agent_editor::CustomAgentEditorState;
 use self::sound_row::NotificationSoundRow;
 use self::values::{CUSTOM_SOUND, NotificationValues, is_system_sound, platform};
 
@@ -90,8 +98,12 @@ pub(crate) struct NotificationSetting {
     busy_agent: Option<String>,
     /// The agent key whose "what is added" panel is open.
     expanded_agent: Option<String>,
+    /// The agent key whose protocol snippet was just copied.
+    copied_agent: Option<String>,
     saving: bool,
     error: Option<String>,
+    /// The open custom-agent add/edit draft, if any.
+    custom_agent_editor: Option<CustomAgentEditorState>,
     open: bool,
     on_open_terminal_settings: Option<OpenTerminalSettings>,
     sound_row: NotificationSoundRow,
@@ -154,6 +166,11 @@ impl NotificationSetting {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&config, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&config, |this, _, _: &CustomAgentsChanged, cx| {
+            this.refresh_agents(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe(&locale, |_, _, cx| cx.notify()).detach();
         let runtime = config.read(cx).runtime().clone();
         let synced_min_secs = config.read(cx).config().notify_command_min_secs;
@@ -168,8 +185,10 @@ impl NotificationSetting {
             agent_statuses: Vec::new(),
             busy_agent: None,
             expanded_agent: None,
+            copied_agent: None,
             saving: false,
             error: None,
+            custom_agent_editor: None,
             open: false,
             on_open_terminal_settings: None,
             sound_row: NotificationSoundRow::new(cx),
@@ -242,6 +261,11 @@ impl NotificationSetting {
     /// Whether a write the page started is still in flight.
     pub(crate) fn is_saving(&self) -> bool {
         self.saving
+    }
+
+    /// The open custom-agent draft, if the inline editor is showing.
+    pub(crate) fn custom_agent_editor(&self) -> Option<&CustomAgentEditorState> {
+        self.custom_agent_editor.as_ref()
     }
 
     /// The agent key whose install or removal is in flight.
@@ -351,23 +375,6 @@ impl NotificationSetting {
             async move { backend.permission().await },
             |this, result, cx| {
                 this.permission = result.ok();
-                cx.notify();
-            },
-        );
-    }
-
-    /// Reads every agent's status again; the settings file or the agent's own
-    /// config may have been edited since the page opened.
-    pub(crate) fn refresh_agents(&mut self, cx: &mut Context<Self>) {
-        let backend = Arc::clone(&self.agents);
-        self.run_backend(
-            cx,
-            async move { backend.statuses().await },
-            |this, result, cx| {
-                match result {
-                    Ok(statuses) => this.agent_statuses = statuses,
-                    Err(message) => this.error = Some(message),
-                }
                 cx.notify();
             },
         );
@@ -553,111 +560,6 @@ impl NotificationSetting {
         if let Some(callback) = &self.on_open_terminal_settings {
             callback(window, cx);
         }
-    }
-
-    /// Installs or removes one agent's hooks.
-    pub(crate) fn change_agent(&mut self, agent: Agent, install: bool, cx: &mut Context<Self>) {
-        if self.busy_agent.is_some() {
-            return;
-        }
-        self.busy_agent = Some(agent.key().to_string());
-        self.error = None;
-        cx.notify();
-        let backend = Arc::clone(&self.agents);
-        let failed = self.text(
-            cx,
-            if install {
-                keys::notifications::AGENTS_INSTALL_FAILED
-            } else {
-                keys::notifications::AGENTS_UNINSTALL_FAILED
-            },
-        );
-        self.run_backend(
-            cx,
-            async move { backend.change(agent, install).await },
-            move |this, result, cx| {
-                this.busy_agent = None;
-                match result {
-                    Ok(status) => match this
-                        .agent_statuses
-                        .iter_mut()
-                        .find(|existing| existing.agent == status.agent)
-                    {
-                        Some(existing) => *existing = status,
-                        None => this.agent_statuses.push(status),
-                    },
-                    Err(message) => this.error = Some(format!("{failed}: {message}")),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    /// Asks for an agent's config directory and saves it.
-    pub(crate) fn choose_agent_dir(
-        &mut self,
-        agent: Agent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let prompt = self.text(cx, keys::notifications::AGENTS_CHOOSE_CONFIG_DIR);
-        let receiver = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(prompt.into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let selected = match receiver.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                _ => None,
-            };
-            let _ = this.update(cx, |this, cx| this.set_agent_dir(agent, selected, cx));
-        })
-        .detach();
-    }
-
-    /// Saves the directory a picker returned for one agent.
-    fn set_agent_dir(&mut self, agent: Agent, selected: Option<PathBuf>, cx: &mut Context<Self>) {
-        let Some(path) = selected else {
-            return;
-        };
-        let mut dirs = self.config.read(cx).config().agent_config_dirs.clone();
-        dirs.insert(agent.key().to_string(), path.to_string_lossy().into_owned());
-        self.save_edit(
-            NotificationSettingsEdit {
-                agent_config_dirs: Some(dirs),
-                ..NotificationSettingsEdit::default()
-            },
-            cx,
-        );
-    }
-
-    /// Drops an agent's chosen config directory, which returns it to the
-    /// environment variable or the default.
-    pub(crate) fn reset_agent_dir(&mut self, agent: Agent, cx: &mut Context<Self>) {
-        let mut dirs = self.config.read(cx).config().agent_config_dirs.clone();
-        if dirs.remove(agent.key()).is_none() {
-            return;
-        }
-        self.save_edit(
-            NotificationSettingsEdit {
-                agent_config_dirs: Some(dirs),
-                ..NotificationSettingsEdit::default()
-            },
-            cx,
-        );
-    }
-
-    /// Opens or closes one agent's "what is added" panel.
-    pub(crate) fn toggle_agent_preview(&mut self, agent: Agent, cx: &mut Context<Self>) {
-        let key = agent.key().to_string();
-        self.expanded_agent = if self.expanded_agent.as_deref() == Some(key.as_str()) {
-            None
-        } else {
-            Some(key)
-        };
-        cx.notify();
     }
 
     /// Runs a backend future on the shared runtime and hands its result back on

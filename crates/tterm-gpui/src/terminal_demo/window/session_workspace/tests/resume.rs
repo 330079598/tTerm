@@ -1,11 +1,13 @@
 //! Restoring the agent-resume record a saved tab carries.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use gpui_kit::{TestAppContext, VisualTestContext};
 use tterm_core::agent_status::AgentResumeSession;
 use tterm_core::config::AppConfig;
+use tterm_core::custom_agents::CustomAgent;
 use tterm_core::session_restore::workspace::{WorkspaceLoad, WorkspaceSnapshot};
 use tterm_core::workspace::tab::Tab;
 
@@ -159,6 +161,7 @@ fn open_window_with_snapshot_writes(
         Box::pin(async { Ok(()) })
     });
     let geometry_queue = SaveQueue::start(handle, Arc::new(|_| Ok(())));
+    let restore = matches!(&load, WorkspaceLoad::Readable { .. });
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -171,7 +174,7 @@ fn open_window_with_snapshot_writes(
             StartupWorkspace {
                 load,
                 persistence,
-                restore: false,
+                restore,
                 legacy: Default::default(),
                 defer_ssh: false,
             },
@@ -372,4 +375,207 @@ fn restored_opencode_and_pi_tabs_keep_and_hand_off_their_resume_records(cx: &mut
         );
         window.remove_window();
     });
+}
+
+fn custom_agent_for_resume() -> (BTreeMap<String, CustomAgent>, AppConfig) {
+    let custom: CustomAgent = serde_json::from_value(serde_json::json!({
+        "id": "my-agent",
+        "displayName": "My Agent",
+        "preferReportCwd": true,
+        "resumeArgv": ["my-agent", "--resume", "{session}"]
+    }))
+    .expect("custom agent");
+    let custom_agents = BTreeMap::from([(custom.id.clone(), custom)]);
+    let config = AppConfig {
+        resume_agent_sessions: true,
+        command_marks: false,
+        local_unix_shell_integration: false,
+        custom_agents: custom_agents.clone(),
+        ..AppConfig::default()
+    };
+    (custom_agents, config)
+}
+
+fn live_custom_agent_resume_snapshot(
+    cx: &mut TestAppContext,
+    config: AppConfig,
+    resume: &AgentResumeSession,
+) -> WorkspaceSnapshot {
+    let LiveWindow {
+        runtime,
+        root,
+        visual,
+        snapshots,
+        notifications,
+    } = open_window_with_snapshot_writes(cx, WorkspaceLoad::Empty, config);
+    let (session, tab_id) = visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        let active = workspace.tabs.active();
+        (
+            active
+                .binding
+                .as_ref()
+                .and_then(|binding| binding.session())
+                .expect("the startup session"),
+            active.saved_id().to_string(),
+        )
+    });
+    session
+        .reports()
+        .observe(b"\x1b]777;tterm-agent;my-agent;processing;sess-custom-1;direct;%2Fwork\x07");
+    wait_for_write(visual, &notifications);
+    assert_eq!(
+        visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
+        Some(resume.clone())
+    );
+    let saved = {
+        let snapshots = snapshots.lock().expect("snapshots");
+        let latest = snapshots.last().expect("saved snapshot");
+        assert_eq!(
+            saved_resume(latest, &tab_id),
+            Some(serde_json::to_value(resume).expect("resume json"))
+        );
+        latest.clone()
+    };
+    visual.update(|window, _| window.remove_window());
+    drop(runtime);
+    saved
+}
+
+fn custom_agent_resume_line(
+    custom_agents: &BTreeMap<String, CustomAgent>,
+    session_id: &str,
+    cwd: &str,
+) -> String {
+    use tterm_core::core::agent_resume::{
+        ArgvResumeRequest, build_resume_command_for_argv, resolve_resume_argv,
+    };
+    use tterm_core::terminal::pty::{
+        LocalTerminalShellNameInput, local_terminal_shell_name_service,
+    };
+
+    let shell = local_terminal_shell_name_service(LocalTerminalShellNameInput {
+        shell: Some("auto".to_string()),
+        custom_path: None,
+    });
+    let argv = resolve_resume_argv("my-agent", custom_agents).expect("custom agent argv");
+    shell
+        .as_deref()
+        .and_then(|shell| {
+            build_resume_command_for_argv(&ArgvResumeRequest {
+                argv: &argv,
+                session_id,
+                cwd,
+                shell,
+            })
+        })
+        .map(|command| format!("{command}\r"))
+        .expect("a supported shell for the test")
+}
+
+fn assert_custom_agent_restart_resumes(
+    cx: &mut TestAppContext,
+    config: AppConfig,
+    snapshot: WorkspaceSnapshot,
+    resume: &AgentResumeSession,
+    custom_agents: &BTreeMap<String, CustomAgent>,
+) {
+    use std::time::Instant;
+
+    let load = WorkspaceLoad::Readable {
+        snapshot,
+        can_save: true,
+    };
+    let LiveWindow {
+        runtime: _runtime,
+        root,
+        visual,
+        snapshots: _snapshots,
+        notifications: _notifications,
+    } = open_window_with_snapshot_writes(cx, load, config);
+    let (session, internal_id) = visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        let active = workspace.tabs.active();
+        let controller = active
+            .agent_resume_controller
+            .as_ref()
+            .expect("the restored record is handed to the resume controller");
+        assert_eq!(controller.restored_session(), Some(resume.clone()));
+        (
+            active
+                .binding
+                .as_ref()
+                .and_then(|binding| binding.session())
+                .expect("the restored session"),
+            workspace.tabs.active_id(),
+        )
+    });
+
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&observed);
+    let _observer = session.add_input_observer(Arc::new(move |bytes: &[u8]| {
+        recorded
+            .lock()
+            .expect("input observer")
+            .extend_from_slice(bytes);
+    }));
+
+    let expected = custom_agent_resume_line(custom_agents, "sess-custom-1", "/work");
+    #[cfg(not(windows))]
+    assert_eq!(
+        expected,
+        "cd -- '/work' && my-agent '--resume' 'sess-custom-1'\r"
+    );
+
+    let mut manual = false;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        visual.run_until_parked();
+        if !observed.lock().expect("input observer").is_empty() {
+            break;
+        }
+        let notice = visual.update(|_, cx| {
+            root.read(cx)
+                .tabs
+                .active()
+                .agent_resume_controller
+                .as_ref()
+                .and_then(|controller| controller.notice())
+        });
+        if !manual && notice.is_some_and(|notice| notice.enabled) {
+            visual.update(|_, cx| {
+                root.update(cx, |workspace, cx| {
+                    if let Some(controller) = workspace
+                        .tabs
+                        .get_mut(internal_id)
+                        .and_then(|tab| tab.agent_resume_controller.as_mut())
+                    {
+                        controller.resume_manually(cx);
+                    }
+                });
+            });
+            manual = true;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the resume command was not written into the restored shell"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        String::from_utf8(observed.lock().expect("input observer").clone()).expect("UTF-8"),
+        expected
+    );
+}
+
+#[gpui_kit::test]
+fn custom_agent_report_persists_and_restart_resumes_with_its_argv(cx: &mut TestAppContext) {
+    let (custom_agents, config) = custom_agent_for_resume();
+    let resume = AgentResumeSession {
+        agent: "my-agent".to_string(),
+        session_id: "sess-custom-1".to_string(),
+        cwd: Some("/work".to_string()),
+    };
+    let snapshot = live_custom_agent_resume_snapshot(cx, config.clone(), &resume);
+    assert_custom_agent_restart_resumes(cx, config, snapshot, &resume, &custom_agents);
 }

@@ -172,23 +172,31 @@ fn parse_metadata(input: &[u8]) -> HookMetadata {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(input) else {
         return HookMetadata::default();
     };
-    let session = value
-        .get("session_id")
-        .and_then(|value| value.as_str())
-        .filter(|session| {
-            !session.is_empty()
-                && session.len() <= 64
-                && session
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-        })
-        .map(str::to_string);
+    let session = session_from_metadata(&value);
     let cwd = value
         .get("cwd")
         .and_then(|value| value.as_str())
         .filter(|cwd| !cwd.is_empty() && cwd.len() <= 16384 && !cwd.chars().any(char::is_control))
         .map(str::to_string);
     HookMetadata { session, cwd }
+}
+
+/// Reads the first non-empty session key, preferring `session_id` and
+/// falling back to Antigravity CLI's conversation ids.
+fn session_from_metadata(value: &serde_json::Value) -> Option<String> {
+    for key in ["session_id", "rootConversationId", "conversationId"] {
+        if let Some(session) = value.get(key).and_then(|value| value.as_str())
+            && !session.is_empty()
+        {
+            return (!session.is_empty()
+                && session.len() <= 64
+                && session
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+            .then(|| session.to_string());
+        }
+    }
+    None
 }
 
 /// What may go into the report: the frontend reads only these.

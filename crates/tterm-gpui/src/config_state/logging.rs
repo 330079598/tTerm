@@ -20,9 +20,10 @@ use tterm_core::config::logging_file::LoggingSettingsEdit;
 use tterm_core::core::blocking::run_blocking;
 use tterm_core::session_log::LogContext;
 
+use super::ConfigState;
+use super::errors::pending_save_error;
 #[cfg(test)]
 use super::isolated_writers::echo_local_shells_writer;
-use super::{ConfigState, pending_save_error};
 
 const LOGGING_SETTINGS_SAVER_STOPPED: &str =
     "The Logging settings saver stopped before it reported a result.";

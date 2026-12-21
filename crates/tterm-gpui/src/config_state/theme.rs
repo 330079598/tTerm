@@ -6,7 +6,8 @@ use gpui_kit::{Context, Task};
 use tterm_core::config::theme_file::ThemeSettings;
 use tterm_core::core::blocking::run_blocking;
 
-use super::{ConfigState, ThemeChanged, pending_save_error};
+use super::errors::pending_save_error;
+use super::{ConfigState, ThemeChanged};
 
 impl ConfigState {
     /// Saves the built-in theme fields as one configuration edit.

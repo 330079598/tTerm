@@ -1,6 +1,7 @@
 //! Tab icons and icon settings, from `src/lib/tabIcons.ts`.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
@@ -8,6 +9,7 @@ use regress::{Flags, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::custom_agents::CustomAgent;
 use crate::distro::{DistroId, is_distro_id};
 use crate::workspace::pane_templates::js_trim;
 use crate::workspace::tab::{Tab, TabType, is_session_tab};
@@ -393,6 +395,32 @@ pub fn agent_tab_icon(agent: &str) -> Option<ResolvedTabIcon> {
     Some(resolved(&format!("agent:{agent}"), color))
 }
 
+/// The icon a tab shows for any agent that reports through OSC 777, including
+/// extended built-ins, configured custom agents and unknown agents (bot).
+pub fn agent_icon_for(
+    agent: &str,
+    custom_agents: &BTreeMap<String, CustomAgent>,
+) -> Option<ResolvedTabIcon> {
+    if agent.is_empty() {
+        return None;
+    }
+    if let Some(icon) = agent_tab_icon(agent) {
+        return Some(icon);
+    }
+    if agent == "agy" {
+        return Some(resolved("agent:agy", "#3186ff"));
+    }
+    if let Some(custom) = custom_agents.get(agent) {
+        let icon = if custom.icon.is_empty() {
+            "bot"
+        } else {
+            custom.icon.as_str()
+        };
+        return Some(resolved(icon, &custom.color));
+    }
+    Some(resolved("bot", ""))
+}
+
 /// The color a logo brings when picked.
 pub fn picked_logo_color(icon: &str) -> Option<String> {
     if is_brand_tab_icon(icon) {
@@ -488,6 +516,24 @@ pub fn resolve_tab_icon(
         .filter(|agent| !agent.is_empty())
         .filter(|_| config.agents)
         .and_then(agent_tab_icon);
+    let base = agent_icon.unwrap_or_else(|| inherited_tab_icon(tab, config));
+    Some(apply_tab_icon_style(&base, tab.icon_style.as_ref()))
+}
+
+/// Like [`resolve_tab_icon`], with extended built-in and custom agent icons.
+pub fn resolve_tab_icon_with_custom_agents(
+    tab: &Tab,
+    config: &TabIconConfig,
+    agent: Option<&str>,
+    custom_agents: &BTreeMap<String, CustomAgent>,
+) -> Option<ResolvedTabIcon> {
+    if !has_tab_icon(tab) || !config.enabled {
+        return None;
+    }
+    let agent_icon = agent
+        .filter(|agent| !agent.is_empty())
+        .filter(|_| config.agents)
+        .and_then(|agent| agent_icon_for(agent, custom_agents));
     let base = agent_icon.unwrap_or_else(|| inherited_tab_icon(tab, config));
     Some(apply_tab_icon_style(&base, tab.icon_style.as_ref()))
 }

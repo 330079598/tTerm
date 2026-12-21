@@ -122,6 +122,20 @@ fn every_agent_logo_is_a_self_contained_svg() {
 }
 
 #[test]
+fn antigravity_logo_is_a_self_contained_svg() {
+    let renderer = SvgRenderer::new(Arc::new(()));
+    let bytes = agent_logo_bytes("agy").expect("agy has a logo");
+    assert_svg("agy", bytes);
+    assert_parses(&renderer, "agy", bytes);
+    assert!(
+        std::str::from_utf8(bytes)
+            .expect("UTF-8")
+            .contains("fill=\"currentColor\""),
+        "agy draws in the tab's color"
+    );
+}
+
+#[test]
 fn every_brand_logo_is_a_self_contained_svg() {
     let renderer = SvgRenderer::new(Arc::new(()));
     assert_eq!(BRAND_IDS.len(), 25, "every brand is checked");

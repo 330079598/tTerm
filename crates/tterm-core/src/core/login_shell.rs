@@ -26,20 +26,20 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// `name` as an interactive login shell sets it; asked once per run.
 #[cfg(unix)]
-pub fn variable(name: &'static str) -> Option<String> {
-    static CACHE: OnceLock<Mutex<HashMap<&'static str, Option<String>>>> = OnceLock::new();
+pub fn variable(name: &str) -> Option<String> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(value) = cache.lock().ok()?.get(name) {
         return value.clone();
     }
     let value = read_variable(name);
-    cache.lock().ok()?.insert(name, value.clone());
+    cache.lock().ok()?.insert(name.to_string(), value.clone());
     value
 }
 
 /// Windows programs inherit what the user sets; there are no startup files.
 #[cfg(not(unix))]
-pub fn variable(_name: &'static str) -> Option<String> {
+pub fn variable(_name: &str) -> Option<String> {
     None
 }
 

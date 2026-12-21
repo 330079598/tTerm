@@ -25,5 +25,10 @@ fn main() {
     if let Some(code) = tterm_core::system_integration::run_installer_request() {
         std::process::exit(code);
     }
+    // An agent's hook starts this executable to report over OSC 777, so it
+    // must answer before any window, database or single-instance lock exists.
+    if let Some(code) = tterm_core::agent_integration::cli_report::run_helper_if_requested() {
+        std::process::exit(code);
+    }
     tterm_gpui::terminal_demo::run();
 }

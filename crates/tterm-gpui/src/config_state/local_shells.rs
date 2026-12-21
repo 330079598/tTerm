@@ -9,7 +9,8 @@ use tterm_core::core::blocking::run_blocking;
 use tterm_core::terminal::pty::TerminalShellProfile;
 use tterm_core::workspace::local_shells::types::LocalShellChoice;
 
-use super::{ConfigState, LocalShellsChanged, pending_save_error};
+use super::errors::pending_save_error;
+use super::{ConfigState, LocalShellsChanged};
 
 const LOCAL_SHELL_SAVER_STOPPED: &str =
     "The local shell saver stopped before it reported a result.";

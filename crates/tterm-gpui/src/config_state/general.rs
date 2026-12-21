@@ -15,9 +15,10 @@ use tterm_core::core::blocking::run_blocking;
 use tterm_core::i18n::language::Language;
 use tterm_core::sftp::view::transfer::TransferDirectionPreference;
 
+use super::ConfigState;
+use super::errors::pending_save_error;
 #[cfg(test)]
 use super::isolated_writers::echo_local_shells_writer;
-use super::{ConfigState, pending_save_error};
 
 const GENERAL_SETTINGS_SAVER_STOPPED: &str =
     "The General settings saver stopped before it reported a result.";

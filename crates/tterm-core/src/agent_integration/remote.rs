@@ -8,8 +8,12 @@
 //! rewritten in place, which also writes a symlinked settings file (dotfile
 //! managers) through its link. A settings file's previous text is kept
 //! beside it as `<name>.tterm-bak` first, as on this computer.
+//!
+//! Manual agents are not listed for remote installation: they have no hooks
+//! or plugin file to install on the server, and their protocol snippet is
+//! shown locally instead.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,17 +23,17 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::StatusCode;
 use tokio::io::AsyncWriteExt;
 
-use crate::agent_integration::AGENTS;
-use crate::agent_integration::Agent;
 use crate::agent_integration::AgentIntegrationStatus;
-use crate::agent_integration::AgentSpec;
 use crate::agent_integration::ConfigSource;
-use crate::agent_integration::Integration;
 use crate::agent_integration::IntegrationState;
-use crate::agent_integration::Location;
 use crate::agent_integration::json;
 use crate::agent_integration::json::Object;
+use crate::agent_integration::registry::AgentSpec;
+use crate::agent_integration::registry::Integration;
+use crate::agent_integration::registry::find_spec;
+use crate::agent_integration::registry::specs;
 use crate::agent_integration::status_of;
+use crate::custom_agents::CustomAgent;
 use crate::sftp::internal::exec::RemoteScript;
 
 /// Bounds reading the host's environment: a login shell that takes longer
@@ -53,12 +57,13 @@ const NO_HOME: &str = "The server did not say where its home directory is. \
 
 /// The variables in `env` output that the config directories depend on;
 /// the login shell's values win over those `sh` got.
-fn parse_env(output: &str) -> HashMap<String, String> {
-    let wanted: Vec<&str> = AGENTS
-        .iter()
-        .map(|agent| agent.spec().variable)
-        .chain(["HOME"])
-        .collect();
+fn parse_env(output: &str, specs: &[AgentSpec]) -> HashMap<String, String> {
+    let mut wanted: Vec<&str> = vec!["HOME"];
+    for spec in specs {
+        if !spec.variable.is_empty() && !wanted.contains(&spec.variable.as_str()) {
+            wanted.push(&spec.variable);
+        }
+    }
     let mut env = HashMap::new();
     for line in output.lines() {
         if line.trim_end() == LOGIN_MARKER {
@@ -73,7 +78,7 @@ fn parse_env(output: &str) -> HashMap<String, String> {
     env
 }
 
-fn join(base: &str, parts: &[&str]) -> String {
+fn join(base: &str, parts: &[String]) -> String {
     parts
         .iter()
         .fold(base.trim_end_matches('/').to_string(), |path, part| {
@@ -85,35 +90,43 @@ fn join(base: &str, parts: &[&str]) -> String {
 /// directory), else its default under the home directory.
 fn config_dir(spec: &AgentSpec, env: &HashMap<String, String>) -> Option<(String, ConfigSource)> {
     let home = env.get("HOME").filter(|home| home.starts_with('/'));
-    let from_variable = env
-        .get(spec.variable)
-        .map(|dir| dir.trim())
-        .and_then(|dir| match dir.strip_prefix('~') {
-            Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-                home.map(|home| join(home, &[]) + rest)
-            }
-            _ => Some(dir.to_string()),
-        })
-        .filter(|dir| dir.starts_with('/'));
-    if let Some(dir) = from_variable {
-        return Some((join(&dir, spec.under_variable), ConfigSource::Environment));
+    let from_variable = if spec.variable.is_empty() {
+        None
+    } else {
+        env.get(&spec.variable)
     }
-    home.map(|home| (join(home, spec.default_dir), ConfigSource::Default))
+    .map(|dir| dir.trim())
+    .and_then(|dir| match dir.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            home.map(|home| join(home, &[]) + rest)
+        }
+        _ => Some(dir.to_string()),
+    })
+    .filter(|dir| dir.starts_with('/'));
+    if let Some(dir) = from_variable {
+        return Some((join(&dir, &spec.under_variable), ConfigSource::Environment));
+    }
+    home.map(|home| (join(home, &spec.default_dir), ConfigSource::Default))
 }
 
 fn target_path(spec: &AgentSpec, dir: &str) -> String {
     match &spec.integration {
-        Integration::Hooks(hooks) => join(dir, &[hooks.file]),
-        Integration::Plugin(plugin) => join(dir, plugin.path),
+        Integration::Hooks(hooks) => join(dir, std::slice::from_ref(&hooks.file)),
+        Integration::Plugin(plugin) => join(dir, &plugin.path),
+        Integration::Manual => dir.to_string(),
     }
 }
 
 /// What the file at `path` holding `text` (none when missing) means.
 fn state_of(spec: &AgentSpec, text: Option<&str>, path: &str) -> Result<IntegrationState, String> {
     match (&spec.integration, text) {
-        (Integration::Hooks(hooks), _) => Ok(hooks.state(&settings_of(text, path)?)),
+        (Integration::Hooks(hooks), _) => {
+            let settings = settings_of(text, path)?;
+            hooks.state(&settings)
+        }
         (Integration::Plugin(_), None) => Ok(IntegrationState::NotInstalled),
         (Integration::Plugin(plugin), Some(text)) => plugin.state_of(text, path),
+        (Integration::Manual, _) => Ok(IntegrationState::NotInstalled),
     }
 }
 
@@ -123,7 +136,10 @@ fn settings_of(text: Option<&str>, path: &str) -> Result<Object, String> {
 }
 
 /// Reads the variables the config directories depend on.
-async fn read_env<H: Handler>(ssh: &Handle<H>) -> Result<HashMap<String, String>, String> {
+async fn read_env<H: Handler>(
+    ssh: &Handle<H>,
+    specs: &[AgentSpec],
+) -> Result<HashMap<String, String>, String> {
     let mut script = RemoteScript::start(ssh, ENV_SCRIPT).await?;
     let deadline = tokio::time::Instant::now() + ENV_TIMEOUT;
     let mut output = Vec::new();
@@ -140,7 +156,7 @@ async fn read_env<H: Handler>(ssh: &Handle<H>) -> Result<HashMap<String, String>
             }
         }
     }
-    Ok(parse_env(&String::from_utf8_lossy(&output)))
+    Ok(parse_env(&String::from_utf8_lossy(&output), specs))
 }
 
 fn is_missing(error: &SftpError) -> bool {
@@ -214,11 +230,11 @@ async fn write_settings(
 async fn status(
     sftp: &SftpSession,
     env: &HashMap<String, String>,
-    agent: Agent,
+    spec: &AgentSpec,
 ) -> AgentIntegrationStatus {
-    let spec = agent.spec().for_remote();
+    let spec = spec.clone().for_remote();
     let Some((dir, source)) = config_dir(&spec, env) else {
-        return status_of(agent, &spec, None, Err(NO_HOME.to_string()), false);
+        return status_of(&spec, None, Err(NO_HOME.to_string()), false);
     };
     let path = target_path(&spec, &dir);
     let state = match read_text(sftp, &path).await {
@@ -226,17 +242,17 @@ async fn status(
         Err(error) => Err(error),
     };
     let detected = is_dir(sftp, &dir).await;
-    let location = Location { dir, path, source };
-    status_of(agent, &spec, Some(location), state, detected)
+    let location = crate::agent_integration::Location { dir, path, source };
+    status_of(&spec, Some(location), state, detected)
 }
 
 async fn change(
     sftp: &SftpSession,
     env: &HashMap<String, String>,
-    agent: Agent,
+    spec: &AgentSpec,
     install: bool,
 ) -> Result<AgentIntegrationStatus, String> {
-    let spec = agent.spec().for_remote();
+    let spec = spec.clone().for_remote();
     let (dir, _) = config_dir(&spec, env).ok_or(NO_HOME)?;
     let path = target_path(&spec, &dir);
     let text = read_text(sftp, &path).await?;
@@ -257,7 +273,7 @@ async fn change(
         Integration::Plugin(plugin) => {
             let state = state_of(&spec, text.as_deref(), &path)?;
             if install && state != IntegrationState::Installed {
-                write_text(sftp, &path, plugin.content).await?;
+                write_text(sftp, &path, &plugin.content).await?;
             } else if !install && state != IntegrationState::NotInstalled {
                 sftp.remove_file(path.as_str())
                     .await
@@ -271,37 +287,61 @@ async fn change(
                 }
             }
         }
+        Integration::Manual => {}
     }
-    Ok(status(sftp, env, agent).await)
+    Ok(status(sftp, env, &spec).await)
 }
 
 /// The host's SFTP session and the environment its agents see.
 async fn open(
     handles: crate::sftp::internal::types::SftpHandles,
+    specs: &[AgentSpec],
 ) -> Result<(Arc<SftpSession>, HashMap<String, String>), String> {
-    let env = read_env(&handles.ssh).await?;
+    let env = read_env(&handles.ssh, specs).await?;
     Ok((handles.sftp, env))
 }
 
-/// Each agent's integration on the tab's SSH host.
+/// The agents the SSH remote dialog can install on the host: only those
+/// with hooks or a plugin file.
+fn installable_specs(custom_agents: &BTreeMap<String, CustomAgent>) -> Vec<AgentSpec> {
+    specs(custom_agents)
+        .into_iter()
+        .filter(|spec| !matches!(spec.integration, Integration::Manual))
+        .collect()
+}
+
+/// Each installable agent's integration on the tab's SSH host.
 pub async fn remote_status(
     handles: crate::sftp::internal::types::SftpHandles,
+    custom_agents: &BTreeMap<String, CustomAgent>,
 ) -> Result<Vec<AgentIntegrationStatus>, String> {
-    let (sftp, env) = open(handles).await?;
-    let mut statuses = Vec::with_capacity(AGENTS.len());
-    for agent in AGENTS {
-        statuses.push(status(&sftp, &env, agent).await);
+    let specs = installable_specs(custom_agents);
+    let (sftp, env) = open(handles, &specs).await?;
+    let mut statuses = Vec::with_capacity(specs.len());
+    for spec in &specs {
+        statuses.push(status(&sftp, &env, spec).await);
     }
     Ok(statuses)
 }
 
+/// Installs or removes one agent's integration on the tab's SSH host.
 pub async fn remote_change(
     handles: crate::sftp::internal::types::SftpHandles,
-    agent: Agent,
+    key: &str,
     install: bool,
+    custom_agents: &BTreeMap<String, CustomAgent>,
 ) -> Result<AgentIntegrationStatus, String> {
-    let (sftp, env) = open(handles).await?;
-    change(&sftp, &env, agent, install).await
+    let spec = find_spec(key, custom_agents)
+        .ok_or_else(|| format!("The agent '{key}' is not a known agent."))?;
+    if matches!(spec.integration, Integration::Manual) {
+        return Err(format!(
+            "The agent '{}' has no automatic integration to install on the server.",
+            spec.display_name
+        ));
+    }
+    let specs = specs(custom_agents);
+    let (sftp, env) = open(handles, &specs).await?;
+    change(&sftp, &env, &spec, install).await
 }
 
 #[cfg(test)]
