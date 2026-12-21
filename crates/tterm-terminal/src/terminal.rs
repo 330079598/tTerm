@@ -29,7 +29,7 @@ use alacritty_terminal::term::cell::Cell as AnsiCell;
 use alacritty_terminal::term::{Config as TermConfig, Osc52, Term, TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::{CursorStyle as AnsiCursorStyle, Processor};
 
-use crate::cell::{Cell, row_content_hash};
+use crate::cell::Cell;
 use crate::command_marks::overview::CommandMarkState;
 use crate::damage::Damage;
 use crate::event::{self, Clipboard, Intent};
@@ -750,8 +750,7 @@ fn copy_rows(cells: GridIterator<'_, AnsiCell>, grid: GridSize) -> (Vec<Row>, bo
             .take(grid.columns)
             .map(|indexed| Cell::from_ansi(indexed.cell))
             .collect();
-        let content_hash = row_content_hash(&row);
-        rows.push(Row::new(row, content_hash));
+        rows.push(Row::new(row));
     }
     let bottom_line_occupied = rows
         .last()

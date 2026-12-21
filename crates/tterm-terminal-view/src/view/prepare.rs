@@ -15,7 +15,7 @@ use super::layout;
 use super::overview::{self, OverviewKey, OverviewLayout};
 use super::paint::CursorPaint;
 use super::predictive_echo::VisiblePrediction;
-use super::row::{plan_row, shape_row};
+use super::row::{plan_row, row_hash, shape_row};
 use super::scrollbar::ScrollbarGeometry;
 use super::search::VisibleSearch;
 use super::smooth::SmoothFrameRequest;
@@ -323,7 +323,7 @@ impl TerminalView {
                 self.stats.damage_reuses = self.stats.damage_reuses.saturating_add(1);
                 continue;
             }
-            let key = row.content_hash() ^ style_epoch.rotate_left(17);
+            let key = row_hash(row.cells(), style_epoch);
             let (layout, hit) = cache.get_or_insert_with(key, cache_frame, || {
                 let plan = plan_row(row.cells(), palette, device_metrics);
                 shape_row(plan, text_system, fonts, font_size)

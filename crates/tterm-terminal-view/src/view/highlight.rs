@@ -28,6 +28,7 @@ use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal::snapshot::Snapshot;
 
 use super::TerminalView;
+use super::row::row_hash;
 
 /// The most line groups the overlay keeps between frames.
 ///
@@ -443,7 +444,7 @@ fn group_key(snapshot: &Snapshot, start: usize, end: usize, epoch: u64) -> u64 {
     for row in start..end {
         let hash = snapshot
             .row(row)
-            .map_or(0, |row| row.content_hash() ^ epoch.rotate_left(17));
+            .map_or(0, |row| row_hash(row.cells(), epoch));
         hash.hash(&mut hasher);
     }
     hasher.finish()

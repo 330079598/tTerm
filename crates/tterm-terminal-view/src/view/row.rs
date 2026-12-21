@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::{FontId, GlyphId, Pixels, SharedString, WindowTextSystem, px};
-use tterm_terminal::cell::{Cell, Underline};
+use tterm_terminal::cell::{Attributes, Cell, Underline};
 use tterm_terminal::palette::{Rgba, TerminalPalette};
 
 use crate::glyphs::{BuiltinGlyph, CellMetrics, builtin_glyph};
@@ -347,9 +347,93 @@ fn column_for_offset(map: &[(usize, usize)], offset: usize) -> usize {
     }
 }
 
-/// Adds the current style epoch to the model-side row content hash.
+/// A content hash of one row plus the style epoch.
+///
+/// The snapshot version alone cannot be the key: it changes on every
+/// snapshot, while the content of most rows stays the same when the screen
+/// scrolls. The version is used only as a fast path when a draw reuses the
+/// previous frame; invalidation here is by content and by the epoch, which
+/// changes when the palette, font or cell metrics change.
+///
+/// A scrolled screen damages every row, so this runs over every visible cell
+/// on each frame. Each cell is packed into one word instead of hashing its
+/// fields one by one: the field-by-field form spent about two thirds of a
+/// debug-frame budget on a repaint, and folding a single word keeps the cost
+/// proportional to the cells without depending on how a `Hash` impl
+/// serializes. The packing covers every field the row layout reads, so two
+/// rows with the same key produce the same layout.
 pub fn row_hash(cells: &[Cell], style_epoch: u64) -> u64 {
-    tterm_terminal::cell::row_content_hash(cells) ^ style_epoch.rotate_left(17)
+    let mut state = mix(0xcbf2_9ce4_8422_2325, style_epoch);
+    state = mix(state, cells.len() as u64);
+    for cell in cells {
+        let mut packed = u64::from(cell.ch as u32);
+        packed = packed.wrapping_mul(MIX) ^ color_code(cell.foreground);
+        packed = packed.wrapping_mul(MIX) ^ color_code(cell.background);
+        packed = packed.wrapping_mul(MIX) ^ attribute_bits(&cell.attributes);
+        packed = packed.wrapping_mul(MIX) ^ cell.underline_color.map_or(NO_COLOR, color_code);
+        state = mix(state, packed);
+        for character in cell.zerowidth.iter().flatten() {
+            state = mix(state, u64::from(*character as u32));
+        }
+        if cell.hyperlink.is_some() {
+            state = mix(state, LINK_MARKER);
+        }
+    }
+    state
+}
+
+/// One odd multiplier for the row hash.
+const MIX: u64 = 0x9e37_79b9_7f4a_7c15;
+/// A second odd multiplier, used only to spread the mixed state.
+const SPREAD: u64 = 0xbf58_476d_1ce4_e5b9;
+/// Stands in for a cell without an underline color; no color code reaches it.
+const NO_COLOR: u64 = u64::MAX;
+/// Marks a cell that carries a hyperlink; the link only underlines the cell.
+const LINK_MARKER: u64 = 0x6c69_6e6b_0000_0001;
+
+/// One mixing round of the row hash.
+///
+/// Two odd multipliers and an xorshift spread a one-bit change over the whole
+/// key, and the round is cheap enough to run once per visible cell.
+fn mix(state: u64, value: u64) -> u64 {
+    let mixed = (state ^ value).wrapping_mul(MIX);
+    let spread = (mixed ^ (mixed >> 29)).wrapping_mul(SPREAD);
+    spread ^ (spread >> 32)
+}
+
+/// Packs a color losslessly, with its variant in the low two bits.
+fn color_code(color: tterm_terminal::color::Color) -> u64 {
+    use tterm_terminal::color::Color;
+    match color {
+        Color::Named(named) => u64::from(named as u8) << 2,
+        Color::Indexed(index) => u64::from(index) << 2 | 1,
+        Color::Spec(rgb) => {
+            u64::from(rgb.r) << 24 | u64::from(rgb.g) << 16 | u64::from(rgb.b) << 8 | 2
+        }
+    }
+}
+
+/// Packs every attribute the layout reads into one word.
+fn attribute_bits(attributes: &Attributes) -> u64 {
+    let underline = match attributes.underline {
+        Underline::None => 0,
+        Underline::Single => 1,
+        Underline::Double => 2,
+        Underline::Curly => 3,
+        Underline::Dotted => 4,
+        Underline::Dashed => 5,
+    };
+    u64::from(attributes.bold)
+        | u64::from(attributes.dim) << 1
+        | u64::from(attributes.italic) << 2
+        | u64::from(attributes.inverse) << 3
+        | u64::from(attributes.hidden) << 4
+        | u64::from(attributes.strikeout) << 5
+        | underline << 6
+        | u64::from(attributes.wrapline) << 9
+        | u64::from(attributes.wide) << 10
+        | u64::from(attributes.wide_spacer) << 11
+        | u64::from(attributes.leading_wide_spacer) << 12
 }
 
 #[cfg(test)]
