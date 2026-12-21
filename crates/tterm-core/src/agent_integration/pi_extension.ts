@@ -57,7 +57,7 @@ export default function (pi) {
 
   function sync(ctx: any): void {
     if (ctx?.mode !== undefined) activeMode = ctx.mode;
-    tui = activeMode === null || activeMode === "tui";
+    tui = activeMode === "tui";
     if (ctx?.sessionManager) {
       const meta = sessionMeta(ctx);
       currentSession = meta.session;
@@ -83,13 +83,8 @@ export default function (pi) {
   // interactive TUI is this terminal: RPC has a UI too, and print and JSON are
   // headless. A reload can find a run already in progress.
   pi.on("session_start", async (_event, ctx) => {
-    if (ctx?.mode !== "tui") {
-      if (ctx?.mode !== undefined) activeMode = ctx.mode;
-      tui = false;
-      return;
-    }
     sync(ctx);
-    if (running || !ctx.isIdle()) return;
+    if (!tui || running || !ctx?.isIdle?.()) return;
     report("idle");
   });
   pi.on("agent_start", async (_event, ctx) => {

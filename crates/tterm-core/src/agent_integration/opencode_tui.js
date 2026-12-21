@@ -75,7 +75,8 @@ export default {
       try {
         const session = ctx.data?.session;
         const stored = session?.get?.(id)?.directory;
-        const fromStore = typeof stored === "string" ? stored : session?.directory?.(id);
+        const fromStore =
+          typeof stored === "string" && stored.length > 0 ? stored : session?.directory?.(id);
         if (typeof fromStore === "string") cwd = fromStore;
       } catch {
         // A missing store or getter falls back to the process directory.

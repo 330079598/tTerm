@@ -106,6 +106,9 @@ impl Prototype {
             menu.update(cx, |menu, _| menu.set_ssh(ssh));
         }
         super::notifications::attach_tab_notifications(&binding, cx);
+        if let Some(previous) = tab.agent_resume_controller.take() {
+            previous.dispose();
+        }
         tab.agent_resume_controller = attach_agent(
             cx,
             &self.factory.config,

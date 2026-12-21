@@ -345,16 +345,34 @@ impl Prototype {
             return;
         }
         tab.set_agent_resume(resume);
-        self.save_workspace_now(cx);
+        self.save_workspace_metadata_now(cx);
     }
 
-    /// Writes the workspace immediately so a force-close cannot lose a change.
-    fn save_workspace_now(&mut self, cx: &mut Context<Self>) {
+    /// Writes the workspace metadata immediately so a force-close cannot lose
+    /// a live agent resume change, without rescanning every tab's scrollback.
+    fn save_workspace_metadata_now(&mut self, cx: &mut Context<Self>) {
         if self.closing || !self.workspace.can_save() {
             return;
         }
         self.workspace_timer.take();
-        self.save_workspace(cx);
+        let Some(snapshot) = self.workspace_snapshot(cx) else {
+            return;
+        };
+        self.workspace
+            .publish_with_scrollback(Some(snapshot.clone()), Vec::new());
+        let Some(queue) = self.workspace.queue() else {
+            return;
+        };
+        cx.spawn(async move |_, _| {
+            let save = save::WorkspaceSave {
+                snapshot,
+                scrollback: Vec::new(),
+            };
+            if let Err(error) = queue.flush(save).await {
+                eprintln!("tterm-gpui: failed to save the workspace: {error}");
+            }
+        })
+        .detach();
     }
 
     /// Flushes the workspace before geometry, then removes the window. The

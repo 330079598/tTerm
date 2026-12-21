@@ -452,6 +452,11 @@ impl Prototype {
         self.notifications.clear_bell_flash(tab_id);
     }
 
+    /// Drops the notification state a closed tab owned.
+    pub(crate) fn remove_tab_notifications(&mut self, tab_id: &str) {
+        self.notifications.remove_tab(tab_id);
+    }
+
     /// Answers what the panes in sight wanted attention for.
     pub(crate) fn clear_selected_tab_notifications(&mut self, cx: &mut Context<Self>) {
         let visible = self.notification_visible_tab_ids();

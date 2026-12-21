@@ -459,6 +459,7 @@ impl Prototype {
                     drawer.update(cx, |drawer, cx| drawer.remove_tab(&tab_id, cx));
                 }
                 self.ssh_prompts.clear_tab(&tab_id);
+                self.remove_tab_notifications(&tab_id);
                 if let Err(error) = self.factory.sessions.close_tab(&tab_id) {
                     eprintln!("Failed to close terminal tab: {error}");
                 }

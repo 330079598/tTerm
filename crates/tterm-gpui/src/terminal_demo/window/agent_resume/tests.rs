@@ -668,3 +668,32 @@ fn custom_agents_resume_with_their_argv() {
         session("my-agent", "custom-session-9", Some("/work/custom"))
     );
 }
+
+#[test]
+fn disposing_a_capture_releases_its_session_ownership() {
+    let registry = Arc::new(AgentTrackerRegistry::new());
+    let mut old = Capture::new(
+        Some(session("codex", "abc-123", None)),
+        Some(Arc::clone(&registry)),
+    );
+    let mut replacement = Capture::new(None, Some(registry));
+    let direct = report(
+        "codex",
+        AgentReportState::Processing,
+        "abc-123",
+        AgentScope::Direct,
+        Some("/work"),
+    );
+    assert_eq!(
+        replacement.report(&direct, 1_000),
+        None,
+        "the old capture still owns the session"
+    );
+
+    old.dispose();
+
+    assert_eq!(
+        replacement.report(&direct, 1_001),
+        Some(Some(session("codex", "abc-123", Some("/work"))))
+    );
+}

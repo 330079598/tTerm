@@ -168,6 +168,12 @@ impl Controller {
         self.core.state.borrow().restore.resume().cloned()
     }
 
+    /// Releases this controller's session ownership before a replacement
+    /// generation attaches a new tracker for the same tab.
+    pub(crate) fn dispose(&self) {
+        self.core.state.borrow_mut().capture.dispose();
+    }
+
     /// Sends the saved resume command after the user asked for it.
     pub(crate) fn resume_manually(&mut self, cx: &mut Context<Prototype>) {
         if self.core.send(true, cx) {
@@ -200,10 +206,6 @@ impl Core {
 
     fn resume_enabled(&self) -> bool {
         self.state.borrow().restore.is_enabled()
-    }
-
-    fn wants_send(&self) -> bool {
-        self.state.borrow().restore.wants_send()
     }
 
     fn is_waiting(&self) -> bool {
@@ -265,17 +267,32 @@ impl Core {
                 }
             }
             SessionReport::Prompt => {
-                let changed = {
+                let (changed, send_now, waiting) = {
                     let mut state = self.state.borrow_mut();
-                    let changed = state.capture.prompt();
+                    let waiting = state.restore.is_waiting();
                     state.restore.prompt();
-                    changed
+                    let send_now = state.restore.wants_send();
+                    // Keep the restored record across the prompt that starts
+                    // the resume command, so a force-close during startup can
+                    // still retry instead of wiping workspace.json first.
+                    let changed = if waiting {
+                        None
+                    } else {
+                        state.capture.prompt()
+                    };
+                    (changed, send_now, waiting)
                 };
                 if let Some(resume) = changed {
                     self.persist(resume, cx);
                 }
-                if self.wants_send() {
+                if send_now {
                     let _ = self.send(false, cx);
+                    if waiting && self.state.borrow().restore.notice().is_some() {
+                        let changed = self.state.borrow_mut().capture.prompt();
+                        if let Some(resume) = changed {
+                            self.persist(resume, cx);
+                        }
+                    }
                 }
             }
             SessionReport::CommandStarted => {

@@ -252,7 +252,10 @@ fn uses_custom_display_names_when_configured() {
         agent_display_name_with_custom("my-agent", &custom),
         "My Agent"
     );
-    assert_eq!(agent_display_name_with_custom("agy", &custom), "Antigravity CLI");
+    assert_eq!(
+        agent_display_name_with_custom("agy", &custom),
+        "Antigravity CLI"
+    );
 }
 
 #[test]
@@ -285,9 +288,9 @@ fn captures_resume_cwd_for_custom_agents_preferring_the_report_directory() {
 
 #[test]
 fn custom_agents_with_resume_argv_capture_direct_and_broadcast_sessions() {
-    for (scope, expected_cwd, submitted) in [
-        (AgentScope::Direct, "/hook", false),
-        (AgentScope::Broadcast, "/shell", true),
+    for (scope, report_cwd, expected_cwd, submitted) in [
+        (AgentScope::Direct, "/hook", "/hook", false),
+        (AgentScope::Broadcast, "/shell", "/shell", true),
     ] {
         let (mut tracker, _) = tracker_with_shell(Some("/shell"));
         let mut custom = BTreeMap::new();
@@ -302,7 +305,7 @@ fn custom_agents_with_resume_argv_capture_direct_and_broadcast_sessions() {
             AgentReportState::Processing,
             "custom-1",
             Some(scope),
-            Some("/hook"),
+            Some(report_cwd),
         );
         assert!(tracker.report(&report, 1_000), "{scope:?}");
         assert_eq!(
@@ -361,7 +364,6 @@ fn custom_reports_stops_keep_the_agent_waiting_on_interrupt() {
         Some(&Some(processing("my-agent")))
     );
 }
-
 
 #[test]
 fn direct_antigravity_reports_capture_a_resume_session_preferring_the_report_directory() {
@@ -1332,5 +1334,96 @@ fn is_free_again_once_it_ends_or_its_terminal_resets() {
             agent: "codex".to_owned(),
             state: AgentAnnouncementState::Done,
         }]
+    );
+}
+
+#[test]
+fn dropping_a_tracker_releases_its_sessions_for_a_replacement() {
+    let registry = Arc::new(AgentTrackerRegistry::new());
+    let harness = Harness::default();
+    let mut first = AgentTracker::with_registry(registry.clone(), harness.callbacks(None), 3000);
+    let direct = session_report(
+        "codex",
+        AgentReportState::Processing,
+        "hand-off",
+        Some(AgentScope::Direct),
+        Some("/work"),
+    );
+    assert!(first.report(&direct, 0));
+    assert_eq!(
+        first
+            .resume_session(&direct)
+            .map(|resume| resume.session_id),
+        Some("hand-off".to_owned())
+    );
+
+    drop(first);
+
+    let mut second = tracker_on(registry, Harness::default());
+    assert!(second.report(&direct, 0));
+    assert_eq!(
+        second
+            .resume_session(&direct)
+            .map(|resume| resume.session_id),
+        Some("hand-off".to_owned())
+    );
+}
+
+#[test]
+fn backfills_a_missing_cwd_when_the_same_direct_session_reports_it_later() {
+    let (mut tracker, _) = tracker_with_shell(None);
+    let first = session_report(
+        "claude",
+        AgentReportState::Processing,
+        "cwd-session",
+        Some(AgentScope::Direct),
+        None,
+    );
+    assert!(tracker.report(&first, 0));
+    assert_eq!(
+        tracker.resume_session(&first).and_then(|resume| resume.cwd),
+        None
+    );
+
+    let later = session_report(
+        "claude",
+        AgentReportState::Processing,
+        "cwd-session",
+        Some(AgentScope::Direct),
+        Some("/later"),
+    );
+    assert!(tracker.report(&later, 1));
+    assert_eq!(
+        tracker.resume_session(&later).and_then(|resume| resume.cwd),
+        Some("/later".to_owned())
+    );
+}
+
+#[test]
+fn codex_broadcast_idle_does_not_claim_ownership_before_processing() {
+    let (mut tracker, _) = tracker_with_shell(Some("/work"));
+    tracker.submit(1_000);
+    let idle = session_report(
+        "codex",
+        AgentReportState::Idle,
+        "broadcast-session",
+        Some(AgentScope::Broadcast),
+        Some("/work"),
+    );
+    assert!(!tracker.report(&idle, 1_000));
+
+    let processing = session_report(
+        "codex",
+        AgentReportState::Processing,
+        "broadcast-session",
+        Some(AgentScope::Broadcast),
+        Some("/work"),
+    );
+    assert!(tracker.report(&processing, 1_001));
+    assert_eq!(
+        tracker
+            .resume_session(&processing)
+            .map(|resume| resume.session_id),
+        Some("broadcast-session".to_owned())
     );
 }

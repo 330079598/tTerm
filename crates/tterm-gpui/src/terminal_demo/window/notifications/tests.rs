@@ -1396,3 +1396,23 @@ fn saving_notification_settings_reaches_the_stack_and_the_controller(cx: &mut Te
     });
     visual.update(|window, _| window.remove_window());
 }
+
+#[test]
+fn removing_a_tab_drops_its_notification_state() {
+    let (mut controller, _, mut hooks) = controller();
+    controller.set_preferences(NotificationPreferences {
+        bell_style: BellStyle::Visual,
+        ..NotificationPreferences::default()
+    });
+    controller.set_window_focused(true, &[], &mut hooks);
+    controller.bell("gpui-1", 1_000, true, false, &mut hooks);
+    controller.session_report("gpui-1", osc9("note"), 1_000, false, false, &mut hooks);
+    assert!(controller.tabs.contains_key("gpui-1"));
+    assert!(!controller.last_announced.is_empty());
+
+    controller.remove_tab("gpui-1");
+
+    assert!(!controller.tabs.contains_key("gpui-1"));
+    assert!(!controller.bell_flash_active("gpui-1", 1_000));
+    assert!(controller.last_announced.is_empty());
+}

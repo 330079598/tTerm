@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{TestAppContext, VisualTestContext};
 use tterm_core::agent_status::AgentResumeSession;
@@ -578,4 +578,91 @@ fn custom_agent_report_persists_and_restart_resumes_with_its_argv(cx: &mut TestA
     };
     let snapshot = live_custom_agent_resume_snapshot(cx, config.clone(), &resume);
     assert_custom_agent_restart_resumes(cx, config, snapshot, &resume, &custom_agents);
+}
+
+#[gpui_kit::test]
+fn replacing_a_generation_disposes_the_old_capture_for_the_new_session(cx: &mut TestAppContext) {
+    use crate::terminal_demo::window::session_workspace::launch::local_options_for_choice;
+    use tterm_core::workspace::local_shells::types::LocalShellChoice;
+
+    let config = AppConfig {
+        resume_agent_sessions: false,
+        command_marks: false,
+        ..AppConfig::default()
+    };
+    let LiveWindow {
+        runtime: _runtime,
+        root,
+        visual,
+        snapshots: _snapshots,
+        notifications,
+    } = open_window_with_snapshot_writes(cx, WorkspaceLoad::Empty, config);
+    let (session, internal_id) = visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        let id = workspace.tabs.active_id();
+        let tab = workspace.tabs.get(id).expect("active tab");
+        (
+            tab.binding
+                .as_ref()
+                .and_then(|binding| binding.session())
+                .expect("the startup session"),
+            id,
+        )
+    });
+    session
+        .reports()
+        .observe(b"\x1b]777;tterm-agent;codex;processing;sess-replace;direct\x07");
+    wait_for_write(visual, &notifications);
+    assert_eq!(
+        visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
+        Some(AgentResumeSession {
+            agent: "codex".to_string(),
+            session_id: "sess-replace".to_string(),
+            cwd: None,
+        })
+    );
+
+    let old_nonce = session.session_nonce();
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.restart_local_tab(
+                internal_id,
+                local_options_for_choice(&LocalShellChoice::default()),
+                window,
+                cx,
+            );
+        });
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let replacement = loop {
+        visual.run_until_parked();
+        let found = visual.update(|_, cx| {
+            root.read(cx).tabs.get(internal_id).and_then(|tab| {
+                let session = tab.binding.as_ref()?.session()?;
+                (session.session_nonce() != old_nonce).then_some(session)
+            })
+        });
+        if let Some(session) = found {
+            break session;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the replacement session did not start"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    while notifications.try_recv().is_ok() {}
+    replacement
+        .reports()
+        .observe(b"\x1b]777;tterm-agent;codex;processing;sess-replace;direct;%2Fafter\x07");
+    wait_for_write(visual, &notifications);
+    assert_eq!(
+        visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
+        Some(AgentResumeSession {
+            agent: "codex".to_string(),
+            session_id: "sess-replace".to_string(),
+            cwd: Some("/after".to_string()),
+        })
+    );
+    visual.update(|window, _| window.remove_window());
 }

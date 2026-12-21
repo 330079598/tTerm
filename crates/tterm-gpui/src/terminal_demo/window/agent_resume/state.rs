@@ -224,6 +224,11 @@ impl Capture {
         }
     }
 
+    /// Releases the tracker's session ownership before the capture is replaced.
+    pub(super) fn dispose(&mut self) {
+        self.tracker.dispose();
+    }
+
     /// The record a save should write.
     #[cfg(test)]
     pub(super) fn saved(&self) -> Option<&AgentResumeSession> {

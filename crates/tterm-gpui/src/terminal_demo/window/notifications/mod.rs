@@ -449,6 +449,13 @@ impl NotificationController {
         self.sync_badge(hooks);
     }
 
+    /// Drops a closed tab's timer, tracker and bell state, releasing any
+    /// agent session it still owned.
+    pub(super) fn remove_tab(&mut self, tab_id: &str) {
+        self.tabs.remove(tab_id);
+        self.last_announced.retain(|(id, _), _| id != tab_id);
+    }
+
     /// Whether the visual bell flash is still running for a tab.
     pub(super) fn bell_flash_active(&self, tab_id: &str, now_ms: u64) -> bool {
         self.tabs

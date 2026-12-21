@@ -470,23 +470,7 @@ impl AgentTracker {
                     let same = self.resume.as_ref().is_some_and(|resume| {
                         resume.session_id == *session && resume.agent == mapped
                     });
-                    let start_cwd = if same {
-                        self.resume.as_ref().and_then(|resume| resume.cwd.clone())
-                    } else if self.behavior.prefer_report_cwd.contains(&report.agent) {
-                        // These agents report their own session directory, which
-                        // can differ from the shell's start directory.
-                        report
-                            .cwd
-                            .clone()
-                            .filter(|cwd| !cwd.is_empty())
-                            .or_else(|| self.callbacks.shell_cwd.as_ref().and_then(|read| read()))
-                    } else {
-                        self.callbacks
-                            .shell_cwd
-                            .as_ref()
-                            .and_then(|read| read())
-                            .or_else(|| report.cwd.clone())
-                    };
+                    let start_cwd = self.direct_start_cwd(report, same);
                     self.resume = Some(AgentResumeSession {
                         agent: mapped,
                         session_id: session.clone(),
@@ -590,6 +574,35 @@ impl AgentTracker {
         true
     }
 
+    /// The directory a direct report starts in, keeping an already recorded
+    /// non-empty directory and backfilling one the first report did not name.
+    fn direct_start_cwd(&self, report: &AgentReport, same: bool) -> Option<String> {
+        if same
+            && let Some(cwd) = self
+                .resume
+                .as_ref()
+                .and_then(|resume| resume.cwd.clone())
+                .filter(|cwd| !cwd.is_empty())
+        {
+            return Some(cwd);
+        }
+        if self.behavior.prefer_report_cwd.contains(&report.agent) {
+            // These agents report their own session directory, which can
+            // differ from the shell's start directory.
+            report
+                .cwd
+                .clone()
+                .filter(|cwd| !cwd.is_empty())
+                .or_else(|| self.callbacks.shell_cwd.as_ref().and_then(|read| read()))
+        } else {
+            self.callbacks
+                .shell_cwd
+                .as_ref()
+                .and_then(|read| read())
+                .or_else(|| report.cwd.clone())
+        }
+    }
+
     /// The resume record a report names, when it is the exact restored
     /// session. Only an ended report drops the record; an idle report with a
     /// session still names a conversation the user can return to.
@@ -680,7 +693,7 @@ impl AgentTracker {
             }
             return true;
         }
-        if owner.is_some() || state == AgentReportState::Ended {
+        if owner.is_some() || matches!(state, AgentReportState::Idle | AgentReportState::Ended) {
             return false;
         }
         let Some(submitted_at) = self.submitted_at else {
@@ -749,3 +762,12 @@ impl AgentTracker {
         (self.callbacks.on_status)(status);
     }
 }
+
+impl Drop for AgentTracker {
+    fn drop(&mut self) {
+        self.dispose();
+    }
+}
+
+#[cfg(test)]
+mod tests;
