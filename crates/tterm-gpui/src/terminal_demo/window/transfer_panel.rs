@@ -256,7 +256,13 @@ fn install_transfer_persistence(
             }
         }
     });
-    let loader = runtime.spawn(transfer_persistence::load_unfinished(backend));
+    let loader = runtime.spawn(async move {
+        let jobs = transfer_persistence::load_unfinished(backend).await?;
+        if !jobs.is_empty() {
+            transfer_persistence::register_restored_jobs(&jobs).await;
+        }
+        Ok::<_, String>(jobs)
+    });
     let loading = manager;
     cx.spawn(async move |workspace, cx| {
         let loaded = match loader.await {
@@ -266,7 +272,6 @@ fn install_transfer_persistence(
         };
         match loaded {
             Ok(jobs) if !jobs.is_empty() => {
-                transfer_persistence::register_restored_jobs(&jobs).await;
                 let restored = loading.update(cx, |view, cx| view.restore_jobs(&jobs, cx));
                 if restored > 0 {
                     let _ = workspace.update(cx, |_prototype, cx| cx.notify());

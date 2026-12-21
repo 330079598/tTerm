@@ -161,6 +161,12 @@ pub(super) fn install_test_backend(backend: Arc<dyn TransferJobPersistence>) -> 
     TestBackendGuard { previous }
 }
 
+/// Whether this thread already installed an isolated transfer backend.
+#[cfg(test)]
+pub(super) fn has_test_backend() -> bool {
+    TEST_BACKEND.with(|slot| slot.borrow().is_some())
+}
+
 /// The backend a new window uses for its transfer jobs.
 pub(super) fn active_backend() -> Arc<dyn TransferJobPersistence> {
     #[cfg(test)]

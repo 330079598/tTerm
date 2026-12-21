@@ -520,12 +520,21 @@ impl<'a> Harness<'a> {
             tterm_ui::init(cx);
             tterm_terminal_view::view::bind_keys(cx);
         });
+        let _isolation_guard = (!super::transfer_persistence::has_test_backend()).then(|| {
+            let database = Arc::new(
+                tterm_core::db::Database::open_in_memory().expect("open isolated test database"),
+            );
+            let backend: Arc<dyn super::transfer_persistence::TransferJobPersistence> =
+                Arc::new(DatabaseJobBackend::new(database));
+            super::transfer_persistence::install_test_backend(backend)
+        });
         let mut built = None;
         let (root, visual) = cx.add_window_view(|window, cx| {
             let workspace = cx.new(|cx| make_workspace(&runtime, events, cx));
             built = Some(workspace.clone());
             gpui_kit::base::Root::new(workspace, window, cx)
         });
+        drop(_isolation_guard);
         let workspace = built.expect("the workspace entity is built with the window");
         let drawer = visual.update(|_, cx| drawer_of(&workspace, cx));
         let controller = visual.update(|_, cx| drawer.read(cx).controller());
