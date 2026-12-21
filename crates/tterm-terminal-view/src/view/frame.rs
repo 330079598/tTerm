@@ -80,7 +80,7 @@ pub enum PreparedFrame {
         /// The scrollbar geometry for the current snapshot.
         scrollbar: Option<ScrollbarGeometry>,
         /// Command and search marks inside the scrollbar track.
-        overview: OverviewLayout,
+        overview: Arc<OverviewLayout>,
         /// Search matches clipped to the visible rows.
         search: VisibleSearch,
         /// Keyword highlight spans clipped to the visible rows.

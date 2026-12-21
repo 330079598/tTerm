@@ -12,7 +12,10 @@
 //! production leaves [`OverviewSearchMark`] lists empty until then, and no
 //! search UI is drawn here.
 
+use std::sync::Arc;
+
 use tterm_terminal::command_marks::CommandMarkPosition;
+use tterm_terminal::mode::Modes;
 use tterm_terminal::palette::Rgba;
 use tterm_terminal::snapshot::Snapshot;
 
@@ -81,16 +84,65 @@ pub struct OverviewLayout {
     pub rects: Vec<OverviewRect>,
 }
 
-/// Inputs that determine the overview marks, excluding the scroll thumb offset.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OverviewKey {
-    pub(crate) track_bits: u32,
-    pub(crate) history_size: usize,
-    pub(crate) screen_lines: usize,
-    pub(crate) scrollback_generation: u64,
-    pub(crate) command_marks: usize,
-    pub(crate) search_marks: usize,
-    pub(crate) alternate_screen: bool,
+/// Cached inputs and result of the overview ruler layout.
+///
+/// The cache owns strong handles to the exact command and search mark slices
+/// it was built from, so neither allocation can be freed and reused while the
+/// cache is alive. That makes `Arc::ptr_eq` an exact comparison: equal
+/// handles mean identical marks, and a replacement allocation can never
+/// alias the cached one even when it has the same length.
+#[derive(Debug)]
+pub(crate) struct OverviewCache {
+    track_bits: u32,
+    history_size: usize,
+    screen_lines: usize,
+    scrollback_generation: u64,
+    alternate_screen: bool,
+    command_marks: Arc<[CommandMarkPosition]>,
+    search_marks: Arc<[OverviewSearchMark]>,
+    layout: Arc<OverviewLayout>,
+}
+
+impl OverviewCache {
+    /// Resolves and caches the ruler layout for one snapshot.
+    pub(crate) fn build(
+        geometry: &ScrollbarGeometry,
+        snapshot: &Snapshot,
+        search_marks: &Arc<[OverviewSearchMark]>,
+    ) -> Self {
+        let layout = Arc::new(layout_for_snapshot(geometry, snapshot, search_marks));
+        Self {
+            track_bits: geometry.track.to_bits(),
+            history_size: snapshot.history_size(),
+            screen_lines: snapshot.grid().screen_lines,
+            scrollback_generation: snapshot.scrollback_generation(),
+            alternate_screen: snapshot.modes().contains(Modes::ALT_SCREEN),
+            command_marks: Arc::clone(snapshot.command_marks_arc()),
+            search_marks: Arc::clone(search_marks),
+            layout,
+        }
+    }
+
+    /// Whether this cache still describes the requested inputs.
+    pub(crate) fn matches(
+        &self,
+        geometry: &ScrollbarGeometry,
+        snapshot: &Snapshot,
+        search_marks: &Arc<[OverviewSearchMark]>,
+    ) -> bool {
+        self.track_bits == geometry.track.to_bits()
+            && self.history_size == snapshot.history_size()
+            && self.screen_lines == snapshot.grid().screen_lines
+            && self.scrollback_generation == snapshot.scrollback_generation()
+            && self.alternate_screen == snapshot.modes().contains(Modes::ALT_SCREEN)
+            && Arc::ptr_eq(&self.command_marks, snapshot.command_marks_arc())
+            && Arc::ptr_eq(&self.search_marks, search_marks)
+    }
+
+    /// The cached layout, shared without copying its rectangles.
+    pub(crate) fn layout(&self) -> Arc<OverviewLayout> {
+        Arc::clone(&self.layout)
+    }
 }
 
 /// Resolves command and search marks into track rectangles.

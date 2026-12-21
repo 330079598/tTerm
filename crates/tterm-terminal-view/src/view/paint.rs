@@ -73,15 +73,45 @@ const LINK_UNDERLINE_OFFSET: f32 = 2.0;
 /// The height of the link underline, in logical pixels.
 const LINK_UNDERLINE_THICKNESS: f32 = 1.0;
 
+/// Whether one row has no overlays that require the per-cell paint path.
+fn row_uses_plain_path(
+    row_index: usize,
+    selection: Option<SelectionRange>,
+    cursor: Option<CursorPaint>,
+    show_cursor: bool,
+    search_spans: bool,
+    highlight_spans: bool,
+    link_span: bool,
+) -> bool {
+    selection.is_none()
+        && !cursor.is_some_and(|cursor| {
+            cursor.row == row_index && cursor.is_filled_block() && show_cursor
+        })
+        && !search_spans
+        && !highlight_spans
+        && !link_span
+}
+
 impl PaintContext<'_> {
+    /// Whether this row has no overlays that need the per-cell path.
+    fn can_paint_plain_row(&self, row_index: usize) -> bool {
+        row_uses_plain_path(
+            row_index,
+            self.selection,
+            self.cursor,
+            self.show_cursor,
+            self.search
+                .is_some_and(|search| !search.row(row_index).is_empty()),
+            self.highlights
+                .is_some_and(|highlights| !highlights.row(row_index).is_empty()),
+            self.hovered_link
+                .is_some_and(|link| link.row(row_index).is_some()),
+        )
+    }
+
     /// Paints one row's backgrounds, selection, text and decorations.
     pub fn paint_row(&mut self, row_index: usize, row: &RowLayout) {
-        if self.selection.is_none()
-            && self.search.is_none()
-            && self.highlights.is_none()
-            && self.hovered_link.is_none()
-            && !self.cursor.is_some_and(|cursor| cursor.is_filled_block())
-        {
+        if self.can_paint_plain_row(row_index) {
             self.paint_plain_row(row_index, row);
             return;
         }
@@ -617,7 +647,7 @@ pub(crate) fn thickness(cell_height: f32) -> f32 {
     (cell_height / 14.0).max(1.0).round()
 }
 
-fn match_ink(matches: &[VisibleSearchSpan], column: usize, otherwise: Rgba) -> Rgba {
+pub(crate) fn match_ink(matches: &[VisibleSearchSpan], column: usize, otherwise: Rgba) -> Rgba {
     let next = matches.partition_point(|span| span.end < column);
     if matches.get(next).is_some_and(|span| span.start <= column) {
         MATCH_FOREGROUND
@@ -665,7 +695,7 @@ fn selection_contains(
     selection.contains(tterm_terminal::grid::GridPoint::new(line, column))
 }
 
-fn selection_spans(
+pub(crate) fn selection_spans(
     row: usize,
     width: usize,
     selection: Option<SelectionRange>,
@@ -689,108 +719,68 @@ fn selection_spans(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tterm_terminal::grid::GridPoint;
 
-    #[test]
-    fn search_ink_covers_only_the_inclusive_matched_cells() {
-        let spans = [
-            VisibleSearchSpan {
-                start: 1,
-                end: 2,
-                active: true,
-            },
-            VisibleSearchSpan {
-                start: 4,
-                end: 4,
-                active: false,
-            },
-        ];
-        let ansi_yellow = Rgba::rgb(0xff, 0xff, 0);
-        assert_eq!(
-            (0..6)
-                .map(|column| match_ink(&spans, column, ansi_yellow))
-                .collect::<Vec<_>>(),
-            [
-                ansi_yellow,
-                MATCH_FOREGROUND,
-                MATCH_FOREGROUND,
-                ansi_yellow,
-                MATCH_FOREGROUND,
-                ansi_yellow
-            ]
-        );
-        assert_eq!(match_ink(&[], 1, ansi_yellow), ansi_yellow);
-    }
-
-    #[test]
-    fn selection_spans_merge_adjacent_columns() {
-        let selection = Some(SelectionRange {
-            start: GridPoint::new(0, 2),
-            end: GridPoint::new(0, 5),
-            block: false,
-        });
-        assert_eq!(selection_spans(0, 10, selection, 0), [(2, 4)]);
-    }
-
-    #[test]
-    fn selection_uses_the_display_offset() {
-        let selection = Some(SelectionRange {
-            start: GridPoint::new(-1, 0),
-            end: GridPoint::new(-1, 3),
-            block: false,
-        });
-        assert_eq!(selection_spans(0, 8, selection, 1), [(0, 4)]);
-        assert!(selection_spans(1, 8, selection, 1).is_empty());
-    }
-
-    #[test]
-    fn a_block_selection_keeps_the_same_columns_on_each_line() {
-        let selection = Some(SelectionRange {
-            start: GridPoint::new(0, 2),
-            end: GridPoint::new(2, 4),
-            block: true,
-        });
-        assert_eq!(selection_spans(0, 8, selection, 0), [(2, 3)]);
-        assert_eq!(selection_spans(1, 8, selection, 0), [(2, 3)]);
-        assert_eq!(selection_spans(3, 8, selection, 0), []);
-    }
-
-    #[test]
-    fn the_cursor_is_a_filled_block_only_when_focused() {
-        let cursor = CursorPaint {
-            row: 0,
-            column: 1,
+    fn cursor(row: usize, shape: CursorShape, focused: bool) -> CursorPaint {
+        CursorPaint {
+            row,
+            column: 0,
             width_cells: 1,
-            shape: CursorShape::Block,
-            focused: true,
-        };
-        assert!(cursor.is_filled_block());
-        let mut unfocused = cursor;
-        unfocused.focused = false;
-        assert!(!unfocused.is_filled_block());
+            shape,
+            focused,
+        }
     }
 
     #[test]
-    fn the_cursor_is_drawn_over_its_own_cell() {
-        let metrics = CellGeometry {
-            cell_width: 8.0,
-            cell_height: 19.0,
-            font_size: 14.0,
-            baseline: 14.0,
-            scale_factor: 1.0,
-        };
-        let cursor = CursorPaint {
-            row: 3,
-            column: 5,
-            width_cells: 2,
-            shape: CursorShape::Block,
-            focused: true,
-        };
-        let bounds = cursor_bounds(point(px(10.0), px(20.0)), &cursor, &metrics);
-        assert_eq!(
-            bounds.origin,
-            point(px(10.0 + 5.0 * 8.0), px(20.0 + 3.0 * 19.0))
-        );
-        assert_eq!(bounds.size, size(px(16.0), px(19.0)));
+    fn focused_block_cursor_only_blocks_its_own_row() {
+        let cursor = Some(cursor(5, CursorShape::Block, true));
+        for row in (0..=10).filter(|row| *row != 5) {
+            assert!(
+                row_uses_plain_path(row, None, cursor, true, false, false, false),
+                "row {row} should keep the plain path"
+            );
+        }
+        assert!(!row_uses_plain_path(
+            5, None, cursor, true, false, false, false
+        ));
+    }
+
+    #[test]
+    fn a_hidden_cursor_blink_keeps_the_plain_path() {
+        let cursor = Some(cursor(5, CursorShape::Block, true));
+        assert!(row_uses_plain_path(
+            5, None, cursor, false, false, false, false
+        ));
+    }
+
+    #[test]
+    fn non_filled_cursors_keep_the_plain_path() {
+        for cursor in [
+            cursor(5, CursorShape::Block, false),
+            cursor(5, CursorShape::Beam, true),
+            cursor(5, CursorShape::Underline, true),
+        ] {
+            assert!(row_uses_plain_path(
+                5,
+                None,
+                Some(cursor),
+                true,
+                false,
+                false,
+                false
+            ));
+        }
+    }
+
+    #[test]
+    fn per_row_overlays_only_block_the_row_they_cover() {
+        let cursor = Some(cursor(5, CursorShape::Block, true));
+        for row in 0..10 {
+            let blocked = [2, 4, 5, 7].contains(&row);
+            assert_eq!(
+                row_uses_plain_path(row, None, cursor, true, row == 2, row == 4, row == 7),
+                !blocked,
+                "row {row}"
+            );
+        }
     }
 }

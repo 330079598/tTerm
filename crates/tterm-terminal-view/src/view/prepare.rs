@@ -12,7 +12,7 @@ use super::font::{FontSet, grid_for, measure_cell};
 use super::frame::{FrameData, PreparedFrame, cursor_for};
 use super::highlight::VisibleHighlights;
 use super::layout;
-use super::overview::{self, OverviewKey, OverviewLayout};
+use super::overview::{OverviewCache, OverviewLayout};
 use super::paint::CursorPaint;
 use super::predictive_echo::VisiblePrediction;
 use super::row::{plan_row, row_hash, shape_row};
@@ -192,7 +192,7 @@ impl TerminalView {
         &mut self,
         data: &FrameData,
         scrollbar_bounds: Bounds<Pixels>,
-    ) -> (Option<ScrollbarGeometry>, OverviewLayout) {
+    ) -> (Option<ScrollbarGeometry>, Arc<OverviewLayout>) {
         let scrollbar = (data.snapshot.history_size() > 0).then(|| {
             ScrollbarGeometry::new(
                 scrollbar_bounds.size.height.as_f32(),
@@ -201,30 +201,24 @@ impl TerminalView {
                 data.snapshot.display_offset(),
             )
         });
-        let overview = scrollbar
-            .as_ref()
-            .map_or_else(OverviewLayout::default, |geometry| {
-                let key = OverviewKey {
-                    track_bits: geometry.track.to_bits(),
-                    history_size: data.snapshot.history_size(),
-                    screen_lines: data.snapshot.grid().screen_lines,
-                    scrollback_generation: data.snapshot.scrollback_generation(),
-                    command_marks: data.snapshot.command_marks().as_ptr() as usize,
-                    search_marks: self.search_marks.as_ptr() as usize,
-                    alternate_screen: data
-                        .snapshot
-                        .modes()
-                        .contains(tterm_terminal::mode::Modes::ALT_SCREEN),
-                };
-                if self.overview_key == Some(key) {
-                    return self.overview_layout.clone();
+        let overview = match scrollbar.as_ref() {
+            Some(geometry) => {
+                if let Some(cache) = self.overview_cache.as_ref()
+                    && cache.matches(geometry, &data.snapshot, &self.search_marks)
+                {
+                    cache.layout()
+                } else {
+                    let cache = OverviewCache::build(geometry, &data.snapshot, &self.search_marks);
+                    let layout = cache.layout();
+                    self.overview_cache = Some(cache);
+                    layout
                 }
-                let layout =
-                    overview::layout_for_snapshot(geometry, &data.snapshot, &self.search_marks);
-                self.overview_key = Some(key);
-                self.overview_layout = layout.clone();
-                layout
-            });
+            }
+            None => {
+                self.overview_cache = None;
+                Arc::new(OverviewLayout::default())
+            }
+        };
         self.stats.overview_marks = u64::try_from(overview.rects.len()).unwrap_or(u64::MAX);
         (scrollbar, overview)
     }

@@ -307,6 +307,15 @@ impl Snapshot {
         &self.command_marks
     }
 
+    /// The command marks as a shared slice handle.
+    ///
+    /// Views key caches on this handle so an unchanged list keeps the same
+    /// allocation, while a replacement allocation can never alias a cached
+    /// one even when it has the same length.
+    pub fn command_marks_arc(&self) -> &Arc<[CommandMarkPosition]> {
+        &self.command_marks
+    }
+
     /// The rows that changed since the previous snapshot.
     pub fn damage(&self) -> &Damage {
         &self.damage

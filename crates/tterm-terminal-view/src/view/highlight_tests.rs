@@ -7,22 +7,24 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{TestAppContext, point, px, size};
 use tterm_terminal::grid::{CellSize, GridPoint, GridSize};
 use tterm_terminal::keyword_highlight::{HighlightRule, HighlightSet, builtin_highlight_set};
 use tterm_terminal::mode::Modes;
 use tterm_terminal::palette::{Rgba, TerminalPalette};
-use tterm_terminal::selection::{SelectionKind, Side};
+use tterm_terminal::selection::{SelectionKind, SelectionRange, Side};
+use tterm_terminal::snapshot::CursorShape;
 use tterm_terminal::terminal::{Config, Terminal};
 
 use super::TerminalViewConfig;
+use super::font::CellGeometry;
 use super::frame::PreparedFrame;
 use super::highlight::{
     KeywordHighlightOverlay, KeywordHighlightPolicy, VisibleHighlightSpan, highlight_ink,
     palette_to_highlight_palette, parse_hex_rgba,
 };
 use super::input_tests::Harness;
-use super::paint::cell_ink;
+use super::paint::{CursorPaint, cell_ink, cursor_bounds, match_ink, selection_spans};
 use super::search::{MATCH_FOREGROUND, VisibleSearchSpan};
 
 fn rule(overrides: impl FnOnce(&mut HighlightRule)) -> HighlightRule {
@@ -260,6 +262,38 @@ fn unchanged_rows_reuse_cached_spans_across_snapshots() {
     assert_eq!(second.row(0), [span(0, 5, Some(palette.red))]);
     assert_eq!(second.row(1), [span(0, 7, Some(palette.yellow))]);
     assert!(second.row(2).is_empty());
+}
+
+#[test]
+fn partial_output_reuses_unchanged_line_groups_from_the_line_cache() {
+    let palette = TerminalPalette::default();
+    let model = model(40, 6);
+    model.write(b"error one\r\nwarning two\r\nall good\r\n");
+    let mut overlay = overlay(policy(vec![
+        keyword("error", "red"),
+        keyword("warning", "yellow"),
+    ]));
+    let version = model.snapshot().content_version();
+    let first = overlay.visible(&model.snapshot());
+    let before = overlay.stats();
+    assert!(before.line_misses > 0);
+
+    // New output changes one row and bumps the content version, so the
+    // whole snapshot cache misses while unchanged rows hit the line cache.
+    model.write(b"error four\r\n");
+    let snapshot = model.snapshot();
+    assert_ne!(snapshot.content_version(), version);
+    let second = overlay.visible(&snapshot);
+    let after = overlay.stats();
+    assert_eq!(after.snapshot_hits, before.snapshot_hits);
+    assert!(after.line_hits > before.line_hits);
+    assert!(after.line_misses > before.line_misses);
+    assert_eq!(first.row(0), second.row(0));
+    assert_eq!(first.row(1), second.row(1));
+    assert_eq!(second.row(0), [span(0, 5, Some(palette.red))]);
+    assert_eq!(second.row(1), [span(0, 7, Some(palette.yellow))]);
+    assert_eq!(second.row(3), [span(0, 5, Some(palette.red))]);
+    assert!(second.row(4).is_empty());
 }
 
 #[test]
@@ -559,6 +593,109 @@ fn a_paused_view_prepares_a_frame_without_highlights(cx: &mut TestAppContext) {
         }
     });
     assert!(paused.is_empty(), "a paused overlay paints no span");
+}
+
+#[test]
+fn search_ink_covers_only_the_inclusive_matched_cells() {
+    let spans = [
+        VisibleSearchSpan {
+            start: 1,
+            end: 2,
+            active: true,
+        },
+        VisibleSearchSpan {
+            start: 4,
+            end: 4,
+            active: false,
+        },
+    ];
+    let ansi_yellow = Rgba::rgb(0xff, 0xff, 0);
+    assert_eq!(
+        (0..6)
+            .map(|column| match_ink(&spans, column, ansi_yellow))
+            .collect::<Vec<_>>(),
+        [
+            ansi_yellow,
+            MATCH_FOREGROUND,
+            MATCH_FOREGROUND,
+            ansi_yellow,
+            MATCH_FOREGROUND,
+            ansi_yellow
+        ]
+    );
+    assert_eq!(match_ink(&[], 1, ansi_yellow), ansi_yellow);
+}
+
+#[test]
+fn selection_spans_merge_adjacent_columns() {
+    let selection = Some(SelectionRange {
+        start: GridPoint::new(0, 2),
+        end: GridPoint::new(0, 5),
+        block: false,
+    });
+    assert_eq!(selection_spans(0, 10, selection, 0), [(2, 4)]);
+}
+
+#[test]
+fn selection_uses_the_display_offset() {
+    let selection = Some(SelectionRange {
+        start: GridPoint::new(-1, 0),
+        end: GridPoint::new(-1, 3),
+        block: false,
+    });
+    assert_eq!(selection_spans(0, 8, selection, 1), [(0, 4)]);
+    assert!(selection_spans(1, 8, selection, 1).is_empty());
+}
+
+#[test]
+fn a_block_selection_keeps_the_same_columns_on_each_line() {
+    let selection = Some(SelectionRange {
+        start: GridPoint::new(0, 2),
+        end: GridPoint::new(2, 4),
+        block: true,
+    });
+    assert_eq!(selection_spans(0, 8, selection, 0), [(2, 3)]);
+    assert_eq!(selection_spans(1, 8, selection, 0), [(2, 3)]);
+    assert_eq!(selection_spans(3, 8, selection, 0), []);
+}
+
+#[test]
+fn the_cursor_is_a_filled_block_only_when_focused() {
+    let cursor = CursorPaint {
+        row: 0,
+        column: 1,
+        width_cells: 1,
+        shape: CursorShape::Block,
+        focused: true,
+    };
+    assert!(cursor.is_filled_block());
+    let mut unfocused = cursor;
+    unfocused.focused = false;
+    assert!(!unfocused.is_filled_block());
+}
+
+#[test]
+fn the_cursor_is_drawn_over_its_own_cell() {
+    let metrics = CellGeometry {
+        cell_width: 8.0,
+        cell_height: 19.0,
+        font_size: 14.0,
+        baseline: 14.0,
+        scale_factor: 1.0,
+    };
+    let cursor = CursorPaint {
+        row: 3,
+        column: 5,
+        width_cells: 2,
+        shape: CursorShape::Block,
+        focused: true,
+    };
+    let bounds = cursor_bounds(point(px(10.0), px(20.0)), &cursor, &metrics);
+    assert_eq!(
+        bounds.origin,
+        point(px(10.0 + 5.0 * 8.0), px(20.0 + 3.0 * 19.0))
+    );
+    assert_eq!(bounds.size, size(px(16.0), px(19.0)));
 }
 
 #[gpui_kit::test]

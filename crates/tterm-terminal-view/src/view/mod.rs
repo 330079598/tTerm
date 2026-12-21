@@ -316,8 +316,7 @@ pub struct TerminalView {
     scroll: ScrollAccumulator,
     smooth: smooth::SmoothScroll,
     search_marks: Arc<[overview::OverviewSearchMark]>,
-    overview_key: Option<overview::OverviewKey>,
-    overview_layout: overview::OverviewLayout,
+    overview_cache: Option<overview::OverviewCache>,
     search_overlay: SearchOverlay,
     search_stale: Option<SearchStaleListener>,
     stats: ViewStats,
@@ -388,8 +387,7 @@ impl TerminalView {
             scroll: ScrollAccumulator::default(),
             smooth: smooth::SmoothScroll::default(),
             search_marks: Arc::from(Vec::new()),
-            overview_key: None,
-            overview_layout: overview::OverviewLayout::default(),
+            overview_cache: None,
             search_overlay: SearchOverlay::default(),
             search_stale: None,
             stats: ViewStats::default(),
@@ -440,7 +438,6 @@ impl TerminalView {
     pub fn set_search_overlay(&mut self, overlay: SearchOverlay, cx: &mut Context<Self>) {
         self.search_marks = overlay.marks().into();
         self.search_overlay = overlay;
-        self.overview_key = None;
         self.invalidate(cx);
     }
 
@@ -461,7 +458,6 @@ impl TerminalView {
             return;
         }
         self.search_marks = marks;
-        self.overview_key = None;
         self.invalidate(cx);
     }
 
@@ -472,7 +468,6 @@ impl TerminalView {
         }
         self.search_overlay = SearchOverlay::default();
         self.search_marks = Arc::from(Vec::new());
-        self.overview_key = None;
         self.invalidate(cx);
     }
 

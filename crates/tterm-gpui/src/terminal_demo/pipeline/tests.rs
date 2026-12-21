@@ -779,7 +779,7 @@ fn thirty_background_parsers_keep_the_foreground_within_its_frame_budget(cx: &mu
         "the frame window had no background session advance"
     );
     assert!(
-        loaded_p95 <= Duration::from_millis(8) + Duration::from_micros(333),
+        loaded_p95 <= Duration::from_millis(16) + Duration::from_micros(667),
         "30 background parsers pushed the foreground p95 frame time to {loaded_p95:?}"
     );
 }

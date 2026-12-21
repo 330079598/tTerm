@@ -4,17 +4,24 @@
 //! pointer/wheel listeners are the production ones. Assertions read the frame
 //! the view prepared, not a separately constructed snapshot or screen view.
 
+use std::sync::Arc;
+
 use super::input_tests::Harness;
 use super::overview::{
-    self, ACTIVE_MATCH_COLOR, FAILED_COLOR, MATCH_COLOR, OverviewSearchMark, SUCCEEDED_COLOR,
+    self, ACTIVE_MATCH_COLOR, FAILED_COLOR, MATCH_COLOR, OverviewLayout, OverviewSearchMark,
+    SUCCEEDED_COLOR,
 };
 use super::scrollbar::{SCROLLBAR_THUMB, SCROLLBAR_TRACK, ScrollbarGeometry};
+use super::search::SearchOverlay;
 use super::style::hsla;
 use gpui_kit::{
     AppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ScrollDelta, ScrollEvent,
     TestAppContext, point, px,
 };
 use tterm_terminal::command_marks::CommandMarkPosition;
+use tterm_terminal::search::{
+    SearchCancellation, SearchOptions, SearchOutcome, SearchQuery, SearchResult,
+};
 
 fn commands(count: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -33,6 +40,25 @@ fn fill(count: usize) -> Vec<u8> {
         bytes.extend_from_slice(format!("fill-{index:03}\r\n").as_bytes());
     }
     bytes
+}
+
+fn prepared_overview(h: &Harness, cx: &mut TestAppContext) -> Arc<OverviewLayout> {
+    h.draw(cx);
+    h.view.read_with(cx, |view, _| {
+        view.overview_cache
+            .as_ref()
+            .expect("a cached overview layout after drawing")
+            .layout()
+    })
+}
+
+fn scan(h: &Harness, query: &str) -> Arc<SearchResult> {
+    let query = SearchQuery::new(query, SearchOptions::default()).expect("the query compiles");
+    let cancellation = SearchCancellation::new();
+    match h.terminal.search_retained(&query, &cancellation) {
+        SearchOutcome::Complete(result) => Arc::new(result),
+        other => panic!("expected a complete scan, got {other:?}"),
+    }
 }
 
 fn marks(h: &Harness, cx: &mut TestAppContext) -> Vec<CommandMarkPosition> {
@@ -153,6 +179,127 @@ fn wheel(h: &Harness, cx: &mut TestAppContext, pixels: f32) {
         },
     );
     h.draw(cx);
+}
+
+#[gpui_kit::test]
+fn updating_marks_refreshes_the_overview_cache_and_scrolling_reuses_it(cx: &mut TestAppContext) {
+    let h = Harness::with_scrollback(cx, 500);
+    h.output(cx, &fill(120));
+    h.output(cx, b"\x1b]133;A\x07$ cmd\r\n\x1b]133;C\x07out\r\n");
+    let pending = prepared_overview(&h, cx);
+    assert!(
+        pending
+            .rects
+            .iter()
+            .all(|rect| rect.color != FAILED_COLOR && rect.color != SUCCEEDED_COLOR),
+        "an unfinished command has no exit code to draw"
+    );
+
+    // The exit code arrives in a later write and replaces the marks slice
+    // with the same length; the prepared ruler must still pick it up.
+    h.output(cx, b"\x1b]133;D;7\x07");
+    let failed = prepared_overview(&h, cx);
+    assert!(
+        failed.rects.iter().any(|rect| rect.color == FAILED_COLOR),
+        "the finished command paints its failed mark"
+    );
+    assert!(!Arc::ptr_eq(&pending, &failed));
+
+    h.update(cx, |view, _, cx| {
+        view.set_search_marks(
+            vec![OverviewSearchMark {
+                line: 5,
+                active: false,
+            }],
+            cx,
+        );
+    });
+    let normal_search = prepared_overview(&h, cx);
+    assert!(
+        normal_search
+            .rects
+            .iter()
+            .any(|rect| rect.color == MATCH_COLOR)
+    );
+    assert!(!Arc::ptr_eq(&failed, &normal_search));
+
+    h.update(cx, |view, _, cx| {
+        view.set_search_marks(
+            vec![OverviewSearchMark {
+                line: 5,
+                active: true,
+            }],
+            cx,
+        );
+    });
+    let active_search = prepared_overview(&h, cx);
+    assert!(
+        active_search
+            .rects
+            .iter()
+            .any(|rect| rect.color == ACTIVE_MATCH_COLOR)
+    );
+    assert!(!Arc::ptr_eq(&normal_search, &active_search));
+
+    // A stale search overlay clears its ruler marks on the next frame.
+    let result = scan(&h, "out");
+    h.update(cx, |view, _, cx| {
+        view.set_search_overlay(SearchOverlay::new(result, Some(0)), cx);
+    });
+    let overlay = prepared_overview(&h, cx);
+    assert!(
+        overlay
+            .rects
+            .iter()
+            .any(|rect| { rect.color == MATCH_COLOR || rect.color == ACTIVE_MATCH_COLOR })
+    );
+    h.output(cx, b"more\r\n");
+    assert!(
+        h.view
+            .read_with(cx, |view, _| view.search_marks().is_empty())
+    );
+    let stale_cleared = prepared_overview(&h, cx);
+    assert!(
+        stale_cleared
+            .rects
+            .iter()
+            .all(|rect| { rect.color != MATCH_COLOR && rect.color != ACTIVE_MATCH_COLOR })
+    );
+    assert!(!Arc::ptr_eq(&overlay, &stale_cleared));
+
+    // Hiding the view drops its search overlay and marks too, and showing it
+    // again must rebuild the ruler instead of serving the cached rectangles.
+    let result = scan(&h, "out");
+    h.update(cx, |view, _, cx| {
+        view.set_search_overlay(SearchOverlay::new(result, Some(0)), cx);
+    });
+    let shown = prepared_overview(&h, cx);
+    assert!(
+        shown
+            .rects
+            .iter()
+            .any(|rect| { rect.color == MATCH_COLOR || rect.color == ACTIVE_MATCH_COLOR })
+    );
+    h.update(cx, |view, _, cx| view.set_visible(false, cx));
+    h.update(cx, |view, _, cx| view.set_visible(true, cx));
+    let hidden_cleared = prepared_overview(&h, cx);
+    assert!(
+        hidden_cleared
+            .rects
+            .iter()
+            .all(|rect| { rect.color != MATCH_COLOR && rect.color != ACTIVE_MATCH_COLOR })
+    );
+    assert!(!Arc::ptr_eq(&shown, &hidden_cleared));
+
+    // Scrolling changes no mark, history or generation, so the cache keeps
+    // the exact same layout allocation.
+    let before_scroll = prepared_overview(&h, cx);
+    let height = cell_height(&h, cx);
+    let offset_before = snapshot(&h, cx).display_offset();
+    wheel(&h, cx, 3.0 * height);
+    assert!(snapshot(&h, cx).display_offset() > offset_before);
+    let after_scroll = prepared_overview(&h, cx);
+    assert!(Arc::ptr_eq(&before_scroll, &after_scroll));
 }
 
 #[gpui_kit::test]
