@@ -8,6 +8,8 @@
 use crate::agent_integration::REPORT_ARG;
 #[cfg(unix)]
 use crate::custom_agents::{AGENT_REPORT_STATES, is_valid_agent_id};
+#[cfg(unix)]
+use std::collections::HashSet;
 
 /// The most of a hook's stdin JSON read for session metadata.
 #[cfg(unix)]
@@ -262,11 +264,15 @@ fn report_here(report: &ReportArgs) {
     let process_name = report.process.as_deref().unwrap_or(&report.agent);
     let table = read_process_table();
     let targets = tty_targets(std::process::id(), process_name, &table);
-    for (tty, broadcast) in targets {
-        if broadcast && report.session.is_none() {
+    for target in targets {
+        if target.broadcast && report.session.is_none() {
             continue;
         }
-        let scope = if broadcast { "broadcast" } else { "direct" };
+        let scope = if target.broadcast {
+            "broadcast"
+        } else {
+            "direct"
+        };
         let sequence = format_sequence(
             &report.agent,
             &report.state,
@@ -274,8 +280,8 @@ fn report_here(report: &ReportArgs) {
             Some(scope),
             report.cwd.as_deref(),
         );
-        let path = std::path::PathBuf::from(format!("/dev/{tty}"));
-        let _ = write_tty_path(&path, &wrap_tmux(&sequence, tmux));
+        let path = std::path::PathBuf::from(format!("/dev/{}", target.tty));
+        let _ = write_tty_path(&path, &wrap_tmux(&sequence, target.tmux));
     }
 }
 
@@ -341,7 +347,31 @@ fn tty_path_valid(tty: &str) -> bool {
 }
 
 #[cfg(unix)]
-fn tty_targets(me: u32, process_name: &str, table: &str) -> Vec<(String, bool)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TtyTarget {
+    tty: String,
+    broadcast: bool,
+    tmux: bool,
+}
+
+#[cfg(unix)]
+fn process_in_tmux(pid: u32, processes: &std::collections::BTreeMap<u32, ProcessInfo>) -> bool {
+    let mut seen: HashSet<u32> = HashSet::new();
+    let mut current = pid;
+    while current > 1 && seen.insert(current) {
+        let Some(process) = processes.get(&current) else {
+            break;
+        };
+        if process.comm.starts_with("tmux") {
+            return true;
+        }
+        current = process.parent;
+    }
+    false
+}
+
+#[cfg(unix)]
+fn tty_targets(me: u32, process_name: &str, table: &str) -> Vec<TtyTarget> {
     let processes = parse_process_table(table);
     let has = |pid: u32| {
         processes
@@ -349,7 +379,9 @@ fn tty_targets(me: u32, process_name: &str, table: &str) -> Vec<(String, bool)> 
             .is_some_and(|process| tty_path_valid(&process.tty))
     };
     let mut pid = me;
+    let mut visited: HashSet<u32> = HashSet::new();
     while pid > 1
+        && visited.insert(pid)
         && !has(pid)
         && processes
             .get(&pid)
@@ -367,19 +399,29 @@ fn tty_targets(me: u32, process_name: &str, table: &str) -> Vec<(String, bool)> 
         return processes
             .get(&pid)
             .filter(|process| tty_path_valid(&process.tty))
-            .map(|process| vec![(process.tty.clone(), false)])
+            .map(|process| {
+                vec![TtyTarget {
+                    tty: process.tty.clone(),
+                    broadcast: false,
+                    tmux: process_in_tmux(pid, &processes),
+                }]
+            })
             .unwrap_or_default();
     }
-    let mut targets: Vec<(String, bool)> = Vec::new();
-    for process in processes.values() {
+    let mut targets: Vec<TtyTarget> = Vec::new();
+    for (&target_pid, process) in &processes {
         if process.comm == process_name
             && tty_path_valid(&process.tty)
-            && !targets.iter().any(|(tty, _)| tty == &process.tty)
+            && !targets.iter().any(|target| target.tty == process.tty)
         {
-            targets.push((process.tty.clone(), true));
+            targets.push(TtyTarget {
+                tty: process.tty.clone(),
+                broadcast: true,
+                tmux: process_in_tmux(target_pid, &processes),
+            });
         }
     }
-    targets.sort();
+    targets.sort_by(|left, right| left.tty.cmp(&right.tty));
     targets
 }
 

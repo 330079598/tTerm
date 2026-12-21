@@ -1012,6 +1012,63 @@ fn imported_settings_bring_their_custom_agents_along() {
 }
 
 #[test]
+fn imported_settings_drop_invalid_and_future_custom_agents() {
+    let mut payload = BackupPayload::default();
+    payload.config = Some(serde_json::json!({
+        "theme": "default",
+        "custom_agents": {
+            "good": {
+                "id": "good",
+                "displayName": "Good Agent",
+                "executables": ["good"]
+            },
+            "bad-env": {
+                "id": "bad-env",
+                "displayName": "Bad Env",
+                "integration": {
+                    "kind": "jsonHooks",
+                    "configDirEnv": "GOOD;id",
+                    "defaultDir": [".bad"],
+                    "file": "settings.json",
+                    "events": [{"event": "Stop", "state": "done"}]
+                }
+            },
+            "traversal": {
+                "id": "traversal",
+                "displayName": "Traversal",
+                "integration": {
+                    "kind": "jsonHooks",
+                    "defaultDir": [".."],
+                    "file": "settings.json",
+                    "events": [{"event": "Stop", "state": "done"}]
+                }
+            },
+            "absolute": {
+                "id": "absolute",
+                "displayName": "Absolute",
+                "integration": {
+                    "kind": "pluginFile",
+                    "defaultDir": ["/etc"],
+                    "path": ["plugins", "agent.js"],
+                    "content": "report(']777;tterm-agent;absolute;done')"
+                }
+            },
+            "future-kind": {
+                "id": "future-kind",
+                "displayName": "Future Kind",
+                "integration": {"kind": "futureIntegration", "option": true}
+            }
+        }
+    }));
+    validate_payload(&payload).expect("backup with invalid custom agents still validates");
+
+    let imported: AppConfig = serde_json::from_value(payload.config.clone().expect("config"))
+        .expect("backup config deserializes tolerantly");
+    assert_eq!(imported.custom_agents.len(), 1);
+    assert_eq!(imported.custom_agents["good"].display_name, "Good Agent");
+}
+
+#[test]
 fn missing_key_files_are_listed_once_with_the_profiles_using_them() {
     let present = std::env::current_exe().unwrap();
     let present = present.to_string_lossy();

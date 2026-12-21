@@ -137,6 +137,12 @@ fn validation_rejects_bad_display_names_tokens_and_resume_commands() {
     assert!(validate_custom_agent(&agent).is_err());
     agent.resume_argv = vec!["my-agent".into(), "--resume={session}".into()];
     assert!(validate_custom_agent(&agent).is_ok());
+    for metacharacter in [
+        '*', '?', '(', ')', '[', ']', '{', '}', '!', '#', '~', '%', '^',
+    ] {
+        agent.resume_argv = vec![format!("my{metacharacter}agent"), "{session}".into()];
+        assert!(validate_custom_agent(&agent).is_err(), "{metacharacter}");
+    }
     agent.resume_argv = vec!["cmd".into(); 17];
     assert!(validate_custom_agent(&agent).is_err());
 }
@@ -215,6 +221,14 @@ fn json_hook_integration_is_validated_and_deduplicated() {
     {
         *file = "settings.json".to_string();
         *process_name = "my\"agent".to_string();
+    }
+    assert!(validate_custom_agent(&invalid).is_err());
+    if let Some(CustomAgentIntegration::JsonHooks {
+        file, process_name, ..
+    }) = invalid.integration.as_mut()
+    {
+        *file = "settings.json".to_string();
+        *process_name = "my\\agent".to_string();
     }
     assert!(validate_custom_agent(&invalid).is_err());
     if let Some(CustomAgentIntegration::JsonHooks {

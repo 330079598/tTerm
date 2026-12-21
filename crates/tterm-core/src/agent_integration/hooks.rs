@@ -8,6 +8,7 @@
 //! Antigravity CLI and custom agents use).
 
 use crate::agent_integration::IntegrationState;
+use crate::agent_integration::REPORT_ARG;
 use crate::agent_integration::REPORT_MARKER;
 use crate::agent_integration::json::Json;
 use crate::agent_integration::json::Object;
@@ -261,17 +262,21 @@ impl HookSet {
     }
 }
 
+fn is_our_command(command: &str) -> bool {
+    command.contains(REPORT_MARKER) || command.contains(REPORT_ARG)
+}
+
 fn is_our_handler(handler: &Json) -> bool {
     match handler {
         Json::Object(handler) => {
             handler
                 .get("command")
                 .and_then(Json::as_str)
-                .is_some_and(|command| command.contains(REPORT_MARKER))
+                .is_some_and(is_our_command)
                 || handler
                     .get("commandWindows")
                     .and_then(Json::as_str)
-                    .is_some_and(|command| command.contains(REPORT_MARKER))
+                    .is_some_and(is_our_command)
         }
         _ => false,
     }

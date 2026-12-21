@@ -383,7 +383,10 @@ pub struct AppConfig {
     pub agent_config_dirs: std::collections::BTreeMap<String, String>,
     /// User-defined AI coding agents kept in the shared config and synced
     /// across devices.
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "crate::custom_agents::deserialize_custom_agents_map"
+    )]
     pub custom_agents: std::collections::BTreeMap<String, crate::custom_agents::CustomAgent>,
     /// Announce a bell in a terminal the user is not looking at.
     #[serde(default)]

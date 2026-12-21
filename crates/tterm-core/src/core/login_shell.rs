@@ -24,9 +24,25 @@ const MARK: &str = "__tterm_login_env__";
 #[cfg(unix)]
 const TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Whether `name` is a portable environment variable name that may be
+/// interpolated into a shell command.
+fn is_valid_env_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() <= 128
+        && bytes
+            .first()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+        && bytes[1..]
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+}
+
 /// `name` as an interactive login shell sets it; asked once per run.
 #[cfg(unix)]
 pub fn variable(name: &str) -> Option<String> {
+    if !is_valid_env_name(name) {
+        return None;
+    }
     static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(value) = cache.lock().ok()?.get(name) {
@@ -39,12 +55,18 @@ pub fn variable(name: &str) -> Option<String> {
 
 /// Windows programs inherit what the user sets; there are no startup files.
 #[cfg(not(unix))]
-pub fn variable(_name: &str) -> Option<String> {
+pub fn variable(name: &str) -> Option<String> {
+    if !is_valid_env_name(name) {
+        return None;
+    }
     None
 }
 
 #[cfg(unix)]
 fn read_variable(name: &str) -> Option<String> {
+    if !is_valid_env_name(name) {
+        return None;
+    }
     let default_shell = if cfg!(target_os = "macos") {
         "/bin/zsh"
     } else {
@@ -99,10 +121,22 @@ fn parse(output: &str) -> Option<String> {
     Some(output[start..end].to_string()).filter(|value| !value.is_empty())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn validates_environment_variable_names() {
+        for valid in ["CLAUDE_CONFIG_DIR", "_TEST_1", "PATH", "a"] {
+            assert!(is_valid_env_name(valid), "{valid}");
+        }
+        for invalid in ["FOO;id", "FOO$(id)", "1ABC", "", "A-B", "A B", "A\nB"] {
+            assert!(!is_valid_env_name(invalid), "{invalid:?}");
+        }
+        assert!(!is_valid_env_name(&format!("A{}", "B".repeat(128))));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn reads_between_the_marks_past_what_startup_files_print() {
         let output = format!("Welcome!\n{MARK}/Users/me/.claude-work{MARK}");

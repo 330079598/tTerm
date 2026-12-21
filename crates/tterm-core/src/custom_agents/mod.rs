@@ -233,6 +233,18 @@ pub fn validate_custom_agent(agent: &CustomAgent) -> Result<CustomAgent, String>
     })
 }
 
+/// Deserializes `custom_agents` tolerantly so one malformed, malicious or
+/// future-version entry never fails the whole config or backup load.
+pub fn deserialize_custom_agents_map<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, CustomAgent>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(normalize_custom_agents(&value))
+}
+
 /// Turns a JSON object of agents into the valid map startup can use, skipping
 /// malformed entries instead of failing the whole config load.
 pub fn normalize_custom_agents(value: &Value) -> BTreeMap<String, CustomAgent> {
@@ -349,7 +361,27 @@ fn normalize_resume_argv(argv: &[String]) -> Result<Vec<String>, String> {
         character.is_whitespace()
             || matches!(
                 character,
-                ';' | '|' | '&' | '<' | '>' | '`' | '$' | '\'' | '"'
+                ';' | '|'
+                    | '&'
+                    | '<'
+                    | '>'
+                    | '`'
+                    | '$'
+                    | '\''
+                    | '"'
+                    | '*'
+                    | '?'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | '!'
+                    | '#'
+                    | '~'
+                    | '%'
+                    | '^'
             )
     }) {
         return Err(
@@ -487,9 +519,12 @@ fn normalize_process_name(value: &str) -> Result<String, String> {
     let name = value.trim();
     if name
         .chars()
-        .any(|character| character.is_control() || matches!(character, '\'' | '"'))
+        .any(|character| character.is_control() || matches!(character, '\'' | '"' | '\\'))
     {
-        return Err("The process name cannot contain control characters or quotes.".to_string());
+        return Err(
+            "The process name cannot contain control characters, quotes or backslashes."
+                .to_string(),
+        );
     }
     Ok(name.to_owned())
 }

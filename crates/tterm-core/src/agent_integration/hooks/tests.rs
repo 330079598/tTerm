@@ -332,3 +332,42 @@ fn antigravity_hooks_install_beside_named_hooks_detect_outdated_and_uninstall_cl
     assert!(!only_other.contains_key("tterm-agent"));
     assert_eq!(to_text(&only_other), original);
 }
+
+#[test]
+fn a_handler_with_only_a_command_windows_is_recognized_updated_and_uninstalled() {
+    let hooks = hook_set("codex");
+    let original = r#"{
+  "model": "auto",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "commandWindows": "C:\\Program Files\\tTerm\\tTerm.exe --agent-report codex done"
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+    let mut settings = parse_object(original).unwrap();
+    assert_eq!(hooks.state(&settings), Ok(IntegrationState::Outdated));
+
+    hooks.install(&mut settings).unwrap();
+    assert_eq!(hooks.state(&settings), Ok(IntegrationState::Installed));
+    let Some(Json::Object(root)) = settings.get("hooks") else {
+        panic!()
+    };
+    let Some(Json::Array(stop)) = root.get("Stop") else {
+        panic!()
+    };
+    assert_eq!(stop.len(), 1);
+    assert_eq!(stop[0], hooks.entry("done").unwrap());
+
+    hooks.uninstall(&mut settings);
+    assert_eq!(hooks.state(&settings), Ok(IntegrationState::NotInstalled));
+    let expected = parse_object("{\n  \"model\": \"auto\"\n}\n").unwrap();
+    assert_eq!(to_text(&settings), to_text(&expected));
+}

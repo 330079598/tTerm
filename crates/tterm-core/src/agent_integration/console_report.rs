@@ -10,7 +10,7 @@
 //! goes with the session's id to every console running the agent, as on Unix.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 
 use windows::Win32::Foundation::{CloseHandle, E_FAIL};
 use windows::Win32::System::Console::GetConsoleWindow;
@@ -20,41 +20,140 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::core::w;
 
 use crate::agent_integration::REPORT_ARG;
+use crate::custom_agents::{AGENT_REPORT_STATES, is_valid_agent_id};
 use crate::terminal::console_reset::{with_console, write_sequence};
 
 /// The most of the hook's input read for the session's id.
 const MAX_INPUT_BYTES: u64 = 1 << 20;
+/// The longest session id or directory a report may carry.
+const MAX_SESSION_LEN: usize = 64;
+const MAX_CWD_LEN: usize = 16_384;
+
+/// The parsed flags of one `--agent-report` invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReportArgs {
+    agent: String,
+    state: String,
+    session: Option<String>,
+    cwd: Option<String>,
+    json_stdout: bool,
+    process: Option<String>,
+}
 
 /// Reports for the agent when tTerm was started as its hook; returns the exit
 /// code. Call first thing in `main`, before Tauri starts.
 pub fn run_helper_if_requested() -> Option<i32> {
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some(REPORT_ARG) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) != Some(REPORT_ARG) {
         return None;
     }
-    let (Some(agent), Some(state)) = (args.next(), args.next()) else {
-        return Some(2);
+    let mut report = match parse_args(&args[1..]) {
+        Ok(report) => report,
+        Err(code) => return Some(code),
     };
-    if !is_name(&agent, 32) || !is_name(&state, 16) {
-        return Some(2);
+    if (report.session.is_none() || report.cwd.is_none()) && !std::io::stdin().is_terminal() {
+        let metadata = read_metadata();
+        if report.session.is_none() {
+            report.session = metadata.session;
+        }
+        if report.cwd.is_none() {
+            report.cwd = metadata.cwd;
+        }
     }
-    // Read even when the id goes unused: the agent writes it to the hook.
-    let metadata = read_metadata();
-    report(
-        &agent,
-        &state,
-        metadata.session.as_deref(),
-        metadata.cwd.as_deref(),
-    );
+    report_here(&report);
+    if report.json_stdout {
+        println!("{{}}");
+    }
     // Like the hook on Unix, finding no console is not the hook's failure.
     Some(0)
 }
 
-fn report(agent: &str, state: &str, session: Option<&str>, cwd: Option<&str>) {
+fn parse_args(args: &[String]) -> Result<ReportArgs, i32> {
+    let mut iter = args.iter();
+    let Some(agent) = iter.next() else {
+        return Err(2);
+    };
+    let Some(state) = iter.next() else {
+        return Err(2);
+    };
+    if !is_valid_agent_id(agent) || !AGENT_REPORT_STATES.contains(&state.as_str()) {
+        return Err(2);
+    }
+    let mut report = ReportArgs {
+        agent: agent.clone(),
+        state: state.clone(),
+        session: None,
+        cwd: None,
+        json_stdout: false,
+        process: None,
+    };
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "--session" => {
+                let value = iter.next().ok_or(2)?;
+                report.session = Some(validate_session(value).ok_or(2)?);
+            }
+            "--cwd" => {
+                let value = iter.next().ok_or(2)?;
+                report.cwd = Some(validate_cwd(value).ok_or(2)?);
+            }
+            "--process" => {
+                let value = iter.next().ok_or(2)?;
+                report.process = Some(validate_process_name(value).ok_or(2)?);
+            }
+            "--json-stdout" => report.json_stdout = true,
+            _ => return Err(2),
+        }
+    }
+    Ok(report)
+}
+
+fn validate_session(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let first = *bytes.first()?;
+    let last = *bytes.last()?;
+    if bytes.len() > MAX_SESSION_LEN
+        || !first.is_ascii_alphanumeric()
+        || !last.is_ascii_alphanumeric()
+        || value.contains("..")
+        || !bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.'))
+    {
+        return None;
+    }
+    Some(value.to_string())
+}
+
+fn validate_cwd(value: &str) -> Option<String> {
+    if value.is_empty() || value.len() > MAX_CWD_LEN || value.chars().any(char::is_control) {
+        return None;
+    }
+    Some(value.to_string())
+}
+
+fn validate_process_name(value: &str) -> Option<String> {
+    if value.is_empty()
+        || value
+            .chars()
+            .any(|character| character.is_control() || matches!(character, '\'' | '"' | '\\'))
+    {
+        return None;
+    }
+    Some(value.to_string())
+}
+
+fn report_here(report: &ReportArgs) {
     let processes = processes();
     let mut consoles = HashSet::new();
-    let own = report_sequence(agent, state, session, cwd, false);
-    let exe = format!("{agent}.exe");
+    let own = report_sequence(
+        &report.agent,
+        &report.state,
+        report.session.as_deref(),
+        report.cwd.as_deref(),
+        false,
+    );
+    let process_name = report.process.as_deref().unwrap_or(&report.agent);
     let mut seen = HashSet::new();
     let mut pid = processes.get(&std::process::id()).map(|process| process.0);
     // A parent id may have been reused; the set ends a cycle that makes.
@@ -67,20 +166,34 @@ fn report(agent: &str, state: &str, session: Option<&str>, cwd: Option<&str>) {
         };
         // The nearest agent runs the hook. Without a console it is the
         // background server, whose parent may be the agent that started it.
-        if name.eq_ignore_ascii_case(&exe) {
+        if process_matches(name, process_name) {
             break;
         }
         pid = Some(*parent);
     }
-    let Some(session) = session else {
+    let Some(session) = report.session.as_deref() else {
         return;
     };
-    let addressed = report_sequence(agent, state, Some(session), cwd, true);
+    let addressed = report_sequence(
+        &report.agent,
+        &report.state,
+        Some(session),
+        report.cwd.as_deref(),
+        true,
+    );
     for (pid, (_, name)) in &processes {
-        if name.eq_ignore_ascii_case(&exe) {
+        if process_matches(name, process_name) {
             write_to_console(*pid, &addressed, &mut consoles);
         }
     }
+}
+
+fn process_matches(name: &str, expected: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let expected = expected.to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    let expected = expected.strip_suffix(".exe").unwrap_or(&expected);
+    name == expected
 }
 
 /// Scope distinguishes a report from this console from the shared server's fanout.
@@ -176,8 +289,7 @@ fn parse_metadata(input: &[u8]) -> HookMetadata {
     let cwd = value
         .get("cwd")
         .and_then(|value| value.as_str())
-        .filter(|cwd| !cwd.is_empty() && cwd.len() <= 16384 && !cwd.chars().any(char::is_control))
-        .map(str::to_string);
+        .and_then(validate_cwd);
     HookMetadata { session, cwd }
 }
 
@@ -188,38 +300,76 @@ fn session_from_metadata(value: &serde_json::Value) -> Option<String> {
         if let Some(session) = value.get(key).and_then(|value| value.as_str())
             && !session.is_empty()
         {
-            return (!session.is_empty()
-                && session.len() <= 64
-                && session
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-'))
-            .then(|| session.to_string());
+            return validate_session(session);
         }
     }
     None
-}
-
-/// What may go into the report: the frontend reads only these.
-fn is_name(value: &str, max: usize) -> bool {
-    !value.is_empty()
-        && value.len() <= max
-        && value
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
+
     #[test]
-    fn reports_only_names_the_frontend_reads() {
-        assert!(is_name("codex", 32));
-        assert!(is_name("waiting", 16));
-        assert!(!is_name("", 16));
-        assert!(!is_name("Codex", 32));
-        assert!(!is_name("done\x07\x1b]0;x", 16));
-        assert!(!is_name("processing-and-more", 16));
+    fn parses_the_same_flags_as_the_unix_helper() {
+        let report = parse_args(&args(&[
+            "codex",
+            "done",
+            "--session",
+            "abc_1.2",
+            "--cwd",
+            "C:\\work dir",
+            "--process",
+            "my-agent",
+            "--json-stdout",
+        ]))
+        .expect("valid report arguments");
+        assert_eq!(report.agent, "codex");
+        assert_eq!(report.state, "done");
+        assert_eq!(report.session.as_deref(), Some("abc_1.2"));
+        assert_eq!(report.cwd.as_deref(), Some("C:\\work dir"));
+        assert_eq!(report.process.as_deref(), Some("my-agent"));
+        assert!(report.json_stdout);
+    }
+
+    #[test]
+    fn rejects_invalid_agents_states_sessions_and_flags() {
+        for values in [
+            vec![],
+            vec!["codex"],
+            vec!["Codex", "done"],
+            vec!["-codex", "done"],
+            vec!["", "done"],
+            vec!["codex", "sleeping"],
+            vec!["codex", "done\x07"],
+            vec!["codex", "done", "--unknown"],
+            vec!["codex", "done", "--session"],
+            vec!["codex", "done", "--cwd"],
+            vec!["codex", "done", "--process"],
+            vec!["codex", "done", "--session", "a..b"],
+            vec!["codex", "done", "--session", "-abc"],
+            vec!["codex", "done", "--session", "abc; rm -rf ~"],
+            vec!["codex", "done", "--cwd", "/bad\nline"],
+            vec!["codex", "done", "--process", "bad\\name"],
+            vec!["codex", "done", "--process", ""],
+        ] {
+            assert_eq!(parse_args(&args(&values)), Err(2), "{values:?}");
+        }
+    }
+
+    #[test]
+    fn matches_process_names_with_or_without_exe() {
+        assert!(process_matches("codex.exe", "codex"));
+        assert!(process_matches("CODEX.EXE", "codex"));
+        assert!(process_matches("codex", "codex.exe"));
+        assert!(process_matches("codex.exe", "codex.exe"));
+        assert!(process_matches("my-agent.exe", "MY-AGENT"));
+        assert!(!process_matches("claude.exe", "codex"));
+        assert!(!process_matches("codex", "my-agent"));
     }
 
     #[test]
@@ -267,6 +417,17 @@ mod tests {
         }
         assert!(
             parse_metadata(br#"{"session_id":"abc; rm -rf ~"}"#)
+                .session
+                .is_none()
+        );
+        assert_eq!(
+            parse_metadata(br#"{"session_id":"abc_1.2"}"#)
+                .session
+                .as_deref(),
+            Some("abc_1.2")
+        );
+        assert!(
+            parse_metadata(br#"{"session_id":"a..b"}"#)
                 .session
                 .is_none()
         );

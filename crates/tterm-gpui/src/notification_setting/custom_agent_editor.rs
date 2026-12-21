@@ -6,7 +6,7 @@
 //! existing agent preserves the fields the form does not show, such as its
 //! package names and hook transport details.
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::{App, AppContext as _, Context, Entity, Window};
 use tterm_core::custom_agents::{
     CustomAgent, CustomAgentIntegration, HookEventMapping, HookTransport, JsonHookSchema,
@@ -164,7 +164,7 @@ pub(crate) struct CustomAgentEditorState {
     pub(crate) file_input: Entity<InputState>,
     pub(crate) events_input: Entity<InputState>,
     pub(crate) plugin_path_input: Entity<InputState>,
-    pub(crate) plugin_content_input: Entity<InputState>,
+    pub(crate) plugin_content_input: Entity<TextareaState>,
     /// The agent being edited, so fields the form hides survive a save.
     original: Option<CustomAgent>,
 }
@@ -220,7 +220,7 @@ impl SeedValues {
         }
         seed.color = agent.color.clone();
         seed.executables = agent.executables.join(", ");
-        seed.resume = agent.resume_argv.join(" ");
+        seed.resume = format_resume_argv(&agent.resume_argv);
         seed.reports_stops = agent.reports_stops;
         match &agent.integration {
             Some(CustomAgentIntegration::JsonHooks {
@@ -307,7 +307,7 @@ impl CustomAgentEditorState {
             file_input: input_with_value(&seed.file, window, cx),
             events_input: input_with_value(&seed.events, window, cx),
             plugin_path_input: input_with_value(&seed.plugin_path, window, cx),
-            plugin_content_input: input_with_value(&seed.plugin_content, window, cx),
+            plugin_content_input: textarea_with_value(&seed.plugin_content, window, cx),
             original,
         }
     }
@@ -347,13 +347,7 @@ impl CustomAgentEditorState {
             value_options: original.map_or_else(Vec::new, |agent| agent.value_options.clone()),
             reports_stops: self.reports_stops,
             prefer_report_cwd: original.is_some_and(|agent| agent.prefer_report_cwd),
-            resume_argv: self
-                .resume_input
-                .read(cx)
-                .value()
-                .split_whitespace()
-                .map(str::to_string)
-                .collect(),
+            resume_argv: parse_resume_argv(self.resume_input.read(cx).value().as_ref()),
             integration,
         };
         validate_custom_agent(&agent)
@@ -415,6 +409,78 @@ fn input_with_value<O: 'static>(
         input.update(cx, |state, cx| state.set_value(value, window, cx));
     }
     input
+}
+
+fn textarea_with_value<O: 'static>(
+    value: &str,
+    window: &mut Window,
+    cx: &mut Context<O>,
+) -> Entity<TextareaState> {
+    let input = cx.new(|cx| TextareaState::new(window, cx));
+    if !value.is_empty() {
+        input.update(cx, |state, cx| state.set_value(value, window, cx));
+    }
+    input
+}
+
+fn format_resume_argv(argv: &[String]) -> String {
+    argv.iter()
+        .map(|token| {
+            if token.is_empty()
+                || token.chars().any(|character| {
+                    character.is_whitespace() || matches!(character, '"' | '\'' | '\\')
+                })
+            {
+                let escaped = token.replace('\\', "\\\\").replace('"', "\\\"");
+                format!("\"{escaped}\"")
+            } else {
+                token.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn parse_resume_argv(raw: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut has_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+    while let Some(character) = chars.next() {
+        match quote {
+            Some(active) if character == active => quote = None,
+            Some('"') if character == '\\' => {
+                if let Some(&next) = chars.peek()
+                    && matches!(next, '"' | '\\')
+                {
+                    current.push(next);
+                    chars.next();
+                } else {
+                    current.push(character);
+                }
+            }
+            Some(_) => current.push(character),
+            None if matches!(character, '"' | '\'') => {
+                quote = Some(character);
+                has_token = true;
+            }
+            None if character.is_whitespace() => {
+                if has_token {
+                    tokens.push(std::mem::take(&mut current));
+                    has_token = false;
+                }
+            }
+            None => {
+                current.push(character);
+                has_token = true;
+            }
+        }
+    }
+    if has_token {
+        tokens.push(current);
+    }
+    tokens
 }
 
 fn split_commas(raw: &str) -> Vec<String> {

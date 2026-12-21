@@ -4,6 +4,14 @@ fn args(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_string()).collect()
 }
 
+fn target(tty: &str, broadcast: bool, tmux: bool) -> TtyTarget {
+    TtyTarget {
+        tty: tty.to_string(),
+        broadcast,
+        tmux,
+    }
+}
+
 #[test]
 fn parses_required_and_optional_flags() {
     let report = parse_args(&args(&[
@@ -121,7 +129,7 @@ fn walks_the_process_table_like_the_hooks() {
                   300 1 ttys002 /opt/bin/codex\n";
     assert_eq!(
         tty_targets(10, "codex", direct),
-        [("ttys001".to_string(), false)]
+        [target("ttys001", false, false)]
     );
 
     let nearest = "10 100 ?? zsh\n\
@@ -130,7 +138,7 @@ fn walks_the_process_table_like_the_hooks() {
                    300 1 ttys002 codex\n";
     assert_eq!(
         tty_targets(10, "codex", nearest),
-        [("ttys001".to_string(), false)]
+        [target("ttys001", false, false)]
     );
 
     let server = "10 100 ?? zsh\n\
@@ -140,7 +148,7 @@ fn walks_the_process_table_like_the_hooks() {
                   500 600 pts/3 codex\n";
     assert_eq!(
         tty_targets(10, "codex", server),
-        [("pts/3".to_string(), true), ("ttys002".to_string(), true)]
+        [target("pts/3", true, false), target("ttys002", true, false)]
     );
 
     let unrelated = "10 1 ?? zsh\n\
@@ -149,6 +157,44 @@ fn walks_the_process_table_like_the_hooks() {
     let invalid_tty = "10 100 ?? zsh\n\
                        100 1 ../bad codex\n";
     assert!(tty_targets(10, "codex", invalid_tty).is_empty());
+}
+
+#[test]
+fn stops_walking_cyclic_process_tables() {
+    let cyclic = "10 20 ?? zsh\n20 30 ?? sh\n30 20 ?? sh\n";
+    assert!(tty_targets(10, "codex", cyclic).is_empty());
+
+    let cyclic_broadcast = "10 1 ?? codex\n\
+                            20 30 ttys001 codex\n\
+                            30 20 ttys001 sh\n";
+    assert_eq!(
+        tty_targets(10, "codex", cyclic_broadcast),
+        [target("ttys001", true, false)]
+    );
+}
+
+#[test]
+fn detects_tmux_per_target_ancestry() {
+    let direct = "10 100 ?? zsh\n\
+                  100 200 ttys001 codex\n\
+                  200 300 ttys001 tmux\n\
+                  300 1 ttys001 -zsh\n";
+    assert_eq!(
+        tty_targets(10, "codex", direct),
+        [target("ttys001", false, true)]
+    );
+
+    let server = "10 100 ?? zsh\n\
+                  100 1 ?? /Users/me/bin/codex\n\
+                  300 400 ttys002 codex\n\
+                  400 1 ttys002 -zsh\n\
+                  500 600 pts/3 codex\n\
+                  600 700 pts/3 tmux: server\n\
+                  700 1 pts/3 -zsh\n";
+    assert_eq!(
+        tty_targets(10, "codex", server),
+        [target("pts/3", true, true), target("ttys002", true, false)]
+    );
 }
 
 #[test]

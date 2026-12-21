@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -214,7 +214,7 @@ struct Inputs {
     file: Entity<InputState>,
     events: Entity<InputState>,
     plugin_path: Entity<InputState>,
-    plugin_content: Entity<InputState>,
+    plugin_content: Entity<TextareaState>,
 }
 
 fn inputs(visual: &mut VisualTestContext, setting: &Entity<NotificationSetting>) -> Inputs {
@@ -240,6 +240,14 @@ fn inputs(visual: &mut VisualTestContext, setting: &Entity<NotificationSetting>)
 }
 
 fn set_value(visual: &mut VisualTestContext, input: &Entity<InputState>, value: &str) {
+    let input = input.clone();
+    let value = value.to_string();
+    visual.update(|window, cx| {
+        input.update(cx, |state, cx| state.set_value(value.clone(), window, cx));
+    });
+}
+
+fn set_textarea_value(visual: &mut VisualTestContext, input: &Entity<TextareaState>, value: &str) {
     let input = input.clone();
     let value = value.to_string();
     visual.update(|window, cx| {
@@ -438,7 +446,7 @@ fn a_plugin_custom_agent_requires_the_report_marker(cx: &mut TestAppContext) {
     set_value(h.visual, &fields.env, "PLUGIN_HOME");
     set_value(h.visual, &fields.dir, ".plugin");
     set_value(h.visual, &fields.plugin_path, "plugins/agent.js");
-    set_value(
+    set_textarea_value(
         h.visual,
         &fields.plugin_content,
         "console.log('missing marker')",
@@ -450,11 +458,8 @@ fn a_plugin_custom_agent_requires_the_report_marker(cx: &mut TestAppContext) {
     assert!(laid_out(h.visual, CUSTOM_AGENT_ERROR_ID));
     assert!(h.writes.lock().expect("writes").is_empty());
 
-    set_value(
-        h.visual,
-        &fields.plugin_content,
-        "report(']777;tterm-agent;plugin-agent;done')",
-    );
+    let content = "// plugin\nexport default function report() {\n  console.log(']777;tterm-agent;plugin-agent;done');\n}\n";
+    set_textarea_value(h.visual, &fields.plugin_content, content);
     save(h.visual, &h.setting);
     wait_saved(&mut h, 1);
     let saved = saved_agents(h.visual, &h.config);
@@ -462,7 +467,7 @@ fn a_plugin_custom_agent_requires_the_report_marker(cx: &mut TestAppContext) {
         config_dir_env,
         default_dir,
         path,
-        content,
+        content: saved_content,
         ..
     }) = saved["plugin-agent"].integration.clone()
     else {
@@ -471,7 +476,85 @@ fn a_plugin_custom_agent_requires_the_report_marker(cx: &mut TestAppContext) {
     assert_eq!(config_dir_env, "PLUGIN_HOME");
     assert_eq!(default_dir, [".plugin"]);
     assert_eq!(path, ["plugins", "agent.js"]);
-    assert!(content.contains("]777;tterm-agent;"));
+    assert_eq!(saved_content, content);
+}
+
+#[gpui_kit::test]
+fn resume_argv_with_spaces_and_quotes_round_trips_through_the_editor(cx: &mut TestAppContext) {
+    let original = CustomAgent {
+        id: "my-agent".to_string(),
+        display_name: "My Agent".to_string(),
+        icon: "bot".to_string(),
+        color: String::new(),
+        executables: vec!["my-agent".to_string()],
+        packages: Vec::new(),
+        headless_subcommands: Vec::new(),
+        headless_flags: Vec::new(),
+        value_options: Vec::new(),
+        reports_stops: false,
+        prefer_report_cwd: false,
+        resume_argv: vec![
+            "my-agent".to_string(),
+            "--resume".to_string(),
+            "{session}".to_string(),
+            "--model".to_string(),
+            "my model".to_string(),
+            "--label".to_string(),
+            "say \"hi\"".to_string(),
+        ],
+        integration: None,
+    };
+    let config = AppConfig {
+        custom_agents: BTreeMap::from([(original.id.clone(), original.clone())]),
+        ..AppConfig::default()
+    };
+    let mut h = harness(cx, config);
+    let setting = h.setting.clone();
+    wait_for(h.visual, "the custom agent row", |cx| {
+        setting
+            .read(cx)
+            .statuses()
+            .iter()
+            .any(|status| status.key == "my-agent")
+    });
+    click(h.visual, &agent_action::edit("my-agent"));
+    let fields = inputs(h.visual, &h.setting);
+    let resume_value = h
+        .visual
+        .update(|_, cx| fields.resume.read(cx).value().to_string());
+    assert_eq!(
+        resume_value,
+        "my-agent --resume {session} --model \"my model\" --label \"say \\\"hi\\\"\""
+    );
+    set_value(h.visual, &fields.name, "Renamed Agent");
+    save(h.visual, &h.setting);
+    wait_saved(&mut h, 1);
+    let saved = saved_agents(h.visual, &h.config);
+    assert_eq!(saved["my-agent"].display_name, "Renamed Agent");
+    assert_eq!(saved["my-agent"].resume_argv, original.resume_argv);
+
+    open_add(h.visual);
+    let fields = inputs(h.visual, &h.setting);
+    set_value(h.visual, &fields.id, "typed-agent");
+    set_value(h.visual, &fields.name, "Typed Agent");
+    set_value(
+        h.visual,
+        &fields.resume,
+        "typed-agent --resume {session} --model \"my model\"",
+    );
+    save(h.visual, &h.setting);
+    wait_saved(&mut h, 2);
+    let saved = saved_agents(h.visual, &h.config);
+    assert_eq!(
+        saved["typed-agent"].resume_argv,
+        [
+            "typed-agent",
+            "--resume",
+            "{session}",
+            "--model",
+            "my model"
+        ]
+    );
 }
 
 #[gpui_kit::test]

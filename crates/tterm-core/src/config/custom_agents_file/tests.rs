@@ -147,3 +147,25 @@ fn malformed_entries_in_an_existing_file_are_dropped_on_normalize() {
     assert!(saved.custom_agents.contains_key("my-agent"));
     fs::remove_file(path).expect("remove config");
 }
+
+#[test]
+fn a_future_integration_kind_does_not_block_saving_custom_agents() {
+    let path = temp_path();
+    let config = json!({
+        "theme": "default",
+        "custom_agents": {
+            "future-agent": {
+                "id": "future-agent",
+                "displayName": "Future Agent",
+                "integration": {"kind": "futureIntegration", "option": true}
+            }
+        }
+    });
+    fs::write(&path, serde_json::to_string_pretty(&config).expect("seed")).expect("seed config");
+
+    let saved = save_custom_agents_in(&path, agents()).expect("save agents");
+    assert_eq!(saved.custom_agents.keys().collect::<Vec<_>>(), ["my-agent"]);
+    let reloaded = crate::config::load_config_at(&path).expect("reload config");
+    assert_eq!(reloaded.custom_agents, saved.custom_agents);
+    fs::remove_file(path).expect("remove config");
+}

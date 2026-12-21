@@ -459,3 +459,26 @@ fn quotes_an_executable_with_a_backslash_for_posix_and_cmd() {
         Some(r#"cd /d "/safe" && "C:\tools\my-agent" "--resume" "abc-123""#.to_string())
     );
 }
+
+#[test]
+fn powershell_uses_the_call_operator_for_quoted_programs() {
+    let argv = custom_argv(&[r"C:\Users\me\bin\agent.exe", "--resume", "{session}"]);
+    let request = argv_request(&argv, r"C:\work", "abc-123", "powershell.exe");
+    assert_eq!(
+        build_resume_command_for_argv(&request),
+        Some(
+            "Set-Location -LiteralPath 'C:\\work'; if ($?) { & 'C:\\Users\\me\\bin\\agent.exe' '--resume' 'abc-123' }"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn cmd_double_quotes_a_program_containing_a_comma() {
+    let argv = custom_argv(&["my,agent", "--resume", "{session}"]);
+    let request = argv_request(&argv, r"C:\work", "abc-123", "cmd.exe");
+    assert_eq!(
+        build_resume_command_for_argv(&request),
+        Some(r#"cd /d "C:\work" && "my,agent" "--resume" "abc-123""#.to_string())
+    );
+}

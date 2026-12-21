@@ -6,7 +6,7 @@
 //! integration mode never discards what the user typed.
 
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, FontWeight, Role, Stateful, div, px};
 use tterm_core::custom_agents::{HookTransport, JsonHookSchema};
@@ -53,7 +53,7 @@ struct EditorDraft {
     file_input: Entity<InputState>,
     events_input: Entity<InputState>,
     plugin_path_input: Entity<InputState>,
-    plugin_content_input: Entity<InputState>,
+    plugin_content_input: Entity<TextareaState>,
 }
 
 impl EditorDraft {
@@ -565,10 +565,9 @@ impl NotificationSetting {
                 &draft.plugin_path_input,
                 self.saving,
             ))
-            .child(editor_field(
+            .child(editor_textarea_field(
                 theme,
                 self.text(cx, keys::notifications::AGENTS_CUSTOM_PLUGIN_CONTENT_LABEL),
-                None,
                 CUSTOM_AGENT_PLUGIN_CONTENT_INPUT_ID,
                 &draft.plugin_content_input,
                 self.saving,
@@ -666,6 +665,49 @@ fn editor_field(
         );
     }
     field
+}
+
+fn editor_textarea_field(
+    theme: Theme,
+    label: String,
+    id: &'static str,
+    state: &Entity<TextareaState>,
+    disabled: bool,
+) -> Div {
+    let colors = theme.colors;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(editor_label(theme, label))
+        .child(
+            div()
+                .id(id)
+                .debug_selector(move || id.to_string())
+                .h(px(180.0))
+                .w_full()
+                .rounded(px(6.0))
+                .border(px(1.0))
+                .border_color(hsla(colors.input, 1.0))
+                .bg(hsla(
+                    colors.input,
+                    if theme.uses_dark_variant() { 0.3 } else { 0.0 },
+                ))
+                .opacity(if disabled { 0.5 } else { 1.0 })
+                .child(
+                    Textarea::new(state)
+                        .appearance(false)
+                        .bordered(false)
+                        .disabled(disabled)
+                        .size_full()
+                        .p(px(8.0))
+                        .font_family("monospace")
+                        .text_size(px(12.0))
+                        .line_height(px(18.0))
+                        .text_color(hsla(colors.foreground, 1.0)),
+                )
+                .test_support(),
+        )
 }
 
 fn editor_error_banner(theme: Theme, message: &str) -> impl IntoElement {

@@ -256,7 +256,7 @@ fn is_plain_program(token: &str) -> bool {
     !token.is_empty()
         && token.chars().all(|character| {
             character.is_alphanumeric()
-                || matches!(character, '/' | '.' | '_' | '-' | '+' | ':' | '@' | ',')
+                || matches!(character, '/' | '.' | '_' | '-' | '+' | ':' | '@')
         })
 }
 
@@ -297,10 +297,11 @@ fn render_fish(tokens: &[String], cwd: &str) -> String {
 }
 
 fn render_powershell(tokens: &[String], cwd: &str) -> String {
+    // PowerShell only runs a quoted program string through the call operator.
     let program = if is_plain_program(&tokens[0]) {
         tokens[0].clone()
     } else {
-        quote_powershell(&tokens[0])
+        format!("& {}", quote_powershell(&tokens[0]))
     };
     let arguments: Vec<String> = tokens[1..]
         .iter()
