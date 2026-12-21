@@ -50,6 +50,14 @@ impl SecuritySetting {
         self.services.shared.paths.data_dir.clone()
     }
 
+    /// Drops the key list and its selection when passwords are not saved, so
+    /// a previous list cannot survive a switch to memory mode.
+    fn clear_vault_keys_for_memory(&mut self) {
+        self.state.vault_keys.clear();
+        self.state.selected_vault_key_ids.clear();
+        self.state.vault_keys_error = None;
+    }
+
     /// Starts one write, refusing it while another is running.
     fn begin(&mut self, action: VaultAction) -> bool {
         if self.state.submitting() {
@@ -128,7 +136,13 @@ impl SecuritySetting {
                         this.state.prune_vault_key_selection();
                         this.state.vault_keys_error = None;
                     }
-                    Err(error) => this.state.vault_keys_error = Some(error),
+                    Err(error) => {
+                        if this.state.storage_mode() == "memory" {
+                            this.clear_vault_keys_for_memory();
+                        } else {
+                            this.state.vault_keys_error = Some(error);
+                        }
+                    }
                 }
                 match snapshot.known_hosts {
                     Ok(entries) => {
@@ -188,6 +202,9 @@ impl SecuritySetting {
         ));
         let description_key = mode_description_key(mode);
         self.await_status(cx, handle, move |this, cx| {
+            if this.state.storage_mode() == "memory" {
+                this.clear_vault_keys_for_memory();
+            }
             let description = this.text(cx, description_key);
             this.show_notice(security::MODE_SAVED, Some(description), cx);
             this.reload(cx);
@@ -372,6 +389,7 @@ impl SecuritySetting {
         let Some(confirm) = self.state.confirm.take() else {
             return;
         };
+        cx.notify();
         match confirm {
             SecurityConfirmKind::ResetSavedPasswords => self.reset_saved_passwords(cx),
             SecurityConfirmKind::RemoveRecoveryPassword => self.remove_master_password(cx),

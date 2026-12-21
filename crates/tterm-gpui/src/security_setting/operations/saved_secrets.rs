@@ -7,6 +7,7 @@ use tterm_core::ssh::secret_store::saved::SavedSecretEntry;
 
 use super::super::SecuritySetting;
 use super::super::actions;
+use super::super::saved_secrets_view::kind_key;
 use super::super::state::{
     PendingVerifiedAction, SecurityConfirmKind, VaultAction, reveal_timer_is_current,
 };
@@ -104,7 +105,22 @@ impl SecuritySetting {
     }
 
     pub fn select_all_filtered_saved_secrets(&mut self, cx: &mut Context<Self>) {
-        self.state.select_all_filtered_saved_secrets();
+        let keys: Vec<String> = {
+            let page: &Self = self;
+            page.state
+                .filtered_saved_secrets_matching(|kind| page.text(cx, kind_key(kind)))
+                .into_iter()
+                .map(|entry| entry.key.clone())
+                .collect()
+        };
+        self.state.select_all_saved_secret_keys(&keys);
+        cx.notify();
+    }
+
+    /// Clears the selected saved passwords, so a filter with no matches can
+    /// drop a selection made before the search changed.
+    pub fn clear_saved_secret_selection(&mut self, cx: &mut Context<Self>) {
+        self.state.selected_saved_secret_keys.clear();
         cx.notify();
     }
 
@@ -145,7 +161,6 @@ impl SecuritySetting {
         if !self.begin(VaultAction::DeleteSecret) {
             return;
         }
-        self.reveal_generation = self.reveal_generation.wrapping_add(1);
         let deleting = key.clone();
         let shown = self
             .state
@@ -165,6 +180,7 @@ impl SecuritySetting {
                         .retain(|entry| entry.key != deleting);
                     this.state.prune_saved_secret_selection();
                     if this.state.revealed_secret_key.as_deref() == Some(deleting.as_str()) {
+                        this.reveal_generation = this.reveal_generation.wrapping_add(1);
                         this.state.revealed_secret_key = None;
                         this.state.revealed_password = None;
                     }
@@ -192,7 +208,6 @@ impl SecuritySetting {
         if !self.begin(VaultAction::DeleteSecret) {
             return;
         }
-        self.reveal_generation = self.reveal_generation.wrapping_add(1);
         let deleting = keys.clone();
         let removed: Vec<SavedSecretEntry> = self
             .state
@@ -218,6 +233,7 @@ impl SecuritySetting {
                         .as_deref()
                         .is_some_and(|key| deleting.iter().any(|deleted| deleted == key))
                     {
+                        this.reveal_generation = this.reveal_generation.wrapping_add(1);
                         this.state.revealed_secret_key = None;
                         this.state.revealed_password = None;
                     }

@@ -3,7 +3,7 @@
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{ClipboardItem, Context, Div, Entity, Stateful, div, px};
+use gpui_kit::{App, ClipboardItem, Context, Div, Entity, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
 use tterm_core::ssh::secret_store::saved::SavedSecretEntry;
@@ -81,7 +81,7 @@ pub(super) fn render(
             ))),
     );
     let search = page.input(|inputs| &inputs.saved_secrets_query);
-    let visible = page.state.filtered_saved_secrets().len();
+    let visible = matching_saved_secrets(page, cx).len();
     let selected = page.state.selected_saved_secret_keys.len();
     let busy = page.state.busy();
     if let Some(search) = search {
@@ -108,9 +108,7 @@ pub(super) fn render(
                 )),
         );
     } else {
-        let entries: Vec<SavedSecretEntry> = page
-            .state
-            .filtered_saved_secrets()
+        let entries: Vec<SavedSecretEntry> = matching_saved_secrets(page, cx)
             .into_iter()
             .cloned()
             .collect();
@@ -163,9 +161,13 @@ fn search_toolbar(
     cx: &mut Context<SecuritySetting>,
 ) -> Div {
     let theme = page.theme;
+    let clear_only = visible == 0 && selected > 0;
+    let all_selected = page
+        .state
+        .all_filtered_saved_secrets_selected_matching(|kind| page.text(cx, kind_key(kind)));
     let select_label = page.text(
         cx,
-        if page.state.all_filtered_saved_secrets_selected() {
+        if clear_only || all_selected {
             keys::security::SAVED_PASSWORDS_CLEAR_SELECTION
         } else {
             keys::security::SAVED_PASSWORDS_SELECT_ALL
@@ -187,9 +189,15 @@ fn search_toolbar(
             SAVED_SECRETS_SELECT_ALL_ID.to_string(),
             select_label,
             Variant::Outline,
-            visible == 0 || busy,
+            busy || (visible == 0 && selected == 0),
             cx,
-            |this, _, cx| this.select_all_filtered_saved_secrets(cx),
+            move |this, _, cx| {
+                if clear_only {
+                    this.clear_saved_secret_selection(cx);
+                } else {
+                    this.select_all_filtered_saved_secrets(cx);
+                }
+            },
         ))
         .children((selected > 0).then(|| {
             action_button(
@@ -396,8 +404,15 @@ impl SecuritySetting {
     }
 }
 
+/// The saved passwords the list shows, with each kind named in the page's
+/// language so searching by type matches the badge.
+fn matching_saved_secrets<'a>(page: &'a SecuritySetting, cx: &App) -> Vec<&'a SavedSecretEntry> {
+    page.state
+        .filtered_saved_secrets_matching(|kind| page.text(cx, kind_key(kind)))
+}
+
 /// The catalogue key naming one saved password's kind.
-fn kind_key(kind: &str) -> TranslationKey {
+pub(super) fn kind_key(kind: &str) -> TranslationKey {
     if kind.contains("jump") {
         keys::security::SECRET_KIND_JUMP_HOST
     } else if kind == "sudo" {

@@ -104,6 +104,7 @@ translation_keys! {
     SAVED_PASSWORDS_CLEAR_SELECTION => "secretStorage.savedPasswordsClearSelection",
     SAVED_PASSWORDS_DELETE_SELECTED => "secretStorage.savedPasswordsDeleteSelected",
     DELETE_SAVED_SECRETS_CONFIRM => "secretStorage.deleteSavedSecretsConfirm",
+    DELETE_SAVED_SECRETS_TITLE => "secretStorage.deleteSavedSecretsTitle",
     SAVED_SECRETS_DELETED_DESCRIPTION => "secretStorage.savedSecretsDeletedDesc",
     SAVED_PASSWORD_COUNT => "secretStorage.savedPasswordCount",
     NO_SAVED_PASSWORDS => "secretStorage.noSavedPasswords",

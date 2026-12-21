@@ -2118,6 +2118,7 @@
     "savedPasswordsSelectAll": "全选",
     "savedPasswordsClearSelection": "清除选择",
     "savedPasswordsDeleteSelected": "删除所选",
+    "deleteSavedSecretsTitle": "删除所选密码？",
     "deleteSavedSecretsConfirm_other": "确定删除所选的 {{count}} 项已保存密码吗？",
     "savedSecretsDeletedDesc_other": "已移除 {{count}} 项已保存密码。",
     "deleteSavedSecret": "删除已保存密码",

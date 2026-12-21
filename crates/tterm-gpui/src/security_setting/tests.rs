@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::TestAppContext;
 use gpui_kit::prelude::*;
 use tterm_core::i18n::keys;
+use tterm_core::i18n::language::Language;
 use tterm_core::paths::AppPaths;
 use tterm_core::profiles::storage::upsert_profile;
 use tterm_core::profiles::types::SavedProfile;
@@ -961,6 +962,58 @@ fn click_id(visual: &mut gpui_kit::VisualTestContext, id: &str) {
     visual.update(|window, cx| window.click(id.to_owned(), cx));
 }
 
+/// Waits for an action on the page to report back, rendering frames.
+fn wait_for_state(
+    visual: &mut gpui_kit::VisualTestContext,
+    page: &Entity<super::SecuritySetting>,
+    what: &str,
+    mut ready: impl FnMut(&SecuritySettingState) -> bool,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        visual.run_until_parked();
+        let done = visual.update(|window, cx| {
+            window.render_frame(cx);
+            ready(page.read(cx).state())
+        });
+        if done {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// A page drawn over an isolated database and config directory, so its core
+/// actions can succeed. Each test using it runs in a child process.
+fn isolated_page_drawn(
+    cx: &mut TestAppContext,
+    state: SecuritySettingState,
+) -> (
+    support::Fixture,
+    Entity<super::SecuritySetting>,
+    &mut gpui_kit::VisualTestContext,
+) {
+    let (fixture, page) = support::page(cx);
+    let root = fixture
+        .services
+        .shared
+        .paths
+        .config_dir
+        .parent()
+        .expect("the fixture's storage root")
+        .to_path_buf();
+    open_isolated_storage(&root);
+    let probe = page.clone();
+    let (_, visual) = cx.add_window_view(move |_, _| support::Probe { page: probe });
+    let opening = page.clone();
+    visual.update(|window, cx| support::open(&opening, state, window, cx));
+    (fixture, page, visual)
+}
+
 fn saved_secret(key: &str, label: &str, kind: &str) -> SavedSecretEntry {
     SavedSecretEntry {
         key: key.to_string(),
@@ -1558,8 +1611,15 @@ fn delete_selected_saved_secrets_confirm_text_names_one_or_counts_many(cx: &mut 
     });
     page.update(cx, |page, _| page.state = state);
     let (title, description) = page.update(cx, |page, cx| super::dialogs::confirm_text(page, cx));
-    assert_eq!(title, "Delete saved password");
+    assert_eq!(title, "Delete selected passwords?");
     assert_eq!(description, "Delete 2 selected saved passwords?");
+
+    let title = page.update(cx, |page, cx| {
+        page.locale
+            .update(cx, |locale, cx| locale.set_language(Language::Zh, cx));
+        super::dialogs::confirm_text(page, cx).0
+    });
+    assert_eq!(title, "删除所选密码？");
 }
 
 #[gpui_kit::test]
@@ -1817,7 +1877,7 @@ fn the_verification_dialog_explains_what_the_grant_is_for() {
 }
 
 #[gpui_kit::test]
-fn every_action_that_forgets_a_reveal_bumps_its_generation(cx: &mut TestAppContext) {
+fn hiding_locking_resetting_and_closing_bump_the_reveal_generation(cx: &mut TestAppContext) {
     let (_fixture, page, visual) = drawn(cx, listed_state());
     let mut generation = visual.update(|_, cx| page.read(cx).reveal_generation);
 
@@ -1848,17 +1908,6 @@ fn every_action_that_forgets_a_reveal_bumps_its_generation(cx: &mut TestAppConte
     assert!(reset > generation, "resetting retires the reveal timer");
     generation = reset;
 
-    visual.update(|_, cx| {
-        page.update(cx, |page, cx| {
-            page.state.busy_action = None;
-            page.request_delete_secret(saved_secret("profile-1", "Work password", "ssh"), cx);
-            page.confirm(cx);
-        });
-    });
-    let deleted = visual.update(|_, cx| page.read(cx).reveal_generation);
-    assert!(deleted > generation, "deleting retires the reveal timer");
-    generation = deleted;
-
     visual.update(|window, cx| {
         page.update(cx, |page, cx| {
             page.state.busy_action = None;
@@ -1870,4 +1919,321 @@ fn every_action_that_forgets_a_reveal_bumps_its_generation(cx: &mut TestAppConte
         closed > generation,
         "closing the page retires the reveal timer"
     );
+}
+
+#[gpui_kit::test]
+fn deleting_another_password_keeps_the_reveal_timer(cx: &mut TestAppContext) {
+    let Some(_root) = isolated_storage_root("deleting_another_password_keeps_the_reveal_timer")
+    else {
+        return;
+    };
+    let state = state_with(status("password", true, true, false));
+    let (fixture, page, visual) = isolated_page_drawn(cx, state);
+    let secrets = fixture.services.shared.secrets.clone();
+    let data_dir = fixture.services.shared.paths.data_dir.clone();
+    runtime()
+        .block_on(actions::unlock_vault(
+            secrets.clone(),
+            data_dir,
+            "first".to_string(),
+        ))
+        .expect("unlock the isolated vault");
+    seed_profile("profile-1", "Work");
+    seed_profile("profile-2", "Home");
+    secrets
+        .save_password("profile-1", "hunter2")
+        .expect("save the first password");
+    secrets
+        .save_password("profile-2", "swordfish")
+        .expect("save the second password");
+    visual.update(|_, cx| page.update(cx, |page, cx| page.reload(cx)));
+    wait_for_state(visual, &page, "the saved passwords", |state| {
+        state.saved_secrets.len() == 2 && state.busy_action.is_none()
+    });
+    let before = visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.state.revealed_secret_key = Some("profile-1".to_string());
+            page.state.revealed_password = Some("hunter2".to_string());
+            cx.notify();
+            page.reveal_generation
+        })
+    });
+
+    let unrelated = visual.update(|_, cx| {
+        page.read(cx)
+            .state
+            .saved_secrets
+            .iter()
+            .find(|entry| entry.key == "profile-2")
+            .cloned()
+            .expect("the second saved password")
+    });
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.request_delete_secret(unrelated, cx);
+            page.confirm(cx);
+        });
+    });
+    wait_for_state(visual, &page, "the unrelated delete", |state| {
+        state.busy_action.is_none() && state.saved_secrets.len() == 1
+    });
+    let (generation, key, password) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (
+            page.reveal_generation,
+            page.state.revealed_secret_key.clone(),
+            page.state.revealed_password.clone(),
+        )
+    });
+    assert_eq!(
+        generation, before,
+        "deleting another saved password must not retire the revealed timer"
+    );
+    assert_eq!(key.as_deref(), Some("profile-1"));
+    assert_eq!(password.as_deref(), Some("hunter2"));
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.request_delete_secret(saved_secret("profile-1", "Work password", "ssh"), cx);
+            page.confirm(cx);
+        });
+    });
+    wait_for_state(visual, &page, "the revealed password delete", |state| {
+        state.busy_action.is_none() && state.saved_secrets.is_empty()
+    });
+    let (generation, key, password) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (
+            page.reveal_generation,
+            page.state.revealed_secret_key.clone(),
+            page.state.revealed_password.clone(),
+        )
+    });
+    assert!(
+        generation > before,
+        "deleting the revealed password retires its timer once it succeeds"
+    );
+    assert_eq!(key, None);
+    assert_eq!(password, None);
+}
+
+#[gpui_kit::test]
+fn a_failed_delete_keeps_the_revealed_password_and_its_timer(cx: &mut TestAppContext) {
+    let mut state = listed_state();
+    state.revealed_secret_key = Some(" ".to_string());
+    state.revealed_password = Some("secret".to_string());
+    let (_fixture, page, visual) = drawn(cx, state);
+    let before = visual.update(|_, cx| page.read(cx).reveal_generation);
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.request_delete_secret(saved_secret(" ", "Blank", "ssh"), cx);
+            page.confirm(cx);
+        });
+    });
+    wait_for_state(visual, &page, "the failed delete", |state| {
+        state.busy_action.is_none()
+    });
+    let (generation, key, password, error) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (
+            page.reveal_generation,
+            page.state.revealed_secret_key.clone(),
+            page.state.revealed_password.clone(),
+            page.state.error.clone(),
+        )
+    });
+    assert_eq!(
+        generation, before,
+        "a delete that failed must not retire the revealed timer"
+    );
+    assert_eq!(key.as_deref(), Some(" "));
+    assert_eq!(password.as_deref(), Some("secret"));
+    assert_eq!(error.as_deref(), Some("Secret key is required"));
+}
+
+#[gpui_kit::test]
+fn deleting_keys_holds_the_page_busy_until_the_delete_reports_back(cx: &mut TestAppContext) {
+    let mut state = listed_state();
+    state.vault_keys = vec![
+        vault_key("key-1", "work-key"),
+        vault_key("key-2", "spare-key"),
+    ];
+    let (_fixture, page, visual) = drawn(cx, state);
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.request_delete_key(vault_key("key-1", "work-key"), cx);
+            page.confirm(cx);
+        });
+    });
+    let (confirm, action, busy, submitting, can_close) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (
+            page.state.confirm.clone(),
+            page.state.busy_action,
+            page.state.busy(),
+            page.state.submitting(),
+            page.can_close(),
+        )
+    });
+    assert_eq!(confirm, None, "confirming dismisses the dialog at once");
+    assert_eq!(action, Some(VaultAction::DeleteKey));
+    assert!(busy);
+    assert!(submitting);
+    assert!(!can_close, "the page cannot close during a key delete");
+    wait_for_state(visual, &page, "the key delete to finish", |state| {
+        state.busy_action.is_none()
+    });
+    assert!(
+        visual.update(|_, cx| !page.read(cx).state.submitting()),
+        "the busy guard is released when the delete reports back"
+    );
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.state.confirm = Some(SecurityConfirmKind::DeleteVaultKeys {
+                ids: vec!["key-1".to_string(), "key-2".to_string()],
+                used_by: Vec::new(),
+            });
+            page.confirm(cx);
+        });
+    });
+    let (action, busy, can_close) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (page.state.busy_action, page.state.busy(), page.can_close())
+    });
+    assert_eq!(action, Some(VaultAction::DeleteKey));
+    assert!(busy);
+    assert!(!can_close);
+    wait_for_state(visual, &page, "the bulk key delete to finish", |state| {
+        state.busy_action.is_none()
+    });
+    assert!(visual.update(|_, cx| !page.read(cx).state.submitting()));
+}
+
+#[gpui_kit::test]
+fn localized_saved_password_kind_search_matches_the_type_label(cx: &mut TestAppContext) {
+    let mut jump = saved_secret("jump-key", "Deploy password", "jump-host");
+    jump.profile_name = "Work".to_string();
+    let mut other = saved_secret("ssh-key", "Other password", "ssh");
+    other.profile_name = "Home".to_string();
+    let mut state = state_with(status("password", true, true, false));
+    state.saved_secrets = vec![jump, other];
+    state.saved_secrets_query = "Jump host".to_string();
+    let (_fixture, page, visual) = drawn(cx, state);
+    visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        is_drawn(visual, &format!("{SAVED_SECRET_ROW_PREFIX}jump-key")),
+        "the English type label finds the jump-host password"
+    );
+    assert!(!is_drawn(
+        visual,
+        &format!("{SAVED_SECRET_ROW_PREFIX}ssh-key")
+    ));
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| page.select_all_filtered_saved_secrets(cx));
+    });
+    assert_eq!(
+        visual.update(|_, cx| page.read(cx).state.selected_saved_secret_keys.clone()),
+        ["jump-key"]
+    );
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.locale
+                .update(cx, |locale, cx| locale.set_language(Language::Zh, cx));
+            page.state.selected_saved_secret_keys.clear();
+            page.state.saved_secrets_query = "跳板机".to_string();
+            cx.notify();
+        });
+    });
+    visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        is_drawn(visual, &format!("{SAVED_SECRET_ROW_PREFIX}jump-key")),
+        "the Chinese type label finds the jump-host password"
+    );
+    assert!(!is_drawn(
+        visual,
+        &format!("{SAVED_SECRET_ROW_PREFIX}ssh-key")
+    ));
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| page.select_all_filtered_saved_secrets(cx));
+    });
+    assert_eq!(
+        visual.update(|_, cx| page.read(cx).state.selected_saved_secret_keys.clone()),
+        ["jump-key"]
+    );
+}
+
+#[gpui_kit::test]
+fn switching_to_memory_mode_clears_the_vault_keys_and_selection(cx: &mut TestAppContext) {
+    let Some(_root) =
+        isolated_storage_root("switching_to_memory_mode_clears_the_vault_keys_and_selection")
+    else {
+        return;
+    };
+    let mut state = state_with(status("password", true, true, false));
+    state.saved_secrets = vec![saved_secret("stale", "Stale password", "ssh")];
+    let (fixture, page, visual) = isolated_page_drawn(cx, state);
+    let secrets = fixture.services.shared.secrets.clone();
+    let data_dir = fixture.services.shared.paths.data_dir.clone();
+    runtime()
+        .block_on(actions::unlock_vault(
+            secrets,
+            data_dir,
+            "first".to_string(),
+        ))
+        .expect("unlock the isolated vault");
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.state.vault_keys = vec![
+                vault_key("key-1", "work-key"),
+                vault_key("key-2", "spare-key"),
+            ];
+            page.state.selected_vault_key_ids = vec!["key-1".to_string(), "key-2".to_string()];
+            page.request_storage_mode("memory", cx);
+        });
+    });
+    wait_for_state(visual, &page, "the memory mode", |state| {
+        state.busy_action.is_none()
+            && state.status.storage_mode == "memory"
+            && state.vault_keys.is_empty()
+            && state.saved_secrets.is_empty()
+    });
+    let (keys, selected, error) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (
+            page.state.vault_keys.clone(),
+            page.state.selected_vault_key_ids.clone(),
+            page.state.vault_keys_error.clone(),
+        )
+    });
+    assert!(keys.is_empty());
+    assert!(selected.is_empty());
+    assert_eq!(error, None);
+
+    visual.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.state.status_loaded = false;
+            page.state.vault_keys = vec![vault_key("key-3", "stale-key")];
+            page.state.selected_vault_key_ids = vec!["key-3".to_string()];
+            page.load(cx);
+        });
+    });
+    wait_for_state(visual, &page, "the memory reload", |state| {
+        state.status_loaded && state.status.storage_mode == "memory" && state.busy_action.is_none()
+    });
+    let (keys, selected, error) = visual.update(|_, cx| {
+        let page = page.read(cx);
+        (
+            page.state.vault_keys.clone(),
+            page.state.selected_vault_key_ids.clone(),
+            page.state.vault_keys_error.clone(),
+        )
+    });
+    assert!(keys.is_empty());
+    assert!(selected.is_empty());
+    assert_eq!(error, None);
 }

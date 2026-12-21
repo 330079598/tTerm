@@ -26,6 +26,7 @@ pub enum VaultAction {
     StartupPrompt,
     RevealSecret,
     DeleteSecret,
+    DeleteKey,
     VerifyUser,
 }
 
@@ -408,6 +409,16 @@ impl SecuritySettingState {
 
     /// The saved passwords matching the search, in the order the list loaded.
     pub fn filtered_saved_secrets(&self) -> Vec<&SavedSecretEntry> {
+        self.filtered_saved_secrets_matching(|kind| kind.to_string())
+    }
+
+    /// The saved passwords matching the search when `kind_label` names each
+    /// entry's kind in the user's language, so searching by type finds the
+    /// rows the list shows.
+    pub fn filtered_saved_secrets_matching(
+        &self,
+        kind_label: impl Fn(&str) -> String,
+    ) -> Vec<&SavedSecretEntry> {
         let query = self.saved_secrets_query.trim().to_lowercase();
         if query.is_empty() {
             return self.saved_secrets.iter().collect();
@@ -415,9 +426,10 @@ impl SecuritySettingState {
         self.saved_secrets
             .iter()
             .filter(|entry| {
+                let kind = kind_label(&entry.kind);
                 format!(
-                    "{}\n{}\n{}\n{}",
-                    entry.label, entry.profile_name, entry.kind, entry.key
+                    "{}\n{}\n{}\n{}\n{}",
+                    entry.label, entry.profile_name, entry.kind, entry.key, kind
                 )
                 .to_lowercase()
                 .contains(&query)
@@ -427,7 +439,15 @@ impl SecuritySettingState {
 
     /// Whether every saved password the search shows is already selected.
     pub fn all_filtered_saved_secrets_selected(&self) -> bool {
-        let filtered = self.filtered_saved_secrets();
+        self.all_filtered_saved_secrets_selected_matching(|kind| kind.to_string())
+    }
+
+    /// Whether every saved password the localized search shows is selected.
+    pub fn all_filtered_saved_secrets_selected_matching(
+        &self,
+        kind_label: impl Fn(&str) -> String,
+    ) -> bool {
+        let filtered = self.filtered_saved_secrets_matching(kind_label);
         !filtered.is_empty()
             && filtered
                 .iter()
@@ -456,6 +476,12 @@ impl SecuritySettingState {
             .into_iter()
             .map(|entry| entry.key.clone())
             .collect();
+        self.select_all_saved_secret_keys(&filtered);
+    }
+
+    /// Selects the saved-password keys a filter showed, or deselects them when
+    /// every one of them is already selected.
+    pub fn select_all_saved_secret_keys(&mut self, filtered: &[String]) {
         if filtered.is_empty() {
             return;
         }
@@ -467,8 +493,8 @@ impl SecuritySettingState {
                 .retain(|key| !filtered.contains(key));
         } else {
             for key in filtered {
-                if !self.selected_saved_secret_keys.contains(&key) {
-                    self.selected_saved_secret_keys.push(key);
+                if !self.selected_saved_secret_keys.contains(key) {
+                    self.selected_saved_secret_keys.push(key.clone());
                 }
             }
         }

@@ -2145,6 +2145,7 @@
     "savedPasswordsSelectAll": "Select all",
     "savedPasswordsClearSelection": "Clear selection",
     "savedPasswordsDeleteSelected": "Remove selected",
+    "deleteSavedSecretsTitle": "Delete selected passwords?",
     "deleteSavedSecretsConfirm_one": "Delete {{count}} selected saved password?",
     "deleteSavedSecretsConfirm_other": "Delete {{count}} selected saved passwords?",
     "savedSecretsDeletedDesc_one": "Removed {{count}} saved password.",

@@ -340,8 +340,14 @@ pub(super) fn confirm_text(page: &SecuritySetting, cx: &App) -> (String, String)
         match confirm {
             SecurityConfirmKind::ResetSavedPasswords => keys::security::RESET_TITLE,
             SecurityConfirmKind::RemoveRecoveryPassword => keys::security::REMOVE_RECOVERY,
-            SecurityConfirmKind::DeleteSavedSecret { .. }
-            | SecurityConfirmKind::DeleteSavedSecrets { .. } => keys::security::DELETE_SAVED_SECRET,
+            SecurityConfirmKind::DeleteSavedSecret { .. } => keys::security::DELETE_SAVED_SECRET,
+            SecurityConfirmKind::DeleteSavedSecrets { keys: selected } => {
+                if selected.len() == 1 {
+                    keys::security::DELETE_SAVED_SECRET
+                } else {
+                    keys::security::DELETE_SAVED_SECRETS_TITLE
+                }
+            }
             SecurityConfirmKind::DeleteVaultKey { .. } => keys::security::KEYS_DELETE_TITLE,
             SecurityConfirmKind::DeleteVaultKeys { ids, .. } => {
                 if ids.len() == 1 {

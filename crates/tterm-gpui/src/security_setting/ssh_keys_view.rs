@@ -178,9 +178,10 @@ fn search_toolbar(
     cx: &mut Context<SecuritySetting>,
 ) -> Div {
     let theme = page.theme;
+    let clear_only = visible == 0 && selected > 0;
     let select_label = page.text(
         cx,
-        if page.state.all_filtered_vault_keys_selected() {
+        if clear_only || page.state.all_filtered_vault_keys_selected() {
             keys::security::KEYS_CLEAR_SELECTION
         } else {
             keys::security::KEYS_SELECT_ALL
@@ -202,9 +203,15 @@ fn search_toolbar(
             SSH_KEYS_SELECT_ALL_ID.to_string(),
             select_label,
             Variant::Outline,
-            visible == 0 || busy,
+            busy || (visible == 0 && selected == 0),
             cx,
-            |this, _, cx| this.select_all_filtered_vault_keys(cx),
+            move |this, _, cx| {
+                if clear_only {
+                    this.clear_vault_key_selection(cx);
+                } else {
+                    this.select_all_filtered_vault_keys(cx);
+                }
+            },
         ))
         .children((selected > 0).then(|| {
             action_button(

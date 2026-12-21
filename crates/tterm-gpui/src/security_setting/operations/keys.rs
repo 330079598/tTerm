@@ -17,7 +17,7 @@ use tterm_core::ssh::key_vault::{
 use super::super::SecuritySetting;
 use super::super::actions;
 use super::super::state::{
-    ImportKeyDraft, PendingVerifiedAction, RenameKeyDraft, SecurityConfirmKind,
+    ImportKeyDraft, PendingVerifiedAction, RenameKeyDraft, SecurityConfirmKind, VaultAction,
 };
 use super::upsert_key;
 
@@ -220,6 +220,13 @@ impl SecuritySetting {
         cx.notify();
     }
 
+    /// Clears the selected vault keys, so a filter with no matches can drop a
+    /// selection made before the search changed.
+    pub fn clear_vault_key_selection(&mut self, cx: &mut Context<Self>) {
+        self.state.selected_vault_key_ids.clear();
+        cx.notify();
+    }
+
     /// Asks for confirmation before deleting a key from the vault.
     pub fn request_delete_key(&mut self, key: VaultKeySummary, cx: &mut Context<Self>) {
         self.state.confirm = Some(SecurityConfirmKind::DeleteVaultKey {
@@ -266,20 +273,25 @@ impl SecuritySetting {
     }
 
     pub(super) fn delete_key(&mut self, id: String, name: String, cx: &mut Context<Self>) {
-        self.state.notice = None;
+        if !self.begin(VaultAction::DeleteKey) {
+            return;
+        }
         let deleting = id.clone();
         let handle = self.runtime().spawn(actions::delete_vault_key(
             self.secrets(),
             VaultKeyIdInput { id },
         ));
-        self.spawn(cx, handle, move |this, result, cx| match result {
-            Ok(_) => {
-                this.state.vault_keys.retain(|key| key.id != deleting);
-                this.state.prune_vault_key_selection();
-                this.state.vault_keys_error = None;
-                this.show_notice(keys::security::KEYS_DELETED, Some(name), cx);
+        self.spawn(cx, handle, move |this, result, cx| {
+            this.state.busy_action = None;
+            match result {
+                Ok(_) => {
+                    this.state.vault_keys.retain(|key| key.id != deleting);
+                    this.state.prune_vault_key_selection();
+                    this.state.vault_keys_error = None;
+                    this.show_notice(keys::security::KEYS_DELETED, Some(name), cx);
+                }
+                Err(error) => this.state.vault_keys_error = Some(error),
             }
-            Err(error) => this.state.vault_keys_error = Some(error),
         });
     }
 
@@ -289,7 +301,9 @@ impl SecuritySetting {
         if ids.is_empty() {
             return;
         }
-        self.state.notice = None;
+        if !self.begin(VaultAction::DeleteKey) {
+            return;
+        }
         let deleting = ids.clone();
         let removed: Vec<VaultKeySummary> = self
             .state
@@ -301,34 +315,37 @@ impl SecuritySetting {
         let handle = self
             .runtime()
             .spawn(actions::delete_vault_keys(self.secrets(), ids));
-        self.spawn(cx, handle, move |this, result, cx| match result {
-            Ok(deleted_count) => {
-                this.state
-                    .vault_keys
-                    .retain(|key| !deleting.contains(&key.id));
-                this.state.prune_vault_key_selection();
-                this.state.vault_keys_error = None;
-                let description = if removed.len() == 1 {
-                    Some(removed[0].name.clone())
-                } else {
-                    let count = if deleted_count > 0 {
-                        deleted_count
+        self.spawn(cx, handle, move |this, result, cx| {
+            this.state.busy_action = None;
+            match result {
+                Ok(deleted_count) => {
+                    this.state
+                        .vault_keys
+                        .retain(|key| !deleting.contains(&key.id));
+                    this.state.prune_vault_key_selection();
+                    this.state.vault_keys_error = None;
+                    let description = if removed.len() == 1 {
+                        Some(removed[0].name.clone())
                     } else {
-                        removed.len()
+                        let count = if deleted_count > 0 {
+                            deleted_count
+                        } else {
+                            removed.len()
+                        };
+                        Some(
+                            this.translated(
+                                cx,
+                                TranslationRequest::new(
+                                    keys::security::KEYS_DELETED_SELECTED_DESCRIPTION,
+                                )
+                                .count(count as f64),
+                            ),
+                        )
                     };
-                    Some(
-                        this.translated(
-                            cx,
-                            TranslationRequest::new(
-                                keys::security::KEYS_DELETED_SELECTED_DESCRIPTION,
-                            )
-                            .count(count as f64),
-                        ),
-                    )
-                };
-                this.show_notice(keys::security::KEYS_DELETED, description, cx);
+                    this.show_notice(keys::security::KEYS_DELETED, description, cx);
+                }
+                Err(error) => this.state.vault_keys_error = Some(error),
             }
-            Err(error) => this.state.vault_keys_error = Some(error),
         });
     }
 
