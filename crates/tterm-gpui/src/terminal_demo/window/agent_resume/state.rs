@@ -265,10 +265,9 @@ impl Capture {
         if let Some(session) = self.tracker.resume_session(report) {
             return self.store(Some(session));
         }
-        if matches!(
-            report.state,
-            AgentReportState::Ended | AgentReportState::Idle
-        ) {
+        if report.state == AgentReportState::Ended
+            || (report.state == AgentReportState::Idle && report.session.is_none())
+        {
             return self.store(None);
         }
         None

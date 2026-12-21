@@ -3,15 +3,39 @@
 //
 // Reports what OpenCode is doing to the terminal it runs in, as
 // OSC 777 ; tterm-agent ; opencode ; <state> BEL, for tTerm to show on the
-// tab and announce. OpenCode 2 runs sessions in a background service shared
-// by every terminal, so this is a TUI plugin: it runs in the TUI process,
-// which owns the terminal and knows the session on screen.
+// tab and announce. When OpenCode is viewing a real session, the report also
+// carries ; <session> ; direct ; <encoded-cwd> so tTerm can resume it
+// after a restart. OpenCode 2 runs sessions in a background service shared by
+// every terminal, so this is a TUI plugin: it runs in the TUI process, which
+// owns the terminal and knows the session on screen.
 
 import { writeSync } from "node:fs";
 
+/** Control characters would split or corrupt the OSC sequence. */
+const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/;
+
+/** 1..=64 bytes, ASCII alphanumerics at both ends, `._-` inside, no `..`. */
+function validSession(id) {
+  return (
+    typeof id === "string" &&
+    id.length >= 1 &&
+    id.length <= 64 &&
+    !id.includes("..") &&
+    /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(id)
+  );
+}
+
+/** Percent-encodes a working directory, or drops it when it is unusable. */
+function encodeCwd(cwd) {
+  if (typeof cwd !== "string" || cwd.length === 0 || CONTROL_CHARS.test(cwd)) return "";
+  return encodeURIComponent(cwd);
+}
+
 /** Synchronous, so the report on exit is out before the process is gone. */
-function report(state) {
-  let sequence = `\x1b]777;tterm-agent;opencode;${state}\x07`;
+function report(state, session = null, cwd = "") {
+  let sequence = validSession(session)
+    ? `\x1b]777;tterm-agent;opencode;${state};${session};direct;${encodeCwd(cwd)}\x07`
+    : `\x1b]777;tterm-agent;opencode;${state}\x07`;
   // tmux passes it on only wrapped, and with allow-passthrough on.
   if (process.env.TMUX) sequence = `\x1bPtmux;\x1b${sequence}\x1b\\`;
   try {
@@ -28,8 +52,11 @@ export default {
     let root = null;
     /** Whether the first refresh has run: it names the agent even on home. */
     let started = false;
-    /** The state last reported. */
-    let reported = null;
+    /** The state and session last reported, so a switch still reports. */
+    let reportedState = null;
+    let reportedSession = null;
+    /** Whether the plugin has been disposed: stop pending refreshes. */
+    let disposed = false;
     /** How the root session's last run ended: succeeded, failed or interrupted. */
     let outcome = null;
 
@@ -40,6 +67,27 @@ export default {
         return null;
       }
       return ctx.data.session.root(route.sessionID) || route.sessionID;
+    }
+
+    /** The session's working directory, or the process directory when unknown. */
+    function sessionCwd(id) {
+      let cwd;
+      try {
+        const session = ctx.data?.session;
+        const stored = session?.get?.(id)?.directory;
+        const fromStore = typeof stored === "string" ? stored : session?.directory?.(id);
+        if (typeof fromStore === "string") cwd = fromStore;
+      } catch {
+        // A missing store or getter falls back to the process directory.
+      }
+      if (typeof cwd !== "string" || cwd.length === 0) {
+        try {
+          cwd = process.cwd();
+        } catch {
+          cwd = "";
+        }
+      }
+      return typeof cwd === "string" && cwd.length > 0 && !CONTROL_CHARS.test(cwd) ? cwd : "";
     }
 
     /** The session and its subagents. */
@@ -60,13 +108,15 @@ export default {
         : "idle";
     }
 
-    function send(state) {
-      if (state === reported) return;
-      reported = state;
-      report(state);
+    function send(state, session = null, cwd = "") {
+      if (state === reportedState && session === reportedSession) return;
+      reportedState = state;
+      reportedSession = session;
+      report(state, session, cwd);
     }
 
     function refresh() {
+      if (disposed) return;
       const next = currentRoot();
       if (!started || next !== root) {
         started = true;
@@ -74,7 +124,8 @@ export default {
         outcome = null;
         // Opening or leaving a session finishes nothing. The first refresh on
         // the home screen or its placeholder session names the agent idle.
-        send(root ? activity(root) : "idle");
+        const state = root ? activity(root) : "idle";
+        send(state, root, root ? sessionCwd(root) : "");
         if (root) {
           // Pending requests are loaded on demand.
           Promise.all(
@@ -90,14 +141,19 @@ export default {
       }
       if (!root) return;
       const state = activity(root);
-      if (state === reported) return;
-      reported = state;
+      if (state === reportedState) return;
+      reportedState = state;
+      reportedSession = root;
       if (state !== "idle") {
-        report(state);
+        report(state, root, sessionCwd(root));
         return;
       }
       // An interruption is the user's own doing; it finishes nothing.
-      report(outcome === "failed" ? "error" : outcome === "interrupted" ? "idle" : "done");
+      report(
+        outcome === "failed" ? "error" : outcome === "interrupted" ? "idle" : "done",
+        root,
+        sessionCwd(root)
+      );
     }
 
     const stopListening = ctx.data.listen(({ details }) => {
@@ -114,12 +170,13 @@ export default {
     const timer = setInterval(refresh, 500);
     timer.unref?.();
     // OpenCode disposes its plugins as it quits, but may also exit without.
-    const ended = () => report("ended");
+    const ended = () => report("ended", root, root ? sessionCwd(root) : "");
     process.once("exit", ended);
     refresh();
 
     // A plugin reloaded while the TUI runs reports the state again at once.
     return () => {
+      disposed = true;
       clearInterval(timer);
       stopListening();
       process.removeListener("exit", ended);

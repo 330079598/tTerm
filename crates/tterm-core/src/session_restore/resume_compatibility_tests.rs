@@ -103,6 +103,44 @@ fn unchanged_dev_reader_accepts_new_workspace_and_round_trips_optional_field() {
 }
 
 #[test]
+fn new_workspaces_round_trip_open_code_and_pi_resume_records() {
+    for (agent, session_id, command) in [
+        (
+            "openCode",
+            "ses_d77d8b3b2ffe58atj4d8Y3NeKM",
+            "cd -- '/remote work' && opencode --session 'ses_d77d8b3b2ffe58atj4d8Y3NeKM'",
+        ),
+        (
+            "pi",
+            "work.session_1",
+            "cd -- '/remote work' && pi --session-id 'work.session_1'",
+        ),
+    ] {
+        let resume = serde_json::json!({
+            "agent": agent,
+            "sessionId": session_id,
+            "cwd": "/remote work"
+        });
+        let saved = round_trip_file(&saved_file(Some(resume.clone())));
+        assert_eq!(saved.tabs[0]["connection"]["agentResume"], resume);
+        let tabs: Vec<CurrentTab> = serde_json::from_value(saved.tabs).unwrap();
+        let restored = tabs[0].connection.agent_resume.as_ref().unwrap();
+        assert_eq!(restored.session_id, session_id);
+        assert_eq!(restored.cwd, "/remote work");
+        assert_eq!(
+            build_resume_command(&ResumeRequest {
+                agent: restored.agent,
+                session_id: &restored.session_id,
+                cwd: &restored.cwd,
+                shell: "bash",
+            }),
+            Some(command.to_string()),
+            "{agent}"
+        );
+    }
+}
+
+#[test]
 fn tampered_saved_workspaces_never_construct_a_resume_command() {
     for (id, cwd) in [
         ("abc; rm -rf ~", "/safe"),

@@ -338,10 +338,23 @@ impl Prototype {
         resume: Option<AgentResumeSession>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(tab) = self.tabs.get_mut(tab) {
-            tab.set_agent_resume(resume);
-            self.mark_workspace_dirty(cx);
+        let Some(tab) = self.tabs.get_mut(tab) else {
+            return;
+        };
+        if tab.agent_resume() == resume.as_ref() {
+            return;
         }
+        tab.set_agent_resume(resume);
+        self.save_workspace_now(cx);
+    }
+
+    /// Writes the workspace immediately so a force-close cannot lose a change.
+    fn save_workspace_now(&mut self, cx: &mut Context<Self>) {
+        if self.closing || !self.workspace.can_save() {
+            return;
+        }
+        self.workspace_timer.take();
+        self.save_workspace(cx);
     }
 
     /// Flushes the workspace before geometry, then removes the window. The

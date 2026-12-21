@@ -106,8 +106,15 @@ impl Prototype {
             menu.update(cx, |menu, _| menu.set_ssh(ssh));
         }
         super::notifications::attach_tab_notifications(&binding, cx);
-        tab.agent_resume_controller =
-            attach_agent(cx, &self.factory.config, tab_id, &binding, tab, kind);
+        tab.agent_resume_controller = attach_agent(
+            cx,
+            &self.factory.config,
+            Arc::clone(&self.factory.agent_resume_registry),
+            tab_id,
+            &binding,
+            tab,
+            kind,
+        );
         tab.password_prompt = super::password_prompt::attach_password_prompt(
             super::password_prompt::AttachOptions {
                 tab: tab_id,
@@ -156,6 +163,7 @@ impl Prototype {
 fn attach_agent(
     cx: &mut Context<Prototype>,
     config: &gpui_kit::Entity<crate::config_state::ConfigState>,
+    registry: Arc<tterm_core::agent_status::AgentTrackerRegistry>,
     tab_id: usize,
     binding: &Rc<TabBinding>,
     tab: &mut super::WindowTab,
@@ -180,6 +188,7 @@ fn attach_agent(
             local_shell,
             local_custom_path,
             config: config.clone(),
+            registry,
         },
         cx,
     )

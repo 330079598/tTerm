@@ -162,10 +162,16 @@ fn valid_agent(agent: &str) -> bool {
 
 fn valid_session(session: &str) -> bool {
     let bytes = session.as_bytes();
-    (1..=64).contains(&bytes.len())
+    let (Some(first), Some(last)) = (bytes.first(), bytes.last()) else {
+        return false;
+    };
+    bytes.len() <= 64
+        && first.is_ascii_alphanumeric()
+        && last.is_ascii_alphanumeric()
         && bytes
             .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.'))
+        && !session.contains("..")
 }
 
 /// The name a tab shows for an agent.
@@ -383,13 +389,24 @@ impl AgentTracker {
                     .session_owners
                     .insert(session.clone(), self.id);
                 self.sessions.insert(session.clone());
-                if report.agent == "claude" || report.agent == "codex" {
+                if matches!(
+                    report.agent.as_str(),
+                    "claude" | "codex" | "opencode" | "pi"
+                ) {
                     let mapped = resume_agent_name(&report.agent);
                     let same = self.resume.as_ref().is_some_and(|resume| {
                         resume.session_id == *session && resume.agent == mapped
                     });
                     let start_cwd = if same {
                         self.resume.as_ref().and_then(|resume| resume.cwd.clone())
+                    } else if matches!(report.agent.as_str(), "opencode" | "pi") {
+                        // These agents report their own session directory, which
+                        // can differ from the shell's start directory.
+                        report
+                            .cwd
+                            .clone()
+                            .filter(|cwd| !cwd.is_empty())
+                            .or_else(|| self.callbacks.shell_cwd.as_ref().and_then(|read| read()))
                     } else {
                         self.callbacks
                             .shell_cwd
@@ -425,6 +442,10 @@ impl AgentTracker {
                     && owner.is_none()
                     && self.resume_claims.contains(session)
                     && report.agent == "codex"
+                    && !matches!(
+                        report.state,
+                        AgentReportState::Idle | AgentReportState::Ended
+                    )
                     && agent_resume_cwd_matches(report.cwd.as_deref(), shell_cwd.as_deref())
                 {
                     self.resume = Some(AgentResumeSession {
@@ -437,7 +458,14 @@ impl AgentTracker {
         }
 
         if report.state == AgentReportState::Idle {
-            self.resume = None;
+            // An idle report without a session means the agent left every
+            // session, such as OpenCode returning to its home screen. One with
+            // a session is still that conversation.
+            if report.session.is_none()
+                && let Some(old) = self.resume.take()
+            {
+                self.release_session(&old.session_id);
+            }
             if let Some(session) = report
                 .session
                 .as_ref()
@@ -490,18 +518,16 @@ impl AgentTracker {
     }
 
     /// The resume record a report names, when it is the exact restored
-    /// session.
+    /// session. Only an ended report drops the record; an idle report with a
+    /// session still names a conversation the user can return to.
     pub fn resume_session(&self, report: &AgentReport) -> Option<AgentResumeSession> {
+        if report.state == AgentReportState::Ended {
+            return None;
+        }
         let session = report
             .session
             .as_ref()
             .filter(|session| !session.is_empty())?;
-        if matches!(
-            report.state,
-            AgentReportState::Ended | AgentReportState::Idle
-        ) {
-            return None;
-        }
         let saved = self.resume.as_ref()?;
         if saved.session_id != *session || saved.agent != resume_agent_name(&report.agent) {
             return None;
@@ -652,10 +678,10 @@ impl AgentTracker {
 }
 
 fn resume_agent_name(agent: &str) -> String {
-    if agent == "claude" {
-        "claudeCode".to_owned()
-    } else {
-        agent.to_owned()
+    match agent {
+        "claude" => "claudeCode".to_owned(),
+        "opencode" => "openCode".to_owned(),
+        _ => agent.to_owned(),
     }
 }
 

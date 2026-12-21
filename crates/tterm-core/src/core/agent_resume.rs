@@ -12,6 +12,9 @@ use serde::Deserialize;
 pub enum ResumeAgent {
     ClaudeCode,
     Codex,
+    #[serde(alias = "opencode")]
+    OpenCode,
+    Pi,
 }
 
 /// A shell recognized from the shell integration report or local shell name.
@@ -41,6 +44,8 @@ pub fn build_resume_command(request: &ResumeRequest<'_>) -> Option<String> {
     let resume = match request.agent {
         ResumeAgent::ClaudeCode => "claude --resume",
         ResumeAgent::Codex => "codex resume",
+        ResumeAgent::OpenCode => "opencode --session",
+        ResumeAgent::Pi => "pi --session-id",
     };
     let command = match shell {
         ResumeShell::Posix => format!(
@@ -85,11 +90,16 @@ impl ResumeShell {
 }
 
 fn validate_session_id(value: &str) -> Option<()> {
-    (!value.is_empty()
-        && value.len() <= 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+    let bytes = value.as_bytes();
+    let first = *bytes.first()?;
+    let last = *bytes.last()?;
+    (bytes.len() <= 64
+        && first.is_ascii_alphanumeric()
+        && last.is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.'))
+        && !value.contains(".."))
     .then_some(())
 }
 
@@ -139,13 +149,22 @@ fn quote_cmd(value: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn request<'a>(shell: &'a str, cwd: &'a str, session_id: &'a str) -> ResumeRequest<'a> {
+    fn agent_request<'a>(
+        agent: ResumeAgent,
+        shell: &'a str,
+        cwd: &'a str,
+        session_id: &'a str,
+    ) -> ResumeRequest<'a> {
         ResumeRequest {
-            agent: ResumeAgent::ClaudeCode,
+            agent,
             session_id,
             cwd,
             shell,
         }
+    }
+
+    fn request<'a>(shell: &'a str, cwd: &'a str, session_id: &'a str) -> ResumeRequest<'a> {
+        agent_request(ResumeAgent::ClaudeCode, shell, cwd, session_id)
     }
 
     #[test]
@@ -213,12 +232,119 @@ mod tests {
     }
 
     #[test]
+    fn builds_open_code_resume_commands_for_every_shell() {
+        let session = "ses_d77d8b3b2ffe58atj4d8Y3NeKM";
+        for shell in ["bash", "zsh", "sh", "fish"] {
+            assert_eq!(
+                build_resume_command(&agent_request(
+                    ResumeAgent::OpenCode,
+                    shell,
+                    "/work dir",
+                    session
+                )),
+                Some(format!(
+                    "cd -- '/work dir' && opencode --session '{session}'"
+                )),
+                "{shell}"
+            );
+        }
+        assert_eq!(
+            build_resume_command(&agent_request(
+                ResumeAgent::OpenCode,
+                "pwsh",
+                r"C:\work",
+                session
+            )),
+            Some(format!(
+                "Set-Location -LiteralPath 'C:\\work'; if ($?) {{ opencode --session '{session}' }}"
+            ))
+        );
+        assert_eq!(
+            build_resume_command(&agent_request(
+                ResumeAgent::OpenCode,
+                "cmd.exe",
+                r"C:\work",
+                session
+            )),
+            Some(format!(
+                r#"cd /d "C:\work" && opencode --session {session}"#
+            ))
+        );
+    }
+
+    #[test]
+    fn builds_pi_resume_commands_for_uuids_and_custom_ids() {
+        for session in ["01a12490-4b68-76d0-9c6b-7f2f8a5c1e3d", "work.session_1"] {
+            for shell in ["bash", "zsh", "sh", "fish"] {
+                assert_eq!(
+                    build_resume_command(&agent_request(
+                        ResumeAgent::Pi,
+                        shell,
+                        "/work dir",
+                        session
+                    )),
+                    Some(format!("cd -- '/work dir' && pi --session-id '{session}'")),
+                    "{session} {shell}"
+                );
+            }
+            assert_eq!(
+                build_resume_command(&agent_request(
+                    ResumeAgent::Pi,
+                    "powershell",
+                    r"C:\work",
+                    session
+                )),
+                Some(format!(
+                    "Set-Location -LiteralPath 'C:\\work'; if ($?) {{ pi --session-id '{session}' }}"
+                ))
+            );
+            assert_eq!(
+                build_resume_command(&agent_request(ResumeAgent::Pi, "cmd", r"C:\work", session)),
+                Some(format!(r#"cd /d "C:\work" && pi --session-id {session}"#))
+            );
+        }
+    }
+
+    #[test]
+    fn deserializes_each_supported_resume_agent() {
+        for (value, agent) in [
+            ("\"claudeCode\"", ResumeAgent::ClaudeCode),
+            ("\"codex\"", ResumeAgent::Codex),
+            ("\"openCode\"", ResumeAgent::OpenCode),
+            ("\"opencode\"", ResumeAgent::OpenCode),
+            ("\"pi\"", ResumeAgent::Pi),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<ResumeAgent>(value).ok(),
+                Some(agent),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_tampered_ids_directories_and_shells() {
         assert!(build_resume_command(&request("bash", "/safe", "; rm -rf ~")).is_none());
         assert!(build_resume_command(&request("bash", "/safe\nrm -rf ~", "abc-123")).is_none());
         assert!(build_resume_command(&request("unknown", "/safe", "abc-123")).is_none());
         assert!(build_resume_command(&request("bash", "/safe", "")).is_none());
-        assert!(build_resume_command(&request("bash", "/safe", "abc_def")).is_none());
+        for id in [
+            "-flag",
+            "abc_",
+            ".hidden",
+            "a..b",
+            "a/b",
+            "a b",
+            "a; rm -rf ~",
+            "flag",
+        ] {
+            let accepted = id == "flag";
+            assert_eq!(
+                build_resume_command(&request("bash", "/safe", id)).is_some(),
+                accepted,
+                "{id:?}"
+            );
+        }
     }
 
     #[test]

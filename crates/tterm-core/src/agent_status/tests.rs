@@ -8,7 +8,7 @@ use super::{
     AGENT_CLAIM_WINDOW_MS, AGENT_WAIT_ANNOUNCE_DELAY_MS, AgentActivity, AgentAnnouncement,
     AgentAnnouncementState, AgentReport, AgentReportState, AgentResumeSession, AgentScope,
     AgentStatus, AgentTracker, AgentTrackerCallbacks, AgentTrackerRegistry, agent_display_name,
-    agent_resume_cwd_matches, parse_agent_report,
+    agent_resume_cwd_matches, parse_agent_report, resume_agent_name,
 };
 
 #[derive(Clone, Default)]
@@ -583,8 +583,9 @@ fn two_tabs_in_the_same_directory_ignore_each_others_broadcast_even_after_typing
     }
 }
 
-fn direct_session_is_cleared_by_state(agent: &str) {
+fn direct_session_follows_state_rules(agent: &str) {
     let (mut tracker, _) = tracker();
+    let mapped = resume_agent_name(agent);
     let direct = session_report(
         agent,
         AgentReportState::Processing,
@@ -613,28 +614,60 @@ fn direct_session_is_cleared_by_state(agent: &str) {
         ),
         0
     ));
-    for state in [AgentReportState::Ended, AgentReportState::Idle] {
-        tracker.report(&direct, 0);
-        tracker.report(
-            &session_report(agent, state, "first", Some(AgentScope::Broadcast), None),
-            0,
-        );
-        assert_eq!(tracker.resume_session(&direct), None);
-        assert_eq!(
-            tracker.report(
-                &session_report(
-                    agent,
-                    AgentReportState::Processing,
-                    "first",
-                    Some(AgentScope::Broadcast),
-                    None,
-                ),
-                0
-            ),
-            state == AgentReportState::Idle
-        );
-        assert_eq!(tracker.resume_session(&direct), None);
-    }
+
+    // An idle report that still names the session keeps the record: after an
+    // interrupt or a session switch the user is still in the conversation.
+    tracker.report(&direct, 0);
+    let idle = session_report(
+        agent,
+        AgentReportState::Idle,
+        "first",
+        Some(AgentScope::Broadcast),
+        None,
+    );
+    assert!(tracker.report(&idle, 0));
+    let recorded = tracker.resume_session(&idle);
+    assert_eq!(
+        recorded,
+        Some(AgentResumeSession {
+            agent: mapped,
+            session_id: "first".to_owned(),
+            cwd: None,
+        })
+    );
+    assert_eq!(tracker.resume_session(&direct), recorded);
+
+    // An idle report without a session clears it, as OpenCode does when it
+    // returns to its home screen.
+    tracker.report(&direct, 0);
+    assert!(tracker.report(&report(agent, AgentReportState::Idle), 0));
+    assert_eq!(tracker.resume_session(&direct), None);
+
+    // An ended report clears the record and releases the session.
+    tracker.report(&direct, 0);
+    assert!(tracker.report(
+        &session_report(
+            agent,
+            AgentReportState::Ended,
+            "first",
+            Some(AgentScope::Broadcast),
+            None,
+        ),
+        0
+    ));
+    assert_eq!(tracker.resume_session(&direct), None);
+    assert!(!tracker.report(
+        &session_report(
+            agent,
+            AgentReportState::Processing,
+            "first",
+            Some(AgentScope::Broadcast),
+            None,
+        ),
+        0
+    ));
+
+    // A reset clears it too.
     tracker.report(&direct, 0);
     tracker.reset();
     assert!(!tracker.report(
@@ -650,13 +683,116 @@ fn direct_session_is_cleared_by_state(agent: &str) {
 }
 
 #[test]
-fn direct_claude_session_replaces_the_old_record_and_ended_idle_and_reset_clear_it() {
-    direct_session_is_cleared_by_state("claude");
+fn direct_claude_session_replaces_the_old_record_and_follows_state_rules() {
+    direct_session_follows_state_rules("claude");
 }
 
 #[test]
-fn direct_codex_session_replaces_the_old_record_and_ended_idle_and_reset_clear_it() {
-    direct_session_is_cleared_by_state("codex");
+fn direct_codex_session_replaces_the_old_record_and_follows_state_rules() {
+    direct_session_follows_state_rules("codex");
+}
+
+#[test]
+fn parse_agent_report_accepts_open_code_and_pi_ids_and_rejects_unsafe_ones() {
+    assert_eq!(
+        parse_agent_report(
+            "tterm-agent;opencode;processing;ses_d77d8b3b2ffe58atj4d8Y3NeKM;direct;%2Fwork"
+        ),
+        Some(session_report(
+            "opencode",
+            AgentReportState::Processing,
+            "ses_d77d8b3b2ffe58atj4d8Y3NeKM",
+            Some(AgentScope::Direct),
+            Some("/work"),
+        ))
+    );
+    assert_eq!(
+        parse_agent_report("tterm-agent;pi;done;work.session_1"),
+        Some(session_report(
+            "pi",
+            AgentReportState::Done,
+            "work.session_1",
+            None,
+            None,
+        ))
+    );
+    for id in ["a..b", "-flag", "abc_", ".hidden", "a/b"] {
+        assert_eq!(
+            parse_agent_report(&format!("tterm-agent;pi;done;{id}")),
+            None,
+            "{id:?}"
+        );
+    }
+}
+
+#[test]
+fn direct_open_code_and_pi_reports_record_their_resume_including_idle_sessions() {
+    for (agent, mapped) in [("opencode", "openCode"), ("pi", "pi")] {
+        let (mut tracker, _) = tracker_with_shell(Some("/shell"));
+        let first = session_report(
+            agent,
+            AgentReportState::Processing,
+            "ses_first",
+            Some(AgentScope::Direct),
+            Some("/hook"),
+        );
+        assert!(tracker.report(&first, 0));
+        assert_eq!(
+            tracker.resume_session(&first),
+            Some(AgentResumeSession {
+                agent: mapped.to_owned(),
+                session_id: "ses_first".to_owned(),
+                cwd: Some("/hook".to_owned()),
+            })
+        );
+        let idle = session_report(
+            agent,
+            AgentReportState::Idle,
+            "ses_second",
+            Some(AgentScope::Direct),
+            Some("/hook two"),
+        );
+        assert!(tracker.report(&idle, 0));
+        assert_eq!(
+            tracker.resume_session(&idle),
+            Some(AgentResumeSession {
+                agent: mapped.to_owned(),
+                session_id: "ses_second".to_owned(),
+                cwd: Some("/hook two".to_owned()),
+            })
+        );
+        assert_eq!(tracker.resume_session(&first), None);
+        let fallback = session_report(
+            agent,
+            AgentReportState::Processing,
+            "ses_third",
+            Some(AgentScope::Direct),
+            None,
+        );
+        assert!(tracker.report(&fallback, 0));
+        assert_eq!(
+            tracker
+                .resume_session(&fallback)
+                .and_then(|resume| resume.cwd),
+            Some("/shell".to_owned())
+        );
+    }
+}
+
+#[test]
+fn open_code_idle_report_without_a_session_clears_the_resume_record() {
+    let (mut tracker, _) = tracker_with_shell(Some("/shell"));
+    let direct = session_report(
+        "opencode",
+        AgentReportState::Processing,
+        "ses_open",
+        Some(AgentScope::Direct),
+        Some("/work"),
+    );
+    assert!(tracker.report(&direct, 0));
+    assert!(tracker.resume_session(&direct).is_some());
+    assert!(tracker.report(&report("opencode", AgentReportState::Idle), 0));
+    assert_eq!(tracker.resume_session(&direct), None);
 }
 
 fn claim_tracker(shell: Option<&str>) -> (AgentTracker, Harness) {

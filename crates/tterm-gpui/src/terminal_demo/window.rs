@@ -137,7 +137,7 @@ use tabs::Tabs;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Task, Window, WindowBackgroundAppearance, div, px};
 use tokio::sync::mpsc::UnboundedReceiver;
-use tterm_core::agent_status::AgentResumeSession;
+use tterm_core::agent_status::{AgentResumeSession, AgentTrackerRegistry};
 #[cfg(test)]
 use tterm_core::config::AppConfig;
 use tterm_core::events::AppEvent;
@@ -244,6 +244,8 @@ pub(super) struct Prototype {
 
 struct TabFactory {
     sessions: Rc<SessionManager>,
+    /// The session ownership shared by this window's agent-resume trackers.
+    agent_resume_registry: Arc<AgentTrackerRegistry>,
     config: Entity<ConfigState>,
     keyboard: tterm_terminal_view::input::keyboard::EncoderConfig,
     keymap: Rc<KeymapRouter>,
@@ -365,6 +367,7 @@ impl Prototype {
         );
         native_bridge::install_config_observer(cx, config.clone(), Arc::clone(&services));
         let factory = TabFactory {
+            agent_resume_registry: Arc::new(AgentTrackerRegistry::new()),
             link_opener: link_open::opener(
                 Arc::clone(&services),
                 ui.toast_center.clone(),
@@ -663,6 +666,7 @@ impl TabFactory {
                     local_shell,
                     local_custom_path,
                     config: self.config.clone(),
+                    registry: Arc::clone(&self.agent_resume_registry),
                 },
                 cx,
             )

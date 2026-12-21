@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::{AppContext, Context, Entity, WeakEntity};
 use tokio::sync::mpsc;
-use tterm_core::agent_status::{AgentResumeSession, parse_agent_report};
+use tterm_core::agent_status::{AgentResumeSession, AgentTrackerRegistry, parse_agent_report};
 use tterm_core::core::agent_resume::{ResumeAgent, ResumeRequest, build_resume_command};
 use tterm_core::events::ssh::ShellIntegrationStatus;
 use tterm_core::terminal::pty::{LocalTerminalShellNameInput, local_terminal_shell_name_service};
@@ -46,6 +46,8 @@ pub(crate) struct AttachOptions {
     pub local_custom_path: Option<String>,
     /// The live configuration that gates resume and command marks.
     pub config: Entity<ConfigState>,
+    /// The session ownership shared by this window's resume trackers.
+    pub registry: Arc<AgentTrackerRegistry>,
 }
 
 /// One tab's capture and, when allowed, its restore.
@@ -78,6 +80,7 @@ impl Controller {
             local_shell,
             local_custom_path,
             config,
+            registry,
         } = options;
         let (marks, resume_enabled) = {
             let settings = config.read(cx);
@@ -94,7 +97,7 @@ impl Controller {
         } else {
             Restore::disabled()
         };
-        let capture = Capture::new(restored, None);
+        let capture = Capture::new(restored, Some(registry));
         let (backlog, reports, signal) = session.reports().attach();
         let state = Rc::new(RefCell::new(State {
             capture,
@@ -544,6 +547,8 @@ pub(super) fn resume_agent(agent: &str) -> Option<ResumeAgent> {
     match agent {
         "claude" | "claudeCode" => Some(ResumeAgent::ClaudeCode),
         "codex" => Some(ResumeAgent::Codex),
+        "opencode" | "openCode" => Some(ResumeAgent::OpenCode),
+        "pi" => Some(ResumeAgent::Pi),
         _ => None,
     }
 }

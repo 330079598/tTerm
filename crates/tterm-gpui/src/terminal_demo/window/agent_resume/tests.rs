@@ -102,19 +102,18 @@ fn only_an_authenticated_ssh_shell_or_a_starting_local_shell_is_ready() {
 
 #[test]
 fn maps_the_supported_agents_and_rejects_others() {
-    assert_eq!(
-        resume_agent("claudeCode"),
-        Some(tterm_core::core::agent_resume::ResumeAgent::ClaudeCode)
-    );
-    assert_eq!(
-        resume_agent("claude"),
-        Some(tterm_core::core::agent_resume::ResumeAgent::ClaudeCode)
-    );
-    assert_eq!(
-        resume_agent("codex"),
-        Some(tterm_core::core::agent_resume::ResumeAgent::Codex)
-    );
-    assert_eq!(resume_agent("opencode"), None);
+    use tterm_core::core::agent_resume::ResumeAgent;
+    for (name, expected) in [
+        ("claudeCode", ResumeAgent::ClaudeCode),
+        ("claude", ResumeAgent::ClaudeCode),
+        ("codex", ResumeAgent::Codex),
+        ("openCode", ResumeAgent::OpenCode),
+        ("opencode", ResumeAgent::OpenCode),
+        ("pi", ResumeAgent::Pi),
+    ] {
+        assert_eq!(resume_agent(name), Some(expected), "{name}");
+    }
+    assert_eq!(resume_agent("aider"), None);
 }
 
 #[test]
@@ -163,16 +162,73 @@ fn a_shell_prompt_clears_the_saved_session_once() {
 
 #[test]
 fn ended_and_idle_reports_clear_the_saved_session() {
-    for state in [AgentReportState::Ended, AgentReportState::Idle] {
-        let initial = session("codex", "abc-123", Some("/work"));
-        let mut capture = Capture::new(Some(initial), Some(Arc::new(AgentTrackerRegistry::new())));
-        let change = capture.report(
-            &report("codex", state, "abc-123", AgentScope::Direct, None),
-            1_000,
-        );
-        assert_eq!(change, Some(None), "{state:?}");
-        assert_eq!(capture.saved(), None, "{state:?}");
-    }
+    let mut ended = Capture::new(
+        Some(session("codex", "abc-123", Some("/work"))),
+        Some(Arc::new(AgentTrackerRegistry::new())),
+    );
+    let change = ended.report(
+        &report(
+            "codex",
+            AgentReportState::Ended,
+            "abc-123",
+            AgentScope::Direct,
+            None,
+        ),
+        1_000,
+    );
+    assert_eq!(change, Some(None), "ended clears the saved session");
+    assert_eq!(ended.saved(), None);
+
+    let mut idle = Capture::new(
+        Some(session("openCode", "ses_old", Some("/work"))),
+        Some(Arc::new(AgentTrackerRegistry::new())),
+    );
+    let idle_without_session = AgentReport {
+        agent: "opencode".to_string(),
+        state: AgentReportState::Idle,
+        session: None,
+        scope: None,
+        cwd: None,
+    };
+    assert_eq!(
+        idle.report(&idle_without_session, 1_000),
+        Some(None),
+        "idle without a session clears the saved session"
+    );
+    assert_eq!(idle.saved(), None);
+}
+
+#[test]
+fn idle_with_a_session_preserves_or_updates_the_saved_session() {
+    let initial = session("openCode", "ses_first", Some("/work"));
+    let mut capture = Capture::new(
+        Some(initial.clone()),
+        Some(Arc::new(AgentTrackerRegistry::new())),
+    );
+    let same = report(
+        "opencode",
+        AgentReportState::Idle,
+        "ses_first",
+        AgentScope::Direct,
+        Some("/work"),
+    );
+    assert_eq!(
+        capture.report(&same, 1_000),
+        None,
+        "the same idle session changes nothing"
+    );
+    assert_eq!(capture.saved(), Some(&initial));
+
+    let next = report(
+        "opencode",
+        AgentReportState::Idle,
+        "ses_second",
+        AgentScope::Direct,
+        Some("/work/next"),
+    );
+    let expected = session("openCode", "ses_second", Some("/work/next"));
+    assert_eq!(capture.report(&next, 2_000), Some(Some(expected.clone())));
+    assert_eq!(capture.saved(), Some(&expected));
 }
 
 #[test]
@@ -389,6 +445,116 @@ fn a_claude_report_round_trips_to_its_resume_command() {
 }
 
 #[test]
+fn an_opencode_report_round_trips_to_its_resume_command() {
+    let session_id = "ses_d77d8b3b2ffe58atj4d8Y3NeKM";
+    let cwd = "/work/opencode";
+    let mut capture = Capture::new(None, Some(Arc::new(AgentTrackerRegistry::new())));
+    let saved = capture
+        .report(
+            &report(
+                "opencode",
+                AgentReportState::Idle,
+                session_id,
+                AgentScope::Direct,
+                Some(cwd),
+            ),
+            1_000,
+        )
+        .flatten()
+        .expect("captured OpenCode session");
+    assert_eq!(saved, session("openCode", session_id, Some(cwd)));
+
+    let tab = saved_local_tab(Some(
+        serde_json::to_value(&saved).expect("serialize the resume record"),
+    ));
+    let encoded = serde_json::to_string(&tab).expect("serialize the saved tab");
+    let decoded: Tab = serde_json::from_str(&encoded).expect("decode the saved tab");
+
+    let launch = launch_for_tab(&decoded, &AppConfig::default());
+    assert!(launch.is_restored());
+    assert!(launch.may_resume_agent());
+    let restored = saved_agent_resume(launch.saved()).expect("restored resume record");
+    assert_eq!(restored, saved);
+    assert!(should_resume(
+        launch.is_restored(),
+        launch.may_resume_agent(),
+        true
+    ));
+
+    let command_agent = resume_agent(&restored.agent).expect("OpenCode");
+    assert_eq!(
+        build_resume_command(&ResumeRequest {
+            agent: command_agent,
+            session_id: &restored.session_id,
+            cwd: restored.cwd.as_deref().unwrap_or_default(),
+            shell: "bash",
+        }),
+        Some(format!(
+            "cd -- '{cwd}' && opencode --session '{session_id}'"
+        ))
+    );
+}
+
+#[test]
+fn pi_reports_round_trip_to_their_resume_commands() {
+    for (session_id, report_cwd, shell_cwd) in [
+        (
+            "01a21adb-4f42-707b-b59d-0a7c6c4ee16b",
+            "/work/pi",
+            "/shell/start",
+        ),
+        ("pi-custom-session-42", "/work/custom pi", "/shell/start"),
+    ] {
+        let mut capture = Capture::new(None, Some(Arc::new(AgentTrackerRegistry::new())));
+        capture.set_cwd(shell_cwd.to_string());
+        let saved = capture
+            .report(
+                &report(
+                    "pi",
+                    AgentReportState::Idle,
+                    session_id,
+                    AgentScope::Direct,
+                    Some(report_cwd),
+                ),
+                1_000,
+            )
+            .flatten()
+            .expect("captured Pi session");
+        assert_eq!(saved, session("pi", session_id, Some(report_cwd)));
+
+        let tab = saved_local_tab(Some(
+            serde_json::to_value(&saved).expect("serialize the resume record"),
+        ));
+        let encoded = serde_json::to_string(&tab).expect("serialize the saved tab");
+        let decoded: Tab = serde_json::from_str(&encoded).expect("decode the saved tab");
+
+        let launch = launch_for_tab(&decoded, &AppConfig::default());
+        assert!(launch.is_restored());
+        assert!(launch.may_resume_agent());
+        let restored = saved_agent_resume(launch.saved()).expect("restored resume record");
+        assert_eq!(restored, saved);
+        assert!(should_resume(
+            launch.is_restored(),
+            launch.may_resume_agent(),
+            true
+        ));
+
+        let command_agent = resume_agent(&restored.agent).expect("Pi");
+        assert_eq!(
+            build_resume_command(&ResumeRequest {
+                agent: command_agent,
+                session_id: &restored.session_id,
+                cwd: restored.cwd.as_deref().unwrap_or_default(),
+                shell: "bash",
+            }),
+            Some(format!(
+                "cd -- '{report_cwd}' && pi --session-id '{session_id}'"
+            ))
+        );
+    }
+}
+
+#[test]
 fn missing_or_malformed_resume_data_restores_the_tab_without_a_resume() {
     for resume in [
         serde_json::json!(null),
@@ -428,7 +594,7 @@ fn missing_or_malformed_resume_data_restores_the_tab_without_a_resume() {
 #[test]
 fn unknown_agents_and_unsafe_values_build_no_resume_command() {
     for resume in [
-        session("opencode", "abc-123", Some("/work")),
+        session("aider", "abc-123", Some("/work")),
         session("claudeCode", "abc; rm -rf ~", Some("/work")),
         session("claudeCode", "abc-123", Some("/work\nrm -rf ~")),
     ] {

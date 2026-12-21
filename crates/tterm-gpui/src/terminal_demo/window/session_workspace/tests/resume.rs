@@ -1,15 +1,20 @@
 //! Restoring the agent-resume record a saved tab carries.
 
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{TestAppContext, VisualTestContext};
 use tterm_core::agent_status::AgentResumeSession;
 use tterm_core::config::AppConfig;
 use tterm_core::session_restore::workspace::{WorkspaceLoad, WorkspaceSnapshot};
 use tterm_core::workspace::tab::Tab;
 
-use super::CommandSpec;
-use super::test_workspace_with_config;
+use super::{
+    CommandSpec, StartupWorkspace, make_startup_window_with_config, test_persistence,
+    test_workspace_with_config,
+};
+use crate::app_window::state::SaveQueue;
+use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 
 /// A saved local tab carrying `resume` exactly as the workspace write stores it.
 fn saved_local_tab(id: &str, resume: Option<&AgentResumeSession>) -> Tab {
@@ -116,6 +121,254 @@ fn a_restored_agent_tab_keeps_its_resume_record_and_controller(cx: &mut TestAppC
         assert_eq!(
             saved_resume("tab-2"),
             Some(serde_json::to_value(&resume).expect("resume record json"))
+        );
+        window.remove_window();
+    });
+}
+
+type RecordedSnapshots = Arc<Mutex<Vec<WorkspaceSnapshot>>>;
+type WriteNotifications = mpsc::Receiver<()>;
+
+/// A live workspace window and the snapshots it has written.
+struct LiveWindow<'a> {
+    runtime: GpuiRuntime,
+    root: gpui_kit::Entity<crate::terminal_demo::window::Prototype>,
+    visual: &'a mut VisualTestContext,
+    snapshots: RecordedSnapshots,
+    notifications: WriteNotifications,
+}
+
+/// Opens a live workspace window and records every snapshot it writes.
+fn open_window_with_snapshot_writes(
+    cx: &mut TestAppContext,
+    load: WorkspaceLoad,
+    config: AppConfig,
+) -> LiveWindow<'_> {
+    let mut runtime = test_runtime();
+    let events = std::mem::replace(
+        &mut runtime.events,
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    let handle = runtime._runtime.handle();
+    let snapshots = Arc::new(Mutex::new(Vec::new()));
+    let saved_snapshots = Arc::clone(&snapshots);
+    let (notified, notifications) = mpsc::channel();
+    let persistence = test_persistence(handle, true, move |snapshot| {
+        saved_snapshots.lock().expect("snapshots").push(snapshot);
+        let _ = notified.send(());
+        Box::pin(async { Ok(()) })
+    });
+    let geometry_queue = SaveQueue::start(handle, Arc::new(|_| Ok(())));
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_terminal_view::view::bind_keys(cx);
+    });
+    let (root, visual) = cx.add_window_view(|_, cx| {
+        make_startup_window_with_config(
+            &runtime,
+            events,
+            StartupWorkspace {
+                load,
+                persistence,
+                restore: false,
+                legacy: Default::default(),
+                defer_ssh: false,
+            },
+            geometry_queue,
+            CommandSpec::Shell,
+            config,
+            cx,
+        )
+    });
+    LiveWindow {
+        runtime,
+        root,
+        visual,
+        snapshots,
+        notifications,
+    }
+}
+
+fn saved_resume(snapshot: &WorkspaceSnapshot, tab_id: &str) -> Option<serde_json::Value> {
+    snapshot
+        .tabs
+        .iter()
+        .find(|tab| tab.id == tab_id)?
+        .connection
+        .as_ref()?
+        .saved_field("agentResume")
+        .cloned()
+}
+
+fn wait_for_write(visual: &mut VisualTestContext, notifications: &mpsc::Receiver<()>) {
+    visual.run_until_parked();
+    notifications
+        .recv_timeout(Duration::from_secs(2))
+        .expect("workspace write");
+    visual.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn live_reports_capture_and_persist_agent_resume_immediately(cx: &mut TestAppContext) {
+    let config = AppConfig {
+        resume_agent_sessions: true,
+        command_marks: false,
+        ..AppConfig::default()
+    };
+    let LiveWindow {
+        runtime: _runtime,
+        root,
+        visual,
+        snapshots,
+        notifications,
+    } = open_window_with_snapshot_writes(cx, WorkspaceLoad::Empty, config);
+    let (session, tab_id) = visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        let active = workspace.tabs.active();
+        (
+            active
+                .binding
+                .as_ref()
+                .and_then(|binding| binding.session())
+                .expect("the startup session"),
+            active.saved_id().to_string(),
+        )
+    });
+    let reports = session.reports();
+
+    // A direct OpenCode idle report captures and persists without waiting for
+    // the debounce timer.
+    reports.observe(b"\x1b]777;tterm-agent;opencode;idle;ses_abc123;direct;%2Fwork%2Foc\x07");
+    wait_for_write(visual, &notifications);
+    let opencode = AgentResumeSession {
+        agent: "openCode".to_string(),
+        session_id: "ses_abc123".to_string(),
+        cwd: Some("/work/oc".to_string()),
+    };
+    assert_eq!(
+        visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
+        Some(opencode.clone())
+    );
+    {
+        let snapshots = snapshots.lock().expect("snapshots");
+        let latest = snapshots.last().expect("saved snapshot");
+        assert_eq!(
+            saved_resume(latest, &tab_id),
+            Some(serde_json::to_value(&opencode).expect("resume json"))
+        );
+    }
+
+    // An OpenCode idle report without a session clears and persists immediately.
+    reports.observe(b"\x1b]777;tterm-agent;opencode;idle\x07");
+    wait_for_write(visual, &notifications);
+    assert_eq!(
+        visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
+        None
+    );
+    {
+        let snapshots = snapshots.lock().expect("snapshots");
+        let latest = snapshots.last().expect("saved snapshot");
+        assert_eq!(saved_resume(latest, &tab_id), None);
+    }
+
+    // A direct Pi idle report captures its own session directory and persists.
+    reports.observe(b"\x1b]777;tterm-agent;pi;idle;01a21adb-4f42-707b-b59d-0a7c6c4ee16b;direct;%2Fwork%2Fpi\x07");
+    wait_for_write(visual, &notifications);
+    let pi = AgentResumeSession {
+        agent: "pi".to_string(),
+        session_id: "01a21adb-4f42-707b-b59d-0a7c6c4ee16b".to_string(),
+        cwd: Some("/work/pi".to_string()),
+    };
+    assert_eq!(
+        visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
+        Some(pi.clone())
+    );
+    {
+        let snapshots = snapshots.lock().expect("snapshots");
+        let latest = snapshots.last().expect("saved snapshot");
+        assert_eq!(
+            saved_resume(latest, &tab_id),
+            Some(serde_json::to_value(&pi).expect("resume json"))
+        );
+    }
+
+    // Notifications observes the same session, but its tracker has its own
+    // registry, so the direct Claude report still reaches agent capture.
+    reports.observe(b"\x1b]777;tterm-agent;claude;processing;0b28e9a1-6998-4191-8e2b-aed9275e28ab;direct;%2Fwork%2Fclaude\x07");
+    wait_for_write(visual, &notifications);
+    let claude = visual
+        .update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned())
+        .expect("captured Claude session");
+    assert_eq!(claude.agent, "claudeCode");
+    assert_eq!(claude.session_id, "0b28e9a1-6998-4191-8e2b-aed9275e28ab");
+    {
+        let snapshots = snapshots.lock().expect("snapshots");
+        let latest = snapshots.last().expect("saved snapshot");
+        assert_eq!(
+            saved_resume(latest, &tab_id),
+            Some(serde_json::to_value(&claude).expect("resume json"))
+        );
+    }
+
+    visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn restored_opencode_and_pi_tabs_keep_and_hand_off_their_resume_records(cx: &mut TestAppContext) {
+    let opencode = AgentResumeSession {
+        agent: "openCode".to_string(),
+        session_id: "ses_d77d8b3b2ffe58atj4d8Y3NeKM".to_string(),
+        cwd: Some("/work/opencode".to_string()),
+    };
+    let pi = AgentResumeSession {
+        agent: "pi".to_string(),
+        session_id: "01a21adb-4f42-707b-b59d-0a7c6c4ee16b".to_string(),
+        cwd: Some("/work/pi".to_string()),
+    };
+    let load = WorkspaceLoad::Readable {
+        snapshot: WorkspaceSnapshot {
+            tabs: vec![
+                saved_local_tab("tab-open", Some(&opencode)),
+                saved_local_tab("tab-pi", Some(&pi)),
+            ],
+            active_tab_id: Some("tab-pi".to_string()),
+            groups: Vec::new(),
+        },
+        can_save: true,
+    };
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (notified, _notifications) = mpsc::channel();
+    let config = AppConfig {
+        resume_agent_sessions: true,
+        command_marks: false,
+        ..AppConfig::default()
+    };
+    let (_runtime, root, visual) =
+        test_workspace_with_config(cx, writes, notified, load, true, config, CommandSpec::Shell);
+
+    visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        let tabs = workspace.tabs.ordered().collect::<Vec<_>>();
+        assert_eq!(tabs.len(), 2);
+        for (tab, expected) in [(tabs[0].1, &opencode), (tabs[1].1, &pi)] {
+            assert_eq!(tab.agent_resume(), Some(expected));
+            let controller = tab
+                .agent_resume_controller
+                .as_ref()
+                .expect("the restored record is handed to the resume controller");
+            assert_eq!(controller.restored_session(), Some(expected.clone()));
+        }
+        let snapshot = workspace
+            .workspace_snapshot(cx)
+            .expect("the restored workspace is savable");
+        assert_eq!(
+            saved_resume(&snapshot, "tab-open"),
+            Some(serde_json::to_value(&opencode).expect("resume json"))
+        );
+        assert_eq!(
+            saved_resume(&snapshot, "tab-pi"),
+            Some(serde_json::to_value(&pi).expect("resume json"))
         );
         window.remove_window();
     });

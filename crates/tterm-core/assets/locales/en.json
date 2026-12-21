@@ -358,7 +358,7 @@
     "restoreTerminalContent": "Restore terminal content after a restart",
     "restoreTerminalContentDesc": "Each terminal tab shows what it showed before tTerm was closed, above its new session. The content is saved on this computer as plain text, so it can hold anything the terminals printed.",
     "resumeAgentSessions": "Resume AI sessions after a restart",
-    "resumeAgentSessionsDesc": "Automatically reopen Claude Code and Codex sessions that were running when tTerm closed.",
+    "resumeAgentSessionsDesc": "Automatically reopen Claude Code, Codex, OpenCode, and pi sessions that were running when tTerm closed.",
     "saveFailed": "Failed to save settings",
     "languageChangeFailed": "Failed to save language setting.",
     "themeChangeFailed": "Failed to save theme.",

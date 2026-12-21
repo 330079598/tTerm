@@ -14,11 +14,12 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::Subscription;
 use tterm_core::agent_status::{
     AGENT_WAIT_ANNOUNCE_DELAY_MS, AgentAnnouncement, AgentAnnouncementState,
-    AgentStatus as CoreAgentStatus, AgentTracker, AgentTrackerCallbacks,
+    AgentStatus as CoreAgentStatus, AgentTracker, AgentTrackerCallbacks, AgentTrackerRegistry,
 };
 use tterm_core::attention_reports::AttentionReports;
 use tterm_core::config::AppConfig;
@@ -287,7 +288,7 @@ struct TabNotifications {
 }
 
 impl TabNotifications {
-    fn new() -> Self {
+    fn new(registry: Arc<AgentTrackerRegistry>) -> Self {
         let pending: PendingEvents = Rc::new(RefCell::new(Vec::new()));
         let signals: PendingSignals = Rc::new(RefCell::new(Vec::new()));
         let reports = {
@@ -296,7 +297,8 @@ impl TabNotifications {
         };
         let tracker = {
             let signals = Rc::clone(&signals);
-            AgentTracker::new(
+            AgentTracker::with_registry(
+                registry,
                 AgentTrackerCallbacks {
                     initial_session: None,
                     shell_cwd: None,
@@ -349,6 +351,8 @@ impl TabNotifications {
 /// Every tab's notification state and the decisions the window applies.
 pub(super) struct NotificationController {
     attention: Rc<RefCell<TabAttentionStore>>,
+    /// The session ownership shared by this window's notification trackers.
+    agent_registry: Arc<AgentTrackerRegistry>,
     preferences: NotificationPreferences,
     tabs: HashMap<String, TabNotifications>,
     /// The last time each tab announced a kind of event.
@@ -368,6 +372,7 @@ impl NotificationController {
     pub(super) fn new(attention: Rc<RefCell<TabAttentionStore>>) -> Self {
         Self {
             attention,
+            agent_registry: Arc::new(AgentTrackerRegistry::new()),
             preferences: NotificationPreferences::default(),
             tabs: HashMap::new(),
             last_announced: HashMap::new(),
@@ -384,9 +389,10 @@ impl NotificationController {
     }
 
     fn tab_mut(&mut self, tab_id: &str) -> &mut TabNotifications {
+        let registry = Arc::clone(&self.agent_registry);
         self.tabs
             .entry(tab_id.to_owned())
-            .or_insert_with(TabNotifications::new)
+            .or_insert_with(|| TabNotifications::new(registry))
     }
 
     /// Adopts the saved preferences; the toast limit is applied by the

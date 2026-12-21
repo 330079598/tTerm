@@ -64,10 +64,9 @@ impl AttentionReports {
             }
             if let Some(session) = tracker.resume_session(&report) {
                 (self.on_agent_session)(Some(session));
-            } else if matches!(
-                report.state,
-                AgentReportState::Ended | AgentReportState::Idle
-            ) {
+            } else if report.state == AgentReportState::Ended
+                || (report.state == AgentReportState::Idle && report.session.is_none())
+            {
                 (self.on_agent_session)(None);
             }
             return true;
