@@ -1,7 +1,10 @@
-//! The key vault's import, rename, certificate, export and delete actions.
+//! The key vault's import, rename, certificate, export, search, selection and
+//! delete actions.
 //!
 //! The dialogs keep their own draft and submitting flags, so a key action
 //! does not block a vault action running at the same time.
+
+use std::collections::BTreeSet;
 
 use gpui_kit::{ClipboardItem, Context, Window};
 use tterm_core::i18n::keys;
@@ -201,12 +204,63 @@ impl SecuritySetting {
         });
     }
 
+    /// Mirrors the search field into the model, which filters the list.
+    pub fn set_vault_keys_query(&mut self, query: String, cx: &mut Context<Self>) {
+        self.state.vault_keys_query = query;
+        cx.notify();
+    }
+
+    pub fn toggle_vault_key(&mut self, id: String, cx: &mut Context<Self>) {
+        self.state.toggle_vault_key_selection(&id);
+        cx.notify();
+    }
+
+    pub fn select_all_filtered_vault_keys(&mut self, cx: &mut Context<Self>) {
+        self.state.select_all_filtered_vault_keys();
+        cx.notify();
+    }
+
     /// Asks for confirmation before deleting a key from the vault.
     pub fn request_delete_key(&mut self, key: VaultKeySummary, cx: &mut Context<Self>) {
         self.state.confirm = Some(SecurityConfirmKind::DeleteVaultKey {
             id: key.id,
             name: key.name,
             used_by: key.used_by,
+        });
+        cx.notify();
+    }
+
+    /// Asks for confirmation before deleting every selected vault key.
+    pub fn request_delete_selected_vault_keys(&mut self, cx: &mut Context<Self>) {
+        let selected = self.state.selected_vault_key_ids.clone();
+        if selected.is_empty() {
+            return;
+        }
+        if selected.len() == 1
+            && let Some(key) = self
+                .state
+                .vault_keys
+                .iter()
+                .find(|key| key.id == selected[0])
+        {
+            self.state.confirm = Some(SecurityConfirmKind::DeleteVaultKey {
+                id: key.id.clone(),
+                name: key.name.clone(),
+                used_by: key.used_by.clone(),
+            });
+            cx.notify();
+            return;
+        }
+        let used_by: BTreeSet<String> = self
+            .state
+            .vault_keys
+            .iter()
+            .filter(|key| selected.contains(&key.id))
+            .flat_map(|key| key.used_by.iter().cloned())
+            .collect();
+        self.state.confirm = Some(SecurityConfirmKind::DeleteVaultKeys {
+            ids: selected,
+            used_by: used_by.into_iter().collect(),
         });
         cx.notify();
     }
@@ -221,8 +275,58 @@ impl SecuritySetting {
         self.spawn(cx, handle, move |this, result, cx| match result {
             Ok(_) => {
                 this.state.vault_keys.retain(|key| key.id != deleting);
+                this.state.prune_vault_key_selection();
                 this.state.vault_keys_error = None;
                 this.show_notice(keys::security::KEYS_DELETED, Some(name), cx);
+            }
+            Err(error) => this.state.vault_keys_error = Some(error),
+        });
+    }
+
+    /// Deletes the selected vault keys in one call and reports how many were
+    /// removed.
+    pub(super) fn delete_keys(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        self.state.notice = None;
+        let deleting = ids.clone();
+        let removed: Vec<VaultKeySummary> = self
+            .state
+            .vault_keys
+            .iter()
+            .filter(|key| ids.contains(&key.id))
+            .cloned()
+            .collect();
+        let handle = self
+            .runtime()
+            .spawn(actions::delete_vault_keys(self.secrets(), ids));
+        self.spawn(cx, handle, move |this, result, cx| match result {
+            Ok(deleted_count) => {
+                this.state
+                    .vault_keys
+                    .retain(|key| !deleting.contains(&key.id));
+                this.state.prune_vault_key_selection();
+                this.state.vault_keys_error = None;
+                let description = if removed.len() == 1 {
+                    Some(removed[0].name.clone())
+                } else {
+                    let count = if deleted_count > 0 {
+                        deleted_count
+                    } else {
+                        removed.len()
+                    };
+                    Some(
+                        this.translated(
+                            cx,
+                            TranslationRequest::new(
+                                keys::security::KEYS_DELETED_SELECTED_DESCRIPTION,
+                            )
+                            .count(count as f64),
+                        ),
+                    )
+                };
+                this.show_notice(keys::security::KEYS_DELETED, description, cx);
             }
             Err(error) => this.state.vault_keys_error = Some(error),
         });

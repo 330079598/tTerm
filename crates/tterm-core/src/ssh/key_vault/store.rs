@@ -49,6 +49,17 @@ pub(super) fn delete(connection: &Connection, id: &str) -> Result<bool, String> 
     delete_secret(connection, &secret_key(id))
 }
 
+/// Deletes the vault keys under `ids` and returns how many rows were removed.
+pub(super) fn delete_many(connection: &Connection, ids: &[String]) -> Result<usize, String> {
+    let mut deleted = 0;
+    for id in ids {
+        if delete(connection, id)? {
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
+}
+
 /// The names of the profiles that sign in with key `id`, themselves or
 /// through one of their jump hosts. A path left over from before a profile
 /// switched to another method does not count.

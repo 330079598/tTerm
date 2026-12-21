@@ -1,12 +1,13 @@
 use super::entry::{VaultKey, inspect};
 use super::import::{ensure_new, read_import, read_import_text};
 use super::{
-    ImportVaultKeyInput, ImportVaultKeyTextInput, REFERENCE_PREFIX, export, key_reference,
-    reference_id, short_fingerprint, store,
+    ImportVaultKeyInput, ImportVaultKeyTextInput, REFERENCE_PREFIX, delete_vault_keys_service,
+    export, key_reference, reference_id, short_fingerprint, store,
 };
 use crate::db::Database;
 use crate::profiles::types::SavedProfile;
 use crate::ssh::secret_store::crypto::SecretKey as DataKey;
+use crate::ssh::secret_store::types::SecretStoreState;
 use russh::keys::ssh_key::certificate::{Builder, CertType};
 use russh::keys::ssh_key::{Algorithm, LineEnding, PrivateKey};
 use russh::keys::{Certificate, HashAlg, PublicKey};
@@ -15,6 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
+static SERVICE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// A fresh, empty folder for one test's files.
 fn temp_dir() -> PathBuf {
@@ -349,6 +351,79 @@ fn used_by_lists_profiles_that_sign_in_with_the_key() {
     ]))
     .unwrap();
     assert_eq!(store::used_by(&profiles, "k1"), ["direct", "via-jump"]);
+}
+
+fn unlocked_service_fixture() -> (SecretStoreState, DataKey, String) {
+    let state = SecretStoreState::new();
+    let data_key = DataKey::generate();
+    state.inner.lock().expect("lock secret state").data_key = Some(data_key.clone());
+    let prefix = format!(
+        "kv-service-{}-{}",
+        std::process::id(),
+        SERVICE_COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    (state, data_key, prefix)
+}
+
+fn test_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build test runtime")
+}
+
+#[test]
+fn deleting_multiple_vault_keys_keeps_the_unselected_ones() {
+    let _app = crate::services::test_support::app();
+    let (state, data_key, prefix) = unlocked_service_fixture();
+    let key = new_key(None);
+    let first = format!("{prefix}-1");
+    let second = format!("{prefix}-2");
+    let third = format!("{prefix}-3");
+    crate::db::write(|connection| {
+        for (id, name) in [(&first, "First"), (&second, "Second"), (&third, "Third")] {
+            store::put(connection, &data_key, id, &vault_key(name, &key))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    let deleted = test_runtime()
+        .block_on(delete_vault_keys_service(
+            state,
+            vec![first.clone(), second.clone()],
+        ))
+        .unwrap();
+    assert_eq!(deleted, 2);
+    crate::db::read(|connection| {
+        assert!(!store::exists(connection, &first)?);
+        assert!(!store::exists(connection, &second)?);
+        assert!(store::exists(connection, &third)?);
+        store::delete(connection, &third)?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn deleting_vault_keys_needs_the_vault_unlocked() {
+    let _app = crate::services::test_support::app();
+    let (state, _data_key, _prefix) = unlocked_service_fixture();
+    state.inner.lock().expect("lock secret state").data_key = None;
+    let error = test_runtime()
+        .block_on(delete_vault_keys_service(state, vec!["any".to_string()]))
+        .unwrap_err();
+    assert_eq!(error, "Saved passwords are locked. Unlock them first.");
+}
+
+#[test]
+fn deleting_no_vault_keys_returns_zero_when_unlocked() {
+    let _app = crate::services::test_support::app();
+    let (state, _data_key, _prefix) = unlocked_service_fixture();
+    assert_eq!(
+        test_runtime().block_on(delete_vault_keys_service(state, Vec::new())),
+        Ok(0)
+    );
 }
 
 #[test]

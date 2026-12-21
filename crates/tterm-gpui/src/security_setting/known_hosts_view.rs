@@ -2,18 +2,19 @@
 //! or the whole selection.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Role, Stateful, Toggled, div, px};
+use gpui_kit::{Context, Div, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::ssh::store::KnownHostEntry;
 use tterm_ui::components::button::Variant;
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
-use tterm_ui::tokens::theme::Theme;
 
 use super::SecuritySetting;
 use super::state::known_host_details;
-use super::view_common::{action_button, badge, card, card_heading, hint, text_input};
+use super::view_common::{
+    CheckboxProps, action_button, badge, card, card_heading, checkbox, hint, text_input,
+};
 use super::{
     KNOWN_HOST_DELETE_PREFIX, KNOWN_HOST_ROW_PREFIX, KNOWN_HOST_TOGGLE_PREFIX, KNOWN_HOSTS_CARD_ID,
     KNOWN_HOSTS_COUNT_ID, KNOWN_HOSTS_DELETE_SELECTED_ID, KNOWN_HOSTS_EMPTY_ID,
@@ -38,7 +39,7 @@ pub(super) fn render(
     let search = page.input(|inputs| &inputs.known_hosts_query);
     let visible = page.state.filtered_known_hosts().len();
     let selected = page.state.selected_known_host_ids.len();
-    let all_selected = visible > 0 && selected >= visible;
+    let all_selected = page.state.all_filtered_known_hosts_selected();
     let select_label = page.text(
         cx,
         if all_selected {
@@ -214,9 +215,12 @@ fn host_row(
                 .gap(px(8.0))
                 .child(checkbox(
                     theme,
-                    toggle_id,
-                    checked,
-                    endpoint.clone(),
+                    CheckboxProps {
+                        id: toggle_id,
+                        checked,
+                        disabled: false,
+                        label: endpoint.clone(),
+                    },
                     cx,
                     move |this, _, cx| this.toggle_known_host(id, cx),
                 ))
@@ -275,54 +279,4 @@ fn host_row(
             cx,
             move |this, _, cx| this.request_delete_known_host(&target, cx),
         )))
-}
-
-/// A square checkbox with the state the accessibility tree reads.
-fn checkbox(
-    theme: Theme,
-    id: String,
-    checked: bool,
-    label: String,
-    cx: &mut Context<SecuritySetting>,
-    on_click: impl Fn(&mut SecuritySetting, &mut gpui_kit::Window, &mut Context<SecuritySetting>)
-    + 'static,
-) -> Stateful<Div> {
-    let colors = theme.colors;
-    let selector = id.clone();
-    div()
-        .id(id)
-        .debug_selector(move || selector.clone())
-        .flex_shrink_0()
-        .mt(px(2.0))
-        .size(px(14.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(3.0))
-        .border(px(1.0))
-        .border_color(hsla(
-            if checked {
-                colors.primary
-            } else {
-                colors.input
-            },
-            1.0,
-        ))
-        .when(checked, |box_view| {
-            box_view.bg(hsla(colors.primary, 1.0)).child(
-                div()
-                    .text_size(px(10.0))
-                    .text_color(hsla(colors.primary_foreground, 1.0))
-                    .child("✓"),
-            )
-        })
-        .cursor_pointer()
-        .role(Role::CheckBox)
-        .aria_toggled(if checked {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .aria_label(label)
-        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
 }

@@ -9,21 +9,18 @@ use std::fmt::Display;
 
 use gpui_kit::Context;
 use tterm_core::i18n::keys::security;
-use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::ssh::key_vault::VaultKeySummary;
-use tterm_core::ssh::secret_store::saved::SavedSecretEntry;
 use tterm_core::ssh::secret_store::types::SecretBackendStatus;
 
 use super::SecuritySetting;
 use super::actions;
-use super::state::{
-    PendingVerifiedAction, SecurityConfirmKind, UnlockPurpose, VaultAction, reveal_timer_is_current,
-};
+use super::state::{SecurityConfirmKind, UnlockPurpose, VaultAction};
 use super::validation::passwords_match;
 use super::vault_cards::mode_description_key;
 
 mod keys;
 mod known_hosts;
+mod saved_secrets;
 mod verification;
 
 /// A task that never reported a result, so the page still shows an error.
@@ -124,9 +121,11 @@ impl SecuritySetting {
                 this.state.status = snapshot.status;
                 this.state.status_loaded = true;
                 this.state.saved_secrets = snapshot.saved_secrets;
+                this.state.prune_saved_secret_selection();
                 match snapshot.vault_keys {
                     Ok(keys) => {
                         this.state.vault_keys = keys;
+                        this.state.prune_vault_key_selection();
                         this.state.vault_keys_error = None;
                     }
                     Err(error) => this.state.vault_keys_error = Some(error),
@@ -238,6 +237,7 @@ impl SecuritySetting {
         let handle = self.runtime().spawn(actions::lock_vault(self.secrets()));
         self.await_status(cx, handle, |this, cx| {
             this.state.vault_keys.clear();
+            this.state.selected_vault_key_ids.clear();
             this.state.vault_keys_error = None;
             let description = this.text(cx, security::LOCKED_DESCRIPTION);
             this.show_notice(security::LOCKED, Some(description), cx);
@@ -367,136 +367,6 @@ impl SecuritySetting {
         .detach();
     }
 
-    /// Shows or hides one saved password. Asking again while it is shown
-    /// hides it without another verification.
-    pub fn toggle_reveal(&mut self, entry: SavedSecretEntry, cx: &mut Context<Self>) {
-        if self.state.revealed_secret_key.as_deref() == Some(entry.key.as_str()) {
-            self.hide_revealed_secret(cx);
-            return;
-        }
-        self.reveal_key(entry.key, cx);
-    }
-
-    fn reveal_key(&mut self, key: String, cx: &mut Context<Self>) {
-        if !self.begin(VaultAction::RevealSecret) {
-            return;
-        }
-        self.reveal_generation = self.reveal_generation.wrapping_add(1);
-        self.state.revealed_secret_key = None;
-        self.state.revealed_password = None;
-        self.state.reveal_error = None;
-        let shown = key.clone();
-        let handle = self
-            .runtime()
-            .spawn(actions::reveal_saved_secret(self.secrets(), key));
-        self.spawn(cx, handle, move |this, result, cx| {
-            this.state.busy_action = None;
-            match result {
-                Ok(password) => {
-                    this.state.revealed_secret_key = Some(shown);
-                    this.state.revealed_password = Some(password);
-                    this.state.reveal_error = None;
-                    this.start_reveal_timer(cx);
-                }
-                Err(error) => {
-                    let action = PendingVerifiedAction::RevealSecret(shown);
-                    if this.handle_verification_required(&error, action, cx) {
-                        return;
-                    }
-                    this.state.reveal_error = Some(if this.state.status.unlocked {
-                        error
-                    } else {
-                        this.text(cx, security::REVEAL_SAVED_SECRET_FAILED)
-                    });
-                }
-            }
-        });
-    }
-
-    /// Starts the timer that hides the password once it has been visible long
-    /// enough. The reveal counter makes a superseded timer harmless.
-    pub(crate) fn start_reveal_timer(&mut self, cx: &mut Context<Self>) {
-        let generation = self.generation;
-        let reveal_generation = self.reveal_generation;
-        let timeout = self.reveal_timeout;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(timeout).await;
-            let _ = this.update(cx, |this, cx| {
-                if !reveal_timer_is_current(
-                    this.open,
-                    this.generation,
-                    generation,
-                    this.reveal_generation,
-                    reveal_generation,
-                ) {
-                    return;
-                }
-                this.state.revealed_secret_key = None;
-                this.state.revealed_password = None;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn hide_revealed_secret(&mut self, cx: &mut Context<Self>) {
-        self.reveal_generation = self.reveal_generation.wrapping_add(1);
-        self.state.revealed_secret_key = None;
-        self.state.revealed_password = None;
-        self.state.reveal_error = None;
-        cx.notify();
-    }
-
-    /// Asks for confirmation before deleting a saved password.
-    pub fn request_delete_secret(&mut self, entry: SavedSecretEntry, cx: &mut Context<Self>) {
-        self.state.confirm = Some(SecurityConfirmKind::DeleteSavedSecret {
-            key: entry.key,
-            label: entry.label,
-        });
-        cx.notify();
-    }
-
-    fn delete_secret(&mut self, key: String, cx: &mut Context<Self>) {
-        if !self.begin(VaultAction::DeleteSecret) {
-            return;
-        }
-        self.reveal_generation = self.reveal_generation.wrapping_add(1);
-        let deleting = key.clone();
-        let shown = self
-            .state
-            .saved_secrets
-            .iter()
-            .find(|entry| entry.key == key)
-            .cloned();
-        let handle = self
-            .runtime()
-            .spawn(actions::delete_saved_secret(self.secrets(), key));
-        self.spawn(cx, handle, move |this, result, cx| {
-            this.state.busy_action = None;
-            match result {
-                Ok(_) => {
-                    this.state
-                        .saved_secrets
-                        .retain(|entry| entry.key != deleting);
-                    if this.state.revealed_secret_key.as_deref() == Some(deleting.as_str()) {
-                        this.state.revealed_secret_key = None;
-                        this.state.revealed_password = None;
-                    }
-                    this.state.error = None;
-                    if let Some(entry) = shown {
-                        let description = this.translated(
-                            cx,
-                            TranslationRequest::new(security::SAVED_SECRET_DELETED_DESCRIPTION)
-                                .arguments(&[("label", ArgumentValue::Text(&entry.label))]),
-                        );
-                        this.show_notice(security::SAVED_SECRET_DELETED, Some(description), cx);
-                    }
-                }
-                Err(error) => this.state.error = Some(error),
-            }
-        });
-    }
-
     /// Runs the destructive change the confirmation dialog names.
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
         let Some(confirm) = self.state.confirm.take() else {
@@ -506,7 +376,11 @@ impl SecuritySetting {
             SecurityConfirmKind::ResetSavedPasswords => self.reset_saved_passwords(cx),
             SecurityConfirmKind::RemoveRecoveryPassword => self.remove_master_password(cx),
             SecurityConfirmKind::DeleteSavedSecret { key, .. } => self.delete_secret(key, cx),
+            SecurityConfirmKind::DeleteSavedSecrets { keys } => {
+                self.delete_secrets(keys, cx);
+            }
             SecurityConfirmKind::DeleteVaultKey { id, name, .. } => self.delete_key(id, name, cx),
+            SecurityConfirmKind::DeleteVaultKeys { ids, .. } => self.delete_keys(ids, cx),
             SecurityConfirmKind::DeleteKnownHosts { ids, .. } => {
                 self.delete_known_hosts(ids, cx);
             }

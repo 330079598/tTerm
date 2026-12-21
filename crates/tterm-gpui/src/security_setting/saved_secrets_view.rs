@@ -1,21 +1,28 @@
 //! The saved-password list: showing one for a moment, copying it or deleting
 //! it, with the row stating which connection it belongs to.
 
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{ClipboardItem, Context, Div, Stateful, div, px};
+use gpui_kit::{ClipboardItem, Context, Div, Entity, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
 use tterm_core::ssh::secret_store::saved::SavedSecretEntry;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{EYE, EYE_OFF, X};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
-use super::view_common::{badge, card, card_heading, icon_button};
+use super::view_common::{
+    CheckboxProps, action_button, badge, card, card_heading, checkbox, hint, icon_button,
+    text_input,
+};
 use super::{
     SAVED_SECRET_COPY_PREFIX, SAVED_SECRET_DELETE_PREFIX, SAVED_SECRET_REVEAL_ERROR_ID,
-    SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRET_VALUE_PREFIX,
-    SAVED_SECRETS_CARD_ID, SAVED_SECRETS_COUNT_ID, SAVED_SECRETS_EMPTY_ID,
-    SAVED_SECRETS_VERIFICATION_METHOD_ID, SecuritySetting,
+    SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRET_TOGGLE_PREFIX,
+    SAVED_SECRET_VALUE_PREFIX, SAVED_SECRETS_CARD_ID, SAVED_SECRETS_COUNT_ID,
+    SAVED_SECRETS_DELETE_SELECTED_ID, SAVED_SECRETS_EMPTY_ID, SAVED_SECRETS_NO_MATCHES_ID,
+    SAVED_SECRETS_SEARCH_ID, SAVED_SECRETS_SELECT_ALL_ID, SAVED_SECRETS_VERIFICATION_METHOD_ID,
+    SecuritySetting,
 };
 
 /// The catalogue key explaining how showing or exporting a saved password is
@@ -73,29 +80,57 @@ pub(super) fn render(
                 false,
             ))),
     );
+    let search = page.input(|inputs| &inputs.saved_secrets_query);
+    let visible = page.state.filtered_saved_secrets().len();
+    let selected = page.state.selected_saved_secret_keys.len();
+    let busy = page.state.busy();
+    if let Some(search) = search {
+        body = body.child(search_toolbar(page, &search, visible, selected, busy, cx));
+    }
     if page.state.saved_secrets.is_empty() {
         body = body.child(
             div()
                 .id(SAVED_SECRETS_EMPTY_ID)
                 .debug_selector(|| SAVED_SECRETS_EMPTY_ID.to_string())
-                .text_size(px(11.0))
-                .line_height(px(16.0))
-                .text_color(hsla(colors.muted_foreground, 1.0))
-                .child(page.text(cx, keys::security::NO_SAVED_PASSWORDS)),
+                .child(hint(
+                    theme,
+                    page.text(cx, keys::security::NO_SAVED_PASSWORDS),
+                )),
+        );
+    } else if visible == 0 {
+        body = body.child(
+            div()
+                .id(SAVED_SECRETS_NO_MATCHES_ID)
+                .debug_selector(|| SAVED_SECRETS_NO_MATCHES_ID.to_string())
+                .child(hint(
+                    theme,
+                    page.text(cx, keys::security::SAVED_PASSWORDS_NO_MATCHES),
+                )),
         );
     } else {
-        let entries = page.state.saved_secrets.clone();
+        let entries: Vec<SavedSecretEntry> = page
+            .state
+            .filtered_saved_secrets()
+            .into_iter()
+            .cloned()
+            .collect();
         let last = entries.len().saturating_sub(1);
         let mut rows = div()
+            .id("saved-secrets-rows")
+            .w_full()
             .flex()
             .flex_col()
+            .max_h(px(320.0))
             .rounded(px(6.0))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0));
         for (index, entry) in entries.iter().enumerate() {
             rows = rows.child(secret_row(page, entry, index < last, cx));
         }
-        body = body.child(rows);
+        body = body.child(
+            ScrollContainer::with_vertical_scrollbar("saved-secrets-rows-scroll", rows)
+                .stop_scroll_propagation(),
+        );
     }
     if let Some(error) = page.state.reveal_error.clone() {
         body = body.child(
@@ -117,6 +152,58 @@ pub(super) fn render(
         .child(body)
 }
 
+/// The search field, the select-all toggle and the bulk delete button above
+/// the saved-password list.
+fn search_toolbar(
+    page: &SecuritySetting,
+    search: &Entity<InputState>,
+    visible: usize,
+    selected: usize,
+    busy: bool,
+    cx: &mut Context<SecuritySetting>,
+) -> Div {
+    let theme = page.theme;
+    let select_label = page.text(
+        cx,
+        if page.state.all_filtered_saved_secrets_selected() {
+            keys::security::SAVED_PASSWORDS_CLEAR_SELECTION
+        } else {
+            keys::security::SAVED_PASSWORDS_SELECT_ALL
+        },
+    );
+    let delete_label = page.text(cx, keys::security::SAVED_PASSWORDS_DELETE_SELECTED);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(div().flex().min_w(px(0.0)).flex_1().child(text_input(
+            theme,
+            SAVED_SECRETS_SEARCH_ID,
+            search,
+            false,
+        )))
+        .child(action_button(
+            theme,
+            SAVED_SECRETS_SELECT_ALL_ID.to_string(),
+            select_label,
+            Variant::Outline,
+            visible == 0 || busy,
+            cx,
+            |this, _, cx| this.select_all_filtered_saved_secrets(cx),
+        ))
+        .children((selected > 0).then(|| {
+            action_button(
+                theme,
+                SAVED_SECRETS_DELETE_SELECTED_ID.to_string(),
+                format!("{delete_label} ({selected})"),
+                Variant::Destructive,
+                busy,
+                cx,
+                |this, _, cx| this.request_delete_selected_saved_secrets(cx),
+            )
+        }))
+}
+
 /// One saved password: the profile it belongs to, its kind and its actions.
 fn secret_row(
     page: &mut SecuritySetting,
@@ -127,6 +214,9 @@ fn secret_row(
     let theme = page.theme;
     let colors = theme.colors;
     let key = entry.key.clone();
+    let checked = page.state.selected_saved_secret_keys.contains(&key);
+    let toggle_id = format!("{SAVED_SECRET_TOGGLE_PREFIX}{key}");
+    let toggle_key = key.clone();
     let revealed = page.state.revealed_secret_key.as_deref() == Some(key.as_str());
     let password = if revealed {
         page.state.revealed_password.clone()
@@ -135,29 +225,12 @@ fn secret_row(
     };
     let has_password = password.is_some();
     let busy = page.state.busy();
-    let locked = !page.state.status.unlocked;
     let kind = page.text(cx, kind_key(&entry.kind));
     let profile = entry.profile_name.clone();
     let row_id = format!("{SAVED_SECRET_ROW_PREFIX}{key}");
     let selector = row_id.clone();
     let value_id = format!("{SAVED_SECRET_VALUE_PREFIX}{key}");
     let value_selector = value_id.clone();
-    let reveal_id = format!("{SAVED_SECRET_REVEAL_PREFIX}{key}");
-    let copy_id = format!("{SAVED_SECRET_COPY_PREFIX}{key}");
-    let delete_id = format!("{SAVED_SECRET_DELETE_PREFIX}{key}");
-    let reveal_label = page.text(
-        cx,
-        if revealed {
-            keys::security::HIDE_SAVED_SECRET
-        } else {
-            keys::security::SHOW_SAVED_SECRET
-        },
-    );
-    let copy_label = page.text(cx, keys::security::COPY_SAVED_SECRET);
-    let delete_label = page.text(cx, keys::security::DELETE_SAVED_SECRET);
-    let copy_selector = copy_id.clone();
-    let toggle_entry = entry.clone();
-    let delete_entry = entry.clone();
     let mut details = div()
         .min_w(px(0.0))
         .flex()
@@ -203,6 +276,70 @@ fn secret_row(
                 .child(password),
         );
     }
+    let actions = secret_actions(page, entry, &key, revealed, has_password, busy, cx);
+    div()
+        .id(row_id)
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap(px(12.0))
+        .px(px(10.0))
+        .py(px(8.0))
+        .when(divided, |row| {
+            row.border_b(px(1.0)).border_color(hsla(colors.border, 1.0))
+        })
+        .child(
+            div()
+                .min_w(px(0.0))
+                .flex()
+                .flex_1()
+                .items_start()
+                .gap(px(8.0))
+                .child(checkbox(
+                    theme,
+                    CheckboxProps {
+                        id: toggle_id,
+                        checked,
+                        disabled: busy,
+                        label: entry.label.clone(),
+                    },
+                    cx,
+                    move |this, _, cx| this.toggle_saved_secret(toggle_key.clone(), cx),
+                ))
+                .child(details),
+        )
+        .child(actions)
+}
+
+/// The reveal, copy and delete buttons at the right of one saved-password row.
+fn secret_actions(
+    page: &mut SecuritySetting,
+    entry: &SavedSecretEntry,
+    key: &str,
+    revealed: bool,
+    has_password: bool,
+    busy: bool,
+    cx: &mut Context<SecuritySetting>,
+) -> Div {
+    let theme = page.theme;
+    let locked = !page.state.status.unlocked;
+    let reveal_id = format!("{SAVED_SECRET_REVEAL_PREFIX}{key}");
+    let copy_id = format!("{SAVED_SECRET_COPY_PREFIX}{key}");
+    let delete_id = format!("{SAVED_SECRET_DELETE_PREFIX}{key}");
+    let reveal_label = page.text(
+        cx,
+        if revealed {
+            keys::security::HIDE_SAVED_SECRET
+        } else {
+            keys::security::SHOW_SAVED_SECRET
+        },
+    );
+    let copy_label = page.text(cx, keys::security::COPY_SAVED_SECRET);
+    let delete_label = page.text(cx, keys::security::DELETE_SAVED_SECRET);
+    let copy_selector = copy_id.clone();
+    let toggle_entry = entry.clone();
+    let delete_entry = entry.clone();
     let mut actions = div()
         .flex()
         .flex_shrink(0.0)
@@ -238,7 +375,7 @@ fn secret_row(
             }),
         );
     }
-    actions = actions.child(icon_button(
+    actions.child(icon_button(
         theme,
         delete_id,
         X,
@@ -246,21 +383,7 @@ fn secret_row(
         busy,
         cx,
         move |this, _, cx| this.request_delete_secret(delete_entry.clone(), cx),
-    ));
-    div()
-        .id(row_id)
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_start()
-        .justify_between()
-        .gap(px(12.0))
-        .px(px(10.0))
-        .py(px(8.0))
-        .when(divided, |row| {
-            row.border_b(px(1.0)).border_color(hsla(colors.border, 1.0))
-        })
-        .child(details)
-        .child(actions)
+    ))
 }
 
 impl SecuritySetting {

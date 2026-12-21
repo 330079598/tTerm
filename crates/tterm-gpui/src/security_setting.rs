@@ -100,7 +100,13 @@ pub const VAULT_ERROR_ID: &str = "settings-security-error";
 // The list of saved passwords.
 pub const SAVED_SECRETS_CARD_ID: &str = "settings-security-saved-secrets";
 pub const SAVED_SECRETS_COUNT_ID: &str = "settings-security-saved-secrets-count";
+pub const SAVED_SECRETS_SEARCH_ID: &str = "settings-security-saved-secrets-search";
+pub const SAVED_SECRETS_SELECT_ALL_ID: &str = "settings-security-saved-secrets-select-all";
+pub const SAVED_SECRETS_DELETE_SELECTED_ID: &str =
+    "settings-security-saved-secrets-delete-selected";
 pub const SAVED_SECRETS_EMPTY_ID: &str = "settings-security-saved-secrets-empty";
+pub const SAVED_SECRETS_NO_MATCHES_ID: &str = "settings-security-saved-secrets-no-matches";
+pub const SAVED_SECRET_TOGGLE_PREFIX: &str = "settings-security-secret-toggle-";
 pub const SAVED_SECRETS_VERIFICATION_METHOD_ID: &str =
     "settings-security-saved-secrets-verification-method";
 pub const SAVED_SECRET_REVEAL_ERROR_ID: &str = "settings-security-reveal-error";
@@ -115,8 +121,13 @@ pub const SSH_KEYS_CARD_ID: &str = "settings-security-ssh-keys";
 pub const SSH_KEYS_COUNT_ID: &str = "settings-security-ssh-keys-count";
 pub const SSH_KEYS_IMPORT_ID: &str = "settings-security-ssh-keys-import";
 pub const SSH_KEYS_NOTICE_ID: &str = "settings-security-ssh-keys-notice";
+pub const SSH_KEYS_SEARCH_ID: &str = "settings-security-ssh-keys-search";
+pub const SSH_KEYS_SELECT_ALL_ID: &str = "settings-security-ssh-keys-select-all";
+pub const SSH_KEYS_DELETE_SELECTED_ID: &str = "settings-security-ssh-keys-delete-selected";
 pub const SSH_KEYS_EMPTY_ID: &str = "settings-security-ssh-keys-empty";
+pub const SSH_KEYS_NO_MATCHES_ID: &str = "settings-security-ssh-keys-no-matches";
 pub const SSH_KEYS_ERROR_ID: &str = "settings-security-ssh-keys-error";
+pub const SSH_KEY_TOGGLE_PREFIX: &str = "settings-security-key-toggle-";
 pub const SSH_KEY_ROW_PREFIX: &str = "settings-security-key-row-";
 pub const SSH_KEY_COPY_PUBLIC_PREFIX: &str = "settings-security-ssh-key-copy-public-";
 pub const SSH_KEY_RENAME_PREFIX: &str = "settings-security-key-rename-";

@@ -70,6 +70,42 @@ pub fn delete_saved_secret(state: &SecretStoreState, key: &str) -> Result<bool, 
     state.delete_password(key)
 }
 
+/// Deletes several saved passwords linked to current profiles, all or none.
+pub fn delete_saved_secrets(_state: &SecretStoreState, keys: &[String]) -> Result<usize, String> {
+    if keys.is_empty() {
+        return Ok(0);
+    }
+
+    // Check every key before deleting anything so a bad key leaves the whole
+    // batch untouched.
+    let mut trimmed = Vec::with_capacity(keys.len());
+    for key in keys {
+        let key = key.trim();
+        if key.is_empty() {
+            return Err("Secret key is required".to_string());
+        }
+        trimmed.push(key);
+    }
+
+    // Reading the profile summaries also validates the keys against the
+    // current list, which excludes secrets left behind by deleted profiles.
+    let allowed = crate::profiles::storage::saved_secret_keys()?
+        .into_iter()
+        .collect::<HashSet<_>>();
+    let mut seen = HashSet::new();
+    let mut validated = Vec::with_capacity(trimmed.len());
+    for key in trimmed {
+        if !allowed.contains(key) {
+            return Err("Saved secret is not linked to a current profile.".to_string());
+        }
+        if seen.insert(key) {
+            validated.push(key);
+        }
+    }
+
+    crate::db::write(|transaction| super::store::delete_secrets(transaction, &validated))
+}
+
 /// Trims the key and refuses one that no current profile uses, so the
 /// settings can only reach passwords they list.
 fn checked_key(key: &str) -> Result<&str, String> {
@@ -111,9 +147,64 @@ pub async fn delete_saved_secret_service(
     run_blocking(move || delete_saved_secret(&state, &key)).await
 }
 
+/// Deletes several saved passwords off the UI thread.
+pub async fn delete_saved_secrets_service(
+    state: SecretStoreState,
+    keys: Vec<String>,
+) -> Result<usize, String> {
+    run_blocking(move || delete_saved_secrets(&state, &keys)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ssh::secret_store::crypto::SecretKey;
+    use crate::ssh::secret_store::store;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn unique_prefix(test: &str) -> String {
+        format!(
+            "saved-batch-{test}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
+    fn profile(id: &str) -> crate::profiles::types::SavedProfile {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "name": id,
+            "connection_type": "ssh",
+            "host": "example.com",
+            "port": 22,
+            "username": "root",
+            "auth_method": "password",
+            "private_key_path": null
+        }))
+        .expect("profile fixture")
+    }
+
+    fn save_linked(prefix: &str, ids: &[&str], data_key: &SecretKey) {
+        let _app = crate::services::test_support::app();
+        for id in ids {
+            let id = format!("{prefix}-{id}");
+            let saved = profile(&id);
+            crate::db::write(|transaction| {
+                crate::profiles::storage::upsert_profile(transaction, &saved)?;
+                store::put_secret(transaction, data_key, &id, "password")
+            })
+            .unwrap();
+        }
+    }
+
+    fn has_secret(key: &str) -> bool {
+        crate::db::read(store::secret_keys)
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate == key)
+    }
 
     #[test]
     fn an_empty_key_is_refused_before_any_lookup() {
@@ -122,5 +213,63 @@ mod tests {
             get_saved_secret(&state, " "),
             Err("Secret key is required".to_string())
         );
+    }
+
+    #[test]
+    fn deleting_no_saved_secrets_returns_zero() {
+        let state = SecretStoreState::new();
+        assert_eq!(delete_saved_secrets(&state, &[]), Ok(0));
+    }
+
+    #[test]
+    fn a_bad_key_refuses_the_whole_batch() {
+        let _app = crate::services::test_support::app();
+        let prefix = unique_prefix("atomic");
+        let data_key = SecretKey::generate();
+        save_linked(&prefix, &["one", "two"], &data_key);
+        let first = format!("{prefix}-one");
+        let second = format!("{prefix}-two");
+        let state = SecretStoreState::new();
+
+        let error =
+            delete_saved_secrets(&state, &[first.clone(), second.clone(), "   ".to_string()])
+                .unwrap_err();
+        assert_eq!(error, "Secret key is required");
+        assert!(has_secret(&first));
+        assert!(has_secret(&second));
+
+        let error = delete_saved_secrets(
+            &state,
+            &[first.clone(), "not-linked-to-a-profile".to_string()],
+        )
+        .unwrap_err();
+        assert_eq!(error, "Saved secret is not linked to a current profile.");
+        assert!(has_secret(&first));
+        assert!(has_secret(&second));
+    }
+
+    #[test]
+    fn deletes_selected_saved_secrets_and_leaves_the_rest() {
+        let _app = crate::services::test_support::app();
+        let prefix = unique_prefix("delete");
+        let data_key = SecretKey::generate();
+        save_linked(&prefix, &["one", "two", "three"], &data_key);
+        let first = format!("{prefix}-one");
+        let second = format!("{prefix}-two");
+        let third = format!("{prefix}-three");
+        let unrelated = format!("{prefix}-unrelated");
+        crate::db::write(|transaction| {
+            store::put_secret(transaction, &data_key, &unrelated, "password")
+        })
+        .unwrap();
+        let state = SecretStoreState::new();
+
+        let deleted =
+            delete_saved_secrets(&state, &[first.clone(), second.clone(), first.clone()]).unwrap();
+        assert_eq!(deleted, 2);
+        assert!(!has_secret(&first));
+        assert!(!has_secret(&second));
+        assert!(has_secret(&third));
+        assert!(has_secret(&unrelated));
     }
 }

@@ -340,8 +340,16 @@ pub(super) fn confirm_text(page: &SecuritySetting, cx: &App) -> (String, String)
         match confirm {
             SecurityConfirmKind::ResetSavedPasswords => keys::security::RESET_TITLE,
             SecurityConfirmKind::RemoveRecoveryPassword => keys::security::REMOVE_RECOVERY,
-            SecurityConfirmKind::DeleteSavedSecret { .. } => keys::security::DELETE_SAVED_SECRET,
+            SecurityConfirmKind::DeleteSavedSecret { .. }
+            | SecurityConfirmKind::DeleteSavedSecrets { .. } => keys::security::DELETE_SAVED_SECRET,
             SecurityConfirmKind::DeleteVaultKey { .. } => keys::security::KEYS_DELETE_TITLE,
+            SecurityConfirmKind::DeleteVaultKeys { ids, .. } => {
+                if ids.len() == 1 {
+                    keys::security::KEYS_DELETE_TITLE
+                } else {
+                    keys::security::KEYS_DELETE_SELECTED_TITLE
+                }
+            }
             SecurityConfirmKind::DeleteKnownHosts { .. } => {
                 keys::security::KNOWN_HOSTS_DELETE_TITLE
             }
@@ -357,29 +365,92 @@ pub(super) fn confirm_text(page: &SecuritySetting, cx: &App) -> (String, String)
             TranslationRequest::new(keys::security::DELETE_SAVED_SECRET_CONFIRM)
                 .arguments(&[("label", ArgumentValue::Text(label))]),
         ),
+        SecurityConfirmKind::DeleteSavedSecrets { keys } => saved_secrets_question(page, keys, cx),
         SecurityConfirmKind::DeleteVaultKey { name, used_by, .. } => {
-            if used_by.is_empty() {
-                page.translated(
-                    cx,
-                    TranslationRequest::new(keys::security::KEYS_DELETE_CONFIRM)
-                        .arguments(&[("name", ArgumentValue::Text(name))]),
-                )
-            } else {
-                let names = used_by.join(", ");
-                page.translated(
-                    cx,
-                    TranslationRequest::new(keys::security::KEYS_DELETE_CONFIRM_USED).arguments(&[
-                        ("name", ArgumentValue::Text(name)),
-                        ("names", ArgumentValue::Text(&names)),
-                    ]),
-                )
-            }
+            delete_vault_key_question(page, name, used_by, cx)
+        }
+        SecurityConfirmKind::DeleteVaultKeys { ids, used_by } => {
+            vault_keys_question(page, ids, used_by, cx)
         }
         SecurityConfirmKind::DeleteKnownHosts { ids, count } => {
             known_hosts_question(page, ids, *count, cx)
         }
     };
     (title, description)
+}
+
+/// The question for one saved password or for the whole selection.
+fn saved_secrets_question(page: &SecuritySetting, keys: &[String], cx: &App) -> String {
+    if keys.len() == 1
+        && let Some(entry) = page
+            .state
+            .saved_secrets
+            .iter()
+            .find(|entry| entry.key == keys[0])
+    {
+        return page.translated(
+            cx,
+            TranslationRequest::new(keys::security::DELETE_SAVED_SECRET_CONFIRM)
+                .arguments(&[("label", ArgumentValue::Text(&entry.label))]),
+        );
+    }
+    page.translated(
+        cx,
+        TranslationRequest::new(keys::security::DELETE_SAVED_SECRETS_CONFIRM)
+            .count(keys.len() as f64),
+    )
+}
+
+/// The question for one key that may still be used by connections.
+fn delete_vault_key_question(
+    page: &SecuritySetting,
+    name: &str,
+    used_by: &[String],
+    cx: &App,
+) -> String {
+    if used_by.is_empty() {
+        return page.translated(
+            cx,
+            TranslationRequest::new(keys::security::KEYS_DELETE_CONFIRM)
+                .arguments(&[("name", ArgumentValue::Text(name))]),
+        );
+    }
+    let names = used_by.join(", ");
+    page.translated(
+        cx,
+        TranslationRequest::new(keys::security::KEYS_DELETE_CONFIRM_USED).arguments(&[
+            ("name", ArgumentValue::Text(name)),
+            ("names", ArgumentValue::Text(&names)),
+        ]),
+    )
+}
+
+/// The question for one vault key or for the whole selection.
+fn vault_keys_question(
+    page: &SecuritySetting,
+    ids: &[String],
+    used_by: &[String],
+    cx: &App,
+) -> String {
+    if ids.len() == 1
+        && let Some(key) = page.state.vault_keys.iter().find(|key| key.id == ids[0])
+    {
+        return delete_vault_key_question(page, &key.name, &key.used_by, cx);
+    }
+    if used_by.is_empty() {
+        return page.translated(
+            cx,
+            TranslationRequest::new(keys::security::KEYS_DELETE_SELECTED_CONFIRM)
+                .count(ids.len() as f64),
+        );
+    }
+    let names = used_by.join(", ");
+    page.translated(
+        cx,
+        TranslationRequest::new(keys::security::KEYS_DELETE_SELECTED_CONFIRM_USED)
+            .count(ids.len() as f64)
+            .arguments(&[("names", ArgumentValue::Text(&names))]),
+    )
 }
 
 /// The question for one host key or for the whole selection.

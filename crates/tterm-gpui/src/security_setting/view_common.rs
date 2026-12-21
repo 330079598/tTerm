@@ -4,10 +4,11 @@
 //! borders, labels and disabled states, and a selector added once serves both
 //! the view and the window tests.
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Role, Stateful, Window, div, px,
+    AnyElement, App, Context, Div, Entity, FontWeight, Role, Stateful, Toggled, Window, div, px,
 };
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::icon;
@@ -184,6 +185,73 @@ pub(crate) fn badge(theme: Theme, id: String, text: String, emphasised: bool) ->
         .child(text)
 }
 
+/// The state a row checkbox draws and exposes to the accessibility tree.
+pub(crate) struct CheckboxProps {
+    pub(crate) id: String,
+    pub(crate) checked: bool,
+    pub(crate) disabled: bool,
+    pub(crate) label: String,
+}
+
+/// A square checkbox that ignores clicks while its row cannot change.
+pub(crate) fn checkbox(
+    theme: Theme,
+    props: CheckboxProps,
+    cx: &mut Context<SecuritySetting>,
+    on_click: impl Fn(&mut SecuritySetting, &mut gpui_kit::Window, &mut Context<SecuritySetting>)
+    + 'static,
+) -> impl IntoElement {
+    let colors = theme.colors;
+    let CheckboxProps {
+        id,
+        checked,
+        disabled,
+        label,
+    } = props;
+    let selector = id.clone();
+    let element = div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .flex_shrink_0()
+        .mt(px(2.0))
+        .size(px(14.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.0))
+        .border(px(1.0))
+        .border_color(hsla(
+            if checked {
+                colors.primary
+            } else {
+                colors.input
+            },
+            1.0,
+        ))
+        .when(checked, |box_view| {
+            box_view.bg(hsla(colors.primary, 1.0)).child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(hsla(colors.primary_foreground, 1.0))
+                    .child("✓"),
+            )
+        })
+        .role(Role::CheckBox)
+        .aria_toggled(if checked {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .aria_label(label);
+    if disabled {
+        return element.opacity(0.5).test_support();
+    }
+    element
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .test_support()
+}
+
 /// A small button that only registers its click while it is enabled.
 pub(crate) fn action_button(
     theme: Theme,
@@ -193,7 +261,7 @@ pub(crate) fn action_button(
     disabled: bool,
     cx: &mut Context<SecuritySetting>,
     on_click: impl Fn(&mut SecuritySetting, &mut Window, &mut Context<SecuritySetting>) + 'static,
-) -> Stateful<Div> {
+) -> impl IntoElement {
     let selector = id.clone();
     let button = button(
         id,
@@ -210,9 +278,11 @@ pub(crate) fn action_button(
     .role(Role::Button)
     .aria_label(label_text);
     if disabled {
-        return button;
+        return button.test_support();
     }
-    button.on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+    button
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .test_support()
 }
 
 /// A compact icon button that only registers its click while it is enabled.

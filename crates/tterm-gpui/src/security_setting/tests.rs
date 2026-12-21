@@ -9,6 +9,8 @@ use tterm_core::i18n::keys;
 use tterm_core::paths::AppPaths;
 use tterm_core::profiles::storage::upsert_profile;
 use tterm_core::profiles::types::SavedProfile;
+use tterm_core::ssh::key_vault::{VaultKeySummary, short_fingerprint};
+use tterm_core::ssh::secret_store::saved::SavedSecretEntry;
 use tterm_core::ssh::secret_store::types::{SecretBackendStatus, SecretStoreState};
 use tterm_core::ssh::secret_store::verification::{VERIFICATION_REQUIRED, VerificationPurpose};
 use tterm_core::ssh::store::KnownHostEntry;
@@ -319,6 +321,157 @@ fn known_host_selection_toggles_and_selecting_all_clears_when_complete() {
     state.known_hosts.retain(|entry| entry.id != 3);
     state.prune_known_host_selection();
     assert_eq!(state.selected_known_host_ids, [1]);
+}
+
+#[test]
+fn saved_secrets_filter_on_label_profile_kind_and_key() {
+    let state = SecuritySettingState {
+        saved_secrets: vec![
+            SavedSecretEntry {
+                key: "alpha-key".to_string(),
+                profile_id: "profile-alpha".to_string(),
+                profile_name: "Prod SSH".to_string(),
+                label: "Deploy password".to_string(),
+                kind: "ssh".to_string(),
+            },
+            SavedSecretEntry {
+                key: "beta-key".to_string(),
+                profile_id: "profile-beta".to_string(),
+                profile_name: "Staging Box".to_string(),
+                label: "Sudo password".to_string(),
+                kind: "sudo".to_string(),
+            },
+            SavedSecretEntry {
+                key: "gamma-key".to_string(),
+                profile_id: "profile-gamma".to_string(),
+                profile_name: "Jump Bastion".to_string(),
+                label: "Jump identity".to_string(),
+                kind: "jump-host".to_string(),
+            },
+        ],
+        ..SecuritySettingState::default()
+    };
+
+    let keys = |query: &str| {
+        let mut state = state.clone();
+        state.saved_secrets_query = query.to_string();
+        state
+            .filtered_saved_secrets()
+            .into_iter()
+            .map(|entry| entry.key.clone())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(keys("  "), ["alpha-key", "beta-key", "gamma-key"]);
+    assert_eq!(keys("DEPLOY"), ["alpha-key"]);
+    assert_eq!(keys("staging"), ["beta-key"]);
+    assert_eq!(keys("jump-host"), ["gamma-key"]);
+    assert_eq!(keys("alpha-key"), ["alpha-key"]);
+    assert!(keys("missing").is_empty());
+}
+
+#[test]
+fn saved_secret_selection_toggles_and_selecting_all_clears_when_complete() {
+    let mut state = SecuritySettingState {
+        saved_secrets: vec![
+            saved_secret("k1", "Prod one", "ssh"),
+            saved_secret("k2", "Prod two", "ssh"),
+            saved_secret("k3", "Staging one", "ssh"),
+        ],
+        saved_secrets_query: "prod".to_string(),
+        ..SecuritySettingState::default()
+    };
+
+    state.toggle_saved_secret_selection("k3");
+    assert_eq!(state.selected_saved_secret_keys, ["k3"]);
+    state.toggle_saved_secret_selection("k1");
+    state.toggle_saved_secret_selection("k1");
+    assert_eq!(state.selected_saved_secret_keys, ["k3"]);
+    state.toggle_saved_secret_selection("k1");
+    assert_eq!(state.selected_saved_secret_keys, ["k3", "k1"]);
+    assert!(!state.all_filtered_saved_secrets_selected());
+
+    state.select_all_filtered_saved_secrets();
+    assert_eq!(state.selected_saved_secret_keys, ["k3", "k1", "k2"]);
+    assert!(state.all_filtered_saved_secrets_selected());
+    state.select_all_filtered_saved_secrets();
+    assert_eq!(state.selected_saved_secret_keys, ["k3"]);
+    assert!(!state.all_filtered_saved_secrets_selected());
+
+    state.selected_saved_secret_keys = vec!["k1".to_string(), "k3".to_string()];
+    state.saved_secrets.retain(|entry| entry.key != "k3");
+    state.prune_saved_secret_selection();
+    assert_eq!(state.selected_saved_secret_keys, ["k1"]);
+}
+
+#[test]
+fn vault_keys_filter_on_name_algorithm_fingerprint_and_connections() {
+    let mut first = vault_key("k1", "Work Key");
+    first.algorithm = "ssh-ed25519".to_string();
+    first.fingerprint = "SHA256:AbCdEf1234567890XYZ".to_string();
+    first.used_by = vec!["Prod Web".to_string()];
+    let mut second = vault_key("k2", "Personal Key");
+    second.algorithm = "ssh-rsa".to_string();
+    second.fingerprint = "SHA256:ZzYyXx0123456789ABC".to_string();
+    second.used_by = vec!["Home Box".to_string()];
+    let short = short_fingerprint(&first.fingerprint);
+    let state = SecuritySettingState {
+        vault_keys: vec![first, second],
+        ..SecuritySettingState::default()
+    };
+
+    let ids = |query: &str| {
+        let mut state = state.clone();
+        state.vault_keys_query = query.to_string();
+        state
+            .filtered_vault_keys()
+            .into_iter()
+            .map(|key| key.id.clone())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(ids("  "), ["k1", "k2"]);
+    assert_eq!(ids("WORK"), ["k1"]);
+    assert_eq!(ids("ed25519"), ["k1"]);
+    assert_eq!(ids("abcdef1234567890xyz"), ["k1"]);
+    assert_eq!(ids(&short.to_lowercase()), ["k1"]);
+    assert_eq!(ids("prod web"), ["k1"]);
+    assert_eq!(ids("home box"), ["k2"]);
+    assert!(ids("missing").is_empty());
+}
+
+#[test]
+fn vault_key_selection_toggles_and_selecting_all_clears_when_complete() {
+    let mut state = SecuritySettingState {
+        vault_keys: vec![
+            vault_key("k1", "Prod one"),
+            vault_key("k2", "Prod two"),
+            vault_key("k3", "Staging one"),
+        ],
+        vault_keys_query: "prod".to_string(),
+        ..SecuritySettingState::default()
+    };
+
+    state.toggle_vault_key_selection("k3");
+    assert_eq!(state.selected_vault_key_ids, ["k3"]);
+    state.toggle_vault_key_selection("k1");
+    state.toggle_vault_key_selection("k1");
+    assert_eq!(state.selected_vault_key_ids, ["k3"]);
+    state.toggle_vault_key_selection("k1");
+    assert_eq!(state.selected_vault_key_ids, ["k3", "k1"]);
+    assert!(!state.all_filtered_vault_keys_selected());
+
+    state.select_all_filtered_vault_keys();
+    assert_eq!(state.selected_vault_key_ids, ["k3", "k1", "k2"]);
+    assert!(state.all_filtered_vault_keys_selected());
+    state.select_all_filtered_vault_keys();
+    assert_eq!(state.selected_vault_key_ids, ["k3"]);
+    assert!(!state.all_filtered_vault_keys_selected());
+
+    state.selected_vault_key_ids = vec!["k1".to_string(), "k3".to_string()];
+    state.vault_keys.retain(|key| key.id != "k3");
+    state.prune_vault_key_selection();
+    assert_eq!(state.selected_vault_key_ids, ["k1"]);
 }
 
 #[test]
@@ -755,20 +908,20 @@ mod support;
 use gpui_kit::Entity;
 use gpui_kit::test::TestWindowExt as _;
 
-use tterm_core::ssh::key_vault::VaultKeySummary;
-use tterm_core::ssh::secret_store::saved::SavedSecretEntry;
-
 use super::state::{PendingVerifiedAction, SecurityConfirmKind, VerificationPromptState};
 use super::{
     CHOOSE_PASSWORD_CARD_ID, CHOOSE_PASSWORD_SUBMIT_ID, CONFIRM_CANCEL_ID, CONFIRM_DIALOG_ID,
     IMPORT_DIALOG_ID, IMPORT_NAME_ID, IMPORT_PATH_ID, KEYRING_ALERT_ID, KNOWN_HOST_TOGGLE_PREFIX,
     KNOWN_HOSTS_CARD_ID, LOCK_CARD_ID, MASTER_PASSWORD_CARD_ID, MODE_MEMORY_ID, MODE_PASSWORD_ID,
     MODE_SYSTEM_ID, PAGE_ID, RENAME_DIALOG_ID, RENAME_NAME_ID, SAVED_SECRET_COPY_PREFIX,
-    SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRETS_CARD_ID,
-    SECURITY_NOTICE_DISMISS_ID, SECURITY_NOTICE_ID, SSH_KEY_ROW_PREFIX, SSH_KEYS_CARD_ID,
-    STARTUP_PROMPT_CARD_ID, STORAGE_SECTION_ID, SYSTEM_UNLOCK_CARD_ID, SYSTEM_UNLOCK_RESET_ID,
-    SYSTEM_UNLOCK_RETRY_ID, UNLOCK_CARD_ID, UNLOCK_CONFIRM_PASSWORD_ID, UNLOCK_NEW_PASSWORD_ID,
-    UNLOCK_PASSWORD_ID, UNLOCK_SUBMIT_ID, VERIFY_DIALOG_ID, VERIFY_PASSWORD_ID,
+    SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRET_TOGGLE_PREFIX,
+    SAVED_SECRETS_CARD_ID, SAVED_SECRETS_DELETE_SELECTED_ID, SAVED_SECRETS_NO_MATCHES_ID,
+    SAVED_SECRETS_SEARCH_ID, SECURITY_NOTICE_DISMISS_ID, SECURITY_NOTICE_ID, SSH_KEY_ROW_PREFIX,
+    SSH_KEY_TOGGLE_PREFIX, SSH_KEYS_CARD_ID, SSH_KEYS_DELETE_SELECTED_ID, SSH_KEYS_NO_MATCHES_ID,
+    SSH_KEYS_SEARCH_ID, SSH_KEYS_SELECT_ALL_ID, STARTUP_PROMPT_CARD_ID, STORAGE_SECTION_ID,
+    SYSTEM_UNLOCK_CARD_ID, SYSTEM_UNLOCK_RESET_ID, SYSTEM_UNLOCK_RETRY_ID, UNLOCK_CARD_ID,
+    UNLOCK_CONFIRM_PASSWORD_ID, UNLOCK_NEW_PASSWORD_ID, UNLOCK_PASSWORD_ID, UNLOCK_SUBMIT_ID,
+    VERIFY_DIALOG_ID, VERIFY_PASSWORD_ID,
 };
 
 /// A page drawn from `state`, then checked for the selectors it should show.
@@ -795,6 +948,17 @@ fn assert_drawn(visual: &mut gpui_kit::VisualTestContext, ids: &[&str]) {
         let id: &'static str = Box::leak(id.to_string().into_boxed_str());
         assert!(visual.debug_bounds(id).is_some(), "{id} should be laid out");
     }
+}
+
+/// Whether an element with `id` was laid out in the last frame.
+fn is_drawn(visual: &mut gpui_kit::VisualTestContext, id: &str) -> bool {
+    let id: &'static str = Box::leak(id.to_string().into_boxed_str());
+    visual.debug_bounds(id).is_some()
+}
+
+/// Clicks an observed element by its id.
+fn click_id(visual: &mut gpui_kit::VisualTestContext, id: &str) {
+    visual.update(|window, cx| window.click(id.to_owned(), cx));
 }
 
 fn saved_secret(key: &str, label: &str, kind: &str) -> SavedSecretEntry {
@@ -1079,6 +1243,156 @@ fn typing_in_the_search_filters_the_trusted_hosts(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn typing_in_the_saved_secrets_search_filters_rows_and_shows_no_matches(cx: &mut TestAppContext) {
+    let mut work = saved_secret("profile-1", "Work password", "ssh");
+    work.profile_name = "Prod SSH".to_string();
+    let mut home = saved_secret("profile-2", "Home password", "sudo");
+    home.profile_name = "Staging Box".to_string();
+    let state = SecuritySettingState {
+        saved_secrets: vec![work, home],
+        ..state_with(status("password", true, true, false))
+    };
+    let (_fixture, page, visual) = drawn(cx, state);
+
+    assert_drawn(
+        visual,
+        &[
+            &format!("{SAVED_SECRET_ROW_PREFIX}profile-1"),
+            &format!("{SAVED_SECRET_ROW_PREFIX}profile-2"),
+        ],
+    );
+    support::click(visual, SAVED_SECRETS_SEARCH_ID);
+    visual.update(|window, cx| {
+        let input = page
+            .read(cx)
+            .input(|inputs| &inputs.saved_secrets_query)
+            .expect("the search field exists");
+        input.update(cx, |input, cx| input.focus(window, cx));
+    });
+    visual.simulate_input("work");
+    visual.update(|window, cx| window.render_frame(cx));
+
+    let query = visual.update(|_, cx| page.read(cx).state.saved_secrets_query.clone());
+    assert_eq!(query, "work");
+    assert!(
+        is_drawn(visual, &format!("{SAVED_SECRET_ROW_PREFIX}profile-1")),
+        "the matching saved password stays visible"
+    );
+    assert!(
+        !is_drawn(visual, &format!("{SAVED_SECRET_ROW_PREFIX}profile-2")),
+        "the other saved password is filtered out"
+    );
+
+    click_id(visual, &format!("{SAVED_SECRET_TOGGLE_PREFIX}profile-1"));
+    assert_eq!(
+        visual.update(|_, cx| page.read(cx).state.selected_saved_secret_keys.clone()),
+        ["profile-1"]
+    );
+    assert_drawn(visual, &[SAVED_SECRETS_DELETE_SELECTED_ID]);
+
+    support::click(visual, SAVED_SECRETS_SEARCH_ID);
+    visual.update(|window, cx| {
+        let input = page
+            .read(cx)
+            .input(|inputs| &inputs.saved_secrets_query)
+            .expect("the search field exists");
+        input.update(cx, |input, cx| input.focus(window, cx));
+    });
+    visual.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    visual.simulate_input("missing");
+    visual.update(|window, cx| window.render_frame(cx));
+
+    assert_drawn(visual, &[SAVED_SECRETS_NO_MATCHES_ID]);
+    assert!(!is_drawn(
+        visual,
+        &format!("{SAVED_SECRET_ROW_PREFIX}profile-1")
+    ));
+}
+
+#[gpui_kit::test]
+fn typing_in_the_ssh_keys_search_filters_rows_and_shows_no_matches(cx: &mut TestAppContext) {
+    let mut work = vault_key("key-1", "work-key");
+    work.used_by = vec!["Work".to_string()];
+    let mut home = vault_key("key-2", "home-key");
+    home.used_by = vec!["Home".to_string()];
+    let state = SecuritySettingState {
+        vault_keys: vec![work, home],
+        ..state_with(status("password", true, true, false))
+    };
+    let (_fixture, page, visual) = drawn(cx, state);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(1400.0)));
+    visual.update(|window, cx| window.render_frame(cx));
+
+    support::click(visual, SSH_KEYS_SEARCH_ID);
+    visual.update(|window, cx| {
+        let input = page
+            .read(cx)
+            .input(|inputs| &inputs.vault_keys_query)
+            .expect("the search field exists");
+        input.update(cx, |input, cx| input.focus(window, cx));
+    });
+    visual.simulate_input("work");
+    visual.update(|window, cx| window.render_frame(cx));
+
+    let query = visual.update(|_, cx| page.read(cx).state.vault_keys_query.clone());
+    assert_eq!(query, "work");
+    assert!(
+        is_drawn(visual, &format!("{SSH_KEY_ROW_PREFIX}key-1")),
+        "the matching key stays visible"
+    );
+    assert!(
+        !is_drawn(visual, &format!("{SSH_KEY_ROW_PREFIX}key-2")),
+        "the other key is filtered out"
+    );
+
+    click_id(visual, &format!("{SSH_KEY_TOGGLE_PREFIX}key-1"));
+    assert_eq!(
+        visual.update(|_, cx| page.read(cx).state.selected_vault_key_ids.clone()),
+        ["key-1"]
+    );
+    assert_drawn(visual, &[SSH_KEYS_DELETE_SELECTED_ID]);
+
+    support::click(visual, SSH_KEYS_SEARCH_ID);
+    visual.update(|window, cx| {
+        let input = page
+            .read(cx)
+            .input(|inputs| &inputs.vault_keys_query)
+            .expect("the search field exists");
+        input.update(cx, |input, cx| input.focus(window, cx));
+    });
+    visual.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    visual.simulate_input("missing");
+    visual.update(|window, cx| window.render_frame(cx));
+
+    assert_drawn(visual, &[SSH_KEYS_NO_MATCHES_ID]);
+    assert!(!is_drawn(visual, &format!("{SSH_KEY_ROW_PREFIX}key-1")));
+
+    for (mode, unlocked) in [("password", false), ("memory", true)] {
+        visual.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.state.status = status(mode, unlocked, true, false);
+                page.state.vault_keys_query.clear();
+                cx.notify();
+            });
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            !is_drawn(visual, SSH_KEYS_SEARCH_ID),
+            "the search toolbar is hidden in {mode} mode when unlocked is {unlocked}"
+        );
+        assert!(!is_drawn(visual, SSH_KEYS_SELECT_ALL_ID));
+    }
+}
+
+#[gpui_kit::test]
 fn submitting_an_empty_import_dialog_reports_the_missing_file(cx: &mut TestAppContext) {
     let state = SecuritySettingState {
         import_key: Some(ImportKeyDraft::default()),
@@ -1221,6 +1535,71 @@ fn the_delete_key_question_names_the_connections_that_use_it(cx: &mut TestAppCon
         !description.contains("is used by"),
         "a key no connection uses gets the plain question: {description}"
     );
+}
+
+#[gpui_kit::test]
+fn delete_selected_saved_secrets_confirm_text_names_one_or_counts_many(cx: &mut TestAppContext) {
+    let (_fixture, page) = support::page(cx);
+    let mut state = listed_state();
+    state.saved_secrets = vec![
+        saved_secret("key-1", "Work password", "ssh"),
+        saved_secret("key-2", "Home password", "sudo"),
+    ];
+    state.confirm = Some(SecurityConfirmKind::DeleteSavedSecrets {
+        keys: vec!["key-1".to_string()],
+    });
+    page.update(cx, |page, _| page.state = state.clone());
+    let (title, description) = page.update(cx, |page, cx| super::dialogs::confirm_text(page, cx));
+    assert_eq!(title, "Delete saved password");
+    assert_eq!(description, "Delete the saved password for Work password?");
+
+    state.confirm = Some(SecurityConfirmKind::DeleteSavedSecrets {
+        keys: vec!["key-1".to_string(), "key-2".to_string()],
+    });
+    page.update(cx, |page, _| page.state = state);
+    let (title, description) = page.update(cx, |page, cx| super::dialogs::confirm_text(page, cx));
+    assert_eq!(title, "Delete saved password");
+    assert_eq!(description, "Delete 2 selected saved passwords?");
+}
+
+#[gpui_kit::test]
+fn delete_selected_vault_keys_confirm_text_warns_when_any_key_is_used(cx: &mut TestAppContext) {
+    let (_fixture, page) = support::page(cx);
+    let mut state = listed_state();
+    let mut used = vault_key("key-1", "work-key");
+    used.used_by = vec!["Work".to_string(), "Laptop".to_string()];
+    let mut unused = vault_key("key-2", "laptop-key");
+    unused.used_by.clear();
+    state.vault_keys = vec![used, unused];
+
+    state.confirm = Some(SecurityConfirmKind::DeleteVaultKeys {
+        ids: vec!["key-1".to_string(), "key-2".to_string()],
+        used_by: Vec::new(),
+    });
+    page.update(cx, |page, _| page.state = state.clone());
+    let (title, description) = page.update(cx, |page, cx| super::dialogs::confirm_text(page, cx));
+    assert_eq!(title, "Delete selected keys?");
+    assert!(description.contains("2 selected keys"));
+    assert!(!description.contains("used by"));
+
+    state.confirm = Some(SecurityConfirmKind::DeleteVaultKeys {
+        ids: vec!["key-1".to_string(), "key-2".to_string()],
+        used_by: vec!["Work".to_string(), "Laptop".to_string()],
+    });
+    page.update(cx, |page, _| page.state = state.clone());
+    let (_, description) = page.update(cx, |page, cx| super::dialogs::confirm_text(page, cx));
+    assert!(description.contains("2 selected keys"));
+    assert!(description.contains("Work, Laptop"));
+
+    state.confirm = Some(SecurityConfirmKind::DeleteVaultKeys {
+        ids: vec!["key-1".to_string()],
+        used_by: vec!["Work".to_string(), "Laptop".to_string()],
+    });
+    page.update(cx, |page, _| page.state = state);
+    let (title, description) = page.update(cx, |page, cx| super::dialogs::confirm_text(page, cx));
+    assert_eq!(title, "Delete this key?");
+    assert!(description.contains("work-key"));
+    assert!(description.contains("Work, Laptop"));
 }
 
 #[gpui_kit::test]

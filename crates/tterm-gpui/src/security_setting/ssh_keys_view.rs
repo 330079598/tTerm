@@ -1,22 +1,27 @@
 //! The SSH key vault: importing a private key, and renaming, exporting or
 //! deleting the keys the vault already holds.
 
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Stateful, div, px};
+use gpui_kit::{App, Context, Div, Entity, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::ssh::key_vault::VaultKeySummary;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{PLUS, icon};
+use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::file_picker::short_fingerprint;
-use super::view_common::{action_button, badge, card, card_heading, hint};
+use super::view_common::{
+    CheckboxProps, action_button, badge, card, card_heading, checkbox, hint, text_input,
+};
 use super::{
     SSH_KEY_CERT_PREFIX, SSH_KEY_COPY_PUBLIC_PREFIX, SSH_KEY_DELETE_PREFIX, SSH_KEY_EXPORT_PREFIX,
-    SSH_KEY_REMOVE_CERT_PREFIX, SSH_KEY_RENAME_PREFIX, SSH_KEY_ROW_PREFIX, SSH_KEYS_CARD_ID,
-    SSH_KEYS_COUNT_ID, SSH_KEYS_EMPTY_ID, SSH_KEYS_ERROR_ID, SSH_KEYS_IMPORT_ID,
-    SSH_KEYS_NOTICE_ID, SecuritySetting,
+    SSH_KEY_REMOVE_CERT_PREFIX, SSH_KEY_RENAME_PREFIX, SSH_KEY_ROW_PREFIX, SSH_KEY_TOGGLE_PREFIX,
+    SSH_KEYS_CARD_ID, SSH_KEYS_COUNT_ID, SSH_KEYS_DELETE_SELECTED_ID, SSH_KEYS_EMPTY_ID,
+    SSH_KEYS_ERROR_ID, SSH_KEYS_IMPORT_ID, SSH_KEYS_NO_MATCHES_ID, SSH_KEYS_NOTICE_ID,
+    SSH_KEYS_SEARCH_ID, SSH_KEYS_SELECT_ALL_ID, SecuritySetting,
 };
 
 /// The private keys kept in the vault.
@@ -58,7 +63,7 @@ pub(super) fn render(
             this.open_import_key(window, cx);
         }))
     });
-    let mut body = div().flex().flex_col().gap(px(12.0)).child(
+    let mut body = div().flex().flex_col().gap(px(8.0)).child(
         div()
             .flex()
             .items_start()
@@ -90,6 +95,12 @@ pub(super) fn render(
             cx,
         ));
     }
+    let search = page.input(|inputs| &inputs.vault_keys_query);
+    let visible = page.state.filtered_vault_keys().len();
+    let selected = page.state.selected_vault_key_ids.len();
+    if usable && let Some(search) = search {
+        body = body.child(search_toolbar(page, &search, visible, selected, busy, cx));
+    }
     if let Some(error) = page.state.vault_keys_error.clone() {
         let message = page.translated(
             cx,
@@ -115,19 +126,37 @@ pub(super) fn render(
                 .text_color(hsla(colors.muted_foreground, 1.0))
                 .child(page.text(cx, keys::security::KEYS_EMPTY)),
         );
+    } else if usable && visible == 0 {
+        body = body.child(
+            div()
+                .id(SSH_KEYS_NO_MATCHES_ID)
+                .debug_selector(|| SSH_KEYS_NO_MATCHES_ID.to_string())
+                .child(hint(theme, page.text(cx, keys::security::KEYS_NO_MATCHES))),
+        );
     } else if usable {
-        let keys = page.state.vault_keys.clone();
+        let keys: Vec<VaultKeySummary> = page
+            .state
+            .filtered_vault_keys()
+            .into_iter()
+            .cloned()
+            .collect();
         let last = keys.len().saturating_sub(1);
         let mut rows = div()
+            .id("ssh-keys-rows")
+            .w_full()
             .flex()
             .flex_col()
+            .max_h(px(320.0))
             .rounded(px(6.0))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0));
         for (index, key) in keys.iter().enumerate() {
             rows = rows.child(key_row(page, key, index < last, busy, cx));
         }
-        body = body.child(rows);
+        body = body.child(
+            ScrollContainer::with_vertical_scrollbar("ssh-keys-rows-scroll", rows)
+                .stop_scroll_propagation(),
+        );
     }
     card(theme)
         .id(SSH_KEYS_CARD_ID)
@@ -136,6 +165,58 @@ pub(super) fn render(
         .flex_col()
         .gap(px(12.0))
         .child(body)
+}
+
+/// The search field, the select-all toggle and the bulk delete button above
+/// the key list.
+fn search_toolbar(
+    page: &SecuritySetting,
+    search: &Entity<InputState>,
+    visible: usize,
+    selected: usize,
+    busy: bool,
+    cx: &mut Context<SecuritySetting>,
+) -> Div {
+    let theme = page.theme;
+    let select_label = page.text(
+        cx,
+        if page.state.all_filtered_vault_keys_selected() {
+            keys::security::KEYS_CLEAR_SELECTION
+        } else {
+            keys::security::KEYS_SELECT_ALL
+        },
+    );
+    let delete_label = page.text(cx, keys::security::KEYS_DELETE_SELECTED);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(div().flex().min_w(px(0.0)).flex_1().child(text_input(
+            theme,
+            SSH_KEYS_SEARCH_ID,
+            search,
+            false,
+        )))
+        .child(action_button(
+            theme,
+            SSH_KEYS_SELECT_ALL_ID.to_string(),
+            select_label,
+            Variant::Outline,
+            visible == 0 || busy,
+            cx,
+            |this, _, cx| this.select_all_filtered_vault_keys(cx),
+        ))
+        .children((selected > 0).then(|| {
+            action_button(
+                theme,
+                SSH_KEYS_DELETE_SELECTED_ID.to_string(),
+                format!("{delete_label} ({selected})"),
+                Variant::Destructive,
+                busy,
+                cx,
+                |this, _, cx| this.request_delete_selected_vault_keys(cx),
+            )
+        }))
 }
 
 /// A muted line explaining why the list is not shown.
@@ -164,6 +245,9 @@ fn key_row(
     let row_id = format!("{SSH_KEY_ROW_PREFIX}{}", key.id);
     let selector = row_id.clone();
     let name = key.name.clone();
+    let checked = page.state.selected_vault_key_ids.contains(&key.id);
+    let toggle_id = format!("{SSH_KEY_TOGGLE_PREFIX}{}", key.id);
+    let toggle_key = key.id.clone();
     let details = key_details(page, key, &row_id, cx);
     let actions = key_actions(page, key, busy, cx);
     div()
@@ -183,16 +267,35 @@ fn key_row(
                 .min_w(px(0.0))
                 .flex()
                 .flex_1()
-                .flex_col()
-                .gap(px(2.0))
+                .items_start()
+                .gap(px(8.0))
+                .child(checkbox(
+                    page.theme,
+                    CheckboxProps {
+                        id: toggle_id,
+                        checked,
+                        disabled: busy,
+                        label: key.name.clone(),
+                    },
+                    cx,
+                    move |this, _, cx| this.toggle_vault_key(toggle_key.clone(), cx),
+                ))
                 .child(
                     div()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .line_height(px(18.0))
-                        .child(name),
-                )
-                .child(details),
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_1()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.0))
+                                .line_height(px(18.0))
+                                .child(name),
+                        )
+                        .child(details),
+                ),
         )
         .child(actions)
 }

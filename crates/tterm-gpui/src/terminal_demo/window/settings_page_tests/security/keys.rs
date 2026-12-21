@@ -145,3 +145,123 @@ fn the_delete_key_question_warns_about_the_connections_that_use_it(cx: &mut Test
     assert!(bound(harness.visual, CONFIRM_DIALOG_ID));
     harness.visual.update(|window, _| window.remove_window());
 }
+
+#[gpui_kit::test]
+fn ssh_key_vault_search_select_and_bulk_delete(cx: &mut TestAppContext) {
+    let Some(root) = isolated_root(
+        module_path!(),
+        "ssh_key_vault_search_select_and_bulk_delete",
+    ) else {
+        return;
+    };
+    open_isolated_storage(&root);
+    let mut harness = security_harness(cx);
+    let page = open_security_page(&mut harness);
+    unlock_fresh_vault(&mut harness, &page);
+    let first = import_key_into_vault(&mut harness, &page, &generated_private_key(), "prod-one", 1);
+    let second =
+        import_key_into_vault(&mut harness, &page, &generated_private_key(), "prod-two", 2);
+    let remaining = import_key_into_vault(
+        &mut harness,
+        &page,
+        &generated_private_key(),
+        "staging-key",
+        3,
+    );
+    seed_profile("profile-key", "Prod Laptop", Some(&first.id));
+    harness.visual.update(|_, cx| {
+        page.update(cx, |page, cx| page.reload(cx));
+    });
+    wait_for(&mut harness, &page, "the key's users", |state| {
+        state
+            .vault_keys
+            .iter()
+            .any(|key| key.used_by.iter().any(|name| name == "Prod Laptop"))
+    });
+
+    fill(&mut harness, SSH_KEYS_SEARCH_ID, "prod");
+    wait_for(&mut harness, &page, "the filtered keys", |state| {
+        state.filtered_vault_keys().len() == 2
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(bound(
+        harness.visual,
+        &format!("{SSH_KEY_ROW_PREFIX}{}", first.id)
+    ));
+    assert!(bound(
+        harness.visual,
+        &format!("{SSH_KEY_ROW_PREFIX}{}", second.id)
+    ));
+    assert!(!bound(
+        harness.visual,
+        &format!("{SSH_KEY_ROW_PREFIX}{}", remaining.id)
+    ));
+
+    click(harness.visual, SSH_KEYS_SELECT_ALL_ID);
+    wait_for(
+        &mut harness,
+        &page,
+        "the filtered keys to be selected",
+        |state| state.selected_vault_key_ids.len() == 2,
+    );
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(bound(harness.visual, SSH_KEYS_DELETE_SELECTED_ID));
+    assert_eq!(
+        element_label(harness.visual, SSH_KEYS_DELETE_SELECTED_ID).as_deref(),
+        Some("Delete selected (2)")
+    );
+
+    click(harness.visual, SSH_KEYS_DELETE_SELECTED_ID);
+    wait_for(&mut harness, &page, "the delete confirmation", |state| {
+        state.confirm.is_some()
+    });
+    let (ids, used_by) = harness
+        .visual
+        .update(|_, cx| match &page.read(cx).state().confirm {
+            Some(crate::security_setting::state::SecurityConfirmKind::DeleteVaultKeys {
+                ids,
+                used_by,
+            }) => (ids.clone(), used_by.clone()),
+            _ => (Vec::new(), Vec::new()),
+        });
+    let mut ids = ids;
+    let mut expected = vec![first.id.clone(), second.id.clone()];
+    ids.sort();
+    expected.sort();
+    assert_eq!(ids, expected);
+    assert_eq!(used_by, ["Prod Laptop"]);
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(bound(harness.visual, CONFIRM_DIALOG_ID));
+
+    click(harness.visual, CONFIRM_ACCEPT_ID);
+    wait_for(&mut harness, &page, "the deleted keys", |state| {
+        state.confirm.is_none() && state.vault_keys.len() == 1
+    });
+    wait_for(&mut harness, &page, "the key notice", |state| {
+        state
+            .notice
+            .as_ref()
+            .is_some_and(|notice| notice.title == "Key deleted")
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(bound(harness.visual, SECURITY_NOTICE_ID));
+    let left = harness.visual.update(|_, cx| {
+        page.read(cx)
+            .state()
+            .vault_keys
+            .iter()
+            .map(|key| key.id.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(left, vec![remaining.id.clone()]);
+    let secrets = harness._runtime.services.shared.secrets.clone();
+    let runtime = harness._runtime.services.shared.runtime.clone();
+    let stored = runtime
+        .block_on(tterm_core::ssh::key_vault::list_vault_keys_service(secrets))
+        .expect("read the vault keys");
+    let stored_ids = stored.into_iter().map(|key| key.id).collect::<Vec<_>>();
+    assert_eq!(stored_ids, vec![remaining.id.clone()]);
+    assert!(!stored_ids.contains(&first.id));
+    assert!(!stored_ids.contains(&second.id));
+    harness.visual.update(|window, _| window.remove_window());
+}

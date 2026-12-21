@@ -31,6 +31,8 @@ pub(crate) struct SecurityInputs {
     pub(crate) confirm_password: Entity<InputState>,
     pub(crate) verify_password: Entity<InputState>,
     pub(crate) known_hosts_query: Entity<InputState>,
+    pub(crate) saved_secrets_query: Entity<InputState>,
+    pub(crate) vault_keys_query: Entity<InputState>,
     pub(crate) import_name: Entity<InputState>,
     pub(crate) import_path: Entity<InputState>,
     pub(crate) import_pem: Entity<InputState>,
@@ -54,6 +56,8 @@ impl SecurityInputs {
         let confirm_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let verify_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let known_hosts_query = cx.new(|cx| InputState::new(window, cx));
+        let saved_secrets_query = cx.new(|cx| InputState::new(window, cx));
+        let vault_keys_query = cx.new(|cx| InputState::new(window, cx));
         let import_name = cx.new(|cx| InputState::new(window, cx));
         let import_path = cx.new(|cx| InputState::new(window, cx));
         let import_pem = cx.new(|cx| InputState::new(window, cx));
@@ -72,6 +76,8 @@ impl SecurityInputs {
             &confirm_password,
             &verify_password,
             &known_hosts_query,
+            &saved_secrets_query,
+            &vault_keys_query,
             &import_name,
             &import_path,
             &import_pem,
@@ -81,7 +87,7 @@ impl SecurityInputs {
         ] {
             changes.push(cx.subscribe_in(input, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
-                    this.sync_known_hosts_query(cx);
+                    this.sync_search_queries(cx);
                     cx.notify();
                 }
             }));
@@ -97,6 +103,8 @@ impl SecurityInputs {
             confirm_password,
             verify_password,
             known_hosts_query,
+            saved_secrets_query,
+            vault_keys_query,
             import_name,
             import_path,
             import_pem,
@@ -137,10 +145,18 @@ impl SecuritySetting {
 
     /// Fills the placeholders the fields show before anything is typed.
     pub(crate) fn set_placeholders(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let placeholders: [(InputPick, TranslationKey); 3] = [
+        let placeholders: [(InputPick, TranslationKey); 5] = [
             (
                 |inputs| &inputs.known_hosts_query,
                 keys::security::KNOWN_HOSTS_SEARCH_PLACEHOLDER,
+            ),
+            (
+                |inputs| &inputs.saved_secrets_query,
+                keys::security::SAVED_PASSWORDS_SEARCH_PLACEHOLDER,
+            ),
+            (
+                |inputs| &inputs.vault_keys_query,
+                keys::security::KEYS_SEARCH_PLACEHOLDER,
             ),
             (
                 |inputs| &inputs.import_name,
@@ -164,6 +180,20 @@ impl SecuritySetting {
         let query = self.input_text(cx, |inputs| &inputs.known_hosts_query);
         if self.state.known_hosts_query != query {
             self.state.known_hosts_query = query;
+        }
+    }
+
+    /// Mirrors every list search field into the model, so one change handler
+    /// keeps both new searches filtering alongside trusted hosts.
+    pub(crate) fn sync_search_queries(&mut self, cx: &mut Context<Self>) {
+        self.sync_known_hosts_query(cx);
+        let query = self.input_text(cx, |inputs| &inputs.saved_secrets_query);
+        if self.state.saved_secrets_query != query {
+            self.state.saved_secrets_query = query;
+        }
+        let query = self.input_text(cx, |inputs| &inputs.vault_keys_query);
+        if self.state.vault_keys_query != query {
+            self.state.vault_keys_query = query;
         }
     }
 

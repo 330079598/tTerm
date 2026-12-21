@@ -148,6 +148,17 @@ pub fn delete_secret(connection: &Connection, key: &str) -> Result<bool, String>
         .map_err(sql_error("Failed to delete saved password"))
 }
 
+/// Deletes the secrets under `keys` and returns how many rows were removed.
+pub fn delete_secrets(connection: &Connection, keys: &[&str]) -> Result<usize, String> {
+    let mut deleted = 0;
+    for key in keys {
+        if delete_secret(connection, key)? {
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
+}
+
 pub(crate) fn secret_keys(connection: &Connection) -> Result<Vec<String>, String> {
     let mut statement = connection
         .prepare("SELECT key FROM secrets ORDER BY key")

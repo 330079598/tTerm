@@ -15,12 +15,14 @@ use crate::security_setting::state::SecuritySettingState;
 use crate::security_setting::{
     CONFIRM_ACCEPT_ID, CONFIRM_DIALOG_ID, IMPORT_NAME_ID, IMPORT_PATH_ID, IMPORT_SUBMIT_ID,
     KNOWN_HOST_DELETE_PREFIX, KNOWN_HOSTS_SEARCH_ID, LOCK_BUTTON_ID, MODE_MEMORY_ID, PAGE_ID,
-    RENAME_NAME_ID, RENAME_SUBMIT_ID, SAVED_SECRET_REVEAL_PREFIX,
+    RENAME_NAME_ID, RENAME_SUBMIT_ID, SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX,
+    SAVED_SECRETS_DELETE_SELECTED_ID, SAVED_SECRETS_SEARCH_ID, SAVED_SECRETS_SELECT_ALL_ID,
     SAVED_SECRETS_VERIFICATION_METHOD_ID, SECURITY_NOTICE_ID, SSH_KEY_CERT_PREFIX,
     SSH_KEY_COPY_PUBLIC_PREFIX, SSH_KEY_DELETE_PREFIX, SSH_KEY_REMOVE_CERT_PREFIX,
-    SSH_KEY_RENAME_PREFIX, SSH_KEY_ROW_PREFIX, SSH_KEYS_IMPORT_ID, STARTUP_PROMPT_CARD_ID,
-    STARTUP_PROMPT_SWITCH_ID, UNLOCK_PASSWORD_ID, UNLOCK_SUBMIT_ID, VAULT_ERROR_ID,
-    VERIFY_DIALOG_ID, VERIFY_PASSWORD_ID, VERIFY_SUBMIT_ID,
+    SSH_KEY_RENAME_PREFIX, SSH_KEY_ROW_PREFIX, SSH_KEYS_DELETE_SELECTED_ID, SSH_KEYS_IMPORT_ID,
+    SSH_KEYS_SEARCH_ID, SSH_KEYS_SELECT_ALL_ID, STARTUP_PROMPT_CARD_ID, STARTUP_PROMPT_SWITCH_ID,
+    UNLOCK_PASSWORD_ID, UNLOCK_SUBMIT_ID, VAULT_ERROR_ID, VERIFY_DIALOG_ID, VERIFY_PASSWORD_ID,
+    VERIFY_SUBMIT_ID,
 };
 use russh::keys::ssh_key::certificate::{Builder, CertType};
 use russh::keys::ssh_key::{Algorithm, LineEnding};
@@ -262,6 +264,17 @@ fn import_key(
     private_key: &str,
     name: &str,
 ) -> tterm_core::ssh::key_vault::VaultKeySummary {
+    import_key_into_vault(harness, page, private_key, name, 1)
+}
+
+/// Imports `private_key` under `name` until the vault holds `expected` keys.
+fn import_key_into_vault(
+    harness: &mut Harness<'_>,
+    page: &Entity<SecuritySetting>,
+    private_key: &str,
+    name: &str,
+    expected: usize,
+) -> tterm_core::ssh::key_vault::VaultKeySummary {
     let directory = tempfile::tempdir().expect("a temporary key directory");
     let key_path = directory.path().join("id_ed25519");
     std::fs::write(&key_path, private_key).expect("write the test key");
@@ -275,11 +288,28 @@ fn import_key(
     fill(harness, IMPORT_NAME_ID, name);
     click(harness.visual, IMPORT_SUBMIT_ID);
     wait_for(harness, page, "the imported key", |state| {
-        state.import_key.is_none() && state.vault_keys.len() == 1
+        state.import_key.is_none() && state.vault_keys.len() == expected
     });
-    harness
-        .visual
-        .update(|_, cx| page.read(cx).state().vault_keys[0].clone())
+    harness.visual.update(|_, cx| {
+        page.read(cx)
+            .state()
+            .vault_keys
+            .iter()
+            .find(|key| key.name == name)
+            .cloned()
+            .expect("the imported key is listed")
+    })
+}
+
+/// The accessibility label of one debug-selected element.
+fn element_label(visual: &mut VisualTestContext, id: &str) -> Option<String> {
+    let id = id.to_owned();
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        window
+            .try_find(id)
+            .and_then(|found| found.label().map(str::to_owned))
+    })
 }
 
 /// Whether an element was laid out, for the dynamic row and dialog ids.
@@ -568,6 +598,142 @@ fn the_trusted_hosts_filter_and_delete_a_host_key(cx: &mut TestAppContext) {
     });
     assert_eq!(known_host_ids(), remaining);
     assert!(!remaining.contains(&deleting), "the database lost it");
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn saved_passwords_search_select_and_bulk_delete(cx: &mut TestAppContext) {
+    let Some(root) = isolated_root(
+        module_path!(),
+        "saved_passwords_search_select_and_bulk_delete",
+    ) else {
+        return;
+    };
+    open_isolated_storage(&root);
+    let mut harness = security_harness(cx);
+    let page = open_security_page(&mut harness);
+    unlock_fresh_vault(&mut harness, &page);
+    for (id, name) in [
+        ("prod-ssh", "Prod SSH"),
+        ("prod-sudo", "Prod Sudo"),
+        ("staging-ssh", "Staging SSH"),
+    ] {
+        seed_profile(id, name, None);
+        harness
+            ._runtime
+            .services
+            .shared
+            .secrets
+            .save_password(id, &format!("{id}-password"))
+            .expect("save a password for the seeded profile");
+    }
+    harness.visual.update(|_, cx| {
+        page.update(cx, |page, cx| page.reload(cx));
+    });
+    wait_for(&mut harness, &page, "the saved passwords", |state| {
+        state.saved_secrets.len() == 3
+    });
+
+    fill(&mut harness, SAVED_SECRETS_SEARCH_ID, "prod");
+    wait_for(
+        &mut harness,
+        &page,
+        "the filtered saved passwords",
+        |state| state.filtered_saved_secrets().len() == 2,
+    );
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(bound(
+        harness.visual,
+        &format!("{SAVED_SECRET_ROW_PREFIX}prod-ssh")
+    ));
+    assert!(bound(
+        harness.visual,
+        &format!("{SAVED_SECRET_ROW_PREFIX}prod-sudo")
+    ));
+    assert!(!bound(
+        harness.visual,
+        &format!("{SAVED_SECRET_ROW_PREFIX}staging-ssh")
+    ));
+
+    click(harness.visual, SAVED_SECRETS_SELECT_ALL_ID);
+    wait_for(
+        &mut harness,
+        &page,
+        "the filtered passwords to be selected",
+        |state| state.selected_saved_secret_keys.len() == 2,
+    );
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(bound(harness.visual, SAVED_SECRETS_DELETE_SELECTED_ID));
+    assert_eq!(
+        element_label(harness.visual, SAVED_SECRETS_DELETE_SELECTED_ID).as_deref(),
+        Some("Remove selected (2)")
+    );
+
+    click(harness.visual, SAVED_SECRETS_DELETE_SELECTED_ID);
+    wait_for(&mut harness, &page, "the delete confirmation", |state| {
+        state.confirm.is_some()
+    });
+    let selected = harness
+        .visual
+        .update(|_, cx| match &page.read(cx).state().confirm {
+            Some(crate::security_setting::state::SecurityConfirmKind::DeleteSavedSecrets {
+                keys,
+            }) => {
+                let mut keys = keys.clone();
+                keys.sort();
+                keys
+            }
+            _ => Vec::new(),
+        });
+    assert_eq!(selected, ["prod-ssh", "prod-sudo"]);
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(bound(harness.visual, CONFIRM_DIALOG_ID));
+
+    click(harness.visual, CONFIRM_ACCEPT_ID);
+    wait_for(
+        &mut harness,
+        &page,
+        "the deleted saved passwords",
+        |state| state.confirm.is_none() && state.saved_secrets.len() == 1,
+    );
+    wait_for(&mut harness, &page, "the saved-password notice", |state| {
+        state
+            .notice
+            .as_ref()
+            .is_some_and(|notice| notice.title == "Saved password deleted")
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(bound(harness.visual, SECURITY_NOTICE_ID));
+    let remaining = harness.visual.update(|_, cx| {
+        page.read(cx)
+            .state()
+            .saved_secrets
+            .iter()
+            .map(|entry| entry.key.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(remaining, ["staging-ssh"]);
+    let secrets = harness._runtime.services.shared.secrets.clone();
+    let stored = secrets.saved_keys().expect("read the stored secrets");
+    assert!(
+        !stored
+            .iter()
+            .any(|key| key == "prod-ssh" || key == "prod-sudo")
+    );
+    assert!(stored.iter().any(|key| key == "staging-ssh"));
+    assert_eq!(
+        secrets
+            .get_password("staging-ssh")
+            .expect("read the remaining password")
+            .as_deref(),
+        Some("staging-ssh-password")
+    );
+    assert_eq!(
+        secrets
+            .get_password("prod-ssh")
+            .expect("read a deleted password"),
+        None
+    );
     harness.visual.update(|window, _| window.remove_window());
 }
 

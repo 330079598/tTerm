@@ -5,7 +5,7 @@
 //! compared in tests and keeps a service result the only way to publish a
 //! change that the core accepted.
 
-use tterm_core::ssh::key_vault::VaultKeySummary;
+use tterm_core::ssh::key_vault::{VaultKeySummary, short_fingerprint};
 use tterm_core::ssh::secret_store::saved::SavedSecretEntry;
 use tterm_core::ssh::secret_store::types::SecretBackendStatus;
 use tterm_core::ssh::secret_store::verification::VerificationPurpose;
@@ -59,11 +59,18 @@ pub enum SecurityConfirmKind {
         key: String,
         label: String,
     },
+    DeleteSavedSecrets {
+        keys: Vec<String>,
+    },
     /// `used_by` names the connections that sign in with the key, so the
     /// question can warn before their ability to connect disappears.
     DeleteVaultKey {
         id: String,
         name: String,
+        used_by: Vec<String>,
+    },
+    DeleteVaultKeys {
+        ids: Vec<String>,
         used_by: Vec<String>,
     },
     DeleteKnownHosts {
@@ -228,10 +235,14 @@ pub struct SecuritySettingState {
     pub busy_action: Option<VaultAction>,
     pub error: Option<String>,
     pub saved_secrets: Vec<SavedSecretEntry>,
+    pub saved_secrets_query: String,
+    pub selected_saved_secret_keys: Vec<String>,
     pub revealed_secret_key: Option<String>,
     pub revealed_password: Option<String>,
     pub reveal_error: Option<String>,
     pub vault_keys: Vec<VaultKeySummary>,
+    pub vault_keys_query: String,
+    pub selected_vault_key_ids: Vec<String>,
     pub vault_keys_error: Option<String>,
     pub known_hosts: Vec<KnownHostEntry>,
     pub known_hosts_query: String,
@@ -255,10 +266,14 @@ impl Default for SecuritySettingState {
             busy_action: None,
             error: None,
             saved_secrets: Vec::new(),
+            saved_secrets_query: String::new(),
+            selected_saved_secret_keys: Vec::new(),
             revealed_secret_key: None,
             revealed_password: None,
             reveal_error: None,
             vault_keys: Vec::new(),
+            vault_keys_query: String::new(),
+            selected_vault_key_ids: Vec::new(),
             vault_keys_error: None,
             known_hosts: Vec::new(),
             known_hosts_query: String::new(),
@@ -389,6 +404,170 @@ impl SecuritySettingState {
                 .contains(&query)
             })
             .collect()
+    }
+
+    /// The saved passwords matching the search, in the order the list loaded.
+    pub fn filtered_saved_secrets(&self) -> Vec<&SavedSecretEntry> {
+        let query = self.saved_secrets_query.trim().to_lowercase();
+        if query.is_empty() {
+            return self.saved_secrets.iter().collect();
+        }
+        self.saved_secrets
+            .iter()
+            .filter(|entry| {
+                format!(
+                    "{}\n{}\n{}\n{}",
+                    entry.label, entry.profile_name, entry.kind, entry.key
+                )
+                .to_lowercase()
+                .contains(&query)
+            })
+            .collect()
+    }
+
+    /// Whether every saved password the search shows is already selected.
+    pub fn all_filtered_saved_secrets_selected(&self) -> bool {
+        let filtered = self.filtered_saved_secrets();
+        !filtered.is_empty()
+            && filtered
+                .iter()
+                .all(|entry| self.selected_saved_secret_keys.contains(&entry.key))
+    }
+
+    /// Adds the saved password to the selection, or removes it when selected.
+    pub fn toggle_saved_secret_selection(&mut self, key: &str) {
+        match self
+            .selected_saved_secret_keys
+            .iter()
+            .position(|selected| selected == key)
+        {
+            Some(index) => {
+                self.selected_saved_secret_keys.remove(index);
+            }
+            None => self.selected_saved_secret_keys.push(key.to_string()),
+        }
+    }
+
+    /// Selects every saved password the search shows, or clears them when all
+    /// of them are already selected.
+    pub fn select_all_filtered_saved_secrets(&mut self) {
+        let filtered: Vec<String> = self
+            .filtered_saved_secrets()
+            .into_iter()
+            .map(|entry| entry.key.clone())
+            .collect();
+        if filtered.is_empty() {
+            return;
+        }
+        let all_selected = filtered
+            .iter()
+            .all(|key| self.selected_saved_secret_keys.contains(key));
+        if all_selected {
+            self.selected_saved_secret_keys
+                .retain(|key| !filtered.contains(key));
+        } else {
+            for key in filtered {
+                if !self.selected_saved_secret_keys.contains(&key) {
+                    self.selected_saved_secret_keys.push(key);
+                }
+            }
+        }
+    }
+
+    /// Drops selected keys the list no longer holds, so a delete cannot name a
+    /// password that was removed elsewhere.
+    pub fn prune_saved_secret_selection(&mut self) {
+        self.selected_saved_secret_keys
+            .retain(|key| self.saved_secrets.iter().any(|entry| entry.key == *key));
+    }
+
+    /// The SSH keys matching the search, in the order the list loaded.
+    pub fn filtered_vault_keys(&self) -> Vec<&VaultKeySummary> {
+        let query = self.vault_keys_query.trim().to_lowercase();
+        if query.is_empty() {
+            return self.vault_keys.iter().collect();
+        }
+        self.vault_keys
+            .iter()
+            .filter(|key| {
+                let used_by = key.used_by.join("\n");
+                format!(
+                    "{}\n{}\n{}\n{}\n{}",
+                    key.name,
+                    key.algorithm,
+                    key.fingerprint,
+                    short_fingerprint(&key.fingerprint),
+                    used_by
+                )
+                .to_lowercase()
+                .contains(&query)
+            })
+            .collect()
+    }
+
+    /// Whether every SSH key the search shows is already selected.
+    pub fn all_filtered_vault_keys_selected(&self) -> bool {
+        let filtered = self.filtered_vault_keys();
+        !filtered.is_empty()
+            && filtered
+                .iter()
+                .all(|key| self.selected_vault_key_ids.contains(&key.id))
+    }
+
+    /// Adds the SSH key to the selection, or removes it when selected.
+    pub fn toggle_vault_key_selection(&mut self, id: &str) {
+        match self
+            .selected_vault_key_ids
+            .iter()
+            .position(|selected| selected == id)
+        {
+            Some(index) => {
+                self.selected_vault_key_ids.remove(index);
+            }
+            None => self.selected_vault_key_ids.push(id.to_string()),
+        }
+    }
+
+    /// Selects every SSH key the search shows, or clears them when all of them
+    /// are already selected.
+    pub fn select_all_filtered_vault_keys(&mut self) {
+        let filtered: Vec<String> = self
+            .filtered_vault_keys()
+            .into_iter()
+            .map(|key| key.id.clone())
+            .collect();
+        if filtered.is_empty() {
+            return;
+        }
+        let all_selected = filtered
+            .iter()
+            .all(|id| self.selected_vault_key_ids.contains(id));
+        if all_selected {
+            self.selected_vault_key_ids
+                .retain(|id| !filtered.contains(id));
+        } else {
+            for id in filtered {
+                if !self.selected_vault_key_ids.contains(&id) {
+                    self.selected_vault_key_ids.push(id);
+                }
+            }
+        }
+    }
+
+    /// Drops selected ids the list no longer holds, so a delete cannot name a
+    /// key that was removed elsewhere.
+    pub fn prune_vault_key_selection(&mut self) {
+        self.selected_vault_key_ids
+            .retain(|id| self.vault_keys.iter().any(|key| key.id == *id));
+    }
+
+    /// Whether every trusted host key the search shows is already selected.
+    pub fn all_filtered_known_hosts_selected(&self) -> bool {
+        let filtered = self.filtered_known_hosts();
+        !filtered.is_empty()
+            && filtered
+                .iter()
+                .all(|entry| self.selected_known_host_ids.contains(&entry.id))
     }
 
     /// Adds the host to the selection, or removes it when it is already in it.

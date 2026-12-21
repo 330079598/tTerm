@@ -312,6 +312,23 @@ pub async fn delete_vault_key_service(
     .await
 }
 
+/// Deletes several vault keys in one transaction.
+pub async fn delete_vault_keys_service(
+    secret_state: SecretStoreState,
+    ids: Vec<String>,
+) -> Result<usize, String> {
+    let state = secret_state.clone();
+    run_blocking(move || {
+        // Deleting needs the vault unlocked, as every other change does.
+        state.data_key()?;
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        crate::db::write(|transaction| store::delete_many(transaction, &ids))
+    })
+    .await
+}
+
 pub async fn export_vault_key_service(
     secret_state: SecretStoreState,
     input: ExportVaultKeyInput,

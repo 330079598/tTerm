@@ -171,6 +171,14 @@ pub async fn delete_saved_secret(secrets: SecretStoreState, key: String) -> Resu
     saved::delete_saved_secret_service(secrets, key).await
 }
 
+/// Deletes several saved passwords linked to current profiles.
+pub async fn delete_saved_secrets(
+    secrets: SecretStoreState,
+    keys: Vec<String>,
+) -> Result<usize, String> {
+    saved::delete_saved_secrets_service(secrets, keys).await
+}
+
 /// Lists the SSH keys in the vault.
 pub async fn list_vault_keys(secrets: SecretStoreState) -> Result<Vec<VaultKeySummary>, String> {
     key_vault::list_vault_keys_service(secrets).await
@@ -213,6 +221,14 @@ pub async fn delete_vault_key(
     input: VaultKeyIdInput,
 ) -> Result<bool, String> {
     key_vault::delete_vault_key_service(secrets, input).await
+}
+
+/// Deletes several keys from the vault.
+pub async fn delete_vault_keys(
+    secrets: SecretStoreState,
+    ids: Vec<String>,
+) -> Result<usize, String> {
+    key_vault::delete_vault_keys_service(secrets, ids).await
 }
 
 /// Writes one key, and its certificate, back to key files.
