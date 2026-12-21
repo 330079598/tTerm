@@ -443,6 +443,7 @@ impl TerminalView {
     pub fn set_search_overlay(&mut self, overlay: SearchOverlay, cx: &mut Context<Self>) {
         self.search_marks = overlay.marks().into();
         self.search_overlay = overlay;
+        self.overview_key = None;
         self.invalidate(cx);
     }
 
@@ -463,6 +464,7 @@ impl TerminalView {
             return;
         }
         self.search_marks = marks;
+        self.overview_key = None;
         self.invalidate(cx);
     }
 
@@ -473,6 +475,7 @@ impl TerminalView {
         }
         self.search_overlay = SearchOverlay::default();
         self.search_marks = Arc::from(Vec::new());
+        self.overview_key = None;
         self.invalidate(cx);
     }
 
