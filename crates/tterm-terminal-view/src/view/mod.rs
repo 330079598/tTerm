@@ -2,16 +2,13 @@
 //!
 //! [`TerminalView`] owns the view-side state: font metrics, the row layout
 //! cache, the blink timer, visibility and the wheel accumulator. The model
-//! ([`tterm_terminal::terminal::Terminal`]) is shared with the session and is
-//! only locked while a snapshot is copied.
+//! ([`tterm_terminal::terminal::Terminal`]) is shared with the session and is only
+//! locked while a snapshot is copied.
 //!
 //! [`element::TerminalElement`] is the custom [`gpui_kit::Element`]. Its prepaint
 //! takes the snapshot and builds the rows; its paint only draws the prepared
-//! frame. A frame has three entry points:
-//!
-//! - output calls [`TerminalView::notify_output`], which asks for one frame;
-//! - a blink timer asks for one frame while the cursor blinks;
-//! - nothing at all otherwise, so an idle terminal draws no frames.
+//! frame. A frame comes from output ([`TerminalView::notify_output`]) or
+//! a blink timer, and nothing at all otherwise, so an idle terminal draws no frames.
 
 mod blink;
 mod cache;
