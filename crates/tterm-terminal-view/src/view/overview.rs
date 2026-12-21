@@ -81,6 +81,18 @@ pub struct OverviewLayout {
     pub rects: Vec<OverviewRect>,
 }
 
+/// Inputs that determine the overview marks, excluding the scroll thumb offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OverviewKey {
+    pub(crate) track_bits: u32,
+    pub(crate) history_size: usize,
+    pub(crate) screen_lines: usize,
+    pub(crate) scrollback_generation: u64,
+    pub(crate) command_marks: usize,
+    pub(crate) search_marks: usize,
+    pub(crate) alternate_screen: bool,
+}
+
 /// Resolves command and search marks into track rectangles.
 ///
 /// `history_lines + screen_lines` is the same total xterm maps decorations

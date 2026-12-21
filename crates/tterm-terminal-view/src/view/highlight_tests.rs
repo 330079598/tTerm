@@ -249,12 +249,12 @@ fn unchanged_rows_reuse_cached_spans_across_snapshots() {
     let cold = overlay.stats();
     assert!(cold.line_misses > 0);
 
-    // A second copy has a new version but the same cells, so every group
-    // must come from the content cache without a regex running again.
+    // A second copy has the same searchable content, so the whole visible
+    // result can be reused without scanning any line group again.
     let second = overlay.visible(&model.snapshot());
     let warm = overlay.stats();
     assert_eq!(warm.line_misses, cold.line_misses);
-    assert!(warm.line_hits > cold.line_hits);
+    assert!(warm.snapshot_hits > cold.snapshot_hits);
     assert_eq!(*first, *second);
     // Groups after the first row keep their absolute row when copied back.
     assert_eq!(second.row(0), [span(0, 5, Some(palette.red))]);

@@ -28,7 +28,6 @@ use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal::snapshot::Snapshot;
 
 use super::TerminalView;
-use super::row::row_hash;
 
 /// The most line groups the overlay keeps between frames.
 ///
@@ -159,9 +158,19 @@ type LineSpans = Vec<Vec<VisibleHighlightSpan>>;
 
 /// The result one snapshot version produced, so a repeated frame is free.
 struct SnapshotCache {
-    version: u64,
+    key: HighlightSnapshotKey,
     epoch: u64,
     highlights: Arc<VisibleHighlights>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HighlightSnapshotKey {
+    content_version: u64,
+    generation: u64,
+    columns: usize,
+    screen_lines: usize,
+    display_offset: usize,
+    modes: Modes,
 }
 
 /// Counters for the overlay's cache work, so a test can tell a hit from a
@@ -272,8 +281,16 @@ impl KeywordHighlightOverlay {
         if self.paused || self.draws_nothing(snapshot) {
             return Arc::clone(&self.empty);
         }
+        let key = HighlightSnapshotKey {
+            content_version: snapshot.content_version(),
+            generation: snapshot.scrollback_generation(),
+            columns: snapshot.grid().columns,
+            screen_lines: snapshot.grid().screen_lines,
+            display_offset: snapshot.display_offset(),
+            modes: snapshot.modes(),
+        };
         if let Some(cached) = &self.snapshot
-            && cached.version == snapshot.version()
+            && cached.key == key
             && cached.epoch == self.epoch
         {
             self.stats.snapshot_hits = self.stats.snapshot_hits.saturating_add(1);
@@ -281,7 +298,7 @@ impl KeywordHighlightOverlay {
         }
         let highlights = Arc::new(self.compute(snapshot));
         self.snapshot = Some(SnapshotCache {
-            version: snapshot.version(),
+            key,
             epoch: self.epoch,
             highlights: Arc::clone(&highlights),
         });
@@ -426,7 +443,7 @@ fn group_key(snapshot: &Snapshot, start: usize, end: usize, epoch: u64) -> u64 {
     for row in start..end {
         let hash = snapshot
             .row(row)
-            .map_or(0, |row| row_hash(row.cells(), epoch));
+            .map_or(0, |row| row.content_hash() ^ epoch.rotate_left(17));
         hash.hash(&mut hasher);
     }
     hasher.finish()

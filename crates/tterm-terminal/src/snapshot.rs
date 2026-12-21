@@ -103,11 +103,15 @@ impl Cursor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     cells: Vec<Cell>,
+    content_hash: u64,
 }
 
 impl Row {
-    pub(crate) fn new(cells: Vec<Cell>) -> Self {
-        Self { cells }
+    pub(crate) fn new(cells: Vec<Cell>, content_hash: u64) -> Self {
+        Self {
+            cells,
+            content_hash,
+        }
     }
 
     /// The cells of the row, one per column, left to right.
@@ -129,6 +133,11 @@ impl Row {
     /// which [`GridSize`] does not allow.
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
+    }
+
+    /// A content hash computed while the row was copied from the model.
+    pub fn content_hash(&self) -> u64 {
+        self.content_hash
     }
 }
 

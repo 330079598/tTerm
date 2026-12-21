@@ -12,10 +12,10 @@ use super::font::{FontSet, grid_for, measure_cell};
 use super::frame::{FrameData, PreparedFrame, cursor_for};
 use super::highlight::VisibleHighlights;
 use super::layout;
-use super::overview::{self, OverviewLayout};
+use super::overview::{self, OverviewKey, OverviewLayout};
 use super::paint::CursorPaint;
 use super::predictive_echo::VisiblePrediction;
-use super::row::{plan_row, row_hash, shape_row};
+use super::row::{plan_row, shape_row};
 use super::scrollbar::ScrollbarGeometry;
 use super::search::VisibleSearch;
 use super::smooth::SmoothFrameRequest;
@@ -204,7 +204,26 @@ impl TerminalView {
         let overview = scrollbar
             .as_ref()
             .map_or_else(OverviewLayout::default, |geometry| {
-                overview::layout_for_snapshot(geometry, &data.snapshot, &self.search_marks)
+                let key = OverviewKey {
+                    track_bits: geometry.track.to_bits(),
+                    history_size: data.snapshot.history_size(),
+                    screen_lines: data.snapshot.grid().screen_lines,
+                    scrollback_generation: data.snapshot.scrollback_generation(),
+                    command_marks: data.snapshot.command_marks().as_ptr() as usize,
+                    search_marks: self.search_marks.as_ptr() as usize,
+                    alternate_screen: data
+                        .snapshot
+                        .modes()
+                        .contains(tterm_terminal::mode::Modes::ALT_SCREEN),
+                };
+                if self.overview_key == Some(key) {
+                    return self.overview_layout.clone();
+                }
+                let layout =
+                    overview::layout_for_snapshot(geometry, &data.snapshot, &self.search_marks);
+                self.overview_key = Some(key);
+                self.overview_layout = layout.clone();
+                layout
             });
         self.stats.overview_marks = u64::try_from(overview.rects.len()).unwrap_or(u64::MAX);
         (scrollbar, overview)
@@ -304,7 +323,7 @@ impl TerminalView {
                 self.stats.damage_reuses = self.stats.damage_reuses.saturating_add(1);
                 continue;
             }
-            let key = row_hash(row.cells(), style_epoch);
+            let key = row.content_hash() ^ style_epoch.rotate_left(17);
             let (layout, hit) = cache.get_or_insert_with(key, cache_frame, || {
                 let plan = plan_row(row.cells(), palette, device_metrics);
                 shape_row(plan, text_system, fonts, font_size)
