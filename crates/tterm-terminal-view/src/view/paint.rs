@@ -76,6 +76,15 @@ const LINK_UNDERLINE_THICKNESS: f32 = 1.0;
 impl PaintContext<'_> {
     /// Paints one row's backgrounds, selection, text and decorations.
     pub fn paint_row(&mut self, row_index: usize, row: &RowLayout) {
+        if self.selection.is_none()
+            && self.search.is_none()
+            && self.highlights.is_none()
+            && self.hovered_link.is_none()
+            && !self.cursor.is_some_and(|cursor| cursor.is_filled_block())
+        {
+            self.paint_plain_row(row_index, row);
+            return;
+        }
         let origin = self.row_origin(row_index);
         let cursor_column = self
             .cursor
@@ -193,6 +202,50 @@ impl PaintContext<'_> {
             && let Some(span) = link.row(row_index)
         {
             self.paint_link_span(origin, span);
+        }
+        for strike in &row.strikes {
+            self.window.paint_quad(fill(
+                Bounds {
+                    origin: point(
+                        origin.x + px(strike.start as f32 * self.metrics.cell_width),
+                        origin.y + px(self.metrics.cell_height * 0.55),
+                    ),
+                    size: size(
+                        px(strike.len as f32 * self.metrics.cell_width),
+                        px(thickness(self.metrics.cell_height)),
+                    ),
+                },
+                hsla(strike.color),
+            ));
+        }
+    }
+
+    /// Paints the common row path without per-glyph overlay checks.
+    fn paint_plain_row(&mut self, row_index: usize, row: &RowLayout) {
+        let origin = self.row_origin(row_index);
+        for background in &row.backgrounds {
+            self.window.paint_quad(fill(
+                Bounds {
+                    origin: point(
+                        origin.x + px(background.start as f32 * self.metrics.cell_width),
+                        origin.y,
+                    ),
+                    size: size(
+                        px(background.len as f32 * self.metrics.cell_width),
+                        px(self.metrics.cell_height),
+                    ),
+                },
+                hsla(background.color),
+            ));
+        }
+        for glyph in &row.glyphs {
+            self.paint_glyph(origin, glyph, glyph.color);
+        }
+        for builtin in &row.builtins {
+            self.paint_builtin(origin, builtin.column, &builtin.glyph, builtin.color);
+        }
+        for underline in &row.underlines {
+            self.paint_underline(origin, underline);
         }
         for strike in &row.strikes {
             self.window.paint_quad(fill(
