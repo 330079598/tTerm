@@ -13,9 +13,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{Context, Entity, MouseButton, TestAppContext, VisualTestContext};
 use tterm_core::config::AppConfig;
-use tterm_core::db::Database;
 use tterm_core::db::client_lock::{ClientKind, acquire_client_lock};
-use tterm_core::db::meta;
 use tterm_core::events::AppEvent;
 use tterm_core::i18n::catalogue::CatalogueError;
 use tterm_core::i18n::keys;
@@ -34,9 +32,7 @@ use crate::locale::{Locale, LocaleGlobal};
 use crate::terminal_demo::binding::SessionManager;
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::keymap::{KeymapRouter, encoder_config};
-use crate::terminal_demo::runtime::startup_checks::{
-    TRANSITION_NOTICE_DISMISSED_KEY, acquire_gpui_client_lock, check_transition_migration_warning,
-};
+use crate::terminal_demo::runtime::startup_checks::acquire_gpui_client_lock;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 use crate::terminal_demo::window::Prototype;
 use crate::terminal_demo::window::launch::PrototypeStartup;
@@ -215,90 +211,6 @@ fn a_disposable_run_takes_no_client_lock() {
         "the lock must not create the config directory"
     );
     assert!(warnings.is_empty());
-}
-
-/// A database that holds one saved profile, the user data an older Tauri
-/// version left behind.
-fn database_with_profile() -> Database {
-    let database = Database::open_in_memory().expect("open the in-memory database");
-    database
-        .write(|connection| {
-            connection
-                .execute(
-                    "INSERT INTO profiles (id, position, data) VALUES ('p1', 0, '{}')",
-                    [],
-                )
-                .map(|_| ())
-                .map_err(|error| format!("insert the profile: {error}"))
-        })
-        .expect("the fixture profile is stored");
-    database
-}
-
-#[test]
-fn a_fresh_database_has_no_transition_warning() {
-    let database = Database::open_in_memory().expect("open the in-memory database");
-
-    let warning = database
-        .read(|connection| check_transition_migration_warning(connection, Language::En))
-        .expect("the check reads a fresh database");
-
-    assert_eq!(warning, None, "a fresh install has nothing to migrate");
-}
-
-#[test]
-fn user_data_without_the_migration_marker_warns_in_both_languages() {
-    let database = database_with_profile();
-
-    let english = database
-        .read(|connection| check_transition_migration_warning(connection, Language::En))
-        .expect("the check reads the database")
-        .expect("user data without the marker needs the transition release");
-    let chinese = database
-        .read(|connection| check_transition_migration_warning(connection, Language::Zh))
-        .expect("the check reads the database")
-        .expect("user data without the marker needs the transition release");
-
-    assert!(english.contains("localStorage"), "{english}");
-    assert!(chinese.contains("localStorage"), "{chinese}");
-    assert_ne!(
-        english, chinese,
-        "the warning follows the interface language"
-    );
-}
-
-#[test]
-fn a_migrated_database_has_no_transition_warning() {
-    let database = database_with_profile();
-    database
-        .write(|connection| {
-            meta::set(
-                connection,
-                "frontend.migrated",
-                &serde_json::json!({ "version": 1 }),
-            )
-        })
-        .expect("mark the frontend state migrated");
-
-    let warning = database
-        .read(|connection| check_transition_migration_warning(connection, Language::En))
-        .expect("the check reads the database");
-
-    assert_eq!(warning, None, "the transition release already ran");
-}
-
-#[test]
-fn a_dismissed_transition_notice_has_no_warning() {
-    let database = database_with_profile();
-    database
-        .write(|connection| meta::set(connection, TRANSITION_NOTICE_DISMISSED_KEY, &true))
-        .expect("record the dismissed notice");
-
-    let warning = database
-        .read(|connection| check_transition_migration_warning(connection, Language::En))
-        .expect("the check reads the database");
-
-    assert_eq!(warning, None, "the user acknowledged the notice");
 }
 
 /// The platform opener a test controls: it records paths, or fails on purpose.

@@ -19,8 +19,7 @@
     "warningTitle": "Startup warnings",
     "warningDismiss": "Dismiss",
     "warningsSummary_one": "{{count}} startup warning",
-    "warningsSummary_other": "{{count}} startup warnings",
-    "transitionSkippedWarning": "Some UI preferences stored in browser localStorage from a pre-transition Tauri version have not been migrated yet. You can run the transition Tauri release once to carry them over, or continue with defaults for those preferences."
+    "warningsSummary_other": "{{count}} startup warnings"
   },
   "scrollbackSetting": {
     "open": "Scrollback settings",

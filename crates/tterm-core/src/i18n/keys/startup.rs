@@ -20,5 +20,4 @@ translation_keys! {
     WARNING_TITLE => "startupError.warningTitle",
     WARNING_DISMISS => "startupError.warningDismiss",
     WARNINGS_SUMMARY => "startupError.warningsSummary",
-    TRANSITION_SKIPPED_WARNING => "startupError.transitionSkippedWarning",
 }

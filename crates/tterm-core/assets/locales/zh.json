@@ -19,8 +19,7 @@
     "warningTitle": "启动警告",
     "warningDismiss": "关闭",
     "warningsSummary_one": "{{count}} 条启动警告",
-    "warningsSummary_other": "{{count}} 条启动警告",
-    "transitionSkippedWarning": "来自过渡前 Tauri 版本浏览器 localStorage 的部分界面偏好尚未迁移。你可以先运行一次过渡版 Tauri 客户端将其带入，或直接使用这些偏好的默认值继续。"
+    "warningsSummary_other": "{{count}} 条启动警告"
   },
   "scrollbackSetting": {
     "open": "回滚设置",
