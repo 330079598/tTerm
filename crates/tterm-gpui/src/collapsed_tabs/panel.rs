@@ -9,9 +9,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, MouseButton, Role, Stateful, StatefulInteractiveElement,
-    Window, div, px,
+    TestSupportExt as _, Window, div, px,
 };
 use tterm_core::i18n::keys;
+use tterm_core::workspace::collapsed_tabs::has_unpinned_collapsed_sets;
 use tterm_ui::components::card::card;
 use tterm_ui::components::icons::{X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
@@ -27,6 +28,8 @@ pub const COLLAPSED_TABS_BACKDROP_ID: &str = "collapsed-tabs-backdrop";
 pub const COLLAPSED_TABS_PANEL_ID: &str = "collapsed-tabs-panel";
 /// The button that puts every session tab away.
 pub const COLLAPSED_TABS_COLLAPSE_ALL_ID: &str = "collapsed-tabs-collapse-all";
+/// The button that drops every unpinned set after a second confirming click.
+pub const COLLAPSED_TABS_CLEAR_ALL_ID: &str = "collapsed-tabs-clear-all";
 /// The panel's close button.
 pub const COLLAPSED_TABS_CLOSE_ID: &str = "collapsed-tabs-close";
 /// The scrolling set list.
@@ -112,10 +115,12 @@ impl CollapsedTabsView {
             .into_any_element()
     }
 
-    /// The title and the Collapse All and Close controls.
+    /// The title and the Collapse All, Clear All and Close controls.
     fn panel_header(&self, cx: &Context<Self>) -> Div {
         let colors = self.theme.colors;
         let title = self.text(cx, keys::collapsed_tabs::TITLE);
+        let clear_all = (!self.sets.is_empty() && has_unpinned_collapsed_sets(&self.sets))
+            .then(|| self.clear_all_button(cx));
         div()
             .flex_none()
             .flex()
@@ -141,9 +146,70 @@ impl CollapsedTabsView {
                     .flex_none()
                     .items_center()
                     .gap(px(4.0))
+                    .children(clear_all)
                     .child(self.collapse_all_button(cx))
                     .child(self.close_button(cx)),
             )
+    }
+
+    /// The header button that drops every unpinned set, armed on the first
+    /// click and confirmed on the second.
+    fn clear_all_button(&self, cx: &Context<Self>) -> impl IntoElement {
+        let colors = self.theme.colors;
+        let armed = self.confirm_clear;
+        let any_pinned = self.sets.iter().any(|set| set.pinned);
+        let key = if armed {
+            keys::collapsed_tabs::CLEAR_CONFIRM
+        } else if any_pinned {
+            keys::collapsed_tabs::CLEAR_UNPINNED
+        } else {
+            keys::collapsed_tabs::CLEAR_ALL
+        };
+        let label = self.text(cx, key);
+        let text_color = if armed {
+            colors.destructive
+        } else {
+            colors.foreground
+        };
+        div()
+            .id(COLLAPSED_TABS_CLEAR_ALL_ID)
+            .debug_selector(|| COLLAPSED_TABS_CLEAR_ALL_ID.to_string())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(ICON_BUTTON_SIZE))
+            .px(px(8.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .text_size(px(12.0))
+            .text_color(hsla(text_color, 1.0))
+            .when(armed, |button| button.bg(hsla(colors.destructive, 0.12)))
+            .hover(move |style| {
+                style.bg(hsla(
+                    if armed {
+                        colors.destructive
+                    } else {
+                        colors.muted
+                    },
+                    if armed { 0.2 } else { 1.0 },
+                ))
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.confirm_clear {
+                    this.confirm_clear = false;
+                    cx.notify();
+                    let hook = this.hooks.on_clear_all.clone();
+                    hook(window, cx);
+                } else {
+                    this.confirm_clear = true;
+                    cx.notify();
+                }
+            }))
+            .child(label)
+            .test_support()
     }
 
     /// The ghost button that puts every session tab away.

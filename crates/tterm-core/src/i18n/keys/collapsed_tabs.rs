@@ -15,6 +15,15 @@ translation_keys! {
     DELETE_SET => "collapsedTabs.deleteSet",
     // The count is a plural form; the catalogue resolves it from this base.
     SET_TITLE => "collapsedTabs.setTitle",
+    // The count is a plural form; the name is the set's own title.
+    SET_TITLE_NAMED => "collapsedTabs.setTitleNamed",
+    CLEAR_ALL => "collapsedTabs.clearAll",
+    CLEAR_UNPINNED => "collapsedTabs.clearUnpinned",
+    CLEAR_CONFIRM => "collapsedTabs.clearConfirm",
+    PIN_SET => "collapsedTabs.pinSet",
+    UNPIN_SET => "collapsedTabs.unpinSet",
+    RENAME_SET => "collapsedTabs.renameSet",
+    RENAME_PLACEHOLDER => "collapsedTabs.renamePlaceholder",
     EMPTY => "collapsedTabs.empty",
     EMPTY_DESCRIPTION => "collapsedTabs.emptyDescription",
     LOAD_FAILED => "collapsedTabs.loadFailed",

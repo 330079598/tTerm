@@ -15,8 +15,8 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use tterm_core::session_restore::collapsed::{
-    capture_collapsed_content_service, load_collapsed_tabs_service, save_collapsed_sets_service,
-    take_collapsed_content_service,
+    capture_collapsed_content_service, load_collapsed_tabs_service, read_collapsed_content_service,
+    save_collapsed_sets_service, take_collapsed_content_service,
 };
 use tterm_core::session_restore::scrollback::{SavedScrollback, ScrollbackSnapshot};
 use tterm_core::workspace::collapsed_tabs::{CollapsedSet, content_keys_of, parse_collapsed_sets};
@@ -140,6 +140,17 @@ impl CollapsedTabsStorage {
             })),
         }
     }
+
+    /// Reads the content kept under `keys` without letting go of it, so a
+    /// pinned set can be restored again.
+    pub(super) fn peek_content(&self, keys: Vec<String>) -> StorageCall<Vec<SavedScrollback>> {
+        match &self.mode {
+            Mode::InMemory(store) => StorageCall::Ready(store.borrow_mut().peek_content(&keys)),
+            Mode::Queued(sender) => StorageCall::Pending(reply_on(sender, move |reply| {
+                StorageRequest::ReadContent { keys, reply }
+            })),
+        }
+    }
 }
 
 /// Serializes live models for the in-memory store and drops empty content.
@@ -185,6 +196,10 @@ enum StorageRequest {
         keys: Vec<String>,
         reply: oneshot::Sender<Result<Vec<SavedScrollback>, String>>,
     },
+    ReadContent {
+        keys: Vec<String>,
+        reply: oneshot::Sender<Result<Vec<SavedScrollback>, String>>,
+    },
 }
 
 /// Runs one job, in the order the queue received it.
@@ -204,6 +219,9 @@ async fn apply(request: StorageRequest) {
         }
         StorageRequest::TakeContent { keys, reply } => {
             let _ = reply.send(take_collapsed_content_service(keys).await);
+        }
+        StorageRequest::ReadContent { keys, reply } => {
+            let _ = reply.send(read_collapsed_content_service(keys).await);
         }
     }
 }
@@ -244,6 +262,13 @@ impl MemoryStore {
         Ok(keys
             .iter()
             .filter_map(|key| self.content.remove(key))
+            .collect())
+    }
+
+    fn peek_content(&self, keys: &[String]) -> Result<Vec<SavedScrollback>, String> {
+        Ok(keys
+            .iter()
+            .filter_map(|key| self.content.get(key).cloned())
             .collect())
     }
 }
@@ -309,6 +334,9 @@ mod tests {
             id: id.to_string(),
             collapsed_at: 1,
             groups,
+            pinned: false,
+            name: None,
+            updated_at: None,
         }
     }
 
@@ -375,6 +403,22 @@ mod tests {
             "only the content a stored set names stays"
         );
         assert_eq!(storage.stored_sets().len(), 1);
+    }
+
+    #[test]
+    fn peeking_content_keeps_it_for_another_restore() {
+        let storage = CollapsedTabsStorage::in_memory();
+        ready(storage.save_content(vec![target("collapsed-a", Some("collapsed-a output\r\n"))]))
+            .unwrap();
+        let first = ready(storage.peek_content(vec!["collapsed-a".to_string()])).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].content, "collapsed-a output\r\n");
+        let second = ready(storage.peek_content(vec!["collapsed-a".to_string()])).unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(
+            storage.stored_content_keys(),
+            vec!["collapsed-a".to_string()]
+        );
     }
 
     #[test]

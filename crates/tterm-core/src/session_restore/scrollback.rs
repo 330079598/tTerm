@@ -35,7 +35,7 @@ pub struct ScrollbackSnapshot {
 }
 
 /// A saved snapshot, with when it was written.
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedScrollback {
     pub tab_id: String,
@@ -214,6 +214,31 @@ pub(crate) fn take_snapshots(dir: &Path, ids: &[String]) -> Result<Vec<SavedScro
     Ok(snapshots)
 }
 
+/// Reads the snapshots `ids` without deleting them or any other snapshot, so
+/// a pinned set can be restored more than once; a missing or damaged file is
+/// skipped and an invalid id is refused.
+pub(crate) fn read_snapshots_by_keys(
+    dir: &Path,
+    ids: &[String],
+) -> Result<Vec<SavedScrollback>, String> {
+    let mut snapshots = Vec::new();
+    for tab_id in ids {
+        let path = snapshot_path(dir, tab_id)?;
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        let Some(content) = decompress(&bytes) else {
+            continue;
+        };
+        snapshots.push(SavedScrollback {
+            tab_id: tab_id.clone(),
+            content,
+            saved_at: saved_at(&path),
+        });
+    }
+    Ok(snapshots)
+}
+
 pub fn clear(dir: &Path) -> Result<(), String> {
     match fs::remove_dir_all(dir) {
         Ok(()) => Ok(()),
@@ -355,6 +380,25 @@ mod tests {
         assert!(!dir.0.join("tab-1.gz").exists());
         assert!(dir.0.join("tab-2.gz").exists());
         assert!(take_snapshots(&dir.0, &["../x".to_string()]).is_err());
+    }
+
+    #[test]
+    fn reading_by_keys_is_read_only_and_skips_missing_or_damaged_files() {
+        let dir = TempDir::new();
+        write_snapshots(&dir.0, &[snapshot("tab-1", "a"), snapshot("tab-2", "b")]).unwrap();
+        fs::write(dir.0.join("tab-2.gz"), b"not gzip").unwrap();
+        let ids = vec![
+            "tab-1".to_string(),
+            "missing".to_string(),
+            "tab-2".to_string(),
+        ];
+        let read = read_snapshots_by_keys(&dir.0, &ids).unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].tab_id, "tab-1");
+        assert_eq!(read[0].content, "a");
+        assert!(dir.0.join("tab-1.gz").exists());
+        assert!(dir.0.join("tab-2.gz").exists());
+        assert!(read_snapshots_by_keys(&dir.0, &["../x".to_string()]).is_err());
     }
 
     #[test]

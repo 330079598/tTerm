@@ -156,6 +156,14 @@ pub async fn take_collapsed_content_service(
     run_blocking(move || scrollback::take_snapshots(&content_dir()?, &keys)).await
 }
 
+/// The content kept under `keys`, for tabs opened again; the files stay so a
+/// pinned set can replay them again.
+pub async fn read_collapsed_content_service(
+    keys: Vec<String>,
+) -> Result<Vec<SavedScrollback>, String> {
+    run_blocking(move || scrollback::read_snapshots_by_keys(&content_dir()?, &keys)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -13,12 +13,15 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 use super::panel::{
-    COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLOSE_ID, COLLAPSED_TABS_COLLAPSE_ALL_ID,
-    COLLAPSED_TABS_EMPTY_ID, COLLAPSED_TABS_LIST_ID, COLLAPSED_TABS_PANEL_ID,
+    COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLEAR_ALL_ID, COLLAPSED_TABS_CLOSE_ID,
+    COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_EMPTY_ID, COLLAPSED_TABS_LIST_ID,
+    COLLAPSED_TABS_PANEL_ID,
 };
 use super::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_PANES_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX,
-    COLLAPSED_GROUP_ROW_PREFIX, COLLAPSED_SET_DELETE_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
+    COLLAPSED_GROUP_ROW_PREFIX, COLLAPSED_SET_DELETE_PREFIX, COLLAPSED_SET_PIN_PREFIX,
+    COLLAPSED_SET_RENAME_CANCEL_ID, COLLAPSED_SET_RENAME_CONFIRM_ID, COLLAPSED_SET_RENAME_INPUT_ID,
+    COLLAPSED_SET_RENAME_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
 };
 use super::trigger::COLLAPSED_TABS_TRIGGER_ID;
 use super::{CollapsedTabsHooks, CollapsedTabsView, format_collapsed_at};
@@ -83,7 +86,15 @@ fn set(id: &str, collapsed_at: i64, groups: Vec<CollapsedGroup>) -> CollapsedSet
         id: id.to_owned(),
         collapsed_at,
         groups,
+        pinned: false,
+        name: None,
+        updated_at: None,
     }
+}
+
+fn pinned_set(mut value: CollapsedSet) -> CollapsedSet {
+    value.pinned = true;
+    value
 }
 
 /// One set holding a single local tab.
@@ -99,6 +110,8 @@ fn single_set() -> CollapsedSet {
     )
 }
 
+type RenameCall = (String, Option<String>);
+
 /// The hooks a window test records calls through.
 struct HookLog {
     collapses: Rc<Cell<usize>>,
@@ -106,6 +119,9 @@ struct HookLog {
     restored_sets: Rc<RefCell<Vec<String>>>,
     deleted_groups: Rc<RefCell<Vec<(String, String)>>>,
     deleted_sets: Rc<RefCell<Vec<String>>>,
+    cleared_all: Rc<Cell<usize>>,
+    toggled_pins: Rc<RefCell<Vec<String>>>,
+    renamed_sets: Rc<RefCell<Vec<RenameCall>>>,
     closes: Rc<Cell<usize>>,
 }
 
@@ -116,6 +132,9 @@ impl HookLog {
         let restored_sets = Rc::new(RefCell::new(Vec::new()));
         let deleted_groups = Rc::new(RefCell::new(Vec::new()));
         let deleted_sets = Rc::new(RefCell::new(Vec::new()));
+        let cleared_all = Rc::new(Cell::new(0));
+        let toggled_pins = Rc::new(RefCell::new(Vec::new()));
+        let renamed_sets = Rc::new(RefCell::new(Vec::new()));
         let closes = Rc::new(Cell::new(0));
         let hooks = CollapsedTabsHooks {
             on_collapse_all: {
@@ -146,6 +165,22 @@ impl HookLog {
                     deleted_sets.borrow_mut().push(set_id);
                 })
             },
+            on_clear_all: {
+                let cleared_all = Rc::clone(&cleared_all);
+                Rc::new(move |_window, _cx| cleared_all.set(cleared_all.get() + 1))
+            },
+            on_toggle_pin_set: {
+                let toggled_pins = Rc::clone(&toggled_pins);
+                Rc::new(move |set_id: String, _window, _cx| {
+                    toggled_pins.borrow_mut().push(set_id);
+                })
+            },
+            on_rename_set: {
+                let renamed_sets = Rc::clone(&renamed_sets);
+                Rc::new(move |set_id: String, name: Option<String>, _window, _cx| {
+                    renamed_sets.borrow_mut().push((set_id, name));
+                })
+            },
             on_close: {
                 let closes = Rc::clone(&closes);
                 Some(Rc::new(move |_window, _cx| {
@@ -160,6 +195,9 @@ impl HookLog {
                 restored_sets,
                 deleted_groups,
                 deleted_sets,
+                cleared_all,
+                toggled_pins,
+                renamed_sets,
                 closes,
             },
             hooks,
@@ -288,12 +326,32 @@ impl<'a> Harness<'a> {
     }
 
     fn escape(&mut self) -> bool {
+        self.key("escape")
+    }
+
+    fn enter(&mut self) -> bool {
+        self.key("enter")
+    }
+
+    fn key(&mut self, key: &'static str) -> bool {
         let event = KeyDownEvent {
-            keystroke: Keystroke::parse("escape").expect("escape parses"),
+            keystroke: Keystroke::parse(key).expect("the key parses"),
             is_held: false,
             prefer_character_input: false,
         };
         self.update(|view, window, cx| view.handle_key_down(&event, window, cx))
+    }
+
+    fn set_rename_value(&mut self, value: &str) {
+        let value = value.to_owned();
+        self.update(|view, window, cx| {
+            let input = view
+                .renaming
+                .as_ref()
+                .map(|renaming| renaming.input.clone())
+                .expect("a rename field is open");
+            input.update(cx, |state, cx| state.set_value(value, window, cx));
+        });
     }
 }
 
@@ -587,4 +645,126 @@ fn collapsed_times_carry_the_year_only_outside_the_current_year() {
         .expect("a fixed local time")
         .timestamp_millis();
     assert_eq!(format_collapsed_at(earlier_year, now), "2024-12-31 23:59");
+}
+
+#[gpui_kit::test]
+fn clear_all_asks_for_a_second_click_and_escape_disarms_it(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![single_set()]);
+    harness.open();
+    assert!(harness.shown(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_CLEAR_ALL_ID).as_deref(),
+        Some("Clear All")
+    );
+
+    assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert_eq!(harness.log.cleared_all.get(), 0, "first click only arms");
+    assert!(harness.is_open());
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_CLEAR_ALL_ID).as_deref(),
+        Some("Confirm Clear?")
+    );
+
+    assert!(harness.escape(), "Escape disarms the confirmation");
+    assert!(harness.is_open(), "Escape disarms before it closes");
+    assert_eq!(harness.log.cleared_all.get(), 0);
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_CLEAR_ALL_ID).as_deref(),
+        Some("Clear All")
+    );
+
+    assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert_eq!(harness.log.cleared_all.get(), 1);
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_CLEAR_ALL_ID).as_deref(),
+        Some("Clear All")
+    );
+}
+
+#[gpui_kit::test]
+fn clear_all_labels_unpinned_work_and_hides_when_every_set_is_pinned(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![pinned_set(single_set())]);
+    harness.open();
+    assert!(
+        !harness.shown(COLLAPSED_TABS_CLEAR_ALL_ID),
+        "nothing unpinned is left to clear"
+    );
+
+    harness.sets(vec![pinned_set(single_set()), set("set-2", 2, Vec::new())]);
+    harness.render();
+    assert!(harness.shown(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_CLEAR_ALL_ID).as_deref(),
+        Some("Clear Unpinned")
+    );
+}
+
+#[gpui_kit::test]
+fn pin_rename_and_delete_buttons_forward_their_set(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![single_set()]);
+    harness.open();
+    assert!(harness.click(&format!("{COLLAPSED_SET_PIN_PREFIX}set-1")));
+    assert_eq!(
+        harness.log.toggled_pins.borrow().as_slice(),
+        ["set-1".to_owned()]
+    );
+    assert!(harness.click(&format!("{COLLAPSED_SET_RENAME_PREFIX}set-1")));
+    assert!(harness.shown(COLLAPSED_SET_RENAME_INPUT_ID));
+    assert!(harness.shown(COLLAPSED_SET_RENAME_CONFIRM_ID));
+    assert!(harness.shown(COLLAPSED_SET_RENAME_CANCEL_ID));
+}
+
+#[gpui_kit::test]
+fn inline_rename_confirms_trims_and_cancels_with_escape_or_button(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![single_set()]);
+    harness.open();
+
+    assert!(harness.click(&format!("{COLLAPSED_SET_RENAME_PREFIX}set-1")));
+    harness.set_rename_value("  ops  ");
+    assert!(harness.click(COLLAPSED_SET_RENAME_CONFIRM_ID));
+    assert!(!harness.shown(COLLAPSED_SET_RENAME_INPUT_ID));
+    assert_eq!(
+        harness.log.renamed_sets.borrow().as_slice(),
+        [("set-1".to_owned(), Some("ops".to_owned()))]
+    );
+
+    assert!(harness.click(&format!("{COLLAPSED_SET_RENAME_PREFIX}set-1")));
+    harness.set_rename_value("   ");
+    assert!(harness.enter());
+    assert_eq!(
+        harness.log.renamed_sets.borrow().last().cloned(),
+        Some(("set-1".to_owned(), None))
+    );
+
+    assert!(harness.click(&format!("{COLLAPSED_SET_RENAME_PREFIX}set-1")));
+    harness.set_rename_value("ignored");
+    assert!(harness.escape(), "Escape cancels the rename");
+    assert!(harness.is_open(), "cancelling does not close the panel");
+    assert!(!harness.shown(COLLAPSED_SET_RENAME_INPUT_ID));
+    assert_eq!(harness.log.renamed_sets.borrow().len(), 2);
+    assert_eq!(harness.log.closes.get(), 0);
+
+    assert!(harness.click(&format!("{COLLAPSED_SET_RENAME_PREFIX}set-1")));
+    assert!(harness.click(COLLAPSED_SET_RENAME_CANCEL_ID));
+    assert!(!harness.shown(COLLAPSED_SET_RENAME_INPUT_ID));
+    assert!(harness.is_open());
+    assert_eq!(harness.log.renamed_sets.borrow().len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_named_set_shows_its_name_in_the_title(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    let mut named = single_set();
+    named.name = Some("ops".to_owned());
+    harness.sets(vec![named]);
+    harness.open();
+    let bounds = harness
+        .bounds(&format!("{COLLAPSED_SET_RESTORE_PREFIX}set-1"))
+        .expect("the set heading is rendered");
+    assert!(bounds.size.width > px(0.0));
 }

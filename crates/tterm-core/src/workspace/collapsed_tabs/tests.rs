@@ -92,7 +92,15 @@ fn set(id: &str, group_ids: &[&str]) -> CollapsedSet {
             .iter()
             .map(|group_id| group(group_id, &[group_id]))
             .collect(),
+        pinned: false,
+        name: None,
+        updated_at: None,
     }
+}
+
+fn pinned(mut value: CollapsedSet) -> CollapsedSet {
+    value.pinned = true;
+    value
 }
 
 #[test]
@@ -533,5 +541,181 @@ fn parsing_a_set_written_by_the_backend_keeps_its_shape() {
         serde_json::to_value(&sets).expect("the sets serialize"),
         saved,
         "the set the backend wrote reads back unchanged"
+    );
+}
+
+#[test]
+fn parsing_reads_pin_name_and_update_time_and_orders_pinned_first() {
+    let saved = json!([
+        {
+            "id": "plain",
+            "collapsedAt": 2,
+            "groups": [{ "id": "g1", "tabs": [{ "title": "a", "type": "terminal" }], "shape": { "type": "pane" }, "activeIndex": 0 }],
+        },
+        {
+            "id": "named",
+            "collapsedAt": 3,
+            "pinned": true,
+            "name": "  deploy  ",
+            "updatedAt": 9,
+            "groups": [{ "id": "g2", "tabs": [{ "title": "b", "type": "terminal" }], "shape": { "type": "pane" }, "activeIndex": 0 }],
+        },
+        {
+            "id": "blank",
+            "collapsedAt": 4,
+            "name": "   ",
+            "groups": [{ "id": "g3", "tabs": [{ "title": "c", "type": "terminal" }], "shape": { "type": "pane" }, "activeIndex": 0 }],
+        },
+    ]);
+    let sets = parse_collapsed_sets(&saved);
+    assert_eq!(
+        sets.iter().map(|set| set.id.as_str()).collect::<Vec<_>>(),
+        ["named", "plain", "blank"]
+    );
+    assert!(sets[0].pinned);
+    assert_eq!(sets[0].name.as_deref(), Some("deploy"));
+    assert_eq!(sets[0].updated_at, Some(9));
+    assert!(!sets[1].pinned);
+    assert_eq!(sets[1].name, None);
+    assert_eq!(sets[1].updated_at, None);
+    assert_eq!(sets[2].name, None);
+}
+
+#[test]
+fn default_sets_keep_the_legacy_serialized_shape() {
+    let legacy = json!([{
+        "id": "old",
+        "collapsedAt": 1,
+        "groups": [{
+            "id": "g",
+            "tabs": [{ "title": "a", "type": "terminal" }],
+            "contentKeys": [null],
+            "shape": { "type": "pane" },
+            "activeIndex": 0,
+        }],
+    }]);
+    let sets = parse_collapsed_sets(&legacy);
+    assert_eq!(serde_json::to_value(&sets).expect("sets serialize"), legacy);
+
+    let mut rich = parsed_single("rich");
+    rich.pinned = true;
+    rich.name = Some("ops".to_owned());
+    rich.updated_at = Some(42);
+    let value = serde_json::to_value(&[rich]).expect("set serializes");
+    assert_eq!(value[0]["pinned"], true);
+    assert_eq!(value[0]["name"], "ops");
+    assert_eq!(value[0]["updatedAt"], 42);
+}
+
+fn parsed_single(id: &str) -> CollapsedSet {
+    let saved = json!([{
+        "id": id,
+        "collapsedAt": 1,
+        "groups": [{
+            "id": "g",
+            "tabs": [{ "title": "a", "type": "terminal" }],
+            "shape": { "type": "pane" },
+            "activeIndex": 0,
+        }],
+    }]);
+    parse_collapsed_sets(&saved).remove(0)
+}
+
+#[test]
+fn adding_a_set_places_it_at_the_top_of_its_section() {
+    let sets = [pinned(set("pinned-old", &["a"])), set("plain-old", &["b"])];
+    let added_pinned = add_collapsed_set(&sets, pinned(set("pinned-new", &["c"])));
+    assert_eq!(
+        added_pinned
+            .iter()
+            .map(|set| set.id.as_str())
+            .collect::<Vec<_>>(),
+        ["pinned-new", "pinned-old", "plain-old"]
+    );
+    let added_plain = add_collapsed_set(&sets, set("plain-new", &["d"]));
+    assert_eq!(
+        added_plain
+            .iter()
+            .map(|set| set.id.as_str())
+            .collect::<Vec<_>>(),
+        ["pinned-old", "plain-new", "plain-old"]
+    );
+}
+
+#[test]
+fn toggling_pin_moves_sets_between_sections_and_records_the_time() {
+    let sets = [set("a", &["x"]), set("b", &["y"])];
+    let toggled = toggle_pin_collapsed_set(&sets, "b", 50);
+    assert_eq!(
+        toggled
+            .iter()
+            .map(|set| set.id.as_str())
+            .collect::<Vec<_>>(),
+        ["b", "a"]
+    );
+    assert!(toggled[0].pinned);
+    assert_eq!(toggled[0].updated_at, Some(50));
+    assert_eq!(toggled[1].updated_at, None);
+
+    let unpinned = toggle_pin_collapsed_set(&toggled, "b", 60);
+    assert_eq!(
+        unpinned
+            .iter()
+            .map(|set| set.id.as_str())
+            .collect::<Vec<_>>(),
+        ["b", "a"]
+    );
+    assert!(!unpinned[0].pinned);
+    assert_eq!(unpinned[0].updated_at, Some(60));
+}
+
+#[test]
+fn renaming_trims_and_clears_blank_names_and_records_the_time() {
+    let sets = [set("a", &["x"])];
+    let renamed = rename_collapsed_set(&sets, "a", Some("  ops  "), 70);
+    assert_eq!(renamed[0].name.as_deref(), Some("ops"));
+    assert_eq!(renamed[0].updated_at, Some(70));
+
+    let cleared = rename_collapsed_set(&renamed, "a", Some("   "), 80);
+    assert_eq!(cleared[0].name, None);
+    assert_eq!(cleared[0].updated_at, Some(80));
+    assert_eq!(cleared[0].collapsed_at, 1);
+
+    let removed = rename_collapsed_set(&cleared, "a", None, 90);
+    assert_eq!(removed[0].name, None);
+    assert_eq!(removed[0].updated_at, Some(90));
+}
+
+#[test]
+fn clearing_keeps_only_pinned_sets_and_reports_whether_any_are_unpinned() {
+    let sets = [pinned(set("p", &["a"])), set("u", &["b"])];
+    assert!(has_unpinned_collapsed_sets(&sets));
+    let kept = clear_unpinned_collapsed_sets(&sets);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].id, "p");
+    assert!(!has_unpinned_collapsed_sets(&kept));
+    assert!(!has_unpinned_collapsed_sets(&[]));
+}
+
+#[test]
+fn effective_update_time_falls_back_to_collapse_time() {
+    let plain = set("a", &["x"]);
+    assert_eq!(effective_updated_at(&plain), 1);
+    let mut updated = plain;
+    updated.updated_at = Some(99);
+    assert_eq!(effective_updated_at(&updated), 99);
+}
+
+#[test]
+fn sorting_is_a_stable_partition() {
+    let sorted = sort_collapsed_sets(vec![
+        set("u1", &["a"]),
+        pinned(set("p1", &["b"])),
+        set("u2", &["c"]),
+        pinned(set("p2", &["d"])),
+    ]);
+    assert_eq!(
+        sorted.iter().map(|set| set.id.as_str()).collect::<Vec<_>>(),
+        ["p1", "p2", "u1", "u2"]
     );
 }

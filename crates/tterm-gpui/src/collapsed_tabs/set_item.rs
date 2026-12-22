@@ -19,7 +19,8 @@ use tterm_core::workspace::tab_icons::{
     TabIconConfig, TabIconStyle, has_local_badge, resolve_tab_icon,
 };
 use tterm_core::workspace::tabs_state::reopen::history::ClosedTab;
-use tterm_ui::components::icons::{ROTATE_CCW, TRASH_2, X, icon};
+use tterm_ui::components::icons::{CHECK, PENCIL, ROTATE_CCW, STAR, TRASH_2, X, icon};
+use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::Colors;
@@ -30,6 +31,16 @@ use super::CollapsedTabsView;
 pub const COLLAPSED_SET_RESTORE_PREFIX: &str = "collapsed-set-restore-";
 /// One set's Delete button, followed by the set's id.
 pub const COLLAPSED_SET_DELETE_PREFIX: &str = "collapsed-set-delete-";
+/// One set's pin toggle button, followed by the set's id.
+pub const COLLAPSED_SET_PIN_PREFIX: &str = "collapsed-set-pin-";
+/// One set's rename button, followed by the set's id.
+pub const COLLAPSED_SET_RENAME_PREFIX: &str = "collapsed-set-rename-";
+/// The field shown while a set is being renamed inline.
+pub const COLLAPSED_SET_RENAME_INPUT_ID: &str = "collapsed-set-rename-input";
+/// The button that commits an inline rename.
+pub const COLLAPSED_SET_RENAME_CONFIRM_ID: &str = "collapsed-set-rename-confirm";
+/// The button that cancels an inline rename.
+pub const COLLAPSED_SET_RENAME_CANCEL_ID: &str = "collapsed-set-rename-cancel";
 /// One group's row container, followed by the group's id.
 pub const COLLAPSED_GROUP_ROW_PREFIX: &str = "collapsed-group-row-";
 /// One group's restore button, followed by the group's id.
@@ -76,8 +87,16 @@ impl CollapsedTabsView {
         section.into_any_element()
     }
 
-    /// The `3 tabs · 08-14 09:30` heading with Restore All and Delete.
+    /// The set's heading with its pin, rename, Restore All and Delete
+    /// controls, or the inline rename field while it is open.
     fn set_header(&self, set: &CollapsedSet, now: i64, cx: &Context<Self>) -> Div {
+        if self
+            .renaming
+            .as_ref()
+            .is_some_and(|renaming| renaming.set_id == set.id)
+        {
+            return self.rename_header(cx);
+        }
         let colors = self.theme.colors;
         div()
             .flex()
@@ -95,8 +114,148 @@ impl CollapsedTabsView {
                     .text_color(hsla(colors.muted_foreground, 1.0))
                     .child(self.set_title(set, now, cx)),
             )
+            .child(self.pin_set_button(set, cx))
+            .child(self.rename_set_button(set, cx))
             .child(self.restore_all_button(set, cx))
             .child(self.delete_set_button(set, cx))
+    }
+
+    /// The inline rename field with its confirm and cancel buttons.
+    fn rename_header(&self, cx: &Context<Self>) -> Div {
+        let colors = self.theme.colors;
+        let Some(renaming) = self.renaming.as_ref() else {
+            return div();
+        };
+        let confirm_label = self.text(cx, keys::COMMON_SAVE);
+        let cancel_label = self.text(cx, keys::COMMON_CANCEL);
+        let field = div()
+            .id(COLLAPSED_SET_RENAME_INPUT_ID)
+            .debug_selector(|| COLLAPSED_SET_RENAME_INPUT_ID.to_string())
+            .flex_1()
+            .min_w(px(0.0))
+            .child(input(
+                &renaming.input,
+                InputOptions {
+                    theme: Some(self.theme),
+                    height: 26.0,
+                    padding_right: 8.0,
+                    ..InputOptions::default()
+                },
+            ));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .px(px(8.0))
+            .pb(px(4.0))
+            .child(field)
+            .child(
+                div()
+                    .id(COLLAPSED_SET_RENAME_CONFIRM_ID)
+                    .debug_selector(|| COLLAPSED_SET_RENAME_CONFIRM_ID.to_string())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(ROW_BUTTON_SIZE))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label(confirm_label)
+                    .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+                    .on_click(cx.listener(|this, _, window, cx| this.commit_rename(window, cx)))
+                    .child(icon(CHECK, hsla(colors.foreground, 1.0), ACTION_ICON_SIZE)),
+            )
+            .child(
+                div()
+                    .id(COLLAPSED_SET_RENAME_CANCEL_ID)
+                    .debug_selector(|| COLLAPSED_SET_RENAME_CANCEL_ID.to_string())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(ROW_BUTTON_SIZE))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label(cancel_label)
+                    .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+                    .on_click(cx.listener(|this, _, window, cx| this.cancel_rename(window, cx)))
+                    .child(icon(
+                        X,
+                        hsla(colors.muted_foreground, 1.0),
+                        ACTION_ICON_SIZE,
+                    )),
+            )
+    }
+
+    /// The star button that pins or unpins one set.
+    fn pin_set_button(&self, set: &CollapsedSet, cx: &Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let key = if set.pinned {
+            keys::collapsed_tabs::UNPIN_SET
+        } else {
+            keys::collapsed_tabs::PIN_SET
+        };
+        let label = self.text(cx, key);
+        let tooltip = label.clone();
+        let selector = format!("{COLLAPSED_SET_PIN_PREFIX}{}", set.id);
+        let set_id = set.id.clone();
+        let color = if set.pinned {
+            colors.primary
+        } else {
+            colors.muted_foreground
+        };
+        div()
+            .id(selector.clone())
+            .debug_selector(move || selector.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(ROW_BUTTON_SIZE))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label)
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let hook = this.hooks.on_toggle_pin_set.clone();
+                hook(set_id.clone(), window, cx);
+            }))
+            .child(icon(STAR, hsla(color, 1.0), ACTION_ICON_SIZE))
+    }
+
+    /// The pencil button that opens the set's inline rename field.
+    fn rename_set_button(&self, set: &CollapsedSet, cx: &Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let label = self.text(cx, keys::collapsed_tabs::RENAME_SET);
+        let tooltip = label.clone();
+        let selector = format!("{COLLAPSED_SET_RENAME_PREFIX}{}", set.id);
+        let set_id = set.id.clone();
+        div()
+            .id(selector.clone())
+            .debug_selector(move || selector.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(ROW_BUTTON_SIZE))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label)
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.start_rename(&set_id, window, cx);
+            }))
+            .child(icon(
+                PENCIL,
+                hsla(colors.muted_foreground, 1.0),
+                ACTION_ICON_SIZE,
+            ))
     }
 
     /// The ghost button that opens every group of one set.

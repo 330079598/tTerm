@@ -50,6 +50,17 @@ pub struct CollapsedSet {
     pub collapsed_at: i64,
     /// The tabs of the bar put away, in tab-bar order.
     pub groups: Vec<CollapsedGroup>,
+    /// Whether restoring the set keeps it in the list and keeps its content
+    /// for another restore.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// The user's name for the set, absent when it shows its timestamp title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// When the set was last pinned or renamed, in milliseconds since the Unix
+    /// epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
 }
 
 /// The tabs of the bar that hold a session, the ones collapsing all of them
@@ -135,6 +146,9 @@ pub fn collapsed_set_of(
         id: create_id(),
         collapsed_at: now,
         groups: collapsed,
+        pinned: false,
+        name: None,
+        updated_at: None,
     })
 }
 
@@ -149,8 +163,88 @@ pub fn collapsed_group_layout(group: &CollapsedGroup) -> ClosedLayout {
 }
 
 /// The sets with `set` added, the newest first as the panel lists them.
+///
+/// Pinned sets stay ahead of unpinned ones: a new pinned set lands first in
+/// the pinned section and a new unpinned one lands first in the unpinned
+/// section.
 pub fn add_collapsed_set(sets: &[CollapsedSet], set: CollapsedSet) -> Vec<CollapsedSet> {
-    std::iter::once(set).chain(sets.iter().cloned()).collect()
+    let (mut pinned, mut unpinned): (Vec<_>, Vec<_>) =
+        sets.iter().cloned().partition(|set| set.pinned);
+    if set.pinned {
+        pinned.insert(0, set);
+    } else {
+        unpinned.insert(0, set);
+    }
+    pinned.extend(unpinned);
+    pinned
+}
+
+/// Orders sets with the pinned ones first, keeping the relative order inside
+/// each section.
+pub fn sort_collapsed_sets(sets: Vec<CollapsedSet>) -> Vec<CollapsedSet> {
+    let (mut pinned, unpinned): (Vec<_>, Vec<_>) = sets.into_iter().partition(|set| set.pinned);
+    pinned.extend(unpinned);
+    pinned
+}
+
+/// Toggles whether the set `set_id` is pinned and records the change time.
+pub fn toggle_pin_collapsed_set(
+    sets: &[CollapsedSet],
+    set_id: &str,
+    now: i64,
+) -> Vec<CollapsedSet> {
+    let toggled = sets
+        .iter()
+        .map(|set| {
+            if set.id != set_id {
+                return set.clone();
+            }
+            let mut next = set.clone();
+            next.pinned = !next.pinned;
+            next.updated_at = Some(now);
+            next
+        })
+        .collect::<Vec<_>>();
+    sort_collapsed_sets(toggled)
+}
+
+/// Renames the set `set_id`, clearing the name when it is blank or absent.
+pub fn rename_collapsed_set(
+    sets: &[CollapsedSet],
+    set_id: &str,
+    name: Option<&str>,
+    now: i64,
+) -> Vec<CollapsedSet> {
+    let normalized = name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    sets.iter()
+        .map(|set| {
+            if set.id != set_id {
+                return set.clone();
+            }
+            let mut next = set.clone();
+            next.name = normalized.clone();
+            next.updated_at = Some(now);
+            next
+        })
+        .collect()
+}
+
+/// The sets without the unpinned ones, keeping every pinned set.
+pub fn clear_unpinned_collapsed_sets(sets: &[CollapsedSet]) -> Vec<CollapsedSet> {
+    sets.iter().filter(|set| set.pinned).cloned().collect()
+}
+
+/// Whether any set is unpinned and would be dropped by Clear All.
+pub fn has_unpinned_collapsed_sets(sets: &[CollapsedSet]) -> bool {
+    sets.iter().any(|set| !set.pinned)
+}
+
+/// When a set changed last, falling back to when it was collapsed.
+pub fn effective_updated_at(set: &CollapsedSet) -> i64 {
+    set.updated_at.unwrap_or(set.collapsed_at)
 }
 
 /// The sets without the set `set_id`.
@@ -193,11 +287,13 @@ pub fn parse_collapsed_sets(value: &Value) -> Vec<CollapsedSet> {
     let Some(entries) = value.as_array() else {
         return Vec::new();
     };
-    entries
-        .iter()
-        .filter_map(parse_set)
-        .filter(|set| !set.groups.is_empty())
-        .collect()
+    sort_collapsed_sets(
+        entries
+            .iter()
+            .filter_map(parse_set)
+            .filter(|set| !set.groups.is_empty())
+            .collect(),
+    )
 }
 
 /// Counts the sessions across all sets, including split panes.
@@ -277,10 +373,27 @@ fn parse_set(entry: &Value) -> Option<CollapsedSet> {
         .iter()
         .filter_map(parse_group)
         .collect::<Vec<_>>();
+    let pinned = entry
+        .get("pinned")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    let updated_at = entry
+        .get("updatedAt")
+        .and_then(Value::as_f64)
+        .map(|value| value as i64);
     Some(CollapsedSet {
         id,
         collapsed_at,
         groups,
+        pinned,
+        name,
+        updated_at,
     })
 }
 

@@ -28,11 +28,13 @@ use super::split_state::Edge;
 use super::tab_context_menu::{TabMenuState, TabMenuTarget, actions};
 use super::tunnel_page::OPEN_BUTTON_ID as TUNNEL_PAGE_OPEN_BUTTON_ID;
 use crate::collapsed_tabs::panel::{
-    COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_PANEL_ID,
+    COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLEAR_ALL_ID, COLLAPSED_TABS_COLLAPSE_ALL_ID,
+    COLLAPSED_TABS_PANEL_ID,
 };
 use crate::collapsed_tabs::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX, COLLAPSED_SET_DELETE_PREFIX,
-    COLLAPSED_SET_RESTORE_PREFIX,
+    COLLAPSED_SET_PIN_PREFIX, COLLAPSED_SET_RENAME_CONFIRM_ID, COLLAPSED_SET_RENAME_INPUT_ID,
+    COLLAPSED_SET_RENAME_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
 };
 use crate::collapsed_tabs::trigger::COLLAPSED_TABS_TRIGGER_ID;
 use crate::terminal_demo::command::TabLaunch;
@@ -194,6 +196,10 @@ impl Harness<'_> {
 
     fn stored_content_keys(&mut self) -> Vec<String> {
         self.read(|workspace, _| workspace.collapsed_stored_content_keys())
+    }
+
+    fn stored_sets(&mut self) -> Vec<CollapsedSet> {
+        self.read(|workspace, _| workspace.collapsed_stored_sets())
     }
 
     /// Right-clicks the card of `tab` and clicks the menu row `action` names.
@@ -704,5 +710,227 @@ fn clicking_the_drag_region_keeps_the_panel_open_and_the_backdrop_closes_it(
     assert!(
         !harness.shown(COLLAPSED_TABS_PANEL_ID),
         "clicking another part of the backdrop closes the panel"
+    );
+}
+
+#[gpui_kit::test]
+fn restoring_a_pinned_set_keeps_it_and_replays_scrollback_again(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let active = harness.restorable_tab();
+    harness.write(active, "pinned-marker\r\n");
+    harness.update(|workspace, window, cx| workspace.collapse_tab(active, window, cx));
+    let set = harness.sets()[0].clone();
+    let keys = harness.stored_content_keys();
+    assert_eq!(keys.len(), 1);
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(&format!("{COLLAPSED_SET_PIN_PREFIX}{}", set.id)));
+    assert!(harness.wait_until("the set to be pinned", |harness| {
+        harness.sets().first().is_some_and(|set| set.pinned)
+    }));
+
+    let before = harness.tab_ids();
+    assert!(harness.click(&format!("{COLLAPSED_SET_RESTORE_PREFIX}{}", set.id)));
+    assert!(harness.wait_until("the first pinned restore", |harness| {
+        harness.tab_count() == before.len() + 1
+    }));
+    assert_eq!(harness.sets().len(), 1, "the pinned set stays listed");
+    assert_eq!(harness.sets()[0].id, set.id);
+    assert_eq!(
+        harness.stored_content_keys(),
+        keys,
+        "the pinned set keeps its scrollback after one restore"
+    );
+    let reopened = harness
+        .tab_ids()
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .expect("the reopened card");
+    assert!(
+        harness.model_text(reopened).contains("pinned-marker"),
+        "the first restore replays the saved scrollback"
+    );
+
+    assert!(harness.click(&format!("{COLLAPSED_SET_RESTORE_PREFIX}{}", set.id)));
+    assert!(harness.wait_until("the second pinned restore", |harness| {
+        harness.tab_count() == before.len() + 2
+    }));
+    assert_eq!(harness.sets().len(), 1, "the pinned set stays listed again");
+    assert_eq!(
+        harness.stored_content_keys(),
+        keys,
+        "the pinned set still keeps its scrollback for later restores"
+    );
+    let second = harness
+        .tab_ids()
+        .into_iter()
+        .find(|id| !before.contains(id) && *id != reopened)
+        .expect("the second reopened card");
+    assert!(
+        harness.model_text(second).contains("pinned-marker"),
+        "the second restore replays the same saved scrollback"
+    );
+}
+
+#[gpui_kit::test]
+fn restoring_a_group_in_a_pinned_set_keeps_the_group_and_its_scrollback(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let active = harness.restorable_tab();
+    harness.write(active, "group-marker\r\n");
+    harness.update(|workspace, window, cx| workspace.collapse_tab(active, window, cx));
+    let set = harness.sets()[0].clone();
+    let group = set.groups[0].id.clone();
+    let keys = harness.stored_content_keys();
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(&format!("{COLLAPSED_SET_PIN_PREFIX}{}", set.id)));
+    assert!(harness.wait_until("the set to be pinned", |harness| {
+        harness.sets().first().is_some_and(|set| set.pinned)
+    }));
+    let before = harness.tab_ids();
+    assert!(harness.click(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}{group}")));
+    assert!(harness.wait_until("the first group restore", |harness| {
+        harness.tab_count() == before.len() + 1
+    }));
+    assert_eq!(harness.sets().len(), 1);
+    assert_eq!(harness.sets()[0].groups.len(), 1);
+    assert_eq!(harness.stored_content_keys(), keys);
+    let reopened = harness
+        .tab_ids()
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .expect("the reopened card");
+    assert!(harness.model_text(reopened).contains("group-marker"));
+
+    assert!(harness.click(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}{group}")));
+    assert!(harness.wait_until("the second group restore", |harness| {
+        harness.tab_count() == before.len() + 2
+    }));
+    assert_eq!(harness.sets()[0].groups.len(), 1);
+    assert_eq!(harness.stored_content_keys(), keys);
+    let second = harness
+        .tab_ids()
+        .into_iter()
+        .find(|id| !before.contains(id) && *id != reopened)
+        .expect("the second reopened card");
+    assert!(harness.model_text(second).contains("group-marker"));
+}
+
+#[gpui_kit::test]
+fn clear_all_prunes_unpinned_sets_and_keeps_pinned_ones_with_their_scrollback(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = harness(cx);
+    let first = harness.restorable_tab();
+    harness.write(first, "keep-marker\r\n");
+    harness.update(|workspace, window, cx| workspace.collapse_tab(first, window, cx));
+    let pinned_set = harness.sets()[0].clone();
+
+    let second = harness.restorable_tab();
+    harness.write(second, "drop-marker\r\n");
+    harness.update(|workspace, window, cx| workspace.collapse_tab(second, window, cx));
+    assert_eq!(harness.sets().len(), 2);
+    let unpinned_set = harness.sets()[0].clone();
+    assert_eq!(harness.stored_content_keys().len(), 2);
+    let pinned_key = pinned_set.groups[0].content_keys[0]
+        .clone()
+        .expect("the pinned set names its content");
+    let unpinned_key = unpinned_set.groups[0].content_keys[0]
+        .clone()
+        .expect("the unpinned set names its content");
+    assert_ne!(pinned_key, unpinned_key);
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(&format!("{COLLAPSED_SET_PIN_PREFIX}{}", pinned_set.id)));
+    assert!(
+        harness.wait_until("the older set to pin to the top", |harness| {
+            let sets = harness.sets();
+            sets.len() == 2 && sets[0].id == pinned_set.id && sets[0].pinned
+        })
+    );
+
+    assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert_eq!(harness.sets().len(), 2, "the first click only confirms");
+    assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert!(
+        harness.wait_until("Clear All to drop the unpinned set", |harness| {
+            let sets = harness.sets();
+            sets.len() == 1 && sets[0].id == pinned_set.id
+        })
+    );
+    assert_eq!(harness.stored_sets().len(), 1);
+    assert_eq!(harness.stored_content_keys(), vec![pinned_key]);
+    assert!(!harness.stored_content_keys().contains(&unpinned_key));
+}
+
+#[gpui_kit::test]
+fn renaming_a_set_updates_its_title_persists_and_clears_back_to_the_timestamp(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = harness(cx);
+    let active = harness.restorable_tab();
+    harness.write(active, "rename-marker\r\n");
+    harness.update(|workspace, window, cx| workspace.collapse_tab(active, window, cx));
+    let set = harness.sets()[0].clone();
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(&format!("{COLLAPSED_SET_RENAME_PREFIX}{}", set.id)));
+    assert!(harness.shown(COLLAPSED_SET_RENAME_INPUT_ID));
+    harness.visual.simulate_keystrokes("o p s enter");
+    harness.visual.run_until_parked();
+    assert!(harness.wait_until("the rename to persist", |harness| {
+        harness.sets()[0].name.as_deref() == Some("ops")
+    }));
+    assert_eq!(harness.stored_sets()[0].name.as_deref(), Some("ops"));
+
+    assert!(harness.click(&format!("{COLLAPSED_SET_RENAME_PREFIX}{}", set.id)));
+    harness.update(|workspace, window, cx| {
+        let view = workspace.ui.collapsed_tabs.view.clone();
+        view.update(cx, |view, cx| {
+            let input = view
+                .renaming
+                .as_ref()
+                .expect("the rename field is open")
+                .input
+                .clone();
+            input.update(cx, |state, cx| state.set_value("   ", window, cx));
+        });
+    });
+    assert!(harness.click(COLLAPSED_SET_RENAME_CONFIRM_ID));
+    assert!(
+        harness.wait_until("the cleared name to persist", |harness| {
+            harness.sets()[0].name.is_none()
+        })
+    );
+    assert_eq!(harness.stored_sets()[0].name, None);
+}
+
+#[gpui_kit::test]
+fn escape_cancels_a_rename_before_it_closes_the_panel(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let active = harness.restorable_tab();
+    harness.update(|workspace, window, cx| workspace.collapse_tab(active, window, cx));
+    let set = harness.sets()[0].clone();
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(&format!("{COLLAPSED_SET_RENAME_PREFIX}{}", set.id)));
+    assert!(harness.shown(COLLAPSED_SET_RENAME_INPUT_ID));
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.run_until_parked();
+    harness.render();
+    assert!(
+        harness.shown(COLLAPSED_TABS_PANEL_ID),
+        "the first Escape cancels the rename without closing the panel"
+    );
+    assert!(!harness.shown(COLLAPSED_SET_RENAME_INPUT_ID));
+    assert!(harness.sets()[0].name.is_none());
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.run_until_parked();
+    harness.render();
+    assert!(
+        !harness.shown(COLLAPSED_TABS_PANEL_ID),
+        "the second Escape closes the panel"
     );
 }

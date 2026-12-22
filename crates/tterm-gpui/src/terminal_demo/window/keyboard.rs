@@ -99,8 +99,20 @@ impl Prototype {
             }
             return;
         }
+        // A rename field in the collapsed-tabs panel owns every key while it
+        // is open: Escape cancels it and Enter commits it, and no other key
+        // may trigger a workspace shortcut behind the panel.
+        if self.collapsed_tabs_renaming(cx) {
+            if matches!(event.keystroke.key.as_str(), "escape" | "enter") {
+                self.handle_collapsed_tabs_key(event, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         // The collapsed-tabs panel occludes the window while it is open, so
-        // Escape closes it before any surface it covers sees the key.
+        // Escape disarms Clear All or closes it before any surface it covers
+        // sees the key.
         if event.keystroke.key == "escape" && self.dismiss_collapsed_tabs_overlay(window, cx) {
             window.prevent_default();
             cx.stop_propagation();

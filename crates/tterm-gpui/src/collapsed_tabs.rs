@@ -10,8 +10,9 @@
 use std::rc::Rc;
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Render, ScrollHandle, Window, div};
+use gpui_kit::{App, Context, Entity, FocusHandle, Render, ScrollHandle, Window, div};
 use tterm_core::config::tab_icons::TabIconConfig;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
@@ -41,6 +42,12 @@ pub type RestoreSetHook = Rc<dyn Fn(CollapsedSet, &mut Window, &mut App) + 'stat
 pub type DeleteGroupHook = Rc<dyn Fn(String, String, &mut Window, &mut App) + 'static>;
 /// Removes one set and every group it holds.
 pub type DeleteSetHook = Rc<dyn Fn(String, &mut Window, &mut App) + 'static>;
+/// Drops every unpinned set and its saved content.
+pub type ClearAllHook = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
+/// Flips whether one set is pinned, keeping its content for later restores.
+pub type TogglePinSetHook = Rc<dyn Fn(String, &mut Window, &mut App) + 'static>;
+/// Renames one set; `None` clears the name back to the timestamp title.
+pub type RenameSetHook = Rc<dyn Fn(String, Option<String>, &mut Window, &mut App) + 'static>;
 /// Returns the keyboard focus to the terminal once the panel closes.
 pub type CloseHook = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 
@@ -60,8 +67,21 @@ pub struct CollapsedTabsHooks {
     pub on_delete_group: DeleteGroupHook,
     /// Removes one set.
     pub on_delete_set: DeleteSetHook,
+    /// Removes every unpinned set.
+    pub on_clear_all: ClearAllHook,
+    /// Pins or unpins one set.
+    pub on_toggle_pin_set: TogglePinSetHook,
+    /// Renames one set.
+    pub on_rename_set: RenameSetHook,
     /// Runs after the panel closes. The hook must not update the panel again.
     pub on_close: Option<CloseHook>,
+}
+
+/// The set whose inline rename field is open, and that field's state.
+pub(super) struct RenamingSet {
+    pub(super) set_id: String,
+    pub(super) input: Entity<InputState>,
+    restore_focus: Option<FocusHandle>,
 }
 
 /// The title-bar collapsed-tabs button and its floating panel.
@@ -82,6 +102,10 @@ pub struct CollapsedTabsView {
     pub(super) hooks: CollapsedTabsHooks,
     /// Keeps the panel's scroll position across renders.
     pub(super) scroll: ScrollHandle,
+    /// Whether Clear All is waiting for a second click to confirm.
+    pub(super) confirm_clear: bool,
+    /// The set being renamed inline, if any.
+    pub(super) renaming: Option<RenamingSet>,
 }
 
 impl CollapsedTabsView {
@@ -102,6 +126,8 @@ impl CollapsedTabsView {
             tab_icons,
             hooks,
             scroll: ScrollHandle::new(),
+            confirm_clear: false,
+            renaming: None,
         }
     }
 
@@ -111,6 +137,14 @@ impl CollapsedTabsView {
             return;
         }
         self.sets = sets;
+        self.confirm_clear = false;
+        if self
+            .renaming
+            .as_ref()
+            .is_some_and(|renaming| !self.sets.iter().any(|set| set.id == renaming.set_id))
+        {
+            self.renaming = None;
+        }
         cx.notify();
     }
 
@@ -167,10 +201,95 @@ impl CollapsedTabsView {
             return;
         }
         self.open = false;
+        self.confirm_clear = false;
+        self.renaming = None;
         cx.notify();
         if let Some(hook) = self.hooks.on_close.clone() {
             hook(window, cx);
         }
+    }
+
+    /// Whether one set has its inline rename field open.
+    pub fn is_renaming(&self) -> bool {
+        self.renaming.is_some()
+    }
+
+    /// Whether Clear All is waiting for its second confirmation click.
+    pub fn confirm_clear_armed(&self) -> bool {
+        self.confirm_clear
+    }
+
+    /// Opens the inline rename field for the set `set_id`.
+    pub fn start_rename(&mut self, set_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(set) = self.sets.iter().find(|set| set.id == set_id) else {
+            return;
+        };
+        let initial = set.name.clone().unwrap_or_default();
+        let restore_focus = window.focused(cx);
+        let placeholder = self.text(cx, keys::collapsed_tabs::RENAME_PLACEHOLDER);
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        input.update(cx, |state, cx| {
+            state.set_value(initial, window, cx);
+            state.focus(window, cx);
+        });
+        self.confirm_clear = false;
+        self.renaming = Some(RenamingSet {
+            set_id: set_id.to_owned(),
+            input,
+            restore_focus,
+        });
+        cx.notify();
+    }
+
+    /// Closes the inline rename field without changing the set.
+    pub fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(renaming) = self.renaming.take() {
+            if let Some(focus) = renaming.restore_focus {
+                focus.focus(window, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Disarms Clear All without closing the panel.
+    pub fn disarm_clear(&mut self, cx: &mut Context<Self>) {
+        if self.confirm_clear {
+            self.confirm_clear = false;
+            cx.notify();
+        }
+    }
+
+    /// Handles Escape: it cancels a rename, disarms Clear All, or closes the
+    /// panel in that order.
+    pub fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.open {
+            return false;
+        }
+        if self.renaming.is_some() {
+            self.cancel_rename(window, cx);
+            return true;
+        }
+        if self.confirm_clear {
+            self.disarm_clear(cx);
+            return true;
+        }
+        self.close(window, cx);
+        true
+    }
+
+    /// Commits the inline rename field, clearing the name when it is blank.
+    pub fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(renaming) = self.renaming.take() else {
+            return;
+        };
+        let trimmed = renaming.input.read(cx).value().trim().to_owned();
+        let name = (!trimmed.is_empty()).then_some(trimmed);
+        if let Some(focus) = renaming.restore_focus {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+        let hook = self.hooks.on_rename_set.clone();
+        hook(renaming.set_id, name, window, cx);
     }
 
     /// Handles one key while the window routes it here.
@@ -183,11 +302,21 @@ impl CollapsedTabsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.open || event.keystroke.key.as_str() != "escape" {
+        if !self.open {
             return false;
         }
-        self.close(window, cx);
-        true
+        match event.keystroke.key.as_str() {
+            "escape" if self.renaming.is_some() => {
+                self.cancel_rename(window, cx);
+                true
+            }
+            "enter" if self.renaming.is_some() => {
+                self.commit_rename(window, cx);
+                true
+            }
+            "escape" => self.handle_escape(window, cx),
+            _ => false,
+        }
     }
 
     /// Translates one label in the window's current language.
@@ -221,8 +350,16 @@ impl CollapsedTabsView {
             })
     }
 
-    /// The `3 tabs · 08-14 09:30` heading of one set.
+    /// The `3 tabs · 08-14 09:30` heading of one set, or its name and count
+    /// when the user named it.
     pub(super) fn set_title(&self, set: &CollapsedSet, now: i64, cx: &Context<Self>) -> String {
+        if let Some(name) = set.name.as_deref() {
+            let arguments = [("name", ArgumentValue::Text(name))];
+            let request = TranslationRequest::new(keys::collapsed_tabs::SET_TITLE_NAMED)
+                .count(set.groups.len() as f64)
+                .arguments(&arguments);
+            return self.text_with(cx, request);
+        }
         let time = format_collapsed_at(set.collapsed_at, now);
         let arguments = [("time", ArgumentValue::Text(time.as_str()))];
         let request = TranslationRequest::new(keys::collapsed_tabs::SET_TITLE)
