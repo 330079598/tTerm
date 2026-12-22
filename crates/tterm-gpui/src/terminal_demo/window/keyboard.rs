@@ -6,7 +6,6 @@ use tterm_core::keymap::actions::KeymapActionId;
 
 use super::super::binding::scoped::ConnectionState;
 use super::Prototype;
-use super::picker::TabPicker;
 use super::split_state::{Edge, FOCUS_ACTIONS};
 use super::tab_close_guard::CloseKind;
 use super::terminal_font::FONT_ZOOM_STEP;
@@ -129,8 +128,10 @@ impl Prototype {
             cx.stop_propagation();
             return;
         }
-        // The launcher owns every key while its search field is open.
-        if matches!(self.picker, Some(TabPicker::Launcher(_))) {
+        // Either picker (the tab picker or the launcher search) owns the
+        // keyboard while it is open, so Escape and page or terminal shortcuts
+        // do not reach Settings, Port Forwarding, or the terminal behind it.
+        if self.picker.is_some() {
             return;
         }
         if self.tunnel_page_is_open() {

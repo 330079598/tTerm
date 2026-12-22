@@ -108,8 +108,11 @@ impl Prototype {
     /// The floating surfaces of the workspace, in paint order.
     ///
     /// The pages own the window while they are open, so the panes' own
-    /// surfaces are left out then. Every surface is a child of the window root
-    /// itself, so it covers the window rather than a box of its own.
+    /// surfaces are left out then. The tab-bar surfaces (`tab_context_menu` and
+    /// `picker_panel`) float above every tab, including the Settings and Port
+    /// Forwarding pages, so their actions still render while a page is open.
+    /// Every surface is a child of the window root itself, so it covers the
+    /// window rather than a box of its own.
     pub(super) fn workspace_overlays(
         &mut self,
         window: &mut Window,
@@ -120,12 +123,12 @@ impl Prototype {
         if let Some(menu) = self.ui.tab_context_menu.element() {
             overlays.push(menu.into_any_element());
         }
+        if let Some(picker) = self.picker_panel(window, cx) {
+            overlays.push(picker.into_any_element());
+        }
         if !page_open {
             if let Some(paste) = self.tabs.active().paste_controller.clone() {
                 overlays.push(paste.into_any_element());
-            }
-            if let Some(picker) = self.picker_panel(window, cx) {
-                overlays.push(picker.into_any_element());
             }
             overlays.push(self.ui.template_ui.clone().into_any_element());
             overlays.push(self.ui.saved_connections.clone().into_any_element());

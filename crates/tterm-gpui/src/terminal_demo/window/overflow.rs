@@ -97,6 +97,7 @@ impl TabViewport {
                 .child(
                     div()
                         .id("tabs-show-all")
+                        .debug_selector(|| "tabs-show-all".to_string())
                         .aria_label(label)
                         .w(px(ARROW_WIDTH))
                         .h(px(28.))

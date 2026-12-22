@@ -387,7 +387,13 @@ impl Prototype {
         let field = match self.picker.as_ref()? {
             TabPicker::Tabs { field, .. } => field.clone(),
             TabPicker::Launcher(panel) => {
-                return Some(div().absolute().inset_0().child(panel.clone()));
+                return Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .debug_selector(|| "launcher-search-panel".to_string())
+                        .child(panel.clone()),
+                );
             }
         };
         let query = field.read(cx).value();
@@ -480,6 +486,7 @@ impl Prototype {
             .max(px(8.));
         let panel = div()
             .id("tab-picker-panel")
+            .debug_selector(|| "tab-picker-panel".to_string())
             .absolute()
             .top(px(40.))
             .left(left)

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    App, Focusable as _, InputEvent as _, MouseButton, TestAppContext, VisualTestContext,
+    App, Focusable as _, InputEvent as _, MouseButton, TestAppContext, VisualTestContext, px, size,
 };
 use tterm_core::config::AppConfig;
 use tterm_core::core::session::types::PtyConnectionOptions;
@@ -235,6 +235,39 @@ impl Harness<'_> {
         self.render();
     }
 
+    /// Renders until `id` is laid out, since the strip only learns that it
+    /// overflows during the prepaint of the first frame after a resize.
+    fn wait_shown(&mut self, id: &str) -> bool {
+        for _ in 0..8 {
+            self.visual.run_until_parked();
+            if self.shown(id) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Opens the launcher search through the plus menu's search entry.
+    fn open_launcher_search(&mut self) {
+        assert!(self.click("new-shell-menu"), "the plus menu opens");
+        let index = self
+            .visual
+            .update(|window, _| {
+                (0..64usize).find(|&index| {
+                    window
+                        .within("popup-menu")
+                        .try_find(index)
+                        .and_then(|choice| choice.label().map(str::to_string))
+                        .as_deref()
+                        == Some("Search by name, host, username, or group")
+                })
+            })
+            .expect("the plus menu offers the launcher search");
+        self.visual
+            .update(|window, cx| window.within("popup-menu").click(index, cx));
+        self.render();
+    }
+
     /// Adds a session card without going through the shell launcher and
     /// leaves the tab that had the keyboard in front again.
     fn add_tab(&mut self) -> usize {
@@ -432,7 +465,8 @@ fn selecting_a_row_from_the_picker_activates_that_tab(cx: &mut TestAppContext) {
 
     harness.open_picker();
     assert!(harness.shown(&format!("tab-picker-card-1-{first}")));
-    assert!(harness.click(&format!("tab-picker-card-1-{first}")));
+    let row = format!("tab-picker-card-1-{first}");
+    assert!(harness.click(&row));
     assert!(!harness.picker_open(), "a row dismisses the picker");
     assert_eq!(harness.front_tab(), FrontTab::Session(first));
     assert!(harness.session_focused(first));
@@ -507,12 +541,137 @@ fn dismissing_the_picker_while_the_editor_loads_focuses_its_tab(cx: &mut TestApp
 fn dismissing_the_picker_over_settings_returns_to_the_page_search(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
     harness.update(|workspace, window, cx| workspace.open_settings(window, cx));
-    harness.update(|workspace, window, cx| {
-        workspace.open_picker(window, cx);
-        workspace.dismiss_picker(window, cx);
-    });
+    harness.open_picker();
+    assert!(
+        harness.shown("tab-picker-panel"),
+        "the picker renders above the settings page"
+    );
+    harness.press("escape");
     assert!(!harness.picker_open());
+    assert!(!harness.shown("tab-picker-panel"));
+    assert!(
+        harness.read(|workspace, _| workspace.settings_is_open()),
+        "Escape closes the picker, not the settings page"
+    );
     assert!(harness.settings_search_focused());
+}
+
+#[gpui_kit::test]
+fn escape_dismisses_the_picker_over_port_forwarding_without_leaving_it(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    harness.update(|workspace, window, cx| workspace.open_tunnel_page(window, cx));
+    harness.open_picker();
+    assert!(harness.shown("tab-picker-panel"));
+    harness.press("escape");
+    assert!(!harness.picker_open());
+    assert!(!harness.shown("tab-picker-panel"));
+    assert!(
+        harness.read(|workspace, _| workspace.tunnel_page_is_open()),
+        "Escape closes the picker, not the Port Forwarding page"
+    );
+}
+
+#[gpui_kit::test]
+fn tabs_show_all_opens_the_picker_over_settings_and_selects_a_session(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    harness.visual.simulate_resize(size(px(800.0), px(640.0)));
+    let first = harness.read(|workspace, _| workspace.tabs.active_id());
+    for _ in 0..8 {
+        harness.add_tab();
+    }
+    harness.update(|workspace, window, cx| workspace.open_settings(window, cx));
+    assert!(harness.wait_shown("tabs-show-all"), "the strip overflows");
+    assert!(harness.click("tabs-show-all"));
+    assert!(
+        harness.shown("tab-picker-panel"),
+        "the picker renders above the settings page"
+    );
+    let row = format!("tab-picker-card-1-{first}");
+    assert!(harness.click(&row));
+    assert!(!harness.picker_open(), "a row dismisses the picker");
+    assert!(
+        !harness.read(|workspace, _| workspace.settings_is_open()),
+        "selecting a session leaves the settings page"
+    );
+    assert_eq!(harness.front_tab(), FrontTab::Session(first));
+    assert!(harness.session_focused(first));
+}
+
+#[gpui_kit::test]
+fn tabs_show_all_opens_the_picker_over_port_forwarding_and_leaves_the_page(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = harness(cx);
+    harness.visual.simulate_resize(size(px(800.0), px(640.0)));
+    let first = harness.read(|workspace, _| workspace.tabs.active_id());
+    for _ in 0..8 {
+        harness.add_tab();
+    }
+    harness.update(|workspace, window, cx| {
+        workspace.open_settings(window, cx);
+        workspace.open_tunnel_page(window, cx);
+    });
+    assert!(harness.wait_shown("tabs-show-all"), "the strip overflows");
+    let session_count = harness.read(|workspace, _| workspace.tabs.len());
+    let settings_row = format!("tab-picker-card-{}-settings", session_count + 2);
+
+    assert!(harness.click("tabs-show-all"));
+    assert!(harness.shown("tab-picker-panel"));
+    assert!(harness.shown(&settings_row));
+    assert!(harness.click(&settings_row));
+    assert!(!harness.picker_open(), "a row dismisses the picker");
+    assert!(
+        harness.read(|workspace, _| workspace.settings_is_open()),
+        "the settings row activates the settings page"
+    );
+    assert!(harness.read(|workspace, _| !workspace.tunnel_page_is_open()));
+
+    harness.update(|workspace, window, cx| workspace.open_tunnel_page(window, cx));
+    assert!(harness.click("tabs-show-all"));
+    assert!(harness.shown("tab-picker-panel"));
+    assert!(harness.click(&format!("tab-picker-card-1-{first}")));
+    assert!(!harness.picker_open());
+    assert!(harness.read(|workspace, _| !workspace.tunnel_page_is_open()));
+    assert_eq!(harness.front_tab(), FrontTab::Session(first));
+    assert!(harness.session_focused(first));
+}
+
+#[gpui_kit::test]
+fn launcher_search_renders_over_settings_and_escape_keeps_the_page(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    harness.update(|workspace, window, cx| workspace.open_settings(window, cx));
+    harness.open_launcher_search();
+    assert!(harness.picker_open());
+    assert!(
+        harness.shown("launcher-search-panel"),
+        "the launcher search renders above the settings page"
+    );
+    harness.press("escape");
+    assert!(!harness.picker_open());
+    assert!(!harness.shown("launcher-search-panel"));
+    assert!(
+        harness.read(|workspace, _| workspace.settings_is_open()),
+        "Escape closes the launcher search, not the settings page"
+    );
+}
+
+#[gpui_kit::test]
+fn launcher_search_renders_over_port_forwarding_and_escape_keeps_the_page(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    harness.update(|workspace, window, cx| workspace.open_tunnel_page(window, cx));
+    harness.open_launcher_search();
+    assert!(harness.picker_open());
+    assert!(
+        harness.shown("launcher-search-panel"),
+        "the launcher search renders above the Port Forwarding page"
+    );
+    harness.press("escape");
+    assert!(!harness.picker_open());
+    assert!(!harness.shown("launcher-search-panel"));
+    assert!(
+        harness.read(|workspace, _| workspace.tunnel_page_is_open()),
+        "Escape closes the launcher search, not the Port Forwarding page"
+    );
 }
 
 #[gpui_kit::test]
