@@ -378,6 +378,9 @@ impl SettingsPage {
             if self.dismiss_profile_groups_dialog(window, cx) {
                 return true;
             }
+            if self.dismiss_data_migration_dialog(cx) {
+                return true;
+            }
             if self.dismiss_security_dialog(window, cx) {
                 return true;
             }

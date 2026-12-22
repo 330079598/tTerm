@@ -70,12 +70,15 @@ pub(super) fn render(
         .children(page.notice(cx))
         .children(verification)
         .child(body);
-    let modal = page.confirmation_modal(cx);
-    let mut root = div().relative().size_full().child(content);
-    if modal.is_some() {
-        root = root.capture_key_down(cx.listener(DataMigrationSetting::confirmation_key));
-    }
-    root.children(modal).into_any_element()
+    content.into_any_element()
+}
+
+/// The confirmation modal the settings page mounts above its scroll view.
+pub(super) fn dialog(
+    page: &mut DataMigrationSetting,
+    cx: &mut Context<DataMigrationSetting>,
+) -> Option<AnyElement> {
+    page.confirmation_modal(cx)
 }
 
 impl DataMigrationSetting {

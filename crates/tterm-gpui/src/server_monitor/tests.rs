@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    App, AppContext as _, Bounds, Entity, TestAppContext, VisualTestContext, point, px, size,
+    App, AppContext as _, Bounds, Entity, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use tterm_core::config::monitor_metrics::MonitorMetricId;
 use tterm_core::events::ssh::LinuxDistributionInfo;
@@ -37,8 +38,8 @@ use super::bar::{
 use super::charts;
 use super::panel::{
     MAX_PANEL_HEIGHT, MIN_PANEL_HEIGHT, MonitorTab, PANEL_BODY_ID, PANEL_COLLAPSE_ID, PANEL_CPU_ID,
-    PANEL_DISK_ID, PANEL_HEADER_ID, PANEL_ID, PANEL_MEMORY_ID, PANEL_NETWORK_ID, PANEL_OVERVIEW_ID,
-    format_total,
+    PANEL_DISK_ID, PANEL_DISK_LIST_ID, PANEL_HEADER_ID, PANEL_ID, PANEL_MEMORY_ID,
+    PANEL_NETWORK_ID, PANEL_OVERVIEW_ID, format_total,
 };
 use super::state::{MonitorState, MonitorStatus, SampleOutcome, clamp_refresh_interval_ms};
 use super::{
@@ -1100,5 +1101,58 @@ fn the_panel_header_sits_above_a_scrolling_body(cx: &mut TestAppContext) {
         f32::from(body.origin.y) + f32::from(body.size.height)
             <= f32::from(panel.origin.y) + f32::from(panel.size.height) + 0.5,
         "the body is clipped by the panel's shortest height instead of overflowing it"
+    );
+}
+
+#[gpui_kit::test]
+fn the_disk_tab_scrolls_its_list_when_the_panel_is_short(cx: &mut TestAppContext) {
+    let mut snapshot = first_linux_snapshot();
+    snapshot.disks = (0..12)
+        .map(|index| disk(&format!("/data{index}"), 40.0 + index as f64))
+        .collect();
+    snapshot.disk = Some(snapshot.disks[0].clone());
+    let backend = MockMonitor::new(vec![Ok(snapshot)]);
+    let copies = Rc::new(RefCell::new(Vec::new()));
+    let init = view_init(
+        Arc::clone(&backend),
+        config(&["disk"]),
+        true,
+        true,
+        true,
+        Some(copy_hook_for(&copies)),
+    );
+    let mut harness = Harness::new(cx, init, Arc::clone(&backend));
+    harness.pump();
+    assert!(harness.click(BAR_TOGGLE_ID));
+    assert!(harness.click(MonitorTab::Disk.debug_id()));
+    assert_eq!(harness.read(|view| view.active_tab), MonitorTab::Disk);
+    harness.update(|view, cx| view.set_panel_height(10.0, cx));
+
+    let body = harness
+        .bounds(PANEL_BODY_ID)
+        .expect("the panel body is drawn");
+    let list_before = harness
+        .bounds(PANEL_DISK_LIST_ID)
+        .expect("the disk list is drawn");
+    assert!(
+        list_before.size.height > body.size.height,
+        "twelve disks should overflow the shortest panel"
+    );
+
+    harness.visual.simulate_event(ScrollEvent {
+        position: body.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-160.0))),
+        ..Default::default()
+    });
+    harness.render();
+
+    let list_after = harness
+        .bounds(PANEL_DISK_LIST_ID)
+        .expect("the disk list is drawn");
+    assert!(
+        list_after.origin.y < list_before.origin.y - px(1.0),
+        "the wheel over the panel body should scroll the disk list: before={}, after={}",
+        list_before.origin.y.as_f32(),
+        list_after.origin.y.as_f32()
     );
 }

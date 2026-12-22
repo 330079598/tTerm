@@ -1,11 +1,13 @@
+use gpui_kit::{InputEvent as _, ScrollDelta, ScrollEvent, point};
+
 use super::*;
 use crate::data_migration_setting::{
-    BACKUP_VIEW_ID, BusyAction, CONFIRMATION_ID, DataMigrationSetting, HISTORY_VIEW_ID,
-    IMPORT_BUTTON_ID, IMPORT_VIEW_ID, NOTICE_ID, PendingConfirmation, REMOTE_BACKUPS_CARD_ID,
-    REMOTE_DELETE_PREFIX, REMOTE_DELETE_SELECTED_ID, REMOTE_DOWNLOAD_PREFIX, REMOTE_EMPTY_ID,
-    REMOTE_LIST_ERROR_ID, REMOTE_LOCKED_ID, REMOTE_REFRESH_ID, REMOTE_RESTORE_PREFIX,
-    REMOTE_ROW_PREFIX, REMOTE_SELECT_ALL_ID, REMOTE_SELECT_PREFIX, REMOTE_UNCONFIGURED_ID,
-    WEBDAV_VIEW_ID,
+    BACKUP_NOW_BUTTON_ID, BACKUP_VIEW_ID, BusyAction, CONFIRMATION_ID, DataMigrationSetting,
+    HISTORY_VIEW_ID, IMPORT_BUTTON_ID, IMPORT_VIEW_ID, NOTICE_ID, PendingConfirmation,
+    REMOTE_BACKUPS_CARD_ID, REMOTE_DELETE_PREFIX, REMOTE_DELETE_SELECTED_ID,
+    REMOTE_DOWNLOAD_PREFIX, REMOTE_EMPTY_ID, REMOTE_LIST_ERROR_ID, REMOTE_LOCKED_ID,
+    REMOTE_REFRESH_ID, REMOTE_RESTORE_PREFIX, REMOTE_ROW_PREFIX, REMOTE_SELECT_ALL_ID,
+    REMOTE_SELECT_PREFIX, REMOTE_UNCONFIGURED_ID, WEBDAV_VIEW_ID,
 };
 use tterm_core::backup::remote::{RemoteBackupEntry, WebDavBackupSettings, WebDavBackupStatus};
 
@@ -535,5 +537,135 @@ fn clicking_import_selected_data_shows_confirmation_and_runs_import(cx: &mut Tes
     assert!(harness.visual.update(|_, cx| data.read(cx).error.is_none()));
 
     let _ = std::fs::remove_file(&archive_path);
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+fn wheel_at(
+    visual: &mut VisualTestContext,
+    position: gpui_kit::Point<gpui_kit::Pixels>,
+    delta: ScrollDelta,
+) {
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            ScrollEvent {
+                position,
+                delta,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn data_migration_scrolls_on_compact_windows_and_keeps_confirmation_above_content(
+    cx: &mut TestAppContext,
+) {
+    super::super::saved_connections_tests::ensure_storage();
+    let mut harness = harness(cx, AppConfig::default());
+    install_vault_status_fixture(&mut harness);
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(2400.0)));
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(
+        harness.visual,
+        settings_page::SETTINGS_TAB_DATA_MIGRATION_ID,
+    );
+    wait_until("the automatic backup controls to replace Loading", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| window.render_frame(cx));
+        harness
+            .visual
+            .debug_bounds("settings-data-migration-auto-Settings")
+            .is_some()
+    });
+    let root = harness.root.clone();
+    let data = harness.visual.update(|_, cx| {
+        root.read(cx)
+            .ui
+            .settings_page
+            .read(cx)
+            .data_migration()
+            .cloned()
+            .expect("the data migration page is available")
+    });
+    wait_until("the data migration page to settle", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let setting = data.read(cx);
+            setting.busy.is_none() && setting.automatic.is_some()
+        })
+    });
+
+    // A tall viewport fits the whole page, so the wheel cannot move it.
+    let panel = page_bounds(harness.visual, settings_page::SETTINGS_PANEL_ID);
+    let tall_before = page_bounds(harness.visual, BACKUP_NOW_BUTTON_ID);
+    wheel_at(
+        harness.visual,
+        panel.center(),
+        ScrollDelta::Pixels(point(gpui_kit::px(0.0), gpui_kit::px(-400.0))),
+    );
+    let tall_after = page_bounds(harness.visual, BACKUP_NOW_BUTTON_ID);
+    assert!(
+        (tall_after.origin.y - tall_before.origin.y).as_f32().abs() < 0.5,
+        "a tall window should not overflow and scroll: before={}, after={}",
+        tall_before.origin.y.as_f32(),
+        tall_after.origin.y.as_f32()
+    );
+
+    // Shrinking the window makes the same content overflow and scroll.
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(500.0)));
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    let panel = page_bounds(harness.visual, settings_page::SETTINGS_PANEL_ID);
+    let compact_before = page_bounds(harness.visual, BACKUP_NOW_BUTTON_ID);
+    wheel_at(
+        harness.visual,
+        panel.center(),
+        ScrollDelta::Pixels(point(gpui_kit::px(0.0), gpui_kit::px(-300.0))),
+    );
+    let compact_after = page_bounds(harness.visual, BACKUP_NOW_BUTTON_ID);
+    assert!(
+        compact_after.origin.y < compact_before.origin.y - gpui_kit::px(40.0),
+        "a compact window should scroll the lower backup controls up: before={}, after={}",
+        compact_before.origin.y.as_f32(),
+        compact_after.origin.y.as_f32()
+    );
+
+    // The confirmation still covers the whole page while the content is scrolled.
+    harness.visual.update(|_, cx| {
+        data.update(cx, |setting, cx| {
+            setting.confirmation = Some(PendingConfirmation::ResetSync);
+            cx.notify();
+        });
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    let page = page_bounds(harness.visual, settings_page::SETTINGS_PAGE_ID);
+    let card = page_bounds(harness.visual, CONFIRMATION_ID);
+    let page_center = page.center();
+    let card_center = card.center();
+    assert!(
+        (card_center.x - page_center.x).as_f32().abs() < 1.5
+            && (card_center.y - page_center.y).as_f32().abs() < 1.5,
+        "the confirmation should be centered over the page: page={:?}, card={:?}",
+        page_center,
+        card_center
+    );
+
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(data.read(cx).confirmation.is_none());
+        assert!(
+            root.read(cx).settings_is_open(),
+            "Escape should close only the confirmation, not leave Settings"
+        );
+    });
+    assert!(harness.visual.debug_bounds(CONFIRMATION_ID).is_none());
     harness.visual.update(|window, _| window.remove_window());
 }

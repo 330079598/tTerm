@@ -1,8 +1,10 @@
 //! The Connection groups page over the live settings route.
 
+use gpui_kit::{InputEvent as _, ScrollDelta, ScrollEvent, point};
+
 use super::*;
 use crate::profile_groups_setting::{
-    DELETE_DIALOG_ID, PAGE_ID, ProfileGroupsEvent, ProfileGroupsSetting, SECTION_ID,
+    DELETE_DIALOG_ID, PAGE_ID, ProfileGroupsEvent, ProfileGroupsSetting, SECTION_ID, group_card_id,
 };
 use tterm_core::profiles::groups::create_group;
 use tterm_core::profiles::storage::upsert_profile;
@@ -300,6 +302,91 @@ fn connecting_a_group_profile_closes_settings_and_reports_a_missing_profile(
         "the connect request leaves the settings page"
     );
 
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+fn wheel_at(
+    visual: &mut VisualTestContext,
+    position: gpui_kit::Point<gpui_kit::Pixels>,
+    delta: ScrollDelta,
+) {
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            ScrollEvent {
+                position,
+                delta,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn groups_page_scrolls_when_the_window_is_compact(cx: &mut TestAppContext) {
+    ensure_storage();
+    let mut groups = Vec::new();
+    for index in 0..10 {
+        let group = seed_group(&unique(&format!("groups-scroll-{index}")));
+        for profile_index in 0..2 {
+            seed_profile(
+                &unique(&format!("profile-{index}-{profile_index}")),
+                &group.id,
+            );
+        }
+        groups.push(group);
+    }
+    let mut harness = harness(cx, AppConfig::default());
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(450.0)));
+    let _page = open_groups(&mut harness);
+
+    let first_id: &'static str = Box::leak(group_card_id(&groups[0].id).into_boxed_str());
+    let panel = page_bounds(harness.visual, settings_page::SETTINGS_PANEL_ID);
+    let first_before = page_bounds(harness.visual, first_id);
+    let mut lowest_id = first_id;
+    let mut lowest_before = first_before;
+    for group in &groups[1..] {
+        let id: &'static str = Box::leak(group_card_id(&group.id).into_boxed_str());
+        let bounds = page_bounds(harness.visual, id);
+        if bounds.origin.y > lowest_before.origin.y {
+            lowest_id = id;
+            lowest_before = bounds;
+        }
+    }
+    assert!(
+        lowest_before.origin.y > panel.origin.y + panel.size.height,
+        "the lower group rows should start below the compact panel"
+    );
+
+    wheel_at(
+        harness.visual,
+        panel.center(),
+        ScrollDelta::Pixels(point(gpui_kit::px(0.0), gpui_kit::px(-500.0))),
+    );
+
+    let first_after = page_bounds(harness.visual, first_id);
+    let lowest_after = page_bounds(harness.visual, lowest_id);
+    assert!(
+        first_after.origin.y < first_before.origin.y - gpui_kit::px(40.0),
+        "the wheel should scroll the group tree up: before={}, after={}",
+        first_before.origin.y.as_f32(),
+        first_after.origin.y.as_f32()
+    );
+    assert!(
+        lowest_after.origin.y < lowest_before.origin.y - gpui_kit::px(40.0),
+        "the lower group rows should move into view: before={}, after={}",
+        lowest_before.origin.y.as_f32(),
+        lowest_after.origin.y.as_f32()
+    );
+    let panel_after = page_bounds(harness.visual, settings_page::SETTINGS_PANEL_ID);
+    assert_eq!(
+        panel_after.origin.y, panel.origin.y,
+        "the scroll panel itself stays fixed in the viewport"
+    );
     harness.visual.update(|window, _| window.remove_window());
 }
 

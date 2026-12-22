@@ -66,7 +66,7 @@ pub(super) fn render(
         .track_focus(&page.focus)
         .flex()
         .flex_col()
-        .size_full()
+        .w_full()
         .child(settings_section(
             SettingsSectionSpec {
                 id: SECTION_ID,

@@ -603,6 +603,23 @@ impl DataMigrationSetting {
         view::render(self, cx)
     }
 
+    /// The confirmation modal the settings page mounts above its content.
+    pub(crate) fn dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        view::dialog(self, cx)
+    }
+
+    /// Closes the pending confirmation when idle and still consumes Escape
+    /// while busy, so Settings stays open. Returns whether a confirmation was pending.
+    pub(crate) fn dismiss_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.confirmation.is_none() {
+            return false;
+        }
+        if self.busy.is_none() {
+            self.cancel_confirmation(cx);
+        }
+        true
+    }
+
     pub(crate) fn text(&self, cx: &App, key: TranslationKey) -> String {
         self.locale.read(cx).text(key).unwrap_or_else(|error| {
             eprintln!("tterm-gpui: failed to translate a data migration label: {error}");

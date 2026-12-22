@@ -6,7 +6,6 @@ use tterm_core::i18n::keys;
 use tterm_core::monitor::compute::{format_bytes, select_most_used_disk, usage_bar_severity};
 use tterm_core::monitor::types::{DiskMetrics, ServerMetricsSnapshot};
 use tterm_ui::components::icons::{HARD_DRIVE, icon};
-use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -54,15 +53,11 @@ impl ServerMonitorPanel<'_> {
             let is_primary = primary.is_some_and(|primary| primary.mount == disk.mount);
             list = list.child(self.disk_card(theme, disk, is_primary, cx));
         }
-        let list =
-            ScrollContainer::with_vertical_scrollbar("server-monitor-disk-list-scroll", list)
-                .stop_scroll_propagation();
         div()
             .id(PANEL_DISK_ID)
             .debug_selector(|| PANEL_DISK_ID.to_string())
             .flex()
             .justify_center()
-            .h_full()
             .child(list)
             .into_any_element()
     }

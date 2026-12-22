@@ -156,6 +156,7 @@ fn a_checked_set_with_other_names_never_reports_all_selected() {
 }
 
 mod confirmation_modal {
+    use gpui_kit::div;
     use gpui_kit::prelude::*;
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
@@ -184,7 +185,11 @@ mod confirmation_modal {
 
     impl Render for Probe {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            self.setting.update(cx, |setting, cx| setting.render(cx))
+            div()
+                .relative()
+                .size_full()
+                .child(self.setting.update(cx, |setting, cx| setting.render(cx)))
+                .children(self.setting.update(cx, |setting, cx| setting.dialog(cx)))
         }
     }
 
