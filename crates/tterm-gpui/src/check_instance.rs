@@ -21,8 +21,18 @@ use tterm_core::proxy::ProxyChoice;
 #[cfg(all(debug_assertions, feature = "automation"))]
 use tterm_core::ssh::store::KnownHostRecord;
 
-/// Keeps the GPUI development data apart from the Tauri application's files.
-pub(crate) const IDENTIFIER: &str = "com.stone.tTerm.gpui-dev";
+/// The application identifier for the compiled channel.
+pub(crate) const IDENTIFIER: &str = env!("TTERM_APP_IDENTIFIER");
+
+/// The application display name for the compiled channel.
+pub(crate) const APP_NAME: &str = env!("TTERM_APP_NAME");
+
+/// The application version compiled into this build.
+pub(crate) const APP_VERSION: &str = env!("TTERM_APP_VERSION");
+
+/// The compiled channel, used by the identity tests.
+#[cfg(test)]
+pub(crate) const APP_CHANNEL: &str = env!("TTERM_APP_CHANNEL");
 
 #[cfg(debug_assertions)]
 const INSTANCE_ENV: &str = "TTERM_GPUI_CHECK_INSTANCE";

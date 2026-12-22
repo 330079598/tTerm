@@ -30,6 +30,7 @@ use crate::check_instance::debug_identifier;
 #[cfg(test)]
 use crate::check_instance::isolated_paths;
 use crate::check_instance::runtime_paths;
+use crate::check_instance::{APP_NAME, APP_VERSION};
 use crate::terminal_demo::window::native_bridge::{self, PlatformAdapters, ProductionBridge};
 
 pub(super) mod exit;
@@ -136,7 +137,7 @@ impl EventSink for GpuiEventSink {
 /// to an instance that opens neither would lose the request. Every ordinary
 /// launch claims the identifier before the database or migrations are touched.
 pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
-    tterm_core::identity::install_app_version(env!("CARGO_PKG_VERSION"));
+    tterm_core::identity::install_app_version(APP_VERSION);
     let identifier = launch_identifier()?;
     let paths = match resolve_paths(&identifier) {
         Ok(paths) => paths,
@@ -183,8 +184,8 @@ pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
 
     let identity = Arc::new(AppIdentity {
         identifier,
-        name: "tTerm GPUI Dev".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        name: APP_NAME.to_string(),
+        version: APP_VERSION.to_string(),
     });
     let runtime = match background_runtime(&paths) {
         Ok(runtime) => runtime,
@@ -582,7 +583,7 @@ fn build_test_runtime(
     let identity = Arc::new(AppIdentity {
         identifier: IDENTIFIER.to_string(),
         name: "tTerm GPUI test".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: APP_VERSION.to_string(),
     });
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -622,12 +623,45 @@ fn build_test_runtime(
 #[cfg(test)]
 mod tests {
     use super::{IDENTIFIER, StartupFailure, StartupFailureKind, record_startup_warning};
+    use crate::check_instance::{APP_CHANNEL, APP_NAME, APP_VERSION};
     use tterm_core::paths::AppPaths;
 
     #[test]
     fn development_data_has_its_own_application_identifier() {
-        assert_eq!(IDENTIFIER, "com.stone.tTerm.gpui-dev");
-        assert_ne!(IDENTIFIER, "com.stone.tTerm");
+        #[cfg(debug_assertions)]
+        {
+            if APP_CHANNEL == "gpui-dev" {
+                assert_eq!(IDENTIFIER, "com.stone.tTerm.gpui-dev");
+                assert_ne!(IDENTIFIER, "com.stone.tTerm");
+                assert_eq!(APP_NAME, "tTerm GPUI Dev");
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            match APP_CHANNEL {
+                "production" => {
+                    assert_eq!(IDENTIFIER, "com.stone.tTerm");
+                    assert_eq!(APP_NAME, "tTerm");
+                }
+                "gpui-dev" => {
+                    assert_eq!(IDENTIFIER, "com.stone.tTerm.gpui-dev");
+                    assert_eq!(APP_NAME, "tTerm GPUI Dev");
+                }
+                other => panic!("unexpected application channel: {other}"),
+            }
+        }
+    }
+
+    #[test]
+    fn app_version_is_the_package_version_when_not_overridden() {
+        assert!(!APP_VERSION.is_empty());
+        assert_ne!(APP_VERSION, "0.1.0");
+        match std::env::var("TTERM_APP_VERSION") {
+            Ok(override_value) if !override_value.trim().is_empty() => {
+                assert_eq!(APP_VERSION, override_value.trim());
+            }
+            _ => assert_eq!(APP_VERSION, env!("CARGO_PKG_VERSION")),
+        }
     }
 
     fn paths() -> AppPaths {

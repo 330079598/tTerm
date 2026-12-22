@@ -10,7 +10,7 @@ use tterm_terminal::palette::TerminalPalette;
 use super::pipeline::SessionState;
 
 /// The window title before a program sets one, and after it resets it.
-pub(super) const DEFAULT_TITLE: &str = "tTerm GPUI Dev";
+pub(super) const DEFAULT_TITLE: &str = crate::check_instance::APP_NAME;
 
 /// Answers or records one intent.
 ///

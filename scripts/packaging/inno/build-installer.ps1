@@ -49,9 +49,28 @@ $target = [IO.Path]::GetFullPath($target)
 if (!$SkipBuild) {
     Push-Location $repository
     try {
-        cargo build --workspace --release --bin tterm-gpui
-        if ($LASTEXITCODE -ne 0) {
-            throw "The release build of $binaryName failed with exit code $LASTEXITCODE."
+        $hadAppVersion = Test-Path 'Env:TTERM_APP_VERSION'
+        $previousAppVersion = if ($hadAppVersion) { $env:TTERM_APP_VERSION } else { $null }
+        $hadAppChannel = Test-Path 'Env:TTERM_APP_CHANNEL'
+        $previousAppChannel = if ($hadAppChannel) { $env:TTERM_APP_CHANNEL } else { $null }
+        try {
+            $env:TTERM_APP_VERSION = $Version
+            $env:TTERM_APP_CHANNEL = 'gpui-dev'
+            cargo build --workspace --release --bin tterm-gpui
+            if ($LASTEXITCODE -ne 0) {
+                throw "The release build of $binaryName failed with exit code $LASTEXITCODE."
+            }
+        } finally {
+            if ($hadAppVersion) {
+                $env:TTERM_APP_VERSION = $previousAppVersion
+            } else {
+                Remove-Item -Path 'Env:TTERM_APP_VERSION' -ErrorAction SilentlyContinue
+            }
+            if ($hadAppChannel) {
+                $env:TTERM_APP_CHANNEL = $previousAppChannel
+            } else {
+                Remove-Item -Path 'Env:TTERM_APP_CHANNEL' -ErrorAction SilentlyContinue
+            }
         }
     } finally {
         Pop-Location

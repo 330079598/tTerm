@@ -255,7 +255,8 @@ if (( SKIP_BUILD )); then
   printf '[build-linux] Skipping cargo build (--skip-build).\n'
 else
   printf '[build-linux] Building tterm-gpui.\n'
-  cargo build --workspace --release --target "$TARGET_TRIPLE" --bin tterm-gpui
+  TTERM_APP_VERSION="$VERSION" TTERM_APP_CHANNEL="$CHANNEL" \
+    cargo build --workspace --release --target "$TARGET_TRIPLE" --bin tterm-gpui
 fi
 
 if [[ -f "$BUILT_BINARY" ]]; then

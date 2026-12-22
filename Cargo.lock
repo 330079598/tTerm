@@ -8999,7 +8999,7 @@ dependencies = [
 
 [[package]]
 name = "tterm-gpui"
-version = "0.1.0"
+version = "0.8.2"
 dependencies = [
  "async-trait",
  "chrono",

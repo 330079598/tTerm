@@ -10,6 +10,7 @@ use tterm_core::paths::AppPaths;
 use tterm_core::ssh::secret_store::types::SecretStoreState;
 
 use super::{StartupFailure, StartupFailureKind, record_startup_warning};
+use crate::check_instance::APP_VERSION;
 
 /// Takes the config directory's client lock for the GPUI build.
 ///
@@ -28,11 +29,7 @@ pub(crate) fn acquire_gpui_client_lock(
     if !single_instance {
         return Ok(None);
     }
-    match acquire_client_lock(
-        &paths.config_dir,
-        ClientKind::Gpui,
-        env!("CARGO_PKG_VERSION"),
-    ) {
+    match acquire_client_lock(&paths.config_dir, ClientKind::Gpui, APP_VERSION) {
         Ok(Ok(guard)) => Ok(Some(guard)),
         Ok(Err(conflict)) => Err(StartupFailure::at_paths(
             StartupFailureKind::OtherClientRunning,
@@ -55,10 +52,9 @@ pub(super) fn run_post_db_startup_checks(
     secrets: &SecretStoreState,
     startup_warnings: &mut Vec<String>,
 ) {
-    if let Err(error) = tterm_core::backup::automatic::ensure_pre_gpui_recovery_backup(
-        env!("CARGO_PKG_VERSION"),
-        secrets,
-    ) {
+    if let Err(error) =
+        tterm_core::backup::automatic::ensure_pre_gpui_recovery_backup(APP_VERSION, secrets)
+    {
         record_startup_warning(
             startup_warnings,
             "Failed to create pre-GPUI recovery backup",

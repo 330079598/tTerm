@@ -141,8 +141,27 @@ if ($SkipBuild) {
     Write-Host '[build-windows] Skipping cargo build (--SkipBuild).'
 } else {
     Write-Host '[build-windows] Building tterm-gpui.'
-    cargo build --workspace --release --target $TargetTriple --bin tterm-gpui
-    if ($LASTEXITCODE -ne 0) { throw 'GPUI release build failed.' }
+    $hadAppVersion = Test-Path 'Env:TTERM_APP_VERSION'
+    $previousAppVersion = if ($hadAppVersion) { $env:TTERM_APP_VERSION } else { $null }
+    $hadAppChannel = Test-Path 'Env:TTERM_APP_CHANNEL'
+    $previousAppChannel = if ($hadAppChannel) { $env:TTERM_APP_CHANNEL } else { $null }
+    try {
+        $env:TTERM_APP_VERSION = $Version
+        $env:TTERM_APP_CHANNEL = $Channel
+        cargo build --workspace --release --target $TargetTriple --bin tterm-gpui
+        if ($LASTEXITCODE -ne 0) { throw 'GPUI release build failed.' }
+    } finally {
+        if ($hadAppVersion) {
+            $env:TTERM_APP_VERSION = $previousAppVersion
+        } else {
+            Remove-Item -Path 'Env:TTERM_APP_VERSION' -ErrorAction SilentlyContinue
+        }
+        if ($hadAppChannel) {
+            $env:TTERM_APP_CHANNEL = $previousAppChannel
+        } else {
+            Remove-Item -Path 'Env:TTERM_APP_CHANNEL' -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 if (Test-Path -LiteralPath $BuiltBinary) {

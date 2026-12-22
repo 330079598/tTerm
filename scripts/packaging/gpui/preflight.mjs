@@ -417,6 +417,27 @@ function checkScripts({ root, problems }) {
         problems.push(`${name} does not support ${flag}.`)
       }
     }
+    checkBuildIdentityPropagation(name, contents, problems)
+  }
+}
+
+function checkBuildIdentityPropagation(name, contents, problems) {
+  const versionName = "TTERM_APP_VERSION"
+  const channelName = "TTERM_APP_CHANNEL"
+  const cargoIndex = contents.indexOf("cargo build --workspace --release")
+  if (cargoIndex < 0) {
+    problems.push(`${name} does not invoke cargo build.`)
+    return
+  }
+  const expected =
+    name.endsWith(".sh")
+      ? [`${versionName}="$VERSION"`, `${channelName}="$CHANNEL"`]
+      : [`$env:${versionName} = $Version`, `$env:${channelName} = $Channel`]
+  for (const assignment of expected) {
+    const index = contents.indexOf(assignment)
+    if (index < 0 || index > cargoIndex) {
+      problems.push(`${name} does not pass ${assignment} to cargo build.`)
+    }
   }
 }
 
