@@ -316,8 +316,26 @@ node scripts/packaging/gpui/packager-config.mjs \
   --formats appimage,deb \
   --out "$APPIMAGE_DEB_CONFIG"
 
+# cargo-packager 0.11.8 caches AppRun with mode 0764, which becomes 0744 in
+# AppDir under a 0022 umask and is rejected by newer appimagetool builds
+# requiring 0755. Fix any cached AppRun before packaging, and if a cold cache
+# just downloaded it with the wrong mode, fix it and retry once.
+APPRUN_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage/AppRun-$ARCH"
+if [[ -f "$APPRUN_CACHE" ]]; then
+  chmod 0755 "$APPRUN_CACHE"
+fi
+
 printf '[build-linux] Running %s for the AppImage and deb.\n' "$PACKAGER_BIN"
-"$PACKAGER_BIN" --config "$APPIMAGE_DEB_CONFIG" --verbose
+if ! "$PACKAGER_BIN" --config "$APPIMAGE_DEB_CONFIG" --verbose; then
+  if [[ -f "$APPRUN_CACHE" && "$(stat -c '%a' "$APPRUN_CACHE" 2>/dev/null || true)" != "755" ]]; then
+    printf '[build-linux] Fixing cached AppRun permissions to 0755 and retrying %s.\n' "$PACKAGER_BIN"
+    chmod 0755 "$APPRUN_CACHE"
+    rm -rf "$OUT_DIR/.cargo-packager/appimage"
+    "$PACKAGER_BIN" --config "$APPIMAGE_DEB_CONFIG" --verbose
+  else
+    exit 1
+  fi
+fi
 
 APPIMAGE="$(ensure_artifact "$(expected_artifact appimage)" 'AppImage')" || exit 1
 DEB="$(ensure_artifact "$(expected_artifact deb)" 'deb')" || exit 1

@@ -261,12 +261,43 @@ node scripts/packaging/gpui/preflight.mjs \
   --stage-dir "$STAGE_DIR" \
   --out-dir "$OUT_DIR"
 
+ensure_dmg() {
+  local expected="$1"
+  local target="$OUT_DIR/$expected"
+  if [[ -f "$target" ]]; then
+    return 0
+  fi
+  local matches=()
+  local candidate
+  for candidate in "$OUT_DIR"/*.dmg; do
+    if [[ -f "$candidate" ]]; then
+      matches+=("$candidate")
+    fi
+  done
+  if (( ${#matches[@]} != 1 )); then
+    fail "cargo-packager did not produce the expected DMG $target (found ${#matches[@]} .dmg file(s))."
+  fi
+  mv "${matches[0]}" "$target"
+  printf '[build-macos] Renamed %s to %s.\n' "$(basename "${matches[0]}")" "$expected"
+}
+
 printf '[build-macos] Running %s.\n' "$PACKAGER_BIN"
-"$PACKAGER_BIN" --config "$CONFIG_PATH" --verbose
+# GitHub Actions exports unset secrets as empty strings, and cargo-packager
+# 0.11.8 treats any defined APPLE_ID/APPLE_API_KEY env var (even empty) as a
+# notarization request. Strip notarization env vars here; this script runs
+# notarytool and stapler explicitly below when a complete credential set exists.
+env \
+  -u APPLE_ID \
+  -u APPLE_PASSWORD \
+  -u APPLE_TEAM_ID \
+  -u APPLE_API_KEY \
+  -u APPLE_API_ISSUER \
+  -u APPLE_API_KEY_PATH \
+  "$PACKAGER_BIN" --config "$CONFIG_PATH" --verbose
 
 APP_BUNDLE="$OUT_DIR/$PRODUCT_NAME.app"
 [[ -d "$APP_BUNDLE" ]] || fail "cargo-packager did not produce $APP_BUNDLE."
-[[ -f "$OUT_DIR/$DMG_NAME" ]] || fail "cargo-packager did not produce the expected DMG $OUT_DIR/$DMG_NAME."
+ensure_dmg "$DMG_NAME"
 
 # Notarization needs a complete credential set. A partial set is a
 # configuration mistake rather than a request to skip, so it fails loudly.
