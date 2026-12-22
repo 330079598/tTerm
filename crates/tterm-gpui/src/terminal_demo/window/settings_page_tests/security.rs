@@ -394,8 +394,17 @@ fn the_security_tab_opens_from_the_sidebar_and_from_search(cx: &mut TestAppConte
     assert!(harness.visual.debug_bounds(PAGE_ID).is_some());
 
     press(harness.visual, "escape");
+    assert!(settings_page_visible(harness.visual));
+    assert!(harness.visual.debug_bounds(PAGE_ID).is_some());
     harness.visual.update(|_, cx| {
-        assert!(!root.read(cx).settings_is_open());
+        let workspace = root.read(cx);
+        assert!(workspace.settings_is_open() && workspace.settings_tab_is_open());
+    });
+    press(harness.visual, &format!("{}-shift-w", modifier()));
+    assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open() && !workspace.settings_tab_is_open());
     });
     harness.visual.update(|window, _| window.remove_window());
 }
@@ -738,10 +747,10 @@ fn saved_passwords_search_select_and_bulk_delete(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn escape_dismisses_a_security_dialog_before_the_page(cx: &mut TestAppContext) {
+fn escape_dismisses_a_security_dialog_and_keeps_the_page_open(cx: &mut TestAppContext) {
     let Some(root) = isolated_root(
         module_path!(),
-        "escape_dismisses_a_security_dialog_before_the_page",
+        "escape_dismisses_a_security_dialog_and_keeps_the_page_open",
     ) else {
         return;
     };
@@ -749,6 +758,14 @@ fn escape_dismisses_a_security_dialog_before_the_page(cx: &mut TestAppContext) {
     let mut harness = security_harness(cx);
     let page = open_security_page(&mut harness);
     unlock_fresh_vault(&mut harness, &page);
+
+    let assert_open = |harness: &mut Harness<'_>, expected: bool, why: &str| {
+        harness.visual.update(|_, cx| {
+            let workspace = harness.root.read(cx);
+            assert_eq!(workspace.settings_is_open(), expected, "{why}");
+            assert_eq!(workspace.settings_tab_is_open(), expected, "{why}");
+        });
+    };
 
     click(harness.visual, SSH_KEYS_IMPORT_ID);
     wait_for(&mut harness, &page, "the import dialog", |state| {
@@ -758,23 +775,26 @@ fn escape_dismisses_a_security_dialog_before_the_page(cx: &mut TestAppContext) {
     wait_for(&mut harness, &page, "the import dialog to close", |state| {
         state.import_key.is_none()
     });
-    harness.visual.update(|_, cx| {
-        assert!(
-            harness.root.read(cx).settings_is_open(),
-            "Escape dismisses the dialog, not the page"
-        );
-    });
-    assert!(
-        harness.visual.debug_bounds(PAGE_ID).is_some(),
-        "the security page stays laid out"
+    assert_open(
+        &mut harness,
+        true,
+        "Escape dismisses the dialog, not the page",
     );
+    assert!(harness.visual.debug_bounds(PAGE_ID).is_some());
 
     press(harness.visual, "escape");
-    harness.visual.update(|_, cx| {
-        assert!(
-            !harness.root.read(cx).settings_is_open(),
-            "the second Escape leaves the settings page"
-        );
-    });
+    assert_open(
+        &mut harness,
+        true,
+        "Escape with no dialog open keeps Settings",
+    );
+    assert!(harness.visual.debug_bounds(PAGE_ID).is_some());
+
+    press(harness.visual, &format!("{}-shift-w", modifier()));
+    assert_open(
+        &mut harness,
+        false,
+        "the close chord leaves the settings page",
+    );
     harness.visual.update(|window, _| window.remove_window());
 }

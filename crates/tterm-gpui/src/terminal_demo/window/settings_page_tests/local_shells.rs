@@ -290,7 +290,7 @@ fn local_shells_page_is_searchable_and_scrollback_stays_reachable(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-fn escape_closes_the_local_shell_editor_before_the_settings_page(cx: &mut TestAppContext) {
+fn escape_closes_the_local_shell_editor_but_keeps_the_settings_page_open(cx: &mut TestAppContext) {
     let harness = harness(cx, AppConfig::default());
     let root = harness.root.clone();
 
@@ -314,20 +314,35 @@ fn escape_closes_the_local_shell_editor_before_the_settings_page(cx: &mut TestAp
         );
         assert!(
             root.read(cx).settings_is_open(),
-            "the first Escape leaves the settings page open"
+            "the first Escape keeps the settings page open"
         );
     });
     assert!(settings_page_visible(harness.visual));
 
     press(harness.visual, "escape");
+    assert!(
+        settings_page_visible(harness.visual),
+        "the second Escape still keeps the settings page open"
+    );
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         assert!(
-            !root.read(cx).settings_is_open(),
-            "the second Escape leaves the settings page"
+            root.read(cx).settings_is_open(),
+            "Escape never leaves the settings page"
         );
     });
+
+    press(harness.visual, &format!("{}-shift-w", modifier()));
     assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        assert!(
+            pane_focus(workspace, 1, cx).is_focused(window),
+            "closing Settings returns focus to the final pane"
+        );
+    });
     harness.visual.update(|window, _| window.remove_window());
 }
 

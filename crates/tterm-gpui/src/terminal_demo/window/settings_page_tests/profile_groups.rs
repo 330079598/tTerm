@@ -142,11 +142,12 @@ fn search_finds_the_groups_page_and_opens_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn escape_closes_the_groups_drafts_before_the_settings_page(cx: &mut TestAppContext) {
+fn escape_closes_the_groups_drafts_but_keeps_the_settings_page_open(cx: &mut TestAppContext) {
     ensure_storage();
     let group = seed_group(&unique("groups"));
     seed_profile(&unique("profile"), &group.id);
     let mut harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
     let page = {
         click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
         click(
@@ -204,9 +205,28 @@ fn escape_closes_the_groups_drafts_before_the_settings_page(cx: &mut TestAppCont
 
     press(harness.visual, "escape");
     assert!(
-        !settings_page_visible(harness.visual),
-        "once the drafts are gone Escape leaves the settings page"
+        settings_page_visible(harness.visual),
+        "once the drafts are gone Escape still keeps the settings page open"
     );
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            root.read(cx).settings_is_open(),
+            "Escape never leaves the settings page"
+        );
+    });
+
+    press(harness.visual, &format!("{}-shift-w", modifier()));
+    assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        assert!(
+            pane_focus(workspace, 1, cx).is_focused(window),
+            "closing Settings returns focus to the final pane"
+        );
+    });
     harness.visual.update(|window, _| window.remove_window());
 }
 

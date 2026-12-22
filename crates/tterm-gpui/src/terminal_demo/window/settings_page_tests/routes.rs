@@ -8,6 +8,37 @@ use crate::terminal_demo::window::tunnel_page::{
     TAB_ID as TUNNEL_TAB_ID,
 };
 
+/// Sends Escape and verifies Settings and its tab stay open without disturbing
+/// the underlying split sessions.
+fn assert_escape_keeps_settings_open(harness: &mut Harness<'_>, active_pane: usize) {
+    let root = harness.root.clone();
+    press(harness.visual, "escape");
+    assert_eq!(settings_page_count(harness.visual), 1);
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.settings_is_open() && workspace.settings_tab_is_open());
+        assert_route_open(workspace, &[1, 2], active_pane, window, cx);
+        assert_sessions_unchanged(workspace, &harness.first, &harness.second, active_pane);
+    });
+}
+
+/// Sends the active-tab close chord and verifies Settings closes and restores
+/// focus to `active_pane`.
+fn close_settings_by_chord(harness: &mut Harness<'_>, active_pane: usize) {
+    let root = harness.root.clone();
+    press(harness.visual, &format!("{}-shift-w", modifier()));
+    assert!(!settings_page_visible(harness.visual));
+    assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_none());
+    harness.visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open() && !workspace.settings_tab_is_open());
+        assert_panes(workspace, &[1, 2], active_pane, window, cx);
+        assert!(pane_focus(workspace, active_pane, cx).is_focused(window));
+        assert_sessions_unchanged(workspace, &harness.first, &harness.second, active_pane);
+    });
+}
+
 /// Dispatches both halves of a primary click in one update and reads the
 /// workspace before the end-of-update draw can retire a wall-clock flash.
 fn click_and_read<R>(
@@ -51,7 +82,7 @@ fn click_and_read<R>(
 
 #[gpui_kit::test]
 fn titlebar_click_opens_one_tab_and_close_restores_the_exact_pane(cx: &mut TestAppContext) {
-    let harness = harness(cx, AppConfig::default());
+    let mut harness = harness(cx, AppConfig::default());
     let root = harness.root.clone();
     let first_model = Arc::clone(&harness.first_model);
     let second_model = Arc::clone(&harness.second_model);
@@ -126,15 +157,11 @@ fn titlebar_click_opens_one_tab_and_close_restores_the_exact_pane(cx: &mut TestA
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     assert_eq!(settings_page_count(harness.visual), 1);
     assert!(harness.visual.debug_bounds(SETTINGS_TAB_ID).is_some());
-    press(harness.visual, "escape");
-    assert!(!settings_page_visible(harness.visual));
-    harness.visual.update(|window, cx| {
+    assert_escape_keeps_settings_open(&mut harness, 1);
+
+    close_settings_by_chord(&mut harness, 1);
+    harness.visual.update(|_, cx| {
         let workspace = root.read(cx);
-        assert!(!workspace.settings_is_open());
-        assert_panes(workspace, &[1, 2], 1, window, cx);
-        let focus = pane_focus(workspace, 1, cx);
-        assert!(focus.is_focused(window));
-        assert_sessions_unchanged(workspace, &first, &second, 1);
         assert_eq!(workspace.splits.split_sizes(1, &[]), Some(vec![0.35, 0.65]));
         assert_eq!(output(&first_model), before[0]);
         assert_eq!(output(&second_model), before[1]);
@@ -213,8 +240,8 @@ fn keyboard_navigation_visits_the_settings_tab_and_close_removes_it(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-fn keymap_opens_the_singleton_route_and_escape_returns_input(cx: &mut TestAppContext) {
-    let harness = harness(cx, AppConfig::default());
+fn keymap_opens_the_singleton_route_and_close_chord_returns_input(cx: &mut TestAppContext) {
+    let mut harness = harness(cx, AppConfig::default());
     let root = harness.root.clone();
     let second_model = Arc::clone(&harness.second_model);
     let first_model = Arc::clone(&harness.first_model);
@@ -254,15 +281,8 @@ fn keymap_opens_the_singleton_route_and_escape_returns_input(cx: &mut TestAppCon
         assert_sessions_unchanged(workspace, &first, &second, 2);
     });
 
-    press(harness.visual, "escape");
-    assert!(!settings_page_visible(harness.visual));
-    harness.visual.update(|window, cx| {
-        let workspace = root.read(cx);
-        assert!(!workspace.settings_is_open());
-        assert_panes(workspace, &[1, 2], 2, window, cx);
-        assert!(pane_focus(workspace, 2, cx).is_focused(window));
-        assert_sessions_unchanged(workspace, &first, &second, 2);
-    });
+    assert_escape_keeps_settings_open(&mut harness, 2);
+    close_settings_by_chord(&mut harness, 2);
 
     send_marker(harness.visual, &second_model, "keymapreturn");
     assert!(!output(&first_model).contains("keymapreturn"));
@@ -276,7 +296,7 @@ fn remapped_settings_key_replaces_the_default_chord(cx: &mut TestAppContext) {
         .keymap
         .bindings
         .insert("settings.open".into(), Some(vec!["mod+alt+p".into()]));
-    let harness = harness(cx, config);
+    let mut harness = harness(cx, config);
     let root = harness.root.clone();
     let first_model = Arc::clone(&harness.first_model);
     let first = Rc::clone(&harness.first);
@@ -310,15 +330,8 @@ fn remapped_settings_key_replaces_the_default_chord(cx: &mut TestAppContext) {
         assert_sessions_unchanged(workspace, &first, &second, 1);
     });
 
-    press(harness.visual, "escape");
-    assert!(!settings_page_visible(harness.visual));
-    harness.visual.update(|window, cx| {
-        let workspace = root.read(cx);
-        assert!(!workspace.settings_is_open());
-        assert_panes(workspace, &[1, 2], 1, window, cx);
-        assert!(pane_focus(workspace, 1, cx).is_focused(window));
-        assert_sessions_unchanged(workspace, &first, &second, 1);
-    });
+    assert_escape_keeps_settings_open(&mut harness, 1);
+    close_settings_by_chord(&mut harness, 1);
 
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     press(harness.visual, &remapped);
@@ -328,23 +341,21 @@ fn remapped_settings_key_replaces_the_default_chord(cx: &mut TestAppContext) {
         assert_route_open(workspace, &[1, 2], 1, window, cx);
         assert_sessions_unchanged(workspace, &first, &second, 1);
     });
-    press(harness.visual, "escape");
-    assert!(!settings_page_visible(harness.visual));
+    assert_escape_keeps_settings_open(&mut harness, 1);
+    close_settings_by_chord(&mut harness, 1);
     send_marker(harness.visual, &first_model, "remapreturn");
     harness.visual.update(|window, _| window.remove_window());
 }
 
 #[gpui_kit::test]
 fn settings_input_does_not_leak_and_background_output_keeps_running(cx: &mut TestAppContext) {
-    let harness = harness(cx, AppConfig::default());
+    let mut harness = harness(cx, AppConfig::default());
     let root = harness.root.clone();
     let first_model = Arc::clone(&harness.first_model);
     let second_model = Arc::clone(&harness.second_model);
     send_marker(harness.visual, &first_model, "beforeinput");
     let before = settled_outputs(&[first_model.as_ref()])[0].clone();
     let background = Rc::clone(&harness.second);
-    let first = Rc::clone(&harness.first);
-    let second = Rc::clone(&harness.second);
 
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     assert!(settings_page_visible(harness.visual));
@@ -390,16 +401,9 @@ fn settings_input_does_not_leak_and_background_output_keeps_running(cx: &mut Tes
     harness.visual.update(|_, cx| {
         assert_eq!(root.read(cx).ui.settings_page.read(cx).search_query(), "");
     });
-    press(harness.visual, "escape");
-    assert!(!settings_page_visible(harness.visual));
-    harness.visual.update(|window, cx| {
-        let workspace = root.read(cx);
-        assert!(!workspace.settings_is_open());
-        assert_panes(workspace, &[1, 2], 1, window, cx);
-        assert!(pane_focus(workspace, 1, cx).is_focused(window));
-        assert_eq!(output(&first_model), before);
-        assert_sessions_unchanged(workspace, &first, &second, 1);
-    });
+    assert_escape_keeps_settings_open(&mut harness, 1);
+    close_settings_by_chord(&mut harness, 1);
+    assert_eq!(output(&first_model), before);
 
     send_marker(harness.visual, &first_model, "afterbackground");
     assert!(output(&first_model).contains("afterbackground"));

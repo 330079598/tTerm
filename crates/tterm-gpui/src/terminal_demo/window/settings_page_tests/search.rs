@@ -55,12 +55,22 @@ fn search_finds_the_scrollback_setting_and_opens_it(cx: &mut TestAppContext) {
     );
 
     press(harness.visual, "escape");
+    assert!(settings_page_visible(harness.visual));
+    harness.visual.update(|_, cx| {
+        assert!(root.read(cx).settings_is_open());
+        assert!(root.read(cx).settings_tab_is_open());
+    });
+    press(harness.visual, &format!("{}-shift-w", modifier()));
     assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|_, cx| {
+        assert!(!root.read(cx).settings_is_open());
+        assert!(!root.read(cx).settings_tab_is_open());
+    });
     harness.visual.update(|window, _| window.remove_window());
 }
 
 #[gpui_kit::test]
-fn search_reports_no_match_and_clears_before_closing(cx: &mut TestAppContext) {
+fn search_reports_no_match_and_escape_only_clears_the_query(cx: &mut TestAppContext) {
     let mut harness = harness(cx, AppConfig::default());
     let root = harness.root.clone();
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
@@ -116,7 +126,18 @@ fn search_reports_no_match_and_clears_before_closing(cx: &mut TestAppContext) {
         .visual
         .update(|_, cx| assert_eq!(root.read(cx).ui.settings_page.read(cx).search_query(), ""));
     press(harness.visual, "escape");
+    assert!(settings_page_visible(harness.visual));
+    harness.visual.update(|_, cx| {
+        assert!(root.read(cx).settings_is_open());
+        assert!(root.read(cx).settings_tab_is_open());
+        assert_eq!(root.read(cx).ui.settings_page.read(cx).search_query(), "");
+    });
+    press(harness.visual, &format!("{}-shift-w", modifier()));
     assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|_, cx| {
+        assert!(!root.read(cx).settings_is_open());
+        assert!(!root.read(cx).settings_tab_is_open());
+    });
     harness.visual.update(|window, _| window.remove_window());
 }
 

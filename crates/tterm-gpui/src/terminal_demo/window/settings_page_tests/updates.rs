@@ -155,7 +155,7 @@ fn frequency_open(root: &Entity<Prototype>, cx: &App) -> bool {
 }
 
 #[gpui_kit::test]
-fn escape_closes_the_frequency_dropdown_before_the_settings_page(cx: &mut TestAppContext) {
+fn escape_closes_the_frequency_dropdown_without_leaving_the_page(cx: &mut TestAppContext) {
     cx.update(tterm_ui::init);
     let harness = harness(cx, AppConfig::default());
     let root = harness.root.clone();
@@ -198,9 +198,25 @@ fn escape_closes_the_frequency_dropdown_before_the_settings_page(cx: &mut TestAp
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         assert!(
-            !root.read(cx).settings_is_open(),
-            "the second Escape leaves the settings page"
+            root.read(cx).settings_is_open(),
+            "the second Escape keeps the settings page open"
         );
+        assert!(root.read(cx).settings_tab_is_open());
+        assert!(
+            !frequency_open(&root, cx),
+            "the dropdown stays closed after the second Escape"
+        );
+    });
+    assert!(settings_page_visible(harness.visual));
+
+    press(harness.visual, &format!("{}-shift-w", modifier()));
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !root.read(cx).settings_is_open(),
+            "the close chord leaves the settings page"
+        );
+        assert!(!root.read(cx).settings_tab_is_open());
     });
     assert!(!settings_page_visible(harness.visual));
     harness.visual.update(|window, _| window.remove_window());

@@ -179,12 +179,33 @@ fn a_connection_switch_saves_through_the_live_route(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn escape_returns_focus_to_the_terminal_after_the_connection_page(cx: &mut TestAppContext) {
+fn escape_keeps_the_connection_page_open_and_close_returns_focus_to_the_terminal(
+    cx: &mut TestAppContext,
+) {
     let mut harness = harness(cx, AppConfig::default());
     let root = harness.root.clone();
     open_connection_tab(&mut harness, &root);
 
     press(harness.visual, "escape");
+    assert!(
+        settings_page_visible(harness.visual),
+        "Escape never leaves the connection page"
+    );
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        assert!(
+            workspace.settings_is_open(),
+            "Escape keeps the settings page open"
+        );
+        assert_eq!(
+            workspace.ui.settings_page.read(cx).active_tab(),
+            SettingsTab::Connection
+        );
+    });
+
+    press(harness.visual, &format!("{}-shift-w", modifier()));
+    assert!(!settings_page_visible(harness.visual));
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         let workspace = root.read(cx);
@@ -192,7 +213,7 @@ fn escape_returns_focus_to_the_terminal_after_the_connection_page(cx: &mut TestA
         let focus = pane_focus(workspace, 1, cx);
         assert!(
             focus.is_focused(window),
-            "leaving the connection page returns focus to the terminal"
+            "closing the connection page returns focus to the terminal"
         );
     });
 

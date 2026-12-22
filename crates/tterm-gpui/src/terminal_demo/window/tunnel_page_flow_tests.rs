@@ -569,21 +569,49 @@ fn starting_a_password_tunnel_opens_the_credentials_dialog(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn escape_dismisses_the_editor_and_keeps_the_page_open(cx: &mut TestAppContext) {
+fn escape_only_dismisses_the_editor_and_the_close_chord_closes_the_page(cx: &mut TestAppContext) {
     seed_profile(&unique("p4-08b-escape-profile"));
     let mut harness = harness(cx);
+    let root = harness.root.clone();
     open_page(&mut harness);
     open_editor(&mut harness);
 
     press(harness.visual, "escape");
     assert!(
         !bound(harness.visual, EDITOR_DIALOG_ID),
-        "Escape dismisses the editor"
+        "the first Escape dismisses the editor"
     );
     assert!(
         bound(harness.visual, TUNNEL_PAGE_ID),
-        "Escape leaves the Port Forwarding page open"
+        "the first Escape leaves the Port Forwarding page open"
     );
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.tunnel_page_is_open());
+        assert!(workspace.tunnel_tab_is_open());
+    });
+
+    press(harness.visual, "escape");
+    assert!(
+        bound(harness.visual, TUNNEL_PAGE_ID),
+        "the second Escape keeps the Port Forwarding page open"
+    );
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(workspace.tunnel_page_is_open());
+        assert!(workspace.tunnel_tab_is_open());
+    });
+
+    press(harness.visual, &format!("{}-shift-w", modifier()));
+    assert!(
+        !bound(harness.visual, TUNNEL_PAGE_ID),
+        "the close chord closes the Port Forwarding page"
+    );
+    harness.visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.tunnel_page_is_open());
+        assert!(!workspace.tunnel_tab_is_open());
+    });
     harness.visual.update(|window, _| window.remove_window());
 }
 

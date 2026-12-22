@@ -407,7 +407,7 @@ fn a_highlight_edit_reaches_an_open_view_without_restarting_it(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn escape_closes_a_highlight_dialog_before_it_leaves_settings(cx: &mut TestAppContext) {
+fn escape_closes_a_highlight_dialog_but_keeps_settings_open(cx: &mut TestAppContext) {
     let harness = harness(cx, AppConfig::default());
     let root = harness.root.clone();
     harness
@@ -439,11 +439,27 @@ fn escape_closes_a_highlight_dialog_before_it_leaves_settings(cx: &mut TestAppCo
     );
 
     press(harness.visual, "escape");
+    assert!(
+        settings_page_visible(harness.visual),
+        "the second Escape still keeps the settings page open"
+    );
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         assert!(
-            !root.read(cx).settings_is_open(),
-            "the second Escape leaves the page"
+            root.read(cx).settings_is_open(),
+            "Escape never leaves the page"
+        );
+    });
+
+    press(harness.visual, &format!("{}-shift-w", modifier()));
+    assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        assert!(
+            pane_focus(workspace, 1, cx).is_focused(window),
+            "closing Settings returns focus to the final pane"
         );
     });
 

@@ -232,29 +232,32 @@ impl Prototype {
             || self.jump_info_modal_key(event, window, cx)
     }
 
-    /// Escape and the close chord leave the Port Forwarding page.
+    /// Escape dismisses an open Port Forwarding dialog without leaving the tab;
+    /// the close chord closes the tab itself.
     fn handle_tunnel_page_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The router only looks its bindings up, so one dispatch serves both
-        // the close chord and the actions the page leaves to the workspace.
-        let action = self.factory.keymap.dispatch(event, false);
-        if event.keystroke.key == "escape" || action == Some(KeymapActionId::TabsCloseActive) {
-            // A dialog owns Escape first: it closes the dialog, not the page.
-            if !self.ui.tunnel_page.dismiss_dialog(window, cx) {
-                self.close_tunnel_page(window, cx);
+        if event.keystroke.key == "escape" {
+            if self.ui.tunnel_page.dismiss_dialog(window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
             }
-            window.prevent_default();
-            cx.stop_propagation();
             return;
         }
-        let Some(action) = action else {
+        // The router only looks its bindings up, so one dispatch serves both
+        // the close chord and the actions the page leaves to the workspace.
+        let Some(action) = self.factory.keymap.dispatch(event, false) else {
             return;
         };
         match action {
+            KeymapActionId::TabsCloseActive => {
+                if !self.ui.tunnel_page.dismiss_dialog(window, cx) {
+                    self.close_tunnel_page(window, cx);
+                }
+            }
             KeymapActionId::SettingsOpen => self.activate_settings(window, cx),
             KeymapActionId::SftpToggleTransfers => {
                 self.toggle_transfer_overlay(window, cx);
@@ -270,8 +273,8 @@ impl Prototype {
         cx.stop_propagation();
     }
 
-    /// Escape dismisses the page's topmost dialog or clears its search before
-    /// it leaves the page, and a chord recorder keeps every key while it
+    /// Escape dismisses the page's topmost dialog, editor, or search query
+    /// without leaving the tab, and a chord recorder keeps every key while it
     /// listens.
     fn handle_settings_page_key(
         &mut self,
@@ -291,11 +294,11 @@ impl Prototype {
             return;
         }
         if event.keystroke.key == "escape" {
-            let dismissed = self
+            if self
                 .ui
                 .settings_page
-                .update(cx, |page, cx| page.dismiss_escape(window, cx));
-            if dismissed || self.deactivate_settings(window, cx) {
+                .update(cx, |page, cx| page.dismiss_escape(window, cx))
+            {
                 window.prevent_default();
                 cx.stop_propagation();
             }

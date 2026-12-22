@@ -145,9 +145,22 @@ fn keyboard_and_mouse_selection_focus_the_editable_value(cx: &mut TestAppContext
     assert!(writes.lock().expect("scrollback writes").is_empty());
 
     press(harness.visual, "escape");
+    assert!(settings_page_visible(harness.visual));
+    harness.visual.update(|window, cx| {
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert!(root.read(cx).settings_is_open());
+        assert!(root.read(cx).settings_tab_is_open());
+        assert_eq!(page.search_query(), "");
+        assert_eq!(page.scrollback_value(cx), "4321");
+        assert!(page_scrollback_focused(&root, window, cx));
+    });
+    assert!(writes.lock().expect("scrollback writes").is_empty());
+
+    press(harness.visual, &format!("{}-shift-w", modifier()));
     harness.visual.update(|window, cx| {
         let workspace = root.read(cx);
         assert!(!workspace.settings_is_open());
+        assert!(!workspace.settings_tab_is_open());
         assert!(pane_focus(workspace, 1, cx).is_focused(window));
     });
 

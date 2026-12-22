@@ -168,7 +168,9 @@ fn the_about_row_opens_the_window_dialog_and_escape_restores_focus(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn escape_dismisses_the_clear_session_confirmation_before_settings(cx: &mut TestAppContext) {
+fn escape_dismisses_the_clear_session_confirmation_but_keeps_settings_open(
+    cx: &mut TestAppContext,
+) {
     let mut harness = tall_harness(cx);
     let root = harness.root.clone();
     open_general(&mut harness, &root);
@@ -215,9 +217,28 @@ fn escape_dismisses_the_clear_session_confirmation_before_settings(cx: &mut Test
 
     press(harness.visual, "escape");
     assert!(
-        !settings_page_visible(harness.visual),
-        "the next Escape leaves Settings"
+        settings_page_visible(harness.visual),
+        "Escape never leaves Settings"
     );
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            root.read(cx).settings_is_open(),
+            "the next Escape keeps Settings open"
+        );
+    });
+
+    press(harness.visual, &format!("{}-shift-w", modifier()));
+    assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        assert!(
+            pane_focus(workspace, 1, cx).is_focused(window),
+            "closing Settings returns focus to the final pane"
+        );
+    });
 
     harness.visual.update(|window, _| window.remove_window());
 }
