@@ -27,6 +27,7 @@ import { buildPackagerConfig, expectedUpdaterArtifactName } from "./packager-con
 
 const DEFAULT_ARCH = "x86_64"
 const DEFAULT_CHANNEL = "production"
+const DEFAULT_LICENSE = "MIT"
 const DEFAULT_RELEASE = "1"
 const DEFAULT_RPMBUILD = "rpmbuild"
 
@@ -125,7 +126,7 @@ export function renderRpmSpec(plan) {
     `Release: ${escapeRpmValue(release)}`,
     `Epoch: ${escapeRpmValue(epoch)}`,
     `Summary: ${escapeRpmValue(config.description)}`,
-    `License: ${escapeRpmValue(config.license)}`,
+    `License: ${escapeRpmValue(config.license || DEFAULT_LICENSE)}`,
     `Packager: ${escapeRpmValue(config.publisher)}`,
     "AutoReqProv: no",
     "",

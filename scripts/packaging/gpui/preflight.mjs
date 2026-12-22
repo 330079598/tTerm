@@ -342,6 +342,7 @@ function checkLinuxContract({
     `Version: ${plan.config.version}`,
     `Release: ${plan.release}`,
     `Epoch: ${plan.epoch}`,
+    "License: MIT",
     `/usr/bin/${CHANNELS[channel].mainBinary}`,
     `/usr/lib/${CHANNELS[channel].name}/THIRD-PARTY-NOTICES.txt`,
     `/usr/share/applications/${CHANNELS[channel].name}.desktop`,
@@ -349,6 +350,12 @@ function checkLinuxContract({
     if (!plan.spec.includes(fragment)) {
       problems.push(`linux: RPM spec is missing ${fragment}.`)
     }
+  }
+  const emptyTag = plan.spec
+    .split(/\r?\n/)
+    .find((line) => /^(?:Name|Version|Release|Epoch|Summary|License|Packager):\s*$/.test(line))
+  if (emptyTag) {
+    problems.push(`linux: RPM spec has an empty header tag (${emptyTag.trim()}).`)
   }
   if (plan.rpmbuild.command === "cargo-packager") {
     problems.push("linux: RPM must be built by rpmbuild, not cargo-packager.")
