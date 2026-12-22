@@ -10,6 +10,7 @@
 pub(super) mod storage;
 
 mod actions;
+mod fallback;
 mod restore;
 
 use std::cell::{Cell, RefCell};

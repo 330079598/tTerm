@@ -292,3 +292,49 @@ fn blank_lines_inside_content_stay_before_the_banner() {
     assert_eq!(row_text(&snapshot, 1), "");
     assert_eq!(row_text(&snapshot, 2), "── Legacy tab ──");
 }
+
+#[test]
+fn an_empty_or_blank_notice_banner_is_ignored() {
+    let terminal = model();
+    let before = terminal.snapshot();
+
+    terminal.write_notice_banner("");
+    terminal.write_notice_banner("   \t\n");
+    terminal.write_notice_banner("\x07\n\t");
+    let after = terminal.snapshot();
+
+    assert_eq!(after.rows(), before.rows());
+    assert_eq!(after.content_version(), before.content_version());
+    assert!(display_text(&after).trim().is_empty());
+}
+
+#[test]
+fn notice_banner_control_characters_are_removed_before_drawing() {
+    let terminal = model();
+    terminal.write_notice_banner("\x1b[31mred\x1b[0m\n\t");
+    let snapshot = terminal.snapshot();
+    let text = display_text(&snapshot);
+
+    assert!(!text.contains('\u{1b}'));
+    assert!(text.contains("── [31mred[0m ──"));
+    let banner = snapshot
+        .row(0)
+        .and_then(|row| row.cell(0))
+        .expect("notice cell");
+    assert!(banner.attributes.dim);
+}
+
+#[test]
+fn notice_banner_renders_on_a_fresh_model_and_after_restored_history() {
+    let fresh = model();
+    fresh.write_notice_banner("home dir");
+    assert!(display_text(&fresh.snapshot()).contains("── home dir ──"));
+
+    let restored = model();
+    restored.restore_legacy_history("old output", "Restored");
+    restored.write_notice_banner("no shell");
+    let snapshot = restored.snapshot();
+    assert_eq!(row_text(&snapshot, 0), "old output");
+    assert_eq!(row_text(&snapshot, 1), "── Restored ──");
+    assert_eq!(row_text(&snapshot, 2), "── no shell ──");
+}

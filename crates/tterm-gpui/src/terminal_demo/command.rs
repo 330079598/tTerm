@@ -16,7 +16,7 @@ use tterm_core::profiles::launch::SavedProfileLaunch;
 use tterm_core::profiles::types::SavedProfile;
 use tterm_core::workspace::tab::{ConnectionType, Tab, TabConnection, TabType, TerminalShellType};
 
-use super::session::RestoredHistory;
+use super::session::{RestoredHistory, SessionReplay};
 
 const USAGE: &str = "usage: tterm-gpui [--ssh <saved-profile-id-or-name> | --exec <program> [args...] | [--] <folder>...]";
 
@@ -135,6 +135,7 @@ pub(super) struct TabLaunch {
     may_resume_agent: bool,
     restored: bool,
     restored_history: Option<RestoredHistory>,
+    startup_notice: Option<String>,
 }
 
 /// How a saved SSH profile is selected when a tab opens.
@@ -175,6 +176,7 @@ impl TabLaunch {
             may_resume_agent,
             restored: false,
             restored_history: None,
+            startup_notice: None,
         }
     }
 
@@ -194,6 +196,7 @@ impl TabLaunch {
             may_resume_agent,
             restored: true,
             restored_history: None,
+            startup_notice: None,
         }
     }
 
@@ -222,6 +225,7 @@ impl TabLaunch {
             may_resume_agent,
             restored: false,
             restored_history: None,
+            startup_notice: None,
         }
     }
 
@@ -240,6 +244,7 @@ impl TabLaunch {
             may_resume_agent: true,
             restored: false,
             restored_history: None,
+            startup_notice: None,
         }
     }
 
@@ -254,6 +259,7 @@ impl TabLaunch {
             may_resume_agent: false,
             restored: true,
             restored_history: None,
+            startup_notice: None,
         }
     }
 
@@ -266,6 +272,7 @@ impl TabLaunch {
             may_resume_agent: false,
             restored: true,
             restored_history: None,
+            startup_notice: None,
         }
     }
 
@@ -278,6 +285,25 @@ impl TabLaunch {
     /// Takes the snapshot once the session is about to be created.
     pub(super) fn take_restored_history(&mut self) -> Option<RestoredHistory> {
         self.restored_history.take()
+    }
+
+    /// Attaches the notice line a degraded restore draws before its shell starts.
+    pub(super) fn with_startup_notice(mut self, notice: Option<String>) -> Self {
+        self.startup_notice = notice;
+        self
+    }
+
+    /// Takes the startup notice once the session is about to be created.
+    pub(super) fn take_startup_notice(&mut self) -> Option<String> {
+        self.startup_notice.take()
+    }
+
+    /// Takes everything the model replays before its transport starts.
+    pub(super) fn take_replay(&mut self) -> SessionReplay {
+        SessionReplay {
+            history: self.take_restored_history(),
+            notice: self.take_startup_notice(),
+        }
     }
 
     pub(super) fn saved_id(&self) -> &str {

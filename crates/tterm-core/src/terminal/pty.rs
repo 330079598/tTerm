@@ -25,7 +25,8 @@ pub fn build_terminal_command(
 ) -> Result<CommandBuilder, String> {
     let config = shell_config.unwrap_or_default();
     let home = resolve_home_dir();
-    let start_dir = resolve_start_dir(config.cwd.as_deref(), &home).unwrap_or_else(|| home.clone());
+    let start_dir = resolve_local_start_dir_with_home(config.cwd.as_deref(), &home)
+        .unwrap_or_else(|| home.clone());
 
     #[cfg(target_os = "windows")]
     let mut cmd = super::windows_shell::build_windows_command(&config)?;
@@ -51,13 +52,18 @@ pub fn build_terminal_command(
 /// The directory to start in when it is an absolute path that still exists.
 /// A leading `~` is the home directory, so a saved local connection can
 /// name the same folder on machines whose home directories differ.
-fn resolve_start_dir(cwd: Option<&str>, home: &str) -> Option<String> {
+pub fn resolve_local_start_dir_with_home(cwd: Option<&str>, home: &str) -> Option<String> {
     let cwd = expand_home(cwd?.trim(), home);
     // Git Bash reports `/c/dir`, where any Windows shell can start.
     #[cfg(target_os = "windows")]
     let cwd = super::shell_integration::msys_drive_path(&cwd).unwrap_or(cwd);
     let path = std::path::Path::new(&cwd);
     (path.is_absolute() && path.is_dir()).then_some(cwd)
+}
+
+/// [`resolve_local_start_dir_with_home`] using this device's home directory.
+pub fn resolve_local_start_dir(cwd: Option<&str>) -> Option<String> {
+    resolve_local_start_dir_with_home(cwd, &resolve_home_dir())
 }
 
 /// `path` with a leading `~`, alone or before a separator, replaced by `home`.
@@ -402,7 +408,9 @@ fn log_conpty_source() {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_terminal_command, expand_home, resolve_start_dir, shell_program_name};
+    use super::{
+        build_terminal_command, expand_home, resolve_local_start_dir_with_home, shell_program_name,
+    };
 
     #[test]
     fn local_shell_advertises_truecolor() {
@@ -425,14 +433,41 @@ mod tests {
     fn starts_only_in_a_directory_that_exists() {
         let dir = std::env::temp_dir();
         let home = dir.to_string_lossy().into_owned();
-        assert_eq!(resolve_start_dir(Some("~"), &home), Some(home.clone()));
-        assert_eq!(resolve_start_dir(Some("relative/dir"), &home), None);
-        let missing = dir.join("tterm-missing-start-dir");
         assert_eq!(
-            resolve_start_dir(Some(&missing.to_string_lossy()), &home),
+            resolve_local_start_dir_with_home(Some("~"), &home),
+            Some(home.clone())
+        );
+        assert_eq!(
+            resolve_local_start_dir_with_home(Some("relative/dir"), &home),
             None
         );
-        assert_eq!(resolve_start_dir(None, &home), None);
+        let missing = dir.join("tterm-missing-start-dir");
+        assert_eq!(
+            resolve_local_start_dir_with_home(Some(&missing.to_string_lossy()), &home),
+            None
+        );
+        assert_eq!(resolve_local_start_dir_with_home(None, &home), None);
+    }
+
+    #[test]
+    fn resolves_existing_directories_but_not_missing_ones() {
+        let home = std::env::temp_dir().to_string_lossy().into_owned();
+        let existing = std::env::temp_dir().to_string_lossy().into_owned();
+        assert_eq!(
+            resolve_local_start_dir_with_home(Some(&existing), &home),
+            Some(existing.clone())
+        );
+        let tilde_dir = std::path::Path::new(&home).join("tterm-tilde-existing");
+        std::fs::create_dir_all(&tilde_dir).expect("create test directory");
+        let resolved = resolve_local_start_dir_with_home(Some("~/tterm-tilde-existing"), &home)
+            .expect("a tilde path that exists");
+        assert!(std::path::Path::new(&resolved).is_dir());
+        let _ = std::fs::remove_dir_all(&tilde_dir);
+        let missing = std::path::Path::new(&home).join("tterm-missing-cwd");
+        assert_eq!(
+            resolve_local_start_dir_with_home(Some(&missing.to_string_lossy()), &home),
+            None
+        );
     }
 
     #[test]

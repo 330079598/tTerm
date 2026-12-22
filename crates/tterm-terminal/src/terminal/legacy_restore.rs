@@ -105,6 +105,29 @@ impl Terminal {
         self.import_history(content, banner, true);
     }
 
+    /// Draws a dim notice line in the model, as a restored pane's startup hint.
+    ///
+    /// The notice is sanitized like any other banner so untrusted synced paths
+    /// or shell names cannot inject escape sequences or control characters.
+    pub fn write_notice_banner(&self, notice: &str) {
+        let notice = banner_text(notice);
+        if notice.trim().is_empty() {
+            return;
+        }
+
+        let mut state = self.state.lock();
+        state.content_version = state.content_version.wrapping_add(1);
+        let terminal = &mut state.term;
+        let separator = if at_blank_line_start(terminal) {
+            ""
+        } else {
+            "\r\n"
+        };
+        let line = format!("\x1b[0m{separator}\x1b[2m── {notice} ──\x1b[0m\r\n");
+        parse_into(terminal, line.as_bytes());
+        terminal.scroll_display(AnsiScroll::Bottom);
+    }
+
     fn import_history(&self, content: &str, banner: &str, fresh_viewport: bool) {
         if content.trim().is_empty() {
             return;

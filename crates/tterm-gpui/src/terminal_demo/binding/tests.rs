@@ -15,6 +15,7 @@ use tterm_terminal_view::view::TerminalViewConfig;
 use super::{SessionManager, TabBinding, scoped::ConnectionState};
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::session::SessionReplay;
 
 const GRID: GridSize = GridSize {
     columns: 80,
@@ -168,7 +169,7 @@ fn a_session_keeps_the_palette_color_queries_are_answered_with() {
         GRID,
         CELL,
         overridden.clone(),
-        None,
+        SessionReplay::default(),
     );
     assert_eq!(
         tab.session()

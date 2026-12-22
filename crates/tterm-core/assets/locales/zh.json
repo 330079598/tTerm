@@ -122,7 +122,13 @@
     "empty": "还没有收起的标签页",
     "emptyDescription": "收起标签页会断开会话。\n之后可以在这里重新打开标签页。",
     "loadFailed": "无法读取已收起的标签页",
-    "saveFailed": "无法保存已收起的标签页"
+    "saveFailed": "无法保存已收起的标签页",
+    "fallbackToastTitle": "已使用默认设置恢复",
+    "fallbackToastSummary_one": "已恢复 {{count}} 个标签页，其中 {{fallback}} 个因目录或终端不可用已改用默认设置。",
+    "fallbackToastSummary_other": "已恢复 {{count}} 个标签页，其中 {{fallback}} 个因目录或终端不可用已改用默认设置。",
+    "fallbackMissingDir": "此设备未找到目录 {{dir}}，已在主目录打开",
+    "fallbackUnavailableShell": "此设备不支持终端 {{shell}}，已改用默认终端打开",
+    "fallbackBoth": "此设备不支持终端 {{shell}} 且未找到目录 {{dir}}，已用默认终端在主目录打开"
   },
   "contextMenu": {
     "newTab": "新建标签页",

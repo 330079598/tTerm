@@ -20,6 +20,7 @@ use super::{INITIAL_CELL, INITIAL_GRID, Prototype};
 use crate::locale::Locale;
 use crate::terminal_demo::binding::TabBinding;
 use crate::terminal_demo::binding::scoped::ConnectionState;
+use crate::terminal_demo::session::SessionReplay;
 
 /// The floating hint that offers a reconnect while a pane waits.
 pub(super) const RECONNECT_HINT_ID: &str = "reconnect-hint-bar";
@@ -162,7 +163,7 @@ impl Prototype {
             INITIAL_GRID,
             INITIAL_CELL,
             palette,
-            None,
+            SessionReplay::default(),
         );
         // A generation that could not start leaves the pane on the view it
         // had, so the failure and the next press go into that view.

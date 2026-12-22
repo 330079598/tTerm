@@ -28,4 +28,10 @@ translation_keys! {
     EMPTY_DESCRIPTION => "collapsedTabs.emptyDescription",
     LOAD_FAILED => "collapsedTabs.loadFailed",
     SAVE_FAILED => "collapsedTabs.saveFailed",
+    FALLBACK_TOAST_TITLE => "collapsedTabs.fallbackToastTitle",
+    // The count is a plural form; `total` names every reopened tab.
+    FALLBACK_TOAST_SUMMARY => "collapsedTabs.fallbackToastSummary",
+    FALLBACK_MISSING_DIR => "collapsedTabs.fallbackMissingDir",
+    FALLBACK_UNAVAILABLE_SHELL => "collapsedTabs.fallbackUnavailableShell",
+    FALLBACK_BOTH => "collapsedTabs.fallbackBoth",
 }

@@ -24,6 +24,7 @@ use tterm_ui::tokens::gpui::hsla;
 
 use super::generation::GenerationKind;
 use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab, session_workspace};
+use crate::terminal_demo::session::SessionReplay;
 
 /// The alert's root, which the tests read back.
 pub(super) const FAILED_BAR_ID: &str = "local-shell-failed-bar";
@@ -270,7 +271,7 @@ impl Prototype {
             INITIAL_GRID,
             INITIAL_CELL,
             palette,
-            None,
+            SessionReplay::default(),
         );
         if !self.install_generation(tab_id, binding, kind, Some(window), cx) {
             cx.notify();

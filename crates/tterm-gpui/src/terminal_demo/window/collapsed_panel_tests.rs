@@ -7,6 +7,7 @@
 //! writes the user's database.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
@@ -15,10 +16,15 @@ use gpui_kit::{
     VisualTestContext, Window,
 };
 use tterm_core::config::AppConfig;
-use tterm_core::workspace::collapsed_tabs::CollapsedSet;
+use tterm_core::workspace::collapsed_tabs::{CollapsedGroup, CollapsedSet};
 use tterm_core::workspace::pane_templates::LayoutShape;
 use tterm_core::workspace::tab::{Tab, TabType};
+use tterm_core::workspace::tab_groups::SplitOrientation;
+use tterm_core::workspace::tabs_state::reopen::history::closed_tab_snapshot;
 use tterm_terminal::terminal::Terminal;
+use tterm_ui::components::toast::ToastVariant;
+
+static NEXT_FALLBACK_CASE: AtomicU32 = AtomicU32::new(1);
 
 use super::Prototype;
 use super::command_tools::COMMAND_LIBRARY_BUTTON_ID;
@@ -66,6 +72,85 @@ fn harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
         root,
         visual,
     }
+}
+
+fn local_saved_tab(id: &str, connection: serde_json::Value) -> Tab {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "title": "Shell",
+        "type": "terminal",
+        "connection": connection,
+    }))
+    .expect("local saved tab")
+}
+
+fn closed_group(
+    id: &str,
+    tabs: Vec<Tab>,
+    shape: LayoutShape,
+    active_index: usize,
+) -> CollapsedGroup {
+    let tabs = tabs
+        .iter()
+        .map(|tab| closed_tab_snapshot(tab).expect("session tab snapshot"))
+        .collect::<Vec<_>>();
+    CollapsedGroup {
+        id: id.to_string(),
+        content_keys: vec![None; tabs.len()],
+        tabs,
+        shape,
+        active_index,
+    }
+}
+
+fn collapsed_set(id: &str, groups: Vec<CollapsedGroup>, pinned: bool) -> CollapsedSet {
+    CollapsedSet {
+        id: id.to_string(),
+        collapsed_at: 1,
+        groups,
+        pinned,
+        name: None,
+        updated_at: None,
+    }
+}
+
+fn fallback_case_dir() -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/collapsed-panel-fallback-tests")
+        .join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT_FALLBACK_CASE.fetch_add(1, Ordering::Relaxed)
+        ));
+    std::fs::create_dir_all(&dir).expect("create test directory");
+    dir
+}
+
+fn untrusted_shell_script(marker: &std::path::Path) -> String {
+    let script = marker.with_extension(if cfg!(windows) { "cmd" } else { "sh" });
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        )
+        .expect("write test script");
+        let mut permissions = std::fs::metadata(&script)
+            .expect("script metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&script, permissions).expect("make script executable");
+    }
+    #[cfg(windows)]
+    {
+        std::fs::write(
+            &script,
+            format!("@echo off\r\necho executed > \"{}\"\r\n", marker.display()),
+        )
+        .expect("write test script");
+    }
+    script.to_string_lossy().into_owned()
 }
 
 impl Harness<'_> {
@@ -172,6 +257,44 @@ impl Harness<'_> {
 
     fn card_ids(&mut self) -> Vec<usize> {
         self.update(|workspace, _, _| workspace.splits.card_active_ids())
+    }
+
+    fn restore_set(&mut self, set: &CollapsedSet) {
+        let set = set.clone();
+        self.update(|workspace, window, cx| {
+            let view = workspace.ui.collapsed_tabs.view.clone();
+            view.update(cx, |view, cx| view.set_sets(vec![set.clone()], cx));
+            workspace.restore_collapsed_set(set, window, cx);
+        });
+    }
+
+    fn toasts(&mut self) -> Vec<(ToastVariant, String, Option<String>)> {
+        self.read(|workspace, cx| {
+            workspace
+                .ui
+                .toast_center
+                .read(cx)
+                .entries()
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.item.variant,
+                        entry.item.title.clone(),
+                        entry.item.description.clone(),
+                    )
+                })
+                .collect()
+        })
+    }
+
+    fn has_dim_banner(&mut self, tab: usize) -> bool {
+        let model = self.model(tab);
+        let snapshot = model.snapshot();
+        snapshot
+            .rows()
+            .iter()
+            .flat_map(|row| row.cells())
+            .any(|cell| cell.ch == '─' && cell.attributes.dim)
     }
 
     fn tab_ids(&mut self) -> Vec<usize> {
@@ -956,4 +1079,286 @@ fn escape_cancels_a_rename_before_it_closes_the_panel(cx: &mut TestAppContext) {
         !harness.shown(COLLAPSED_TABS_PANEL_ID),
         "the second Escape closes the panel"
     );
+}
+
+#[gpui_kit::test]
+fn restoring_a_missing_directory_uses_home_with_a_notice_and_keeps_the_pinned_set(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = harness(cx);
+    let missing = format!("/{}-missing-collapsed-cwd", "tterm");
+    let tab = local_saved_tab(
+        "tab-pinned",
+        serde_json::json!({
+            "type": "terminal",
+            "terminalShell": "auto",
+            "cwd": missing,
+        }),
+    );
+    let set = collapsed_set(
+        "set-pinned",
+        vec![closed_group(
+            "group-pinned",
+            vec![tab],
+            LayoutShape::Pane,
+            0,
+        )],
+        true,
+    );
+    let before = harness.tab_ids();
+    harness.restore_set(&set);
+
+    let reopened = harness
+        .tab_ids()
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .expect("the reopened tab");
+    assert!(
+        harness.read(|workspace, _| {
+            workspace
+                .tabs
+                .get(reopened)
+                .and_then(|tab| tab.binding.as_ref())
+                .and_then(|binding| binding.session())
+                .is_some()
+        }),
+        "the degraded pane still opens a live shell"
+    );
+    let text = harness.model_text(reopened);
+    assert!(
+        text.contains("was not found on this device"),
+        "the notice banner is in the model: {text}"
+    );
+    assert!(harness.has_dim_banner(reopened));
+
+    let toasts = harness.toasts();
+    assert_eq!(
+        toasts.len(),
+        1,
+        "one summary toast for the degraded restore"
+    );
+    assert_eq!(toasts[0].0, ToastVariant::Default);
+    assert_eq!(toasts[0].1, "Restored with default settings");
+    assert_eq!(
+        toasts[0].2.as_deref(),
+        Some("Restored 1 tab; 1 used the default shell or home directory.")
+    );
+
+    let launched_cwd = harness.read(|workspace, _| {
+        workspace
+            .tabs
+            .get(reopened)
+            .and_then(|tab| tab.saved.connection.as_ref())
+            .and_then(|connection| connection.saved_field("cwd"))
+            .cloned()
+    });
+    assert_eq!(launched_cwd, None, "the launched tab starts from home");
+    assert_eq!(harness.sets(), vec![set.clone()]);
+    let saved_cwd = set.groups[0].tabs[0]
+        .field("connection")
+        .and_then(|connection| connection.get("cwd"))
+        .and_then(serde_json::Value::as_str);
+    assert_eq!(
+        saved_cwd,
+        Some(missing.as_str()),
+        "a pinned set keeps the original machine's directory"
+    );
+}
+
+#[gpui_kit::test]
+fn restoring_an_unknown_custom_shell_never_runs_it_and_keeps_the_split(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let marker = fallback_case_dir().join("untrusted-shell-marker");
+    let script = untrusted_shell_script(&marker);
+    let unsupported = local_saved_tab(
+        "tab-custom",
+        serde_json::json!({
+            "type": "terminal",
+            "terminalShell": "custom",
+            "terminalShellId": "not-on-this-device",
+            "terminalShellCustomPath": script,
+            "terminalShellCustomArgs": "",
+        }),
+    );
+    let healthy = local_saved_tab(
+        "tab-healthy",
+        serde_json::json!({
+            "type": "terminal",
+            "terminalShell": "auto",
+        }),
+    );
+    let shape = LayoutShape::Split {
+        orientation: SplitOrientation::Horizontal,
+        children: vec![LayoutShape::Pane, LayoutShape::Pane],
+        sizes: vec![0.5, 0.5],
+    };
+    let set = collapsed_set(
+        "set-split",
+        vec![closed_group(
+            "group-split",
+            vec![unsupported, healthy],
+            shape,
+            0,
+        )],
+        false,
+    );
+    let before_tabs = harness.tab_ids();
+    let before_cards = harness.card_ids();
+    harness.restore_set(&set);
+
+    let new_cards = harness
+        .card_ids()
+        .into_iter()
+        .filter(|id| !before_cards.contains(id))
+        .collect::<Vec<_>>();
+    assert_eq!(new_cards.len(), 1, "the split reopens as one card");
+    assert_eq!(
+        harness.read(|workspace, _| workspace.splits.card_panes(new_cards[0]).len()),
+        2,
+        "both panes of the split stay open"
+    );
+    let new_tabs = harness
+        .tab_ids()
+        .into_iter()
+        .filter(|id| !before_tabs.contains(id))
+        .collect::<Vec<_>>();
+    assert_eq!(new_tabs.len(), 2);
+    for id in &new_tabs {
+        assert!(
+            harness.read(|workspace, _| {
+                workspace
+                    .tabs
+                    .get(*id)
+                    .and_then(|tab| tab.binding.as_ref())
+                    .and_then(|binding| binding.session())
+                    .is_some()
+            }),
+            "pane {id} opened a live shell"
+        );
+    }
+    let degraded = new_tabs
+        .iter()
+        .copied()
+        .find(|id| {
+            harness
+                .model_text(*id)
+                .contains("Shell custom is unavailable on this device")
+        })
+        .expect("the degraded pane shows its notice");
+    assert!(harness.has_dim_banner(degraded));
+    assert!(
+        !marker.exists(),
+        "the untrusted synced custom shell path was never executed"
+    );
+    let custom_path = harness.read(|workspace, _| {
+        workspace
+            .tabs
+            .get(degraded)
+            .and_then(|tab| tab.saved.connection.as_ref())
+            .and_then(|connection| connection.saved_field("terminalShellCustomPath"))
+            .cloned()
+    });
+    assert_eq!(custom_path, None, "the launch drops the untrusted path");
+    let toasts = harness.toasts();
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(
+        toasts[0].2.as_deref(),
+        Some("Restored 2 tabs; 1 used the default shell or home directory.")
+    );
+}
+
+#[gpui_kit::test]
+fn restoring_many_degraded_tabs_pushes_only_one_aggregated_toast(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let groups = (0..3)
+        .map(|index| {
+            let connection = if index == 0 {
+                serde_json::json!({
+                    "type": "terminal",
+                    "terminalShell": "auto",
+                    "cwd": format!("/{}-missing-many-{index}", "tterm"),
+                })
+            } else if index == 1 {
+                serde_json::json!({
+                    "type": "terminal",
+                    "terminalShell": "made-up",
+                })
+            } else {
+                serde_json::json!({
+                    "type": "terminal",
+                    "terminalShell": "custom",
+                    "terminalShellId": "gone",
+                    "terminalShellCustomPath": "/untrusted/program",
+                })
+            };
+            let tab = local_saved_tab(&format!("tab-{index}"), connection);
+            closed_group(&format!("group-{index}"), vec![tab], LayoutShape::Pane, 0)
+        })
+        .collect::<Vec<_>>();
+    let set = collapsed_set("set-many", groups, false);
+    let before = harness.tab_ids();
+    harness.restore_set(&set);
+
+    let reopened = harness
+        .tab_ids()
+        .into_iter()
+        .filter(|id| !before.contains(id))
+        .count();
+    assert_eq!(reopened, 3);
+    let toasts = harness.toasts();
+    assert_eq!(toasts.len(), 1, "three degraded panes still push one toast");
+    assert_eq!(toasts[0].0, ToastVariant::Default);
+    assert_eq!(toasts[0].1, "Restored with default settings");
+    assert_eq!(
+        toasts[0].2.as_deref(),
+        Some("Restored 3 tabs; 3 used the default shell or home directory.")
+    );
+}
+
+#[gpui_kit::test]
+fn restoring_a_normal_local_tab_shows_no_fallback_notice_or_toast(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let dir = fallback_case_dir();
+    let dir_text = dir.to_string_lossy().into_owned();
+    let tab = local_saved_tab(
+        "tab-normal",
+        serde_json::json!({
+            "type": "terminal",
+            "terminalShell": "auto",
+            "cwd": dir_text,
+        }),
+    );
+    let set = collapsed_set(
+        "set-normal",
+        vec![closed_group(
+            "group-normal",
+            vec![tab],
+            LayoutShape::Pane,
+            0,
+        )],
+        false,
+    );
+    let before = harness.tab_ids();
+    harness.restore_set(&set);
+
+    let reopened = harness
+        .tab_ids()
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .expect("the reopened tab");
+    let text = harness.model_text(reopened);
+    assert!(!text.contains("was not found on this device"), "{text}");
+    assert!(!text.contains("is unavailable on this device"), "{text}");
+    assert!(!harness.has_dim_banner(reopened));
+    assert!(harness.toasts().is_empty());
+    let launched_cwd = harness.read(|workspace, _| {
+        workspace
+            .tabs
+            .get(reopened)
+            .and_then(|tab| tab.saved.connection.as_ref())
+            .and_then(|connection| connection.saved_field("cwd"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    });
+    assert_eq!(launched_cwd.as_deref(), Some(dir_text.as_str()));
 }

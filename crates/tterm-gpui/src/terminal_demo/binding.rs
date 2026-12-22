@@ -35,7 +35,7 @@ use tterm_terminal::terminal::{Config, Terminal};
 use self::jump_route::JumpHostRouteInfo;
 use self::scoped::{ConnectionState, SessionScopedState};
 use self::serial::SerialBinding;
-use super::session::{RefreshWatch, RestoredHistory, Session, SessionOptions};
+use super::session::{RefreshWatch, Session, SessionOptions, SessionReplay};
 
 /// The application-owned sessions, one binding per tab.
 pub struct SessionManager {
@@ -144,7 +144,7 @@ impl SessionManager {
             grid,
             cell,
             TerminalPalette::default(),
-            None,
+            SessionReplay::default(),
         )
     }
 
@@ -160,8 +160,12 @@ impl SessionManager {
         grid: GridSize,
         cell: CellSize,
         palette: TerminalPalette,
-        restored: Option<RestoredHistory>,
+        replay: SessionReplay,
     ) -> Rc<TabBinding> {
+        let SessionReplay {
+            history: restored,
+            notice: startup_notice,
+        } = replay;
         let tab_id = tab_id.into();
         let binding = self.tab_or_create(tab_id.clone());
         // SFTP reuses this connection while the tab is open, so the drawer
@@ -186,6 +190,7 @@ impl SessionManager {
                 config,
                 palette,
                 restored,
+                startup_notice,
                 serial_display,
             },
         ) {

@@ -122,7 +122,13 @@
     "empty": "No collapsed tabs yet",
     "emptyDescription": "Collapsing tabs ends their sessions.\nYou can reopen the tabs here later.",
     "loadFailed": "Couldn't load collapsed tabs",
-    "saveFailed": "Couldn't save collapsed tabs"
+    "saveFailed": "Couldn't save collapsed tabs",
+    "fallbackToastTitle": "Restored with default settings",
+    "fallbackToastSummary_one": "Restored {{count}} tab; {{fallback}} used the default shell or home directory.",
+    "fallbackToastSummary_other": "Restored {{count}} tabs; {{fallback}} used the default shell or home directory.",
+    "fallbackMissingDir": "Directory {{dir}} was not found on this device; opened in home directory",
+    "fallbackUnavailableShell": "Shell {{shell}} is unavailable on this device; opened with default shell",
+    "fallbackBoth": "Shell {{shell}} is unavailable and directory {{dir}} was not found; opened default shell in home directory"
   },
   "contextMenu": {
     "newTab": "New Tab",

@@ -61,6 +61,13 @@ pub(crate) struct RestoredHistory {
     pub(crate) banner: String,
 }
 
+/// The restored history and degraded-restore notice replayed before a transport starts.
+#[derive(Default)]
+pub(crate) struct SessionReplay {
+    pub(crate) history: Option<RestoredHistory>,
+    pub(crate) notice: Option<String>,
+}
+
 /// What one session generation inherits from its tab when it opens.
 ///
 /// The palette stays out of [`Config`] on purpose: the model never stores
@@ -77,6 +84,8 @@ pub(super) struct SessionOptions {
     pub(super) palette: TerminalPalette,
     /// A Tauri-era snapshot to replay before the transport starts.
     pub(super) restored: Option<RestoredHistory>,
+    /// A degraded-restore notice drawn above the new shell's output.
+    pub(super) startup_notice: Option<String>,
     /// The display a serial generation shares with its tab.
     pub(super) serial_display: Option<Arc<SerialDisplayState>>,
 }
@@ -121,6 +130,7 @@ impl Session {
             config,
             palette,
             restored,
+            startup_notice,
             serial_display,
         } = options;
         let WindowSize { grid, cell } = size;
@@ -148,6 +158,9 @@ impl Session {
         )));
         let terminal = Arc::new(Terminal::new(config, grid, cell));
         replay_restored(&terminal, local, restored);
+        if let Some(notice) = startup_notice {
+            terminal.write_notice_banner(&notice);
+        }
         let alive = Arc::new(AtomicBool::new(true));
         let visible = Arc::new(AtomicBool::new(false));
         let input_open = Arc::new(AtomicBool::new(true));

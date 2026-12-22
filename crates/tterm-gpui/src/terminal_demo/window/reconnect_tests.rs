@@ -30,6 +30,7 @@ use crate::locale::Locale;
 use crate::terminal_demo::binding::scoped::ConnectionState;
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::test_runtime;
+use crate::terminal_demo::session::SessionReplay;
 use crate::terminal_demo::test_support::quiet_child;
 
 mod connection_header;
@@ -628,7 +629,7 @@ fn a_generation_is_forgotten_when_the_session_restarts(cx: &mut TestAppContext) 
                         super::INITIAL_GRID,
                         super::INITIAL_CELL,
                         tterm_terminal::palette::TerminalPalette::default(),
-                        None,
+                        SessionReplay::default(),
                     );
                     assert!(!binding.scoped_state().waiting_for_reconnect());
                 });

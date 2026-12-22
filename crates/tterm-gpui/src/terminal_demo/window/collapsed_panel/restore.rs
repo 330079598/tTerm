@@ -6,15 +6,19 @@ use std::collections::HashMap;
 use gpui_kit::{App, Context, Entity, Window};
 use tterm_core::config::AppConfig;
 use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::session_restore::scrollback::SavedScrollback;
 use tterm_core::workspace::collapsed_tabs::{
     CollapsedGroup, CollapsedSet, collapsed_group_layout, content_keys_of, remove_collapsed_group,
     remove_collapsed_set,
 };
+use tterm_core::workspace::tab::TabType;
+use tterm_ui::components::toast::ToastVariant;
 
 use super::super::session_workspace::legacy;
 use super::super::tab_reopen::session_launch;
 use super::super::{Prototype, TabLaunch};
+use super::fallback;
 use super::storage::StorageCall;
 use super::{await_answer, clear_agent_resume};
 use crate::locale::Locale;
@@ -162,12 +166,16 @@ impl Prototype {
         let locale = self.ui.locale.clone();
         let previous = self.leave_overlay_pages(cx);
         let mut focus = None;
+        let mut reopened = 0usize;
+        let mut fallback_count = 0usize;
         for group in &groups {
-            let launches =
+            let (launches, fallbacks) =
                 self.collapsed_launches(group, &mut content, &config, &locale, resume, cx);
             if launches.is_empty() {
                 continue;
             }
+            reopened += launches.len();
+            fallback_count += fallbacks;
             let mut ids = Vec::with_capacity(launches.len());
             for launch in launches {
                 self.tabs
@@ -195,9 +203,45 @@ impl Prototype {
         self.tabs.select(focus);
         self.splits.focus(self.tabs.active_id());
         self.refresh_panes(previous, window, cx);
+        if fallback_count > 0 {
+            self.announce_collapsed_fallback(fallback_count, reopened, &locale, cx);
+        }
         self.mark_workspace_dirty(cx);
         cx.notify();
         true
+    }
+
+    /// Pushes the one summary toast for a restore that degraded local panes.
+    fn announce_collapsed_fallback(
+        &self,
+        count: usize,
+        total: usize,
+        locale: &Entity<Locale>,
+        cx: &mut Context<Self>,
+    ) {
+        let title = locale
+            .read(cx)
+            .text(keys::collapsed_tabs::FALLBACK_TOAST_TITLE)
+            .unwrap_or_else(|error| {
+                eprintln!(
+                    "tterm-gpui: failed to translate the collapsed-tabs fallback toast: {error}"
+                );
+                keys::collapsed_tabs::FALLBACK_TOAST_TITLE
+                    .as_str()
+                    .to_string()
+            });
+        let fallback_text = count.to_string();
+        let arguments = [("fallback", ArgumentValue::Text(fallback_text.as_str()))];
+        let request = TranslationRequest::new(keys::collapsed_tabs::FALLBACK_TOAST_SUMMARY)
+            .count(total as f64)
+            .arguments(&arguments);
+        let summary = locale.read(cx).translate(request).unwrap_or_else(|error| {
+            eprintln!("tterm-gpui: failed to translate the collapsed-tabs fallback toast: {error}");
+            keys::collapsed_tabs::FALLBACK_TOAST_SUMMARY
+                .as_str()
+                .to_string()
+        });
+        self.push_toast(ToastVariant::Default, title, Some(summary), cx);
     }
 
     /// The launches one collapsed card opens again, one pane at a time.
@@ -212,8 +256,9 @@ impl Prototype {
         locale: &Entity<Locale>,
         resume: bool,
         cx: &App,
-    ) -> Vec<TabLaunch> {
+    ) -> (Vec<TabLaunch>, usize) {
         let mut launches = Vec::with_capacity(group.tabs.len());
+        let mut fallbacks = 0usize;
         for (index, closed) in group.tabs.iter().enumerate() {
             let Some(mut saved) = closed.to_tab() else {
                 continue;
@@ -230,8 +275,16 @@ impl Prototype {
                 .and_then(|key| key.as_ref())
                 .and_then(|key| content.remove(key))
                 .and_then(|snapshot| legacy::restored_history(locale.read(cx), snapshot));
-            launches.push(session_launch(saved, true, config).with_restored_history(restored));
+            let (launch, fell_back) = if saved.tab_type == TabType::Terminal {
+                fallback::restored_local_launch(saved, config, locale.read(cx))
+            } else {
+                (session_launch(saved, true, config), false)
+            };
+            if fell_back {
+                fallbacks += 1;
+            }
+            launches.push(launch.with_restored_history(restored));
         }
-        launches
+        (launches, fallbacks)
     }
 }

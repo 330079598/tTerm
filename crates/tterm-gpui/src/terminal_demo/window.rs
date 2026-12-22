@@ -555,7 +555,7 @@ impl TabFactory {
                     INITIAL_GRID,
                     INITIAL_CELL,
                     palette.clone(),
-                    launch.take_restored_history(),
+                    launch.take_replay(),
                 );
                 binding.set_saved_profile_id(saved_profile_id);
                 binding.set_quick_connect_target(launch.quick_connection_target().cloned());
