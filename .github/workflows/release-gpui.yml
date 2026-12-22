@@ -241,7 +241,7 @@ jobs:
           sudo apt-get install -y \
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev patchelf rpm
+            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev patchelf rpm
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile

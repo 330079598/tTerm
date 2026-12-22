@@ -250,6 +250,12 @@ const workflows = {
   check: read(".github/workflows/check.yml"),
   sudo: read(".github/workflows/sudo-mode.yml"),
 }
+const releaseWorkflows = {
+  "release-main": read(".github/workflows/release-main.yml"),
+  "release-dev-beta": read(".github/workflows/release-dev-beta.yml"),
+  "release-gpui": read(".github/workflows/release-gpui.yml"),
+  "sync-release-notes": read(".github/workflows/sync-release-notes.yml"),
+}
 const commands = Object.fromEntries(
   Object.entries(workflows).map(([name, source]) => [name, runCommands(source)])
 )
@@ -258,8 +264,10 @@ const ignored = rustFiles(path.join(root, "crates", core, "src")).flatMap((file)
 )
 
 test("workflows are tab-free, evenly indented and triggered on the shared branches", () => {
-  for (const [name, source] of Object.entries(workflows)) {
+  for (const [name, source] of Object.entries({ ...workflows, ...releaseWorkflows })) {
     assert.deepEqual(yamlErrors(source), [], `${name}.yml`)
+  }
+  for (const [name, source] of Object.entries(workflows)) {
     const branches = listAt(source, ["on", "push", "branches"])
     for (const branch of ["dev", "main"]) {
       assert.ok(branches?.includes(branch), `${name}.yml pushes ${branch}`)

@@ -1818,3 +1818,89 @@ test("parseCliArgs accepts the documented options and rejects the rest", () => {
   assert.throws(() => parseCliArgs(["--out"]), /needs a value/)
   assert.throws(() => parseCliArgs(["--targets", " , "]), /at least one target/)
 })
+
+const APP_VERSION_ENV = "TTERM_APP_VERSION"
+const APP_CHANNEL_ENV = "TTERM_APP_CHANNEL"
+
+test("build scripts inject the release version and channel into cargo builds", () => {
+  for (const name of ["build-macos.sh", "build-linux.sh"]) {
+    const source = readFileSync(join(PACKAGING_DIR, name), "utf8")
+    const cargo = source.indexOf("cargo build --workspace --release")
+    assert.ok(cargo >= 0, `${name} runs cargo build`)
+    const version = source.indexOf(`${APP_VERSION_ENV}="$VERSION"`)
+    const channel = source.indexOf(`${APP_CHANNEL_ENV}="$CHANNEL"`)
+    assert.ok(version >= 0, `${name} sets ${APP_VERSION_ENV}`)
+    assert.ok(channel >= 0, `${name} sets ${APP_CHANNEL_ENV}`)
+    assert.ok(version < cargo, `${name} sets ${APP_VERSION_ENV} before cargo build`)
+    assert.ok(channel < cargo, `${name} sets ${APP_CHANNEL_ENV} before cargo build`)
+  }
+
+  const windows = readFileSync(join(PACKAGING_DIR, "build-windows.ps1"), "utf8")
+  assert.ok(windows.includes(`$env:${APP_VERSION_ENV} = $Version`))
+  assert.ok(windows.includes(`$env:${APP_CHANNEL_ENV} = $Channel`))
+  assert.ok(windows.includes("try {"))
+  assert.ok(windows.includes("} finally {"))
+  assert.ok(windows.includes(`Remove-Item -Path 'Env:${APP_VERSION_ENV}'`))
+  assert.ok(windows.includes(`Remove-Item -Path 'Env:${APP_CHANNEL_ENV}'`))
+
+  const inno = readFileSync(
+    join(ROOT, "scripts", "packaging", "inno", "build-installer.ps1"),
+    "utf8"
+  )
+  assert.ok(inno.includes(`$env:${APP_VERSION_ENV} = $Version`))
+  assert.ok(inno.includes(`$env:${APP_CHANNEL_ENV} = 'gpui-dev'`))
+  assert.ok(inno.includes("try {"))
+  assert.ok(inno.includes("} finally {"))
+  assert.ok(inno.includes(`Remove-Item -Path 'Env:${APP_VERSION_ENV}'`))
+  assert.ok(inno.includes(`Remove-Item -Path 'Env:${APP_CHANNEL_ENV}'`))
+})
+
+test("every release workflow installs libudev-dev and pins cargo-packager 0.11.8", () => {
+  for (const name of ["release-gpui.yml", "release-main.yml", "release-dev-beta.yml"]) {
+    const source = readFileSync(join(ROOT, ".github", "workflows", name), "utf8")
+    assert.match(source, /sudo apt-get install -y[\s\S]*?libudev-dev/, name)
+    assert.match(source, /cargo install --locked --version 0\.11\.8 cargo-packager/, name)
+  }
+})
+
+test("release-main publishes stable releases and the stable updater manifest", () => {
+  const source = readFileSync(
+    join(ROOT, ".github", "workflows", "release-main.yml"),
+    "utf8"
+  )
+  assert.match(source, /^name: Release Main/m)
+  assert.match(source, /tags: \['v\*', '!v\*-\*'\]/)
+  assert.match(source, /workflow_dispatch:[\s\S]*?dry_run:[\s\S]*?default: true/)
+  assert.match(source, /group: release-production/)
+  assert.ok(source.includes("crates/tterm-gpui/Cargo.toml"))
+  assert.ok(source.includes("package.json"))
+  assert.match(source, /PACKAGE_VERSION[\s\S]*CARGO_VERSION/)
+  assert.ok(source.includes("git merge-base --is-ancestor"))
+  assert.ok(source.includes(".github/scripts/generate-release-notes.mjs"))
+  assert.match(source, /--prerelease=false/)
+  assert.ok(source.includes("update/stable/latest.json"))
+  assert.ok(!source.includes("update/beta-dev/"))
+  assert.ok(!source.includes("beta-dev"))
+  assert.ok(!source.includes("gpui-beta"))
+})
+
+test("release-dev-beta computes the next beta tag and publishes both beta-dev manifests", () => {
+  const source = readFileSync(
+    join(ROOT, ".github", "workflows", "release-dev-beta.yml"),
+    "utf8"
+  )
+  assert.match(source, /^name: Release Dev Beta/m)
+  assert.match(source, /branches: \['dev-beta'\]/)
+  assert.match(source, /workflow_dispatch:[\s\S]*?dry_run:[\s\S]*?default: true/)
+  assert.match(source, /group: release-dev-beta/)
+  assert.ok(source.includes("crates/tterm-gpui/Cargo.toml"))
+  assert.ok(source.includes("package.json"))
+  assert.match(source, /git ls-remote --refs --tags origin "v\$\{BETA_BASE\}-beta\.\*"/)
+  assert.ok(source.includes('BETA_VERSION="${BETA_BASE}-beta.$(( ${LATEST_BETA:-0} + 1 ))"'))
+  assert.ok(source.includes("git merge-base --is-ancestor"))
+  assert.ok(source.includes(".github/scripts/generate-release-notes.mjs"))
+  assert.match(source, /--prerelease\b/)
+  assert.ok(source.includes("update/beta-dev/latest.json"))
+  assert.ok(source.includes("pages/beta-dev/latest.json"))
+  assert.ok(!source.includes("update/stable/"))
+})

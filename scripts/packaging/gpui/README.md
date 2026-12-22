@@ -58,6 +58,12 @@ packages the binary that is already built or staged. The Linux script also
 takes `--skip-rpm`, `--rpmbuild-bin` and `--rpm-release`. The default version
 is the one in `package.json`; the default channel is `production`.
 
+Every build script injects `TTERM_APP_VERSION` and
+`TTERM_APP_CHANNEL` into the `cargo build` environment at compile
+time, so the binary embeds the exact release version and channel identity.
+The Inno installer build (`scripts/packaging/inno/build-installer.ps1`) always
+uses the `gpui-dev` channel identity.
+
 Linux writes AppImage and deb with cargo-packager, then generates the RPM with
 `rpm.mjs` and system `rpmbuild`. `rpm` is never passed to cargo-packager.
 Because RPM cannot carry the `-` of a SemVer prerelease in its version,
@@ -191,19 +197,18 @@ preuninstall that skips all of this when `$UpdateMode` is `1`, removes both
 shortcut locations, and deletes only the app's own install-location registry
 key.
 
-### cargo-packager 0.11.8 caveat
+### cargo-packager 0.11.8 NSIS wiring
 
-cargo-packager 0.11.8 has no `installerHooks` settings: its NSIS configuration
+cargo-packager 0.11.8 has no `installerHooks` setting: its NSIS configuration
 accepts `preinstallSection`, `template`, `installerIcon`, `installMode`,
-`languages`, `appdataPaths` and related fields, but no postinstall/preuninstall
-hook or hooks file, and its default template never includes
-`NSIS_HOOK_POSTINSTALL` or `NSIS_HOOK_PREUNINSTALL`. The generated JSON still
-carries `nsis.installerHooks` because that is the field a newer packager or a
-custom template integration consumes, and 0.11.8 rejects it as an unknown key.
-Until that integration lands, a packaging run against 0.11.8 has to remove that
-key (or use a packager that knows it) and wire `hooks.nsh` into a custom
-`nsis.template` that calls the two macros where the Tauri template does. This
-is a P5-02 follow-up, not a finished integration.
+`languages`, `appdataPaths` and related fields, and rejects
+`nsis.installerHooks` as an unknown key. The generated configuration therefore
+never emits `installerHooks`. Instead it points `nsis.template` at
+`windows/installer.nsi`, which includes `hooks.nsh` and calls
+`NSIS_HOOK_POSTINSTALL` and `NSIS_HOOK_PREUNINSTALL`, and fills
+`nsis.preinstallSection` with the GPUI identity defines and `!addincludedir`.
+`build-windows.ps1` and `preflight.mjs` reject a configuration or template that
+drops any of these pieces, so the hooks are wired for cargo-packager 0.11.8.
 
 The same pinned release documents `app`, `dmg`, `nsis`, `wix`, `deb`,
 `appimage` and `pacman`; it has no RPM backend. The Linux RPM is therefore
@@ -232,11 +237,23 @@ the GPUI installer over it:
 - An update (the uninstaller running with `$UpdateMode = 1`) keeps the
   shortcuts, system integration and registry key.
 
-## Release workflow
+## Release workflows
 
-`.github/workflows/release-gpui.yml` is manual only. It builds the four release
-targets, uploads each platform's packages as workflow artifacts, and, when
-`dry_run` is `false`, publishes them to an isolated prerelease. The
-`gpui-beta` channel also publishes `update/gpui-beta/latest.json` on the
-`github-pages` branch from the release assets. The Tauri `stable` and `beta-dev`
-channels are not written by this workflow.
+`.github/workflows/release-gpui.yml` is the isolated manual workflow. It builds
+the four release targets, uploads each platform's packages as workflow
+artifacts, and, when `dry_run` is `false`, publishes them to an isolated
+prerelease. The `gpui-beta` channel also publishes `update/gpui-beta/latest.json`
+on the `github-pages` branch from the release assets. The Tauri `stable` and
+`beta-dev` channels are not written by this workflow.
+
+`.github/workflows/release-main.yml` is the formal `stable` GPUI release. It
+runs on stable `v*` tags (excluding `v*-*` prerelease tags) or by manual
+dispatch, checks that `package.json` and `crates/tterm-gpui/Cargo.toml` share a
+stable version, generates release notes, publishes the non-prerelease GitHub
+Release and writes `update/stable/latest.json` on `github-pages`.
+
+`.github/workflows/release-dev-beta.yml` is the formal `beta-dev` GPUI
+prerelease workflow. Pushes to `dev-beta` or manual dispatch compute the next
+`v<base>-beta.<n>` tag from the package version, generate release notes, publish
+a prerelease and write both `update/beta-dev/latest.json` and
+`beta-dev/latest.json` on `github-pages`.
