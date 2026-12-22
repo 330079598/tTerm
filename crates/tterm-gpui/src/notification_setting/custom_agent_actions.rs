@@ -56,6 +56,19 @@ impl NotificationSetting {
         cx.notify();
     }
 
+    /// Dismisses the inline editor on Escape. Returns whether an editor was
+    /// open, and keeps it open while a save is in flight so Settings does not
+    /// close mid-save.
+    pub(crate) fn dismiss_custom_agent_editor(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.custom_agent_editor.is_none() {
+            return false;
+        }
+        if !self.saving {
+            self.close_custom_agent_editor(cx);
+        }
+        true
+    }
+
     /// Validates the draft and saves it as one custom-agent map edit.
     pub(crate) fn save_custom_agent_editor(&mut self, cx: &mut Context<Self>) {
         if self.saving {

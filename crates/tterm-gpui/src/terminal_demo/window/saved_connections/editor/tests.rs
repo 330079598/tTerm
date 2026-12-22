@@ -15,7 +15,9 @@ use super::super::{
     ROW_DUPLICATE_PREFIX, SavedConnectionsUi,
 };
 use super::draft::{EditorValues, build_draft, group_path_changed, invalid_field};
+use super::session_view::{EDITOR_TAB_ICON_PICKER_ID, EDITOR_TAB_ICON_TOGGLE_ID};
 use super::state::EditorField;
+use super::view::EDITOR_BODY_ID;
 use super::{
     EDITOR_AGENT_FORWARD_ID, EDITOR_AGENT_HINT_ID, EDITOR_AUTH_AGENT_ID,
     EDITOR_AUTH_INTERACTIVE_ID, EDITOR_BROWSE_CERTIFICATE_ID, EDITOR_BROWSE_KEY_ID,
@@ -136,6 +138,78 @@ fn scroll_body(harness: &mut Harness<'_>, offset: f32) {
 fn open_picker(harness: &mut Harness<'_>) {
     click(harness.visual, OPEN_BUTTON_ID);
     harness.visual.update(|window, cx| window.render_frame(cx));
+}
+
+/// Whether a laid-out selector's centre is inside the visible editor body.
+fn is_body_visible(harness: &mut Harness<'_>, selector: &'static str) -> bool {
+    let Some(body) = harness.visual.debug_bounds(EDITOR_BODY_ID) else {
+        return false;
+    };
+    let Some(target) = harness.visual.debug_bounds(selector) else {
+        return false;
+    };
+    let center = target.center();
+    center.x >= body.origin.x
+        && center.x <= body.origin.x + body.size.width
+        && center.y >= body.origin.y
+        && center.y <= body.origin.y + body.size.height
+}
+
+/// Scrolls until the control is inside the body, then clicks it.
+fn click_scrolled(harness: &mut Harness<'_>, selector: &'static str) {
+    let mut offset = 0.0;
+    while offset <= 6000.0 {
+        scroll_body(harness, offset);
+        if is_body_visible(harness, selector) {
+            click(harness.visual, selector);
+            return;
+        }
+        offset += 40.0;
+    }
+    panic!("{selector} never scrolled into the editor body");
+}
+
+fn tab_icon_swatch_in_body(harness: &mut Harness<'_>, color: &str) -> bool {
+    let Some(body) = harness.visual.debug_bounds(EDITOR_BODY_ID) else {
+        return false;
+    };
+    let id = gpui_kit::ElementId::Name(SavedConnectionsUi::tab_icon_color_id(color).into());
+    let Some(target) = harness.visual.update(|window, _| window.try_find(id)) else {
+        return false;
+    };
+    if !target.visible() {
+        return false;
+    }
+    let target = target.bounds();
+    let center = target.center();
+    center.x >= body.origin.x
+        && center.x <= body.origin.x + body.size.width
+        && center.y >= body.origin.y
+        && center.y <= body.origin.y + body.size.height
+}
+
+/// Scrolls the editor body to one tab-icon color swatch and clicks it.
+fn click_tab_icon_swatch(harness: &mut Harness<'_>, color: &str) {
+    let mut offset = 0.0;
+    while offset <= 6000.0 {
+        scroll_body(harness, offset);
+        if tab_icon_swatch_in_body(harness, color) {
+            let id = gpui_kit::ElementId::Name(SavedConnectionsUi::tab_icon_color_id(color).into());
+            harness.visual.update(|window, cx| window.click(id, cx));
+            harness.visual.update(|window, cx| window.render_frame(cx));
+            return;
+        }
+        offset += 40.0;
+    }
+    panic!("the tab icon {color} swatch never scrolled into the editor body");
+}
+
+fn tab_icon_hex_open(harness: &mut Harness<'_>) -> bool {
+    let id = gpui_kit::ElementId::Name(SavedConnectionsUi::tab_icon_color_id("hex").into());
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
 }
 
 fn focus_field(harness: &mut Harness<'_>, field: EditorField) {
@@ -1371,5 +1445,59 @@ fn existing_groups_are_offered_under_the_group_field(cx: &mut TestAppContext) {
             .expect("editor values");
         assert_eq!(values.group_path, "Prod / Web");
         assert!(values.group_changed);
+    });
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_editor_tab_icon_hex_then_the_editor_then_the_picker(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(Vec::new()), cx);
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, EMPTY_NEW_BUTTON_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(picker(&root, cx).editor_is_open());
+    });
+
+    click_scrolled(&mut harness, EDITOR_TAB_ICON_TOGGLE_ID);
+    assert!(is_laid_out(harness.visual, EDITOR_TAB_ICON_PICKER_ID));
+    click_tab_icon_swatch(&mut harness, "custom");
+    assert!(tab_icon_hex_open(&mut harness), "the hex field opens");
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(
+            picker.editor_is_open(),
+            "the first Escape closes only the hex field"
+        );
+        assert!(picker.is_open(), "the picker stays beneath the editor");
+    });
+    assert!(!tab_icon_hex_open(&mut harness), "the hex field closes");
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        assert!(
+            !picker.editor_is_open(),
+            "the second Escape closes the editor"
+        );
+        assert!(picker.is_open(), "the saved connections list stays open");
+    });
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !picker(&root, cx).is_open(),
+            "the third Escape closes the saved connections picker"
+        );
     });
 }

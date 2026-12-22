@@ -133,6 +133,17 @@ impl TabIconPicker {
         self.value.as_ref()
     }
 
+    /// Closes an open hex field on the color row, returning whether one was
+    /// open so an owning modal can keep Escape to itself.
+    pub(crate) fn dismiss_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.colors.read(cx).hex_open() {
+            return false;
+        }
+        self.colors
+            .update(cx, |colors, cx| colors.close_hex(window, cx));
+        true
+    }
+
     /// Replaces the choice, as an owner that resets or restores it does.
     pub(crate) fn set_value(&mut self, value: Option<TabIconStyle>, cx: &mut Context<Self>) {
         if self.value == value {

@@ -545,6 +545,73 @@ fn cancelling_a_multiline_paste_writes_no_bytes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn is_open_and_cancel_drop_a_pending_multiline_paste_without_delivery(cx: &mut TestAppContext) {
+    let (probe, visual) = harness(cx);
+    let controller = visual.update(|_, cx| probe.read(cx).controller.clone());
+    visual.update(|window, cx| {
+        let target = target(probe.read(cx), "never");
+        assert!(controller.update(cx, |controller, cx| {
+            controller.request("one\ntwo".to_string(), false, target, window, cx)
+        }));
+        window.render_frame(cx);
+        assert!(controller.read(cx).is_open(cx));
+        assert!(controller.update(cx, |controller, cx| controller.cancel(window, cx)));
+        assert!(
+            !controller.update(cx, |controller, cx| controller.cancel(window, cx)),
+            "a closed dialog cannot be cancelled twice"
+        );
+    });
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        let state = controller.read(cx);
+        assert!(!state.is_open(cx));
+        assert!(state.pending.is_none());
+        assert!(!probe.read(cx).delivered.get());
+    });
+}
+
+#[gpui_kit::test]
+fn escape_dismisses_a_multiline_paste_dialog_and_restores_the_view_focus(cx: &mut TestAppContext) {
+    let harness = view_harness(cx);
+    cx.update(|cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("one\ntwo".to_string()));
+    });
+    cx.simulate_keystrokes(
+        harness.window,
+        if cfg!(target_os = "macos") {
+            "cmd-v"
+        } else {
+            "ctrl-shift-v"
+        },
+    );
+    let controller = harness
+        .probe
+        .read_with(cx, |probe, _| probe.controller.clone());
+    cx.update_window(harness.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(controller.read(cx).is_open(cx));
+    })
+    .expect("draw the paste dialog");
+    cx.simulate_keystrokes(harness.window, "escape");
+    cx.run_until_parked();
+    assert!(
+        harness.bytes.borrow().is_empty(),
+        "Escape delivers no pasted bytes"
+    );
+    cx.update_window(harness.window, |_, window, cx| {
+        assert!(!controller.read(cx).is_open(cx));
+        assert!(controller.read(cx).pending.is_none());
+        let view = harness.probe.read(cx).view.clone();
+        assert!(
+            view.read(cx).focus_handle().is_focused(window),
+            "the pane gets the keyboard back"
+        );
+    })
+    .expect("the view window remains open");
+}
+
+#[gpui_kit::test]
 fn changing_confirmation_keeps_a_pending_decision_and_plain_confirm_writes_once(
     cx: &mut TestAppContext,
 ) {

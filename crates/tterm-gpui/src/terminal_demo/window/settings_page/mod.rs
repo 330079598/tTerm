@@ -9,6 +9,7 @@
 mod appearance;
 mod connection;
 mod data_migration;
+mod escape;
 mod highlight;
 mod keymap;
 mod logging;
@@ -363,38 +364,10 @@ impl SettingsPage {
         self.font.read(cx).capture_fonts_loaded()
     }
 
-    /// Clears the settings search first, then closes the theme library. Both
-    /// happen before the route handles Escape, so a later Escape can leave the
-    /// page. Returns whether it changed anything.
+    /// Clears the settings search field. Returns whether there was a query to
+    /// clear.
     pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.query.is_empty() {
-            // The Clear Session confirmation sits above the page, so Escape
-            // closes it before it can mean "leave settings".
-            if self.general.update(cx, |setting, cx| {
-                setting.dismiss_maintenance_dialog(window, cx)
-            }) {
-                return true;
-            }
-            if self.dismiss_profile_groups_dialog(window, cx) {
-                return true;
-            }
-            if self.dismiss_data_migration_dialog(cx) {
-                return true;
-            }
-            if self.dismiss_security_dialog(window, cx) {
-                return true;
-            }
-            if self.dismiss_proxies_dialog(window, cx) {
-                return true;
-            }
-            if self.dismiss_theme_dialog(window, cx) {
-                return true;
-            }
-            if self.theme_setting.read(cx).library_open() {
-                return self
-                    .theme_setting
-                    .update(cx, |setting, cx| setting.cancel_library(window, cx));
-            }
             return false;
         }
         self.query.clear();

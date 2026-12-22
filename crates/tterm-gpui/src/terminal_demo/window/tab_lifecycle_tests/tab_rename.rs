@@ -382,3 +382,168 @@ fn an_icon_picked_in_the_rename_dialog_reaches_every_tab_of_its_connection(
         );
     });
 }
+
+// --- Hex color field ------------------------------------------------------
+
+/// A harness whose app registered the UI key bindings the hex field uses.
+fn ui_harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
+    let mut runtime = test_runtime();
+    let events = std::mem::replace(
+        &mut runtime.events,
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_ui::init(cx);
+        tterm_terminal_view::view::bind_keys(cx);
+    });
+    let (root, visual) = cx.add_window_view(|_, cx| {
+        make_workspace_with(&runtime, events, quiet_child(), AppConfig::default(), cx)
+    });
+    Harness {
+        _runtime: runtime,
+        root,
+        visual,
+    }
+}
+
+/// The element id of the icon color row's `kind` control.
+fn rename_color_swatch(kind: &str) -> gpui_kit::ElementId {
+    gpui_kit::ElementId::Name(format!("{RENAME_ICON_PREFIX}-color-{kind}").into())
+}
+
+/// Whether the rename dialog's hex field is currently drawn.
+fn rename_hex_open(harness: &mut Harness<'_>) -> bool {
+    let id = rename_color_swatch("hex");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
+}
+
+/// Scrolls the icon picker to its color row and opens the custom hex field.
+fn open_rename_hex(harness: &mut Harness<'_>) {
+    harness.render();
+    for _ in 0..24 {
+        let Some(area) = harness.visual.debug_bounds(RENAME_ICON_AREA_ID) else {
+            panic!("the rename icon area should be laid out");
+        };
+        let custom = rename_color_swatch("custom");
+        let visible = harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(custom).is_some_and(|element| {
+                if !element.visible() {
+                    return false;
+                }
+                let center = element.bounds().center();
+                center.x >= area.origin.x
+                    && center.x <= area.origin.x + area.size.width
+                    && center.y >= area.origin.y
+                    && center.y <= area.origin.y + area.size.height
+            })
+        });
+        if visible {
+            let custom = rename_color_swatch("custom");
+            harness.visual.update(|window, cx| window.click(custom, cx));
+            return;
+        }
+        harness.visual.simulate_event(gpui_kit::ScrollEvent {
+            position: area.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.0),
+                gpui_kit::px(-60.0),
+            )),
+            ..Default::default()
+        });
+        harness.render();
+    }
+    panic!("the rename color swatch never scrolled into view");
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_rename_hex_before_the_dialog(cx: &mut TestAppContext) {
+    let mut harness = ui_harness(cx);
+    harness.update(|workspace, window, cx| {
+        assert!(workspace.open_tab_rename(1, window, cx));
+    });
+    harness.render();
+    open_rename_hex(&mut harness);
+    assert!(rename_hex_open(&mut harness), "the hex field opens");
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.render();
+    assert!(
+        harness.visual.debug_bounds(RENAME_DIALOG_ID).is_some(),
+        "the first Escape closes only the hex field"
+    );
+    assert!(!rename_hex_open(&mut harness));
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.render();
+    assert!(
+        harness.visual.debug_bounds(RENAME_DIALOG_ID).is_none(),
+        "the second Escape closes the rename dialog"
+    );
+    assert!(pane_focused(&mut harness, 1));
+}
+
+#[gpui_kit::test]
+fn enter_in_the_rename_hex_commits_the_color_without_confirming(cx: &mut TestAppContext) {
+    let mut harness = ui_harness(cx);
+    harness.update(|workspace, window, cx| {
+        assert!(workspace.open_tab_rename(1, window, cx));
+    });
+    harness.render();
+    open_rename_hex(&mut harness);
+    assert!(rename_hex_open(&mut harness), "the hex field opens");
+    harness.visual.simulate_keystrokes("escape");
+    harness.render();
+    assert!(
+        !rename_hex_open(&mut harness),
+        "Escape closes the hex field"
+    );
+    assert!(
+        harness.visual.debug_bounds(RENAME_DIALOG_ID).is_some(),
+        "closing the hex field keeps the rename dialog open"
+    );
+    open_rename_hex(&mut harness);
+    assert!(rename_hex_open(&mut harness), "the hex field reopens");
+
+    harness.visual.simulate_keystrokes(
+        "backspace backspace backspace backspace backspace backspace 1 1 2 2 3 3 enter",
+    );
+    harness.visual.run_until_parked();
+    harness.render();
+    assert!(
+        harness.visual.debug_bounds(RENAME_DIALOG_ID).is_some(),
+        "committing the color keeps the rename dialog open"
+    );
+    assert!(!rename_hex_open(&mut harness), "the hex field closes");
+    harness.update(|workspace, _, _| {
+        let dialog = workspace
+            .ui
+            .lifecycle
+            .rename
+            .as_ref()
+            .expect("the rename dialog stays open");
+        assert_eq!(
+            dialog
+                .icon_draft
+                .as_ref()
+                .and_then(|style| style.color.as_deref()),
+            Some("#112233"),
+            "the hex color reaches the rename draft"
+        );
+        assert_eq!(
+            workspace
+                .tabs
+                .get(1)
+                .expect("the tab stays")
+                .saved
+                .icon_style,
+            None,
+            "the color waits for the rename to be confirmed"
+        );
+    });
+}

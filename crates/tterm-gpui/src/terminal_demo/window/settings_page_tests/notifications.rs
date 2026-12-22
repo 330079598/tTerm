@@ -6,6 +6,7 @@
 //! nothing, so no test reads the machine's notifications or agent configs.
 
 use super::*;
+use crate::notification_setting::custom_agent_editor::CUSTOM_AGENT_EDITOR_ID;
 use crate::notification_setting::{
     BELL_CARD_ID, ENABLED_SWITCH_ID, EVENTS_CARD_ID, OPEN_TERMINAL_SETTINGS_ID,
     SECTION_ID as NOTIFICATIONS_SECTION_ID,
@@ -197,4 +198,71 @@ fn escape_from_the_notifications_tab_returns_focus_to_the_final_pane(cx: &mut Te
         assert!(!workspace.settings_is_open());
         assert!(pane_focus(workspace, 1, cx).is_focused(window));
     });
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_custom_agent_editor_before_the_settings_page(cx: &mut TestAppContext) {
+    let mut harness = harness(cx, english_config());
+    let root = harness.root.clone();
+    open_notifications_tab(&mut harness, &root);
+
+    harness.visual.update(|window, cx| {
+        let setting = root
+            .read(cx)
+            .ui
+            .settings_page
+            .read(cx)
+            .notification_setting()
+            .clone();
+        setting.update(cx, |setting, cx| setting.open_add_custom_agent(window, cx));
+        window.render_frame(cx);
+        assert!(
+            setting.read(cx).custom_agent_editor().is_some(),
+            "opening the Add custom agent flow mounts its inline editor"
+        );
+        assert!(root.read(cx).settings_is_open());
+    });
+    assert!(
+        harness
+            .visual
+            .debug_bounds(CUSTOM_AGENT_EDITOR_ID)
+            .is_some(),
+        "the custom agent editor should be laid out"
+    );
+
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert!(
+            page.notification_setting()
+                .read(cx)
+                .custom_agent_editor()
+                .is_none(),
+            "the first Escape closes the custom agent editor"
+        );
+        assert!(
+            root.read(cx).settings_is_open(),
+            "the first Escape leaves the settings page open"
+        );
+    });
+    assert!(settings_page_visible(harness.visual));
+    assert!(
+        harness
+            .visual
+            .debug_bounds(CUSTOM_AGENT_EDITOR_ID)
+            .is_none(),
+        "the custom agent editor should no longer be laid out"
+    );
+
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !root.read(cx).settings_is_open(),
+            "the second Escape leaves the settings page"
+        );
+    });
+    assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|window, _| window.remove_window());
 }

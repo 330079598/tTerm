@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::general_setting::LANGUAGE_ZH_ID;
 use crate::tab_appearance_setting::{
-    AGENT_SECTION_ID, AGENT_WAITING_GROUP_ID, AGENT_WORKING_GROUP_ID, ICONS_AGENTS_SWITCH_ID,
-    ICONS_SHELLS_LIST_ID, ICONS_SHOW_SWITCH_ID, SECTION_ID, STANDARD_WIDTH_INPUT_ID,
-    TOOLTIP_SECTION_ID, TOOLTIP_SWITCH_ID, WIDTH_ADAPTIVE_ID, WIDTH_STANDARD_ID,
+    AGENT_SECTION_ID, AGENT_WAITING_GROUP_ID, AGENT_WORKING_COLOR_ID, AGENT_WORKING_GROUP_ID,
+    ICONS_AGENTS_SWITCH_ID, ICONS_SHELLS_LIST_ID, ICONS_SHOW_SWITCH_ID, SECTION_ID,
+    STANDARD_WIDTH_INPUT_ID, TOOLTIP_SECTION_ID, TOOLTIP_SWITCH_ID, WIDTH_ADAPTIVE_ID,
+    WIDTH_STANDARD_ID,
 };
 
 /// A configuration that starts in English whatever locale the host reports.
@@ -385,5 +386,117 @@ fn search_finds_the_icon_and_agent_badge_settings(cx: &mut TestAppContext) {
         );
     }
 
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+/// Whether the generated element id is on screen in the last rendered frame.
+fn shown(harness: &mut Harness<'_>, id: &str) -> bool {
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.try_find(id.to_string()).is_some()
+    })
+}
+
+/// Clicks a generated element id that has no static debug selector.
+fn click_generated(harness: &mut Harness<'_>, id: &str) {
+    harness
+        .visual
+        .update(|window, cx| window.click(id.to_string(), cx));
+    harness.visual.update(|window, cx| window.render_frame(cx));
+}
+
+#[gpui_kit::test]
+fn escape_closes_a_focused_hex_popover_before_the_settings_page(cx: &mut TestAppContext) {
+    cx.update(tterm_ui::init);
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+
+    let custom = format!("{AGENT_WORKING_COLOR_ID}-custom");
+    let hex = format!("{AGENT_WORKING_COLOR_ID}-hex");
+    click_generated(&mut harness, &custom);
+    assert!(
+        shown(&mut harness, &hex),
+        "the custom swatch opens the hex field"
+    );
+
+    // Opening the field focused it, so its own Escape binding closes the
+    // popover before the settings route sees the key.
+    press(harness.visual, "escape");
+    assert!(
+        !shown(&mut harness, &hex),
+        "the first Escape closes the hex field"
+    );
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            root.read(cx).settings_is_open(),
+            "the first Escape leaves the settings page open"
+        );
+    });
+    assert!(settings_page_visible(harness.visual));
+
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !root.read(cx).settings_is_open(),
+            "the second Escape leaves the settings page"
+        );
+    });
+    assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn escape_closes_a_blurred_hex_popover_through_the_page(cx: &mut TestAppContext) {
+    cx.update(tterm_ui::init);
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+
+    let custom = format!("{AGENT_WORKING_COLOR_ID}-custom");
+    let hex = format!("{AGENT_WORKING_COLOR_ID}-hex");
+    click_generated(&mut harness, &custom);
+    assert!(
+        shown(&mut harness, &hex),
+        "the custom swatch opens the hex field"
+    );
+
+    // Move focus off the hex field onto the settings page so the key reaches
+    // the page's Escape route instead of the swatch's own binding.
+    harness.visual.update(|window, cx| {
+        let page = root.read(cx).ui.settings_page.clone();
+        page.update(cx, |page, cx| page.focus(window, cx));
+        window.render_frame(cx);
+    });
+    assert!(
+        shown(&mut harness, &hex),
+        "moving focus off the field keeps the popover open"
+    );
+
+    press(harness.visual, "escape");
+    assert!(
+        !shown(&mut harness, &hex),
+        "the page's Escape fallback closes the hex field"
+    );
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            root.read(cx).settings_is_open(),
+            "the first Escape leaves the settings page open"
+        );
+    });
+    assert!(settings_page_visible(harness.visual));
+
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !root.read(cx).settings_is_open(),
+            "the second Escape leaves the settings page"
+        );
+    });
+    assert!(!settings_page_visible(harness.visual));
     harness.visual.update(|window, _| window.remove_window());
 }

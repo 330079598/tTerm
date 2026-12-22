@@ -235,7 +235,7 @@ impl SavedConnectionsUi {
         cx.notify();
     }
 
-    #[cfg(test)]
+    /// Whether the picker is on screen, as the window keys and tests read it.
     pub(super) fn is_open(&self) -> bool {
         self.open
     }
@@ -343,6 +343,15 @@ impl SavedConnectionsUi {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_with_focus(None, window, cx);
+    }
+
+    fn close_with_focus(
+        &mut self,
+        active_focus: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.open || self.opening || self.editor_saving() {
             return;
         }
@@ -367,14 +376,16 @@ impl SavedConnectionsUi {
         self.select_after_load = None;
         self.edit_after_load = None;
         self.generation = self.generation.wrapping_add(1);
-        let active_focus = self.workspace.upgrade().map(|workspace| {
-            workspace
-                .read(cx)
-                .tabs
-                .active()
-                .view
-                .read(cx)
-                .focus_handle()
+        let active_focus = active_focus.or_else(|| {
+            self.workspace.upgrade().map(|workspace| {
+                workspace
+                    .read(cx)
+                    .tabs
+                    .active()
+                    .view
+                    .read(cx)
+                    .focus_handle()
+            })
         });
         let previous_focus = self.restore_focus.take();
         if let Some(focus) = active_focus.or(previous_focus) {
@@ -447,6 +458,61 @@ impl SavedConnectionsUi {
         cx.notify();
     }
 
+    /// Closes the topmost surface inside the picker on Escape, in the same
+    /// topmost-first order the key handler uses.
+    ///
+    /// Returns whether the picker was open. Every Escape while it is open is
+    /// consumed, even when a pending operation ignores it, so the key never
+    /// reaches the workspace behind the modal.
+    pub(super) fn dismiss_escape(
+        &mut self,
+        active_focus: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.open {
+            return false;
+        }
+        if self.import.is_some() {
+            self.cancel_import(window, cx);
+            return true;
+        }
+        if self.move_picker_is_open() {
+            self.cancel_move(cx);
+            return true;
+        }
+        if self.group_admin_is_open() {
+            if self.group_admin_delete_is_open() {
+                self.cancel_group_delete(cx);
+            } else {
+                self.close_group_admin(cx);
+            }
+            return true;
+        }
+        if self.delete_confirm_is_open() {
+            self.cancel_delete(cx);
+            return true;
+        }
+        if self.editor.is_some() {
+            // An open hex field in the tab-icon picker closes before the form
+            // it sits in, so the first Escape only leaves the field.
+            if !self.dismiss_editor_tab_icon_hex(window, cx) {
+                self.cancel_editor(window, cx);
+            }
+            return true;
+        }
+        self.close_with_focus(active_focus, window, cx);
+        true
+    }
+
+    /// Closes an open hex field on the editor's tab-icon picker, returning
+    /// whether one was open.
+    fn dismiss_editor_tab_icon_hex(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|editor| editor.dismiss_tab_icon_hex(window, cx))
+    }
+
     pub(super) fn handle_key(
         &mut self,
         event: &KeyDownEvent,
@@ -456,20 +522,16 @@ impl SavedConnectionsUi {
         if !self.open {
             return;
         }
+        if event.keystroke.key == "escape" {
+            self.dismiss_escape(None, window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.import.is_some() {
-            if event.keystroke.key == "escape" {
-                self.cancel_import(window, cx);
-                window.prevent_default();
-                cx.stop_propagation();
-            }
             return;
         }
         if self.move_picker_is_open() {
-            if event.keystroke.key == "escape" {
-                self.cancel_move(cx);
-                window.prevent_default();
-                cx.stop_propagation();
-            }
             return;
         }
         if self.group_admin_is_open() {
@@ -480,46 +542,21 @@ impl SavedConnectionsUi {
                 }
                 return;
             }
-            if event.keystroke.key == "escape" {
-                self.close_group_admin(cx);
-                window.prevent_default();
-                cx.stop_propagation();
-            }
             return;
         }
         if self.delete_confirm_is_open() {
-            let handled = match event.keystroke.key.as_str() {
-                "escape" => {
-                    self.cancel_delete(cx);
-                    true
-                }
-                "enter" => {
-                    self.confirm_delete(window, cx);
-                    true
-                }
-                _ => false,
-            };
-            if handled {
+            if event.keystroke.key == "enter" {
+                self.confirm_delete(window, cx);
                 window.prevent_default();
                 cx.stop_propagation();
             }
             return;
         }
         if self.editor.is_some() {
-            let handled = match event.keystroke.key.as_str() {
-                "escape" => {
-                    self.cancel_editor(window, cx);
-                    true
-                }
-                "enter" => {
-                    self.submit_editor(window, cx);
-                    true
-                }
-                // Up, Down, Home and End belong to the focused text field
-                // while the editor is open, so the list must not act on them.
-                _ => false,
-            };
-            if handled {
+            // Up, Down, Home and End belong to the focused text field while
+            // the editor is open, so the list must not act on them.
+            if event.keystroke.key == "enter" {
+                self.submit_editor(window, cx);
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -532,10 +569,6 @@ impl SavedConnectionsUi {
             return;
         }
         let handled = match event.keystroke.key.as_str() {
-            "escape" => {
-                self.close(window, cx);
-                true
-            }
             "up" => {
                 self.step_selection(-1, cx);
                 true

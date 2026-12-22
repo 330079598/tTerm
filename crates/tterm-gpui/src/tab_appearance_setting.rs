@@ -302,6 +302,28 @@ impl TabAppearanceSetting {
         !self.saving
     }
 
+    /// Closes an open hex colour popover on Escape. Returns whether one was
+    /// open, checking the badge rows before the shell picker because only the
+    /// open shell mounts its picker.
+    pub(crate) fn dismiss_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.agent.working.read(cx).hex_open() {
+            self.agent
+                .working
+                .update(cx, |row, cx| row.close_hex(window, cx));
+            return true;
+        }
+        if self.agent.waiting.read(cx).hex_open() {
+            self.agent
+                .waiting
+                .update(cx, |row, cx| row.close_hex(window, cx));
+            return true;
+        }
+        let Some(picker) = self.icons.picker.clone() else {
+            return false;
+        };
+        picker.update(cx, |picker, cx| picker.dismiss_hex(window, cx))
+    }
+
     /// Focuses the control a settings search result names.
     ///
     /// A group title lands on that group's first control, so the result always

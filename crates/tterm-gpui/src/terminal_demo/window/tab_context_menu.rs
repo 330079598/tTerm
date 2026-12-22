@@ -239,12 +239,20 @@ impl TabContextMenu {
         self.menu.clone()
     }
 
-    /// Whether a menu is on screen; the window test asserts the gesture opened one.
-    #[cfg(test)]
+    /// Whether a menu is on screen, as the window keys and tests read it.
     pub(super) fn is_open(&self, cx: &App) -> bool {
         self.menu
             .as_ref()
             .is_some_and(|menu| menu.read(cx).is_open())
+    }
+
+    /// Closes the open menu on Escape, returning whether one was showing.
+    pub(super) fn dismiss_escape(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        if !self.is_open(cx) {
+            return false;
+        }
+        self.dismiss(window, cx);
+        true
     }
 
     /// The id of the open menu; the window test names it.

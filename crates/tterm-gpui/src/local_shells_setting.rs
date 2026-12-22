@@ -413,6 +413,19 @@ impl LocalShellsSetting {
         }
     }
 
+    /// Dismisses the open editor on Escape. Returns whether an editor was
+    /// open, and keeps it open while a save is in flight so Settings does not
+    /// close mid-save.
+    pub(crate) fn dismiss_editor(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.editor.is_none() {
+            return false;
+        }
+        if !self.saving {
+            self.cancel(cx);
+        }
+        true
+    }
+
     fn cancel(&mut self, cx: &mut Context<Self>) {
         if self.saving {
             return;

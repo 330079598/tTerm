@@ -9,7 +9,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, Role, SharedString, WeakEntity, div, px};
+use gpui_kit::{App, Context, Div, Entity, Role, SharedString, WeakEntity, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::workspace::tab_icons::{
     ResolvedTabIcon, TabIconStyle, apply_tab_icon_style, ssh_tab_icon,
@@ -217,6 +217,17 @@ impl SavedConnectionsUi {
                 .tab_icons
                 .enabled
         })
+    }
+}
+
+impl Editor {
+    /// Closes an open hex field on this editor's tab-icon picker, returning
+    /// whether one was open.
+    pub(crate) fn dismiss_tab_icon_hex(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.session
+            .tab_icon_picker
+            .as_ref()
+            .is_some_and(|picker| picker.update(cx, |picker, cx| picker.dismiss_hex(window, cx)))
     }
 }
 

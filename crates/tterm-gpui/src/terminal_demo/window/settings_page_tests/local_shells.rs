@@ -1,4 +1,24 @@
+use std::sync::{Condvar, mpsc};
+
 use super::*;
+
+type WriterLatch = Arc<(Mutex<bool>, Condvar)>;
+
+fn release_writer_latch(latch: &WriterLatch) {
+    let (lock, condvar) = &**latch;
+    *lock.lock().expect("the writer latch") = true;
+    condvar.notify_all();
+}
+
+/// Releases a blocked writer when it drops, so a failed assertion cannot hang
+/// the runtime while it waits for blocking tasks to finish.
+struct ReleaseOnDrop(WriterLatch);
+
+impl Drop for ReleaseOnDrop {
+    fn drop(&mut self) {
+        release_writer_latch(&self.0);
+    }
+}
 
 #[gpui_kit::test]
 fn local_shells_add_and_edit_persist_with_explicit_save(cx: &mut TestAppContext) {
@@ -266,5 +286,151 @@ fn local_shells_page_is_searchable_and_scrollback_stays_reachable(cx: &mut TestA
     );
 
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_local_shell_editor_before_the_settings_page(cx: &mut TestAppContext) {
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_LOCAL_SHELLS_ID);
+    click(harness.visual, LOCAL_SHELLS_ADD_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert!(page.local_shells_editor(cx).is_some());
+        assert!(root.read(cx).settings_is_open());
+    });
+
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert!(
+            page.local_shells_editor(cx).is_none(),
+            "the first Escape closes the local shell editor"
+        );
+        assert!(
+            root.read(cx).settings_is_open(),
+            "the first Escape leaves the settings page open"
+        );
+    });
+    assert!(settings_page_visible(harness.visual));
+
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !root.read(cx).settings_is_open(),
+            "the second Escape leaves the settings page"
+        );
+    });
+    assert!(!settings_page_visible(harness.visual));
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+/// Waits for the blocked local shell save to finish and its editor to close.
+fn wait_for_local_shell_editor_to_close(harness: &mut Harness<'_>, root: &Entity<Prototype>) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        harness.visual.update(|window, cx| window.render_frame(cx));
+        let closed = harness.visual.update(|_, cx| {
+            let page = root.read(cx).ui.settings_page.read(cx);
+            !page.local_shells_saving(cx) && page.local_shells_editor(cx).is_none()
+        });
+        if closed {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the local shell editor to close"
+        );
+        harness.visual.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[gpui_kit::test]
+fn escape_keeps_the_local_shell_editor_open_while_a_save_is_in_flight(cx: &mut TestAppContext) {
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let latch: WriterLatch = Arc::new((Mutex::new(false), Condvar::new()));
+    let writer_latch = Arc::clone(&latch);
+    let local_writer: LocalShellsWriter = Arc::new(move |saved| {
+        let _ = entered_tx.send(());
+        let (lock, condvar) = &*writer_latch;
+        let mut released = lock
+            .lock()
+            .map_err(|_| "the writer latch was poisoned".to_string())?;
+        while !*released {
+            released = condvar
+                .wait(released)
+                .map_err(|_| "the writer latch was poisoned".to_string())?;
+        }
+        Ok(SavedLocalShells {
+            local_shells: vec![saved],
+            default_shell: DefaultShellSettings::default(),
+        })
+    });
+    let mut harness = harness_with_writers(
+        cx,
+        AppConfig::default(),
+        Arc::new(|_| Ok(())),
+        Arc::new(Mutex::new(Vec::new())),
+        local_writer,
+        Arc::new(Mutex::new(Vec::new())),
+        None,
+    );
+    // Declared after the harness so it releases the writer before the runtime
+    // drops if an assertion fails.
+    let _release_on_drop = ReleaseOnDrop(Arc::clone(&latch));
+    let root = harness.root.clone();
+
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_LOCAL_SHELLS_ID);
+    click(harness.visual, LOCAL_SHELLS_ADD_ID);
+    replace_focused_text(&mut harness, "/bin/nu");
+    click_id(harness.visual, LOCAL_SHELLS_SAVE_ID);
+    entered_rx
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the local shell writer should start");
+
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert!(page.local_shells_saving(cx));
+        assert_eq!(
+            page.local_shells_editor(cx),
+            Some(("/bin/nu".to_string(), String::new(), String::new()))
+        );
+        assert!(root.read(cx).settings_is_open());
+    });
+
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert!(page.local_shells_saving(cx), "the save is still in flight");
+        assert_eq!(
+            page.local_shells_editor(cx),
+            Some(("/bin/nu".to_string(), String::new(), String::new())),
+            "Escape must keep the draft while the save is in flight"
+        );
+        assert!(
+            root.read(cx).settings_is_open(),
+            "the settings page stays open while the save is in flight"
+        );
+    });
+    assert!(settings_page_visible(harness.visual));
+
+    release_writer_latch(&latch);
+    wait_for_local_shell_editor_to_close(&mut harness, &root);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert!(page.local_shells_editor(cx).is_none());
+        assert!(root.read(cx).settings_is_open());
+    });
     harness.visual.update(|window, _| window.remove_window());
 }

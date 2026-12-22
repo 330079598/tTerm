@@ -7,7 +7,7 @@
 use tterm_core::update_state::{UpdateChannel, UpdateState, UpdateStatus};
 
 use super::*;
-use crate::updates_setting::{CHANNEL_CARD_ID, MANUAL_CARD_ID, SECTION_ID};
+use crate::updates_setting::{CHANNEL_CARD_ID, FREQUENCY_SELECT_ID, MANUAL_CARD_ID, SECTION_ID};
 
 /// One updater state the window could forward to the page.
 fn update_state(status: UpdateStatus) -> UpdateState {
@@ -137,5 +137,71 @@ fn the_window_forwards_its_updater_state_to_the_cards(cx: &mut TestAppContext) {
     assert_eq!(status, Some(UpdateStatus::Available));
     assert_eq!(last_checked, Some(1_700_000_000_000));
 
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+/// Whether the frequency dropdown's list is open.
+fn frequency_open(root: &Entity<Prototype>, cx: &App) -> bool {
+    root.read(cx)
+        .ui
+        .settings_page
+        .read(cx)
+        .updates_setting()
+        .read(cx)
+        .frequency_select()
+        .expect("the frequency dropdown exists")
+        .read(cx)
+        .is_open()
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_frequency_dropdown_before_the_settings_page(cx: &mut TestAppContext) {
+    cx.update(tterm_ui::init);
+    let harness = harness(cx, AppConfig::default());
+    let root = harness.root.clone();
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, settings_page::SETTINGS_TAB_UPDATES_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            root.read(cx).ui.settings_page.read(cx).active_tab(),
+            SettingsTab::Updates
+        );
+    });
+    assert!(harness.visual.debug_bounds(SECTION_ID).is_some());
+
+    click(harness.visual, FREQUENCY_SELECT_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            frequency_open(&root, cx),
+            "clicking the frequency control opens its dropdown"
+        );
+        assert!(root.read(cx).settings_is_open());
+    });
+
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !frequency_open(&root, cx),
+            "the first Escape closes the dropdown"
+        );
+        assert!(
+            root.read(cx).settings_is_open(),
+            "the first Escape leaves the settings page open"
+        );
+    });
+    assert!(settings_page_visible(harness.visual));
+
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !root.read(cx).settings_is_open(),
+            "the second Escape leaves the settings page"
+        );
+    });
+    assert!(!settings_page_visible(harness.visual));
     harness.visual.update(|window, _| window.remove_window());
 }

@@ -279,6 +279,14 @@ fn active_view_is_focused(root: &Prototype, window: &Window, cx: &App) -> bool {
         .is_focused(window)
 }
 
+fn search_bar_is_open(root: &Prototype, cx: &App) -> bool {
+    root.tabs
+        .active()
+        .search_bar
+        .as_ref()
+        .is_some_and(|bar| bar.read(cx).is_open())
+}
+
 fn output(model: &Terminal) -> String {
     model
         .snapshot()
@@ -892,6 +900,48 @@ fn collapsing_a_group_stores_the_keys_in_the_app_state(cx: &mut TestAppContext) 
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         assert!(picker(&root, cx).is_open());
+        window.remove_window();
+    });
+}
+
+#[gpui_kit::test]
+fn escape_closes_saved_connections_before_the_open_search_bar(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.ui.saved_connections.update(cx, |picker, cx| {
+                picker.set_profiles_for_test(Ok(vec![summary("alpha", "Alpha", 22)]), cx);
+            });
+        });
+    });
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.open_search(window, cx));
+    });
+    harness.visual.update(|_, cx| {
+        assert!(
+            search_bar_is_open(root.read(cx), cx),
+            "the active tab's search bar opens first"
+        );
+    });
+    open_picker(&mut harness);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(picker(&root, cx).is_open());
+        assert!(search_bar_is_open(root.read(cx), cx));
+    });
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !picker(&root, cx).is_open(),
+            "Escape closes the saved connections picker"
+        );
+        assert!(
+            search_bar_is_open(root.read(cx), cx),
+            "the terminal search bar stays open behind the picker"
+        );
         window.remove_window();
     });
 }

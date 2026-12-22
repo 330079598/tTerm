@@ -47,6 +47,25 @@ impl Render for Probe {
     }
 }
 
+/// A view that wraps one row in a parent claiming Escape and Enter during the
+/// capture phase, the way a modal or page handles them.
+struct CaptureProbe {
+    row: Entity<ColorSwatches>,
+    captured: Rc<RefCell<Vec<String>>>,
+}
+
+impl Render for CaptureProbe {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let captured = self.captured.clone();
+        div()
+            .size_full()
+            .capture_key_down(cx.listener(move |_, event: &KeyDownEvent, _, _| {
+                captured.borrow_mut().push(event.keystroke.key.clone());
+            }))
+            .child(self.row.clone())
+    }
+}
+
 fn harness<'a>(
     cx: &'a mut TestAppContext,
     value: &str,
@@ -179,6 +198,49 @@ fn escape_closes_the_hex_field_without_reporting(cx: &mut TestAppContext) {
     visual.update(|window, cx| window.press("escape", cx));
     assert!(!visual.read(|cx| row.read(cx).hex_open()));
     assert!(changes.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn hex_actions_outrank_the_parent_capture_key_down(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(crate::init);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let recorded = changes.clone();
+    let (probe, visual) = cx.add_window_view(move |_, cx| {
+        let row = cx.new(|cx| ColorSwatches::new(props("#3b9ae1", recorded), cx));
+        CaptureProbe {
+            row,
+            captured: Rc::new(RefCell::new(Vec::new())),
+        }
+    });
+    let row = visual.read(|cx| probe.read(cx).row.clone());
+    let captured = visual.read(|cx| probe.read(cx).captured.clone());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+
+    visual.update(|window, cx| window.click("colors-custom", cx));
+    assert!(visual.read(|cx| row.read(cx).hex_open()));
+    visual.update(|window, cx| window.press("escape", cx));
+    assert!(!visual.read(|cx| row.read(cx).hex_open()));
+    assert!(changes.borrow().is_empty());
+    assert!(
+        captured.borrow().is_empty(),
+        "escape must not reach the parent capture listener: {:?}",
+        *captured.borrow()
+    );
+
+    visual.update(|window, cx| window.click("colors-custom", cx));
+    visual.update(|window, cx| window.press("enter", cx));
+    assert_eq!(changes.borrow().as_slice(), ["#3b9ae1"]);
+    assert_eq!(
+        visual.read(|cx| row.read(cx).value().to_string()),
+        "#3b9ae1"
+    );
+    assert!(!visual.read(|cx| row.read(cx).hex_open()));
+    assert!(
+        captured.borrow().is_empty(),
+        "enter must not reach the parent capture listener: {:?}",
+        *captured.borrow()
+    );
 }
 
 #[gpui_kit::test]

@@ -11,9 +11,9 @@ use std::rc::Rc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    div, px,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, div, px,
 };
 
 use super::paint;
@@ -41,6 +41,19 @@ const DOT: f32 = 16.0;
 const GAP: f32 = 6.0;
 /// The digits of a `#rrggbb` value after its hash.
 const HEX_DIGITS: usize = 6;
+
+/// The key context that keeps hex field bindings ahead of ancestor capture handlers.
+const HEX_CONTEXT: &str = "TTermColorSwatchesHex";
+
+gpui_kit::actions!(color_swatches, [CommitHex, CancelHex]);
+
+/// Registers the hex field bindings during application setup and after rebuilding the keymap.
+pub(crate) fn init(cx: &mut gpui_kit::App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", CommitHex, Some(HEX_CONTEXT)),
+        KeyBinding::new("escape", CancelHex, Some(HEX_CONTEXT)),
+    ]);
+}
 
 /// A callback reporting a newly chosen colour: `#rrggbb`, or `""` for none.
 ///
@@ -80,6 +93,9 @@ pub struct ColorSwatches {
     /// The digits typed into the hex field, without their hash.
     hex: String,
     focus: FocusHandle,
+    /// Where keyboard focus stood when the hex field opened, so closing it
+    /// keeps focus inside the enclosing dialog or page.
+    restore_focus: Option<FocusHandle>,
 }
 
 impl ColorSwatches {
@@ -91,6 +107,7 @@ impl ColorSwatches {
             hex_open: false,
             hex,
             focus: cx.focus_handle(),
+            restore_focus: None,
         }
     }
 
@@ -128,16 +145,21 @@ impl ColorSwatches {
 
     /// Opens the hex field on the current colour and focuses it.
     pub fn open_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.restore_focus = window.focused(cx).filter(|focus| focus != &self.focus);
         self.hex = hex_digits(self.value());
         self.hex_open = true;
         self.focus.focus(window, cx);
         cx.notify();
     }
 
-    /// Closes the hex field.
+    /// Closes the hex field and returns focus to the enclosing surface.
     pub fn close_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hex_open = false;
-        window.blur(cx);
+        if let Some(previous) = self.restore_focus.take() {
+            previous.focus(window, cx);
+        } else if self.focus.is_focused(window) {
+            window.blur(cx);
+        }
         cx.notify();
     }
 
@@ -171,8 +193,16 @@ impl ColorSwatches {
                 self.hex.pop();
                 cx.notify();
             }
-            "enter" => self.commit_hex(window, cx),
-            "escape" => self.close_hex(window, cx),
+            "enter" => {
+                window.prevent_default();
+                cx.stop_propagation();
+                self.commit_hex(window, cx);
+            }
+            "escape" => {
+                window.prevent_default();
+                cx.stop_propagation();
+                self.close_hex(window, cx);
+            }
             _ => {
                 let Some(text) = event.keystroke.key_char.as_deref() else {
                     return;
@@ -318,6 +348,7 @@ impl ColorSwatches {
         div()
             .id(ElementId::Name(format!("{}-hex", self.props.id).into()))
             .track_focus(&self.focus)
+            .key_context(HEX_CONTEXT)
             .flex()
             .flex_none()
             .items_center()
@@ -336,6 +367,8 @@ impl ColorSwatches {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.focus.focus(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &CommitHex, window, cx| this.commit_hex(window, cx)))
+            .on_action(cx.listener(|this, _: &CancelHex, window, cx| this.close_hex(window, cx)))
             .on_key_down(cx.listener(|this, event, window, cx| this.key_down(event, window, cx)))
             .test_support()
     }

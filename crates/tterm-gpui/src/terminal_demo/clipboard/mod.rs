@@ -102,6 +102,26 @@ impl PasteController {
         controller
     }
 
+    /// Whether the paste confirmation dialog is on screen.
+    pub(super) fn is_open(&self, cx: &gpui_kit::App) -> bool {
+        self.dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.read(cx).is_open())
+    }
+
+    /// Closes the confirmation dialog without pasting, returning whether one
+    /// was open.
+    pub(super) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(dialog) = self.dialog.clone() else {
+            return false;
+        };
+        if !dialog.read(cx).is_open() {
+            return false;
+        }
+        dialog.update(cx, |dialog, cx| dialog.close(None, window, cx));
+        true
+    }
+
     /// Applies a committed confirmation setting without dropping a paste that
     /// is already waiting for its answer.
     pub(super) fn set_confirm_multiline(&mut self, enabled: bool) {

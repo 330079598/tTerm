@@ -1,9 +1,20 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use tterm_core::config::AppConfig;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 
+use super::Prototype;
 use super::events::{attempt_ended, connection_state};
 use super::startup_config;
+use super::tab_context_menu::TabMenuTarget;
 use crate::terminal_demo::binding::scoped::ConnectionState;
+use crate::terminal_demo::clipboard::PasteTarget;
+use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::test_support::quiet_child;
+use crate::terminal_demo::window::split_session_tests::make_workspace_with;
 
 #[test]
 fn connection_progress_maps_to_the_scoped_connection_state() {
@@ -112,4 +123,150 @@ fn saved_and_new_tabs_resolve_their_connection_theme() {
     saved.set_connection(Some(missing));
     assert_eq!(theme.palette_for_tab(&saved, &[]), theme.terminal_palette());
     assert_eq!(ResolvedTheme::default(), theme);
+}
+
+struct WindowHarness<'a> {
+    _runtime: GpuiRuntime,
+    root: Entity<Prototype>,
+    visual: &'a mut VisualTestContext,
+}
+
+fn window_harness<'a>(cx: &'a mut TestAppContext) -> WindowHarness<'a> {
+    let mut runtime = test_runtime();
+    let events = std::mem::replace(
+        &mut runtime.events,
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        tterm_ui::init(cx);
+        tterm_terminal_view::view::bind_keys(cx);
+    });
+    let (root, visual) = cx.add_window_view(|_, cx| {
+        make_workspace_with(&runtime, events, quiet_child(), AppConfig::default(), cx)
+    });
+    WindowHarness {
+        _runtime: runtime,
+        root,
+        visual,
+    }
+}
+
+#[gpui_kit::test]
+fn escape_closes_a_paste_dialog_before_the_terminal_search(cx: &mut TestAppContext) {
+    let harness = window_harness(cx);
+    let root = harness.root.clone();
+    let delivered = Rc::new(Cell::new(false));
+    let recorded = Rc::clone(&delivered);
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.open_search(window, cx);
+            let controller = workspace
+                .tabs
+                .active()
+                .paste_controller
+                .clone()
+                .expect("the active tab has a paste controller");
+            let target = PasteTarget {
+                session_nonce: 1,
+                is_current: Rc::new(|_| true),
+                delivery: Rc::new(move |_, _| recorded.set(true)),
+            };
+            assert!(
+                controller.update(cx, |controller, cx| {
+                    controller.request("one\ntwo".to_string(), false, target, window, cx)
+                }),
+                "a multiline paste opens the confirmation dialog"
+            );
+            assert!(controller.read(cx).is_open(cx));
+        });
+        window.render_frame(cx);
+    });
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.run_until_parked();
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        let controller = workspace
+            .tabs
+            .active()
+            .paste_controller
+            .clone()
+            .expect("the active tab has a paste controller");
+        assert!(
+            !controller.read(cx).is_open(cx),
+            "Escape closes the paste confirmation"
+        );
+        assert!(
+            workspace
+                .tabs
+                .active()
+                .search_bar
+                .as_ref()
+                .is_some_and(|bar| bar.read(cx).is_open()),
+            "the terminal search stays open behind the dialog"
+        );
+        assert!(!delivered.get(), "a cancelled paste delivers no text");
+    });
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_tab_context_menu_over_settings_with_or_without_menu_focus(
+    cx: &mut TestAppContext,
+) {
+    let harness = window_harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.open_settings(window, cx);
+            assert!(workspace.settings_is_open());
+            workspace.open_tab_context_menu(TabMenuTarget::Session(1), (40.0, 40.0), window, cx);
+            assert!(workspace.ui.tab_context_menu.is_open(cx));
+        });
+        window.render_frame(cx);
+    });
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        assert!(
+            !workspace.ui.tab_context_menu.is_open(cx),
+            "Escape closes the tab context menu while it owns the keyboard"
+        );
+        assert!(
+            workspace.settings_is_open(),
+            "the settings page stays open behind the menu"
+        );
+    });
+
+    harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.open_tab_context_menu(TabMenuTarget::Session(1), (40.0, 40.0), window, cx);
+            assert!(workspace.ui.tab_context_menu.is_open(cx));
+            // Move keyboard focus onto the settings page behind the menu so
+            // TTermContextMenu's own Cancel binding does not handle Escape.
+            workspace
+                .ui
+                .settings_page
+                .update(cx, |page, cx| page.focus(window, cx));
+        });
+        window.render_frame(cx);
+    });
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        assert!(
+            !workspace.ui.tab_context_menu.is_open(cx),
+            "the root fallback closes the tab context menu when focus is elsewhere"
+        );
+        assert!(
+            workspace.settings_is_open(),
+            "the root fallback leaves the settings page open"
+        );
+    });
 }

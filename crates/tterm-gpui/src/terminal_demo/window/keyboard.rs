@@ -128,10 +128,53 @@ impl Prototype {
             cx.stop_propagation();
             return;
         }
+        // An SFTP overlay, the saved-connections picker and a paste
+        // confirmation paint above the pages and the workspace, so every key
+        // reaches them before it can fall through to the workspace.
+        if !self.settings_is_open() && !self.tunnel_page_is_open() {
+            if event.keystroke.key == "escape"
+                && self.ui.sftp_drawer.clone().is_some_and(|drawer| {
+                    drawer.update(cx, |drawer, cx| drawer.dismiss_overlay(window, cx))
+                })
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            if self.ui.saved_connections.read(cx).is_open() {
+                if event.keystroke.key == "escape" {
+                    let active_focus = Some(self.tabs.active().view.read(cx).focus_handle());
+                    self.ui
+                        .saved_connections
+                        .update(cx, |ui, cx| ui.dismiss_escape(active_focus, window, cx));
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            let paste = self.tabs.active().paste_controller.clone();
+            if let Some(controller) = paste
+                && controller.read(cx).is_open(cx)
+            {
+                if event.keystroke.key == "escape" {
+                    controller.update(cx, |controller, cx| controller.cancel(window, cx));
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                return;
+            }
+        }
         // Either picker (the tab picker or the launcher search) owns the
         // keyboard while it is open, so Escape and page or terminal shortcuts
         // do not reach Settings, Port Forwarding, or the terminal behind it.
         if self.picker.is_some() {
+            return;
+        }
+        // The tab context menu floats above the pages and the terminal but
+        // below the picker, so Escape closes it before any page sees the key.
+        if event.keystroke.key == "escape" && self.ui.tab_context_menu.dismiss_escape(window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         if self.tunnel_page_is_open() {
@@ -227,8 +270,9 @@ impl Prototype {
         cx.stop_propagation();
     }
 
-    /// Escape clears the page's search field before it leaves the page, and a
-    /// chord recorder keeps every key while it listens.
+    /// Escape dismisses the page's topmost dialog or clears its search before
+    /// it leaves the page, and a chord recorder keeps every key while it
+    /// listens.
     fn handle_settings_page_key(
         &mut self,
         event: &KeyDownEvent,
@@ -247,22 +291,11 @@ impl Prototype {
             return;
         }
         if event.keystroke.key == "escape" {
-            // A highlight dialog owns Escape first: it closes the dialog, not
-            // the page.
-            if self
+            let dismissed = self
                 .ui
                 .settings_page
-                .update(cx, |page, cx| page.dismiss_highlight_dialog(window, cx))
-            {
-                window.prevent_default();
-                cx.stop_propagation();
-                return;
-            }
-            let cleared = self
-                .ui
-                .settings_page
-                .update(cx, |page, cx| page.clear_search(window, cx));
-            if cleared || self.deactivate_settings(window, cx) {
+                .update(cx, |page, cx| page.dismiss_escape(window, cx));
+            if dismissed || self.deactivate_settings(window, cx) {
                 window.prevent_default();
                 cx.stop_propagation();
             }

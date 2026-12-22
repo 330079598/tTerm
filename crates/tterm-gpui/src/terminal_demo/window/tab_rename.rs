@@ -286,6 +286,19 @@ impl Prototype {
         }
         match event.keystroke.key.as_str() {
             "escape" => {
+                let picker = self
+                    .ui
+                    .lifecycle
+                    .rename
+                    .as_ref()
+                    .and_then(|dialog| dialog.icon.clone());
+                if let Some(picker) = picker
+                    && picker.update(cx, |picker, cx| picker.dismiss_hex(window, cx))
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return true;
+                }
                 window.prevent_default();
                 cx.stop_propagation();
                 self.close_tab_rename(window, cx);
