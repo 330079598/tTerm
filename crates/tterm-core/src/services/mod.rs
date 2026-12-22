@@ -169,7 +169,6 @@ impl AppServices {
             &self.session.zmodem_armed_send,
             &self.session.zmodem_manual_detect,
             key,
-            Some(&self.shared.runtime),
         )
     }
 
@@ -185,7 +184,6 @@ impl AppServices {
             &self.session.zmodem_armed_send,
             &self.session.zmodem_manual_detect,
             tab_id,
-            Some(&self.shared.runtime),
         )
     }
 
@@ -198,7 +196,6 @@ impl AppServices {
             &self.session.zmodem_armed_send,
             &self.session.zmodem_manual_detect,
             tab_ids,
-            Some(&self.shared.runtime),
         )
     }
 

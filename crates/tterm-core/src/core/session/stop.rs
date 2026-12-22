@@ -3,15 +3,12 @@ use crate::core::state::{
 };
 use std::sync::PoisonError;
 
-/// The prompt broker, tab and runtime that identify the session being stopped.
+/// The prompt broker and tab that identify the session being stopped.
 pub struct StopPtyContext<'a> {
     /// Broker used to cancel prompts owned by the session.
     pub prompts: &'a crate::prompts::PromptBroker,
     /// Tab that owns the session.
     pub tab_id: &'a str,
-    /// Runtime whose blocking pool tears down the OS child; a plain thread is
-    /// used when no runtime handle was passed.
-    pub runtime: Option<tokio::runtime::Handle>,
 }
 
 /// Stops a PTY session, cancels its prompts, closes its output, and removes
@@ -23,11 +20,7 @@ pub fn stop_pty_session(
     zmodem_armed_send_state: &ZmodemArmedSendMap,
     zmodem_manual_detect_state: &ZmodemManualDetectMap,
 ) {
-    let StopPtyContext {
-        prompts,
-        tab_id,
-        runtime,
-    } = context;
+    let StopPtyContext { prompts, tab_id } = context;
     prompts.cancel_session(&crate::prompts::SessionKey {
         tab_id: tab_id.to_string(),
         session_nonce: session.session_nonce,
@@ -53,28 +46,36 @@ pub fn stop_pty_session(
 
     session.supervisor.abort();
 
-    // The active session's child lock or SSH task join can block the UI
-    // thread, so the final teardown runs on a worker instead of inline.
-    let active = session.active;
-    let teardown = move || {
-        if let Some(active) = active.blocking_lock().take() {
-            match active {
-                ActiveSession::Local(local) => {
-                    if let Ok(mut child) = local.child.lock() {
-                        let _ = child.kill();
-                    }
-                }
-                ActiveSession::Ssh(ssh) => {
-                    ssh.task.abort();
-                }
-                // Dropping it closes the port.
-                ActiveSession::Serial(_) => {}
+    // Tear down inline when the lock is free so PTY file descriptors return to
+    // the OS immediately; only a contended lock is handed to a plain thread so
+    // the UI thread never blocks and teardown still runs even if a Tokio
+    // runtime is already shutting down.
+    if let Ok(mut guard) = session.active.try_lock() {
+        if let Some(active) = guard.take() {
+            drop(guard);
+            drop_active_session(active);
+        }
+    } else {
+        let active = session.active;
+        std::thread::spawn(move || {
+            if let Some(active) = active.blocking_lock().take() {
+                drop_active_session(active);
+            }
+        });
+    }
+}
+
+fn drop_active_session(active: ActiveSession) {
+    match active {
+        ActiveSession::Local(local) => {
+            if let Ok(mut child) = local.child.lock() {
+                let _ = child.kill();
             }
         }
-    };
-    if let Some(runtime) = runtime {
-        runtime.spawn_blocking(teardown);
-    } else {
-        std::thread::spawn(teardown);
+        ActiveSession::Ssh(ssh) => {
+            ssh.task.abort();
+        }
+        // Dropping it closes the port.
+        ActiveSession::Serial(_) => {}
     }
 }

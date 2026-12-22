@@ -117,7 +117,6 @@ pub fn kill_pty(
     zmodem_armed_send_state: &ZmodemArmedSendMap,
     zmodem_manual_detect_state: &ZmodemManualDetectMap,
     key: &SessionKey,
-    runtime: Option<&tokio::runtime::Handle>,
 ) -> Result<(), String> {
     let session = {
         let mut sessions = state.blocking_write();
@@ -139,7 +138,6 @@ pub fn kill_pty(
             zmodem_manual_detect_state,
             &key.tab_id,
             session,
-            runtime,
         );
     }
 
@@ -159,7 +157,6 @@ pub fn close_tab(
     zmodem_armed_send_state: &ZmodemArmedSendMap,
     zmodem_manual_detect_state: &ZmodemManualDetectMap,
     tab_id: &str,
-    runtime: Option<&tokio::runtime::Handle>,
 ) -> Result<(), String> {
     let session = state.blocking_write().remove(tab_id);
     if let Some(session) = session {
@@ -170,7 +167,6 @@ pub fn close_tab(
             zmodem_manual_detect_state,
             tab_id,
             session,
-            runtime,
         );
     }
     app.prompts.cancel_tab(tab_id);
@@ -187,7 +183,6 @@ pub fn close_tabs(
     zmodem_armed_send_state: &ZmodemArmedSendMap,
     zmodem_manual_detect_state: &ZmodemManualDetectMap,
     tab_ids: &[String],
-    runtime: Option<&tokio::runtime::Handle>,
 ) -> Result<(), String> {
     let sessions = {
         let mut sessions = state.blocking_write();
@@ -208,7 +203,6 @@ pub fn close_tabs(
             zmodem_manual_detect_state,
             &tab_id,
             session,
-            runtime,
         );
     }
     for tab_id in tab_ids {
@@ -225,13 +219,11 @@ fn stop_session(
     zmodem_manual_detect_state: &ZmodemManualDetectMap,
     tab_id: &str,
     session: crate::core::state::PtySession,
-    runtime: Option<&tokio::runtime::Handle>,
 ) {
     stop_pty_session(
         StopPtyContext {
             prompts: &app.prompts,
             tab_id,
-            runtime: runtime.cloned(),
         },
         session,
         zmodem_state,

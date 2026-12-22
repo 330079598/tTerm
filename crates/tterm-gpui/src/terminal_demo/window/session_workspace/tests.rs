@@ -1151,6 +1151,7 @@ fn mark_workspace_dirty_updates_latest_snapshot_without_capturing_scrollback(
             .is_empty(),
         "marking the workspace dirty must not serialize live scrollback"
     );
+    visual.update(|window, _| window.remove_window());
 }
 
 #[gpui_kit::test]
@@ -1234,6 +1235,7 @@ fn close_tabs_batch_closes_many_tabs_with_one_workspace_dirty_mark(cx: &mut Test
         assert_eq!(workspace.tabs.len(), 1, "the last tab is never closed");
         assert_eq!(workspace.tabs.active_id(), first);
     });
+    visual.update(|window, _| window.remove_window());
 }
 
 #[gpui_kit::test]

@@ -53,6 +53,12 @@ struct Harness<'a> {
     visual: &'a mut VisualTestContext,
 }
 
+impl Drop for Harness<'_> {
+    fn drop(&mut self) {
+        self.visual.update(|window, _| window.remove_window());
+    }
+}
+
 fn harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
     let mut runtime = test_runtime();
     let events = std::mem::replace(
