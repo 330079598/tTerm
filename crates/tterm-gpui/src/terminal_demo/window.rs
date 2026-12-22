@@ -314,17 +314,19 @@ impl Prototype {
             cx.new(|cx| ScrollbackSetting::new(config.clone(), locale.clone(), theme, cx));
         let local_shells =
             cx.new(|cx| LocalShellsSetting::new(config.clone(), locale.clone(), theme, cx));
-        let terminal_palette = app_theme.terminal_palette();
+        let root = cx.weak_entity();
         let page = cx.new(|cx| {
-            SettingsPage::new(
+            let mut page = SettingsPage::new(
                 locale.clone(),
                 theme,
-                terminal_palette,
+                app_theme.terminal_palette(),
                 setting.clone(),
                 local_shells,
                 Some(sessions.services()),
                 cx,
-            )
+            );
+            page.set_on_sync_applied(settings_page::sync_applied_hook(root.clone()), cx);
+            page
         });
         let theme_subscriptions = Subscriptions::install(cx, &page, &config);
         cx.observe(&page, |prototype, _, cx| {

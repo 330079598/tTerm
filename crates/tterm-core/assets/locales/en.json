@@ -2779,7 +2779,8 @@
         "commands": "Command library and serial send history",
         "knownHosts": "SSH known hosts",
         "settings": "Preferences",
-        "themes": "Custom themes"
+        "themes": "Custom themes",
+        "collapsedTabs": "Collapsed Tabs"
       },
       "categoryNames": {
         "profiles": "profiles",
@@ -2791,8 +2792,13 @@
         "knownHosts": "known hosts",
         "settings": "preferences",
         "themes": "themes",
-        "serialSends": "Serial send history"
+        "serialSends": "Serial send history",
+        "collapsedTabsPinned": "Favorite collapsed tabs",
+        "collapsedTabsRecent": "Collapsed tabs"
       },
+      "collapsedTabsScope": "Collapsed tabs sync scope",
+      "collapsedTabsScopePinned": "Favorites only",
+      "collapsedTabsScopeAll": "All",
       "pushInterval": "Upload local changes",
       "pullInterval": "Download changes from other devices",
       "seconds_one": "Every {{count}} second",

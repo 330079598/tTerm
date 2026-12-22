@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -283,16 +284,18 @@ pub(crate) enum SyncCategory {
     KnownHosts,
     Settings,
     Themes,
+    CollapsedTabs,
 }
 
 impl SyncCategory {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Profiles,
         Self::Secrets,
         Self::Commands,
         Self::KnownHosts,
         Self::Settings,
         Self::Themes,
+        Self::CollapsedTabs,
     ];
 
     fn label_key(self) -> TranslationKey {
@@ -303,6 +306,7 @@ impl SyncCategory {
             Self::KnownHosts => keys::DATA_MIGRATION_SYNC_CATEGORY_KNOWN_HOSTS,
             Self::Settings => keys::DATA_MIGRATION_SYNC_CATEGORY_SETTINGS,
             Self::Themes => keys::DATA_MIGRATION_SYNC_CATEGORY_THEMES,
+            Self::CollapsedTabs => keys::DATA_MIGRATION_SYNC_CATEGORY_COLLAPSED_TABS,
         }
     }
 }
@@ -384,6 +388,9 @@ impl MigrationInputs {
     }
 }
 
+/// The window's callback after a sync writes local categories.
+pub(crate) type SyncAppliedHook = Rc<dyn Fn(Vec<String>, &mut Window, &mut App) + 'static>;
+
 /// A native migration editor sharing the production backup and sync services.
 pub(crate) struct DataMigrationSetting {
     pub(crate) services: Arc<AppServices>,
@@ -402,6 +409,8 @@ pub(crate) struct DataMigrationSetting {
     pub(crate) remote_vault_locked: bool,
     pub(crate) remote_row_action: Option<RemoteRowAction>,
     pub(crate) sync: Option<SyncStatus>,
+    /// Runs on the UI thread after a sync wrote local categories.
+    pub(crate) on_sync_applied: Option<SyncAppliedHook>,
     pub(crate) export_result: Option<BackupExportResult>,
     pub(crate) import_path: String,
     pub(crate) import_source: Option<RemoteBackupEntry>,
@@ -474,6 +483,7 @@ impl DataMigrationSetting {
             remote_vault_locked: false,
             remote_row_action: None,
             sync: None,
+            on_sync_applied: None,
             export_result: None,
             import_path: String::new(),
             import_source: None,
@@ -501,6 +511,10 @@ impl DataMigrationSetting {
         }
         self.theme = theme;
         cx.notify();
+    }
+
+    pub(crate) fn set_on_sync_applied(&mut self, hook: SyncAppliedHook) {
+        self.on_sync_applied = Some(hook);
     }
 
     pub(crate) fn open_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {

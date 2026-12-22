@@ -2,6 +2,7 @@ use gpui_kit::{App, Context, Window};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
 use tterm_core::sync::SyncSettings;
+use tterm_core::sync::collapsed_tabs::CollapsedTabsSyncScope;
 use tterm_core::sync::service as sync_service;
 
 use super::super::vault::{VAULT_LOCKED, VaultRetry};
@@ -17,6 +18,7 @@ pub(super) fn sync_category_checked(settings: &SyncSettings, category: SyncCateg
         SyncCategory::KnownHosts => selection.known_hosts,
         SyncCategory::Settings => selection.settings,
         SyncCategory::Themes => selection.themes,
+        SyncCategory::CollapsedTabs => selection.collapsed_tabs,
     }
 }
 
@@ -47,7 +49,18 @@ pub(super) fn toggled_sync_category_settings(
         SyncCategory::KnownHosts => selection.known_hosts = checked,
         SyncCategory::Settings => selection.settings = checked,
         SyncCategory::Themes => selection.themes = checked,
+        SyncCategory::CollapsedTabs => selection.collapsed_tabs = checked,
     }
+    next
+}
+
+/// The settings a collapsed-tabs scope choice produces.
+pub(super) fn with_collapsed_scope(
+    settings: &SyncSettings,
+    scope: CollapsedTabsSyncScope,
+) -> SyncSettings {
+    let mut next = settings.clone();
+    next.selection.collapsed_tabs_scope = scope;
     next
 }
 
@@ -89,6 +102,12 @@ fn sync_category_name_key(category: &str) -> Option<TranslationKey> {
         "settings" => Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_SETTINGS),
         "themes" => Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_THEMES),
         "serialSends" => Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_SERIAL_SENDS),
+        "collapsedTabsPinned" => {
+            Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_COLLAPSED_TABS_PINNED)
+        }
+        "collapsedTabsRecent" => {
+            Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_COLLAPSED_TABS_RECENT)
+        }
         _ => None,
     }
 }
@@ -210,6 +229,9 @@ impl DataMigrationSetting {
                     }
                     match result {
                         Ok(outcome) => {
+                            if !outcome.changed.is_empty() {
+                                this.notify_sync_applied(&outcome.changed, window, cx);
+                            }
                             if let Some(retry) = sync_locked_retry(outcome.state) {
                                 // A locked outcome is an explicit unlock
                                 // request, not an ordinary status notice.
@@ -259,6 +281,17 @@ impl DataMigrationSetting {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn notify_sync_applied(
+        &self,
+        changed: &[String],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(hook) = &self.on_sync_applied {
+            hook(changed.to_vec(), window, cx);
+        }
     }
 
     /// The categories a sync changed, named in the user's language.
@@ -333,6 +366,19 @@ impl DataMigrationSetting {
         self.save_sync(next, false, window, cx);
     }
 
+    pub(crate) fn set_sync_collapsed_scope(
+        &mut self,
+        scope: CollapsedTabsSyncScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sync) = &self.sync else {
+            return;
+        };
+        let next = with_collapsed_scope(&sync.settings, scope);
+        self.save_sync(next, false, window, cx);
+    }
+
     pub(crate) fn sync_confirmation_text(&self, cx: &App) -> Option<String> {
         matches!(
             self.confirmation.as_ref(),
@@ -351,11 +397,12 @@ mod tests {
     use tterm_core::i18n::language::Language;
     use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
     use tterm_core::sync::SyncSettings;
+    use tterm_core::sync::collapsed_tabs::CollapsedTabsSyncScope;
 
     use super::{
         changed_categories_text, sync_category_name_key, sync_locked_retry,
-        toggled_enabled_settings, toggled_sync_category_settings, with_pull_interval,
-        with_push_interval,
+        toggled_enabled_settings, toggled_sync_category_settings, with_collapsed_scope,
+        with_pull_interval, with_push_interval,
     };
     use crate::data_migration_setting::SyncCategory;
     use crate::data_migration_setting::vault::VaultRetry;
@@ -392,6 +439,30 @@ mod tests {
         assert!(saved.selection.commands);
         assert!(saved.selection.profiles);
         assert!(saved.selection.secrets);
+    }
+
+    #[test]
+    fn collapsed_tabs_category_and_scope_keep_their_selection() {
+        let saved = SyncSettings::default();
+        assert!(!saved.selection.collapsed_tabs);
+        assert_eq!(
+            saved.selection.collapsed_tabs_scope,
+            CollapsedTabsSyncScope::Pinned
+        );
+
+        let enabled = toggled_sync_category_settings(&saved, SyncCategory::CollapsedTabs);
+        assert!(enabled.selection.collapsed_tabs);
+        assert!(!saved.selection.collapsed_tabs);
+
+        let all = with_collapsed_scope(&enabled, CollapsedTabsSyncScope::All);
+        assert_eq!(
+            all.selection.collapsed_tabs_scope,
+            CollapsedTabsSyncScope::All
+        );
+        assert_eq!(
+            enabled.selection.collapsed_tabs_scope,
+            CollapsedTabsSyncScope::Pinned
+        );
     }
 
     #[test]
@@ -438,6 +509,8 @@ mod tests {
             "settings",
             "themes",
             "serialSends",
+            "collapsedTabsPinned",
+            "collapsedTabsRecent",
         ];
         let keys = categories
             .into_iter()
@@ -489,6 +562,21 @@ mod tests {
             changed_categories_text(&[], ", ", |key| key.as_str().to_string()),
             ""
         );
+    }
+
+    #[test]
+    fn collapsed_tabs_changed_names_use_their_labels() {
+        let catalogue = Catalogue::embedded().expect("embedded catalogue");
+        let changed = [
+            "collapsedTabsPinned".to_string(),
+            "collapsedTabsRecent".to_string(),
+        ];
+        let text = changed_categories_text(&changed, ", ", |key| {
+            catalogue
+                .translate(Language::En, TranslationRequest::new(key))
+                .expect("category label")
+        });
+        assert_eq!(text, "Favorite collapsed tabs, Collapsed tabs");
     }
 
     #[test]

@@ -8,6 +8,7 @@
 //! writes the result locally together with the new base.
 
 pub mod categories;
+pub mod collapsed_tabs;
 mod document;
 pub mod merge;
 pub mod service;
@@ -411,7 +412,7 @@ async fn apply(
         }
     }
 
-    run_blocking(move || {
+    let collapsed_sets = run_blocking(move || {
         crate::db::write(|transaction| {
             // Settings live in a file; writing them first means a failure
             // leaves the database, and so the base, untouched.
@@ -419,7 +420,7 @@ async fn apply(
                 snapshot::apply_settings(&normalized[SETTINGS])?;
             }
             for &category in &changed {
-                if category != SETTINGS {
+                if category != SETTINGS && !collapsed_tabs::is_collapsed_tabs_category(category) {
                     snapshot::apply_database(
                         transaction,
                         &data_key,
@@ -429,6 +430,13 @@ async fn apply(
                     )?;
                 }
             }
+            let collapsed_sets = changed
+                .iter()
+                .any(|category| collapsed_tabs::is_collapsed_tabs_category(category))
+                .then(|| {
+                    collapsed_tabs::apply(transaction, &agreed.collections, categories.as_slice())
+                })
+                .transpose()?;
             // Groups and profiles merged apart can leave a group in a loop or
             // a profile in a group another device deleted.
             if changed
@@ -443,10 +451,16 @@ async fn apply(
                 &target_key,
                 &agreed,
                 chrono::Utc::now().timestamp_millis(),
-            )
+            )?;
+            Ok(collapsed_sets)
         })
     })
     .await?;
+    if let Some(sets) = collapsed_sets
+        && let Err(error) = crate::session_restore::collapsed::prune_orphaned_content(&sets)
+    {
+        eprintln!("Failed to delete the terminal content of collapsed tabs after sync: {error}");
+    }
     Ok(outcome)
 }
 

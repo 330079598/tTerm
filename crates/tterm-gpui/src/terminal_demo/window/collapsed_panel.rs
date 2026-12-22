@@ -195,6 +195,42 @@ impl Prototype {
         }
     }
 
+    /// Reloads the stored sets after a sync wrote collapsed tabs locally.
+    pub(super) fn reload_collapsed_tabs(&mut self, cx: &mut Context<Self>) {
+        match self.ui.collapsed_tabs.storage.load() {
+            StorageCall::Ready(result) => self.apply_collapsed_reload(result, cx),
+            StorageCall::Pending(receiver) => {
+                cx.spawn(async move |prototype, cx| {
+                    let result = await_answer(receiver).await;
+                    let _ = prototype.update(cx, |prototype, cx| {
+                        prototype.apply_collapsed_reload(result, cx);
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Replaces the panel's sets with the stored ones, unlike the initial load
+    /// that keeps sets collapsed while storage was loading.
+    pub(super) fn apply_collapsed_reload(
+        &mut self,
+        result: Result<Vec<CollapsedSet>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let sets = match result {
+            Ok(sets) => sets,
+            Err(error) => {
+                self.report_collapsed_error(keys::collapsed_tabs::LOAD_FAILED, &error, cx);
+                return;
+            }
+        };
+        self.ui.collapsed_tabs.loaded.set(true);
+        let view = self.ui.collapsed_tabs.view.clone();
+        view.update(cx, |view, cx| view.set_sets(sets, cx));
+        cx.notify();
+    }
+
     /// Lists the stored sets after the ones this window already holds.
     fn apply_collapsed_load(
         &mut self,

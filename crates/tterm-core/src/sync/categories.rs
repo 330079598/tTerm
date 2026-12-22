@@ -17,10 +17,12 @@ pub enum SyncCategory {
     Settings,
     Themes,
     SerialSends,
+    CollapsedTabsPinned,
+    CollapsedTabsRecent,
 }
 
 /// Every category in the order the client declares them.
-pub const SYNC_CATEGORIES: [SyncCategory; 10] = [
+pub const SYNC_CATEGORIES: [SyncCategory; 12] = [
     SyncCategory::Profiles,
     SyncCategory::ProfileGroups,
     SyncCategory::Tunnels,
@@ -31,6 +33,8 @@ pub const SYNC_CATEGORIES: [SyncCategory; 10] = [
     SyncCategory::Settings,
     SyncCategory::Themes,
     SyncCategory::SerialSends,
+    SyncCategory::CollapsedTabsPinned,
+    SyncCategory::CollapsedTabsRecent,
 ];
 
 impl SyncCategory {
@@ -47,6 +51,8 @@ impl SyncCategory {
             SyncCategory::Settings => "settings",
             SyncCategory::Themes => "themes",
             SyncCategory::SerialSends => "serialSends",
+            SyncCategory::CollapsedTabsPinned => "collapsedTabsPinned",
+            SyncCategory::CollapsedTabsRecent => "collapsedTabsRecent",
         }
     }
 

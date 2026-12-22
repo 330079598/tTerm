@@ -32,7 +32,8 @@ mod updates;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription, Window,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription,
+    WeakEntity, Window,
 };
 use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::i18n::keys;
@@ -41,6 +42,7 @@ use tterm_core::update_state::UpdateChannel;
 use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::tokens::theme::Theme;
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use tterm_core::services::AppServices;
@@ -51,7 +53,7 @@ use crate::clipboard_setting::ClipboardSetting;
 use crate::command_marks_setting::CommandMarksSetting;
 use crate::config_state::ConfigState;
 use crate::connection_setting::ConnectionSetting;
-use crate::data_migration_setting::DataMigrationSetting;
+use crate::data_migration_setting::{DataMigrationSetting, SyncAppliedHook};
 use crate::font_setting::{FontPageSubmit, FontSetting};
 use crate::general_setting::{GeneralSetting, GeneralSettingEvent};
 use crate::highlight_setting::HighlightSetting;
@@ -202,7 +204,26 @@ pub(super) struct SettingsPage {
     _updates_events: Option<Subscription>,
 }
 
+/// Builds the window's hook for a sync that wrote collapsed tabs locally.
+pub(super) fn sync_applied_hook(root: WeakEntity<super::Prototype>) -> SyncAppliedHook {
+    Rc::new(move |changed, _window, cx| {
+        if changed
+            .iter()
+            .any(|category| category == "collapsedTabsPinned" || category == "collapsedTabsRecent")
+        {
+            let _ = root.update(cx, |prototype, cx| prototype.reload_collapsed_tabs(cx));
+        }
+    })
+}
+
 impl SettingsPage {
+    /// Installs the window's callback for a sync that changed local data.
+    pub(super) fn set_on_sync_applied(&mut self, hook: SyncAppliedHook, cx: &mut Context<Self>) {
+        if let Some(setting) = &self.data_migration {
+            setting.update(cx, |setting, _| setting.set_on_sync_applied(hook));
+        }
+    }
+
     #[cfg(any(test, all(debug_assertions, feature = "automation")))]
     pub(super) fn set_font_system_fonts(&self, fonts: Vec<String>, cx: &mut App) {
         self.font

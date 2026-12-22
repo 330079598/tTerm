@@ -22,7 +22,9 @@ fn names_every_category_the_backend_reports() {
             "knownHosts",
             "settings",
             "themes",
-            "serialSends"
+            "serialSends",
+            "collapsedTabsPinned",
+            "collapsedTabsRecent"
         ]
     );
     for category in SYNC_CATEGORIES {

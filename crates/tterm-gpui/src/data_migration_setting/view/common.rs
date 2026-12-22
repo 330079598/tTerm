@@ -393,15 +393,13 @@ pub(super) fn frequency_chips(
     row.into_any_element()
 }
 
-pub(super) fn choice_chip(
+fn choice_chip_shell(
     theme: Theme,
     id: &'static str,
     label: String,
     checked: bool,
     disabled: bool,
-    cx: &mut Context<DataMigrationSetting>,
-    on_click: impl Fn(&mut DataMigrationSetting, &mut Context<DataMigrationSetting>) + 'static,
-) -> AnyElement {
+) -> Stateful<Div> {
     let colors = theme.colors;
     div()
         .id(id)
@@ -419,11 +417,45 @@ pub(super) fn choice_chip(
         .role(Role::Button)
         .aria_selected(checked)
         .aria_label(label.clone())
+        .child(label)
+}
+
+pub(super) fn choice_chip(
+    theme: Theme,
+    id: &'static str,
+    label: String,
+    checked: bool,
+    disabled: bool,
+    cx: &mut Context<DataMigrationSetting>,
+    on_click: impl Fn(&mut DataMigrationSetting, &mut Context<DataMigrationSetting>) + 'static,
+) -> AnyElement {
+    choice_chip_shell(theme, id, label, checked, disabled)
         .on_click(cx.listener(move |this, _, _, cx| {
             if !disabled {
                 on_click(this, cx);
             }
         }))
-        .child(label)
+        .into_any_element()
+}
+
+pub(super) fn choice_chip_with_window(
+    theme: Theme,
+    id: &'static str,
+    label: String,
+    checked: bool,
+    disabled: bool,
+    cx: &mut Context<DataMigrationSetting>,
+    on_click: impl Fn(
+        &mut DataMigrationSetting,
+        &mut gpui_kit::Window,
+        &mut Context<DataMigrationSetting>,
+    ) + 'static,
+) -> AnyElement {
+    choice_chip_shell(theme, id, label, checked, disabled)
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if !disabled {
+                on_click(this, window, cx);
+            }
+        }))
         .into_any_element()
 }

@@ -55,7 +55,7 @@ fn sanitize_session_tabs(tabs: serde_json::Value) -> serde_json::Value {
     }
 }
 
-fn sanitize_session_tab(tab: serde_json::Value) -> serde_json::Value {
+pub(crate) fn sanitize_session_tab(tab: serde_json::Value) -> serde_json::Value {
     let mut tab = match tab {
         serde_json::Value::Object(map) => map,
         _ => return serde_json::Value::Null,

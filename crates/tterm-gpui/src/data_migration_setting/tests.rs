@@ -193,6 +193,30 @@ mod confirmation_modal {
         }
     }
 
+    #[gpui_kit::test]
+    fn sync_applied_hook_runs_with_the_changed_categories(cx: &mut TestAppContext) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let (_runtime, setting) = setup(cx);
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let recorded = seen.clone();
+        cx.update(|cx| {
+            setting.update(cx, |setting, _| {
+                setting.on_sync_applied = Some(Rc::new(move |changed, _, _| {
+                    recorded.borrow_mut().extend(changed);
+                }));
+            });
+        });
+        let visual = show(cx, setting.clone());
+        visual.update(|window, cx| {
+            setting.update(cx, |setting, cx| {
+                setting.notify_sync_applied(&["collapsedTabsPinned".to_string()], window, cx);
+            });
+        });
+        assert_eq!(*seen.borrow(), ["collapsedTabsPinned".to_string()]);
+    }
+
     fn setup(cx: &mut TestAppContext) -> (GpuiRuntime, Entity<DataMigrationSetting>) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();

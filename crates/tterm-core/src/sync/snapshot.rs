@@ -14,6 +14,9 @@ use crate::ssh::secret_store::{
     crypto::SecretKey as DataKey, store::delete_secret, store::get_secret, store::put_secret,
 };
 use crate::ssh::store::{KnownHostRecord, KnownHostStore};
+use crate::sync::collapsed_tabs::{
+    COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT, CollapsedTabsSyncScope,
+};
 use crate::sync::document::Collections;
 use crate::sync::merge::{Collection, SyncRecord};
 use crate::tunnel::types::TunnelRule;
@@ -115,6 +118,8 @@ pub struct SyncSelection {
     pub known_hosts: bool,
     pub settings: bool,
     pub themes: bool,
+    pub collapsed_tabs: bool,
+    pub collapsed_tabs_scope: CollapsedTabsSyncScope,
 }
 
 impl Default for SyncSelection {
@@ -126,6 +131,8 @@ impl Default for SyncSelection {
             known_hosts: true,
             settings: true,
             themes: true,
+            collapsed_tabs: false,
+            collapsed_tabs_scope: CollapsedTabsSyncScope::Pinned,
         }
     }
 }
@@ -148,6 +155,12 @@ impl SyncSelection {
         ] {
             if enabled {
                 categories.push(category);
+            }
+        }
+        if self.collapsed_tabs {
+            categories.push(COLLAPSED_TABS_PINNED);
+            if self.collapsed_tabs_scope == CollapsedTabsSyncScope::All {
+                categories.push(COLLAPSED_TABS_RECENT);
             }
         }
         categories
@@ -189,6 +202,8 @@ pub(crate) fn collect(
                 .collect::<Result<_, String>>()?,
             SETTINGS => collect_settings()?,
             THEMES => collect_rows(connection, "custom_themes", |value| Ok(value.clone()))?,
+            COLLAPSED_TABS_PINNED => crate::sync::collapsed_tabs::collect(connection, true)?,
+            COLLAPSED_TABS_RECENT => crate::sync::collapsed_tabs::collect(connection, false)?,
             other => return Err(format!("Unknown sync category '{other}'.")),
         };
         collections.insert(category.to_string(), collection);
@@ -329,6 +344,9 @@ pub(crate) fn normalize(category: &str, collection: &Collection) -> Result<Colle
                     record.data.clone()
                 }
                 THEMES => return Err(format!("Synced theme '{id}' is invalid.")),
+                COLLAPSED_TABS_PINNED | COLLAPSED_TABS_RECENT => {
+                    crate::sync::collapsed_tabs::normalize(&record.data)?
+                }
                 _ => record.data.clone(),
             };
             Ok((id.clone(), SyncRecord::new(data, record.updated_at)))
@@ -677,108 +695,4 @@ pub(crate) fn apply_settings(merged: &Collection) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use serde_json::json;
-
-    use super::SETTINGS;
-    use super::SYNCED_SETTINGS;
-    use super::normalize;
-    use crate::config::AppConfig;
-    use crate::custom_agents::CustomAgent;
-    use crate::sync::merge::Collection;
-    use crate::sync::merge::SyncRecord;
-    use crate::sync::merge::merge_collection;
-
-    fn custom_agent(id: &str, name: &str) -> serde_json::Value {
-        json!({
-            "id": id,
-            "displayName": name,
-            "executables": [id],
-            "resumeArgv": [id, "--resume", "{session}"]
-        })
-    }
-
-    #[test]
-    fn every_synced_setting_names_a_config_field() {
-        let config = serde_json::to_value(AppConfig::default()).unwrap();
-        for key in SYNCED_SETTINGS {
-            assert!(config.get(key).is_some(), "{key} is not a config field");
-        }
-        assert!(SYNCED_SETTINGS.contains(&"tab_icons"));
-        assert!(SYNCED_SETTINGS.contains(&"tab_agent_indicator"));
-        assert!(SYNCED_SETTINGS.contains(&"custom_agents"));
-    }
-
-    #[test]
-    fn custom_agents_collect_normalize_and_apply_round_trip() {
-        let mut config = AppConfig::default();
-        let agent: CustomAgent =
-            serde_json::from_value(custom_agent("my-agent", "My Agent")).expect("valid agent");
-        config.custom_agents.insert("my-agent".to_string(), agent);
-        let collected = serde_json::to_value(&config).unwrap()["custom_agents"].clone();
-        let collection = Collection::from([(
-            "custom_agents".to_string(),
-            SyncRecord::new(collected, None),
-        )]);
-
-        let normalized = normalize(SETTINGS, &collection).expect("normalize settings");
-
-        let mut fields = serde_json::to_value(AppConfig::default()).unwrap();
-        fields["custom_agents"] = normalized["custom_agents"].data.clone();
-        let applied: AppConfig = serde_json::from_value(fields).expect("apply settings");
-        assert_eq!(applied.custom_agents, config.custom_agents);
-    }
-
-    #[test]
-    fn corrupt_remote_custom_agents_normalize_to_an_empty_map() {
-        let collection = Collection::from([(
-            "custom_agents".to_string(),
-            SyncRecord::new(
-                json!({
-                    "bad": {"id": "bad id", "displayName": ""},
-                    "mismatch": {"id": "other", "displayName": "Other"},
-                    "claude": {"id": "claude", "displayName": "Claude"}
-                }),
-                None,
-            ),
-        )]);
-
-        let normalized = normalize(SETTINGS, &collection).expect("normalize settings");
-
-        assert_eq!(normalized["custom_agents"].data, json!({}));
-    }
-
-    #[test]
-    fn concurrent_custom_agent_additions_merge_both_devices() {
-        let base = Collection::from([(
-            "custom_agents".to_string(),
-            SyncRecord::new(json!({}), None),
-        )]);
-        let local = Collection::from([(
-            "custom_agents".to_string(),
-            SyncRecord::new(
-                json!({"agent-a": custom_agent("agent-a", "Agent A")}),
-                Some(1),
-            ),
-        )]);
-        let remote = Collection::from([(
-            "custom_agents".to_string(),
-            SyncRecord::new(
-                json!({"agent-b": custom_agent("agent-b", "Agent B")}),
-                Some(2),
-            ),
-        )]);
-
-        let outcome = merge_collection(Some(&base), &local, &remote);
-        assert_eq!(outcome.conflicts, ["custom_agents"]);
-        let normalized = normalize(SETTINGS, &outcome.merged).expect("normalize merged");
-        let agents: BTreeMap<String, CustomAgent> =
-            serde_json::from_value(normalized["custom_agents"].data.clone()).expect("agents");
-        assert_eq!(
-            agents.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["agent-a", "agent-b"]
-        );
-    }
-}
+mod tests;

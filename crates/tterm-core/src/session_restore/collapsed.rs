@@ -83,6 +83,28 @@ pub fn write_collapsed_tabs(sets: &[CollapsedSet]) -> Value {
     serde_json::to_value(sets).unwrap_or_else(|_| Value::Array(Vec::new()))
 }
 
+/// The stored sets as typed values, read from a database connection.
+pub(crate) fn read_sets_from_db(connection: &Connection) -> Result<Vec<CollapsedSet>, String> {
+    Ok(read_collapsed_tabs(&read(connection)?))
+}
+
+/// Replaces the stored sets from a database connection.
+pub(crate) fn write_sets_to_db(
+    connection: &Connection,
+    sets: &[CollapsedSet],
+) -> Result<(), String> {
+    write(connection, write_collapsed_tabs(sets))
+}
+
+/// Deletes collapsed content that none of `sets` still names.
+pub(crate) fn prune_orphaned_content(sets: &[CollapsedSet]) -> Result<(), String> {
+    let keep = sets
+        .iter()
+        .flat_map(|set| crate::workspace::collapsed_tabs::content_keys_of(&set.groups))
+        .collect::<HashSet<_>>();
+    scrollback::prune(&content_dir()?, &keep)
+}
+
 /// The tabs put away, the newest set first; an empty list when there are none.
 pub async fn load_collapsed_tabs_service() -> Result<Value, String> {
     run_blocking(|| crate::db::read(read)).await

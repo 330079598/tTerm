@@ -7,6 +7,7 @@
 use super::*;
 use crate::data_migration_setting::{DataMigrationSetting, WEBDAV_VIEW_ID};
 use tterm_core::backup::remote::{WebDavBackupSettings, WebDavBackupStatus};
+use tterm_core::sync::collapsed_tabs::CollapsedTabsSyncScope;
 use tterm_core::sync::{SyncSettings, SyncStatus};
 
 /// The switch stays on the card whether sync is on or off.
@@ -127,6 +128,70 @@ fn sync_body_controls_follow_the_enabled_switch(cx: &mut TestAppContext) {
             "{id} should be absent while sync is off"
         );
     }
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn collapsed_tabs_category_and_scope_are_saved(cx: &mut TestAppContext) {
+    let (mut harness, data) = open_webdav_sync_page(cx);
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1920.0), gpui_kit::px(2400.0)));
+    seed_enabled_sync(&mut harness, &data);
+
+    assert!(
+        harness
+            .visual
+            .debug_bounds("settings-data-migration-sync-CollapsedTabs")
+            .is_some(),
+        "the Collapsed Tabs category chip is laid out"
+    );
+    assert!(
+        harness
+            .visual
+            .debug_bounds("sync-collapsed-scope-pinned")
+            .is_none(),
+        "the scope row stays hidden until collapsed tabs are synced"
+    );
+
+    click_id(harness.visual, "settings-data-migration-sync-CollapsedTabs");
+    wait_until("the Collapsed Tabs category to save", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| window.render_frame(cx));
+        harness.visual.update(|_, cx| {
+            data.read(cx).sync.as_ref().is_some_and(|sync| {
+                sync.settings.selection.collapsed_tabs && data.read(cx).busy.is_none()
+            })
+        })
+    });
+    assert!(
+        harness
+            .visual
+            .debug_bounds("sync-collapsed-scope-pinned")
+            .is_some(),
+        "the scope choices appear once collapsed tabs are synced"
+    );
+    assert!(
+        harness
+            .visual
+            .debug_bounds("sync-collapsed-scope-all")
+            .is_some(),
+        "the All scope choice is laid out"
+    );
+
+    click_id(harness.visual, "sync-collapsed-scope-all");
+    wait_until("the All collapsed-tabs scope to save", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| window.render_frame(cx));
+        harness.visual.update(|_, cx| {
+            data.read(cx).sync.as_ref().is_some_and(|sync| {
+                sync.settings.selection.collapsed_tabs
+                    && sync.settings.selection.collapsed_tabs_scope == CollapsedTabsSyncScope::All
+                    && data.read(cx).busy.is_none()
+            })
+        })
+    });
 
     harness.visual.update(|window, _| window.remove_window());
 }

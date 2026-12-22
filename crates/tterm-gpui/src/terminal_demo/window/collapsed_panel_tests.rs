@@ -301,6 +301,29 @@ impl Harness<'_> {
 }
 
 #[gpui_kit::test]
+fn reloading_collapsed_tabs_replaces_the_panel_with_stored_sets(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let active = harness.active_id();
+    harness.update(|workspace, window, cx| workspace.collapse_tab(active, window, cx));
+    let stored = harness.stored_sets();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(harness.sets().len(), 1);
+
+    harness.update(|workspace, _, cx| {
+        workspace
+            .ui
+            .collapsed_tabs
+            .view
+            .update(cx, |view, cx| view.set_sets(Vec::new(), cx));
+    });
+    assert!(harness.sets().is_empty());
+
+    harness.update(|workspace, _, cx| workspace.reload_collapsed_tabs(cx));
+    harness.wait_until("the reloaded set", |harness| harness.sets().len() == 1);
+    assert_eq!(harness.sets(), stored);
+}
+
+#[gpui_kit::test]
 fn the_funnel_trigger_stays_among_the_title_bar_tools_after_collapsing(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
     harness.render();

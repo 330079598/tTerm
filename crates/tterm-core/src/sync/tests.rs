@@ -1,10 +1,14 @@
 use crate::command_library::{models::SavedCommand, repository::CommandRepository};
 use crate::db::Database;
 use crate::profiles::types::ProfileGroup;
+use crate::session_restore::collapsed::{read_sets_from_db, write_sets_to_db};
 use crate::ssh::secret_store::{
     crypto::SecretKey as DataKey, store::get_secret, store::put_secret,
 };
 use crate::ssh::store::KnownHostRecord;
+use crate::sync::collapsed_tabs::{
+    COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT, CollapsedTabsSyncScope,
+};
 use crate::sync::snapshot::COMMANDS;
 use crate::sync::snapshot::KNOWN_HOSTS;
 use crate::sync::snapshot::PROFILE_GROUPS;
@@ -14,9 +18,10 @@ use crate::sync::snapshot::SECRETS;
 use crate::sync::snapshot::SERIAL_SENDS;
 use crate::sync::snapshot::THEMES;
 use crate::sync::*;
+use crate::workspace::collapsed_tabs::{CollapsedSet, parse_collapsed_sets};
 use serde_json::{Value, json};
 
-const CATEGORIES: [&str; 9] = [
+const CATEGORIES: [&str; 11] = [
     PROFILES,
     PROFILE_GROUPS,
     TUNNELS,
@@ -26,6 +31,8 @@ const CATEGORIES: [&str; 9] = [
     KNOWN_HOSTS,
     THEMES,
     SERIAL_SENDS,
+    COLLAPSED_TABS_PINNED,
+    COLLAPSED_TABS_RECENT,
 ];
 
 /// The server's file: collections and revision history.
@@ -38,6 +45,7 @@ struct Device {
     base: Option<(Collections, Vec<String>)>,
     /// The base when syncing through a real server.
     live_base: Option<state::SyncBase>,
+    categories: Vec<&'static str>,
 }
 
 impl Device {
@@ -47,12 +55,18 @@ impl Device {
             key: DataKey::generate(),
             base: None,
             live_base: None,
+            categories: CATEGORIES.to_vec(),
         }
+    }
+
+    fn with_categories(mut self, categories: &[&'static str]) -> Self {
+        self.categories = categories.to_vec();
+        self
     }
 
     fn collect(&self) -> Collections {
         self.database
-            .read(|connection| snapshot::collect(connection, &self.key, &CATEGORIES))
+            .read(|connection| snapshot::collect(connection, &self.key, &self.categories))
             .unwrap()
     }
 
@@ -78,8 +92,13 @@ impl Device {
                     base_revision.map(String::as_str),
                 )
             })
-            .map(|(base, _)| normalize_lenient(base, &CATEGORIES));
-        let merged = merge_all(&CATEGORIES, base.as_ref(), &local, remote.map(|(c, _)| c));
+            .map(|(base, _)| normalize_lenient(base, &self.categories));
+        let merged = merge_all(
+            &self.categories,
+            base.as_ref(),
+            &local,
+            remote.map(|(c, _)| c),
+        );
         let mut history = remote
             .map(|(_, history)| history.clone())
             .unwrap_or_default();
@@ -93,10 +112,10 @@ impl Device {
         let base_normalized = self
             .live_base
             .as_ref()
-            .map(|base| normalize_lenient(&base.collections, &CATEGORIES));
+            .map(|base| normalize_lenient(&base.collections, &self.categories));
         let exchanged = exchange(
             remote,
-            &CATEGORIES,
+            &self.categories,
             &local,
             self.live_base.as_ref(),
             base_normalized.as_ref(),
@@ -118,18 +137,26 @@ impl Device {
         let mut changed = Vec::new();
         self.database
             .write(|transaction| {
-                for category in CATEGORIES {
+                for &category in &self.categories {
                     let normalized = snapshot::normalize(category, &merged[category])?;
                     if !same_data(&local[category], &normalized) {
                         changed.push(category);
-                        snapshot::apply_database(
-                            transaction,
-                            &self.key,
-                            category,
-                            &local[category],
-                            &normalized,
-                        )?;
+                        if !collapsed_tabs::is_collapsed_tabs_category(category) {
+                            snapshot::apply_database(
+                                transaction,
+                                &self.key,
+                                category,
+                                &local[category],
+                                &normalized,
+                            )?;
+                        }
                     }
+                }
+                if changed
+                    .iter()
+                    .any(|category| collapsed_tabs::is_collapsed_tabs_category(category))
+                {
+                    collapsed_tabs::apply(transaction, merged, &self.categories)?;
                 }
                 if changed
                     .iter()
@@ -141,6 +168,16 @@ impl Device {
             })
             .unwrap();
         changed
+    }
+
+    fn save_collapsed(&self, sets: &[CollapsedSet]) {
+        self.database
+            .write(|transaction| write_sets_to_db(transaction, sets))
+            .unwrap();
+    }
+
+    fn collapsed(&self) -> Vec<CollapsedSet> {
+        self.database.read(read_sets_from_db).unwrap()
     }
 
     fn save_profile(&self, id: &str, host: &str) {
@@ -750,6 +787,256 @@ async fn live_devices_syncing_at_once_lose_nothing() {
     }
     assert!(same_collections(&a.collect(), &b.collect()));
     client.delete_directory(&directory).await.unwrap();
+}
+
+fn collapsed_set(
+    id: &str,
+    pinned: bool,
+    collapsed_at: i64,
+    content_key: &str,
+    cwd: &str,
+) -> CollapsedSet {
+    let value = json!({
+        "id": id,
+        "collapsedAt": collapsed_at,
+        "pinned": pinned,
+        "groups": [{
+            "id": format!("group-{id}"),
+            "tabs": [{
+                "type": "terminal",
+                "title": id,
+                "connection": {
+                    "type": "terminal",
+                    "cwd": cwd,
+                    "password": "secret",
+                    "agentResume": { "sessionId": "agent-session" }
+                }
+            }],
+            "contentKeys": [content_key],
+            "shape": { "type": "pane" },
+            "activeIndex": 0
+        }]
+    });
+    parse_collapsed_sets(&json!([value]))
+        .into_iter()
+        .next()
+        .expect("a valid collapsed set")
+}
+
+#[test]
+fn sync_selection_enables_collapsed_sets_by_scope() {
+    let mut selection = snapshot::SyncSelection::default();
+    assert!(!selection.collapsed_tabs);
+    assert_eq!(
+        selection.collapsed_tabs_scope,
+        CollapsedTabsSyncScope::Pinned
+    );
+    assert!(!selection.categories(true).contains(&COLLAPSED_TABS_PINNED));
+    selection.collapsed_tabs = true;
+    let categories = selection.categories(true);
+    assert!(categories.contains(&COLLAPSED_TABS_PINNED));
+    assert!(!categories.contains(&COLLAPSED_TABS_RECENT));
+    selection.collapsed_tabs_scope = CollapsedTabsSyncScope::All;
+    let categories = selection.categories(true);
+    assert!(categories.contains(&COLLAPSED_TABS_PINNED));
+    assert!(categories.contains(&COLLAPSED_TABS_RECENT));
+    let value = serde_json::to_value(selection).unwrap();
+    assert_eq!(value["collapsedTabs"], json!(true));
+    assert_eq!(value["collapsedTabsScope"], json!("all"));
+}
+
+#[test]
+fn collapsed_collect_strips_local_fields_and_normalizes_home() {
+    let device = Device::new().with_categories(&[COLLAPSED_TABS_PINNED]);
+    let Some(home) = collapsed_tabs::current_home_dir() else {
+        return;
+    };
+    let trimmed = home.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return;
+    }
+    let cwd = format!("{trimmed}/Code/tTerm");
+    device.save_collapsed(&[collapsed_set("p", true, 7, "local-key", &cwd)]);
+    let collections = device.collect();
+    let record = &collections[COLLAPSED_TABS_PINNED]["p"];
+    let data = &record.data;
+    assert_eq!(data["groups"][0]["contentKeys"], json!([null]));
+    assert_eq!(
+        data["groups"][0]["tabs"][0]["connection"]["cwd"],
+        json!("~/Code/tTerm")
+    );
+    assert!(
+        data["groups"][0]["tabs"][0]["connection"]
+            .get("agentResume")
+            .is_none()
+    );
+    assert!(
+        data["groups"][0]["tabs"][0]["connection"]
+            .get("password")
+            .is_none()
+    );
+    assert!(data.get("updatedAt").is_none());
+    assert_eq!(record.updated_at, Some(7));
+}
+
+#[test]
+fn pinned_scope_syncs_only_pinned_sets() {
+    let mut remote = None;
+    let scope = [COLLAPSED_TABS_PINNED];
+    let mut a = Device::new().with_categories(&scope);
+    let mut b = Device::new().with_categories(&scope);
+    a.save_collapsed(&[
+        collapsed_set("pinned", true, 10, "a-pin-key", "/work/pinned"),
+        collapsed_set("recent", false, 20, "a-recent-key", "/work/recent"),
+    ]);
+    b.save_collapsed(&[collapsed_set("b-recent", false, 30, "b-key", "/work/b")]);
+    a.sync(&mut remote);
+    assert_eq!(b.sync(&mut remote), [COLLAPSED_TABS_PINNED]);
+    let b_sets = b.collapsed();
+    assert!(b_sets.iter().any(|set| set.id == "pinned" && set.pinned));
+    assert!(!b_sets.iter().any(|set| set.id == "recent"));
+    assert!(b_sets.iter().any(
+        |set| set.id == "b-recent" && set.groups[0].content_keys == [Some("b-key".to_string())]
+    ));
+    let a_recent = a
+        .collapsed()
+        .into_iter()
+        .find(|set| set.id == "recent")
+        .expect("A keeps its own unpinned set");
+    assert_eq!(
+        a_recent.groups[0].content_keys,
+        [Some("a-recent-key".to_string())]
+    );
+    let remote_collections = &remote.as_ref().unwrap().0;
+    assert!(
+        !remote_collections
+            .get(COLLAPSED_TABS_RECENT)
+            .is_some_and(|collection| collection.contains_key("recent"))
+    );
+    assert!(
+        remote_collections
+            .get(COLLAPSED_TABS_PINNED)
+            .is_some_and(|collection| collection.contains_key("pinned"))
+    );
+}
+
+#[test]
+fn all_scope_syncs_both_sections_and_preserves_local_content_keys() {
+    let mut remote = None;
+    let scope = [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT];
+    let mut a = Device::new().with_categories(&scope);
+    let mut b = Device::new().with_categories(&scope);
+    a.save_collapsed(&[
+        collapsed_set("pinned", true, 10, "a-pin-key", "/work/pinned"),
+        collapsed_set("recent", false, 20, "a-recent-key", "/work/recent"),
+    ]);
+    b.save_collapsed(&[collapsed_set(
+        "recent",
+        false,
+        5,
+        "b-local-key",
+        "/work/recent",
+    )]);
+    a.sync(&mut remote);
+    assert_eq!(
+        b.sync(&mut remote),
+        [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT]
+    );
+    let remote_recent = &remote.as_ref().unwrap().0[COLLAPSED_TABS_RECENT]["recent"];
+    let group = &remote_recent.data["groups"][0];
+    assert_eq!(group["contentKeys"], json!([null]));
+    let connection = &group["tabs"][0]["connection"];
+    assert!(connection.get("agentResume").is_none());
+    assert!(connection.get("password").is_none());
+    assert_eq!(connection["cwd"], json!("/work/recent"));
+    assert!(remote_recent.data.get("updatedAt").is_none());
+    assert_eq!(remote_recent.updated_at, Some(20));
+    let b_sets = b.collapsed();
+    let b_recent = b_sets
+        .iter()
+        .find(|set| set.id == "recent")
+        .expect("the unpinned set");
+    assert!(!b_recent.pinned);
+    assert_eq!(b_recent.collapsed_at, 20);
+    assert_eq!(
+        b_recent.groups[0].content_keys,
+        [Some("b-local-key".to_string())]
+    );
+    let b_pinned = b_sets
+        .iter()
+        .find(|set| set.id == "pinned")
+        .expect("the pinned set");
+    assert!(b_pinned.pinned);
+    assert_eq!(b_pinned.groups[0].content_keys, [None]);
+}
+
+#[test]
+fn pinned_set_wins_when_both_collections_have_the_same_id() {
+    let all = [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT];
+    let pinned = Device::new().with_categories(&all);
+    let recent = Device::new().with_categories(&all);
+    pinned.save_collapsed(&[collapsed_set("race", true, 1, "pin-key", "/work/race")]);
+    recent.save_collapsed(&[collapsed_set("race", false, 99, "recent-key", "/work/race")]);
+    let collections = Collections::from([
+        (
+            COLLAPSED_TABS_PINNED.to_string(),
+            pinned.collect()[COLLAPSED_TABS_PINNED].clone(),
+        ),
+        (
+            COLLAPSED_TABS_RECENT.to_string(),
+            recent.collect()[COLLAPSED_TABS_RECENT].clone(),
+        ),
+    ]);
+    let target = Device::new().with_categories(&all);
+    let sets = target
+        .database
+        .write(|transaction| collapsed_tabs::apply(transaction, &collections, &all))
+        .unwrap();
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0].id, "race");
+    assert!(sets[0].pinned);
+    assert_eq!(sets[0].collapsed_at, 1);
+    assert_eq!(sets[0].groups[0].content_keys, [None]);
+    assert!(target.collapsed()[0].pinned);
+}
+
+#[test]
+fn switching_back_to_pinned_keeps_the_other_devices_unpinned_sets() {
+    let mut remote = None;
+    let all = [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT];
+    let mut a = Device::new().with_categories(&all);
+    let mut b = Device::new().with_categories(&all);
+    a.save_collapsed(&[
+        collapsed_set("pinned", true, 10, "a-pin", "/work/pin"),
+        collapsed_set("recent", false, 20, "a-recent", "/work/recent"),
+    ]);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+    assert!(remote.as_ref().unwrap().0[COLLAPSED_TABS_RECENT].contains_key("recent"));
+
+    a.categories = vec![COLLAPSED_TABS_PINNED];
+    assert!(a.sync(&mut remote).is_empty());
+    assert!(remote.as_ref().unwrap().0[COLLAPSED_TABS_RECENT].contains_key("recent"));
+
+    let mut b_sets = b.collapsed();
+    b_sets.push(collapsed_set("b-recent", false, 30, "b-key", "/work/b"));
+    b.save_collapsed(&b_sets);
+    b.sync(&mut remote);
+    let b_unpinned = b
+        .collapsed()
+        .into_iter()
+        .filter(|set| !set.pinned)
+        .map(|set| set.id)
+        .collect::<Vec<_>>();
+    assert!(b_unpinned.contains(&"recent".to_string()));
+    assert!(b_unpinned.contains(&"b-recent".to_string()));
+    let remote_recent = &remote.as_ref().unwrap().0[COLLAPSED_TABS_RECENT];
+    assert!(remote_recent.contains_key("recent"));
+    assert!(remote_recent.contains_key("b-recent"));
+
+    assert!(a.collapsed().iter().any(|set| set.id == "recent"));
+    a.sync(&mut remote);
+    assert!(remote.as_ref().unwrap().0[COLLAPSED_TABS_RECENT].contains_key("recent"));
 }
 
 #[test]

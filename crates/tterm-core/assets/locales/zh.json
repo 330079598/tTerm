@@ -2748,7 +2748,8 @@
         "commands": "命令库和串口发送历史",
         "knownHosts": "SSH 已知主机",
         "settings": "偏好设置",
-        "themes": "自定义主题"
+        "themes": "自定义主题",
+        "collapsedTabs": "已收起的标签页"
       },
       "categoryNames": {
         "profiles": "连接配置",
@@ -2760,8 +2761,13 @@
         "knownHosts": "已知主机",
         "settings": "偏好设置",
         "themes": "主题",
-        "serialSends": "串口发送历史"
+        "serialSends": "串口发送历史",
+        "collapsedTabsPinned": "已收藏标签组",
+        "collapsedTabsRecent": "已收起标签组"
       },
+      "collapsedTabsScope": "已收起标签页同步范围",
+      "collapsedTabsScopePinned": "仅收藏",
+      "collapsedTabsScopeAll": "全部",
       "pushInterval": "上传本机改动",
       "pullInterval": "拉取其他设备的改动",
       "seconds_one": "每 {{count}} 秒",
