@@ -65,6 +65,7 @@ pub fn create_pty_blocking(
             StopPtyContext {
                 prompts: &prompt_state,
                 tab_id: &tab_id,
+                runtime: Some(runtime_handle.clone()),
             },
             session,
             &zmodem_state,

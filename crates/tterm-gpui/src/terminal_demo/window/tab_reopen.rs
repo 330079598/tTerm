@@ -46,11 +46,7 @@ impl Prototype {
             return false;
         }
         self.remember_closed_panes(&closing, cx);
-        for pane in closing {
-            if self.tabs.get(pane).is_some() {
-                self.close_tab(pane, window, cx);
-            }
-        }
+        self.close_tabs_batch(&closing, window, cx);
         true
     }
 

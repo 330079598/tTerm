@@ -31,6 +31,7 @@ use super::pipeline::mouse_guard::{ForegroundProbe, MouseGuard};
 use super::pipeline::{self, BellNotifier, QueueSender, RefreshSignal, SessionState};
 use crate::terminal_demo::binding::serial::SerialDisplayState;
 
+mod close;
 mod export;
 mod input;
 pub(crate) mod reports;
@@ -490,31 +491,6 @@ impl Session {
             self.start_timestamp_line();
         }
         applied
-    }
-
-    /// Stops the core session and the parser. Safe to call more than once.
-    pub fn close(&self) {
-        self.alive.store(false, Ordering::Release);
-        self.visible.store(false, Ordering::Release);
-        self.input_open.store(false, Ordering::Release);
-        let _ = self.services.kill_pty(&self.key);
-        self.flow.close();
-        if let Ok(mut queue) = self.queue.lock() {
-            queue.take();
-        }
-        if let Ok(mut parser) = self.parser.lock()
-            && let Some(parser) = parser.take()
-        {
-            std::thread::spawn(move || {
-                let _ = parser.join();
-            });
-        }
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.close();
     }
 }
 

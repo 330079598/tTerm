@@ -117,6 +117,7 @@ pub fn kill_pty(
     zmodem_armed_send_state: &ZmodemArmedSendMap,
     zmodem_manual_detect_state: &ZmodemManualDetectMap,
     key: &SessionKey,
+    runtime: Option<&tokio::runtime::Handle>,
 ) -> Result<(), String> {
     let session = {
         let mut sessions = state.blocking_write();
@@ -138,6 +139,7 @@ pub fn kill_pty(
             zmodem_manual_detect_state,
             &key.tab_id,
             session,
+            runtime,
         );
     }
 
@@ -157,6 +159,7 @@ pub fn close_tab(
     zmodem_armed_send_state: &ZmodemArmedSendMap,
     zmodem_manual_detect_state: &ZmodemManualDetectMap,
     tab_id: &str,
+    runtime: Option<&tokio::runtime::Handle>,
 ) -> Result<(), String> {
     let session = state.blocking_write().remove(tab_id);
     if let Some(session) = session {
@@ -167,10 +170,51 @@ pub fn close_tab(
             zmodem_manual_detect_state,
             tab_id,
             session,
+            runtime,
         );
     }
     app.prompts.cancel_tab(tab_id);
     crate::ssh::typed_passwords::forget_typed_passwords(tab_id.to_string());
+    Ok(())
+}
+
+/// Releases every backend state item scoped to the closed tabs in one map
+/// write, cancelling their prompts and forgetting their typed passwords.
+pub fn close_tabs(
+    app: &ConnectionContext,
+    state: &PtyMap,
+    zmodem_state: &ZmodemMap,
+    zmodem_armed_send_state: &ZmodemArmedSendMap,
+    zmodem_manual_detect_state: &ZmodemManualDetectMap,
+    tab_ids: &[String],
+    runtime: Option<&tokio::runtime::Handle>,
+) -> Result<(), String> {
+    let sessions = {
+        let mut sessions = state.blocking_write();
+        tab_ids
+            .iter()
+            .filter_map(|tab_id| {
+                sessions
+                    .remove(tab_id)
+                    .map(|session| (tab_id.clone(), session))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (tab_id, session) in sessions {
+        stop_session(
+            app,
+            zmodem_state,
+            zmodem_armed_send_state,
+            zmodem_manual_detect_state,
+            &tab_id,
+            session,
+            runtime,
+        );
+    }
+    for tab_id in tab_ids {
+        app.prompts.cancel_tab(tab_id);
+        crate::ssh::typed_passwords::forget_typed_passwords(tab_id.clone());
+    }
     Ok(())
 }
 
@@ -181,11 +225,13 @@ fn stop_session(
     zmodem_manual_detect_state: &ZmodemManualDetectMap,
     tab_id: &str,
     session: crate::core::state::PtySession,
+    runtime: Option<&tokio::runtime::Handle>,
 ) {
     stop_pty_session(
         StopPtyContext {
             prompts: &app.prompts,
             tab_id,
+            runtime: runtime.cloned(),
         },
         session,
         zmodem_state,

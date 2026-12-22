@@ -30,6 +30,8 @@ pub(in crate::terminal_demo::window) struct WorkspacePersistence {
     shared: Arc<Mutex<Option<WorkspaceSave>>>,
     queue: Option<WorkspaceQueue>,
     can_save: bool,
+    #[cfg(test)]
+    publishes: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl WorkspacePersistence {
@@ -52,6 +54,8 @@ impl WorkspacePersistence {
             shared: shared_slot(),
             queue: can_save.then(|| WorkspaceQueue::start(runtime, writer, scrollback_writer)),
             can_save,
+            #[cfg(test)]
+            publishes: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
@@ -77,10 +81,40 @@ impl WorkspacePersistence {
         }));
     }
 
+    /// Mirrors the latest layout without recapturing any session's scrollback.
+    pub(super) fn publish_snapshot_only(&self, snapshot: Option<WorkspaceSnapshot>) {
+        if let Ok(mut shared) = self.shared.lock() {
+            match snapshot {
+                Some(snapshot) => match shared.as_mut() {
+                    Some(save) => save.snapshot = snapshot,
+                    None => {
+                        *shared = Some(WorkspaceSave {
+                            snapshot,
+                            scrollback: Vec::new(),
+                        });
+                    }
+                },
+                None => *shared = None,
+            }
+            #[cfg(test)]
+            self.publishes
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     fn publish_save(&self, save: Option<WorkspaceSave>) {
         if let Ok(mut shared) = self.shared.lock() {
             *shared = save;
+            #[cfg(test)]
+            self.publishes
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// How many times the latest workspace state was published, for tests.
+    #[cfg(test)]
+    pub(super) fn publish_count(&self) -> usize {
+        self.publishes.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     #[cfg(test)]
@@ -93,7 +127,7 @@ impl WorkspacePersistence {
     }
 
     #[cfg(test)]
-    fn latest_scrollback(&self) -> Vec<ScrollbackSnapshot> {
+    pub(super) fn latest_scrollback(&self) -> Vec<ScrollbackSnapshot> {
         self.latest_save()
             .map_or_else(Vec::new, |save| save.scrollback)
     }

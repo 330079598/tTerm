@@ -5,6 +5,7 @@
 //! a view drops its attachment; the binding and the core session stay, and a
 //! replacement view subscribes to the same model and parser.
 
+mod close;
 mod input;
 pub mod jump_route;
 pub mod scoped;
@@ -204,68 +205,6 @@ impl SessionManager {
     /// The services every session in this manager shares.
     pub fn services(&self) -> Arc<AppServices> {
         Arc::clone(&self.services)
-    }
-
-    /// Closes a tab and releases every backend state item scoped to it.
-    pub fn close_tab(&self, tab_id: &str) -> Result<(), String> {
-        let binding = self.tabs().remove(tab_id);
-        let ssh = binding.as_ref().is_some_and(|binding| binding.is_ssh());
-        if let Some(binding) = binding {
-            binding.close_session();
-        }
-        {
-            let mut attention = self.attention.borrow_mut();
-            attention.clear_tab_attention(tab_id);
-            attention.set_tab_password_prompt(tab_id, false);
-        }
-        self.release_sftp_pool(tab_id, ssh);
-        self.services.close_tab(tab_id)
-    }
-
-    /// Closes every tab, as application shutdown does.
-    pub fn close_all(&self) {
-        let tabs: Vec<(String, Rc<TabBinding>)> = self.tabs().drain().collect();
-        for (tab_id, binding) in tabs {
-            let ssh = binding.is_ssh();
-            binding.close_session();
-            {
-                let mut attention = self.attention.borrow_mut();
-                attention.clear_tab_attention(&tab_id);
-                attention.set_tab_password_prompt(&tab_id, false);
-            }
-            self.release_sftp_pool(&tab_id, ssh);
-            let _ = self.services.close_tab(&tab_id);
-        }
-    }
-
-    /// Closes the pooled SFTP connections of a closed SSH tab, so its channels
-    /// and the side connection under them never outlive the tab, and asks the
-    /// backend to drop the monitor session the tab may have pooled.
-    fn release_sftp_pool(&self, tab_id: &str, ssh: bool) {
-        if !ssh {
-            return;
-        }
-        let services = Arc::clone(&self.services);
-        let tab_id = tab_id.to_owned();
-        self.services.shared.runtime.spawn(async move {
-            crate::sftp_drawer::loader::release_tab_sftp(Arc::clone(&services), tab_id.clone())
-                .await;
-            // The monitor view already released the nonce it knew; the backend
-            // also drops anything left for the tab under another generation.
-            if let Err(error) = services
-                .release_server_monitor_session(
-                    tterm_core::monitor::ReleaseServerMonitorSessionInput {
-                        tab_id,
-                        session_nonce: None,
-                    },
-                )
-                .await
-            {
-                eprintln!(
-                    "tterm-gpui: failed to release a closed tab's server monitor session: {error}"
-                );
-            }
-        });
     }
 
     fn tab_or_create(&self, tab_id: String) -> Rc<TabBinding> {
@@ -702,6 +641,14 @@ impl TabBinding {
     fn close_session(&self) {
         if let Some(session) = self.take_session() {
             session.close();
+        }
+    }
+
+    /// Stops this binding's local pipeline so the backend tab can be closed
+    /// without locking `PtyMap` a second time.
+    fn close_session_without_backend_kill(&self) {
+        if let Some(session) = self.take_session() {
+            session.close_without_backend_kill();
         }
     }
 }

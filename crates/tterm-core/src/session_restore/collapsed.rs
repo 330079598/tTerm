@@ -13,7 +13,9 @@ use crate::workspace::collapsed_tabs::{self, CollapsedSet};
 use rusqlite::Connection;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tterm_terminal::terminal::Terminal;
 
 const COLLAPSED_TABS_KEY: &str = "collapsed_tabs";
 const CONTENT_DIR_NAME: &str = "collapsed-scrollback";
@@ -116,6 +118,37 @@ pub async fn save_collapsed_content_service(
     run_blocking(move || scrollback::write_snapshots(&content_dir()?, &snapshots)).await
 }
 
+/// Serializes the live models and keeps only the content that showed something.
+fn capture_collapsed_snapshots(targets: Vec<(String, Arc<Terminal>)>) -> Vec<ScrollbackSnapshot> {
+    targets
+        .into_iter()
+        .filter_map(|(tab_id, model)| {
+            let content = model.scrollback_snapshot_ansi();
+            (!content.trim().is_empty()).then_some(ScrollbackSnapshot { tab_id, content })
+        })
+        .collect()
+}
+
+/// Writes captured snapshots, leaving the folder untouched when none were kept.
+fn write_collapsed_snapshots(dir: &Path, snapshots: &[ScrollbackSnapshot]) -> Result<(), String> {
+    if snapshots.is_empty() {
+        return Ok(());
+    }
+    scrollback::write_snapshots(dir, snapshots)
+}
+
+/// Serializes the live models on a blocking worker and writes their non-empty
+/// content under each content key.
+pub async fn capture_collapsed_content_service(
+    targets: Vec<(String, Arc<Terminal>)>,
+) -> Result<(), String> {
+    run_blocking(move || {
+        let snapshots = capture_collapsed_snapshots(targets);
+        write_collapsed_snapshots(&content_dir()?, &snapshots)
+    })
+    .await
+}
+
 /// The content kept under `keys`, for tabs opened again; it is deleted as it is read.
 pub async fn take_collapsed_content_service(
     keys: Vec<String>,
@@ -196,6 +229,49 @@ mod tests {
         assert_eq!(sets.len(), 1);
         assert_eq!(write_collapsed_tabs(&sets), saved);
         assert_eq!(read_collapsed_tabs(&json!("not a list")), Vec::new());
+    }
+
+    #[test]
+    fn captured_content_skips_empty_and_alt_screen_terminals_and_writes_the_rest() {
+        use tterm_terminal::grid::{CellSize, GridSize};
+        use tterm_terminal::terminal::{Config, Terminal};
+
+        let model = |columns, lines| {
+            Terminal::new(
+                Config::default(),
+                GridSize::new(columns, lines),
+                CellSize::new(8, 16),
+            )
+        };
+        let written = model(20, 4);
+        written.write(b"kept-marker\r\n");
+        let empty = model(20, 4);
+        let alternate = model(20, 4);
+        alternate.write(b"primary\r\n\x1b[?1049h\x1b[H\x1b[2Jalternate");
+
+        let snapshots = capture_collapsed_snapshots(vec![
+            ("kept".to_string(), Arc::new(written)),
+            ("empty".to_string(), Arc::new(empty)),
+            ("alternate".to_string(), Arc::new(alternate)),
+        ]);
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].tab_id, "kept");
+        assert!(snapshots[0].content.contains("kept-marker"));
+
+        let dir =
+            std::env::temp_dir().join(format!("tterm-collapsed-capture-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_collapsed_snapshots(&dir, &snapshots).unwrap();
+        let keys = vec![
+            "kept".to_string(),
+            "empty".to_string(),
+            "alternate".to_string(),
+        ];
+        let taken = scrollback::take_snapshots(&dir, &keys).unwrap();
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].tab_id, "kept");
+        assert!(taken[0].content.contains("kept-marker"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

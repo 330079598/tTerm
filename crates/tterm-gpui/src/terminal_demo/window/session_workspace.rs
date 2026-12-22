@@ -226,20 +226,6 @@ impl Prototype {
             .scrollback_snapshots(|tab_id| saved_ids.get(tab_id).map(|id| (*id).to_string()))
     }
 
-    /// The snapshots of the live sessions, keyed by the ids the collapsed
-    /// tabs keep their content under.
-    ///
-    /// A pane being put away has no saved workspace id of its own, so the
-    /// caller passes the content key it chose for each session's binding.
-    pub(super) fn scrollback_snapshots_for(
-        &self,
-        keys: &HashMap<String, String>,
-    ) -> Vec<ScrollbackSnapshot> {
-        self.factory
-            .sessions
-            .scrollback_snapshots(|tab_id| keys.get(tab_id).cloned())
-    }
-
     /// Mirrors the latest snapshot and scrollback for the quit fallback.
     /// Normal closes build and flush fresh values instead of trusting this
     /// slot.
@@ -247,6 +233,13 @@ impl Prototype {
         let snapshot = self.workspace_snapshot(cx);
         let scrollback = self.scrollback_snapshots();
         self.workspace.publish_with_scrollback(snapshot, scrollback);
+    }
+
+    /// Mirrors the latest layout for the quit fallback without recapturing
+    /// every tab's scrollback on the UI thread.
+    pub(super) fn publish_workspace_metadata(&self, cx: &App) {
+        let snapshot = self.workspace_snapshot(cx);
+        self.workspace.publish_snapshot_only(snapshot);
     }
 
     /// Applies the restored layout to the views built for it.
@@ -265,7 +258,7 @@ impl Prototype {
         if self.closing || !self.workspace.can_save() {
             return false;
         }
-        self.publish_workspace(cx);
+        self.publish_workspace_metadata(cx);
         self.schedule_workspace_save(cx);
         true
     }

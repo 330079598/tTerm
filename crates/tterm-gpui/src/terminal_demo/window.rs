@@ -94,6 +94,7 @@ mod startup_unlock;
 mod strip;
 mod tab_actions;
 mod tab_card;
+mod tab_close_batch;
 mod tab_close_guard;
 mod tab_context_menu;
 mod tab_duplicate;

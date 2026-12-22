@@ -169,6 +169,7 @@ impl AppServices {
             &self.session.zmodem_armed_send,
             &self.session.zmodem_manual_detect,
             key,
+            Some(&self.shared.runtime),
         )
     }
 
@@ -184,6 +185,20 @@ impl AppServices {
             &self.session.zmodem_armed_send,
             &self.session.zmodem_manual_detect,
             tab_id,
+            Some(&self.shared.runtime),
+        )
+    }
+
+    /// Releases every backend item scoped to the closed tabs in one map write.
+    pub fn close_tabs(&self, tab_ids: &[String]) -> Result<(), String> {
+        crate::core::session::operations::close_tabs(
+            &crate::connection_context::connection(self),
+            &self.session.ptys,
+            &self.session.zmodem,
+            &self.session.zmodem_armed_send,
+            &self.session.zmodem_manual_detect,
+            tab_ids,
+            Some(&self.shared.runtime),
         )
     }
 

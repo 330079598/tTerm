@@ -21,7 +21,7 @@ use tterm_core::config::tab_icons::TabIconConfig;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::services::AppServices;
-use tterm_core::session_restore::scrollback::{SavedScrollback, ScrollbackSnapshot};
+use tterm_core::session_restore::scrollback::SavedScrollback;
 use tterm_core::workspace::collapsed_tabs::{
     CollapsedGroup, CollapsedSet, add_collapsed_set, collapsed_group_layout, collapsed_set_of,
     content_keys_of, remove_collapsed_group, remove_collapsed_set,
@@ -38,7 +38,7 @@ use crate::collapsed_tabs::{
     DeleteSetHook, RestoreGroupHook, RestoreSetHook,
 };
 use crate::locale::Locale;
-use storage::{CollapsedTabsStorage, StorageCall};
+use storage::{CollapsedTabsStorage, ContentTarget, StorageCall};
 
 /// The collapsed tabs of one window: the panel it paints, the storage behind
 /// it, and whether the stored sets have been read.
@@ -86,7 +86,9 @@ pub(super) fn new_surfaces(
     can_save: bool,
     cx: &mut Context<Prototype>,
 ) -> CollapsedTabsUi {
-    let storage = if can_save {
+    // A window whose database is not open yet, as in a test with workspace
+    // saving on, keeps its sets in memory rather than reporting a load error.
+    let storage = if can_save && tterm_core::db::get().is_ok() {
         CollapsedTabsStorage::persistent(&services.shared.runtime)
     } else {
         CollapsedTabsStorage::in_memory()
@@ -322,7 +324,12 @@ impl Prototype {
         if panes.is_empty() {
             return;
         }
-        let (content_keys, snapshots) = self.capture_collapse_content(&panes);
+        let (mut content_keys, targets) = self.capture_collapse_content(&panes);
+        let storage = self.ui.collapsed_tabs.storage.clone();
+        if let Some(kept) = storage.inline_content_keys(&targets) {
+            let kept = kept.into_iter().collect::<HashSet<_>>();
+            content_keys.retain(|_, key| kept.contains(key));
+        }
         let tabs = self.collapse_snapshot_tabs(cx);
         let now = chrono::Utc::now().timestamp_millis();
         let Some(set) = collapsed_set_of(
@@ -340,19 +347,14 @@ impl Prototype {
         if panes.len() >= self.tabs.len() {
             self.new_tab(window, cx);
         }
-        for pane in &panes {
-            if self.tabs.get(*pane).is_some() {
-                // The set keeps this card, so the closing is not recorded for
-                // Reopen Closed Tab.
-                self.close_tab(*pane, window, cx);
-            }
-        }
-        self.save_collapsed_content(snapshots, cx);
+        // The set keeps these cards, so closing them is not recorded for
+        // Reopen Closed Tab.
+        self.close_tabs_batch(&panes, window, cx);
+        self.save_collapsed_content(targets, cx);
         self.ui.collapsed_tabs.view.update(cx, |view, cx| {
             view.set_sets(add_collapsed_set(view.sets(), set), cx);
         });
         self.save_collapsed_sets(cx);
-        self.mark_workspace_dirty(cx);
         cx.notify();
     }
 
@@ -369,36 +371,28 @@ impl Prototype {
 
     /// Keeps what the panes being put away showed, each under a new key.
     ///
-    /// The content is read before the sessions close, because closing a tab
-    /// disposes its terminal. A term that showed nothing gets no key, so
-    /// reopening it starts without a restore banner.
+    /// The models are collected before the sessions close, because closing a
+    /// tab disposes its terminal, but their ANSI is serialized by the storage worker.
     fn capture_collapse_content(
         &self,
         panes: &[usize],
-    ) -> (HashMap<String, String>, Vec<ScrollbackSnapshot>) {
-        let mut by_binding = HashMap::new();
+    ) -> (HashMap<String, String>, Vec<ContentTarget>) {
         let mut keys = HashMap::new();
+        let mut targets = Vec::new();
         for pane in panes {
-            let Some(binding) = self
+            let Some(session) = self
                 .tabs
                 .get(*pane)
                 .and_then(|tab| tab.binding.as_ref())
-                .filter(|binding| binding.session().is_some())
+                .and_then(|binding| binding.session())
             else {
                 continue;
             };
             let key = format!("collapsed-{}", uuid::Uuid::new_v4());
-            by_binding.insert(binding.tab_id().to_owned(), key.clone());
-            keys.insert(pane.to_string(), key);
+            keys.insert(pane.to_string(), key.clone());
+            targets.push((key, session.model()));
         }
-        let mut snapshots = self.scrollback_snapshots_for(&by_binding);
-        snapshots.retain(|snapshot| !snapshot.content.trim().is_empty());
-        let kept = snapshots
-            .iter()
-            .map(|snapshot| snapshot.tab_id.as_str())
-            .collect::<HashSet<_>>();
-        keys.retain(|_, key| kept.contains(key.as_str()));
-        (keys, snapshots)
+        (keys, targets)
     }
 
     /// The saved tabs the collapse snapshot reads.
@@ -664,12 +658,12 @@ impl Prototype {
     }
 
     /// Keeps what the collapsed terminals showed.
-    fn save_collapsed_content(&self, snapshots: Vec<ScrollbackSnapshot>, cx: &mut Context<Self>) {
-        if snapshots.is_empty() {
+    fn save_collapsed_content(&self, targets: Vec<ContentTarget>, cx: &mut Context<Self>) {
+        if targets.is_empty() {
             return;
         }
         let storage = self.ui.collapsed_tabs.storage.clone();
-        match storage.save_content(snapshots) {
+        match storage.save_content(targets) {
             StorageCall::Ready(result) => self.finish_collapsed_save(result, cx),
             StorageCall::Pending(receiver) => {
                 let workspace = cx.weak_entity();

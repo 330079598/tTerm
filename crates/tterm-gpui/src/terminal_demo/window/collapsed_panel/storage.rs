@@ -10,15 +10,20 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use tterm_core::session_restore::collapsed::{
-    load_collapsed_tabs_service, save_collapsed_content_service, save_collapsed_sets_service,
+    capture_collapsed_content_service, load_collapsed_tabs_service, save_collapsed_sets_service,
     take_collapsed_content_service,
 };
 use tterm_core::session_restore::scrollback::{SavedScrollback, ScrollbackSnapshot};
 use tterm_core::workspace::collapsed_tabs::{CollapsedSet, content_keys_of, parse_collapsed_sets};
+use tterm_terminal::terminal::Terminal;
+
+/// A content key paired with the live model whose scrollback it keeps.
+pub(super) type ContentTarget = (String, Arc<Terminal>);
 
 /// One storage answer: already known, or on its way from the queue.
 pub(super) enum StorageCall<T> {
@@ -92,15 +97,37 @@ impl CollapsedTabsStorage {
     }
 
     /// Keeps what the collapsed terminals showed, each under its key.
-    pub(super) fn save_content(&self, snapshots: Vec<ScrollbackSnapshot>) -> StorageCall<()> {
+    ///
+    /// The in-memory store serializes its models right away; the persistent
+    /// queue serializes them on its blocking worker so the UI thread never
+    /// builds ANSI snapshots.
+    pub(super) fn save_content(&self, targets: Vec<ContentTarget>) -> StorageCall<()> {
         match &self.mode {
             Mode::InMemory(store) => {
+                let snapshots = capture_inline(&targets);
                 store.borrow_mut().save_content(&snapshots);
                 StorageCall::Ready(Ok(()))
             }
             Mode::Queued(sender) => StorageCall::Pending(reply_on(sender, move |reply| {
-                StorageRequest::SaveContent { snapshots, reply }
+                StorageRequest::CaptureAndSaveContent { targets, reply }
             })),
+        }
+    }
+
+    /// The keys with non-empty content when the storage answers inline.
+    ///
+    /// The in-memory store needs them before the set is recorded so an empty
+    /// tab gets no content key, matching the background writer omitting its
+    /// file.
+    pub(super) fn inline_content_keys(&self, targets: &[ContentTarget]) -> Option<Vec<String>> {
+        match &self.mode {
+            Mode::InMemory(_) => Some(
+                capture_inline(targets)
+                    .into_iter()
+                    .map(|snapshot| snapshot.tab_id)
+                    .collect(),
+            ),
+            Mode::Queued(_) => None,
         }
     }
 
@@ -113,6 +140,20 @@ impl CollapsedTabsStorage {
             })),
         }
     }
+}
+
+/// Serializes live models for the in-memory store and drops empty content.
+fn capture_inline(targets: &[ContentTarget]) -> Vec<ScrollbackSnapshot> {
+    targets
+        .iter()
+        .filter_map(|(tab_id, model)| {
+            let content = model.scrollback_snapshot_ansi();
+            (!content.trim().is_empty()).then(|| ScrollbackSnapshot {
+                tab_id: tab_id.clone(),
+                content,
+            })
+        })
+        .collect()
 }
 
 /// Sends one job and hands back the channel its answer arrives on.
@@ -136,8 +177,8 @@ enum StorageRequest {
         sets: Vec<CollapsedSet>,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    SaveContent {
-        snapshots: Vec<ScrollbackSnapshot>,
+    CaptureAndSaveContent {
+        targets: Vec<ContentTarget>,
         reply: oneshot::Sender<Result<(), String>>,
     },
     TakeContent {
@@ -158,8 +199,8 @@ async fn apply(request: StorageRequest) {
         StorageRequest::SaveSets { sets, reply } => {
             let _ = reply.send(save_collapsed_sets_service(sets).await);
         }
-        StorageRequest::SaveContent { snapshots, reply } => {
-            let _ = reply.send(save_collapsed_content_service(snapshots).await);
+        StorageRequest::CaptureAndSaveContent { targets, reply } => {
+            let _ = reply.send(capture_collapsed_content_service(targets).await);
         }
         StorageRequest::TakeContent { keys, reply } => {
             let _ = reply.send(take_collapsed_content_service(keys).await);
@@ -231,18 +272,26 @@ impl CollapsedTabsStorage {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::CollapsedTabsStorage;
-    use tterm_core::session_restore::scrollback::ScrollbackSnapshot;
     use tterm_core::workspace::collapsed_tabs::{
         CollapsedGroup, CollapsedSet, add_collapsed_set, remove_collapsed_group,
     };
     use tterm_core::workspace::pane_templates::LayoutShape;
+    use tterm_terminal::grid::{CellSize, GridSize};
+    use tterm_terminal::terminal::{Config, Terminal};
 
-    fn snapshot(key: &str) -> ScrollbackSnapshot {
-        ScrollbackSnapshot {
-            tab_id: key.to_string(),
-            content: format!("{key} output\r\n"),
+    fn target(key: &str, content: Option<&str>) -> (String, Arc<Terminal>) {
+        let model = Terminal::new(
+            Config::default(),
+            GridSize::new(40, 4),
+            CellSize::new(8, 16),
+        );
+        if let Some(content) = content {
+            model.write(content.as_bytes());
         }
+        (key.to_string(), Arc::new(model))
     }
 
     fn group(id: &str, keys: &[Option<&str>]) -> CollapsedGroup {
@@ -273,7 +322,8 @@ mod tests {
     #[test]
     fn saved_content_is_read_back_under_its_key() {
         let storage = CollapsedTabsStorage::in_memory();
-        ready(storage.save_content(vec![snapshot("collapsed-a")])).unwrap();
+        ready(storage.save_content(vec![target("collapsed-a", Some("collapsed-a output\r\n"))]))
+            .unwrap();
 
         let taken = ready(storage.take_content(vec!["collapsed-a".to_string()])).unwrap();
         assert_eq!(taken.len(), 1);
@@ -285,13 +335,36 @@ mod tests {
     }
 
     #[test]
+    fn empty_and_alternate_screen_content_is_not_stored() {
+        let storage = CollapsedTabsStorage::in_memory();
+        let empty = target("collapsed-empty", None);
+        let alternate = target("collapsed-alt", None);
+        alternate
+            .1
+            .write(b"primary\r\n\x1b[?1049h\x1b[H\x1b[2Jalternate");
+        let kept = target("collapsed-kept", Some("kept output\r\n"));
+        let keys = storage
+            .inline_content_keys(&[empty.clone(), alternate.clone(), kept.clone()])
+            .expect("in-memory storage answers inline");
+        assert_eq!(keys, vec!["collapsed-kept".to_string()]);
+        ready(storage.save_content(vec![empty, alternate, kept])).unwrap();
+        assert_eq!(
+            storage.stored_content_keys(),
+            vec!["collapsed-kept".to_string()]
+        );
+    }
+
+    #[test]
     fn saving_the_sets_prunes_content_they_no_longer_name() {
         let storage = CollapsedTabsStorage::in_memory();
         let first = set("set-1", vec![group("group-1", &[Some("collapsed-a")])]);
         let second = set("set-2", vec![group("group-2", &[Some("collapsed-b")])]);
         ready(storage.save_sets(vec![first.clone(), second.clone()])).unwrap();
-        ready(storage.save_content(vec![snapshot("collapsed-a"), snapshot("collapsed-b")]))
-            .unwrap();
+        ready(storage.save_content(vec![
+            target("collapsed-a", Some("collapsed-a output\r\n")),
+            target("collapsed-b", Some("collapsed-b output\r\n")),
+        ]))
+        .unwrap();
         assert_eq!(storage.stored_content_keys().len(), 2);
 
         let trimmed = add_collapsed_set(std::slice::from_ref(&first), second.clone());

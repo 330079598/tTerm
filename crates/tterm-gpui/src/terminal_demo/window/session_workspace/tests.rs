@@ -1091,6 +1091,152 @@ fn the_quit_flush_carries_the_final_scrollback_with_the_latest_workspace() {
 }
 
 #[gpui_kit::test]
+fn mark_workspace_dirty_updates_latest_snapshot_without_capturing_scrollback(
+    cx: &mut TestAppContext,
+) {
+    let runtime = test_runtime();
+    let handle = runtime._runtime.handle();
+    let scrollback_writes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&scrollback_writes);
+    let persistence = test_persistence_with_scrollback(
+        handle,
+        true,
+        |_| Box::pin(async { Ok(()) }),
+        move |snapshots| {
+            recorded
+                .lock()
+                .expect("scrollback writes")
+                .extend(snapshots);
+            Box::pin(async { Ok(()) })
+        },
+    );
+    let geometry_queue = SaveQueue::start(handle, Arc::new(|_| Ok(())));
+    let (_runtime, root, visual) =
+        test_window_with_savers(cx, runtime, persistence.clone(), geometry_queue);
+    let session = visual.update(|_, cx| {
+        root.read(cx)
+            .tabs
+            .active()
+            .binding
+            .as_ref()
+            .and_then(|binding| binding.session())
+            .expect("the startup session")
+    });
+    let active_id = visual.update(|_, cx| root.read(cx).tabs.active().saved_id().to_string());
+    persistence.publish_with_scrollback(
+        Some(saved_snapshot("sentinel")),
+        vec![scrollback("sentinel", "kept")],
+    );
+    session.model().write(b"MARK-DIRTY-NO-CAPTURE\r\n");
+    let before = persistence.publish_count();
+
+    visual.update(|_, cx| {
+        root.update(cx, |workspace, cx| {
+            assert!(workspace.mark_workspace_dirty(cx));
+        });
+    });
+
+    let latest = persistence.latest().expect("latest workspace snapshot");
+    assert_eq!(latest.tabs.len(), 1);
+    assert_eq!(latest.tabs[0].id, active_id);
+    assert_eq!(persistence.publish_count(), before + 1);
+    let kept = persistence.latest_scrollback();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].tab_id, "sentinel");
+    assert_eq!(kept[0].content, "kept");
+    assert!(
+        scrollback_writes
+            .lock()
+            .expect("scrollback writes")
+            .is_empty(),
+        "marking the workspace dirty must not serialize live scrollback"
+    );
+}
+
+#[gpui_kit::test]
+fn close_tabs_batch_closes_many_tabs_with_one_workspace_dirty_mark(cx: &mut TestAppContext) {
+    let runtime = test_runtime();
+    let handle = runtime._runtime.handle();
+    let persistence = test_persistence(handle, true, |_| Box::pin(async { Ok(()) }));
+    let geometry_queue = SaveQueue::start(handle, Arc::new(|_| Ok(())));
+    let (runtime, root, visual) =
+        test_window_with_savers(cx, runtime, persistence.clone(), geometry_queue);
+    let first_saved_id = visual.update(|_, cx| root.read(cx).tabs.active().saved_id().to_string());
+    let (first, second, third, second_binding, third_binding) = visual.update(|_, cx| {
+        root.update(cx, |workspace, cx| {
+            let first = workspace.tabs.active_id();
+            let mut added = Vec::new();
+            for _ in 0..2 {
+                workspace.tabs.push(|id| {
+                    workspace
+                        .factory
+                        .open(id, CommandSpec::Shell, &workspace.ui.locale, cx)
+                });
+                let id = workspace.tabs.active_id();
+                workspace.splits.open(id);
+                added.push(id);
+            }
+            let second = added[0];
+            let third = added[1];
+            workspace.tabs.select(second);
+            workspace.splits.focus(second);
+            let binding_id = |pane| {
+                workspace
+                    .tabs
+                    .get(pane)
+                    .and_then(|tab| tab.binding.as_ref())
+                    .map(|binding| binding.tab_id().to_owned())
+                    .expect("the new tab has a binding")
+            };
+            (first, second, third, binding_id(second), binding_id(third))
+        })
+    });
+    assert_eq!(visual.update(|_, cx| root.read(cx).tabs.len()), 3);
+    let before = persistence.publish_count();
+
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.close_tabs_batch(&[second, third], window, cx);
+        });
+    });
+
+    assert_eq!(
+        persistence.publish_count(),
+        before + 1,
+        "closing a batch marks the workspace dirty once"
+    );
+    let latest = persistence.latest().expect("latest workspace snapshot");
+    assert_eq!(latest.tabs.len(), 1);
+    assert_eq!(latest.tabs[0].id, first_saved_id);
+    visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert_eq!(workspace.tabs.len(), 1);
+        assert_eq!(workspace.tabs.active_id(), first);
+        assert_eq!(workspace.visible_ids(), vec![first]);
+        assert!(!workspace.has_closed_tabs());
+        assert!(workspace.factory.sessions.tab(&second_binding).is_none());
+        assert!(workspace.factory.sessions.tab(&third_binding).is_none());
+    });
+    let ptys = runtime.services.session.ptys.blocking_read();
+    assert!(!ptys.contains_key(&second_binding));
+    assert!(!ptys.contains_key(&third_binding));
+    drop(ptys);
+
+    let before_last = persistence.publish_count();
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.close_tabs_batch(&[first], window, cx);
+        });
+    });
+    assert_eq!(persistence.publish_count(), before_last);
+    visual.update(|_, cx| {
+        let workspace = root.read(cx);
+        assert_eq!(workspace.tabs.len(), 1, "the last tab is never closed");
+        assert_eq!(workspace.tabs.active_id(), first);
+    });
+}
+
+#[gpui_kit::test]
 fn repeated_changes_coalesce_into_one_debounced_write(cx: &mut TestAppContext) {
     let writes = Arc::new(Mutex::new(Vec::new()));
     let (notified, notifications) = mpsc::channel();
