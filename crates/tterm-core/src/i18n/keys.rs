@@ -427,7 +427,7 @@ translation_keys! {
     DATA_MIGRATION_SYNC_CATEGORY_NAME_SERIAL_SENDS => "dataMigration.sync.categoryNames.serialSends",
     DATA_MIGRATION_SYNC_CATEGORY_NAME_COLLAPSED_TABS_PINNED => "dataMigration.sync.categoryNames.collapsedTabsPinned", DATA_MIGRATION_SYNC_CATEGORY_NAME_COLLAPSED_TABS_RECENT => "dataMigration.sync.categoryNames.collapsedTabsRecent",
     DATA_MIGRATION_SYNC_COLLAPSED_SCOPE => "dataMigration.sync.collapsedTabsScope", DATA_MIGRATION_SYNC_COLLAPSED_SCOPE_PINNED => "dataMigration.sync.collapsedTabsScopePinned",
-    DATA_MIGRATION_SYNC_COLLAPSED_SCOPE_ALL => "dataMigration.sync.collapsedTabsScopeAll",
+    DATA_MIGRATION_SYNC_COLLAPSED_SCOPE_ALL => "dataMigration.sync.collapsedTabsScopeAll", DATA_MIGRATION_SYNC_NOT_CONFIGURED => "dataMigration.sync.notConfigured",
     DATA_MIGRATION_SYNC_PUSH_INTERVAL => "dataMigration.sync.pushInterval",
     DATA_MIGRATION_SYNC_PULL_INTERVAL => "dataMigration.sync.pullInterval",
     DATA_MIGRATION_SYNC_SECONDS => "dataMigration.sync.seconds",

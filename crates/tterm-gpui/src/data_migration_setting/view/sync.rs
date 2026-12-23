@@ -14,12 +14,26 @@ const PUSH_SELECT_ID: &str = "settings-data-migration-sync-push-select";
 const PULL_SELECT_ID: &str = "settings-data-migration-sync-pull-select";
 const INFO_ALERT_ID: &str = "settings-data-migration-sync-info";
 const FAILURE_ALERT_ID: &str = "settings-data-migration-sync-last-failed";
+const UNCONFIGURED_NOTE_ID: &str = "settings-data-migration-sync-unconfigured";
 
 impl DataMigrationSetting {
-    pub(super) fn sync_card(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn sync_card(&mut self, configured: bool, cx: &mut Context<Self>) -> Div {
         let title = self.text(cx, keys::DATA_MIGRATION_SYNC_TITLE);
         let description = self.text(cx, keys::DATA_MIGRATION_SYNC_DESCRIPTION);
         let mut card = card(self.theme).flex().flex_col().gap(px(12.0));
+        if !configured {
+            return card
+                .child(card_heading(self.theme, title, description))
+                .child(
+                    div()
+                        .id(UNCONFIGURED_NOTE_ID)
+                        .debug_selector(|| UNCONFIGURED_NOTE_ID.to_string())
+                        .child(hint(
+                            self.theme,
+                            self.text(cx, keys::DATA_MIGRATION_SYNC_NOT_CONFIGURED),
+                        )),
+                );
+        }
         let Some(sync) = &self.sync else {
             return card
                 .child(card_heading(self.theme, title, description))

@@ -69,11 +69,18 @@ const PAGES: &[(&str, TranslationKey)] = &[
 /// The index mirrors the search the Tauri client offers, which does not
 /// include these rows, so they are added beside it instead of being dropped
 /// by its membership filter.
-const NATIVE_ONLY: &[(&str, TranslationKey, Option<TranslationKey>)] = &[(
-    GENERAL_PAGE_VALUE,
-    keys::general::RESUME_AGENT_SESSIONS,
-    Some(keys::general::RESUME_AGENT_SESSIONS_DESC),
-)];
+const NATIVE_ONLY: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
+    (
+        GENERAL_PAGE_VALUE,
+        keys::general::RESUME_AGENT_SESSIONS,
+        Some(keys::general::RESUME_AGENT_SESSIONS_DESC),
+    ),
+    (
+        DATA_MIGRATION_PAGE_VALUE,
+        keys::DATA_MIGRATION_SYNC_CATEGORY_COLLAPSED_TABS,
+        Some(keys::DATA_MIGRATION_SYNC_COLLAPSED_SCOPE),
+    ),
+];
 
 /// The System integration entries, which only macOS and Windows offer.
 const SYSTEM_INTEGRATION_ENTRIES: [TranslationKey; 3] = [
@@ -254,6 +261,33 @@ mod tests {
         assert!(titles(&chinese, "ZMODEM").contains(&"ZMODEM".to_string()));
         assert!(titles(&chinese, "外部编辑器").contains(&"外部编辑器".to_string()));
         assert!(titles(&chinese, "下载目录").contains(&"下载目录".to_string()));
+    }
+
+    #[test]
+    fn collapsed_and_pinned_tabs_sync_is_searchable() {
+        use tterm_core::i18n::language::Language;
+
+        let english = Locale::new(Language::En);
+        for query in ["collapsed", "pinned"] {
+            let found = results(&english, query).into_iter().any(|result| {
+                result.tab == DATA_MIGRATION_PAGE_VALUE && result.title == "Collapsed & pinned tabs"
+            });
+            assert!(
+                found,
+                "searching {query:?} finds the collapsed tabs sync setting"
+            );
+        }
+
+        let chinese = Locale::new(Language::Zh);
+        for query in ["收起", "收藏"] {
+            let found = results(&chinese, query).into_iter().any(|result| {
+                result.tab == DATA_MIGRATION_PAGE_VALUE && result.title == "已收起与收藏的标签页"
+            });
+            assert!(
+                found,
+                "searching {query:?} finds the collapsed tabs sync setting"
+            );
+        }
     }
 
     #[test]

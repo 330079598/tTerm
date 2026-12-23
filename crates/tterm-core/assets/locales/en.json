@@ -2779,6 +2779,7 @@
     "sync": {
       "title": "Sync between devices",
       "description": "Keep connections, passwords, commands and settings the same on every device that uses this WebDAV folder. Changes are merged automatically.",
+      "notConfigured": "Configure and save a WebDAV server above to enable multi-device sync, including collapsed & pinned tabs.",
       "categories": {
         "profiles": "Connection profiles, groups and tunnels",
         "secrets": "Saved passwords and SSH key vault",
@@ -2786,7 +2787,7 @@
         "knownHosts": "SSH known hosts",
         "settings": "Preferences",
         "themes": "Custom themes",
-        "collapsedTabs": "Collapsed Tabs"
+        "collapsedTabs": "Collapsed & pinned tabs"
       },
       "categoryNames": {
         "profiles": "profiles",

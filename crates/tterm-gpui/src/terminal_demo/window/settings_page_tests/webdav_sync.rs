@@ -97,6 +97,25 @@ fn seed_enabled_sync(harness: &mut Harness<'_>, data: &Entity<DataMigrationSetti
 }
 
 #[gpui_kit::test]
+fn unconfigured_sync_card_explains_how_to_enable_sync(cx: &mut TestAppContext) {
+    let (harness, _data) = open_webdav_sync_page(cx);
+
+    assert!(
+        harness
+            .visual
+            .debug_bounds("settings-data-migration-sync-unconfigured")
+            .is_some(),
+        "the unconfigured card explains how to enable sync"
+    );
+    assert!(
+        harness.visual.debug_bounds(SYNC_SWITCH_ID).is_none(),
+        "the enable switch is hidden until WebDAV is configured"
+    );
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
 fn sync_body_controls_follow_the_enabled_switch(cx: &mut TestAppContext) {
     let (mut harness, data) = open_webdav_sync_page(cx);
     seed_enabled_sync(&mut harness, &data);

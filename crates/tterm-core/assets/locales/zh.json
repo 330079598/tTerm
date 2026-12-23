@@ -2748,6 +2748,7 @@
     "sync": {
       "title": "多设备同步",
       "description": "让使用同一 WebDAV 目录的所有设备保持一致的连接、密码、命令和设置，修改会自动合并。",
+      "notConfigured": "请先在上方配置并保存 WebDAV 服务器，即可开启多设备同步（包含已收起与收藏的标签页）。",
       "categories": {
         "profiles": "连接配置、分组和隧道",
         "secrets": "已保存的密码和 SSH 密钥库",
@@ -2755,7 +2756,7 @@
         "knownHosts": "SSH 已知主机",
         "settings": "偏好设置",
         "themes": "自定义主题",
-        "collapsedTabs": "已收起的标签页"
+        "collapsedTabs": "已收起与收藏的标签页"
       },
       "categoryNames": {
         "profiles": "连接配置",

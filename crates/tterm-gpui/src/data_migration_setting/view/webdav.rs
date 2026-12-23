@@ -22,17 +22,15 @@ impl DataMigrationSetting {
             .webdav
             .as_ref()
             .is_some_and(|status| !status.settings.url.trim().is_empty() && status.has_password);
-        let mut view = div()
+        div()
             .id(WEBDAV_VIEW_ID)
             .debug_selector(|| WEBDAV_VIEW_ID.to_string())
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(self.webdav_server_card(cx));
-        if configured {
-            view = view.child(self.sync_card(cx));
-        }
-        view.child(self.remote_backups_card(cx))
+            .child(self.webdav_server_card(cx))
+            .child(self.sync_card(configured, cx))
+            .child(self.remote_backups_card(cx))
     }
 
     fn webdav_server_card(&mut self, cx: &mut Context<Self>) -> Div {
