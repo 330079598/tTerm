@@ -13,9 +13,9 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 use super::panel::{
-    COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLEAR_ALL_ID, COLLAPSED_TABS_CLOSE_ID,
-    COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_EMPTY_ID, COLLAPSED_TABS_LIST_ID,
-    COLLAPSED_TABS_PANEL_ID,
+    COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLEAR_ALL_ID, COLLAPSED_TABS_CLEAR_CANCEL_ID,
+    COLLAPSED_TABS_CLOSE_ID, COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_EMPTY_ID,
+    COLLAPSED_TABS_LIST_ID, COLLAPSED_TABS_PANEL_ID,
 };
 use super::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_PANES_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX,
@@ -653,6 +653,7 @@ fn clear_all_asks_for_a_second_click_and_escape_disarms_it(cx: &mut TestAppConte
     harness.sets(vec![single_set()]);
     harness.open();
     assert!(harness.shown(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert!(!harness.shown(COLLAPSED_TABS_CLEAR_CANCEL_ID));
     assert_eq!(
         harness.label(COLLAPSED_TABS_CLEAR_ALL_ID).as_deref(),
         Some("Clear All")
@@ -661,13 +662,33 @@ fn clear_all_asks_for_a_second_click_and_escape_disarms_it(cx: &mut TestAppConte
     assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
     assert_eq!(harness.log.cleared_all.get(), 0, "first click only arms");
     assert!(harness.is_open());
+    assert!(harness.shown(COLLAPSED_TABS_CLEAR_CANCEL_ID));
     assert_eq!(
         harness.label(COLLAPSED_TABS_CLEAR_ALL_ID).as_deref(),
         Some("Confirm Clear?")
     );
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_CLEAR_CANCEL_ID).as_deref(),
+        Some("Cancel")
+    );
 
+    assert!(
+        harness.click(COLLAPSED_TABS_CLEAR_CANCEL_ID),
+        "Cancel button disarms the confirmation"
+    );
+    assert!(harness.is_open(), "Cancel keeps the panel open");
+    assert!(!harness.shown(COLLAPSED_TABS_CLEAR_CANCEL_ID));
+    assert_eq!(harness.log.cleared_all.get(), 0);
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_CLEAR_ALL_ID).as_deref(),
+        Some("Clear All")
+    );
+
+    assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert!(harness.shown(COLLAPSED_TABS_CLEAR_CANCEL_ID));
     assert!(harness.escape(), "Escape disarms the confirmation");
     assert!(harness.is_open(), "Escape disarms before it closes");
+    assert!(!harness.shown(COLLAPSED_TABS_CLEAR_CANCEL_ID));
     assert_eq!(harness.log.cleared_all.get(), 0);
     assert_eq!(
         harness.label(COLLAPSED_TABS_CLEAR_ALL_ID).as_deref(),

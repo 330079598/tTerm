@@ -30,6 +30,8 @@ pub const COLLAPSED_TABS_PANEL_ID: &str = "collapsed-tabs-panel";
 pub const COLLAPSED_TABS_COLLAPSE_ALL_ID: &str = "collapsed-tabs-collapse-all";
 /// The button that drops every unpinned set after a second confirming click.
 pub const COLLAPSED_TABS_CLEAR_ALL_ID: &str = "collapsed-tabs-clear-all";
+/// The button that disarms an armed Clear All confirmation.
+pub const COLLAPSED_TABS_CLEAR_CANCEL_ID: &str = "collapsed-tabs-clear-cancel";
 /// The panel's close button.
 pub const COLLAPSED_TABS_CLOSE_ID: &str = "collapsed-tabs-close";
 /// The scrolling set list.
@@ -119,8 +121,11 @@ impl CollapsedTabsView {
     fn panel_header(&self, cx: &Context<Self>) -> Div {
         let colors = self.theme.colors;
         let title = self.text(cx, keys::collapsed_tabs::TITLE);
-        let clear_all = (!self.sets.is_empty() && has_unpinned_collapsed_sets(&self.sets))
-            .then(|| self.clear_all_button(cx));
+        let can_clear = !self.sets.is_empty() && has_unpinned_collapsed_sets(&self.sets);
+        let clear_armed = can_clear && self.confirm_clear;
+        let clear_all = can_clear.then(|| self.clear_all_button(cx));
+        let cancel_clear = clear_armed.then(|| self.clear_cancel_button(cx));
+        let collapse_all = (!clear_armed).then(|| self.collapse_all_button(cx));
         div()
             .flex_none()
             .flex()
@@ -147,7 +152,8 @@ impl CollapsedTabsView {
                     .items_center()
                     .gap(px(4.0))
                     .children(clear_all)
-                    .child(self.collapse_all_button(cx))
+                    .children(cancel_clear)
+                    .children(collapse_all)
                     .child(self.close_button(cx)),
             )
     }
@@ -208,6 +214,31 @@ impl CollapsedTabsView {
                     cx.notify();
                 }
             }))
+            .child(label)
+            .test_support()
+    }
+
+    /// The button beside an armed Clear All that cancels without clearing.
+    fn clear_cancel_button(&self, cx: &Context<Self>) -> impl IntoElement {
+        let colors = self.theme.colors;
+        let label = self.text(cx, keys::COMMON_CANCEL);
+        div()
+            .id(COLLAPSED_TABS_CLEAR_CANCEL_ID)
+            .debug_selector(|| COLLAPSED_TABS_CLEAR_CANCEL_ID.to_string())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(ICON_BUTTON_SIZE))
+            .px(px(8.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .text_size(px(12.0))
+            .text_color(hsla(colors.muted_foreground, 1.0))
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .on_click(cx.listener(|this, _, _, cx| this.disarm_clear(cx)))
             .child(label)
             .test_support()
     }

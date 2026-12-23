@@ -34,8 +34,8 @@ use super::split_state::Edge;
 use super::tab_context_menu::{TabMenuState, TabMenuTarget, actions};
 use super::tunnel_page::OPEN_BUTTON_ID as TUNNEL_PAGE_OPEN_BUTTON_ID;
 use crate::collapsed_tabs::panel::{
-    COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLEAR_ALL_ID, COLLAPSED_TABS_COLLAPSE_ALL_ID,
-    COLLAPSED_TABS_PANEL_ID,
+    COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLEAR_ALL_ID, COLLAPSED_TABS_CLEAR_CANCEL_ID,
+    COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_PANEL_ID,
 };
 use crate::collapsed_tabs::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX, COLLAPSED_SET_DELETE_PREFIX,
@@ -1003,6 +1003,12 @@ fn clear_all_prunes_unpinned_sets_and_keeps_pinned_ones_with_their_scrollback(
 
     assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
     assert_eq!(harness.sets().len(), 2, "the first click only confirms");
+    assert!(harness.shown(COLLAPSED_TABS_CLEAR_CANCEL_ID));
+    assert!(harness.click(COLLAPSED_TABS_CLEAR_CANCEL_ID));
+    assert_eq!(harness.sets().len(), 2, "Cancel keeps every set");
+    assert!(!harness.shown(COLLAPSED_TABS_CLEAR_CANCEL_ID));
+
+    assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
     assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
     assert!(
         harness.wait_until("Clear All to drop the unpinned set", |harness| {
