@@ -298,6 +298,27 @@ impl ProfileListing {
         }
     }
 
+    /// The selection after a group toggle. A still-visible row is kept;
+    /// otherwise the nearest row that followed it in `before` is taken, then
+    /// the nearest one before it. `before` is the visible order from before
+    /// the toggle, so the replacement stays beside the group the user hid.
+    pub(super) fn nearby_id(&self, selected: Option<&str>, before: &[String]) -> Option<String> {
+        let Some(selected) = selected else {
+            return self.first_visible_id().map(str::to_string);
+        };
+        if self.is_visible(selected) {
+            return Some(selected.to_string());
+        }
+        let Some(index) = before.iter().position(|id| id == selected) else {
+            return self.first_visible_id().map(str::to_string);
+        };
+        before[index + 1..]
+            .iter()
+            .find(|id| self.is_visible(id))
+            .or_else(|| before[..index].iter().rev().find(|id| self.is_visible(id)))
+            .cloned()
+    }
+
     pub(super) fn row_index(&self, id: &str) -> Option<usize> {
         self.visible.iter().position(|visible| visible == id)
     }

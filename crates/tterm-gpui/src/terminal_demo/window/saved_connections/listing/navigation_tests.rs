@@ -9,7 +9,7 @@ use tterm_core::config::AppConfig;
 use tterm_core::profiles::launch::SavedSshProfileSummary;
 
 use super::super::{LIST_ID, OPEN_BUTTON_ID, ROW_ID_PREFIX, SavedConnectionsUi};
-use super::{GROUP_ID_PREFIX, ProfileSort, SORT_GROUP_ID, SORT_RECENT_ID};
+use super::{GROUP_ID_PREFIX, ListingOptions, ProfileSort, SORT_GROUP_ID, SORT_RECENT_ID};
 use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 use crate::terminal_demo::window::Prototype;
@@ -268,6 +268,161 @@ fn end_home_and_wrap_keep_a_nested_long_list_row_in_view(cx: &mut TestAppContext
         assert!(picker.scroll_handle.offset().y < px(0.0));
     });
     assert_visible(harness.visual, LIST_ID, last_index, Edge::Bottom);
+}
+
+/// Eight groups of six rows each, named G0 to G7.
+fn many_groups() -> Vec<SavedSshProfileSummary> {
+    (0..48)
+        .map(|index| {
+            let group = format!("G{}", index / 6);
+            summary(
+                &format!("row-{index:02}"),
+                &format!("Row {index:02}"),
+                &format!("row{index}.example"),
+                "tester",
+                Some(&group),
+            )
+        })
+        .collect()
+}
+
+/// Opens the picker on `many_groups` with every group expanded, and keeps
+/// the toggles away from the shared database.
+fn open_many_groups(harness: &mut Harness<'_>) {
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(Ok(many_groups()), cx);
+            picker.set_listing_options_for_test(
+                ListingOptions {
+                    sort: ProfileSort::Group,
+                    recents: Vec::new(),
+                    collapsed_keys: Vec::new(),
+                },
+                cx,
+            );
+        });
+    });
+    open_picker(harness);
+    harness.visual.update(|window, cx| window.render_frame(cx));
+}
+
+/// Scrolls so the group heading sits `inset` pixels below the list's top.
+fn place_header(harness: &mut Harness<'_>, header: &'static str, inset: f32) {
+    let root = harness.root.clone();
+    let list = harness.visual.debug_bounds(LIST_ID).expect("the list");
+    let head = harness.visual.debug_bounds(header).expect("the heading");
+    let delta = head.top() - list.top() - px(inset);
+    harness.visual.update(|window, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            let offset = picker.scroll_handle.offset();
+            picker
+                .scroll_handle
+                .set_offset(gpui_kit::point(offset.x, offset.y - delta));
+            cx.notify();
+        });
+        window.render_frame(cx);
+    });
+}
+
+/// The list's scroll offset and the heading's top edge after layout settles.
+fn settled_view(
+    harness: &mut Harness<'_>,
+    header: &'static str,
+) -> (gpui_kit::Pixels, gpui_kit::Pixels) {
+    let root = harness.root.clone();
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    let list = harness.visual.debug_bounds(LIST_ID).expect("the list");
+    let head = harness.visual.debug_bounds(header).expect("the heading");
+    assert!(
+        head.top() >= list.top() - px(0.5) && head.bottom() <= list.bottom() + px(0.5),
+        "the toggled group heading must stay inside the list viewport"
+    );
+    let offset = harness
+        .visual
+        .update(|_, cx| picker(&root, cx).scroll_handle.offset().y);
+    (offset, head.top())
+}
+
+#[gpui_kit::test]
+fn collapsing_the_selected_rows_group_keeps_its_heading_in_place(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    open_many_groups(&mut harness);
+    let header = "saved-connections-group-G4";
+    harness.visual.update(|window, cx| {
+        with_picker(&root, cx, |picker, cx| picker.select_profile("row-26", cx));
+        window.render_frame(cx);
+    });
+    place_header(&mut harness, header, 40.0);
+    let before = settled_view(&mut harness, header);
+    assert!(before.0 < px(0.0), "the list should be scrolled down");
+
+    click(harness.visual, header);
+    let after = settled_view(&mut harness, header);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        assert_eq!(picker.collapsed_keys_for_test(), vec!["G4".to_string()]);
+        assert_eq!(
+            picker.selected_profile_id(),
+            Some("row-30"),
+            "the hidden selection moves to the row after the collapsed group"
+        );
+    });
+    assert_eq!(after, before, "collapsing must not move the list");
+
+    harness.visual.update(|window, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.focus_group_for_test("G4", window, cx)
+        })
+    });
+    press(&mut harness, "space");
+    let expanded = settled_view(&mut harness, header);
+    assert_eq!(expanded, before, "expanding must not move the list");
+
+    harness.visual.update(|window, cx| {
+        with_picker(&root, cx, |picker, cx| picker.select_profile("row-27", cx));
+        window.render_frame(cx);
+    });
+    press(&mut harness, "enter");
+    let collapsed = settled_view(&mut harness, header);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        assert_eq!(picker.collapsed_keys_for_test(), vec!["G4".to_string()]);
+        assert_eq!(picker.selected_profile_id(), Some("row-30"));
+    });
+    assert_eq!(
+        collapsed, before,
+        "a keyboard collapse must not move the list"
+    );
+}
+
+#[gpui_kit::test]
+fn collapsing_the_last_group_selects_the_row_before_it(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    open_many_groups(&mut harness);
+    let header = "saved-connections-group-G7";
+    harness.visual.update(|window, cx| {
+        with_picker(&root, cx, |picker, cx| picker.select_profile("row-44", cx));
+        window.render_frame(cx);
+    });
+    place_header(&mut harness, header, 40.0);
+    settled_view(&mut harness, header);
+
+    click(harness.visual, header);
+    // The content below the heading is gone, so the list may be pulled back
+    // to its new end; the heading itself must stay in sight.
+    let (offset, _) = settled_view(&mut harness, header);
+    assert!(offset < px(0.0), "the list must not jump back to its top");
+    harness.visual.update(|_, cx| {
+        assert_eq!(
+            picker(&root, cx).selected_profile_id(),
+            Some("row-41"),
+            "the hidden selection moves to the row before the last group"
+        );
+    });
 }
 
 enum Edge {

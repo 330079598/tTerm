@@ -297,6 +297,19 @@ impl SavedConnectionsUi {
         cx.notify();
     }
 
+    /// Collapses or expands one group without moving the list. When the
+    /// selected row is hidden, the nearest visible row takes its place, and
+    /// the scroll position stays where the user left it.
+    pub(super) fn toggle_group_in_place(&mut self, key: &str, cx: &mut Context<Self>) {
+        let before = self.listing.visible_ids().to_vec();
+        if !self.toggle_group(key) {
+            return;
+        }
+        self.selected_id = self.listing.nearby_id(self.selected_id.as_deref(), &before);
+        self.navigation.forget_pending();
+        cx.notify();
+    }
+
     /// Uses the saved id from a finished save when it is still in sight.
     pub(in super::super) fn settle_after_load(&mut self, requested: Option<String>) {
         self.selected_id = self.listing.active_id(requested.as_deref());

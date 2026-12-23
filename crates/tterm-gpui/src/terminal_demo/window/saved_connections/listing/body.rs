@@ -367,10 +367,7 @@ impl SavedConnectionsUi {
             .cursor_pointer()
             .hover(|style| style.bg(hsla(colors.muted, 0.35)))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if this.toggle_group(&key) {
-                    this.settle_selection(cx);
-                    cx.notify();
-                }
+                this.toggle_group_in_place(&key, cx);
             }))
             .child(icon(icon_data, hsla(colors.muted_foreground, 1.0), 12.0))
             .child(
@@ -398,10 +395,7 @@ impl SavedConnectionsUi {
                         if !matches!(event.keystroke.key.as_str(), "enter" | "space") {
                             return;
                         }
-                        if this.toggle_group(&toggle_key) {
-                            this.settle_selection(cx);
-                            cx.notify();
-                        }
+                        this.toggle_group_in_place(&toggle_key, cx);
                         cx.stop_propagation();
                     }),
                 );

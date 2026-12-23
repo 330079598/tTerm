@@ -167,6 +167,42 @@ fn collapsing_groups_and_ungrouped_hides_their_rows() {
 }
 
 #[test]
+fn a_hidden_selection_moves_to_the_nearest_row_after_a_toggle() {
+    let mut listing = listing(&[
+        summary("alpha", "Alpha", "alpha.example", "me", Some("A")),
+        summary("beta", "Beta", "beta.example", "me", Some("B")),
+        summary("beta-2", "Beta 2", "beta2.example", "me", Some("B")),
+        summary("gamma", "Gamma", "gamma.example", "me", Some("C")),
+    ]);
+    assert_eq!(ids(&listing), ["alpha", "beta", "beta-2", "gamma"]);
+
+    let before = listing.visible_ids().to_vec();
+    assert!(listing.toggle_group("B"));
+    assert_eq!(
+        listing.nearby_id(Some("beta-2"), &before).as_deref(),
+        Some("gamma"),
+        "the row after the collapsed group is taken first"
+    );
+    assert_eq!(
+        listing.nearby_id(Some("alpha"), &before).as_deref(),
+        Some("alpha"),
+        "a row that is still visible keeps the selection"
+    );
+
+    let before = listing.visible_ids().to_vec();
+    assert!(listing.toggle_group("C"));
+    assert_eq!(
+        listing.nearby_id(Some("gamma"), &before).as_deref(),
+        Some("alpha"),
+        "with nothing after it, the nearest earlier row is taken"
+    );
+
+    let before = listing.visible_ids().to_vec();
+    assert!(listing.toggle_group("A"));
+    assert_eq!(listing.nearby_id(Some("alpha"), &before), None);
+}
+
+#[test]
 fn no_search_results_leave_no_visible_target() {
     let mut listing = listing(&[summary(
         "web",

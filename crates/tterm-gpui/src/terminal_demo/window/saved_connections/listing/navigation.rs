@@ -89,6 +89,12 @@ impl ListingNavigation {
         }
     }
 
+    /// Drops a reveal that has not been checked against the layout yet, so a
+    /// group toggle cannot be undone by an earlier selection's scroll.
+    pub(in crate::terminal_demo::window::saved_connections) fn forget_pending(&self) {
+        self.pending.borrow_mut().take();
+    }
+
     /// Scrolls the smallest amount that brings `id` inside the viewport.
     ///
     /// A row that is already visible is left alone. When the row is below the
