@@ -119,6 +119,16 @@ struct Harness<'a> {
     writes: Writes,
 }
 
+impl Drop for Harness<'_> {
+    fn drop(&mut self) {
+        let visual = &mut *self.visual;
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        let _ = gpui_kit::AppContext::update_window(visual, handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
 fn harness<'a>(cx: &'a mut TestAppContext, config: AppConfig) -> Harness<'a> {
     cx.update(gpui_kit::init);
     cx.executor().allow_parking();
@@ -149,11 +159,18 @@ fn harness<'a>(cx: &'a mut TestAppContext, config: AppConfig) -> Harness<'a> {
     let setting = cx.new(|cx| {
         NotificationSetting::with_backends(config.clone(), locale, DARK, notifications, agents, cx)
     });
-    setting.update(cx, |setting, cx| setting.open_page(cx));
     let (_, visual) = cx.add_window_view(|_, _| Probe {
         setting: setting.clone(),
     });
-    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(2400.0)));
+    // Leave room for the extra local-shell hint row Linux shows above the
+    // Agents card so its Add and Edit controls stay inside the viewport.
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(3600.0)));
+    visual.update(|window, cx| {
+        setting.update(cx, |setting, cx| setting.open_page(cx));
+        window.render_frame(cx);
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| window.render_frame(cx));
     Harness {
         _runtime: runtime,
         visual,

@@ -62,6 +62,7 @@ fn a_restored_agent_tab_keeps_its_resume_record_and_controller(cx: &mut TestAppC
     let config = AppConfig {
         resume_agent_sessions: true,
         command_marks: false,
+        local_unix_shell_integration: false,
         ..AppConfig::default()
     };
     let (_runtime, root, visual) =
@@ -217,6 +218,7 @@ fn live_reports_capture_and_persist_agent_resume_immediately(cx: &mut TestAppCon
     let config = AppConfig {
         resume_agent_sessions: true,
         command_marks: false,
+        local_unix_shell_integration: false,
         ..AppConfig::default()
     };
     let LiveWindow {
@@ -345,6 +347,7 @@ fn restored_opencode_and_pi_tabs_keep_and_hand_off_their_resume_records(cx: &mut
     let config = AppConfig {
         resume_agent_sessions: true,
         command_marks: false,
+        local_unix_shell_integration: false,
         ..AppConfig::default()
     };
     let (_runtime, root, visual) =
@@ -566,6 +569,7 @@ fn assert_custom_agent_restart_resumes(
         String::from_utf8(observed.lock().expect("input observer").clone()).expect("UTF-8"),
         expected
     );
+    visual.update(|window, _| window.remove_window());
 }
 
 #[gpui_kit::test]
@@ -588,6 +592,7 @@ fn replacing_a_generation_disposes_the_old_capture_for_the_new_session(cx: &mut 
     let config = AppConfig {
         resume_agent_sessions: false,
         command_marks: false,
+        local_unix_shell_integration: false,
         ..AppConfig::default()
     };
     let LiveWindow {

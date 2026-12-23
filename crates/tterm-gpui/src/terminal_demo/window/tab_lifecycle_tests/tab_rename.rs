@@ -290,25 +290,21 @@ fn the_rename_dialog_hides_the_icon_picker_while_icons_are_off(cx: &mut TestAppC
 #[gpui_kit::test]
 fn picking_an_icon_and_confirming_writes_it_even_when_the_name_stays(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
-    let before = harness.update(|workspace, _, _| {
-        workspace
-            .tabs
-            .get(1)
-            .expect("the tab stays")
-            .saved
-            .title
-            .clone()
-    });
+    // A fixed placeholder title cannot be renamed by an asynchronous shell cwd
+    // report while the icon is picked, so the test checks the saved name and
+    // the custom-title state deterministically.
+    let tab_id = harness.add_placeholder_tab("Stable");
+    let before = harness.tab_title(tab_id);
     harness.update(|workspace, window, cx| {
-        assert!(workspace.open_tab_rename(1, window, cx));
+        assert!(workspace.open_tab_rename(tab_id, window, cx));
     });
     harness.render();
     harness.click(icon_option("database"));
     harness.visual.simulate_keystrokes("enter");
     harness.render();
     assert!(harness.visual.debug_bounds(RENAME_DIALOG_ID).is_none());
-    harness.update(|workspace, _, _| {
-        let tab = workspace.tabs.get(1).expect("the tab stays");
+    harness.update(|workspace, _, cx| {
+        let tab = workspace.tabs.get(tab_id).expect("the tab stays");
         assert_eq!(
             tab.saved.icon_style,
             Some(TabIconStyle {
@@ -318,7 +314,11 @@ fn picking_an_icon_and_confirming_writes_it_even_when_the_name_stays(cx: &mut Te
             "the icon lands without a new name"
         );
         assert_eq!(tab.saved.title, before, "the name is untouched");
-        assert!(!tab.has_custom_title());
+        assert!(
+            tab.has_custom_title(),
+            "the custom-title state is untouched"
+        );
+        assert_eq!(tab.display_title(workspace.ui.locale.read(cx)), before);
     });
 }
 

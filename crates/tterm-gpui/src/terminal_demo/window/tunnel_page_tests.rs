@@ -100,6 +100,16 @@ struct Harness<'a> {
     second_model: Arc<Terminal>,
 }
 
+impl Drop for Harness<'_> {
+    fn drop(&mut self) {
+        let visual = &mut *self.visual;
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        let _ = gpui_kit::AppContext::update_window(visual, handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
 fn harness<'a>(cx: &'a mut TestAppContext, config: AppConfig) -> Harness<'a> {
     let mut runtime = test_runtime();
     let events = std::mem::replace(
@@ -224,8 +234,31 @@ fn click(visual: &mut VisualTestContext, id: &'static str) {
         .debug_bounds(id)
         .unwrap_or_else(|| panic!("{id} should be laid out"));
     let center = bounds.center();
-    visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
-    visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
+    // Dispatch both halves of the click in one update so live shell reports
+    // cannot shift the title-bar buttons between mouse-down and mouse-up.
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
     render_settled(visual);
 }
 

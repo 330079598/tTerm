@@ -215,7 +215,7 @@ mod tests {
             alive,
             24,
             80,
-            Duration::from_millis(20),
+            Duration::from_millis(150),
             Arc::new(move |rows, cols| {
                 assert_ne!(
                     std::thread::current().id(),
@@ -235,7 +235,7 @@ mod tests {
         relay.request(34, 110);
         relay.request(36, 120);
         assert!(
-            rx.recv_timeout(Duration::from_millis(10)).is_err(),
+            rx.recv_timeout(Duration::from_millis(50)).is_err(),
             "intermediate drag sizes must not reach the PTY"
         );
         assert_eq!(

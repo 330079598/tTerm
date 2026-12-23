@@ -207,6 +207,25 @@ fn page_layout_matches_the_reference_metrics(cx: &mut TestAppContext) {
         .simulate_resize(gpui_kit::size(gpui_kit::px(800.0), gpui_kit::px(636.0)));
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
     click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
+    // CI runners have no Nerd Fonts installed, while developer machines may
+    // have one installed as the default font. Seed a fixed list where the
+    // default chain resolves to "JetBrains Mono" while another Nerd Font is
+    // installed, so both the Nerd Font filter row (+32px) and warning row
+    // (+40px) render deterministically across macOS, Linux, and Windows.
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        let page = root.read(cx).ui.settings_page.clone();
+        page.update(cx, |page, cx| {
+            page.set_font_system_fonts(
+                vec![
+                    "JetBrains Mono".to_string(),
+                    "FiraCode Nerd Font".to_string(),
+                ],
+                cx,
+            );
+        });
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
 
     assert_static_layout(harness.visual);
     assert_later_sections(harness.visual);

@@ -38,7 +38,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, MouseButton, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    App, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext,
+};
 use tterm_core::config::AppConfig;
 use tterm_core::config::local_shells::LocalShell;
 use tterm_core::config::local_shells_file::SavedLocalShells;
@@ -155,7 +158,31 @@ fn make_workspace(
     )
 }
 
+struct WindowGuard {
+    cx: TestAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+}
+
+impl WindowGuard {
+    fn new(visual: &VisualTestContext) -> Self {
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        Self {
+            cx: visual.cx.clone(),
+            handle,
+        }
+    }
+}
+
+impl Drop for WindowGuard {
+    fn drop(&mut self) {
+        let _ = gpui_kit::AppContext::update_window(&mut self.cx, self.handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
 struct Harness<'a> {
+    _window_guard: WindowGuard,
     _runtime: GpuiRuntime,
     root: Entity<Prototype>,
     visual: &'a mut VisualTestContext,
@@ -428,7 +455,9 @@ fn harness_with_secrets<'a>(
     let config = visual.update(|_, cx| root.read(cx).factory.config.clone());
     let first_model = first.session().expect("first session").model();
     let second_model = second.session().expect("second session").model();
+    let window_guard = WindowGuard::new(visual);
     Harness {
+        _window_guard: window_guard,
         _runtime: runtime,
         root,
         visual,
@@ -591,14 +620,38 @@ fn click_id(visual: &mut VisualTestContext, id: &str) {
     // The debug-selector lookup requires a `'static` id; leaking one test
     // string per click keeps the helper usable with generated row ids.
     let id: &'static str = Box::leak(id.to_string().into_boxed_str());
+    visual.run_until_parked();
     visual.update(|window, cx| window.render_frame(cx));
     let bounds = visual
         .debug_bounds(id)
         .unwrap_or_else(|| panic!("{id} should be laid out"));
     let center = bounds.center();
-    visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
-    visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
-    visual.update(|window, cx| window.render_frame(cx));
+    // Dispatch both halves of the click in one update so live shell reports
+    // cannot resize the tab strip between mouse-down and mouse-up.
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    });
 }
 
 fn settings_page_count(visual: &mut VisualTestContext) -> usize {

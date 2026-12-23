@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::InputEvent as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{MouseButton, TestAppContext, VisualTestContext};
+use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext};
 use serde_json::json;
 use tterm_core::profiles::launch::{
     SavedSshLaunch, SavedSshProfileSummary, launch_from_saved_profile,
@@ -49,7 +49,31 @@ fn shell() -> CommandSpec {
     }
 }
 
+struct WindowGuard {
+    cx: TestAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+}
+
+impl WindowGuard {
+    fn new(visual: &VisualTestContext) -> Self {
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        Self {
+            cx: visual.cx.clone(),
+            handle,
+        }
+    }
+}
+
+impl Drop for WindowGuard {
+    fn drop(&mut self) {
+        let _ = gpui_kit::AppContext::update_window(&mut self.cx, self.handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
 struct Harness<'a> {
+    _window_guard: WindowGuard,
     _runtime: GpuiRuntime,
     root: Entity<Prototype>,
     visual: &'a mut VisualTestContext,
@@ -69,7 +93,9 @@ fn harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
     let (root, visual) = cx.add_window_view(|_, cx| {
         make_workspace_with(&runtime, events, shell(), AppConfig::default(), cx)
     });
+    let window_guard = WindowGuard::new(visual);
     Harness {
+        _window_guard: window_guard,
         _runtime: runtime,
         root,
         visual,
@@ -203,9 +229,32 @@ fn click(visual: &mut VisualTestContext, selector: &str) {
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} should be laid out"));
     let center = bounds.center();
-    visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
-    visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
-    visual.update(|window, cx| window.render_frame(cx));
+    // Dispatch both halves of the click in one update so no background task
+    // can run between mouse-down and mouse-up and change the row under it.
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    });
 }
 
 /// Dispatches the two presses a double click sends, because the simulated

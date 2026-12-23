@@ -2,7 +2,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    InputEvent as _, Modifiers, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
+};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::config::AppConfig;
 use tterm_core::events::AppEvent;
@@ -10,6 +12,7 @@ use tterm_core::i18n::keys;
 use tterm_core::workspace::pane_templates::LayoutShape;
 use tterm_core::workspace::tab_groups::{PaneNode, SplitOrientation};
 
+use super::super::settings_page::SETTINGS_CLOSE_BUTTON_ID;
 use super::super::split_state::Edge;
 use super::super::tab_context_menu::{TabMenuState, TabMenuTarget, actions};
 use super::super::*;
@@ -120,9 +123,32 @@ fn click(visual: &mut VisualTestContext, selector: &'static str) {
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} should be laid out"));
     let center = bounds.center();
-    visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
-    visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
-    visual.update(|window, cx| window.render_frame(cx));
+    // Dispatch both halves of the click in one update so live shell reports
+    // cannot move the target between mouse-down and mouse-up.
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    });
 }
 
 fn two_pane_shape() -> LayoutShape {
@@ -344,7 +370,34 @@ fn opening_settings_dismisses_a_pending_save_and_releases_the_keyboard(cx: &mut 
 
     visual.simulate_keystrokes("escape");
     visual.update(|window, cx| {
-        assert!(!root.read(cx).settings_is_open());
+        let workspace = root.read(cx);
+        assert!(
+            workspace.settings_is_open(),
+            "Escape never closes the settings page"
+        );
+        assert!(
+            !workspace.ui.template_ui.read(cx).open,
+            "Escape must not be intercepted by the dismissed template picker"
+        );
+        window.render_frame(cx);
+    });
+
+    click(visual, SETTINGS_CLOSE_BUTTON_ID);
+    visual.update(|window, cx| {
+        let workspace = root.read(cx);
+        assert!(!workspace.settings_is_open());
+        let active = workspace.tabs.active_id();
+        assert!(
+            workspace
+                .tabs
+                .get(active)
+                .expect("the active pane stays")
+                .view
+                .read(cx)
+                .focus_handle()
+                .is_focused(window),
+            "closing Settings restores focus to the final pane"
+        );
         window.remove_window();
     });
 }

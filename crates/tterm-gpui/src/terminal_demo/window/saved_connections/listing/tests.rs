@@ -2,7 +2,10 @@
 
 use gpui_kit::InputEvent as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, Entity, MouseButton, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{
+    App, Entity, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, px,
+    size,
+};
 use tterm_core::config::AppConfig;
 use tterm_core::connections::profile_recents::RecentProfile;
 use tterm_core::i18n::keys;
@@ -244,6 +247,16 @@ struct Harness<'a> {
     visual: &'a mut VisualTestContext,
 }
 
+impl Drop for Harness<'_> {
+    fn drop(&mut self) {
+        let visual = &mut *self.visual;
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        let _ = gpui_kit::AppContext::update_window(visual, handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
 fn shell() -> CommandSpec {
     #[cfg(windows)]
     let (program, args) = ("cmd.exe", vec!["/d".into(), "/q".into()]);
@@ -296,9 +309,32 @@ fn click(visual: &mut VisualTestContext, selector: &str) {
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} should be laid out"));
     let center = bounds.center();
-    visual.simulate_mouse_down(center, MouseButton::Left, Default::default());
-    visual.simulate_mouse_up(center, MouseButton::Left, Default::default());
-    visual.update(|window, cx| window.render_frame(cx));
+    // Dispatch both halves of the click in one update so no background task
+    // can run between mouse-down and mouse-up and change the row under it.
+    visual.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    });
 }
 
 /// Dispatches one press and release with an explicit click count, because the
@@ -925,6 +961,7 @@ fn the_row_connect_action_connects_without_the_open_button(cx: &mut TestAppConte
     harness.visual.update(|_, cx| {
         with_picker(&root, cx, |picker, cx| {
             picker.set_profiles_for_test(Ok(grouped_profiles()), cx);
+            picker.set_profile_open_for_test(Ok(()));
         });
     });
     open_picker(&mut harness);
@@ -933,9 +970,15 @@ fn the_row_connect_action_connects_without_the_open_button(cx: &mut TestAppConte
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         let picker = picker(&root, cx);
-        assert!(picker.is_open(), "the picker waits for the open to finish");
-        assert_eq!(picker.selected_profile_id(), Some("api"));
-        assert!(picker.is_opening(), "the row's connect action connects");
+        assert_eq!(
+            picker.last_opened_profile_for_test(),
+            Some("api"),
+            "the row's connect action connects without the open button"
+        );
+        assert!(
+            !picker.is_open(),
+            "a successful connect dismisses the picker"
+        );
     });
     harness.visual.update(|window, _| window.remove_window());
 }

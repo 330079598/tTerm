@@ -238,6 +238,8 @@ fn the_close_request_names_the_tunnels_that_keep_running(cx: &mut TestAppContext
         "the close prompt names the tunnels that keep running: {text:?}"
     );
 
+    drop(tunnel_harness);
+
     // A window with no running tunnel says nothing about them.
     let mut plain_harness = harness(cx);
     let plain =

@@ -13,7 +13,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
@@ -26,7 +26,9 @@ use tterm_terminal::terminal::{Config, Terminal};
 use super::PredictiveEchoController;
 use crate::config_state::ConfigState;
 use crate::config_state::connection::ConnectionSettingsWriter;
+use crate::terminal_demo::command::CommandSpec;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+#[cfg(windows)]
 use crate::terminal_demo::test_support::quiet_child;
 use crate::terminal_demo::window::Prototype;
 use crate::terminal_demo::window::generation::GenerationKind;
@@ -437,6 +439,29 @@ fn bytes_that_are_not_utf8_drop_the_guess_instead_of_placing_it() {
 /// repaint homes the cursor, so one quiet poll is not enough.
 const QUIET_CHECKS: usize = 4;
 
+/// A local PTY child that disables line-discipline echo before idling.
+///
+/// The SSH window tests write typed keys through the live session input path
+/// and then inject synthetic echoes into the model. On Unix, the kernel PTY
+/// echoes every byte written to the master fd unless `ECHO` is turned off,
+/// which would race with the predictor's observer or double synthetic echoes.
+fn non_echoing_child() -> CommandSpec {
+    #[cfg(windows)]
+    {
+        quiet_child()
+    }
+    #[cfg(not(windows))]
+    {
+        CommandSpec::Program {
+            program: "/bin/sh".to_string(),
+            args: vec![
+                "-c".to_string(),
+                "stty -echo; printf READY; exec sleep 60".to_string(),
+            ],
+        }
+    }
+}
+
 /// A window with one real local PTY and a Connection writer a test controls.
 struct WindowHarness<'a> {
     _runtime: GpuiRuntime,
@@ -473,7 +498,7 @@ fn window_harness<'a>(cx: &'a mut TestAppContext, config: AppConfig) -> WindowHa
         cx.new(|_| ConfigState::with_connection_settings_writer(config, handle, writer))
     });
     let (root, visual) = cx.add_window_view(|_, cx| {
-        make_workspace_with_config_state(&runtime, events, quiet_child(), config.clone(), cx)
+        make_workspace_with_config_state(&runtime, events, non_echoing_child(), config.clone(), cx)
     });
     WindowHarness {
         _runtime: runtime,
@@ -481,6 +506,16 @@ fn window_harness<'a>(cx: &'a mut TestAppContext, config: AppConfig) -> WindowHa
         config,
         visual,
         writes,
+    }
+}
+
+impl Drop for WindowHarness<'_> {
+    fn drop(&mut self) {
+        let visual = &mut *self.visual;
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        let _ = gpui_kit::AppContext::update_window(visual, handle, |_, window, _| {
+            window.remove_window();
+        });
     }
 }
 
@@ -640,24 +675,51 @@ impl WindowHarness<'_> {
         })
     }
 
-    /// Waits until the quiet child stops answering the last frame.
+    /// Waits until the non-echoing child has disabled PTY echo and stopped
+    /// answering the last frame.
     ///
     /// A local PTY repaints asynchronously after a resize, and that repaint
-    /// can move the cursor under a guess typed before it lands. Nothing is
-    /// typed here until the screen has been still across a frame.
+    /// can move the cursor under a guess typed before it lands. The resize
+    /// relay also debounces for 80ms before it reaches the PTY, so the screen
+    /// must stay still for longer than that debounce before a test types.
     fn settle(&mut self, tab_id: usize) {
         let model = self.model(tab_id);
+        #[cfg(not(windows))]
+        {
+            let ready_deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                self.visual.run_until_parked();
+                let snapshot = model.snapshot();
+                let ready = snapshot.rows().iter().any(|row| {
+                    row.cells()
+                        .iter()
+                        .map(|cell| cell.ch)
+                        .collect::<String>()
+                        .contains("READY")
+                });
+                if ready {
+                    break;
+                }
+                assert!(
+                    Instant::now() < ready_deadline,
+                    "the non-echoing child never finished disabling PTY echo"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         let mut quiet = 0;
-        for _ in 0..100 {
+        let mut stable_since = Instant::now();
+        for _ in 0..400 {
             let version = model.content_version();
             std::thread::sleep(Duration::from_millis(5));
             self.visual.run_until_parked();
-            quiet = if model.content_version() == version {
-                quiet + 1
+            if model.content_version() == version {
+                quiet += 1;
             } else {
-                0
-            };
-            if quiet == QUIET_CHECKS {
+                quiet = 0;
+                stable_since = Instant::now();
+            }
+            if quiet >= QUIET_CHECKS && stable_since.elapsed() >= Duration::from_millis(200) {
                 return;
             }
         }
