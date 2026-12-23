@@ -74,6 +74,16 @@ struct Harness<'a> {
     visual: &'a mut VisualTestContext,
 }
 
+impl Drop for Harness<'_> {
+    fn drop(&mut self) {
+        let visual = &mut *self.visual;
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        let _ = gpui_kit::AppContext::update_window(visual, handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
 fn harness<'a>(cx: &'a mut TestAppContext, config: AppConfig) -> Harness<'a> {
     let mut runtime = test_runtime();
     let events = std::mem::replace(
@@ -137,15 +147,33 @@ impl Harness<'_> {
         self.render();
     }
 
-    /// Waits for the shell's first draw, so its prompt cannot land in the
-    /// middle of a transcript a test writes.
+    /// Waits for the shell's first draw and then until its PTY has stopped
+    /// repainting, so neither its prompt nor a late resize repaint can land in
+    /// the middle of a transcript a test writes.
     fn settle(&mut self) {
         let model = self.model(self.tab());
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(5);
         while model.buffer_text().trim().is_empty() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(5));
             self.pump();
         }
+        let mut quiet = 0;
+        let mut stable_since = Instant::now();
+        for _ in 0..400 {
+            let version = model.content_version();
+            std::thread::sleep(Duration::from_millis(5));
+            self.pump();
+            if model.content_version() == version {
+                quiet += 1;
+            } else {
+                quiet = 0;
+                stable_since = Instant::now();
+            }
+            if quiet >= 4 && stable_since.elapsed() >= Duration::from_millis(200) {
+                return;
+            }
+        }
+        panic!("the local shell never stopped repainting");
     }
 
     /// Writes output the way the shell's marks would arrive.
@@ -408,6 +436,10 @@ fn command_navigation_jumps_between_prompts_and_yields_without_one(cx: &mut Test
     // The bundled ConPTY on Windows marks the prompt it draws for `cmd.exe`
     // itself, so the transcript starts from no known prompt on every platform.
     model.clear_history();
+    // Reset the mark tracker after the transcript is cleared so no prompt mark
+    // that arrived with the shell's startup survives into the assertion.
+    model.set_command_marks_enabled(false);
+    model.set_command_marks_enabled(true);
     assert!(
         !harness.update(|prototype, _, cx| prototype.scroll_to_previous_command(tab, cx)),
         "without a prompt the chord stays with the shell"

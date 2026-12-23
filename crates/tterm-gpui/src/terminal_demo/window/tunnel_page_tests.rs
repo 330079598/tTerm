@@ -374,16 +374,20 @@ fn settled_outputs(models: &[&Terminal]) -> Vec<String> {
     }
 }
 
-/// The saved workspace with the local tabs' titles blanked out. An automatic
-/// title follows the directory the shell's process is in, which can change
-/// between two reads for reasons the page does not control; everything else
-/// must stay byte-for-byte the same.
+/// The saved workspace with the local tabs' titles and working directories
+/// blanked out. An automatic title and its saved cwd follow the directory the
+/// shell's process is in, which can change between two reads for reasons the
+/// page does not control; everything else must stay byte-for-byte the same.
 fn without_local_titles(
     mut snapshot: Option<tterm_core::session_restore::workspace::WorkspaceSnapshot>,
 ) -> Option<tterm_core::session_restore::workspace::WorkspaceSnapshot> {
     if let Some(snapshot) = &mut snapshot {
         for tab in &mut snapshot.tabs {
             tab.set_title(String::new());
+            if let Some(mut connection) = tab.connection.clone() {
+                connection.set_cwd(None);
+                tab.set_connection(Some(connection));
+            }
         }
     }
     snapshot

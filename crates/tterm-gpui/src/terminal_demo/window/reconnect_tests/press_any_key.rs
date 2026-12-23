@@ -5,6 +5,7 @@
 //! banners land in the terminal model the pane draws.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, KeyDownEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
@@ -187,6 +188,32 @@ fn trimmed_row(model: &Terminal, line: usize) -> String {
 fn cursor_row(model: &Terminal) -> Option<usize> {
     let snapshot = model.snapshot();
     snapshot.screen_row(snapshot.cursor().point.line)
+}
+
+/// Waits until the quiet child's PTY has stopped repainting.
+///
+/// On Windows the bundled ConPTY repaints shortly after startup and after the
+/// 80ms resize debounce, and a late repaint moves the cursor the banner
+/// assertions read. Four unchanged 5ms polls and 200ms without a content
+/// change clear both.
+fn settle_quiet_pty(model: &Terminal, visual: &mut VisualTestContext) {
+    let mut quiet = 0;
+    let mut stable_since = Instant::now();
+    for _ in 0..400 {
+        let version = model.content_version();
+        std::thread::sleep(Duration::from_millis(5));
+        visual.run_until_parked();
+        if model.content_version() == version {
+            quiet += 1;
+        } else {
+            quiet = 0;
+            stable_since = Instant::now();
+        }
+        if quiet >= 4 && stable_since.elapsed() >= Duration::from_millis(200) {
+            return;
+        }
+    }
+    panic!("the quiet PTY never stopped repainting");
 }
 
 /// Switches the window's locale entity to `language`.
@@ -570,10 +597,11 @@ fn a_closed_banner_after_a_newline_needs_no_leading_blank_line(cx: &mut TestAppC
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
             let nonce = scoped(visual, &root, 1).session_nonce();
+            let model = model(visual, &root, 1);
+            settle_quiet_pty(&model, visual);
             dispatch(visual, &root, &services, 1, output(nonce, "logout\r\n"));
             dispatch(visual, &root, &services, 1, exit(None));
 
-            let model = model(visual, &root, 1);
             let logout = rows_containing(&model, "logout");
             let disconnected = rows_containing(&model, "user@127.0.0.1:1: connection disconnected");
             assert_eq!(logout.len(), 1, "the logout line was drawn once");
@@ -607,10 +635,11 @@ fn a_closed_banner_after_a_prompt_moves_to_the_next_line(cx: &mut TestAppContext
         |root, visual, services| {
             mark_ssh(visual, &root, 1, ssh_options(None));
             let nonce = scoped(visual, &root, 1).session_nonce();
+            let model = model(visual, &root, 1);
+            settle_quiet_pty(&model, visual);
             dispatch(visual, &root, &services, 1, output(nonce, "user@host:~$ "));
             dispatch(visual, &root, &services, 1, exit(None));
 
-            let model = model(visual, &root, 1);
             let prompt = rows_containing(&model, "user@host:~$");
             let disconnected = rows_containing(&model, "user@127.0.0.1:1: connection disconnected");
             assert_eq!(prompt.len(), 1, "the prompt line was drawn once");

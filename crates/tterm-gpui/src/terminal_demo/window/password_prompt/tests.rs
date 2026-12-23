@@ -50,6 +50,9 @@ use crate::terminal_demo::test_support::quiet_child;
 
 const SUDO_PROMPT: &str = "[sudo] password for alice:";
 
+/// How many consecutive quiet polls a local PTY must show before a test writes.
+const QUIET_PTY_CHECKS: usize = 4;
+
 // ---------------------------------------------------------------------------
 // Layout
 // ---------------------------------------------------------------------------
@@ -834,7 +837,44 @@ fn open_workspace(
 fn open_quiet_workspace(
     cx: &mut TestAppContext,
 ) -> (GpuiRuntime, WindowRoot<Prototype>, &mut VisualTestContext) {
-    open_workspace_with(cx, quiet_child())
+    let (runtime, root, visual) = open_workspace_with(cx, quiet_child());
+    settle_quiet_pty(&root, visual);
+    (runtime, root, visual)
+}
+
+/// Waits until the quiet child's PTY has stopped repainting.
+///
+/// On Windows the bundled ConPTY repaints shortly after startup and after the
+/// 80ms resize debounce, and a late repaint can move the cursor under a test.
+/// Four unchanged 5ms polls and 200ms without a content-version change clear
+/// both.
+fn settle_quiet_pty(root: &Entity<Prototype>, visual: &mut VisualTestContext) {
+    let model = visual.update(|_, cx| {
+        root.read(cx)
+            .tabs
+            .get(1)
+            .and_then(|tab| tab.binding.as_ref())
+            .and_then(|binding| binding.session())
+            .expect("the quiet tab has a live session")
+            .model()
+    });
+    let mut quiet = 0;
+    let mut stable_since = Instant::now();
+    for _ in 0..400 {
+        let version = model.content_version();
+        std::thread::sleep(Duration::from_millis(5));
+        visual.run_until_parked();
+        if model.content_version() == version {
+            quiet += 1;
+        } else {
+            quiet = 0;
+            stable_since = Instant::now();
+        }
+        if quiet >= QUIET_PTY_CHECKS && stable_since.elapsed() >= Duration::from_millis(200) {
+            return;
+        }
+    }
+    panic!("the quiet PTY never stopped repainting");
 }
 
 fn open_workspace_with(
