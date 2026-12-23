@@ -70,6 +70,16 @@ struct Harness<'a> {
     _runtime: GpuiRuntime,
 }
 
+impl Drop for Harness<'_> {
+    fn drop(&mut self) {
+        let visual = &mut *self.visual;
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        let _ = gpui_kit::AppContext::update_window(visual, handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
 fn harness<'a>(cx: &'a mut TestAppContext, connection: PtyConnectionOptions) -> Harness<'a> {
     let mut runtime = test_runtime();
     let events = std::mem::replace(

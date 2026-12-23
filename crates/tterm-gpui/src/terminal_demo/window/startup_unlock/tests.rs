@@ -110,6 +110,16 @@ struct Harness<'a> {
     tunnels: Arc<AtomicUsize>,
 }
 
+impl Drop for Harness<'_> {
+    fn drop(&mut self) {
+        let visual = &mut *self.visual;
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        let _ = gpui_kit::AppContext::update_window(visual, handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
 impl<'a> Harness<'a> {
     fn new(cx: &'a mut TestAppContext, vault: Arc<SpyVault>, profile_id: &str) -> Self {
         seed_ssh_profile(profile_id);

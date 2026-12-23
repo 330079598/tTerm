@@ -779,22 +779,68 @@ fn shell() -> CommandSpec {
     }
 }
 
+/// Closes a test window when the owning value drops, even on a panic.
+struct WindowGuard {
+    cx: TestAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+}
+
+impl WindowGuard {
+    fn new(visual: &VisualTestContext) -> Self {
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        Self {
+            cx: visual.cx.clone(),
+            handle,
+        }
+    }
+}
+
+impl Drop for WindowGuard {
+    fn drop(&mut self) {
+        let _ = gpui_kit::AppContext::update_window(&mut self.cx, self.handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
+struct WindowRoot<T: 'static> {
+    root: Entity<T>,
+    _guard: WindowGuard,
+}
+
+impl<T: 'static> WindowRoot<T> {
+    fn new(root: Entity<T>, visual: &VisualTestContext) -> Self {
+        Self {
+            root,
+            _guard: WindowGuard::new(visual),
+        }
+    }
+}
+
+impl<T: 'static> std::ops::Deref for WindowRoot<T> {
+    type Target = Entity<T>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.root
+    }
+}
+
 fn open_workspace(
     cx: &mut TestAppContext,
-) -> (GpuiRuntime, Entity<Prototype>, &mut VisualTestContext) {
+) -> (GpuiRuntime, WindowRoot<Prototype>, &mut VisualTestContext) {
     open_workspace_with(cx, shell())
 }
 
 fn open_quiet_workspace(
     cx: &mut TestAppContext,
-) -> (GpuiRuntime, Entity<Prototype>, &mut VisualTestContext) {
+) -> (GpuiRuntime, WindowRoot<Prototype>, &mut VisualTestContext) {
     open_workspace_with(cx, quiet_child())
 }
 
 fn open_workspace_with(
     cx: &mut TestAppContext,
     command: CommandSpec,
-) -> (GpuiRuntime, Entity<Prototype>, &mut VisualTestContext) {
+) -> (GpuiRuntime, WindowRoot<Prototype>, &mut VisualTestContext) {
     let mut runtime = test_runtime();
     let events = std::mem::replace(
         &mut runtime.events,
@@ -812,7 +858,7 @@ fn open_workspace_with(
         root.update(cx, |workspace, cx| workspace.select_tab(1, window, cx));
     });
     render(visual);
-    (runtime, root, visual)
+    (runtime, WindowRoot::new(root, &*visual), visual)
 }
 
 fn render(visual: &mut VisualTestContext) {
@@ -1336,11 +1382,12 @@ impl gpui_kit::Render for FeedbackProbe {
 
 fn probe_bounds(cx: &mut TestAppContext, layout: FeedbackLayout, caps_lock: bool) -> (bool, bool) {
     let cursor = box_at(24, 360.0);
-    let (_, visual) = cx.add_window_view(|_, _| FeedbackProbe {
+    let (root, visual) = cx.add_window_view(|_, _| FeedbackProbe {
         cursor,
         layout,
         caps_lock,
     });
+    let _root = WindowRoot::new(root, &*visual);
     visual.update(|window, cx| window.render_frame(cx));
     (
         visual.debug_bounds("password-feedback-caps-lock").is_some()
@@ -1502,6 +1549,7 @@ fn live_backend_resolves_prompt_from_gpui_executor(cx: &mut TestAppContext) {
     let (root, visual) = cx.add_window_view(|_, cx| {
         make_workspace_with(&runtime, events, shell(), AppConfig::default(), cx)
     });
+    let root = WindowRoot::new(root, &*visual);
     visual.update(|window, cx| {
         root.update(cx, |workspace, cx| workspace.select_tab(1, window, cx));
     });

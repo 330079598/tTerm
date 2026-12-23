@@ -32,12 +32,11 @@ impl Session {
         if let Ok(mut queue) = self.queue.lock() {
             queue.take();
         }
-        if let Ok(mut parser) = self.parser.lock()
-            && let Some(parser) = parser.take()
-        {
-            std::thread::spawn(move || {
-                let _ = parser.join();
-            });
+        if let Ok(mut parser) = self.parser.lock() {
+            // Dropping the queue sender above disconnects the parser loop, so
+            // the parser thread exits on its own. Detaching the handle avoids
+            // spawning another OS thread just to join it from the UI thread.
+            let _ = parser.take();
         }
     }
 }

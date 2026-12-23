@@ -51,6 +51,16 @@ pub(super) struct Harness<'a> {
     pub(super) visual: &'a mut VisualTestContext,
 }
 
+impl Drop for Harness<'_> {
+    fn drop(&mut self) {
+        let visual = &mut *self.visual;
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        let _ = gpui_kit::AppContext::update_window(visual, handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
 pub(super) fn harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
     open(cx, test_runtime())
 }

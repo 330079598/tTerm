@@ -283,15 +283,62 @@ impl OpenTargets for RecordingOpen {
     }
 }
 
+/// Closes a test window when the owning value drops, even on a panic.
+struct WindowGuard {
+    cx: TestAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+}
+
+impl WindowGuard {
+    fn new(visual: &VisualTestContext) -> Self {
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        Self {
+            cx: visual.cx.clone(),
+            handle,
+        }
+    }
+}
+
+impl Drop for WindowGuard {
+    fn drop(&mut self) {
+        let _ = gpui_kit::AppContext::update_window(&mut self.cx, self.handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
+struct WindowRoot<T: 'static> {
+    root: Entity<T>,
+    _guard: WindowGuard,
+}
+
+impl<T: 'static> WindowRoot<T> {
+    fn new(root: Entity<T>, visual: &VisualTestContext) -> Self {
+        Self {
+            root,
+            _guard: WindowGuard::new(visual),
+        }
+    }
+}
+
+impl<T: 'static> std::ops::Deref for WindowRoot<T> {
+    type Target = Entity<T>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.root
+    }
+}
+
 fn show(
     cx: &mut TestAppContext,
     failure: StartupFailure,
     open: Arc<dyn OpenTargets>,
     relaunch: Arc<dyn Fn() -> Result<(), String>>,
-) -> (Entity<StartupErrorView>, &mut VisualTestContext) {
-    cx.add_window_view(|_, _| {
+) -> (WindowRoot<StartupErrorView>, &mut VisualTestContext) {
+    let (root, visual) = cx.add_window_view(|_, _| {
         StartupErrorView::with_relaunch(failure, StartupErrorText::english(), DARK, open, relaunch)
-    })
+    });
+    (WindowRoot::new(root, &*visual), visual)
 }
 
 fn render(visual: &mut VisualTestContext) {
@@ -343,7 +390,7 @@ fn every_failure_kind_renders_its_guidance_and_message(cx: &mut TestAppContext) 
     for kind in KINDS {
         let failure = failure(kind);
         let text = StartupErrorText::english();
-        let (_, visual) = show(
+        let (_view, visual) = show(
             cx,
             failure.clone(),
             Arc::new(RecordingOpen::recording()),
@@ -380,7 +427,7 @@ fn a_failure_without_folders_hides_the_open_button(cx: &mut TestAppContext) {
     let mut failure = failure(StartupFailureKind::ConfigDir);
     failure.data_dir = None;
     failure.log_dir = None;
-    let (_, visual) = show(
+    let (_view, visual) = show(
         cx,
         failure,
         Arc::new(RecordingOpen::recording()),
@@ -403,7 +450,7 @@ fn opening_the_data_folder_uses_the_platform_opener(cx: &mut TestAppContext) {
         .expect("the failure has a data folder");
     let open = Arc::new(RecordingOpen::recording());
     let opened = open.opened();
-    let (_, visual) = show(cx, failure, open, Arc::new(|| Ok(())));
+    let (_view, visual) = show(cx, failure, open, Arc::new(|| Ok(())));
     render(visual);
 
     visual.update(|window, cx| window.click(OPEN_DATA_ID, cx));
@@ -506,7 +553,7 @@ fn quit_ends_the_application_cleanly(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn closing_the_error_window_is_clean(cx: &mut TestAppContext) {
-    let (_, visual) = show(
+    let (_view, visual) = show(
         cx,
         failure(StartupFailureKind::ConfigDir),
         Arc::new(RecordingOpen::recording()),
@@ -580,6 +627,16 @@ struct WorkspaceHarness<'a> {
     _root: Entity<gpui_kit::base::Root>,
     workspace: Entity<Prototype>,
     visual: &'a mut VisualTestContext,
+}
+
+impl Drop for WorkspaceHarness<'_> {
+    fn drop(&mut self) {
+        let visual = &mut *self.visual;
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        let _ = gpui_kit::AppContext::update_window(visual, handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
 }
 
 impl<'a> WorkspaceHarness<'a> {

@@ -269,11 +269,57 @@ fn make_workspace(
     )
 }
 
+/// Closes a test window when the owning value drops, even on a panic.
+struct WindowGuard {
+    cx: TestAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+}
+
+impl WindowGuard {
+    fn new(visual: &VisualTestContext) -> Self {
+        let handle = gpui_kit::VisualContext::window_handle(visual);
+        Self {
+            cx: visual.cx.clone(),
+            handle,
+        }
+    }
+}
+
+impl Drop for WindowGuard {
+    fn drop(&mut self) {
+        let _ = gpui_kit::AppContext::update_window(&mut self.cx, self.handle, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
+
+struct WindowRoot<T: 'static> {
+    root: Entity<T>,
+    _guard: WindowGuard,
+}
+
+impl<T: 'static> WindowRoot<T> {
+    fn new(root: Entity<T>, visual: &VisualTestContext) -> Self {
+        Self {
+            root,
+            _guard: WindowGuard::new(visual),
+        }
+    }
+}
+
+impl<T: 'static> std::ops::Deref for WindowRoot<T> {
+    type Target = Entity<T>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.root
+    }
+}
+
 fn open_window<'a>(
     cx: &'a mut TestAppContext,
     runtime: &mut GpuiRuntime,
     config: AppConfig,
-) -> (Entity<Prototype>, &'a mut VisualTestContext) {
+) -> (WindowRoot<Prototype>, &'a mut VisualTestContext) {
     let core_events = std::mem::replace(
         &mut runtime.events,
         tokio::sync::mpsc::unbounded_channel().1,
@@ -283,7 +329,9 @@ fn open_window<'a>(
         gpui_kit::init(cx);
         tterm_terminal_view::view::bind_keys(cx);
     });
-    cx.add_window_view(|_, cx| make_workspace(runtime, core_events, config, cx))
+    let (root, visual) =
+        cx.add_window_view(|_, cx| make_workspace(runtime, core_events, config, cx));
+    (WindowRoot::new(root, &*visual), visual)
 }
 
 fn pump(visual: &mut VisualTestContext) {
