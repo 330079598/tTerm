@@ -22,6 +22,10 @@ struct StoredBase {
     /// The revision history of the remote file the base equals.
     #[serde(default)]
     history: Vec<String>,
+    /// The categories this device merged and applied when the base was saved.
+    /// Absent in bases saved before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied: Option<Vec<String>>,
 }
 
 pub(crate) struct SyncBase {
@@ -29,6 +33,8 @@ pub(crate) struct SyncBase {
     pub kdf: Option<KdfSpec>,
     pub history: Vec<String>,
     pub etag: Option<String>,
+    /// The categories this device merged and applied when the base was saved.
+    pub applied: Option<Vec<String>>,
 }
 
 impl SyncBase {
@@ -77,6 +83,7 @@ pub(crate) fn load(
         kdf: stored.kdf,
         history: stored.history,
         etag,
+        applied: stored.applied,
     }))
 }
 
@@ -92,6 +99,7 @@ pub(crate) fn save(
             collections: base.collections.clone(),
             kdf: base.kdf.clone(),
             history: base.history.clone(),
+            applied: base.applied.clone(),
         })
         .map_err(|error| format!("Failed to serialize sync state: {error}"))?,
     );

@@ -6,6 +6,9 @@ use crate::ssh::secret_store::{
     crypto::SecretKey as DataKey, store::get_secret, store::put_secret,
 };
 use crate::ssh::store::KnownHostRecord;
+use crate::sync::category_merge::{
+    MergeInput, merge_all, merge_with_handoff, normalize_lenient, pinned_only_unpinned,
+};
 use crate::sync::collapsed_tabs::{
     COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT, CollapsedTabsSyncScope,
 };
@@ -43,6 +46,8 @@ struct Device {
     database: Database,
     key: DataKey,
     base: Option<(Collections, Vec<String>)>,
+    /// The categories merged when `base` was saved.
+    applied: Option<Vec<String>>,
     /// The base when syncing through a real server.
     live_base: Option<state::SyncBase>,
     categories: Vec<&'static str>,
@@ -54,6 +59,7 @@ impl Device {
             database: Database::open_in_memory().unwrap(),
             key: DataKey::generate(),
             base: None,
+            applied: None,
             live_base: None,
             categories: CATEGORIES.to_vec(),
         }
@@ -76,6 +82,12 @@ impl Device {
         let changed = self.apply(&merged);
         *remote = Some((merged.clone(), history.clone()));
         self.base = Some((merged, history));
+        self.applied = Some(
+            self.categories
+                .iter()
+                .map(|category| category.to_string())
+                .collect(),
+        );
         changed
     }
 
@@ -93,12 +105,19 @@ impl Device {
                 )
             })
             .map(|(base, _)| normalize_lenient(base, &self.categories));
-        let merged = merge_all(
-            &self.categories,
-            base.as_ref(),
-            &local,
-            remote.map(|(c, _)| c),
-        );
+        let local_unpinned = self
+            .database
+            .read(|connection| pinned_only_unpinned(connection, &self.categories))
+            .unwrap();
+        let merged = merge_with_handoff(MergeInput {
+            categories: &self.categories,
+            base: base.as_ref(),
+            local: &local,
+            remote: remote.map(|(c, _)| c),
+            applied: self.base.as_ref().map(|_| self.applied.as_deref()),
+            local_unpinned: local_unpinned.as_ref(),
+        })
+        .unwrap();
         let mut history = remote
             .map(|(_, history)| history.clone())
             .unwrap_or_default();
@@ -113,12 +132,19 @@ impl Device {
             .live_base
             .as_ref()
             .map(|base| normalize_lenient(&base.collections, &self.categories));
+        let local_unpinned = self
+            .database
+            .read(|connection| pinned_only_unpinned(connection, &self.categories))
+            .unwrap();
         let exchanged = exchange(
             remote,
-            &self.categories,
-            &local,
-            self.live_base.as_ref(),
-            base_normalized.as_ref(),
+            ExchangeInput {
+                categories: &self.categories,
+                local: &local,
+                base: self.live_base.as_ref(),
+                base_normalized: base_normalized.as_ref(),
+                local_unpinned: local_unpinned.as_ref(),
+            },
         )
         .await
         .unwrap();
@@ -128,6 +154,7 @@ impl Device {
             kdf: exchanged.agreed.kdf.clone(),
             history: exchanged.agreed.history.clone(),
             etag: exchanged.agreed.etag.clone(),
+            applied: exchanged.agreed.applied.clone(),
         });
         exchanged
     }
@@ -1153,7 +1180,7 @@ fn all_scope_syncs_both_sections_and_preserves_local_content_keys() {
 }
 
 #[test]
-fn pinned_set_wins_when_both_collections_have_the_same_id() {
+fn newer_unpinned_slice_wins_when_both_collections_have_the_same_id() {
     let all = [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT];
     let pinned = Device::new().with_categories(&all);
     let recent = Device::new().with_categories(&all);
@@ -1176,10 +1203,10 @@ fn pinned_set_wins_when_both_collections_have_the_same_id() {
         .unwrap();
     assert_eq!(sets.len(), 1);
     assert_eq!(sets[0].id, "race");
-    assert!(sets[0].pinned);
-    assert_eq!(sets[0].collapsed_at, 1);
+    assert!(!sets[0].pinned);
+    assert_eq!(sets[0].collapsed_at, 99);
     assert_eq!(sets[0].groups[0].content_keys, [None]);
-    assert!(target.collapsed()[0].pinned);
+    assert!(!target.collapsed()[0].pinned);
 }
 
 #[test]
@@ -1219,6 +1246,228 @@ fn switching_back_to_pinned_keeps_the_other_devices_unpinned_sets() {
     assert!(a.collapsed().iter().any(|set| set.id == "recent"));
     a.sync(&mut remote);
     assert!(remote.as_ref().unwrap().0[COLLAPSED_TABS_RECENT].contains_key("recent"));
+}
+
+fn set_of(device: &Device, id: &str) -> CollapsedSet {
+    device
+        .collapsed()
+        .into_iter()
+        .find(|set| set.id == id)
+        .unwrap_or_else(|| panic!("collapsed set {id} is missing"))
+}
+
+fn replace_set(device: &Device, next: CollapsedSet) {
+    let sets = device
+        .collapsed()
+        .into_iter()
+        .map(|set| if set.id == next.id { next.clone() } else { set })
+        .collect::<Vec<_>>();
+    device.save_collapsed(&sets);
+}
+
+#[test]
+fn unpinning_under_pinned_scope_keeps_the_set_on_other_devices() {
+    let mut remote = None;
+    let pinned = [COLLAPSED_TABS_PINNED];
+    let all = [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT];
+    let mut a = Device::new().with_categories(&pinned);
+    let mut b = Device::new().with_categories(&pinned);
+    let mut c = Device::new().with_categories(&all);
+    a.save_collapsed(&[collapsed_set("s", true, 10, "a-key", "/work/s")]);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+    c.sync(&mut remote);
+
+    let mut unpinned = set_of(&a, "s");
+    unpinned.pinned = false;
+    unpinned.updated_at = Some(20);
+    replace_set(&a, unpinned);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+    c.sync(&mut remote);
+
+    for device in [&a, &b, &c] {
+        let set = set_of(device, "s");
+        assert!(!set.pinned, "the set stays, unpinned");
+    }
+    assert_eq!(set_of(&b, "s").groups[0].content_keys, [None]);
+
+    // Deleting a pinned set still deletes it everywhere.
+    let mut pinned_again = set_of(&a, "s");
+    pinned_again.pinned = true;
+    pinned_again.updated_at = Some(30);
+    replace_set(&a, pinned_again);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+    assert!(set_of(&b, "s").pinned);
+    a.save_collapsed(&[]);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+    assert!(b.collapsed().is_empty());
+}
+
+#[test]
+fn enabling_collapsed_sync_later_keeps_other_devices_sets() {
+    let mut remote = None;
+    let pinned = [COLLAPSED_TABS_PINNED];
+    let all = [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT];
+    let mut a = Device::new().with_categories(&all);
+    let mut b = Device::new().with_categories(&pinned);
+    let mut c = Device::new().with_categories(&[PROFILES]);
+    a.save_collapsed(&[
+        collapsed_set("p", true, 10, "p-key", "/work/p"),
+        collapsed_set("r", false, 20, "r-key", "/work/r"),
+    ]);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+    c.sync(&mut remote);
+
+    b.categories = all.to_vec();
+    b.sync(&mut remote);
+    c.categories = all.to_vec();
+    c.sync(&mut remote);
+    a.sync(&mut remote);
+
+    for device in [&a, &b, &c] {
+        assert!(set_of(device, "p").pinned);
+        assert!(!set_of(device, "r").pinned);
+    }
+}
+
+#[test]
+fn pinning_a_whole_set_elsewhere_keeps_unsynced_sibling_groups() {
+    let mut remote = None;
+    let pinned = [COLLAPSED_TABS_PINNED];
+    let mut a = Device::new().with_categories(&pinned);
+    let mut b = Device::new().with_categories(&pinned);
+    a.save_collapsed(&[mixed_collapsed_set(
+        "mixed",
+        false,
+        10,
+        &[("one", true, "/work/one"), ("two", false, "/work/two")],
+    )]);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+    assert_eq!(set_of(&b, "mixed").groups.len(), 1);
+
+    let mut whole = set_of(&b, "mixed");
+    whole.pinned = true;
+    whole.groups[0].pinned = false;
+    whole.updated_at = Some(20);
+    replace_set(&b, whole);
+    b.sync(&mut remote);
+    a.sync(&mut remote);
+
+    let set = set_of(&a, "mixed");
+    assert!(set.pinned);
+    let ids = set
+        .groups
+        .iter()
+        .map(|group| group.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["one", "two"]);
+    assert_eq!(set.groups[1].content_keys, [Some("key-two".to_string())]);
+}
+
+#[test]
+fn sync_keeps_local_agent_resume_state() {
+    let mut remote = None;
+    let all = [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT];
+    let mut a = Device::new().with_categories(&all);
+    let mut b = Device::new().with_categories(&all);
+    a.save_collapsed(&[collapsed_set("s", true, 10, "a-key", "/work/s")]);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+
+    let mut renamed = set_of(&b, "s");
+    renamed.name = Some("Renamed".to_string());
+    renamed.updated_at = Some(20);
+    replace_set(&b, renamed);
+    b.sync(&mut remote);
+    assert_eq!(a.sync(&mut remote), [COLLAPSED_TABS_PINNED]);
+
+    let set = set_of(&a, "s");
+    assert_eq!(set.name.as_deref(), Some("Renamed"));
+    let connection = set.groups[0].tabs[0]
+        .connection()
+        .expect("the tab keeps its connection");
+    assert_eq!(
+        connection.get("agentResume"),
+        Some(&json!({ "sessionId": "agent-session" }))
+    );
+    assert_eq!(set.groups[0].content_keys, [Some("a-key".to_string())]);
+}
+
+#[test]
+fn mixed_set_keeps_its_order_and_a_cleared_name() {
+    let mut remote = None;
+    let all = [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT];
+    let mut a = Device::new().with_categories(&all);
+    let mut b = Device::new().with_categories(&all);
+    let mut set = mixed_collapsed_set(
+        "mixed",
+        false,
+        10,
+        &[
+            ("first", false, "/work/first"),
+            ("second", true, "/work/second"),
+            ("third", false, "/work/third"),
+        ],
+    );
+    set.name = Some("Old".to_string());
+    a.save_collapsed(&[set]);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+
+    let ids = |device: &Device| {
+        set_of(device, "mixed")
+            .groups
+            .iter()
+            .map(|group| group.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&b), ["first", "second", "third"]);
+
+    let mut cleared = set_of(&b, "mixed");
+    cleared.name = None;
+    cleared.updated_at = Some(20);
+    replace_set(&b, cleared);
+    b.sync(&mut remote);
+    a.sync(&mut remote);
+    for device in [&a, &b] {
+        assert_eq!(set_of(device, "mixed").name, None);
+        assert_eq!(ids(device), ["first", "second", "third"]);
+    }
+    assert!(a.sync(&mut remote).is_empty());
+}
+
+#[test]
+fn a_newer_unpin_beats_a_concurrent_edit_of_the_pinned_set() {
+    let mut remote = None;
+    let all = [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT];
+    let mut a = Device::new().with_categories(&all);
+    let mut b = Device::new().with_categories(&all);
+    a.save_collapsed(&[collapsed_set("s", true, 10, "a-key", "/work/s")]);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+
+    let mut edited = set_of(&b, "s");
+    edited.name = Some("Edited".to_string());
+    edited.updated_at = Some(15);
+    replace_set(&b, edited);
+    b.sync(&mut remote);
+
+    let mut unpinned = set_of(&a, "s");
+    unpinned.pinned = false;
+    unpinned.updated_at = Some(20);
+    replace_set(&a, unpinned);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+    a.sync(&mut remote);
+
+    for device in [&a, &b] {
+        assert!(!set_of(device, "s").pinned);
+    }
 }
 
 #[test]

@@ -42,6 +42,16 @@ impl ClosedTab {
     pub fn tab_type(&self) -> Option<TabType> {
         serde_json::from_value(self.field("type")?.clone()).ok()
     }
+
+    /// The connection object of this snapshot, when it has one.
+    pub(crate) fn connection(&self) -> Option<&Map<String, Value>> {
+        self.0.get("connection").and_then(Value::as_object)
+    }
+
+    /// The connection object of this snapshot, for device-local fields.
+    pub(crate) fn connection_mut(&mut self) -> Option<&mut Map<String, Value>> {
+        self.0.get_mut("connection").and_then(Value::as_object_mut)
+    }
 }
 
 /// One closing and the group or pane position it can be reopened at.

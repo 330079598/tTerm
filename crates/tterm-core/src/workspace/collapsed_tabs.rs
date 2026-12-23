@@ -305,8 +305,8 @@ pub fn rename_collapsed_set(
 }
 
 /// The sets without the unpinned items, keeping pinned sets whole and pinned
-/// groups inside unpinned sets.
-pub fn clear_unpinned_collapsed_sets(sets: &[CollapsedSet]) -> Vec<CollapsedSet> {
+/// groups inside unpinned sets. A set that loses groups records `now`.
+pub fn clear_unpinned_collapsed_sets(sets: &[CollapsedSet], now: i64) -> Vec<CollapsedSet> {
     sets.iter()
         .filter_map(|set| {
             if set.pinned {
@@ -322,6 +322,9 @@ pub fn clear_unpinned_collapsed_sets(sets: &[CollapsedSet]) -> Vec<CollapsedSet>
                 return None;
             }
             let mut next = set.clone();
+            if groups.len() != set.groups.len() {
+                next.updated_at = Some(now);
+            }
             next.groups = groups;
             Some(next)
         })
@@ -376,16 +379,19 @@ pub fn remove_collapsed_group(
     sets: &[CollapsedSet],
     set_id: &str,
     group_id: &str,
+    now: i64,
 ) -> Vec<CollapsedSet> {
-    remove_collapsed_groups(sets, set_id, &[group_id.to_owned()])
+    remove_collapsed_groups(sets, set_id, &[group_id.to_owned()], now)
 }
 
 /// The sets without the groups of `set_id` named in `group_ids`; a set left
-/// empty goes too.
+/// empty goes too. A set that loses groups records `now`, so a concurrent
+/// edit on another device does not bring the removed groups back.
 pub fn remove_collapsed_groups(
     sets: &[CollapsedSet],
     set_id: &str,
     group_ids: &[String],
+    now: i64,
 ) -> Vec<CollapsedSet> {
     sets.iter()
         .filter_map(|set| {
@@ -402,6 +408,9 @@ pub fn remove_collapsed_groups(
                 return None;
             }
             let mut kept = set.clone();
+            if groups.len() != set.groups.len() {
+                kept.updated_at = Some(now);
+            }
             kept.groups = groups;
             Some(kept)
         })

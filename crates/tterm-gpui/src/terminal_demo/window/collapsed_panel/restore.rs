@@ -55,7 +55,11 @@ impl Prototype {
         let keys = content_keys_of(std::slice::from_ref(&group));
         if !pinned {
             self.ui.collapsed_tabs.view.update(cx, |view, cx| {
-                view.set_sets(remove_collapsed_group(view.sets(), &set_id, &group.id), cx);
+                let now = chrono::Utc::now().timestamp_millis();
+                view.set_sets(
+                    remove_collapsed_group(view.sets(), &set_id, &group.id, now),
+                    cx,
+                );
             });
         }
         self.read_collapsed_content(keys, vec![group], pinned, !pinned, window, cx);
@@ -117,7 +121,12 @@ impl Prototype {
         }
         self.ui.collapsed_tabs.view.update(cx, |view, cx| {
             view.set_sets(
-                remove_collapsed_groups(view.sets(), &set.id, &unpinned_ids),
+                remove_collapsed_groups(
+                    view.sets(),
+                    &set.id,
+                    &unpinned_ids,
+                    chrono::Utc::now().timestamp_millis(),
+                ),
                 cx,
             );
         });

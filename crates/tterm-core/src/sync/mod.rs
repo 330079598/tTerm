@@ -8,6 +8,7 @@
 //! writes the result locally together with the new base.
 
 pub mod categories;
+mod category_merge;
 pub mod collapsed_tabs;
 mod document;
 pub mod merge;
@@ -19,10 +20,13 @@ use crate::backup::webdav::{Fetched, Stored, WebDavClient};
 use crate::core::blocking::run_blocking;
 use crate::db::meta;
 use crate::ssh::secret_store::types::SecretStoreState;
+use crate::sync::category_merge::{
+    MergeInput, merge_with_handoff, normalize_lenient, pinned_only_unpinned,
+};
 use crate::sync::document::Collections;
 use crate::sync::document::MAX_DOCUMENT_SIZE;
 use crate::sync::document::SYNC_FILE_NAME;
-use crate::sync::merge::{merge_collection, same_data};
+use crate::sync::merge::same_data;
 use crate::sync::snapshot::PROFILE_GROUPS;
 use crate::sync::snapshot::PROFILES;
 use crate::sync::snapshot::SERIAL_SENDS;
@@ -136,7 +140,7 @@ async fn sync(
     let Some(target) = crate::backup::remote::sync_target(app_version, secret_state).await? else {
         return Ok(SyncOutcome::skipped("disabled"));
     };
-    let (categories, local, base) = {
+    let (categories, local, base, local_unpinned) = {
         let data_key = data_key.clone();
         let target_key = target.key.clone();
         run_blocking(move || {
@@ -145,10 +149,12 @@ async fn sync(
                     .selection
                     .categories(crate::themes::themes_imported(connection)?);
                 let local = snapshot::collect(connection, &data_key, &categories)?;
+                let local_unpinned = pinned_only_unpinned(connection, &categories)?;
                 Ok((
                     categories,
                     local,
                     state::load(connection, &data_key, &target_key)?,
+                    local_unpinned,
                 ))
             })
         })
@@ -174,10 +180,13 @@ async fn sync(
     };
     let exchanged = exchange(
         &remote,
-        &categories,
-        &local,
-        base.as_ref(),
-        base_normalized.as_ref(),
+        ExchangeInput {
+            categories: &categories,
+            local: &local,
+            base: base.as_ref(),
+            base_normalized: base_normalized.as_ref(),
+            local_unpinned: local_unpinned.as_ref(),
+        },
     )
     .await?;
     let uploaded = exchanged.uploaded;
@@ -220,13 +229,23 @@ struct Exchanged {
 
 /// Downloads the sync file when it changed, merges it with `local`, and
 /// uploads the result when it differs from the server's.
-async fn exchange(
-    remote: &RemoteFile<'_>,
-    categories: &[&'static str],
-    local: &Collections,
-    base: Option<&state::SyncBase>,
-    base_normalized: Option<&Collections>,
-) -> Result<Exchanged, String> {
+/// This device's side of one exchange with the sync file.
+struct ExchangeInput<'a> {
+    categories: &'a [&'static str],
+    local: &'a Collections,
+    base: Option<&'a state::SyncBase>,
+    base_normalized: Option<&'a Collections>,
+    local_unpinned: Option<&'a crate::sync::merge::Collection>,
+}
+
+async fn exchange(remote: &RemoteFile<'_>, input: ExchangeInput<'_>) -> Result<Exchanged, String> {
+    let ExchangeInput {
+        categories,
+        local,
+        base,
+        base_normalized,
+        local_unpinned,
+    } = input;
     let mut etag_hint = base.and_then(|base| base.etag.clone());
     for attempt in 0..MAX_ATTEMPTS {
         if attempt > 0 {
@@ -282,7 +301,15 @@ async fn exchange(
                 base.and_then(|base| base.revision()),
             )
         });
-        let merged = merge_all(categories, merge_base, local, file.as_ref());
+        let applied = base.and_then(|base| base.applied.as_deref());
+        let merged = merge_with_handoff(MergeInput {
+            categories,
+            base: merge_base,
+            local,
+            remote: file.as_ref(),
+            applied: base.map(|_| applied),
+            local_unpinned,
+        })?;
         let uploaded = file
             .as_ref()
             .is_none_or(|file| !same_collections(file, &merged));
@@ -291,6 +318,12 @@ async fn exchange(
             kdf,
             history: file_history,
             etag: file_etag,
+            applied: Some(
+                categories
+                    .iter()
+                    .map(|category| category.to_string())
+                    .collect(),
+            ),
         };
         if uploaded {
             let encoded = {
@@ -475,29 +508,6 @@ fn descends_from(remote_history: Option<&[String]>, base_revision: Option<&str>)
     }
 }
 
-/// Merges the categories this device syncs and carries the others over
-/// from the remote file unchanged. A category missing from the remote file
-/// (it was deleted or never had it) is taken from this device as is.
-fn merge_all(
-    categories: &[&str],
-    base: Option<&Collections>,
-    local: &Collections,
-    remote: Option<&Collections>,
-) -> Collections {
-    let mut merged = remote.cloned().unwrap_or_default();
-    for &category in categories {
-        let local = local.get(category).cloned().unwrap_or_default();
-        let collection = match remote.and_then(|remote| remote.get(category)) {
-            Some(remote) => {
-                merge_collection(base.and_then(|base| base.get(category)), &local, remote).merged
-            }
-            None => local,
-        };
-        merged.insert(category.to_string(), collection);
-    }
-    merged
-}
-
 fn same_collections(left: &Collections, right: &Collections) -> bool {
     left.len() == right.len()
         && left.iter().all(|(category, collection)| {
@@ -505,26 +515,6 @@ fn same_collections(left: &Collections, right: &Collections) -> bool {
                 .get(category)
                 .is_some_and(|other| same_data(collection, other))
         })
-}
-
-/// Normalizes the base like the local side. A record that no longer fits
-/// the model is kept as stored; it then just counts as changed remotely.
-fn normalize_lenient(collections: &Collections, categories: &[&str]) -> Collections {
-    let mut normalized = collections.clone();
-    for &category in categories {
-        if let Some(collection) = collections.get(category) {
-            let entry = normalized.entry(category.to_string()).or_default();
-            for (id, record) in collection {
-                let single = crate::sync::merge::Collection::from([(id.clone(), record.clone())]);
-                if let Ok(mut done) = snapshot::normalize(category, &single)
-                    && let Some(record) = done.remove(id)
-                {
-                    entry.insert(id.clone(), record);
-                }
-            }
-        }
-    }
-    normalized
 }
 
 fn status() -> Result<SyncStatus, String> {

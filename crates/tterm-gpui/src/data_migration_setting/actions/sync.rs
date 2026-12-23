@@ -202,6 +202,7 @@ impl DataMigrationSetting {
 
         let generation = self.generation;
         let is_open = self.open;
+        let applied_hook = self.on_sync_applied.clone();
         let task = self.run_service(async move {
             let result = sync_service::run_sync(
                 app_version,
@@ -219,6 +220,9 @@ impl DataMigrationSetting {
                 .unwrap_or_else(|error| (Err(error.clone()), Err(error)));
 
             let _ = cx.update(|window, app| {
+                if let Ok(outcome) = &result {
+                    deliver_sync_applied(&this, applied_hook, &outcome.changed, window, app);
+                }
                 let _ = this.update(app, |this, cx| {
                     if !is_open || !this.open || this.generation != generation {
                         return;
@@ -229,9 +233,6 @@ impl DataMigrationSetting {
                     }
                     match result {
                         Ok(outcome) => {
-                            if !outcome.changed.is_empty() {
-                                this.notify_sync_applied(&outcome.changed, window, cx);
-                            }
                             if let Some(retry) = sync_locked_retry(outcome.state) {
                                 // A locked outcome is an explicit unlock
                                 // request, not an ordinary status notice.
@@ -282,18 +283,33 @@ impl DataMigrationSetting {
         })
         .detach();
     }
+}
 
-    pub(crate) fn notify_sync_applied(
-        &self,
-        changed: &[String],
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(hook) = &self.on_sync_applied {
-            hook(changed.to_vec(), window, cx);
-        }
+/// Tells the views that a sync wrote `changed` locally.
+///
+/// The backend has already written the merge, so this runs even when the
+/// settings page was closed or reopened while the sync was in flight.
+pub(crate) fn deliver_sync_applied(
+    setting: &gpui_kit::WeakEntity<DataMigrationSetting>,
+    captured: Option<super::super::SyncAppliedHook>,
+    changed: &[String],
+    window: &mut Window,
+    app: &mut App,
+) {
+    if changed.is_empty() {
+        return;
     }
+    let hook = setting
+        .read_with(app, |setting, _| setting.on_sync_applied.clone())
+        .ok()
+        .flatten()
+        .or(captured);
+    if let Some(hook) = hook {
+        hook(changed.to_vec(), window, app);
+    }
+}
 
+impl DataMigrationSetting {
     /// The categories a sync changed, named in the user's language.
     fn changed_categories(&self, changed: &[String], cx: &App) -> String {
         let separator = self.text(cx, keys::DATA_MIGRATION_SYNC_LIST_SEPARATOR);

@@ -327,8 +327,9 @@ impl Prototype {
 
     /// Drops every unpinned set and prunes the content only they named.
     pub(in super::super) fn clear_collapsed_sets(&mut self, cx: &mut Context<Self>) {
+        let now = chrono::Utc::now().timestamp_millis();
         self.ui.collapsed_tabs.view.update(cx, |view, cx| {
-            let next = clear_unpinned_collapsed_sets(view.sets());
+            let next = clear_unpinned_collapsed_sets(view.sets(), now);
             view.set_sets(next, cx);
         });
         self.save_collapsed_sets(cx);
@@ -342,8 +343,12 @@ impl Prototype {
         group_id: String,
         cx: &mut Context<Self>,
     ) {
+        let now = chrono::Utc::now().timestamp_millis();
         self.ui.collapsed_tabs.view.update(cx, |view, cx| {
-            view.set_sets(remove_collapsed_group(view.sets(), &set_id, &group_id), cx);
+            view.set_sets(
+                remove_collapsed_group(view.sets(), &set_id, &group_id, now),
+                cx,
+            );
         });
         self.save_collapsed_sets(cx);
         cx.notify();

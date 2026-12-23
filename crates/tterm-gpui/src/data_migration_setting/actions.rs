@@ -11,7 +11,7 @@ mod automatic;
 mod export;
 mod import;
 mod remote;
-mod sync;
+pub(super) mod sync;
 mod vault;
 mod verification;
 

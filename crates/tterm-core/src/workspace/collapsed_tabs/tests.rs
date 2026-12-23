@@ -240,7 +240,8 @@ fn the_newest_set_goes_first() {
 #[test]
 fn dropping_the_last_tab_of_a_set_drops_the_set() {
     let sets = [set("one", &["x", "y"]), set("two", &["z"])];
-    let fewer = remove_collapsed_group(&sets, "one", "x");
+    let fewer = remove_collapsed_group(&sets, "one", "x", 50);
+    assert_eq!(fewer[0].updated_at, Some(50));
     assert_eq!(
         fewer[0]
             .groups
@@ -250,7 +251,7 @@ fn dropping_the_last_tab_of_a_set_drops_the_set() {
         ["y"]
     );
     assert_eq!(
-        remove_collapsed_group(&sets, "two", "z")
+        remove_collapsed_group(&sets, "two", "z", 50)
             .iter()
             .map(|set| set.id.as_str())
             .collect::<Vec<_>>(),
@@ -700,7 +701,7 @@ fn renaming_trims_and_clears_blank_names_and_records_the_time() {
 fn clearing_keeps_only_pinned_sets_and_reports_whether_any_are_unpinned() {
     let sets = [pinned(set("p", &["a"])), set("u", &["b"])];
     assert!(has_unpinned_collapsed_sets(&sets));
-    let kept = clear_unpinned_collapsed_sets(&sets);
+    let kept = clear_unpinned_collapsed_sets(&sets, 50);
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].id, "p");
     assert!(!has_unpinned_collapsed_sets(&kept));
@@ -770,7 +771,7 @@ fn clearing_and_filtering_keep_individually_pinned_groups_in_unpinned_sets() {
     assert_eq!(count_pinned_collapsed_groups(&sets), 2 + 1);
     assert!(has_unpinned_collapsed_sets(&sets));
 
-    let kept = clear_unpinned_collapsed_sets(&sets);
+    let kept = clear_unpinned_collapsed_sets(&sets, 50);
     assert_eq!(kept.len(), 2);
     assert_eq!(kept[0].id, "whole");
     assert!(kept[0].pinned);

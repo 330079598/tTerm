@@ -397,7 +397,7 @@ mod tests {
         assert_eq!(storage.stored_content_keys().len(), 2);
 
         let trimmed = add_collapsed_set(std::slice::from_ref(&first), second.clone());
-        ready(storage.save_sets(remove_collapsed_group(&trimmed, "set-1", "group-1"))).unwrap();
+        ready(storage.save_sets(remove_collapsed_group(&trimmed, "set-1", "group-1", 1))).unwrap();
         assert_eq!(
             storage.stored_content_keys(),
             vec!["collapsed-b".to_string()],
