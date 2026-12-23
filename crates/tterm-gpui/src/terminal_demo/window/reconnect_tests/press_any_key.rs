@@ -687,6 +687,7 @@ fn a_failed_reconnect_after_the_closed_hint_starts_below_it_with_no_blank_line(
             let old_hint_row = old_hints[0];
 
             visual.simulate_keystrokes("a");
+            settle_quiet_pty(&model, visual);
 
             let hints = rows_containing(&model, "Press any key to retry");
             assert_eq!(hints.len(), 2, "the failed reconnect adds another hint");

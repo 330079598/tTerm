@@ -42,14 +42,9 @@ const PICKED_FAMILY: &str = "Fira Code Nerd Font";
 const PICKED_CHAIN: &str = r#""Fira Code Nerd Font", monospace"#;
 
 fn shell() -> CommandSpec {
-    #[cfg(windows)]
-    let (program, args) = ("cmd.exe", vec!["/d".into(), "/q".into()]);
-    #[cfg(not(windows))]
-    let (program, args) = ("/bin/sh", vec!["-i".into()]);
-    CommandSpec::Program {
-        program: program.into(),
-        args,
-    }
+    // An interactive shell can hide the cursor or redraw on its own schedule,
+    // so the pane's live model is read against a child that stays quiet.
+    crate::terminal_demo::test_support::quiet_child()
 }
 
 fn config() -> AppConfig {

@@ -35,6 +35,19 @@ const FLUSH_INPUT_ARG: &str = "--flush-console-input";
 const SOFT_RESET: &str = "\x1b[!p";
 const HELPER_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// libtest binaries start through libtest's own `main`, which rejects
+/// `--reset-console` before any test code runs. This initializer runs before
+/// `main` so a helper launched from any binary that links this crate answers.
+#[used]
+#[unsafe(link_section = ".CRT$XCU")]
+static RUN_CONSOLE_HELPER_BEFORE_MAIN: extern "C" fn() = run_console_helper_before_main;
+
+extern "C" fn run_console_helper_before_main() {
+    if let Some(code) = run_helper_if_requested() {
+        std::process::exit(code);
+    }
+}
+
 /// Runs the helper when tTerm was started as one; returns its exit code.
 /// Call first thing in `main`, before Tauri starts.
 pub fn run_helper_if_requested() -> Option<i32> {
