@@ -40,6 +40,15 @@ too_many_lines = "warn"
 debug = "line-tables-only"
 opt-level = 2
 
+# Packaging builds use this profile. It is the release profile with
+# incremental compilation, so a restored workspace artifact can be reused
+# instead of recompiling the large workspace crates from scratch. The
+# optimization level stays at the release default so the shipped binary is
+# the same optimization as before.
+[profile.dist]
+inherits = "release"
+incremental = true
+
 # To step into one dependency with its locals, give just that crate full
 # debuginfo instead of dropping the section above:
 # [profile.dev.package.russh]

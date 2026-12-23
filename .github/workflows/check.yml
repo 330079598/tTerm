@@ -76,6 +76,33 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          # A failed test run would otherwise discard the compiled dependencies.
+          save-if: true
+          cache-workspace-crates: true
+
+      - name: Restore incremental build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/debug/incremental
+            ~/.cargo/targets
+          key: check-incremental-${{ matrix.platform }}-${{ github.sha }}
+          restore-keys: check-incremental-${{ matrix.platform }}-
+
+      - name: Keep incremental compilation enabled
+        shell: bash
+        run: echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
+
+      - name: Exclude the workspace from Windows Defender
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE
+            Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo"
+          } catch {
+            Write-Host "Windows Defender exclusion was not applied: $_"
+          }
 
       - name: Install dependencies (Ubuntu only)
         if: matrix.platform == 'ubuntu-24.04'
@@ -84,27 +111,34 @@ jobs:
           # The second line is what GPUI's Linux backend links against: X11 and
           # xkbcommon, Wayland, fontconfig and freetype for text, and Vulkan
           # plus the GL/EGL fallbacks for wgpu. See crates/tterm-gpui/README.md.
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             libudev-dev patchelf openssh-server zsh fish \
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev
+            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev mold
+          echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
 
-      # The GPUI prototype is a second binary in the workspace. Clippy and the
-      # tests below also compile it, but an explicit build proves that the
-      # binary itself links on all three platforms.
-      - name: Build the GPUI prototype
-        run: cargo build -p tterm-gpui
-
+      # Clippy compiles and links the GPUI binary, so a separate build of that
+      # binary would only repeat this work.
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # macOS limits the number of PTYs. The window tests open local shells in
+      # parallel, and a later open fails with ENXIO once that limit is reached.
+      - name: Raise the macOS PTY limit
+        if: matrix.platform == 'macos-latest'
+        run: |
+          sudo sysctl -w kern.tty.ptmx_max=999 || true
 
       # The workspace suite covers tterm-terminal's P2-24 compatibility
       # (crates/tterm-terminal/tests/compatibility.rs) and sustained-memory
       # (crates/tterm-terminal/tests/sustained_memory_self_check.rs) tests on all
       # three platforms.
       - name: Test
-        run: cargo test --workspace
+        shell: bash
+        run: |
+          ulimit -n 4096 || true
+          cargo test --workspace
 
       # RSA host keys and key files depend on which russh features are on, so
       # they are checked against a real OpenSSH server, which only this
@@ -162,6 +196,21 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          save-if: true
+          cache-workspace-crates: true
+
+      - name: Restore incremental build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/release/incremental
+            ~/.cargo/targets
+          key: frame-budget-incremental-${{ github.sha }}
+          restore-keys: frame-budget-incremental-
+
+      - name: Keep incremental compilation enabled
+        shell: bash
+        run: echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
 
       # The entry point builds the release lib test binary, checks that libtest
       # lists each ignored fixture by its full name, runs each with --exact

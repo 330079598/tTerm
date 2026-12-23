@@ -56,7 +56,7 @@ if (!$SkipBuild) {
         try {
             $env:TTERM_APP_VERSION = $Version
             $env:TTERM_APP_CHANNEL = 'gpui-dev'
-            cargo build --workspace --release --bin tterm-gpui
+            cargo build --locked --workspace --profile dist --bin tterm-gpui
             if ($LASTEXITCODE -ne 0) {
                 throw "The release build of $binaryName failed with exit code $LASTEXITCODE."
             }
@@ -77,7 +77,7 @@ if (!$SkipBuild) {
     }
 }
 
-$builtExecutable = [IO.Path]::GetFullPath((Join-Path $target "release\$binaryName.exe"))
+$builtExecutable = [IO.Path]::GetFullPath((Join-Path $target "dist\$binaryName.exe"))
 if (!(Test-Path -LiteralPath $builtExecutable -PathType Leaf)) {
     throw "$builtExecutable was not found. Build it first or drop -SkipBuild."
 }

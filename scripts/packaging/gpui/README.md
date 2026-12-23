@@ -58,7 +58,8 @@ packages the binary that is already built or staged. The Linux script also
 takes `--skip-rpm`, `--rpmbuild-bin` and `--rpm-release`. The default version
 is the one in `package.json`; the default channel is `production`.
 
-Every build script injects `TTERM_APP_VERSION` and
+Every build script builds the `dist` profile, which is `release` with
+incremental compilation, and injects `TTERM_APP_VERSION` and
 `TTERM_APP_CHANNEL` into the `cargo build` environment at compile
 time, so the binary embeds the exact release version and channel identity.
 The Inno installer build (`scripts/packaging/inno/build-installer.ps1`) always

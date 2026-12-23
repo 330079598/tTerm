@@ -194,7 +194,7 @@ STAGE_DIR="${STAGE_DIR:-$BUILD_ROOT/stage}"
 OUT_DIR="${OUT_DIR:-$BUILD_ROOT/out}"
 CONFIG_PATH="$BUILD_ROOT/packager-$CHANNEL.json"
 TARGET_ROOT="${CARGO_TARGET_DIR:-$REPOSITORY_ROOT/target}"
-BUILT_BINARY="$TARGET_ROOT/$TARGET_TRIPLE/release/tterm-gpui"
+BUILT_BINARY="$TARGET_ROOT/$TARGET_TRIPLE/dist/tterm-gpui"
 STAGED_BINARY="$STAGE_DIR/$MAIN_BINARY"
 
 printf '[build-macos] %s %s, channel %s, target %s.\n' "$PRODUCT_NAME" "$VERSION" "$CHANNEL" "$TARGET_TRIPLE"
@@ -238,7 +238,7 @@ if (( SKIP_BUILD )); then
 else
   printf '[build-macos] Building tterm-gpui.\n'
   TTERM_APP_VERSION="$VERSION" TTERM_APP_CHANNEL="$CHANNEL" \
-    cargo build --workspace --release --target "$TARGET_TRIPLE" --bin tterm-gpui
+    cargo build --locked --workspace --profile dist --target "$TARGET_TRIPLE" --bin tterm-gpui
 fi
 
 if [[ -f "$BUILT_BINARY" ]]; then

@@ -431,7 +431,7 @@ function checkScripts({ root, problems }) {
 function checkBuildIdentityPropagation(name, contents, problems) {
   const versionName = "TTERM_APP_VERSION"
   const channelName = "TTERM_APP_CHANNEL"
-  const cargoIndex = contents.indexOf("cargo build --workspace --release")
+  const cargoIndex = contents.indexOf("cargo build --locked --workspace --profile dist")
   if (cargoIndex < 0) {
     problems.push(`${name} does not invoke cargo build.`)
     return

@@ -75,7 +75,7 @@ if (-not $StageDir) { $StageDir = Join-Path $BuildRoot 'stage' }
 if (-not $OutDir) { $OutDir = Join-Path $BuildRoot 'out' }
 $ConfigPath = Join-Path $BuildRoot "packager-$Channel.json"
 $TargetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepositoryRoot 'target' }
-$BuiltBinary = Join-Path $TargetRoot "$TargetTriple/release/tterm-gpui.exe"
+$BuiltBinary = Join-Path $TargetRoot "$TargetTriple/dist/tterm-gpui.exe"
 $StagedBinary = Join-Path $StageDir "$MainBinary.exe"
 
 Write-Host "[build-windows] $ProductName $Version, channel $Channel, target $TargetTriple."
@@ -148,7 +148,7 @@ if ($SkipBuild) {
     try {
         $env:TTERM_APP_VERSION = $Version
         $env:TTERM_APP_CHANNEL = $Channel
-        cargo build --workspace --release --target $TargetTriple --bin tterm-gpui
+        cargo build --locked --workspace --profile dist --target $TargetTriple --bin tterm-gpui
         if ($LASTEXITCODE -ne 0) { throw 'GPUI release build failed.' }
     } finally {
         if ($hadAppVersion) {

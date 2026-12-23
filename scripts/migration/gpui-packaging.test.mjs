@@ -1455,15 +1455,17 @@ test("the GPUI release workflow pins the packager and builds every release targe
     assert.ok(WORKFLOW.includes(script), script)
   }
   assert.match(WORKFLOW, /ubuntu-24\.04/)
-  assert.match(WORKFLOW, /macos-latest/)
+  assert.match(WORKFLOW, /runner: macos-15$/m)
+  assert.match(WORKFLOW, /runner: macos-15-intel/)
   assert.match(WORKFLOW, /windows-latest/)
 })
 
-test("the preflight job runs for dry runs and real builds before packaging", () => {
-  const preflightJob = workflowJob(WORKFLOW, "preflight")
-  assert.ok(preflightJob, "preflight job exists")
-  assert.deepEqual(jobNeeds(preflightJob), ["prepare"])
-  assert.equal(jobIf(preflightJob), "", "preflight job is not skipped by dry_run")
+test("the prepare job runs the preflight for dry runs and real builds before packaging", () => {
+  assert.equal(workflowJob(WORKFLOW, "preflight"), "", "preflight is folded into prepare")
+  const preflightJob = workflowJob(WORKFLOW, "prepare")
+  assert.ok(preflightJob, "prepare job exists")
+  assert.deepEqual(jobNeeds(preflightJob), [])
+  assert.equal(jobIf(preflightJob), "", "prepare job is not skipped by dry_run")
   assert.match(preflightJob, /node scripts\/packaging\/gpui\/preflight\.mjs/)
   assert.match(preflightJob, /--version "\$PACKAGE_VERSION"/)
   assert.match(preflightJob, /--channel "\$PACKAGER_CHANNEL"/)
@@ -1476,7 +1478,7 @@ test("the preflight job runs for dry runs and real builds before packaging", () 
 test("the package jobs preflight and verify every target before uploading artifacts", () => {
   const packageJob = workflowJob(WORKFLOW, "package")
   assert.ok(packageJob, "package job exists")
-  assert.deepEqual(jobNeeds(packageJob), ["prepare", "preflight"])
+  assert.deepEqual(jobNeeds(packageJob), ["prepare"])
   assert.equal(jobIf(packageJob), "", "package job runs for dry runs and real builds")
   assert.ok(!packageJob.includes("gh release"))
   assert.ok(!packageJob.includes(".github/scripts/build-updater-manifest.mjs"))
@@ -1523,7 +1525,7 @@ test("dry_run skips both the release publication and the updater manifest", () =
 
   const publishNeeds = jobNeeds(publishJob)
   assert.ok(publishNeeds.includes("prepare"))
-  assert.ok(publishNeeds.includes("preflight"))
+  assert.ok(!publishNeeds.includes("preflight"))
   assert.ok(publishNeeds.includes("package"))
   assert.match(publishJob, /actions\/download-artifact@v4/)
   assert.match(publishJob, /--verify-release/)
@@ -1825,7 +1827,7 @@ const APP_CHANNEL_ENV = "TTERM_APP_CHANNEL"
 test("build scripts inject the release version and channel into cargo builds", () => {
   for (const name of ["build-macos.sh", "build-linux.sh"]) {
     const source = readFileSync(join(PACKAGING_DIR, name), "utf8")
-    const cargo = source.indexOf("cargo build --workspace --release")
+    const cargo = source.indexOf("cargo build --locked --workspace --profile dist")
     assert.ok(cargo >= 0, `${name} runs cargo build`)
     const version = source.indexOf(`${APP_VERSION_ENV}="$VERSION"`)
     const channel = source.indexOf(`${APP_CHANNEL_ENV}="$CHANNEL"`)

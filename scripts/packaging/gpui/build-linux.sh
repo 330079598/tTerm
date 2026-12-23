@@ -219,7 +219,7 @@ OUT_DIR="${OUT_DIR:-$BUILD_ROOT/out}"
 APPIMAGE_DEB_CONFIG="$BUILD_ROOT/packager-$CHANNEL-appimage-deb.json"
 RPMBUILD_ROOT="$BUILD_ROOT/rpmbuild"
 TARGET_ROOT="${CARGO_TARGET_DIR:-$REPOSITORY_ROOT/target}"
-BUILT_BINARY="$TARGET_ROOT/$TARGET_TRIPLE/release/tterm-gpui"
+BUILT_BINARY="$TARGET_ROOT/$TARGET_TRIPLE/dist/tterm-gpui"
 STAGED_BINARY="$STAGE_DIR/$MAIN_BINARY"
 
 if (( DRY_RUN || PREFLIGHT )); then
@@ -255,8 +255,12 @@ if (( SKIP_BUILD )); then
   printf '[build-linux] Skipping cargo build (--skip-build).\n'
 else
   printf '[build-linux] Building tterm-gpui.\n'
+  if command -v mold >/dev/null 2>&1; then
+    export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-fuse-ld=mold"
+    printf '[build-linux] Linking with mold.\n'
+  fi
   TTERM_APP_VERSION="$VERSION" TTERM_APP_CHANNEL="$CHANNEL" \
-    cargo build --workspace --release --target "$TARGET_TRIPLE" --bin tterm-gpui
+    cargo build --locked --workspace --profile dist --target "$TARGET_TRIPLE" --bin tterm-gpui
 fi
 
 if [[ -f "$BUILT_BINARY" ]]; then

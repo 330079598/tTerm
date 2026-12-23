@@ -105,24 +105,16 @@ jobs:
             echo "RELEASE_NOTES_EOF"
           } >> "$GITHUB_OUTPUT"
 
-  preflight:
-    needs: prepare
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: lts/*
-
+      # Preflight runs in this job so the package matrix does not wait for a
+      # second runner to start.
+      #
       # This runs for dry_run=true as well as real releases: every target,
       # packaged resource, RPM plan and the six updater artifact names are
       # checked before any package job starts.
       - name: Validate the release contract for every target
         env:
-          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
-          PACKAGER_CHANNEL: ${{ needs.prepare.outputs.packager_channel }}
+          PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+          PACKAGER_CHANNEL: ${{ steps.version.outputs.packager_channel }}
         run: |
           node scripts/packaging/gpui/preflight.mjs \
             --version "$PACKAGE_VERSION" \
@@ -166,8 +158,8 @@ jobs:
       - name: Dry-run the Linux RPM plan
         shell: bash
         env:
-          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
-          PACKAGER_CHANNEL: ${{ needs.prepare.outputs.packager_channel }}
+          PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+          PACKAGER_CHANNEL: ${{ steps.version.outputs.packager_channel }}
         run: |
           mkdir -p target
           ./scripts/packaging/gpui/build-linux.sh \
@@ -183,18 +175,20 @@ jobs:
   package:
     needs:
       - prepare
-      - preflight
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-latest
+          # macos-latest is an arm64 runner. Both macOS jobs used to request it,
+          # so they competed for the same scarce arm64 pool. The Intel slice
+          # builds on the Intel runner instead.
+          - runner: macos-15
             platform: macos
             arch: aarch64
             target: aarch64-apple-darwin
-          - runner: macos-latest
+          - runner: macos-15-intel
             platform: macos
             arch: x86_64
             target: x86_64-apple-darwin
@@ -233,20 +227,73 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
+          # The default key is per job and host OS, so both macOS matrix
+          # entries would share one entry. Key by target so each architecture
+          # keeps its own artifacts. Save even when packaging fails, so a
+          # packaging failure does not force the next run to rebuild.
+          shared-key: release-package
+          key: ${{ matrix.target }}
+          save-if: true
+          cache-workspace-crates: true
+
+      # rust-cache turns incremental compilation off and drops incremental
+      # artifacts. The dist profile relies on them, so restore and save them
+      # separately. This cache is declared after rust-cache so it is saved
+      # before rust-cache removes those artifacts.
+      - name: Restore incremental build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/${{ matrix.target }}/dist/incremental
+            target/dist/incremental
+            ~/.cargo/targets
+          key: release-incremental-${{ matrix.target }}-${{ github.sha }}
+          restore-keys: release-incremental-${{ matrix.target }}-
+
+      - name: Keep incremental compilation enabled
+        shell: bash
+        run: echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
 
       - name: Install GPUI build dependencies (Ubuntu only)
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev patchelf rpm
+            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev patchelf rpm mold
+
+      - name: Exclude the workspace from Windows Defender
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          # Defender scanning of freshly written build artifacts slows the
+          # Windows release build. A runner without Defender must not fail here.
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE
+            Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo"
+          } catch {
+            Write-Host "Windows Defender exclusion was not applied: $_"
+          }
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      # cargo-packager 0.11.8 has no published prebuilt binaries, and
+      # `cargo install` rebuilds it from source whenever the Rust cache misses.
+      # Keep the installed binary in its own cache so a lockfile change does
+      # not rebuild the packager.
+      - name: Restore cargo-packager 0.11.8
+        id: packager-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-packager
+            ~/.cargo/bin/cargo-packager.exe
+          key: cargo-packager-0.11.8-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install cargo-packager 0.11.8
+        if: steps.packager-cache.outputs.cache-hit != 'true'
         run: cargo install --locked --version 0.11.8 cargo-packager
 
       - name: Preflight the macOS package contract
@@ -388,7 +435,6 @@ jobs:
   publish:
     needs:
       - prepare
-      - preflight
       - package
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
