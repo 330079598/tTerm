@@ -34,7 +34,11 @@ type FinaleOutput = TerminalOutput;
 
 impl TestSink {
     fn wait_for(&self, predicate: impl Fn(&SinkState) -> bool) -> bool {
-        let deadline = Instant::now() + WAIT;
+        self.wait_for_within(predicate, WAIT)
+    }
+
+    fn wait_for_within(&self, predicate: impl Fn(&SinkState) -> bool, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
         let mut state = self.state.lock().expect("sink state");
         while !predicate(&state) {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -48,6 +52,11 @@ impl TestSink {
             state = next;
         }
         true
+    }
+
+    fn captured_output(&self) -> String {
+        let state = self.state.lock().expect("sink state");
+        String::from_utf8_lossy(&state.output).into_owned()
     }
 
     fn output_contains(&self, needle: &[u8]) -> bool {
@@ -122,7 +131,9 @@ fn local_connection() -> crate::core::session::types::PtyConnectionOptions {
     #[cfg(windows)]
     let (path, args) = (
         std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()),
-        "/Q",
+        // `/D` disables AutoRun scripts that can delay or interfere with the
+        // prompt before the test writes its command.
+        "/Q /D",
     );
     #[cfg(not(windows))]
     let (path, args) = ("/bin/sh".to_string(), "-i");
@@ -209,11 +220,21 @@ fn app_services_local_pty_starts_round_trips_completes_and_releases() {
         "reader, input and supervisor are tracked"
     );
 
+    // ConPTY may not accept input until cmd has finished initializing; wait
+    // briefly for its first output so the command is not dropped. The
+    // round-trip assertion below still decides whether the command ran.
+    #[cfg(windows)]
+    let _ = sink.wait_for_within(|state| !state.output.is_empty(), Duration::from_secs(2));
+
     let marker = "P1-12-ROUNDTRIP";
     app.services
         .write_pty(&key, print_command(marker).as_bytes())
         .expect("write command");
-    assert!(sink.output_contains(marker.as_bytes()), "command output");
+    assert!(
+        sink.output_contains(marker.as_bytes()),
+        "command output: {:?}",
+        sink.captured_output()
+    );
     app.services.resize_pty(&key, 40, 120).expect("resize PTY");
     assert_eq!(
         app.services.session.ptys.blocking_read()[&key.tab_id]

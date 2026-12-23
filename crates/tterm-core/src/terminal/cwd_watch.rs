@@ -7,11 +7,24 @@ use crate::events::terminal::CwdPayload;
 use crate::events::terminal::TerminalEvent;
 use crate::events::{AppEvent, EventSink};
 
+use std::future::Future;
+use std::pin::pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Wakes a parked watcher thread when its stop signal fires.
+struct Unpark(thread::Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
 
 /// Emits `pty-cwd-<tab id>` whenever the shell's directory changes, until the
 /// session stops or the shell exits.
@@ -20,22 +33,53 @@ pub fn spawn_cwd_watcher(
     tab_id: String,
     session_nonce: u32,
     pid: u32,
-    stop_rx: watch::Receiver<bool>,
+    mut stop_rx: watch::Receiver<bool>,
 ) {
     if pid == 0 {
         return;
     }
-    std::thread::spawn(move || {
+    thread::spawn(move || {
+        let waker = Waker::from(Arc::new(Unpark(thread::current())));
+        let mut context = Context::from_waker(&waker);
         let mut last: Option<String> = None;
-        while !*stop_rx.borrow() {
+        loop {
+            if *stop_rx.borrow() {
+                break;
+            }
             // Fails once the shell is gone.
             let Some(cwd) = process_cwd(pid) else {
                 break;
             };
             emit_changed_cwd(events.as_ref(), &tab_id, session_nonce, &mut last, cwd);
-            std::thread::sleep(POLL_INTERVAL);
+            if wait_for_stop(&mut stop_rx, &mut context) {
+                break;
+            }
         }
     });
+}
+
+/// Waits until the session stops or `POLL_INTERVAL` passes, returning as soon
+/// as the stop signal arrives so a closed session leaves no lingering thread.
+fn wait_for_stop(stop_rx: &mut watch::Receiver<bool>, context: &mut Context<'_>) -> bool {
+    let deadline = Instant::now() + POLL_INTERVAL;
+    loop {
+        let stopped = *stop_rx.borrow_and_update();
+        if stopped {
+            return true;
+        }
+        let mut changed = pin!(stop_rx.changed());
+        match changed.as_mut().poll(context) {
+            Poll::Ready(Ok(())) => continue,
+            // The sender is gone, so no further stop signal can arrive.
+            Poll::Ready(Err(_)) => return true,
+            Poll::Pending => {}
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        thread::park_timeout(remaining);
+    }
 }
 
 fn emit_changed_cwd(
