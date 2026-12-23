@@ -20,7 +20,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       release_tag: ${{ steps.version.outputs.release_tag }}
-      release_notes: ${{ steps.version.outputs.release_notes }}
+      previous_tag: ${{ steps.version.outputs.previous_tag }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -461,6 +461,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v6
@@ -493,17 +495,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-          RELEASE_NOTES: ${{ needs.prepare.outputs.release_notes }}
+          PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
           PACKAGE_DIR: release-packages
         run: |
           set -euo pipefail
+          # Regenerating the notes here keeps a long history out of the job
+          # environment, which cannot hold a large RELEASE_NOTES value.
+          git fetch --tags --force origin >/dev/null 2>&1 || true
+          GITHUB_OUTPUT= node .github/scripts/generate-release-notes.mjs > /dev/null
           created=0
           if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --title "tTerm v${PACKAGE_VERSION}" \
-              --notes "$RELEASE_NOTES" \
+              --notes-file release-notes.md \
               --target "$GITHUB_SHA" \
               --draft
             created=1

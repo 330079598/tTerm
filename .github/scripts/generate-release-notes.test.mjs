@@ -59,6 +59,24 @@ test("explains when all commits are filtered out", () => {
   assert.match(notes, /No user-facing changes were detected/)
 })
 
+test("keeps a long history within the GitHub release body limit", () => {
+  const commits = Array.from({ length: 2000 }, (_, index) => ({
+    sha: index.toString(16).padStart(40, "0"),
+    subject: `:bug: fix issue ${index} ${"x".repeat(80)}`,
+  }))
+  const notes = buildReleaseNotes({
+    commits,
+    previousTag: "v0.8.3-beta.4",
+    releaseTag: "v0.8.3-beta.5",
+    repository: "330079598/tTerm",
+  })
+
+  assert.ok(Buffer.byteLength(notes, "utf8") <= 100_000)
+  assert.match(notes, /fix issue 0 /)
+  assert.match(notes, /Some changes were omitted/)
+  assert.match(notes, /compare\/v0\.8\.3-beta\.4\.\.\.v0\.8\.3-beta\.5/)
+})
+
 test("uses the stable release tag in the comparison link", () => {
   const notes = buildReleaseNotes({
     commits: [],

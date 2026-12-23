@@ -82,6 +82,10 @@ function escapeMarkdownText(value) {
   return value.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]")
 }
 
+// GitHub rejects a release body longer than 125,000 characters. Stay well
+// below that so a long-lived branch can still publish.
+const MAX_RELEASE_NOTES_BYTES = 100_000
+
 export function buildReleaseNotes({ commits, previousTag, releaseTag, repository }) {
   const grouped = new Map(CATEGORY_ORDER.map((category) => [category, []]))
 
@@ -91,29 +95,51 @@ export function buildReleaseNotes({ commits, previousTag, releaseTag, repository
     grouped.get(classified.category).push({ ...commit, ...classified })
   }
 
+  const compareUrl = `https://github.com/${repository}/compare/${previousTag}...${releaseTag}`
+  const comparison = `**Full comparison:** [${previousTag}...${releaseTag}](${compareUrl})`
+  const omittedNote = "_Some changes were omitted. See the full comparison for the rest._"
+  const reserved = Buffer.byteLength(`\n${omittedNote}\n\n${comparison}\n`, "utf8")
+
   const lines = [`## Changes since \`${previousTag}\``, ""]
   let includedCommitCount = 0
+  let omittedCommitCount = 0
+  let used = Buffer.byteLength(lines.join("\n"), "utf8") + reserved
 
   for (const category of CATEGORY_ORDER) {
     const categoryCommits = grouped.get(category)
     if (categoryCommits.length === 0) continue
 
-    lines.push(`### ${category}`, "")
+    const heading = [`### ${category}`, ""]
+    let headingWritten = false
     for (const commit of categoryCommits) {
       const shortSha = commit.sha.slice(0, 8)
       const commitUrl = `https://github.com/${repository}/commit/${commit.sha}`
-      lines.push(`- ${escapeMarkdownText(commit.description)} ([${shortSha}](${commitUrl}))`)
+      const entry = `- ${escapeMarkdownText(commit.description)} ([${shortSha}](${commitUrl}))`
+      const addition = headingWritten ? [entry] : [...heading, entry]
+      const cost = Buffer.byteLength(addition.join("\n"), "utf8") + addition.length
+      if (used + cost + 1 > MAX_RELEASE_NOTES_BYTES) {
+        omittedCommitCount += 1
+        continue
+      }
+      lines.push(...addition)
+      used += cost
+      headingWritten = true
       includedCommitCount += 1
     }
-    lines.push("")
+    if (headingWritten) {
+      lines.push("")
+      used += 1
+    }
   }
 
-  if (includedCommitCount === 0) {
+  if (includedCommitCount === 0 && omittedCommitCount === 0) {
     lines.push("_No user-facing changes were detected in this build._", "")
   }
+  if (omittedCommitCount > 0) {
+    lines.push(omittedNote, "")
+  }
 
-  const compareUrl = `https://github.com/${repository}/compare/${previousTag}...${releaseTag}`
-  lines.push(`**Full comparison:** [${previousTag}...${releaseTag}](${compareUrl})`, "")
+  lines.push(comparison, "")
 
   return lines.join("\n")
 }
@@ -149,7 +175,7 @@ function main() {
   const previousTag = requireEnvironmentVariable("PREVIOUS_TAG")
   const releaseTag = requireEnvironmentVariable("RELEASE_TAG")
   const repository = requireEnvironmentVariable("GITHUB_REPOSITORY")
-  const githubOutput = requireEnvironmentVariable("GITHUB_OUTPUT")
+  const githubOutput = process.env.GITHUB_OUTPUT?.trim()
   const commits = readCommits(previousTag)
   const releaseNotes = buildReleaseNotes({
     commits,
@@ -160,12 +186,14 @@ function main() {
 
   writeFileSync("release-notes.md", releaseNotes, "utf8")
 
-  const delimiter = `release_notes_${randomUUID()}`
-  appendFileSync(
-    githubOutput,
-    `release_notes<<${delimiter}\n${releaseNotes}\n${delimiter}\n`,
-    "utf8"
-  )
+  if (githubOutput) {
+    const delimiter = `release_notes_${randomUUID()}`
+    appendFileSync(
+      githubOutput,
+      `release_notes<<${delimiter}\n${releaseNotes}\n${delimiter}\n`,
+      "utf8"
+    )
+  }
 
   process.stdout.write(`${releaseNotes}\n`)
 }
