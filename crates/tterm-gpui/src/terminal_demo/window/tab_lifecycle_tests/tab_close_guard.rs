@@ -119,7 +119,7 @@ fn an_active_transfer_asks_before_its_tab_closes(cx: &mut TestAppContext) {
     harness.update(|workspace, _, cx| {
         workspace.ui.transfer_manager.update(cx, |manager, cx| {
             assert!(manager.register_download_file(
-                "download-1",
+                "close-guard-download-single",
                 &tab_id,
                 "app.log",
                 "/home/user/app.log",
@@ -163,7 +163,7 @@ fn a_split_card_with_a_transfer_asks_both_questions_in_order(cx: &mut TestAppCon
     harness.update(|workspace, _, cx| {
         workspace.ui.transfer_manager.update(cx, |manager, cx| {
             manager.register_download_file(
-                "download-1",
+                "close-guard-download-split",
                 &tab_id,
                 "app.log",
                 "/home/user/app.log",

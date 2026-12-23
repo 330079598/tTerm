@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{TestAppContext, VisualTestContext};
 use tterm_core::agent_status::AgentResumeSession;
 use tterm_core::config::AppConfig;
+use tterm_core::config::local_shells::LocalShell;
 use tterm_core::custom_agents::CustomAgent;
 use tterm_core::session_restore::workspace::{WorkspaceLoad, WorkspaceSnapshot};
 use tterm_core::workspace::tab::Tab;
@@ -18,12 +19,39 @@ use super::{
 use crate::app_window::state::SaveQueue;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 
+const TEST_SHELL_ID: &str = "test-sh";
+
+fn test_local_shells() -> Vec<LocalShell> {
+    if cfg!(unix) {
+        vec![LocalShell {
+            id: TEST_SHELL_ID.to_string(),
+            name: "sh".to_string(),
+            path: "/bin/sh".to_string(),
+            args: String::new(),
+        }]
+    } else {
+        Vec::new()
+    }
+}
+
 /// A saved local tab carrying `resume` exactly as the workspace write stores it.
 fn saved_local_tab(id: &str, resume: Option<&AgentResumeSession>) -> Tab {
-    let mut connection = serde_json::json!({
-        "type": "terminal",
-        "terminalShell": "auto",
-    });
+    // Use `/bin/sh` on Unix so a developer's interactive zsh/bash rc files
+    // cannot emit OSC 133 prompt marks and clear the restored record before
+    // the test inspects it.
+    let mut connection = if cfg!(unix) {
+        serde_json::json!({
+            "type": "terminal",
+            "terminalShell": "custom",
+            "terminalShellId": TEST_SHELL_ID,
+            "terminalShellCustomPath": "/bin/sh",
+        })
+    } else {
+        serde_json::json!({
+            "type": "terminal",
+            "terminalShell": "auto",
+        })
+    };
     if let Some(resume) = resume {
         connection["agentResume"] = serde_json::to_value(resume).expect("resume record json");
     }
@@ -63,6 +91,7 @@ fn a_restored_agent_tab_keeps_its_resume_record_and_controller(cx: &mut TestAppC
         resume_agent_sessions: true,
         command_marks: false,
         local_unix_shell_integration: false,
+        local_shells: test_local_shells(),
         ..AppConfig::default()
     };
     let (_runtime, root, visual) =
@@ -348,6 +377,7 @@ fn restored_opencode_and_pi_tabs_keep_and_hand_off_their_resume_records(cx: &mut
         resume_agent_sessions: true,
         command_marks: false,
         local_unix_shell_integration: false,
+        local_shells: test_local_shells(),
         ..AppConfig::default()
     };
     let (_runtime, root, visual) =

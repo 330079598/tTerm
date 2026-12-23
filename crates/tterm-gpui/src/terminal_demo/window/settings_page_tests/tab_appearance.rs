@@ -23,13 +23,14 @@ fn english_config() -> AppConfig {
     }
 }
 
-/// A harness whose window shows the theme section and the whole Tab
-/// Appearance section below it, so no click is clipped by the scroll area.
+/// A harness whose window shows the theme section, platform window-blur
+/// controls and the whole Tab Appearance section below them, so no click is
+/// clipped by the scroll area on macOS, Linux or Windows.
 fn tall_harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
     let harness = harness(cx, english_config());
     harness
         .visual
-        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(4000.0)));
     harness
 }
 
