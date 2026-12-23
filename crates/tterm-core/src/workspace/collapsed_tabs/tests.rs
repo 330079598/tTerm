@@ -81,6 +81,7 @@ fn group(id: &str, tabs: &[&str]) -> CollapsedGroup {
         content_keys: vec![None; tabs.len()],
         shape: LayoutShape::Pane,
         active_index: 0,
+        pinned: false,
     }
 }
 
@@ -670,6 +671,15 @@ fn toggling_pin_moves_sets_between_sections_and_records_the_time() {
 }
 
 #[test]
+fn toggling_the_set_pin_clears_stale_group_pins() {
+    let mut mixed = set("a", &["x", "y"]);
+    mixed.groups[0].pinned = true;
+    let pinned_set = toggle_pin_collapsed_set(&[mixed], "a", 50);
+    assert!(pinned_set[0].pinned);
+    assert!(pinned_set[0].groups.iter().all(|group| !group.pinned));
+}
+
+#[test]
 fn renaming_trims_and_clears_blank_names_and_records_the_time() {
     let sets = [set("a", &["x"])];
     let renamed = rename_collapsed_set(&sets, "a", Some("  ops  "), 70);
@@ -718,4 +728,96 @@ fn sorting_is_a_stable_partition() {
         sorted.iter().map(|set| set.id.as_str()).collect::<Vec<_>>(),
         ["p1", "p2", "u1", "u2"]
     );
+}
+
+#[test]
+fn toggling_a_group_pin_pins_one_group_and_unpins_one_group_of_a_pinned_set() {
+    let sets = [set("plain", &["a", "b"]), set("other", &["x"])];
+    let pinned_group = toggle_pin_collapsed_group(&sets, "plain", "a", 5);
+    assert!(!pinned_group[0].pinned);
+    assert!(pinned_group[0].groups[0].pinned);
+    assert!(!pinned_group[0].groups[1].pinned);
+    assert_eq!(pinned_group[0].updated_at, Some(5));
+    assert_eq!(pinned_group[1], sets[1]);
+
+    let unpinned_group = toggle_pin_collapsed_group(&pinned_group, "plain", "a", 6);
+    assert!(!unpinned_group[0].groups[0].pinned);
+    assert_eq!(unpinned_group[0].updated_at, Some(6));
+
+    let whole = pinned(set("whole", &["a", "b"]));
+    let split = toggle_pin_collapsed_group(&[whole], "whole", "a", 7);
+    assert!(!split[0].pinned);
+    assert!(!split[0].groups[0].pinned);
+    assert!(split[0].groups[1].pinned);
+    assert_eq!(split[0].updated_at, Some(7));
+
+    let single = pinned(set("single", &["a"]));
+    let unpinned = toggle_pin_collapsed_group(&[single], "single", "a", 8);
+    assert!(!unpinned[0].pinned);
+    assert!(!unpinned[0].groups[0].pinned);
+}
+
+#[test]
+fn clearing_and_filtering_keep_individually_pinned_groups_in_unpinned_sets() {
+    let mut mixed = set("mixed", &["a", "b"]);
+    mixed.groups[0].pinned = true;
+    let sets = [
+        pinned(set("whole", &["p", "q"])),
+        mixed.clone(),
+        set("plain", &["c"]),
+    ];
+    assert_eq!(count_collapsed_groups(&sets), 2 + 2 + 1);
+    assert_eq!(count_pinned_collapsed_groups(&sets), 2 + 1);
+    assert!(has_unpinned_collapsed_sets(&sets));
+
+    let kept = clear_unpinned_collapsed_sets(&sets);
+    assert_eq!(kept.len(), 2);
+    assert_eq!(kept[0].id, "whole");
+    assert!(kept[0].pinned);
+    assert_eq!(kept[0].groups.len(), 2);
+    assert_eq!(kept[1].id, "mixed");
+    assert!(!kept[1].pinned);
+    assert_eq!(kept[1].groups.len(), 1);
+    assert_eq!(kept[1].groups[0].id, "a");
+    assert!(kept[1].groups[0].pinned);
+    assert!(!has_unpinned_collapsed_sets(&kept));
+
+    let pinned_only = filter_pinned_collapsed_sets(&sets);
+    assert_eq!(pinned_only.len(), 2);
+    assert_eq!(pinned_only[0].id, "whole");
+    assert_eq!(pinned_only[0].groups.len(), 2);
+    assert_eq!(pinned_only[1].id, "mixed");
+    assert!(!pinned_only[1].pinned);
+    assert_eq!(pinned_only[1].groups.len(), 1);
+    assert_eq!(pinned_only[1].groups[0].id, "a");
+    assert!(pinned_only[1].groups[0].pinned);
+}
+
+#[test]
+fn parsing_reads_an_optional_group_pin_flag_and_keeps_the_legacy_shape() {
+    let saved = json!([{
+        "id": "s",
+        "collapsedAt": 1,
+        "groups": [
+            {
+                "id": "legacy",
+                "tabs": [{ "title": "a", "type": "terminal" }],
+                "shape": { "type": "pane" },
+                "activeIndex": 0,
+            },
+            {
+                "id": "starred",
+                "tabs": [{ "title": "b", "type": "terminal" }],
+                "shape": { "type": "pane" },
+                "activeIndex": 0,
+                "pinned": true,
+            },
+        ],
+    }]);
+    let sets = parse_collapsed_sets(&saved);
+    assert!(!sets[0].groups[0].pinned);
+    assert!(sets[0].groups[1].pinned);
+    let serialized = serde_json::to_value(&sets).expect("sets serialize");
+    assert!(serialized[0]["groups"][0].get("pinned").is_none());
+    assert_eq!(serialized[0]["groups"][1]["pinned"], true);
 }

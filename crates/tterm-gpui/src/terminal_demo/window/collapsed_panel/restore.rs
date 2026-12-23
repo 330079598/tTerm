@@ -10,7 +10,7 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::session_restore::scrollback::SavedScrollback;
 use tterm_core::workspace::collapsed_tabs::{
     CollapsedGroup, CollapsedSet, collapsed_group_layout, content_keys_of, remove_collapsed_group,
-    remove_collapsed_set,
+    remove_collapsed_groups, remove_collapsed_set,
 };
 use tterm_core::workspace::tab::TabType;
 use tterm_ui::components::toast::ToastVariant;
@@ -43,26 +43,35 @@ impl Prototype {
             .sets()
             .iter()
             .find(|set| set.id == set_id)
-            .is_some_and(|set| set.pinned);
+            .map_or(group.pinned, |set| {
+                if set.pinned {
+                    return true;
+                }
+                set.groups
+                    .iter()
+                    .find(|candidate| candidate.id == group.id)
+                    .map_or(group.pinned, |stored| stored.pinned)
+            });
         let keys = content_keys_of(std::slice::from_ref(&group));
         if !pinned {
             self.ui.collapsed_tabs.view.update(cx, |view, cx| {
                 view.set_sets(remove_collapsed_group(view.sets(), &set_id, &group.id), cx);
             });
         }
-        self.read_collapsed_content(keys, vec![group], pinned, window, cx);
+        self.read_collapsed_content(keys, vec![group], pinned, !pinned, window, cx);
     }
 
     /// Opens every card of a set again, at the end of the bar.
     ///
-    /// A pinned set stays listed and keeps its content for another restore.
+    /// A pinned set stays listed whole; in an unpinned set only unpinned
+    /// groups leave the list, while pinned groups stay for another restore.
     pub(in super::super) fn restore_collapsed_set(
         &mut self,
         set: CollapsedSet,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pinned = self
+        let stored = self
             .ui
             .collapsed_tabs
             .view
@@ -70,14 +79,49 @@ impl Prototype {
             .sets()
             .iter()
             .find(|candidate| candidate.id == set.id)
-            .map_or(set.pinned, |candidate| candidate.pinned);
+            .cloned()
+            .unwrap_or_else(|| set.clone());
         let keys = content_keys_of(&set.groups);
-        if !pinned {
+        if stored.pinned {
+            self.read_collapsed_content(keys, set.groups, true, false, window, cx);
+            return;
+        }
+        let unpinned_ids = set
+            .groups
+            .iter()
+            .filter(|group| {
+                let group_pinned = group.pinned
+                    || stored
+                        .groups
+                        .iter()
+                        .find(|candidate| candidate.id == group.id)
+                        .is_some_and(|candidate| candidate.pinned);
+                !group_pinned
+            })
+            .map(|group| group.id.clone())
+            .collect::<Vec<_>>();
+        if unpinned_ids.is_empty() {
+            self.read_collapsed_content(keys, set.groups, true, false, window, cx);
+            return;
+        }
+        let stored_empties = stored
+            .groups
+            .iter()
+            .all(|group| unpinned_ids.contains(&group.id));
+        if stored_empties {
             self.ui.collapsed_tabs.view.update(cx, |view, cx| {
                 view.set_sets(remove_collapsed_set(view.sets(), &set.id), cx);
             });
+            self.read_collapsed_content(keys, set.groups, false, true, window, cx);
+            return;
         }
-        self.read_collapsed_content(keys, set.groups, pinned, window, cx);
+        self.ui.collapsed_tabs.view.update(cx, |view, cx| {
+            view.set_sets(
+                remove_collapsed_groups(view.sets(), &set.id, &unpinned_ids),
+                cx,
+            );
+        });
+        self.read_collapsed_content(keys, set.groups, true, true, window, cx);
     }
 
     /// Reads the content of the cards being opened before the sets are saved.
@@ -90,19 +134,20 @@ impl Prototype {
         &mut self,
         keys: Vec<String>,
         groups: Vec<CollapsedGroup>,
-        pinned: bool,
+        keep_content: bool,
+        save_sets: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let storage = self.ui.collapsed_tabs.storage.clone();
-        let call = if pinned {
+        let call = if keep_content {
             storage.peek_content(keys)
         } else {
             storage.take_content(keys)
         };
         match call {
             StorageCall::Ready(result) => {
-                if !pinned {
+                if save_sets {
                     self.save_collapsed_sets(cx);
                 }
                 self.reopen_collapsed_content(groups, result, window, cx);
@@ -113,7 +158,7 @@ impl Prototype {
                     let result = await_answer(receiver).await;
                     let _ = cx.update(|window, cx| {
                         let _ = workspace.update(cx, |prototype, cx| {
-                            if !pinned {
+                            if save_sets {
                                 prototype.save_collapsed_sets(cx);
                             }
                             prototype.reopen_collapsed_content(groups, result, window, cx);

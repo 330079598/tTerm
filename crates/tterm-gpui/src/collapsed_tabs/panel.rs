@@ -12,13 +12,17 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, px,
 };
 use tterm_core::i18n::keys;
-use tterm_core::workspace::collapsed_tabs::has_unpinned_collapsed_sets;
+use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::workspace::collapsed_tabs::{
+    CollapsedSet, count_collapsed_groups, count_pinned_collapsed_groups,
+    filter_pinned_collapsed_sets, has_pinned_collapsed_items, has_unpinned_collapsed_sets,
+};
 use tterm_ui::components::card::card;
-use tterm_ui::components::icons::{X, icon};
+use tterm_ui::components::icons::{STAR, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
-use super::{COLLAPSED_TABS_ICON, CollapsedTabsView};
+use super::{COLLAPSED_TABS_ICON, CollapsedTabsFilter, CollapsedTabsView};
 
 /// The full-window layer the panel and its backdrop live in.
 pub const COLLAPSED_TABS_OVERLAY_ID: &str = "collapsed-tabs-overlay";
@@ -36,8 +40,14 @@ pub const COLLAPSED_TABS_CLEAR_CANCEL_ID: &str = "collapsed-tabs-clear-cancel";
 pub const COLLAPSED_TABS_CLOSE_ID: &str = "collapsed-tabs-close";
 /// The scrolling set list.
 pub const COLLAPSED_TABS_LIST_ID: &str = "collapsed-tabs-list";
+/// The filter tab that lists every set and group.
+pub const COLLAPSED_TABS_FILTER_ALL_ID: &str = "collapsed-tabs-filter-all";
+/// The filter tab that lists only pinned sets and groups.
+pub const COLLAPSED_TABS_FILTER_PINNED_ID: &str = "collapsed-tabs-filter-pinned";
 /// The empty state shown while no set exists.
 pub const COLLAPSED_TABS_EMPTY_ID: &str = "collapsed-tabs-empty";
+/// The empty state shown while no pinned item exists.
+pub const COLLAPSED_TABS_EMPTY_PINNED_ID: &str = "collapsed-tabs-empty-pinned";
 
 /// The widest the panel may be, matching the WebView's `PANEL_WIDTH`.
 const PANEL_WIDTH: f32 = 380.0;
@@ -163,7 +173,7 @@ impl CollapsedTabsView {
     fn clear_all_button(&self, cx: &Context<Self>) -> impl IntoElement {
         let colors = self.theme.colors;
         let armed = self.confirm_clear;
-        let any_pinned = self.sets.iter().any(|set| set.pinned);
+        let any_pinned = has_pinned_collapsed_items(&self.sets);
         let key = if armed {
             keys::collapsed_tabs::CLEAR_CONFIRM
         } else if any_pinned {
@@ -313,7 +323,8 @@ impl CollapsedTabsView {
             .child(icon(X, hsla(colors.foreground, 1.0), 12.0))
     }
 
-    /// The body under the header: the empty state, or the scrolling sets.
+    /// The body under the header: the filter tabs and the empty state or
+    /// scrolling sets.
     fn panel_body(&self, viewport_height: f32, cx: &Context<Self>) -> Div {
         let colors = self.theme.colors;
         let body = div()
@@ -321,12 +332,112 @@ impl CollapsedTabsView {
             .flex_col()
             .min_h(px(0.0))
             .border_t(px(1.0))
-            .border_color(hsla(colors.border, 1.0));
+            .border_color(hsla(colors.border, 1.0))
+            .child(self.filter_bar(cx));
+        let max_height =
+            (viewport_height * PANEL_MAX_HEIGHT_SHARE).clamp(LIST_MIN_HEIGHT, LIST_MAX_HEIGHT_CAP);
+        if self.filter == CollapsedTabsFilter::Pinned {
+            let pinned = filter_pinned_collapsed_sets(&self.sets);
+            if pinned.is_empty() {
+                return body.child(self.empty_pinned_state(cx));
+            }
+            return body.child(self.set_list(&pinned, true, max_height, cx));
+        }
         if self.sets.is_empty() {
             return body.child(self.empty_state(cx));
         }
-        let max_height =
-            (viewport_height * PANEL_MAX_HEIGHT_SHARE).clamp(LIST_MIN_HEIGHT, LIST_MAX_HEIGHT_CAP);
+        body.child(self.set_list(&self.sets, false, max_height, cx))
+    }
+
+    /// The compact All / Pinned segmented filter bar at the top of the body.
+    fn filter_bar(&self, cx: &Context<Self>) -> Div {
+        let colors = self.theme.colors;
+        let all_count = count_collapsed_groups(&self.sets);
+        let pinned_count = count_pinned_collapsed_groups(&self.sets);
+        let mut all_label = self.text(cx, keys::collapsed_tabs::FILTER_ALL);
+        if all_count > 0 {
+            all_label = format!("{all_label} ({all_count})");
+        }
+        let mut pinned_label = self.text(cx, keys::collapsed_tabs::FILTER_PINNED);
+        if pinned_count > 0 {
+            pinned_label = format!("{pinned_label} ({pinned_count})");
+        }
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .px(px(12.0))
+            .py(px(6.0))
+            .border_b(px(1.0))
+            .border_color(hsla(colors.border, 1.0))
+            .child(self.filter_button(
+                COLLAPSED_TABS_FILTER_ALL_ID,
+                all_label,
+                self.filter == CollapsedTabsFilter::All,
+                false,
+                CollapsedTabsFilter::All,
+                cx,
+            ))
+            .child(self.filter_button(
+                COLLAPSED_TABS_FILTER_PINNED_ID,
+                pinned_label,
+                self.filter == CollapsedTabsFilter::Pinned,
+                true,
+                CollapsedTabsFilter::Pinned,
+                cx,
+            ))
+    }
+
+    /// One segmented filter tab.
+    fn filter_button(
+        &self,
+        id: &'static str,
+        label: String,
+        active: bool,
+        show_star: bool,
+        filter: CollapsedTabsFilter,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let colors = self.theme.colors;
+        let text_color = if active {
+            colors.foreground
+        } else {
+            colors.muted_foreground
+        };
+        let mut button = div()
+            .id(id)
+            .debug_selector(move || id.to_string())
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(4.0))
+            .h(px(ICON_BUTTON_SIZE))
+            .px(px(8.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .role(Role::Tab)
+            .aria_selected(active)
+            .aria_label(label.clone())
+            .text_size(px(12.0))
+            .font_weight(FontWeight(if active { 600.0 } else { 400.0 }))
+            .text_color(hsla(text_color, 1.0))
+            .when(active, |tab| tab.bg(hsla(colors.muted, 1.0)))
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)));
+        if show_star {
+            button = button.child(icon(STAR, hsla(text_color, 1.0), 10.0));
+        }
+        button.child(label).test_support()
+    }
+
+    /// The scrolling list of sets.
+    fn set_list(
+        &self,
+        sets: &[CollapsedSet],
+        pinned_only_view: bool,
+        max_height: f32,
+        cx: &Context<Self>,
+    ) -> ScrollContainer {
         let mut list = div()
             .id(COLLAPSED_TABS_LIST_ID)
             .debug_selector(|| COLLAPSED_TABS_LIST_ID.to_string())
@@ -336,23 +447,48 @@ impl CollapsedTabsView {
             .py(px(8.0))
             .max_h(px(max_height));
         let now = chrono::Utc::now().timestamp_millis();
-        let last = self.sets.len().saturating_sub(1);
-        for (index, set) in self.sets.iter().enumerate() {
-            list = list.child(self.set_item_element(set, index == last, now, cx));
+        let last = sets.len().saturating_sub(1);
+        for (index, set) in sets.iter().enumerate() {
+            list = list.child(self.set_item_element(set, index == last, now, pinned_only_view, cx));
         }
-        let list = ScrollContainer::with_tracked_vertical_scrollbar(
+        ScrollContainer::with_tracked_vertical_scrollbar(
             "collapsed-tabs-list-scroll",
             &self.scroll,
             list,
-        );
-        body.child(list)
+        )
     }
 
     /// The muted note shown while nothing is put away.
     fn empty_state(&self, cx: &Context<Self>) -> Stateful<Div> {
+        self.empty_state_with(
+            COLLAPSED_TABS_EMPTY_ID,
+            keys::collapsed_tabs::EMPTY,
+            keys::collapsed_tabs::EMPTY_DESCRIPTION,
+            cx,
+        )
+    }
+
+    /// The muted note shown while no item is pinned.
+    fn empty_pinned_state(&self, cx: &Context<Self>) -> Stateful<Div> {
+        self.empty_state_with(
+            COLLAPSED_TABS_EMPTY_PINNED_ID,
+            keys::collapsed_tabs::EMPTY_PINNED,
+            keys::collapsed_tabs::EMPTY_PINNED_DESCRIPTION,
+            cx,
+        )
+    }
+
+    /// One centered empty-state card with a heading and a description.
+    fn empty_state_with(
+        &self,
+        id: &'static str,
+        title: TranslationKey,
+        description: TranslationKey,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         div()
-            .id(COLLAPSED_TABS_EMPTY_ID)
-            .debug_selector(|| COLLAPSED_TABS_EMPTY_ID.to_string())
+            .id(id)
+            .debug_selector(move || id.to_string())
             .flex()
             .flex_col()
             .w_full()
@@ -368,8 +504,8 @@ impl CollapsedTabsView {
                 div()
                     .font_weight(FontWeight(500.0))
                     .text_color(hsla(self.theme.colors.foreground, 1.0))
-                    .child(self.text(cx, keys::collapsed_tabs::EMPTY)),
+                    .child(self.text(cx, title)),
             )
-            .child(div().child(self.text(cx, keys::collapsed_tabs::EMPTY_DESCRIPTION)))
+            .child(div().child(self.text(cx, description)))
     }
 }

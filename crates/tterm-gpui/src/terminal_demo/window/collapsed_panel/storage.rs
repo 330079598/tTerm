@@ -326,6 +326,7 @@ mod tests {
             content_keys: keys.iter().map(|key| key.map(str::to_owned)).collect(),
             shape: LayoutShape::Pane,
             active_index: 0,
+            pinned: false,
         }
     }
 

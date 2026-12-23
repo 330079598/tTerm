@@ -14,7 +14,9 @@ use gpui_kit::{
 };
 use tterm_core::config::tab_icons::TabIconConfig as SavedTabIconConfig;
 use tterm_core::i18n::keys;
-use tterm_core::workspace::collapsed_tabs::{CollapsedGroup, CollapsedSet, tab_detail};
+use tterm_core::workspace::collapsed_tabs::{
+    CollapsedGroup, CollapsedSet, is_group_pinned, tab_detail,
+};
 use tterm_core::workspace::tab_icons::{
     TabIconConfig, TabIconStyle, has_local_badge, resolve_tab_icon,
 };
@@ -45,6 +47,8 @@ pub const COLLAPSED_SET_RENAME_CANCEL_ID: &str = "collapsed-set-rename-cancel";
 pub const COLLAPSED_GROUP_ROW_PREFIX: &str = "collapsed-group-row-";
 /// One group's restore button, followed by the group's id.
 pub const COLLAPSED_GROUP_RESTORE_PREFIX: &str = "collapsed-group-restore-";
+/// One group's pin toggle button, followed by the group's id.
+pub const COLLAPSED_GROUP_PIN_PREFIX: &str = "collapsed-group-pin-";
 /// One group's remove button, followed by the group's id.
 pub const COLLAPSED_GROUP_DELETE_PREFIX: &str = "collapsed-group-delete-";
 /// One group's pane count badge, followed by the group's id.
@@ -67,6 +71,7 @@ impl CollapsedTabsView {
         set: &CollapsedSet,
         last: bool,
         now: i64,
+        pinned_only_view: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let colors = self.theme.colors;
@@ -80,16 +85,22 @@ impl CollapsedTabsView {
                 this.border_b(px(1.0))
                     .border_color(hsla(colors.border, 1.0))
             })
-            .child(self.set_header(set, now, cx));
+            .child(self.set_header(set, now, pinned_only_view, cx));
         for group in &set.groups {
-            section = section.child(self.group_row(&set.id, group, &icons, cx));
+            section = section.child(self.group_row(set, group, &icons, cx));
         }
         section.into_any_element()
     }
 
     /// The set's heading with its pin, rename, Restore All and Delete
     /// controls, or the inline rename field while it is open.
-    fn set_header(&self, set: &CollapsedSet, now: i64, cx: &Context<Self>) -> Div {
+    fn set_header(
+        &self,
+        set: &CollapsedSet,
+        now: i64,
+        pinned_only_view: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         if self
             .renaming
             .as_ref()
@@ -98,6 +109,7 @@ impl CollapsedTabsView {
             return self.rename_header(cx);
         }
         let colors = self.theme.colors;
+        let show_delete = !pinned_only_view || set.pinned;
         div()
             .flex()
             .items_center()
@@ -117,7 +129,9 @@ impl CollapsedTabsView {
             .child(self.pin_set_button(set, cx))
             .child(self.rename_set_button(set, cx))
             .child(self.restore_all_button(set, cx))
-            .child(self.delete_set_button(set, cx))
+            .when(show_delete, |header| {
+                header.child(self.delete_set_button(set, cx))
+            })
     }
 
     /// The inline rename field with its confirm and cancel buttons.
@@ -329,7 +343,7 @@ impl CollapsedTabsView {
     /// button that removes it.
     fn group_row(
         &self,
-        set_id: &str,
+        set: &CollapsedSet,
         group: &CollapsedGroup,
         icons: &TabIconConfig,
         cx: &Context<Self>,
@@ -353,7 +367,7 @@ impl CollapsedTabsView {
         let restore_label = self.text(cx, keys::collapsed_tabs::RESTORE_TAB);
         let restore_tooltip = restore_label.clone();
         let selector = format!("{COLLAPSED_GROUP_RESTORE_PREFIX}{}", group.id);
-        let restore_set = set_id.to_owned();
+        let restore_set = set.id.clone();
         let restore_group = group.clone();
         let mut labels = div().flex().flex_col().flex_1().min_w(px(0.0)).child(
             div()
@@ -416,7 +430,8 @@ impl CollapsedTabsView {
             .pr(px(4.0))
             .hover(move |style| style.bg(hsla(colors.accent, 1.0)))
             .child(restore.test_support())
-            .child(self.remove_group_button(set_id, group, cx))
+            .child(self.pin_group_button(set, group, cx))
+            .child(self.remove_group_button(&set.id, group, cx))
     }
 
     /// The `2 panes` badge beside a split group's titles.
@@ -432,6 +447,52 @@ impl CollapsedTabsView {
             .text_color(hsla(self.theme.colors.muted_foreground, 1.0))
             .aria_label(label.clone())
             .child(label)
+            .test_support()
+    }
+
+    /// The star button that pins or unpins one group.
+    fn pin_group_button(
+        &self,
+        set: &CollapsedSet,
+        group: &CollapsedGroup,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let colors = self.theme.colors;
+        let pinned = is_group_pinned(set, group);
+        let key = if pinned {
+            keys::collapsed_tabs::UNPIN_TAB
+        } else {
+            keys::collapsed_tabs::PIN_TAB
+        };
+        let label = self.text(cx, key);
+        let tooltip = label.clone();
+        let selector = format!("{COLLAPSED_GROUP_PIN_PREFIX}{}", group.id);
+        let set_id = set.id.clone();
+        let group_id = group.id.clone();
+        let color = if pinned {
+            colors.primary
+        } else {
+            colors.muted_foreground
+        };
+        div()
+            .id(selector.clone())
+            .debug_selector(move || selector.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(ROW_BUTTON_SIZE))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label)
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let hook = this.hooks.on_toggle_pin_group.clone();
+                hook(set_id.clone(), group_id.clone(), window, cx);
+            }))
+            .child(icon(STAR, hsla(color, 1.0), ACTION_ICON_SIZE))
             .test_support()
     }
 

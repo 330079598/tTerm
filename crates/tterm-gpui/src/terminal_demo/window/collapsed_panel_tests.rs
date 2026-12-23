@@ -35,12 +35,12 @@ use super::tab_context_menu::{TabMenuState, TabMenuTarget, actions};
 use super::tunnel_page::OPEN_BUTTON_ID as TUNNEL_PAGE_OPEN_BUTTON_ID;
 use crate::collapsed_tabs::panel::{
     COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLEAR_ALL_ID, COLLAPSED_TABS_CLEAR_CANCEL_ID,
-    COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_PANEL_ID,
+    COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_FILTER_PINNED_ID, COLLAPSED_TABS_PANEL_ID,
 };
 use crate::collapsed_tabs::set_item::{
-    COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX, COLLAPSED_SET_DELETE_PREFIX,
-    COLLAPSED_SET_PIN_PREFIX, COLLAPSED_SET_RENAME_CONFIRM_ID, COLLAPSED_SET_RENAME_INPUT_ID,
-    COLLAPSED_SET_RENAME_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
+    COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_PIN_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX,
+    COLLAPSED_SET_DELETE_PREFIX, COLLAPSED_SET_PIN_PREFIX, COLLAPSED_SET_RENAME_CONFIRM_ID,
+    COLLAPSED_SET_RENAME_INPUT_ID, COLLAPSED_SET_RENAME_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
 };
 use crate::collapsed_tabs::trigger::COLLAPSED_TABS_TRIGGER_ID;
 use crate::terminal_demo::command::TabLaunch;
@@ -106,6 +106,7 @@ fn closed_group(
         tabs,
         shape,
         active_index,
+        pinned: false,
     }
 }
 
@@ -1373,4 +1374,235 @@ fn restoring_a_normal_local_tab_shows_no_fallback_notice_or_toast(cx: &mut TestA
             .map(str::to_owned)
     });
     assert_eq!(launched_cwd.as_deref(), Some(dir_text.as_str()));
+}
+
+fn reopened_tab_id(harness: &mut Harness<'_>, before: &[usize]) -> usize {
+    harness
+        .tab_ids()
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .expect("a reopened tab")
+}
+
+#[gpui_kit::test]
+fn pinning_one_tab_of_a_set_filters_restores_and_survives_clear_all(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let first = harness.active_id();
+    harness.write(first, "pin-marker\r\n");
+    let second = harness.restorable_tab();
+    harness.write(second, "sibling-marker\r\n");
+    assert_eq!(harness.card_ids().len(), 2);
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(COLLAPSED_TABS_COLLAPSE_ALL_ID));
+    assert!(harness.wait_until("the collapsed set", |harness| {
+        harness
+            .sets()
+            .first()
+            .is_some_and(|set| set.groups.len() == 2)
+    }));
+    let set = harness.sets()[0].clone();
+    let pinned_group = set.groups[0].id.clone();
+    let sibling_group = set.groups[1].id.clone();
+    let pinned_key = set.groups[0].content_keys[0].clone().expect("pinned key");
+    let sibling_key = set.groups[1].content_keys[0].clone().expect("sibling key");
+    assert_eq!(harness.stored_content_keys().len(), 2);
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(&format!("{COLLAPSED_GROUP_PIN_PREFIX}{pinned_group}")));
+    assert!(
+        harness.wait_until("the single tab to be pinned", |harness| {
+            harness.sets().first().is_some_and(|set| {
+                !set.pinned
+                    && set
+                        .groups
+                        .iter()
+                        .any(|group| group.id == pinned_group && group.pinned)
+                    && set
+                        .groups
+                        .iter()
+                        .any(|group| group.id == sibling_group && !group.pinned)
+            })
+        })
+    );
+
+    assert!(harness.shown(COLLAPSED_TABS_FILTER_PINNED_ID));
+    assert!(harness.click(COLLAPSED_TABS_FILTER_PINNED_ID));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}{pinned_group}")));
+    assert!(!harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}{sibling_group}")));
+    assert!(
+        !harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}{}", set.id)),
+        "the Pinned tab hides deleting a partially pinned set"
+    );
+
+    let before = harness.tab_ids();
+    assert!(harness.click(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}{pinned_group}")));
+    assert!(harness.wait_until("the first pinned restore", |harness| {
+        harness.tab_count() == before.len() + 1
+    }));
+    let reopened = reopened_tab_id(&mut harness, &before);
+    assert!(harness.model_text(reopened).contains("pin-marker"));
+    assert_eq!(harness.sets()[0].groups.len(), 2, "the set stays listed");
+    assert_eq!(
+        harness.stored_content_keys().len(),
+        2,
+        "peeking keeps both scrollbacks"
+    );
+
+    let before_second = harness.tab_ids();
+    assert!(harness.click(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}{pinned_group}")));
+    assert!(harness.wait_until("the second pinned restore", |harness| {
+        harness.tab_count() == before_second.len() + 1
+    }));
+    let second_reopened = reopened_tab_id(&mut harness, &before_second);
+    assert!(harness.model_text(second_reopened).contains("pin-marker"));
+    assert_eq!(harness.stored_content_keys().len(), 2);
+
+    assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert!(harness.click(COLLAPSED_TABS_CLEAR_ALL_ID));
+    assert!(
+        harness.wait_until("Clear All to prune the unpinned sibling", |harness| {
+            harness
+                .sets()
+                .first()
+                .is_some_and(|set| set.groups.len() == 1)
+                && harness.stored_content_keys().len() == 1
+        })
+    );
+    let kept = harness.sets();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].id, set.id);
+    assert!(!kept[0].pinned);
+    assert_eq!(kept[0].groups.len(), 1);
+    assert_eq!(kept[0].groups[0].id, pinned_group);
+    assert!(kept[0].groups[0].pinned);
+    assert_eq!(harness.stored_sets(), kept);
+    assert_eq!(harness.stored_content_keys(), vec![pinned_key]);
+    assert!(!harness.stored_content_keys().contains(&sibling_key));
+
+    let before_final = harness.tab_ids();
+    assert!(harness.click(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}{pinned_group}")));
+    assert!(
+        harness.wait_until("the kept pinned group to restore again", |harness| {
+            harness.tab_count() == before_final.len() + 1
+        })
+    );
+    let final_reopened = reopened_tab_id(&mut harness, &before_final);
+    assert!(
+        harness.model_text(final_reopened).contains("pin-marker"),
+        "the individually pinned scrollback survives Clear All"
+    );
+}
+
+#[gpui_kit::test]
+fn restoring_all_of_a_mixed_set_drops_and_prunes_unpinned_tabs(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let first = harness.active_id();
+    harness.write(first, "pin-marker\r\n");
+    let second = harness.restorable_tab();
+    harness.write(second, "sibling-marker\r\n");
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(COLLAPSED_TABS_COLLAPSE_ALL_ID));
+    assert!(harness.wait_until("the collapsed set", |harness| {
+        harness
+            .sets()
+            .first()
+            .is_some_and(|set| set.groups.len() == 2)
+    }));
+    let set = harness.sets()[0].clone();
+    let pinned_group = set.groups[0].id.clone();
+    let pinned_key = set.groups[0].content_keys[0].clone().expect("pinned key");
+    assert_eq!(harness.stored_content_keys().len(), 2);
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(&format!("{COLLAPSED_GROUP_PIN_PREFIX}{pinned_group}")));
+    assert!(
+        harness.wait_until("the single tab to be pinned", |harness| {
+            harness
+                .sets()
+                .first()
+                .is_some_and(|set| set.groups[0].pinned)
+        })
+    );
+    let before = harness.tab_ids();
+    assert!(harness.click(&format!("{COLLAPSED_SET_RESTORE_PREFIX}{}", set.id)));
+    assert!(
+        harness.wait_until("both tabs of the mixed set to reopen", |harness| {
+            harness.tab_count() == before.len() + 2
+                && harness
+                    .sets()
+                    .first()
+                    .is_some_and(|set| set.groups.len() == 1)
+        })
+    );
+    let reopened = harness
+        .tab_ids()
+        .into_iter()
+        .filter(|id| !before.contains(id))
+        .collect::<Vec<_>>();
+    assert_eq!(reopened.len(), 2);
+    let texts = reopened
+        .iter()
+        .map(|id| harness.model_text(*id))
+        .collect::<Vec<_>>();
+    assert!(texts.iter().any(|text| text.contains("pin-marker")));
+    assert!(texts.iter().any(|text| text.contains("sibling-marker")));
+
+    let kept = harness.sets();
+    assert_eq!(kept.len(), 1);
+    assert!(!kept[0].pinned);
+    assert_eq!(kept[0].groups.len(), 1);
+    assert_eq!(kept[0].groups[0].id, pinned_group);
+    assert!(kept[0].groups[0].pinned);
+    assert_eq!(harness.stored_sets(), kept);
+    assert_eq!(
+        harness.stored_content_keys(),
+        vec![pinned_key],
+        "the unpinned tab's scrollback is pruned while the pinned tab keeps its own"
+    );
+}
+
+#[gpui_kit::test]
+fn unpinning_one_tab_of_a_pinned_set_leaves_the_other_tabs_pinned(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let first = harness.active_id();
+    harness.write(first, "pin-marker\r\n");
+    let second = harness.restorable_tab();
+    harness.write(second, "sibling-marker\r\n");
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(COLLAPSED_TABS_COLLAPSE_ALL_ID));
+    assert!(harness.wait_until("the collapsed set", |harness| {
+        harness
+            .sets()
+            .first()
+            .is_some_and(|set| set.groups.len() == 2)
+    }));
+    let set = harness.sets()[0].clone();
+    let unpinned_group = set.groups[0].id.clone();
+    let kept_group = set.groups[1].id.clone();
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.click(&format!("{COLLAPSED_SET_PIN_PREFIX}{}", set.id)));
+    assert!(harness.wait_until("the whole set to be pinned", |harness| {
+        harness.sets().first().is_some_and(|set| set.pinned)
+    }));
+    assert!(harness.click(&format!("{COLLAPSED_GROUP_PIN_PREFIX}{unpinned_group}")));
+    assert!(harness.wait_until("one tab to be unpinned", |harness| {
+        harness.sets().first().is_some_and(|set| {
+            !set.pinned
+                && set
+                    .groups
+                    .iter()
+                    .any(|group| group.id == unpinned_group && !group.pinned)
+                && set
+                    .groups
+                    .iter()
+                    .any(|group| group.id == kept_group && group.pinned)
+        })
+    }));
+    let sets = harness.sets();
+    assert_eq!(sets[0].groups.len(), 2);
+    assert_eq!(harness.stored_sets(), sets);
 }

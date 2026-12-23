@@ -112,11 +112,15 @@ fn path_prefix<'a>(path: &'a str, home: &str) -> Option<&'a str> {
 }
 
 /// The pinned or recent sets as a sync collection.
+///
+/// A pinned collection carries whole pinned sets and only the pinned groups of
+/// unpinned sets; the recent collection carries only unpinned groups of
+/// unpinned sets.
 pub(crate) fn collect(connection: &Connection, pinned: bool) -> Result<Collection, String> {
     let home = current_home_dir();
     read_sets_from_db(connection)?
         .into_iter()
-        .filter(|set| set.pinned == pinned)
+        .filter_map(|set| collect_slice(set, pinned))
         .map(|set| {
             let id = set.id.clone();
             let updated_at = Some(effective_updated_at(&set));
@@ -124,6 +128,22 @@ pub(crate) fn collect(connection: &Connection, pinned: bool) -> Result<Collectio
             Ok((id, SyncRecord::new(data, updated_at)))
         })
         .collect()
+}
+
+/// The part of one stored set that belongs to the pinned or recent collection.
+fn collect_slice(mut set: CollapsedSet, pinned: bool) -> Option<CollapsedSet> {
+    if pinned {
+        if set.pinned {
+            return Some(set);
+        }
+        set.groups.retain(|group| group.pinned);
+    } else {
+        if set.pinned {
+            return None;
+        }
+        set.groups.retain(|group| !group.pinned);
+    }
+    (!set.groups.is_empty()).then_some(set)
 }
 
 /// Validates a synced set and returns its safe, canonical representation.
@@ -162,13 +182,8 @@ pub(crate) fn apply(
         .collect::<HashMap<_, _>>();
     let mut by_id = BTreeMap::new();
     for set in existing {
-        let keep = if set.pinned {
-            !sync_pinned
-        } else {
-            !sync_recent
-        };
-        if keep {
-            insert_set(&mut by_id, set);
+        for kept in retained_local_slices(set, sync_pinned, sync_recent) {
+            insert_set(&mut by_id, kept);
         }
     }
     for (category, pinned, active) in [
@@ -205,17 +220,107 @@ pub(crate) fn apply(
     Ok(sets)
 }
 
-fn insert_set(sets: &mut BTreeMap<String, CollapsedSet>, set: CollapsedSet) {
-    if let Some(existing) = sets.get(&set.id)
-        && existing.pinned
-        && !set.pinned
-    {
-        return;
+/// The local slices of one set that stay when only part of the collections is
+/// synced.
+fn retained_local_slices(
+    set: CollapsedSet,
+    sync_pinned: bool,
+    sync_recent: bool,
+) -> Vec<CollapsedSet> {
+    let mut kept = Vec::new();
+    if !sync_pinned {
+        if set.pinned {
+            kept.push(set.clone());
+        } else {
+            let groups = set
+                .groups
+                .iter()
+                .filter(|group| group.pinned)
+                .cloned()
+                .collect::<Vec<_>>();
+            if !groups.is_empty() {
+                let mut next = set.clone();
+                next.groups = groups;
+                kept.push(next);
+            }
+        }
     }
-    sets.insert(set.id.clone(), set);
+    if !sync_recent && !set.pinned {
+        let groups = set
+            .groups
+            .iter()
+            .filter(|group| !group.pinned)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !groups.is_empty() {
+            let mut next = set;
+            next.groups = groups;
+            kept.push(next);
+        }
+    }
+    kept
 }
 
-fn parse_record(id: &str, record: &SyncRecord, pinned: bool) -> Result<CollapsedSet, String> {
+fn insert_set(sets: &mut BTreeMap<String, CollapsedSet>, incoming: CollapsedSet) {
+    let id = incoming.id.clone();
+    let merged = match sets.remove(&id) {
+        Some(existing) => merge_sets(existing, incoming),
+        None => incoming,
+    };
+    sets.insert(id, merged);
+}
+
+/// Merges two entries of the same set, keeping pinned sets whole and unioning
+/// the groups of two unpinned slices.
+fn merge_sets(existing: CollapsedSet, incoming: CollapsedSet) -> CollapsedSet {
+    if incoming.pinned {
+        return normalize_set_pin(incoming, true);
+    }
+    if existing.pinned {
+        return normalize_set_pin(existing, true);
+    }
+    let mut groups = existing.groups;
+    for group in incoming.groups {
+        if let Some(index) = groups.iter().position(|kept| kept.id == group.id) {
+            let kept = &groups[index];
+            let mut merged = if kept.pinned && !group.pinned {
+                kept.clone()
+            } else {
+                group
+            };
+            merged.pinned = kept.pinned || merged.pinned;
+            groups[index] = merged;
+        } else {
+            groups.push(group);
+        }
+    }
+    CollapsedSet {
+        id: existing.id,
+        collapsed_at: existing.collapsed_at,
+        groups,
+        pinned: false,
+        name: incoming.name.or(existing.name),
+        updated_at: match (existing.updated_at, incoming.updated_at) {
+            (Some(left), Some(right)) => Some(left.max(right)),
+            (left, right) => left.or(right),
+        },
+    }
+}
+
+/// Keeps a pinned set's groups free of stale per-group pin flags.
+fn normalize_set_pin(mut set: CollapsedSet, pinned: bool) -> CollapsedSet {
+    set.pinned = pinned;
+    for group in &mut set.groups {
+        group.pinned = false;
+    }
+    set
+}
+
+fn parse_record(
+    id: &str,
+    record: &SyncRecord,
+    from_pinned_collection: bool,
+) -> Result<CollapsedSet, String> {
     let mut value = record.data.clone();
     if let Some(fields) = value.as_object_mut() {
         fields.insert("id".to_string(), Value::String(id.to_string()));
@@ -225,7 +330,16 @@ fn parse_record(id: &str, record: &SyncRecord, pinned: bool) -> Result<Collapsed
         .pop()
         .ok_or_else(|| format!("Synced collapsed tab set '{id}' is invalid."))?;
     set.id = id.to_string();
-    set.pinned = pinned;
+    if from_pinned_collection {
+        if set.pinned || !set.groups.iter().any(|group| group.pinned) {
+            set = normalize_set_pin(set, true);
+        }
+    } else {
+        set.pinned = false;
+        for group in &mut set.groups {
+            group.pinned = false;
+        }
+    }
     set.updated_at = record.updated_at;
     Ok(set)
 }

@@ -10,6 +10,7 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::workspace::collapsed_tabs::{
     add_collapsed_set, clear_unpinned_collapsed_sets, collapsed_set_of, remove_collapsed_group,
     remove_collapsed_set, rename_collapsed_set as rename_set_in_list,
+    toggle_pin_collapsed_group as toggle_pin_group_in_list,
     toggle_pin_collapsed_set as toggle_pin_in_list,
 };
 use tterm_core::workspace::tab::Tab;
@@ -20,7 +21,7 @@ use super::await_answer;
 use super::storage::{ContentTarget, StorageCall};
 use crate::collapsed_tabs::{
     ClearAllHook, CloseHook, CollapseAllHook, CollapsedTabsHooks, DeleteGroupHook, DeleteSetHook,
-    RenameSetHook, RestoreGroupHook, RestoreSetHook, TogglePinSetHook,
+    RenameSetHook, RestoreGroupHook, RestoreSetHook, TogglePinGroupHook, TogglePinSetHook,
 };
 
 /// The window's answers to the panel's buttons.
@@ -89,6 +90,15 @@ pub(super) fn hooks_for(cx: &Context<Prototype>) -> CollapsedTabsHooks {
             });
         });
     });
+    let pinning_group = workspace.clone();
+    let on_toggle_pin_group: TogglePinGroupHook = Rc::new(move |set_id, group_id, window, cx| {
+        let pinning = pinning_group.clone();
+        window.defer(cx, move |_window, cx| {
+            let _ = pinning.update(cx, |prototype, cx| {
+                prototype.toggle_pin_collapsed_group(set_id.clone(), group_id.clone(), cx);
+            });
+        });
+    });
     let renaming = workspace.clone();
     let on_rename_set: RenameSetHook = Rc::new(move |set_id, name, window, cx| {
         let renaming = renaming.clone();
@@ -113,6 +123,7 @@ pub(super) fn hooks_for(cx: &Context<Prototype>) -> CollapsedTabsHooks {
         on_delete_set,
         on_clear_all,
         on_toggle_pin_set,
+        on_toggle_pin_group,
         on_rename_set,
         on_close,
     }
@@ -276,6 +287,22 @@ impl Prototype {
         let now = chrono::Utc::now().timestamp_millis();
         self.ui.collapsed_tabs.view.update(cx, |view, cx| {
             let next = toggle_pin_in_list(view.sets(), &set_id, now);
+            view.set_sets(next, cx);
+        });
+        self.save_collapsed_sets(cx);
+        cx.notify();
+    }
+
+    /// Flips whether one group of a set is pinned and saves the change.
+    pub(in super::super) fn toggle_pin_collapsed_group(
+        &mut self,
+        set_id: String,
+        group_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.ui.collapsed_tabs.view.update(cx, |view, cx| {
+            let next = toggle_pin_group_in_list(view.sets(), &set_id, &group_id, now);
             view.set_sets(next, cx);
         });
         self.save_collapsed_sets(cx);

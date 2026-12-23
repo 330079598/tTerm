@@ -15,16 +15,17 @@ use serde_json::{Value, json};
 use super::panel::{
     COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLEAR_ALL_ID, COLLAPSED_TABS_CLEAR_CANCEL_ID,
     COLLAPSED_TABS_CLOSE_ID, COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_EMPTY_ID,
+    COLLAPSED_TABS_EMPTY_PINNED_ID, COLLAPSED_TABS_FILTER_ALL_ID, COLLAPSED_TABS_FILTER_PINNED_ID,
     COLLAPSED_TABS_LIST_ID, COLLAPSED_TABS_PANEL_ID,
 };
 use super::set_item::{
-    COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_PANES_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX,
-    COLLAPSED_GROUP_ROW_PREFIX, COLLAPSED_SET_DELETE_PREFIX, COLLAPSED_SET_PIN_PREFIX,
-    COLLAPSED_SET_RENAME_CANCEL_ID, COLLAPSED_SET_RENAME_CONFIRM_ID, COLLAPSED_SET_RENAME_INPUT_ID,
-    COLLAPSED_SET_RENAME_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
+    COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_PANES_PREFIX, COLLAPSED_GROUP_PIN_PREFIX,
+    COLLAPSED_GROUP_RESTORE_PREFIX, COLLAPSED_GROUP_ROW_PREFIX, COLLAPSED_SET_DELETE_PREFIX,
+    COLLAPSED_SET_PIN_PREFIX, COLLAPSED_SET_RENAME_CANCEL_ID, COLLAPSED_SET_RENAME_CONFIRM_ID,
+    COLLAPSED_SET_RENAME_INPUT_ID, COLLAPSED_SET_RENAME_PREFIX, COLLAPSED_SET_RESTORE_PREFIX,
 };
 use super::trigger::COLLAPSED_TABS_TRIGGER_ID;
-use super::{CollapsedTabsHooks, CollapsedTabsView, format_collapsed_at};
+use super::{CollapsedTabsFilter, CollapsedTabsHooks, CollapsedTabsView, format_collapsed_at};
 use crate::locale::Locale;
 use tterm_core::config::tab_icons::TabIconConfig;
 use tterm_core::i18n::language::Language;
@@ -78,6 +79,7 @@ fn group(id: &str, tabs: Vec<ClosedTab>, shape: LayoutShape) -> CollapsedGroup {
         content_keys,
         shape,
         active_index: 0,
+        pinned: false,
     }
 }
 
@@ -121,6 +123,7 @@ struct HookLog {
     deleted_sets: Rc<RefCell<Vec<String>>>,
     cleared_all: Rc<Cell<usize>>,
     toggled_pins: Rc<RefCell<Vec<String>>>,
+    toggled_group_pins: Rc<RefCell<Vec<(String, String)>>>,
     renamed_sets: Rc<RefCell<Vec<RenameCall>>>,
     closes: Rc<Cell<usize>>,
 }
@@ -134,6 +137,7 @@ impl HookLog {
         let deleted_sets = Rc::new(RefCell::new(Vec::new()));
         let cleared_all = Rc::new(Cell::new(0));
         let toggled_pins = Rc::new(RefCell::new(Vec::new()));
+        let toggled_group_pins = Rc::new(RefCell::new(Vec::new()));
         let renamed_sets = Rc::new(RefCell::new(Vec::new()));
         let closes = Rc::new(Cell::new(0));
         let hooks = CollapsedTabsHooks {
@@ -175,6 +179,12 @@ impl HookLog {
                     toggled_pins.borrow_mut().push(set_id);
                 })
             },
+            on_toggle_pin_group: {
+                let toggled_group_pins = Rc::clone(&toggled_group_pins);
+                Rc::new(move |set_id: String, group_id: String, _window, _cx| {
+                    toggled_group_pins.borrow_mut().push((set_id, group_id));
+                })
+            },
             on_rename_set: {
                 let renamed_sets = Rc::clone(&renamed_sets);
                 Rc::new(move |set_id: String, name: Option<String>, _window, _cx| {
@@ -197,6 +207,7 @@ impl HookLog {
                 deleted_sets,
                 cleared_all,
                 toggled_pins,
+                toggled_group_pins,
                 renamed_sets,
                 closes,
             },
@@ -323,6 +334,10 @@ impl<'a> Harness<'a> {
 
     fn sets_len(&mut self) -> usize {
         self.visual.update(|_, cx| self.view.read(cx).sets().len())
+    }
+
+    fn filter(&mut self) -> CollapsedTabsFilter {
+        self.visual.update(|_, cx| self.view.read(cx).filter())
     }
 
     fn escape(&mut self) -> bool {
@@ -714,7 +729,18 @@ fn clear_all_labels_unpinned_work_and_hides_when_every_set_is_pinned(cx: &mut Te
         "nothing unpinned is left to clear"
     );
 
-    harness.sets(vec![pinned_set(single_set()), set("set-2", 2, Vec::new())]);
+    harness.sets(vec![
+        pinned_set(single_set()),
+        set(
+            "set-2",
+            2,
+            vec![group(
+                "group-2",
+                vec![local_tab("other", "/work/other")],
+                pane_shape(),
+            )],
+        ),
+    ]);
     harness.render();
     assert!(harness.shown(COLLAPSED_TABS_CLEAR_ALL_ID));
     assert_eq!(
@@ -788,4 +814,120 @@ fn a_named_set_shows_its_name_in_the_title(cx: &mut TestAppContext) {
         .bounds(&format!("{COLLAPSED_SET_RESTORE_PREFIX}set-1"))
         .expect("the set heading is rendered");
     assert!(bounds.size.width > px(0.0));
+}
+
+#[gpui_kit::test]
+fn group_pin_button_forwards_its_set_and_group(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![single_set()]);
+    harness.open();
+    let selector = format!("{COLLAPSED_GROUP_PIN_PREFIX}group-1");
+    assert_eq!(harness.label(&selector).as_deref(), Some("Pin tab"));
+    assert!(harness.click(&selector));
+    assert_eq!(
+        harness.log.toggled_group_pins.borrow().as_slice(),
+        [("set-1".to_owned(), "group-1".to_owned())]
+    );
+
+    let mut starred = single_set();
+    starred.groups[0].pinned = true;
+    harness.sets(vec![starred]);
+    harness.render();
+    assert_eq!(harness.label(&selector).as_deref(), Some("Unpin tab"));
+}
+
+#[gpui_kit::test]
+fn filter_tabs_show_counts_and_switch_between_all_and_pinned(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    let pinned_whole = pinned_set(set(
+        "set-pinned",
+        3,
+        vec![group(
+            "g-whole",
+            vec![local_tab("whole", "/work/whole")],
+            pane_shape(),
+        )],
+    ));
+    let mut mixed = set(
+        "set-mixed",
+        2,
+        vec![
+            group(
+                "group-keep",
+                vec![local_tab("keep", "/work/keep")],
+                pane_shape(),
+            ),
+            group(
+                "group-drop",
+                vec![local_tab("drop", "/work/drop")],
+                pane_shape(),
+            ),
+        ],
+    );
+    mixed.groups[0].pinned = true;
+    let plain = set(
+        "set-plain",
+        1,
+        vec![group(
+            "g-plain",
+            vec![local_tab("plain", "/work/plain")],
+            pane_shape(),
+        )],
+    );
+    harness.sets(vec![pinned_whole, mixed, plain]);
+    harness.open();
+
+    assert_eq!(harness.filter(), CollapsedTabsFilter::All);
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_FILTER_ALL_ID).as_deref(),
+        Some("All (4)")
+    );
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_FILTER_PINNED_ID).as_deref(),
+        Some("Pinned (2)")
+    );
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}g-whole")));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-keep")));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-drop")));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}g-plain")));
+    assert!(harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-mixed")));
+
+    assert!(harness.click(COLLAPSED_TABS_FILTER_PINNED_ID));
+    assert_eq!(harness.filter(), CollapsedTabsFilter::Pinned);
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}g-whole")));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-keep")));
+    assert!(!harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-drop")));
+    assert!(!harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}g-plain")));
+    assert!(!harness.shown(&format!("{COLLAPSED_SET_RESTORE_PREFIX}set-plain")));
+    assert!(harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-pinned")));
+    assert!(
+        !harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-mixed")),
+        "a partially pinned set cannot be deleted from the Pinned tab"
+    );
+    assert!(harness.shown(&format!("{COLLAPSED_SET_RESTORE_PREFIX}set-mixed")));
+
+    assert!(harness.click(COLLAPSED_TABS_FILTER_ALL_ID));
+    assert_eq!(harness.filter(), CollapsedTabsFilter::All);
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-drop")));
+    assert!(harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-mixed")));
+}
+
+#[gpui_kit::test]
+fn pinned_filter_shows_its_empty_state_when_nothing_is_pinned(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![single_set()]);
+    harness.open();
+    assert!(!harness.shown(COLLAPSED_TABS_EMPTY_PINNED_ID));
+    assert!(harness.click(COLLAPSED_TABS_FILTER_PINNED_ID));
+    assert!(harness.shown(COLLAPSED_TABS_EMPTY_PINNED_ID));
+    assert!(!harness.shown(COLLAPSED_TABS_LIST_ID));
+    assert!(!harness.shown(COLLAPSED_TABS_EMPTY_ID));
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_FILTER_PINNED_ID).as_deref(),
+        Some("Pinned")
+    );
+    assert_eq!(
+        harness.label(COLLAPSED_TABS_FILTER_ALL_ID).as_deref(),
+        Some("All (1)")
+    );
 }

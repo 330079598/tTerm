@@ -46,6 +46,9 @@ pub type DeleteSetHook = Rc<dyn Fn(String, &mut Window, &mut App) + 'static>;
 pub type ClearAllHook = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 /// Flips whether one set is pinned, keeping its content for later restores.
 pub type TogglePinSetHook = Rc<dyn Fn(String, &mut Window, &mut App) + 'static>;
+/// Flips whether one group of a set is pinned; the set id and group id come
+/// first.
+pub type TogglePinGroupHook = Rc<dyn Fn(String, String, &mut Window, &mut App) + 'static>;
 /// Renames one set; `None` clears the name back to the timestamp title.
 pub type RenameSetHook = Rc<dyn Fn(String, Option<String>, &mut Window, &mut App) + 'static>;
 /// Returns the keyboard focus to the terminal once the panel closes.
@@ -71,10 +74,22 @@ pub struct CollapsedTabsHooks {
     pub on_clear_all: ClearAllHook,
     /// Pins or unpins one set.
     pub on_toggle_pin_set: TogglePinSetHook,
+    /// Pins or unpins one group of a set.
+    pub on_toggle_pin_group: TogglePinGroupHook,
     /// Renames one set.
     pub on_rename_set: RenameSetHook,
     /// Runs after the panel closes. The hook must not update the panel again.
     pub on_close: Option<CloseHook>,
+}
+
+/// Which items the collapsed-tabs panel lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CollapsedTabsFilter {
+    /// Every set and group.
+    #[default]
+    All,
+    /// Whole pinned sets and individually pinned groups only.
+    Pinned,
 }
 
 /// The set whose inline rename field is open, and that field's state.
@@ -102,6 +117,8 @@ pub struct CollapsedTabsView {
     pub(super) hooks: CollapsedTabsHooks,
     /// Keeps the panel's scroll position across renders.
     pub(super) scroll: ScrollHandle,
+    /// The filter view the panel body lists.
+    pub(super) filter: CollapsedTabsFilter,
     /// Whether Clear All is waiting for a second click to confirm.
     pub(super) confirm_clear: bool,
     /// The set being renamed inline, if any.
@@ -126,6 +143,7 @@ impl CollapsedTabsView {
             tab_icons,
             hooks,
             scroll: ScrollHandle::new(),
+            filter: CollapsedTabsFilter::default(),
             confirm_clear: false,
             renaming: None,
         }
@@ -151,6 +169,18 @@ impl CollapsedTabsView {
     /// The sets the panel lists, newest first.
     pub fn sets(&self) -> &[CollapsedSet] {
         &self.sets
+    }
+
+    /// The filter view the panel body lists.
+    pub fn filter(&self) -> CollapsedTabsFilter {
+        self.filter
+    }
+
+    /// Switches the panel body between every item and only pinned ones.
+    pub fn set_filter(&mut self, filter: CollapsedTabsFilter, cx: &mut Context<Self>) {
+        self.filter = filter;
+        self.confirm_clear = false;
+        cx.notify();
     }
 
     /// Sets whether Collapse All can put anything away.

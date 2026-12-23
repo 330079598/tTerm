@@ -823,6 +823,188 @@ fn collapsed_set(
         .expect("a valid collapsed set")
 }
 
+fn mixed_collapsed_set(
+    id: &str,
+    pinned: bool,
+    collapsed_at: i64,
+    groups: &[(&str, bool, &str)],
+) -> CollapsedSet {
+    let groups = groups
+        .iter()
+        .map(|(group_id, group_pinned, cwd)| {
+            json!({
+                "id": group_id,
+                "pinned": group_pinned,
+                "tabs": [{
+                    "type": "terminal",
+                    "title": group_id,
+                    "connection": { "type": "terminal", "cwd": cwd }
+                }],
+                "contentKeys": [format!("key-{group_id}")],
+                "shape": { "type": "pane" },
+                "activeIndex": 0
+            })
+        })
+        .collect::<Vec<_>>();
+    let value = json!({
+        "id": id,
+        "collapsedAt": collapsed_at,
+        "pinned": pinned,
+        "groups": groups,
+    });
+    parse_collapsed_sets(&json!([value]))
+        .into_iter()
+        .next()
+        .expect("a valid mixed collapsed set")
+}
+
+#[test]
+fn pinned_scope_syncs_individually_pinned_groups_without_local_unpinned_siblings() {
+    let mut remote = None;
+    let scope = [COLLAPSED_TABS_PINNED];
+    let mut a = Device::new().with_categories(&scope);
+    let mut b = Device::new().with_categories(&scope);
+    a.save_collapsed(&[mixed_collapsed_set(
+        "mixed",
+        false,
+        10,
+        &[
+            ("pinned-group", true, "/work/pin"),
+            ("a-sibling", false, "/work/a-sibling"),
+        ],
+    )]);
+    b.save_collapsed(&[mixed_collapsed_set(
+        "mixed",
+        false,
+        5,
+        &[("b-sibling", false, "/work/b-sibling")],
+    )]);
+
+    a.sync(&mut remote);
+    let remote_pinned = &remote.as_ref().unwrap().0[COLLAPSED_TABS_PINNED]["mixed"];
+    let groups = remote_pinned.data["groups"]
+        .as_array()
+        .expect("groups array");
+    assert_eq!(groups.len(), 1, "only the pinned group is synced");
+    assert_eq!(groups[0]["id"], "pinned-group");
+    assert_eq!(groups[0]["pinned"], true);
+    assert!(
+        !remote_pinned
+            .data
+            .as_object()
+            .unwrap()
+            .contains_key("pinned"),
+        "an unpinned set keeps its pinned flag clear"
+    );
+
+    assert_eq!(b.sync(&mut remote), [COLLAPSED_TABS_PINNED]);
+    let b_sets = b.collapsed();
+    assert_eq!(b_sets.len(), 1, "both slices merge into one set");
+    let merged = &b_sets[0];
+    assert_eq!(merged.id, "mixed");
+    assert!(!merged.pinned);
+    assert_eq!(merged.groups.len(), 2);
+    let local_sibling = merged
+        .groups
+        .iter()
+        .find(|group| group.id == "b-sibling")
+        .expect("the local unpinned sibling stays");
+    assert!(!local_sibling.pinned);
+    assert_eq!(
+        local_sibling.content_keys,
+        [Some("key-b-sibling".to_string())],
+        "the local sibling keeps its content key"
+    );
+    let pinned_group = merged
+        .groups
+        .iter()
+        .find(|group| group.id == "pinned-group")
+        .expect("the synced pinned group arrived");
+    assert!(pinned_group.pinned);
+    assert_eq!(pinned_group.content_keys, [None]);
+
+    let a_sets = a.collapsed();
+    assert_eq!(a_sets.len(), 1);
+    assert_eq!(
+        a_sets[0].groups.len(),
+        2,
+        "A keeps its own unpinned sibling"
+    );
+    assert!(a_sets[0].groups.iter().any(|group| group.id == "a-sibling"
+        && !group.pinned
+        && group.content_keys == [Some("key-a-sibling".to_string())]));
+    assert!(
+        a_sets[0]
+            .groups
+            .iter()
+            .any(|group| group.id == "pinned-group" && group.pinned)
+    );
+}
+
+#[test]
+fn all_scope_syncs_and_merges_mixed_sets_cleanly() {
+    let mut remote = None;
+    let scope = [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT];
+    let mut a = Device::new().with_categories(&scope);
+    let mut b = Device::new().with_categories(&scope);
+    a.save_collapsed(&[mixed_collapsed_set(
+        "mixed",
+        false,
+        10,
+        &[
+            ("pinned-group", true, "/work/pin"),
+            ("unpinned-group", false, "/work/unpinned"),
+        ],
+    )]);
+    a.sync(&mut remote);
+
+    let remote_collections = &remote.as_ref().unwrap().0;
+    let pinned_record = &remote_collections[COLLAPSED_TABS_PINNED]["mixed"];
+    assert_eq!(pinned_record.data["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(pinned_record.data["groups"][0]["id"], "pinned-group");
+    assert_eq!(pinned_record.data["groups"][0]["pinned"], true);
+    assert!(
+        !pinned_record
+            .data
+            .as_object()
+            .unwrap()
+            .contains_key("pinned")
+    );
+    let recent_record = &remote_collections[COLLAPSED_TABS_RECENT]["mixed"];
+    assert_eq!(recent_record.data["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(recent_record.data["groups"][0]["id"], "unpinned-group");
+    assert!(
+        !recent_record.data["groups"][0]
+            .as_object()
+            .unwrap()
+            .contains_key("pinned")
+    );
+
+    assert_eq!(
+        b.sync(&mut remote),
+        [COLLAPSED_TABS_PINNED, COLLAPSED_TABS_RECENT]
+    );
+    let b_sets = b.collapsed();
+    assert_eq!(b_sets.len(), 1, "the two collections merge into one set");
+    let merged = &b_sets[0];
+    assert_eq!(merged.id, "mixed");
+    assert!(!merged.pinned);
+    assert_eq!(merged.groups.len(), 2);
+    assert!(
+        merged
+            .groups
+            .iter()
+            .any(|group| group.id == "pinned-group" && group.pinned)
+    );
+    assert!(
+        merged
+            .groups
+            .iter()
+            .any(|group| group.id == "unpinned-group" && !group.pinned)
+    );
+    assert!(b.sync(&mut remote).is_empty());
+}
+
 #[test]
 fn sync_selection_enables_collapsed_sets_by_scope() {
     let mut selection = snapshot::SyncSelection::default();

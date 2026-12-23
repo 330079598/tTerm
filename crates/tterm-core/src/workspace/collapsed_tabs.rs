@@ -37,6 +37,10 @@ pub struct CollapsedGroup {
     pub shape: LayoutShape,
     /// The pane of `tabs` that had the focus.
     pub active_index: usize,
+    /// Whether restoring this group keeps it in the list and keeps its content
+    /// for another restore.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 /// The tabs of the bar put away by one click, kept until they are opened or
@@ -136,6 +140,7 @@ pub fn collapsed_set_of(
                 content_keys,
                 shape: shape.clone(),
                 active_index,
+                pinned: false,
             })
         })
         .collect::<Vec<_>>();
@@ -201,6 +206,73 @@ pub fn toggle_pin_collapsed_set(
             }
             let mut next = set.clone();
             next.pinned = !next.pinned;
+            for group in &mut next.groups {
+                group.pinned = false;
+            }
+            next.updated_at = Some(now);
+            next
+        })
+        .collect::<Vec<_>>();
+    sort_collapsed_sets(toggled)
+}
+
+/// Whether one group of the set stays listed when it is restored.
+pub fn is_group_pinned(set: &CollapsedSet, group: &CollapsedGroup) -> bool {
+    set.pinned || group.pinned
+}
+
+/// Whether any set or group is pinned and would survive Clear All.
+pub fn has_pinned_collapsed_items(sets: &[CollapsedSet]) -> bool {
+    sets.iter()
+        .any(|set| set.pinned || set.groups.iter().any(|group| group.pinned))
+}
+
+/// Counts the groups across all sets.
+pub fn count_collapsed_groups(sets: &[CollapsedSet]) -> usize {
+    sets.iter().map(|set| set.groups.len()).sum()
+}
+
+/// Counts the groups that stay listed when restored.
+pub fn count_pinned_collapsed_groups(sets: &[CollapsedSet]) -> usize {
+    sets.iter()
+        .flat_map(|set| {
+            set.groups
+                .iter()
+                .map(move |group| is_group_pinned(set, group))
+        })
+        .filter(|pinned| *pinned)
+        .count()
+}
+
+/// Toggles whether one group of the set `set_id` is pinned.
+///
+/// Unpinning one group of a pinned set splits the pin onto its remaining
+/// siblings, so the set becomes pinned per group instead of as a whole.
+pub fn toggle_pin_collapsed_group(
+    sets: &[CollapsedSet],
+    set_id: &str,
+    group_id: &str,
+    now: i64,
+) -> Vec<CollapsedSet> {
+    let toggled = sets
+        .iter()
+        .map(|set| {
+            if set.id != set_id {
+                return set.clone();
+            }
+            let mut next = set.clone();
+            if set.pinned {
+                next.pinned = false;
+                for group in &mut next.groups {
+                    group.pinned = group.id != group_id;
+                }
+            } else {
+                for group in &mut next.groups {
+                    if group.id == group_id {
+                        group.pinned = !group.pinned;
+                    }
+                }
+            }
             next.updated_at = Some(now);
             next
         })
@@ -232,14 +304,58 @@ pub fn rename_collapsed_set(
         .collect()
 }
 
-/// The sets without the unpinned ones, keeping every pinned set.
+/// The sets without the unpinned items, keeping pinned sets whole and pinned
+/// groups inside unpinned sets.
 pub fn clear_unpinned_collapsed_sets(sets: &[CollapsedSet]) -> Vec<CollapsedSet> {
-    sets.iter().filter(|set| set.pinned).cloned().collect()
+    sets.iter()
+        .filter_map(|set| {
+            if set.pinned {
+                return Some(set.clone());
+            }
+            let groups = set
+                .groups
+                .iter()
+                .filter(|group| group.pinned)
+                .cloned()
+                .collect::<Vec<_>>();
+            if groups.is_empty() {
+                return None;
+            }
+            let mut next = set.clone();
+            next.groups = groups;
+            Some(next)
+        })
+        .collect()
 }
 
-/// Whether any set is unpinned and would be dropped by Clear All.
+/// Whether any set or group is unpinned and would be dropped by Clear All.
 pub fn has_unpinned_collapsed_sets(sets: &[CollapsedSet]) -> bool {
-    sets.iter().any(|set| !set.pinned)
+    sets.iter()
+        .any(|set| !set.pinned && set.groups.iter().any(|group| !group.pinned))
+}
+
+/// The sets filtered to their pinned items, keeping pinned sets whole and only
+/// pinned groups of unpinned sets.
+pub fn filter_pinned_collapsed_sets(sets: &[CollapsedSet]) -> Vec<CollapsedSet> {
+    sets.iter()
+        .filter_map(|set| {
+            if set.pinned {
+                return Some(set.clone());
+            }
+            let groups = set
+                .groups
+                .iter()
+                .filter(|group| group.pinned)
+                .cloned()
+                .collect::<Vec<_>>();
+            if groups.is_empty() {
+                return None;
+            }
+            let mut next = set.clone();
+            next.groups = groups;
+            Some(next)
+        })
+        .collect()
 }
 
 /// When a set changed last, falling back to when it was collapsed.
@@ -261,6 +377,16 @@ pub fn remove_collapsed_group(
     set_id: &str,
     group_id: &str,
 ) -> Vec<CollapsedSet> {
+    remove_collapsed_groups(sets, set_id, &[group_id.to_owned()])
+}
+
+/// The sets without the groups of `set_id` named in `group_ids`; a set left
+/// empty goes too.
+pub fn remove_collapsed_groups(
+    sets: &[CollapsedSet],
+    set_id: &str,
+    group_ids: &[String],
+) -> Vec<CollapsedSet> {
     sets.iter()
         .filter_map(|set| {
             if set.id != set_id {
@@ -269,7 +395,7 @@ pub fn remove_collapsed_group(
             let groups = set
                 .groups
                 .iter()
-                .filter(|group| group.id != group_id)
+                .filter(|group| !group_ids.contains(&group.id))
                 .cloned()
                 .collect::<Vec<_>>();
             if groups.is_empty() {
@@ -420,12 +546,17 @@ fn parse_group(value: &Value) -> Option<CollapsedGroup> {
         })
         .collect();
     let active_index = parse_active_index(value.get("activeIndex"), tabs.len());
+    let pinned = value
+        .get("pinned")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Some(CollapsedGroup {
         id,
         tabs,
         content_keys,
         shape,
         active_index,
+        pinned,
     })
 }
 
