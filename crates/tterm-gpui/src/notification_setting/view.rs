@@ -273,6 +273,7 @@ impl NotificationSetting {
             .flex_wrap()
             .items_end()
             .gap(px(12.0))
+            .min_w_0()
             .child(self.min_secs_control(&state, &values, cx));
         if values.notify_command_finished && !marked {
             extra = extra.child(self.local_shells_hint(cx));
@@ -376,10 +377,13 @@ impl NotificationSetting {
         div()
             .id(LOCAL_SHELLS_HINT_ID)
             .debug_selector(|| LOCAL_SHELLS_HINT_ID.to_string())
+            .w_full()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(4.0))
+            .min_w_0()
+            .whitespace_normal()
             .text_size(px(12.0))
             .line_height(px(16.0))
             .text_color(hsla(colors.warning, 1.0))
@@ -388,6 +392,7 @@ impl NotificationSetting {
                 div()
                     .id(OPEN_TERMINAL_SETTINGS_ID)
                     .debug_selector(|| OPEN_TERMINAL_SETTINGS_ID.to_string())
+                    .flex_shrink_0()
                     .cursor_pointer()
                     .role(Role::Button)
                     .aria_label(link.clone())

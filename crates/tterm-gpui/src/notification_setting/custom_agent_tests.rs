@@ -38,8 +38,14 @@ struct Probe {
 
 impl Render for Probe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.setting
-            .update(cx, |setting, cx| setting.section(window, cx))
+        // Match the real SettingsPage panel by constraining the section to the
+        // viewport width; without `w_full()`, long hint rows (such as Linux's
+        // local-shell banner) stretch every card past the window's right edge
+        // and clip right-aligned buttons like Add and Edit out of view.
+        gpui_kit::div().w_full().child(
+            self.setting
+                .update(cx, |setting, cx| setting.section(window, cx)),
+        )
     }
 }
 
@@ -147,6 +153,7 @@ fn harness<'a>(cx: &'a mut TestAppContext, config: AppConfig) -> Harness<'a> {
         ConfigState::with_custom_agents_writer(
             AppConfig {
                 language: "en".to_string(),
+                local_unix_shell_integration: false,
                 ..config
             },
             runtime.handle(),

@@ -120,8 +120,19 @@ impl NotificationSetting {
         .flex_shrink_0()
         .debug_selector(move || switch_id.to_string())
         .accessibility_label(switch_label);
-        let mut text = div()
+        let mut column = div()
             .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(self.field_label(label))
+            .child(self.field_description(description));
+        if let Some(extra) = extra {
+            column = column.child(extra);
+        }
+        let text = div()
+            .flex()
+            .flex_1()
             .items_start()
             .gap(px(8.0))
             .min_w_0()
@@ -130,18 +141,7 @@ impl NotificationSetting {
                 hsla(colors.muted_foreground, 1.0),
                 16.0,
             )))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.field_label(label))
-                    .child(self.field_description(description)),
-            );
-        if let Some(extra) = extra {
-            text = text.child(extra);
-        }
+            .child(column);
         div()
             .id(format!("{switch_id}-row"))
             .flex()
