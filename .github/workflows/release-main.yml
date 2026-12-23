@@ -183,14 +183,15 @@ jobs:
       - prepare
     permissions:
       contents: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          # macos-latest is an arm64 runner. Both macOS jobs used to request it,
-          # so they competed for the same scarce arm64 pool. The Intel slice
-          # builds on the Intel runner instead.
-          - runner: macos-15
+          # Hosted macOS arm64 runners are often unavailable. Both macOS
+          # slices build on the Intel runner, and the aarch64 slice is
+          # cross-compiled there.
+          - runner: macos-15-intel
             platform: macos
             arch: aarch64
             target: aarch64-apple-darwin
@@ -255,6 +256,18 @@ jobs:
             ~/.cargo/targets
           key: release-incremental-${{ matrix.target }}-${{ github.sha }}
           restore-keys: release-incremental-${{ matrix.target }}-
+
+      # Each run saves a new incremental cache. Drop the older ones for this
+      # target on this branch so they do not crowd out the other caches.
+      - name: Prune older incremental caches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: release-incremental-${{ matrix.target }}-
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$CACHE_PREFIX" --limit 100 --json id,key --jq '.[] | select(.key | startswith(env.CACHE_PREFIX)) | select(.key != (env.CACHE_PREFIX + env.GITHUB_SHA)) | .id' | while read -r id; do
+            gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
+          done || true
 
       - name: Keep incremental compilation enabled
         shell: bash

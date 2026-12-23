@@ -61,10 +61,15 @@ jobs:
   rust:
     # Clippy and the tests run on every platform the app ships for, since
     # much of the backend is behind cfg(target_os) and only builds there.
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
-        platform: [ubuntu-24.04, windows-latest, macos-latest]
+        # Hosted macOS arm64 runners are often unavailable, so the macOS
+        # checks run on the Intel runner.
+        platform: [ubuntu-24.04, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v6
@@ -88,6 +93,18 @@ jobs:
             ~/.cargo/targets
           key: check-incremental-${{ matrix.platform }}-${{ github.sha }}
           restore-keys: check-incremental-${{ matrix.platform }}-
+
+      # Each run saves a new incremental cache. Drop the older ones for this
+      # platform on this branch so they do not crowd out the other caches.
+      - name: Prune older incremental caches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: check-incremental-${{ matrix.platform }}-
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$CACHE_PREFIX" --limit 100 --json id,key --jq '.[] | select(.key | startswith(env.CACHE_PREFIX)) | select(.key != (env.CACHE_PREFIX + env.GITHUB_SHA)) | .id' | while read -r id; do
+            gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
+          done || true
 
       - name: Keep incremental compilation enabled
         shell: bash
@@ -126,18 +143,20 @@ jobs:
       # macOS limits the number of PTYs. The window tests open local shells in
       # parallel, and a later open fails with ENXIO once that limit is reached.
       - name: Raise the macOS PTY limit
-        if: matrix.platform == 'macos-latest'
+        if: matrix.platform == 'macos-15-intel'
         run: |
           sudo sysctl -w kern.tty.ptmx_max=999 || true
 
       # The workspace suite covers tterm-terminal's P2-24 compatibility
       # (crates/tterm-terminal/tests/compatibility.rs) and sustained-memory
       # (crates/tterm-terminal/tests/sustained_memory_self_check.rs) tests on all
-      # three platforms.
+      # three platforms. The window tests open many PTYs and sockets in
+      # parallel, so the soft open-file limit is raised before they run.
       - name: Test
         shell: bash
         run: |
-          ulimit -n 4096 || true
+          ulimit -n 65536 || ulimit -n "$(ulimit -Hn)" || true
+          ulimit -n
           cargo test --workspace
 
       # RSA host keys and key files depend on which russh features are on, so
@@ -145,7 +164,9 @@ jobs:
       # runner has.
       - name: Test RSA against a real sshd (Ubuntu only)
         if: matrix.platform == 'ubuntu-24.04'
+        shell: bash
         run: >-
+          ulimit -n 65536 || ulimit -n "$(ulimit -Hn)" || true;
           cargo test -p tterm-core --lib -- --ignored
           real_sshd_with_only_an_rsa_host_key
           real_sshd_accepts_an_rsa_key_file
@@ -154,8 +175,10 @@ jobs:
       # The server monitor's script has a section per system, which only the
       # system's own tools show working.
       - name: Test server monitoring and OS detection against a real sshd (Ubuntu and macOS)
-        if: matrix.platform == 'ubuntu-24.04' || matrix.platform == 'macos-latest'
+        if: matrix.platform == 'ubuntu-24.04' || matrix.platform == 'macos-15-intel'
+        shell: bash
         run: >-
+          ulimit -n 65536 || ulimit -n "$(ulimit -Hn)" || true;
           cargo test -p tterm-core --lib -- --ignored
           real_sshd_collects_metrics_for_this_system
           real_sshd_names_this_system
@@ -165,12 +188,15 @@ jobs:
       # runner has all three plus sshd, where the runner's login shell is bash.
       - name: Test shell integration with real shells (Ubuntu only)
         if: matrix.platform == 'ubuntu-24.04'
-        run: cargo test -p tterm-core --lib -- --ignored real_shell_integration
+        shell: bash
+        run: ulimit -n 65536 || ulimit -n "$(ulimit -Hn)" || true; cargo test -p tterm-core --lib -- --ignored real_shell_integration
 
       # macOS's own bash takes a path of its own in unix/start.sh.
       - name: Test shell integration with real shells (macOS only)
-        if: matrix.platform == 'macos-latest'
+        if: matrix.platform == 'macos-15-intel'
+        shell: bash
         run: >-
+          ulimit -n 65536 || ulimit -n "$(ulimit -Hn)" || true;
           cargo test -p tterm-core --lib -- --ignored
           real_shell_integration_marks_commands_in_each_shell
           real_shell_integration_reports_the_directory_with_marks_off
@@ -199,18 +225,6 @@ jobs:
           save-if: true
           cache-workspace-crates: true
 
-      - name: Restore incremental build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            target/release/incremental
-            ~/.cargo/targets
-          key: frame-budget-incremental-${{ github.sha }}
-          restore-keys: frame-budget-incremental-
-
-      - name: Keep incremental compilation enabled
-        shell: bash
-        run: echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
 
       # The entry point builds the release lib test binary, checks that libtest
       # lists each ignored fixture by its full name, runs each with --exact

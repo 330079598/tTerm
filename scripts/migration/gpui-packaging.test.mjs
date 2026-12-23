@@ -1455,8 +1455,8 @@ test("the GPUI release workflow pins the packager and builds every release targe
     assert.ok(WORKFLOW.includes(script), script)
   }
   assert.match(WORKFLOW, /ubuntu-24\.04/)
-  assert.match(WORKFLOW, /runner: macos-15$/m)
-  assert.match(WORKFLOW, /runner: macos-15-intel/)
+  assert.equal(WORKFLOW.match(/runner: macos-15-intel$/gm)?.length, 2, "both macOS targets build on the Intel runner")
+  assert.doesNotMatch(WORKFLOW, /runner: macos-15$/m)
   assert.match(WORKFLOW, /windows-latest/)
 })
 

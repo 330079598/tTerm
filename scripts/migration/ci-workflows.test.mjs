@@ -308,7 +308,7 @@ test("sudo-mode.yml runs when sudo-relevant sources change", () => {
 test("check.yml keeps the gates over the GPUI and P2-24 suites", () => {
   for (const command of [
     "cargo clippy --workspace --all-targets -- -D warnings",
-    "ulimit -n 4096 || true\ncargo test --workspace",
+    "ulimit -n 65536 || ulimit -n \"$(ulimit -Hn)\" || true\nulimit -n\ncargo test --workspace",
     "node scripts/perf/gpui-release-frame-budget.mjs",
     "node scripts/tokens/generate.mjs --check",
     "node scripts/check-file-size.mjs",
