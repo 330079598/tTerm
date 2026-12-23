@@ -235,12 +235,11 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          # The default key is per job and host OS, so both macOS matrix
-          # entries would share one entry. Key by target so each architecture
-          # keeps its own artifacts. Save even when packaging fails, so a
-          # packaging failure does not force the next run to rebuild.
-          shared-key: release-package
-          key: ${{ matrix.target }}
+          # shared-key replaces the job id, and `key` is ignored when
+          # shared-key is set. Put the target in shared-key so both macOS
+          # matrix entries keep their own artifacts. Save even when packaging
+          # fails, so a packaging failure does not force the next run to rebuild.
+          shared-key: release-package-${{ matrix.target }}
           save-if: true
           cache-workspace-crates: true
 
