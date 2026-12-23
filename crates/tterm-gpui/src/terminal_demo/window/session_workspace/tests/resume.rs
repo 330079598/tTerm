@@ -174,8 +174,17 @@ struct LiveWindow<'a> {
 fn open_window_with_snapshot_writes(
     cx: &mut TestAppContext,
     load: WorkspaceLoad,
-    config: AppConfig,
+    mut config: AppConfig,
 ) -> LiveWindow<'_> {
+    // The login shell on the macOS runner reports its working directory and
+    // can clear or rewrite the resume record the test just observed.
+    if cfg!(unix) {
+        config.terminal_shell = "custom".to_string();
+        config.terminal_shell_id = TEST_SHELL_ID.to_string();
+        config.terminal_shell_custom_path = "/bin/sh".to_string();
+        config.terminal_shell_custom_args = String::new();
+        config.local_shells = test_local_shells();
+    }
     let mut runtime = test_runtime();
     let events = std::mem::replace(
         &mut runtime.events,

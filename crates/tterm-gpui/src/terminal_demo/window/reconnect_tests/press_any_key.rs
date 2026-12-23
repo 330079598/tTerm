@@ -687,6 +687,16 @@ fn a_failed_reconnect_after_the_closed_hint_starts_below_it_with_no_blank_line(
             let old_hint_row = old_hints[0];
 
             visual.simulate_keystrokes("a");
+            // Opening a missing serial port can take longer than the quiet
+            // window on a loaded Windows runner, so wait for the retry's own
+            // hint instead of assuming the pane has already gone quiet.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while rows_containing(&model, "Press any key to retry").len() < 2
+                && Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(10));
+                visual.run_until_parked();
+            }
             settle_quiet_pty(&model, visual);
 
             let hints = rows_containing(&model, "Press any key to retry");
