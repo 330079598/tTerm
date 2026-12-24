@@ -1,16 +1,12 @@
-//! Specification tests from `src/lib/localShells.test.ts`, the label rules of
-//! `src/lib/terminalShells.ts`, and the oracle those two produced.
+//! Tests for local shell selection, labels and saved connections.
 
 mod connections;
 mod default_shell;
 mod entries;
-mod oracle;
 mod program_name;
 mod saved;
 mod shell_id;
 mod shell_label;
-
-use serde_json::Value;
 
 use crate::config::local_shells::LocalShell;
 use crate::terminal::pty::TerminalShellProfile;
@@ -88,14 +84,4 @@ fn choice(shell: &str) -> LocalShellChoice {
         shell: shell.to_string(),
         ..LocalShellChoice::default()
     }
-}
-
-/// The expectations generated from the real TypeScript modules by
-/// `scripts/migration/P1-11c-oracle.mjs`.
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/gpui-migration/reports/P1-11c-evidence/node-macos.json"
-    )))
-    .expect("the P1-11c oracle is valid JSON")
 }

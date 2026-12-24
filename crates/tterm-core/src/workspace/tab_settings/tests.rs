@@ -5,16 +5,6 @@ use super::{
     normalize_tab_settings,
 };
 
-/// The expectations generated from the real TypeScript module by
-/// `scripts/migration/P1-11c-oracle.mjs`.
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/gpui-migration/reports/P1-11c-evidence/node-macos.json"
-    )))
-    .expect("the P1-11c oracle is valid JSON")
-}
-
 #[test]
 fn knows_only_the_two_width_modes() {
     assert_eq!(
@@ -44,11 +34,15 @@ fn shows_the_hover_tooltip_only_when_turned_on() {
 
 #[test]
 fn fills_in_the_defaults() {
-    assert_eq!(
-        serde_json::to_value(normalize_tab_settings(&json!({}))).unwrap(),
-        serde_json::to_value(default_tab_settings()).unwrap()
-    );
+    let settings = normalize_tab_settings(&json!({}));
+    assert_eq!(settings, default_tab_settings());
+    assert_eq!(settings.tab_width_mode, "adaptive");
     assert_eq!(DEFAULT_TAB_STANDARD_WIDTH, 120);
+    assert!(!settings.tab_hover_tooltip);
+    assert!(settings.tab_icons.enabled && settings.tab_icons.agents);
+    assert!(settings.panes.show_headers);
+    assert_eq!(settings.panes.dim_inactive_percent, 0);
+    assert_eq!(INACTIVE_PANE_DIM_OPTIONS, [0, 15, 30, 45]);
 }
 
 #[test]
@@ -83,25 +77,6 @@ fn drops_saved_layouts_that_are_broken() {
     .panes;
 
     assert!(panes.templates.is_empty());
-}
-
-#[test]
-fn oracle_matches_the_default_settings_and_pane_options() {
-    let oracle = oracle();
-    let values = &oracle["values"];
-
-    assert_eq!(
-        serde_json::to_value(default_tab_settings()).unwrap(),
-        values["tabSettings.defaults"]
-    );
-
-    let options: Vec<u8> = values["tabSettings.inactivePaneDimOptions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| value.as_u64().unwrap() as u8)
-        .collect();
-    assert_eq!(options, INACTIVE_PANE_DIM_OPTIONS);
 }
 
 #[test]

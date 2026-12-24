@@ -1,5 +1,3 @@
-use serde_json::Value;
-
 use crate::events::ssh::UnavailableReason;
 
 use super::{
@@ -7,21 +5,16 @@ use super::{
     shell_integration_payload, ssh_shell_integration_enabled,
 };
 
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/gpui-migration/reports/P1-11c-evidence/node-macos.json"
-    )))
-    .expect("the P1-11c oracle is valid JSON")
-}
-
 #[test]
 fn round_trips_through_the_stored_value() {
-    for value in [None, Some(true), Some(false)] {
-        assert_eq!(
-            shell_integration_payload(shell_integration_choice(value)),
-            value
-        );
+    for (value, choice, name) in [
+        (None, ShellIntegrationChoice::Default, "default"),
+        (Some(true), ShellIntegrationChoice::On, "on"),
+        (Some(false), ShellIntegrationChoice::Off, "off"),
+    ] {
+        assert_eq!(shell_integration_choice(value), choice);
+        assert_eq!(choice.as_str(), name);
+        assert_eq!(shell_integration_payload(choice), value);
     }
 }
 
@@ -64,38 +57,4 @@ fn tells_about_failures_a_reconnect_may_not_meet_again() {
     ] {
         assert!(announces_shell_integration_fallback(None, &reason));
     }
-}
-
-#[test]
-fn oracle_matches_the_choice_and_payload_forms() {
-    let oracle = oracle();
-    let values = &oracle["values"]["sshShellIntegration.choice"];
-
-    assert_eq!(
-        shell_integration_choice(None).as_str(),
-        values["missing"].as_str().expect("missing")
-    );
-    assert_eq!(
-        shell_integration_choice(Some(true)).as_str(),
-        values["on"].as_str().expect("on")
-    );
-    assert_eq!(
-        shell_integration_choice(Some(false)).as_str(),
-        values["off"].as_str().expect("off")
-    );
-
-    let payload = values["payload"].as_array().expect("payload");
-    assert_eq!(
-        shell_integration_payload(ShellIntegrationChoice::Default),
-        None
-    );
-    assert_eq!(
-        shell_integration_payload(ShellIntegrationChoice::On),
-        payload[1].as_bool()
-    );
-    assert_eq!(
-        shell_integration_payload(ShellIntegrationChoice::Off),
-        payload[2].as_bool()
-    );
-    assert!(payload[0].is_null(), "a default choice has no payload");
 }

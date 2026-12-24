@@ -1,5 +1,3 @@
-use serde_json::Value;
-
 use super::split_shell_commands;
 
 fn split(lines: &[&str]) -> Vec<String> {
@@ -9,14 +7,6 @@ fn split(lines: &[&str]) -> Vec<String> {
 fn assert_commands(actual: Vec<String>, expected: &[&str]) {
     let expected: Vec<String> = expected.iter().map(|line| (*line).to_owned()).collect();
     assert_eq!(actual, expected);
-}
-
-fn oracle() -> Value {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/gpui-migration/reports/P1-11c-evidence/node-macos.json"
-    )))
-    .expect("the P1-11c oracle is valid JSON")
 }
 
 #[test]
@@ -150,7 +140,7 @@ fn still_sends_a_command_left_open_at_the_end() {
 }
 
 #[test]
-fn splits_crlf_and_cr_like_the_typescript_regex() {
+fn splits_both_crlf_and_lone_cr() {
     assert_commands(split_shell_commands("cd /tmp\r\nls\r"), &["cd /tmp", "ls"]);
     assert_commands(split_shell_commands("cd /tmp\rls\n"), &["cd /tmp", "ls"]);
 }
@@ -162,6 +152,7 @@ fn a_keyword_glued_to_a_quote_is_no_keyword() {
 
 #[test]
 fn a_here_document_body_runs_to_the_word_that_ends_it() {
+    assert_commands(split(&["cat <<X"]), &["cat <<X"]);
     assert_commands(
         split(&["cat <<X", "if then", "X", "pwd"]),
         &["cat <<X\nif then\nX", "pwd"],
@@ -174,55 +165,4 @@ fn unicode_whitespace_breaks_words_without_hanging() {
         split_shell_commands("echo a\u{00a0}b\u{feff}c"),
         &["echo a\u{00a0}b\u{feff}c"],
     );
-}
-
-#[test]
-fn oracle_matches_every_typescript_shell_commands_case() {
-    let oracle = oracle();
-    let cases = oracle["cases"].as_array().expect("cases");
-    let mut checked = 0;
-    for case in cases {
-        let id = case["id"].as_str().expect("id");
-        if !id.starts_with("shellCommands.test") {
-            continue;
-        }
-        let input: Vec<&str> = case["input"]
-            .as_array()
-            .expect("lines")
-            .iter()
-            .map(|line| line.as_str().expect("line"))
-            .collect();
-        let expected: Vec<String> = case["expected"]
-            .as_array()
-            .expect("expected lines")
-            .iter()
-            .map(|line| line.as_str().expect("line").to_owned())
-            .collect();
-        assert_eq!(split(&input), expected, "{id}");
-        checked += 1;
-    }
-    assert_eq!(checked, 18, "all TypeScript cases were checked");
-
-    let extra = &oracle["values"]["shellCommands.extra"];
-    let crlf: Vec<&str> = extra["crlf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| line.as_str().unwrap())
-        .collect();
-    assert_eq!(split_shell_commands("cd /tmp\r\nls\r"), crlf);
-    let glued: Vec<&str> = extra["gluedKeyword"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| line.as_str().unwrap())
-        .collect();
-    assert_eq!(split(&["if\"x\""]), glued);
-    let heredoc: Vec<&str> = extra["heredocX"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| line.as_str().unwrap())
-        .collect();
-    assert_eq!(split(&["cat <<X"]), heredoc);
 }
