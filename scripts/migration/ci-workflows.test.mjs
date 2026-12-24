@@ -250,12 +250,14 @@ const workflows = {
   check: read(".github/workflows/check.yml"),
   sudo: read(".github/workflows/sudo-mode.yml"),
 }
+const frameBudget = read(".github/workflows/rust-frame-budget.yml")
 const releaseWorkflows = {
   "release-main": read(".github/workflows/release-main.yml"),
   "release-dev-beta": read(".github/workflows/release-dev-beta.yml"),
   "release-gpui": read(".github/workflows/release-gpui.yml"),
   "sync-release-notes": read(".github/workflows/sync-release-notes.yml"),
 }
+
 const commands = Object.fromEntries(
   Object.entries(workflows).map(([name, source]) => [name, runCommands(source)])
 )
@@ -264,9 +266,14 @@ const ignored = rustFiles(path.join(root, "crates", core, "src")).flatMap((file)
 )
 
 test("workflows are tab-free, evenly indented and triggered on the shared branches", () => {
-  for (const [name, source] of Object.entries({ ...workflows, ...releaseWorkflows })) {
+  for (const [name, source] of Object.entries({
+    ...workflows,
+    ...releaseWorkflows,
+    "rust-frame-budget": frameBudget,
+  })) {
     assert.deepEqual(yamlErrors(source), [], `${name}.yml`)
   }
+
   for (const [name, source] of Object.entries(workflows)) {
     const branches = listAt(source, ["on", "push", "branches"])
     for (const branch of ["dev", "main"]) {
@@ -309,17 +316,43 @@ test("check.yml keeps the gates over the GPUI and P2-24 suites", () => {
   for (const command of [
     "cargo clippy --workspace --all-targets -- -D warnings",
     "ulimit -n 65536 || ulimit -n \"$(ulimit -Hn)\" || true\nulimit -n\ncargo test --workspace",
-    "node scripts/perf/gpui-release-frame-budget.mjs",
     "node scripts/tokens/generate.mjs --check",
     "node scripts/check-file-size.mjs",
   ]) {
     assert.ok(commands.check.includes(command), `check.yml runs ${command}`)
   }
+  assert.equal(
+    commands.check.includes("node scripts/perf/gpui-release-frame-budget.mjs"),
+    false,
+    "check.yml leaves the frame budget to the release workflows"
+  )
   for (const file of [
     "crates/tterm-terminal/tests/compatibility.rs",
     "crates/tterm-terminal/tests/sustained_memory_self_check.rs",
   ]) {
     assert.ok(fs.existsSync(path.join(root, file)), `${file} exists`)
+  }
+})
+
+test("release workflows run the frame budget before they publish", () => {
+  const budgetCommands = runCommands(frameBudget)
+  assert.ok(
+    budgetCommands.includes("node scripts/perf/gpui-release-frame-budget.mjs"),
+    "rust-frame-budget.yml runs the release measurements"
+  )
+  assert.match(frameBudget, /^on:\n  workflow_call:\n/m)
+  for (const [name, source] of Object.entries(releaseWorkflows)) {
+    if (name === "sync-release-notes") continue
+    assert.match(
+      source,
+      /rust-frame-budget:\n    uses: \.\/\.github\/workflows\/rust-frame-budget\.yml/,
+      `${name}.yml calls the frame budget workflow`
+    )
+    assert.match(
+      source,
+      /publish:\n    needs:\n      - prepare\n      - package\n      - rust-frame-budget/,
+      `${name}.yml publishes only after the frame budget`
+    )
   }
 })
 

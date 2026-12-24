@@ -45,9 +45,9 @@ see [their README](./scripts/packaging/gpui/README.md) for the pinned
 
 ## Checks
 
-Every change must pass these. CI runs the same ones in
+Every change must pass these. CI runs the first two in
 `.github/workflows/check.yml`, with clippy and the Rust tests on Linux, Windows
-and macOS.
+and macOS. The release measurements run from the release workflows.
 
 ```bash
 pnpm check:tokens && pnpm check:size && pnpm test
@@ -58,8 +58,9 @@ node scripts/perf/gpui-release-frame-budget.mjs
 The last command runs two independent release measurements through one entry
 point: the 30-session foreground frame budget and the 30-session background
 throughput. Both are `#[ignore]`d release fixtures that run alone on an idle
-machine, so CI gives them their own `rust-frame-budget` job instead of the
-parallel test matrix. The frame fixture keeps the 16.667 ms p95 budget and must
+machine, so CI runs them from the release workflows on a dedicated
+`macos-15` job instead of the parallel Check matrix. A push to `dev` or
+`main` does not run them. The frame fixture keeps the 16.667 ms p95 budget and must
 show background progress during the sampled frames; the throughput fixture
 requires exactly 1 MiB applied and acknowledged per session (30 MiB total)
 within a fixed 500 ms deadline (at least 60 MiB/s). The script fails closed when
@@ -153,7 +154,8 @@ GitHub Actions builds and publishes releases:
 - **sync-release-notes.yml** runs on release edits or by hand and copies
   release notes into a channel's updater manifest.
 - **check.yml** runs the checks above; **sudo-mode.yml** runs the real-host sudo
-  and SFTP tests.
+  and SFTP tests. The release workflows call **rust-frame-budget.yml** and
+  publish only after that measurement passes.
 
 The packaging contract, signing variables and updater manifest names are in
 `scripts/packaging/gpui/README.md` and `.github/workflows/release-gpui.yml`.

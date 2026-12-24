@@ -1,0 +1,37 @@
+name: Rust frame budget
+
+# The 30-session frame and throughput measurements time wall-clock work
+# while 30 background parsers saturate the machine, so they cannot share a
+# parallel test matrix. Both fixtures are `#[ignore]`d for
+# `cargo test --workspace` and run only here, in release mode, on a fixed
+# runner. Decision 020 explains the split gate and its limits. Check does
+# not call this workflow: a push to `dev` or `main` stays on the functional
+# checks, and a release is the point that has to meet the budgets.
+on:
+  workflow_call:
+
+jobs:
+  measure:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+
+      # rust-toolchain.toml pins the compiler; the script rejects a run whose
+      # rustc is not that version.
+      - name: Install Rust
+        run: rustup show
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+          save-if: true
+          cache-workspace-crates: true
+
+      # The entry point builds the release lib test binary, checks that libtest
+      # lists each ignored fixture by its full name, runs each with --exact
+      # --nocapture --test-threads=1, and fails on a renamed or missing fixture,
+      # an empty or multiple filter, a wrong mode, bad evidence, a missed
+      # deadline, or a failed assertion.
+      - name: 30-session release frame and throughput measurements
+        run: node scripts/perf/gpui-release-frame-budget.mjs

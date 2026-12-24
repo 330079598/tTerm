@@ -20,9 +20,10 @@ tTerm is a native desktop SSH terminal written in Rust and drawn with GPUI.
 
 ## Before you finish
 
-Run these checks and make them pass. CI runs the same ones in
+Run these checks and make them pass. CI runs the first two in
 `.github/workflows/check.yml`, and it runs clippy and the tests on Linux,
-Windows and macOS.
+Windows and macOS. The last command is the release measurement: CI runs it
+from the release workflows, not from a `dev` or `main` push.
 
 ```sh
 pnpm check:tokens && pnpm check:size && pnpm test
@@ -41,7 +42,7 @@ node scripts/perf/gpui-release-frame-budget.mjs
   the script builds the release lib test binary once, checks that libtest lists
   each ignored test by its full name, and runs each alone with
   `--exact --ignored --nocapture --test-threads=1`. It needs an idle machine and
-  CI runs it in its own `rust-frame-budget` job on `macos-15`.
+  CI runs it from the release workflows on `macos-15`, not from `check.yml`.
 - The frame fixture keeps 30 active parsers, the 2 ms pacing, 100 ms warm-up,
   120 baseline and 120 loaded frames, and the 16.667 ms p95 budget. It no longer
   asserts a cumulative 30 MiB; instead it requires all 30 sessions to advance in

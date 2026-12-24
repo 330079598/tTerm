@@ -2,7 +2,7 @@
 
 脚本只驱动本地终端，不连接 SSH，不修改应用代码或依赖。Windows 上即使负载由 WSL 执行，显示路径仍为 Windows ConPTY → Tauri IPC → xterm.js → WebView2；不能标成 Linux 原生结果。
 
-本文记录迁移前 Tauri 客户端的基线。构建、Windows 隔离启动与采集脚本只存在于提交 `e8151d61`；当前分支保留 `workload.sh`、`collect-unix.py`、`collect-macos.sh`、`collect-linux.sh` 及 `summarize.mjs`、`frames.mjs`、`archive.mjs` 的复算路径。当前 GPUI 的发布门禁用 `node scripts/perf/gpui-release-frame-budget.mjs`（决策 020），不是本文的历史采集流程。
+本文记录迁移前 Tauri 客户端的基线。构建、Windows 隔离启动与采集脚本只存在于提交 `e8151d61`；当前分支保留 `workload.sh`、`collect-unix.py`、`collect-macos.sh`、`collect-linux.sh` 及 `summarize.mjs`、`frames.mjs`、`archive.mjs` 的复算路径。当前 GPUI 的发布门禁用 `node scripts/perf/gpui-release-frame-budget.mjs`（决策 020），由发布 workflow 调用，push `dev` 或 `main` 不会跑它，也不是本文的历史采集流程。
 
 ## 固定条件与负载
 
