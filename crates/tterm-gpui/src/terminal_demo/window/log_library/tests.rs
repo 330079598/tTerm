@@ -7,10 +7,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    Entity, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext, Window, div,
+    ClipboardItem, Entity, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext,
+    Window, div, px,
 };
 use tterm_core::i18n::language::Language;
 use tterm_terminal::palette::TerminalPalette;
@@ -18,7 +20,7 @@ use tterm_ui::tokens::palette::DARK;
 
 use super::backend::{LogFuture, LogLibraryBackend};
 use super::data::{LogEntry, find_tab_log, format_size};
-use super::model::{LogViewMode, ReplayLoads, ReplayState, TextState};
+use super::model::{LogViewMode, ReplayLoads, ReplayState};
 use super::{
     ACTION_ERROR_ID, CONFIRM_ACCEPT_ID, CONFIRM_CANCEL_ID, CONFIRM_ID, DELETE_ID, EXPORT_ID,
     FILTER_ID, LIST_ERROR_ID, LIST_NO_MATCH_ID, LIST_RETRY_ID, LogCloseCallback, LogLibrary,
@@ -32,6 +34,9 @@ use crate::locale::Locale;
 
 /// The sender that answers one recording read the test holds open.
 type HeldRecording = tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>;
+
+/// The sender that answers one text read the test holds open.
+type HeldText = tokio::sync::oneshot::Sender<Result<String, String>>;
 
 /// What the backend has read or changed so far.
 #[derive(Default)]
@@ -52,6 +57,10 @@ struct MemoryState {
     holding_recordings: bool,
     /// The held reads and the sender that answers one.
     held_recordings: Vec<(String, HeldRecording)>,
+    /// Whether a text read waits for the test instead of answering.
+    holding_texts: bool,
+    /// The held text reads and the sender that answers one.
+    held_texts: Vec<(String, HeldText)>,
 }
 
 /// The isolated backend every test injects in place of the log directory.
@@ -140,6 +149,29 @@ impl MemoryBackend {
         }
     }
 
+    /// Keeps every text read open, so a log can change while an older text
+    /// answer is still on its way.
+    fn hold_texts(&self) {
+        self.state.lock().expect("the state lock").holding_texts = true;
+    }
+
+    /// Answers every held text read in the order the library asked for one.
+    fn release_texts(&self) {
+        let held = std::mem::take(&mut self.state.lock().expect("the state lock").held_texts);
+        for (id, sender) in held {
+            let _ = sender.send(self.text(&id));
+        }
+    }
+
+    /// One session's text as the backend holds it, or why it has none.
+    fn text(&self, id: &str) -> Result<String, String> {
+        let state = self.state.lock().expect("the state lock");
+        match state.text_errors.get(id) {
+            Some(error) => Err(error.clone()),
+            None => Ok(state.texts.get(id).cloned().unwrap_or_default()),
+        }
+    }
+
     fn recording_reads(&self) -> Vec<String> {
         self.state
             .lock()
@@ -206,13 +238,24 @@ impl LogLibraryBackend for MemoryBackend {
     }
 
     fn load_text(&self, id: String) -> LogFuture<'_, String> {
-        let result = {
-            let state = self.state.lock().expect("the state lock");
-            match state.text_errors.get(&id) {
-                Some(error) => Err(error.clone()),
-                None => Ok(state.texts.get(&id).cloned().unwrap_or_default()),
+        let held = {
+            let mut state = self.state.lock().expect("the state lock");
+            if state.holding_texts {
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                state.held_texts.push((id.clone(), sender));
+                Some(receiver)
+            } else {
+                None
             }
         };
+        if let Some(receiver) = held {
+            return Box::pin(async move {
+                receiver
+                    .await
+                    .map_err(|error| format!("the held text read was dropped: {error}"))?
+            });
+        }
+        let result = self.text(&id);
         Box::pin(async move { result })
     }
 
@@ -332,6 +375,27 @@ fn click(visual: &mut VisualTestContext, selector: &str) {
 /// A dynamic selector for [`VisualTestContext::debug_bounds`].
 fn selector(id: String) -> &'static str {
     Box::leak(id.into_boxed_str())
+}
+
+fn press(visual: &mut VisualTestContext, key: &str) {
+    visual.update(|window, cx| window.press(key, cx));
+}
+
+fn type_text(visual: &mut VisualTestContext, text: &str) {
+    visual.update(|window, cx| window.input(text, cx));
+}
+
+fn text_pane(
+    library: &Entity<LogLibrary>,
+    visual: &mut VisualTestContext,
+) -> Entity<TextareaState> {
+    visual.update(|_, cx| {
+        library
+            .read(cx)
+            .loaded_text_pane()
+            .cloned()
+            .expect("the loaded text pane has an entity")
+    })
 }
 
 fn library(harness: &Entity<Harness>, visual: &mut VisualTestContext) -> Entity<LogLibrary> {
@@ -817,8 +881,9 @@ fn opening_a_tab_selects_its_newest_log_and_reads_the_text(cx: &mut TestAppConte
     visual.update(|_, cx| {
         let library = library.read(cx);
         assert_eq!(library.selected.as_deref(), Some("newer"));
-        assert!(
-            matches!(&library.text, TextState::Loaded(text) if text.as_str() == "the newer text")
+        assert_eq!(
+            library.loaded_text_value(cx).as_deref(),
+            Some("the newer text")
         );
     });
     assert!(visual.debug_bounds(selector(row_id("newer"))).is_some());
@@ -906,8 +971,9 @@ fn a_failed_text_load_shows_the_error_and_retry_recovers(cx: &mut TestAppContext
 
     let library = library(&harness, visual);
     visual.update(|_, cx| {
-        assert!(
-            matches!(&library.read(cx).text, TextState::Loaded(text) if text.as_str() == "restored")
+        assert_eq!(
+            library.read(cx).loaded_text_value(cx).as_deref(),
+            Some("restored")
         );
     });
     assert!(visual.debug_bounds(TEXT_ERROR_ID).is_none());
@@ -1152,5 +1218,392 @@ fn a_restored_replay_view_sets_the_font_and_keeps_fit_panel(cx: &mut TestAppCont
             library.replay_view.fit_panel,
             "changing the font keeps a Tauri-set fitPanel"
         );
+    });
+}
+
+#[cfg(target_os = "macos")]
+const REPLACE_SHORTCUT: &str = "secondary-shift-f";
+#[cfg(not(target_os = "macos"))]
+const REPLACE_SHORTCUT: &str = "secondary-h";
+
+#[gpui_kit::test]
+fn body_search_navigates_matches_and_escape_returns_focus(cx: &mut TestAppContext) {
+    let text = "alpha one\nbeta alpha\nalpha end";
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_text("one", text);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, Some("gpui-1"));
+    let library = library(&harness, visual);
+    click(visual, VIEW_TEXT_ID);
+    pump(visual);
+    assert!(visual.debug_bounds(TEXT_ID).is_some());
+    let pane = text_pane(&library, visual);
+
+    click(visual, TEXT_ID);
+    press(visual, "secondary-a");
+    press(visual, "left");
+    press(visual, "secondary-f");
+    pump(visual);
+    visual.update(|window, _| {
+        assert_eq!(
+            window.find(("input", pane.entity_id())).focused(),
+            Some(false)
+        );
+    });
+
+    type_text(visual, "alpha");
+    pump(visual);
+    visual.update(|_, cx| {
+        let state = pane.read(cx);
+        assert!(state.search_session().open);
+        assert_eq!(state.search_session().query, "alpha");
+        assert_eq!(
+            state.search_session().matcher.matched_ranges().as_ref(),
+            &[0..5, 15..20, 21..26]
+        );
+        assert_eq!(state.search_session().matcher.current(), Some(0));
+    });
+
+    press(visual, "enter");
+    visual.update(|_, cx| {
+        assert_eq!(pane.read(cx).search_session().matcher.current(), Some(1));
+    });
+    press(visual, "shift-enter");
+    visual.update(|_, cx| {
+        assert_eq!(pane.read(cx).search_session().matcher.current(), Some(0));
+    });
+
+    press(visual, "escape");
+    pump(visual);
+    visual.update(|window, cx| {
+        let state = pane.read(cx);
+        assert!(!state.search_session().open);
+        assert_eq!(state.value(), text);
+        assert_eq!(
+            window.find(("input", pane.entity_id())).focused(),
+            Some(true)
+        );
+        assert!(library.read(cx).open);
+    });
+}
+
+#[gpui_kit::test]
+fn body_selection_copies_unicode_multiline_text(cx: &mut TestAppContext) {
+    let text = "第一行中文\nsecond 行\nend";
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_text("one", text);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, Some("gpui-1"));
+    let library = library(&harness, visual);
+    click(visual, VIEW_TEXT_ID);
+    pump(visual);
+    let pane = text_pane(&library, visual);
+
+    click(visual, TEXT_ID);
+    visual.update(|_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("sentinel".to_string()));
+    });
+    press(visual, "secondary-a");
+    press(visual, "secondary-c");
+    visual.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(text)
+        );
+        let state = pane.read(cx);
+        assert_eq!(state.selected_range(), 0..text.len());
+        assert_eq!(state.value(), text);
+    });
+}
+
+#[gpui_kit::test]
+fn readonly_body_rejects_editing_paste_cut_and_replace(cx: &mut TestAppContext) {
+    let text = "保留原样\nsecond 中文";
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_text("one", text);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, Some("gpui-1"));
+    let library = library(&harness, visual);
+    click(visual, VIEW_TEXT_ID);
+    pump(visual);
+    let pane = text_pane(&library, visual);
+
+    click(visual, TEXT_ID);
+    press(visual, "secondary-a");
+    visual.update(|_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("replacement".to_string()));
+    });
+    for key in [
+        "backspace",
+        "delete",
+        "enter",
+        "shift-enter",
+        "secondary-v",
+        "secondary-x",
+        "secondary-z",
+        "secondary-shift-z",
+    ] {
+        press(visual, key);
+        visual.update(|_, cx| {
+            assert_eq!(pane.read(cx).value(), text, "readonly {key}");
+            assert_eq!(
+                pane.read(cx).selected_range(),
+                0..text.len(),
+                "readonly {key}"
+            );
+        });
+    }
+    type_text(visual, "ignored 中文");
+    visual.update(|_, cx| {
+        assert_eq!(pane.read(cx).value(), text);
+        assert_eq!(pane.read(cx).selected_range(), 0..text.len());
+    });
+
+    press(visual, "secondary-f");
+    pump(visual);
+    type_text(visual, "保留");
+    pump(visual);
+    press(visual, REPLACE_SHORTCUT);
+    pump(visual);
+    visual.update(|_, cx| {
+        let state = pane.read(cx);
+        assert!(!state.search_session().replace_mode);
+        assert_eq!(state.search_session().query, "保留");
+        assert_eq!(state.search_session().matcher.len(), 1);
+        assert_eq!(state.value(), text);
+    });
+    press(visual, "escape");
+    pump(visual);
+    visual.update(|window, cx| {
+        assert_eq!(pane.read(cx).value(), text);
+        assert_eq!(
+            window.find(("input", pane.entity_id())).focused(),
+            Some(true)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn escape_closes_delete_confirm_then_search_then_the_library(cx: &mut TestAppContext) {
+    let text = "alpha one\nbeta alpha";
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_text("one", text);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, Some("gpui-1"));
+    let library = library(&harness, visual);
+    click(visual, VIEW_TEXT_ID);
+    pump(visual);
+    let pane = text_pane(&library, visual);
+    click(visual, TEXT_ID);
+    press(visual, "secondary-f");
+    pump(visual);
+    type_text(visual, "alpha");
+    pump(visual);
+
+    visual.update(|_, cx| {
+        library.update(cx, |library, cx| library.request_delete("one", cx));
+    });
+    pump(visual);
+    assert!(visual.debug_bounds(CONFIRM_ID).is_some());
+
+    press(visual, "escape");
+    pump(visual);
+    assert!(visual.debug_bounds(CONFIRM_ID).is_none());
+    visual.update(|_, cx| {
+        assert!(pane.read(cx).search_session().open);
+        assert!(library.read(cx).open);
+    });
+
+    press(visual, "escape");
+    pump(visual);
+    visual.update(|window, cx| {
+        assert!(!pane.read(cx).search_session().open);
+        assert_eq!(
+            window.find(("input", pane.entity_id())).focused(),
+            Some(true)
+        );
+        assert!(library.read(cx).open);
+    });
+
+    press(visual, "escape");
+    pump(visual);
+    visual.update(|_, cx| {
+        assert!(!library.read(cx).open);
+        assert!(library.read(cx).loaded_text_pane().is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn switching_logs_and_views_starts_the_text_pane_fresh(cx: &mut TestAppContext) {
+    let text_one = "alpha one\nalpha two";
+    let text_two = "beta one\nbeta two";
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("one", "gpui-1", 10),
+        entry("two", "gpui-1", 20),
+    ]));
+    backend.set_text("one", text_one);
+    backend.set_text("two", text_two);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    let library = library(&harness, visual);
+    click(visual, &row_id("one"));
+    pump(visual);
+    click(visual, VIEW_TEXT_ID);
+    pump(visual);
+    let pane_one = text_pane(&library, visual);
+    click(visual, TEXT_ID);
+    press(visual, "secondary-a");
+    press(visual, "secondary-f");
+    pump(visual);
+    type_text(visual, "alpha");
+    pump(visual);
+    visual.update(|_, cx| {
+        let state = pane_one.read(cx);
+        assert!(state.search_session().open);
+        assert_eq!(state.search_session().query, "alpha");
+        assert_eq!(state.selected_range(), 0..text_one.len());
+    });
+
+    click(visual, &row_id("two"));
+    pump(visual);
+    let pane_two = text_pane(&library, visual);
+    visual.update(|_, cx| {
+        let state = pane_two.read(cx);
+        assert_eq!(state.value(), text_two);
+        assert!(!state.search_session().open);
+        assert_eq!(state.search_session().query, "");
+        assert_eq!(state.selected_range(), 0..0);
+        assert_eq!(state.scroll_offset().y, px(0.0));
+    });
+
+    click(visual, TEXT_ID);
+    press(visual, "secondary-a");
+    press(visual, "secondary-f");
+    pump(visual);
+    type_text(visual, "beta");
+    pump(visual);
+    click(visual, VIEW_REPLAY_ID);
+    pump(visual);
+    assert!(visual.debug_bounds(REPLAY_ID).is_some());
+    assert!(visual.debug_bounds(TEXT_ID).is_none());
+    visual.update(|_, cx| {
+        let state = pane_two.read(cx);
+        assert_eq!(state.value(), text_two);
+        assert!(!state.search_session().open);
+        assert_eq!(state.search_session().query, "");
+        assert_eq!(state.selected_range(), 0..0);
+        assert_eq!(state.scroll_offset().y, px(0.0));
+    });
+
+    click(visual, VIEW_TEXT_ID);
+    pump(visual);
+    assert!(visual.debug_bounds(TEXT_ID).is_some());
+    let pane_two_again = text_pane(&library, visual);
+    visual.update(|_, cx| {
+        let state = pane_two_again.read(cx);
+        assert_eq!(state.value(), text_two);
+        assert!(!state.search_session().open);
+        assert_eq!(state.search_session().query, "");
+        assert_eq!(state.selected_range(), 0..0);
+        assert_eq!(state.scroll_offset().y, px(0.0));
+    });
+
+    click(visual, TEXT_ID);
+    press(visual, "secondary-a");
+    press(visual, "secondary-f");
+    pump(visual);
+    type_text(visual, "beta");
+    pump(visual);
+    visual.update(|_, cx| {
+        let state = pane_two_again.read(cx);
+        assert!(state.search_session().open);
+        assert_eq!(state.search_session().query, "beta");
+        assert_eq!(state.selected_range(), 0..text_two.len());
+    });
+    visual.update(|window, cx| {
+        library.update(cx, |library, cx| library.close(window, cx));
+    });
+    pump(visual);
+    visual.update(|_, cx| {
+        assert!(!library.read(cx).open);
+        assert!(library.read(cx).loaded_text_pane().is_none());
+        assert!(library.read(cx).loaded_text_value(cx).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_text_answer_for_a_log_the_user_left_does_not_land(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("one", "gpui-1", 10),
+        entry("two", "gpui-1", 20),
+    ]));
+    backend.set_text("one", "text one");
+    backend.set_text("two", "text two");
+    backend.hold_texts();
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    let library = library(&harness, visual);
+    visual.update(|_, cx| assert_eq!(library.read(cx).selected.as_deref(), Some("one")));
+
+    click(visual, &row_id("two"));
+    pump(visual);
+    visual.update(|_, cx| assert_eq!(library.read(cx).selected.as_deref(), Some("two")));
+
+    backend.release_texts();
+    pump(visual);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert_eq!(read.selected.as_deref(), Some("two"));
+        assert_eq!(read.loaded_text_value(cx).as_deref(), Some("text two"));
+    });
+    click(visual, VIEW_TEXT_ID);
+    pump(visual);
+    let pane = text_pane(&library, visual);
+    visual.update(|_, cx| assert_eq!(pane.read(cx).value(), "text two"));
+}
+
+#[gpui_kit::test]
+fn closing_while_text_loads_drops_the_answer(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_text("one", "late answer");
+    backend.hold_texts();
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    let library = library(&harness, visual);
+    visual.update(|window, cx| {
+        library.update(cx, |library, cx| library.close(window, cx));
+    });
+    pump(visual);
+
+    backend.release_texts();
+    pump(visual);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(!read.open);
+        assert!(read.loaded_text_pane().is_none());
+        assert!(read.loaded_text_value(cx).is_none());
     });
 }

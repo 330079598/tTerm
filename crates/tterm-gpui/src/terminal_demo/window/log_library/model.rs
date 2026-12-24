@@ -11,6 +11,7 @@ use tterm_core::i18n::keys;
 
 use super::LogLibrary;
 use super::data::{LogEntry, find_tab_log};
+use super::text_session::LoadedText;
 use crate::frontend_state;
 use crate::logs_panel::ReplayPlayer;
 
@@ -38,7 +39,7 @@ pub(super) enum TextState {
     /// The selected session has no plain-text log.
     Unavailable,
     Loading,
-    Loaded(String),
+    Loaded(LoadedText),
     Failed(String),
 }
 
@@ -186,7 +187,7 @@ impl LogLibrary {
         self.request_pending = true;
         self.entries.clear();
         self.selected = None;
-        self.text = TextState::None;
+        self.reset_text();
         self.notice = None;
         self.action_error = None;
         self.confirm = None;
@@ -222,15 +223,6 @@ impl LogLibrary {
         }
     }
 
-    /// Switches between replay and plain-text views.
-    pub(super) fn set_view_mode(&mut self, mode: LogViewMode, cx: &mut Context<Self>) {
-        if self.view_mode == mode {
-            return;
-        }
-        self.view_mode = mode;
-        cx.notify();
-    }
-
     /// Closes the overlay and gives the keyboard back to the window.
     pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.open {
@@ -238,6 +230,7 @@ impl LogLibrary {
         }
         self.open = false;
         self.confirm = None;
+        self.reset_text();
         // Dropping the task stops a read the overlay no longer shows.
         self.drop_replay();
         if let Some(focus) = self.return_focus.take() {
@@ -245,23 +238,6 @@ impl LogLibrary {
         }
         let close = self.close.clone();
         close(window, cx);
-    }
-
-    /// Escape closes the confirmation first, then the library.
-    pub(super) fn handle_key(
-        &mut self,
-        event: &gpui_kit::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if event.keystroke.key != "escape" {
-            return;
-        }
-        if self.confirm.is_some() {
-            self.cancel_delete(cx);
-        } else {
-            self.close(window, cx);
-        }
     }
 
     /// Reads the list again, applying a pending tab request when it lands.
@@ -320,7 +296,7 @@ impl LogLibrary {
                             Some(id) => self.select(id, cx),
                             None => {
                                 self.selected = None;
-                                self.text = TextState::None;
+                                self.reset_text();
                                 self.drop_replay();
                                 self.notice =
                                     Some(self.text(cx, keys::log_library::NO_LOGS_FOR_TAB));
@@ -331,14 +307,14 @@ impl LogLibrary {
                     && !self.entries.iter().any(|entry| entry.id == id)
                 {
                     self.selected = None;
-                    self.text = TextState::None;
+                    self.reset_text();
                     self.drop_replay();
                 }
             }
             Err(error) => {
                 self.entries.clear();
                 self.selected = None;
-                self.text = TextState::None;
+                self.reset_text();
                 self.drop_replay();
                 self.load_state = LoadState::Failed(error);
             }
@@ -370,41 +346,7 @@ impl LogLibrary {
         if has_plain {
             self.load_text(id, cx);
         } else {
-            self.text_generation = self.text_generation.wrapping_add(1);
-            self.text = TextState::Unavailable;
-            cx.notify();
-        }
-    }
-
-    /// Reads one session's text, dropping an older answer.
-    fn load_text(&mut self, id: String, cx: &mut Context<Self>) {
-        self.text_generation = self.text_generation.wrapping_add(1);
-        let generation = self.text_generation;
-        self.text = TextState::Loading;
-        let backend = Arc::clone(&self.backend);
-        cx.spawn(async move |library, cx| {
-            let result = backend.load_text(id.clone()).await;
-            let _ = library.update(cx, |library, cx| {
-                if library.text_generation != generation
-                    || library.selected.as_deref() != Some(id.as_str())
-                {
-                    return;
-                }
-                library.text = match result {
-                    Ok(text) => TextState::Loaded(text),
-                    Err(error) => TextState::Failed(error),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// Reads the selected session's text again after a failure.
-    pub(super) fn retry_text(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected.clone() {
-            self.load_text(id, cx);
+            self.set_text_unavailable(cx);
         }
     }
 
@@ -642,7 +584,7 @@ impl LogLibrary {
                 self.entries.retain(|entry| entry.id != id);
                 if self.selected.as_deref() == Some(id) {
                     self.selected = None;
-                    self.text = TextState::None;
+                    self.reset_text();
                     self.drop_replay();
                 }
                 self.action_error = None;

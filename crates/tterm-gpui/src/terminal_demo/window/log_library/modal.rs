@@ -39,6 +39,8 @@ pub(super) fn card(
     let viewport = window.viewport_size();
     let width = (f32::from(viewport.width) - VIEWPORT_MARGIN).clamp(720.0, 1080.0);
     let height = (f32::from(viewport.height) - VIEWPORT_MARGIN).clamp(420.0, 760.0);
+    let list = list_pane::render(library, window, cx);
+    let text = text_pane::render(library, window, cx);
     let body = div()
         .flex()
         .flex_1()
@@ -52,7 +54,7 @@ pub(super) fn card(
                 .min_h(px(0.0))
                 .border_r(px(1.0))
                 .border_color(hsla(theme.colors.border, 0.8))
-                .child(list_pane::render(library, window, cx)),
+                .child(list),
         )
         .child(
             div()
@@ -61,7 +63,7 @@ pub(super) fn card(
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .child(text_pane::render(library, cx)),
+                .child(text),
         );
     let card = div()
         .id(DIALOG_ID)

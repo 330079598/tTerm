@@ -14,7 +14,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{Escape as InputEscape, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Task, Window, div,
@@ -38,6 +38,7 @@ mod modal;
 mod model;
 mod replay_pane;
 mod text_pane;
+mod text_session;
 
 #[cfg(test)]
 mod tests;
@@ -267,8 +268,18 @@ impl Render for LogLibrary {
             .justify_center()
             .bg(hsla(colors.background, OVERLAY_OPACITY))
             .track_focus(&self.focus)
+            .capture_action(cx.listener(|library, _: &InputEscape, window, cx| {
+                if library.confirm.is_some() {
+                    library.cancel_delete(cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .capture_key_down(cx.listener(|library, event, window, cx| {
-                library.handle_key(event, window, cx);
+                if library.handle_key(event, window, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
             }))
             .occlude()
             .child(modal::card(self, window, cx))
@@ -339,9 +350,11 @@ impl Prototype {
             return;
         };
         if event.keystroke.key == "escape" {
-            library.update(cx, |library, cx| library.handle_key(event, window, cx));
-            window.prevent_default();
-            cx.stop_propagation();
+            let consumed = library.update(cx, |library, cx| library.handle_key(event, window, cx));
+            if consumed {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
         }
     }
 }

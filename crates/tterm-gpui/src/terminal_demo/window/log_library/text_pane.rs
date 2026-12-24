@@ -1,11 +1,11 @@
 //! The right column of the log library: the selected session, view toggle, and content.
 
+use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, Role, Stateful, div, px};
+use gpui_kit::{AnyElement, Context, Div, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{FILE_DOWN, FOLDER_OPEN, TRASH_2, icon};
-use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -18,7 +18,11 @@ use super::{
 };
 
 /// The selected session's header and text, or the empty-state message.
-pub(super) fn render(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> AnyElement {
+pub(super) fn render(
+    library: &mut LogLibrary,
+    window: &mut Window,
+    cx: &mut Context<LogLibrary>,
+) -> AnyElement {
     if library.selected_entry().is_none() {
         return empty(library, cx);
     }
@@ -31,7 +35,7 @@ pub(super) fn render(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> 
         .child(detail_header(library, cx))
         .children(notice(library, cx))
         .children(action_error(library, cx))
-        .child(content(library, cx))
+        .child(content(library, window, cx))
         .into_any_element()
 }
 
@@ -205,9 +209,9 @@ fn view_switcher(
             !has_raw,
             theme,
             cx,
-            move |library, _, cx| {
+            move |library, window, cx| {
                 if has_raw {
-                    library.set_view_mode(LogViewMode::Replay, cx);
+                    library.set_view_mode(LogViewMode::Replay, window, cx);
                 }
             },
         ))
@@ -218,9 +222,9 @@ fn view_switcher(
             !has_plain,
             theme,
             cx,
-            move |library, _, cx| {
+            move |library, window, cx| {
                 if has_plain {
-                    library.set_view_mode(LogViewMode::Text, cx);
+                    library.set_view_mode(LogViewMode::Text, window, cx);
                 }
             },
         ))
@@ -343,7 +347,11 @@ fn action_error(library: &LogLibrary, _cx: &mut Context<LogLibrary>) -> Option<S
 }
 
 /// The detail area: replay view, plain-text log, loading or error state.
-fn content(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> AnyElement {
+fn content(
+    library: &mut LogLibrary,
+    window: &mut Window,
+    cx: &mut Context<LogLibrary>,
+) -> AnyElement {
     let theme = library.theme;
     let colors = theme.colors;
     let shown = library
@@ -361,16 +369,41 @@ fn content(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> AnyElement
             .into_any_element();
         }
     }
-    match &library.text {
-        TextState::Loading => message(
-            TEXT_LOADING_ID,
-            library.text(cx, keys::log_library::LOADING),
-            colors.muted_foreground,
-        )
-        .into_any_element(),
+    let loading = library.text(cx, keys::log_library::LOADING);
+    let missing = library.text(cx, keys::log_library::TEXT_MISSING);
+    let retry = library.text(cx, keys::log_library::RETRY);
+    match &mut library.text {
+        TextState::Loaded(loaded) => {
+            let pane = loaded.ensure_pane(window, cx);
+            div()
+                .id(TEXT_ID)
+                .debug_selector(|| TEXT_ID.to_string())
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .px(px(16.0))
+                .py(px(10.0))
+                .child(
+                    Textarea::new(&pane)
+                        .readonly(true)
+                        .appearance(false)
+                        .bordered(false)
+                        .size_full()
+                        .font_family("monospace")
+                        .text_size(px(12.0))
+                        .line_height(px(18.0))
+                        .text_color(hsla(colors.foreground, 1.0)),
+                )
+                .into_any_element()
+        }
+        TextState::Loading => {
+            message(TEXT_LOADING_ID, loading, colors.muted_foreground).into_any_element()
+        }
         TextState::Failed(error) => {
             let error = error.clone();
-            let retry = library.text(cx, keys::log_library::RETRY);
             message(TEXT_ERROR_ID, error, colors.destructive)
                 .child(
                     button(
@@ -387,26 +420,8 @@ fn content(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> AnyElement
                 )
                 .into_any_element()
         }
-        TextState::Unavailable | TextState::None => message(
-            TEXT_MISSING_ID,
-            library.text(cx, keys::log_library::TEXT_MISSING),
-            colors.muted_foreground,
-        )
-        .into_any_element(),
-        TextState::Loaded(text) => {
-            let text = text.clone();
-            let viewport = div()
-                .id(TEXT_ID)
-                .debug_selector(|| TEXT_ID.to_string())
-                .flex_1()
-                .min_h(px(0.0))
-                .px(px(16.0))
-                .py(px(10.0))
-                .font_family("monospace")
-                .text_size(px(12.0))
-                .line_height(px(18.0))
-                .child(text);
-            ScrollContainer::with_vertical_scrollbar(TEXT_ID, viewport).into_any_element()
+        TextState::Unavailable | TextState::None => {
+            message(TEXT_MISSING_ID, missing, colors.muted_foreground).into_any_element()
         }
     }
 }

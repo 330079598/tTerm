@@ -209,7 +209,9 @@ fn row(
         .when(!selected, |row| {
             row.hover(|style| style.bg(hsla(colors.muted, 0.6)))
         })
-        .on_click(cx.listener(move |library, _, _, cx| library.select(id.clone(), cx)))
+        .on_click(cx.listener(move |library, _, window, cx| {
+            library.select_from_list(id.clone(), window, cx)
+        }))
         .child(
             div()
                 .flex()
