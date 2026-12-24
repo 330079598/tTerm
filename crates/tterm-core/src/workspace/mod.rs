@@ -8,6 +8,8 @@
 pub mod app_navigation;
 /// Collapsed tab sets, from `src/lib/collapsedTabs.ts`.
 pub mod collapsed_tabs;
+/// Highlight language detection for files opened in the remote editor.
+pub mod editor_language;
 /// The shells a local tab can start, the default among them and the lists a
 /// new tab shows, from `src/lib/localShells.ts`.
 pub mod local_shells;

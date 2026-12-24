@@ -2828,6 +2828,10 @@
   },
   "remoteFileEditor": {
     "asRoot": "通过 sudo 以 root 身份打开：读取和保存都以 root 身份进行。",
+    "language": "语言",
+    "languageAutoWith": "自动（{{language}}）",
+    "languagePlainText": "纯文本",
+    "languageSearch": "搜索语言...",
     "openFailed": "打开远程文件失败",
     "closeUnsavedTitle": "关闭未保存的远程文件？",
     "closeUnsavedDescription": "一个或多个远程文件标签页有未保存的更改。关闭它们将放弃这些更改。",

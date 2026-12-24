@@ -19,6 +19,7 @@ pub(super) mod shell;
 use gpui_kit::component::input::{EditorState, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Entity, Stateful, Subscription, Window, div, px};
+use tterm_core::workspace::editor_language::detect;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -268,7 +269,15 @@ fn sync_value(
         }
         DialogField::Code { editor, synced } => {
             *synced = value.clone();
-            editor.update(cx, |editor, cx| editor.set_value(value, window, cx));
+            let language = dialog
+                .remote_edit()
+                .map_or("text", |edit| detect(&edit.path, &value));
+            editor.update(cx, |editor, cx| {
+                editor.set_value(value, window, cx);
+                if editor.language_name().as_ref() != language {
+                    editor.set_highlighter(language, cx);
+                }
+            });
         }
     }
 }
@@ -284,9 +293,10 @@ fn create_input(
 ) {
     let (field, subscription) = match &kind {
         DialogInputKind::RemoteEditor { .. } => {
+            super::syntax::ensure_registered();
             let language = dialog
                 .remote_edit()
-                .map_or("", |edit| super::edit_state::language_for(&edit.file_name));
+                .map_or("text", |edit| detect(&edit.path, &value));
             create_editor(language, value, window, cx)
         }
         DialogInputKind::Command => create_textarea(value, window, cx),

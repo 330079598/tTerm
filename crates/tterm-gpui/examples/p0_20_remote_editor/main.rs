@@ -67,6 +67,7 @@ fn main() {
     } else {
         fixtures::sample(&language).to_string()
     };
+    let grammar = fixtures::grammar(&language);
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         cx.on_window_closed(|cx, _| {
@@ -76,7 +77,7 @@ fn main() {
         })
         .detach();
         if let Err(error) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| Probe::new(text, language, window, cx))
+            cx.new(|cx| Probe::new(text, grammar.to_string(), window, cx))
         }) {
             eprintln!("Could not open P0-20 editor: {error}");
             cx.quit();

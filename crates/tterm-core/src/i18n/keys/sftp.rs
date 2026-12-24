@@ -239,6 +239,11 @@ translation_keys! {
     OPEN_WITH_USE_AS_EDITOR => "sftp.openWith.useAsEditor",
     OPEN_WITH_OTHER => "sftp.openWith.other",
     OPEN_WITH_CHOOSE_PROGRAM => "sftp.openWith.chooseProgram",
+    // The language menu of a remote file editor.
+    REMOTE_EDITOR_LANGUAGE => "remoteFileEditor.language",
+    REMOTE_EDITOR_LANGUAGE_AUTO_WITH => "remoteFileEditor.languageAutoWith",
+    REMOTE_EDITOR_LANGUAGE_PLAIN_TEXT => "remoteFileEditor.languagePlainText",
+    REMOTE_EDITOR_LANGUAGE_SEARCH => "remoteFileEditor.languageSearch",
     // The tab that edits a remote file in place.
     REMOTE_EDITOR_AS_ROOT => "remoteFileEditor.asRoot",
     REMOTE_EDITOR_LOADING => "remoteFileEditor.loading",

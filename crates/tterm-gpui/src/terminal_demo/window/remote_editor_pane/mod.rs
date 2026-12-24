@@ -13,11 +13,17 @@
 
 use std::sync::Arc;
 
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::{EditorState, InputEvent};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FocusHandle, Render, Subscription, Task, Window, div, px};
+use gpui_kit::{
+    App, Context, DismissEvent, Entity, FocusHandle, Focusable as _, Render, Subscription, Task,
+    Window, div, px,
+};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::keys;
+use tterm_core::i18n::language::Language;
 use tterm_core::keymap::config::with_shortcut;
 use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::components::toast::ToastVariant;
@@ -26,17 +32,22 @@ use tterm_ui::tokens::theme::Theme;
 
 use super::Locale;
 use crate::sftp_drawer::controller::edit::RemoteFileEditorOperations;
-use crate::sftp_drawer::edit_state::{LoadedRemoteFile, RemoteFileEditState, language_for};
+use crate::sftp_drawer::edit_state::{LoadedRemoteFile, RemoteFileEditState};
 use crate::sftp_drawer::operations::extra::{
     SftpOpenFileForEditRequest, SftpSaveEditedFileRequest,
 };
+use crate::sftp_drawer::syntax;
 
 mod format;
+mod language;
 #[cfg(test)]
 mod tests;
 mod view;
 
 use format::DocumentFormat;
+use language::{
+    EditorLanguage, LanguageMode, LanguageSelectEvent, LanguageSelectState, language_options,
+};
 
 /// The editor pane's automation selector.
 pub(super) const REMOTE_EDITOR_PANE_ID: &str = "remote-editor-pane";
@@ -46,6 +57,8 @@ pub(super) const REMOTE_EDITOR_EDITOR_ID: &str = "remote-editor-editor";
 pub(super) const REMOTE_EDITOR_SAVE_ID: &str = "remote-editor-save";
 /// The pane's reload-button selector.
 pub(super) const REMOTE_EDITOR_RELOAD_ID: &str = "remote-editor-reload";
+/// The pane's language-menu selector.
+pub(super) const REMOTE_EDITOR_LANGUAGE_ID: &str = "remote-editor-language";
 
 /// Everything a new editor tab needs before it can read its file.
 pub(super) struct RemoteFileEditorInit {
@@ -152,6 +165,15 @@ pub(super) struct RemoteFileEditorView {
     /// The text last written into the code editor, so a frame that changed
     /// nothing copies nothing and the caret stays put.
     synced: String,
+    /// The language choice and detection of this editor.
+    language: EditorLanguage,
+    /// The searchable language menu shown beside the status pill.
+    language_select: Entity<LanguageSelectState>,
+    /// The locale and detected grammar the menu labels were built for, so
+    /// labels are rebuilt only when one of them changes.
+    language_menu_key: (Language, &'static str),
+    /// Repaints the tab when the window's language changes.
+    _locale_observer: Subscription,
     /// The focus of the loading line, before the code editor is on screen.
     focus: FocusHandle,
     /// Whether this tab is the one the workspace shows.
@@ -178,6 +200,8 @@ pub(super) struct RemoteFileEditorView {
     load_task: Option<Task<()>>,
     save_task: Option<Task<()>>,
     _editor_events: Subscription,
+    _language_events: Subscription,
+    _language_dismiss: Subscription,
 }
 
 impl RemoteFileEditorView {
@@ -203,9 +227,21 @@ impl RemoteFileEditorView {
             metadata,
             toast,
         } = init;
+        syntax::ensure_registered();
+        let language = EditorLanguage::new(&path);
+        let (menu_items, language_menu_key) = {
+            let locale = locale.read(cx);
+            (
+                language_options(locale, language.detected()),
+                (locale.language(), language.detected()),
+            )
+        };
+        let language_select = cx.new(|cx| {
+            SelectState::new(menu_items, Some(IndexPath::new(0)), window, cx).searchable(true)
+        });
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
-                .language(language_for(&file_name))
+                .language(language.resolved())
                 .default_value(String::new())
         });
         let subscription = cx.subscribe_in(
@@ -224,6 +260,41 @@ impl RemoteFileEditorView {
                 cx.notify();
             },
         );
+        let language_events = cx.subscribe_in(
+            &language_select,
+            window,
+            |this, _, event: &LanguageSelectEvent, _, cx| {
+                let SelectEvent::Confirm(Some(mode)) = event else {
+                    return;
+                };
+                this.choose_language(LanguageMode::clone(mode), cx);
+            },
+        );
+        let language_dismiss = cx.subscribe_in(
+            &language_select,
+            window,
+            |_, _, _: &DismissEvent, window, cx| {
+                // Select emits Dismiss after Confirm too, so this is the one
+                // place a menu close returns the keyboard. The check after
+                // the defer keeps a late focus from stealing another tab or
+                // a control the user clicked instead.
+                cx.defer_in(window, |this, window, cx| {
+                    if !this.active {
+                        return;
+                    }
+                    if !this
+                        .language_select
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                    {
+                        return;
+                    }
+                    this.restore_focus(window, cx);
+                });
+            },
+        );
+        let locale_observer = cx.observe_in(&locale, window, |_, _, _, cx| cx.notify());
         let focus = cx.focus_handle();
         let mut view = Self {
             source_tab_id,
@@ -233,6 +304,10 @@ impl RemoteFileEditorView {
             format: DocumentFormat::default(),
             editor,
             synced: String::new(),
+            language,
+            language_select,
+            language_menu_key,
+            _locale_observer: locale_observer,
             focus,
             active: false,
             locale,
@@ -247,6 +322,8 @@ impl RemoteFileEditorView {
             load_task: None,
             save_task: None,
             _editor_events: subscription,
+            _language_events: language_events,
+            _language_dismiss: language_dismiss,
         };
         view.start_load(window, cx);
         view
@@ -332,6 +409,18 @@ impl RemoteFileEditorView {
     #[cfg(test)]
     pub(super) fn editor(&self) -> &Entity<EditorState> {
         &self.editor
+    }
+
+    /// The language state this tab keeps.
+    #[cfg(test)]
+    fn language(&self) -> &EditorLanguage {
+        &self.language
+    }
+
+    /// The language menu this tab keeps.
+    #[cfg(test)]
+    fn language_select(&self) -> &Entity<LanguageSelectState> {
+        &self.language_select
     }
 
     /// Makes this tab the workspace's content and gives it the keyboard.
@@ -508,10 +597,14 @@ impl RemoteFileEditorView {
                 file.content = normalized;
                 self.state.apply_loaded_file(file);
                 self.publish(RemoteEditorMetadataUpdate::Loaded(metadata), cx);
+                self.language
+                    .refresh_detection(&self.state.path, &self.state.content);
+                let language = self.language.resolved();
                 let content = self.state.content.clone();
                 self.synced.clone_from(&content);
                 self.editor
                     .update(cx, |editor, cx| editor.set_value(content, window, cx));
+                self.set_editor_language(language, cx);
                 if self.active {
                     self.focus_editor(window, cx);
                 }
@@ -552,6 +645,45 @@ impl RemoteFileEditorView {
             .update(cx, |editor, cx| editor.focus(window, cx));
     }
 
+    /// Applies one choice from the language menu without touching the text,
+    /// selection, undo history or unsaved state.
+    fn choose_language(&mut self, mode: LanguageMode, cx: &mut Context<Self>) {
+        let resolved = self
+            .language
+            .choose(mode, &self.state.path, &self.state.content);
+        self.set_editor_language(resolved, cx);
+        cx.notify();
+    }
+
+    /// Gives the code editor the resolved grammar only when it differs from
+    /// the one the editor already names.
+    fn set_editor_language(&mut self, resolved: &'static str, cx: &mut Context<Self>) {
+        if self.editor.read(cx).language_name().as_ref() == resolved {
+            return;
+        }
+        self.editor
+            .update(cx, |editor, cx| editor.set_highlighter(resolved, cx));
+    }
+
+    /// Rebuilds the language menu labels when the locale or detected grammar
+    /// moved. It runs at most once per such change, never per frame.
+    fn sync_language_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = {
+            let locale = self.locale.read(cx);
+            (locale.language(), self.language.detected())
+        };
+        if key == self.language_menu_key {
+            return;
+        }
+        self.language_menu_key = key;
+        let items = language_options(self.locale.read(cx), self.language.detected());
+        let selected = self.language.mode().clone();
+        self.language_select.update(cx, |select, cx| {
+            select.set_items(items, window, cx);
+            select.set_selected_value(&selected, window, cx);
+        });
+    }
+
     /// Writes the tab's text into the editor when the tab changed it itself,
     /// as a load or a reload does.
     fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -568,6 +700,7 @@ impl RemoteFileEditorView {
 impl Render for RemoteFileEditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_editor(window, cx);
+        self.sync_language_menu(window, cx);
         let colors = self.theme.colors;
         div()
             .debug_selector(|| REMOTE_EDITOR_PANE_ID.to_owned())

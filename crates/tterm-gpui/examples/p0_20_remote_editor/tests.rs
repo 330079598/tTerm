@@ -1,9 +1,11 @@
 use std::time::Instant;
 
-use gpui_kit::component::highlighter::SyntaxHighlighter;
+use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
 use gpui_kit::component::input::{Redo, Rope, Undo};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{EntityInputHandler as _, TestAppContext, VisualTestContext, point, px};
+use gpui_kit::{
+    EntityInputHandler as _, HighlightStyle, TestAppContext, VisualTestContext, point, px,
+};
 
 use super::{Probe, document, fixtures};
 
@@ -59,17 +61,74 @@ fn composition_protocol_is_not_a_native_ime_test(cx: &mut TestAppContext) {
     });
 }
 
+fn style_color_for_token(
+    styles: &[(std::ops::Range<usize>, HighlightStyle)],
+    text: &str,
+    token: &str,
+) -> Option<gpui_kit::Hsla> {
+    let start = text.find(token).expect("the token is in the fixture");
+    let end = start + token.len();
+    styles.iter().rev().find_map(|(range, style)| {
+        (range.start <= start && range.end >= end)
+            .then_some(style.color)
+            .flatten()
+    })
+}
+
 #[test]
-fn seven_languages_have_no_highlighter_in_the_pinned_default_features() {
-    for language in fixtures::LANGUAGES {
-        let text = Rope::from(fixtures::sample(language));
-        let highlighter = SyntaxHighlighter::new(language);
-        let spans = highlighter.highlight(&text);
-        println!("language={language} highlight_spans={}", spans.len());
-        assert!(
-            spans.is_empty(),
-            "Reassess the decision if highlighting becomes available"
+fn enabled_languages_highlight_with_real_styles_and_unknown_files_stay_plain() {
+    let theme = HighlightTheme::default_light();
+    let expected = [
+        ("css", "color", "property"),
+        ("html", "h1", "tag"),
+        ("javascript", "const", "keyword"),
+        ("jsx", "const", "keyword"),
+        ("json", "\"中文\"", "string"),
+        ("markdown", "`code`", "text.code.span"),
+        ("rust", "fn", "keyword"),
+        ("tsx", "string", "type"),
+        ("typescript", "interface", "keyword"),
+        ("yaml", "# 中文", "comment"),
+    ];
+    assert_eq!(expected.len(), fixtures::LANGUAGES.len());
+    for (language, token, capture) in expected {
+        assert!(fixtures::LANGUAGES.contains(&language));
+        let grammar = fixtures::grammar(language);
+        let text = fixtures::sample(language);
+        let rope = Rope::from(text);
+        let mut highlighter = SyntaxHighlighter::new(grammar);
+        assert!(highlighter.update(None, &rope, None), "{language} parses");
+        assert_eq!(
+            highlighter.language().as_ref(),
+            grammar,
+            "{language} uses its registered grammar"
         );
+        let tree = highlighter.tree().expect("enabled language has a tree");
+        assert!(
+            !tree.root_node().has_error(),
+            "{language} fixture parses without errors"
+        );
+        let styles = highlighter.styles(&(0..text.len()), theme.as_ref());
+        let expected_color = theme
+            .style(capture)
+            .and_then(|style| style.color)
+            .unwrap_or_else(|| panic!("{capture} is in the built-in theme"));
+        assert_eq!(
+            style_color_for_token(&styles, text, token),
+            Some(expected_color),
+            "{language} ({grammar}): {token:?} should use the built-in {capture} color"
+        );
+    }
+
+    // Unknown suffixes map to "" and must keep the plain-text fallback.
+    let text = "const value = 1;\n";
+    let rope = Rope::from(text);
+    for language in ["", "text", "no-such-language"] {
+        let mut highlighter = SyntaxHighlighter::new(language);
+        assert!(highlighter.update(None, &rope, None));
+        assert!(highlighter.tree().is_none(), "{language:?} must not parse");
+        let styles = highlighter.styles(&(0..text.len()), theme.as_ref());
+        assert_eq!(styles, vec![(0..text.len(), HighlightStyle::default())]);
     }
 }
 

@@ -70,7 +70,20 @@ workspace = true
 # The pinned facade; GPUI and its platform layer come through its re-exports.
 # Do not add a version here and do not select the `gpui-fast` feature: the
 # workspace pins the source and decision 007 keeps the official GPUI only.
-gpui-kit.workspace = true
+# The remote editor enables the pinned facade's tree-sitter support and full
+# language pack; `tree-sitter` brings JSON with it. The server configuration
+# grammars the pack does not carry are pinned below.
+gpui-kit = { workspace = true, features = [
+    "tree-sitter",
+    "tree-sitter-languages",
+] }
+# Server configuration grammars outside gpui-kit's tree-sitter language pack.
+# Dockerfiles use the Containerfile grammar, INI also serves systemd units, and
+# properties serves .properties, ssh_config and Apache directives.
+tree-sitter-containerfile = "=0.9.2"
+tree-sitter-ini = "=1.4.0"
+tree-sitter-nginx = "=1.0.1"
+tree-sitter-properties = "=0.3.0"
 tterm-core = { path = "../tterm-core" }
 tterm-platform = { path = "../tterm-platform" }
 tterm-ui = { path = "../tterm-ui" }

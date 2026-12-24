@@ -6,6 +6,8 @@
 //! into elements.
 
 use gpui_kit::component::input::Editor;
+use gpui_kit::component::select::Select;
+use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
@@ -15,8 +17,10 @@ use tterm_ui::components::icons::{ROTATE_CCW, SAVE, icon};
 use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
+use super::language;
 use super::{
-    REMOTE_EDITOR_EDITOR_ID, REMOTE_EDITOR_RELOAD_ID, REMOTE_EDITOR_SAVE_ID, RemoteFileEditorView,
+    REMOTE_EDITOR_EDITOR_ID, REMOTE_EDITOR_LANGUAGE_ID, REMOTE_EDITOR_RELOAD_ID,
+    REMOTE_EDITOR_SAVE_ID, RemoteFileEditorView,
 };
 use crate::sftp_drawer::edit_state::RemoteFileEditStatus;
 
@@ -99,12 +103,40 @@ impl RemoteFileEditorView {
         }
         div()
             .flex()
-            .flex_shrink_0()
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
             .items_center()
             .gap(px(8.0))
             .child(self.status_pill(cx))
+            .child(self.language_menu(cx))
             .child(reload)
             .child(save)
+    }
+
+    /// The searchable language menu beside the status pill. Its trigger and
+    /// search field share the 32 px height and 14 px type of the reload and
+    /// save buttons. It gives up width before those buttons on a narrow window.
+    fn language_menu(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let locale = self.locale.read(cx);
+        let label = language::language_label(locale);
+        let search = language::language_search_placeholder(locale);
+        div()
+            .id(REMOTE_EDITOR_LANGUAGE_ID)
+            .debug_selector(|| REMOTE_EDITOR_LANGUAGE_ID.to_owned())
+            .w(px(148.0))
+            .min_w(px(72.0))
+            .h(px(32.0))
+            .flex_shrink(1.0)
+            .child(
+                Select::new(&self.language_select)
+                    .with_size(Size::Medium)
+                    .h(px(32.0))
+                    .text_size(px(14.0))
+                    .rounded(px(6.0))
+                    .accessibility_label(label)
+                    .search_placeholder(search)
+                    .menu_max_h(px(260.0)),
+            )
     }
 
     /// One header button, faded while it does nothing.
@@ -127,6 +159,7 @@ impl RemoteFileEditorView {
             self.theme,
         )
         .debug_selector(move || id.to_string())
+        .flex_none()
         .opacity(if disabled { 0.5 } else { 1.0 })
     }
 

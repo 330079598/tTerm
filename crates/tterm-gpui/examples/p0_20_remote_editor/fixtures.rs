@@ -3,16 +3,38 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-/// The seven language families listed on the P0-20 task card.
-pub const LANGUAGES: [&str; 7] = [
+/// The language families listed on the P0-20 task card, plus the TS, TSX and
+/// JSX fixtures the remote editor verifies.
+pub const LANGUAGES: [&str; 10] = [
     "css",
     "html",
     "javascript",
+    "jsx",
     "json",
     "markdown",
     "rust",
+    "tsx",
+    "typescript",
     "yaml",
 ];
+
+/// The registered grammar that parses a fixture. JSX shares the JavaScript
+/// grammar in the pinned highlighter, matching the production editor's
+/// `language_for` mapping for `.jsx` files.
+pub fn grammar(language: &str) -> &'static str {
+    match language {
+        "css" => "css",
+        "html" => "html",
+        "javascript" | "jsx" => "javascript",
+        "json" => "json",
+        "markdown" => "markdown",
+        "rust" => "rust",
+        "tsx" => "tsx",
+        "typescript" => "typescript",
+        "yaml" => "yaml",
+        _ => "text",
+    }
+}
 
 /// Supplies recognizable syntax and Chinese text without external files.
 pub fn sample(language: &str) -> &'static str {
@@ -20,10 +42,16 @@ pub fn sample(language: &str) -> &'static str {
         "css" => "/* 中文 */\nbody { color: red; margin: 12px; }\n",
         "html" => "<!-- 中文 -->\n<h1 class=\"title\">Hello</h1>\n",
         "javascript" => "// 中文\nconst hello = (name) => `Hello ${name}`;\n",
+        "jsx" => "// 中文\nconst App = () => <div className=\"title\">Hello</div>;\n",
         "json" => "{\"name\": \"中文\", \"enabled\": true, \"count\": 12}\n",
         "markdown" => "# 中文\n**bold** and `code`\n- item\n",
+        "rust" => "// 中文\nfn main() { println!(\"Hello\"); }\n",
+        "tsx" => "// 中文\nconst App = (name: string) => <div className=\"title\">{name}</div>;\n",
+        "typescript" => {
+            "// 中文\ninterface Greeting { name: string }\nconst hello = (name: string): string => `Hello ${name}`;\n"
+        }
         "yaml" => "# 中文\nname: hello\nenabled: true\nitems:\n  - one\n",
-        _ => "// 中文\nfn main() { println!(\"Hello\"); }\n",
+        _ => panic!("unknown language fixture: {language}"),
     }
 }
 
