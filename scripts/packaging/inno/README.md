@@ -4,7 +4,7 @@ This builds an Inno Setup installer for the GPUI client so the app can be
 installed, launched from a shortcut and uninstalled like a shipped product.
 
 It is for local self-testing only. It is **not** the release installer: release
-packaging is [P5-02](../../../docs/gpui-migration/p5-release.md), with the
+packaging is [documented here](../gpui/README.md), with the
 packaging decisions recorded in
 [decision 004](../../../docs/gpui-migration/decisions/004-packaging.md).
 

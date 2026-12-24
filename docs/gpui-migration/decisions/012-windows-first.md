@@ -6,7 +6,7 @@
 
 ## 背景
 
-到 2026-11-08，Windows 机器上能做的 P0 卡已经接近做完。剩下的 G1 必需项里，P0-02、P0-24 与 P0-01 的 macOS 基线要在 Mac 上做，P0-03、P0-16 与 P0-17 的 Linux 部分没有环境（[environments.md](../environments.md)）。按原计划，G1 会被这些平台卡住。
+到 2026-11-08，Windows 机器上能做的 P0 卡已经接近做完。剩下的 G1 必需项里，P0-02、P0-24 与 P0-01 的 macOS 基线要在 Mac 上做，P0-03、P0-16 与 P0-17 的 Linux 部分没有环境（environments.md）。按原计划，G1 会被这些平台卡住。
 
 ## 决定
 

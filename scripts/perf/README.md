@@ -35,7 +35,7 @@ pnpm tauri build --no-bundle --config '{"identifier":"com.stone.tTerm.perf"}'
 
 ```powershell
 pwsh -File scripts/perf/collect-windows.ps1 -RootPid <应用PID> -Workload yes -Seconds 40 -Output target/perf/run1-yes.json
-node scripts/perf/summarize.mjs <原始JSON目录> docs/gpui-migration/baseline/windows.csv
+node scripts/perf/summarize.mjs <原始JSON目录> target/perf/windows.csv
 ```
 
 采集器目标每秒枚举后代，含 WebView browser、renderer、utility、GPU 进程，保存 PID、父 PID、命令行和性能计数器实例。查询开销可能使实际间隔大于一秒（本机约 3 秒），以 JSON 的 elapsed_s 与 UTC 时间为准。以进程创建时间避免 PID 重用，持续跟踪已知后代以覆盖重挂父节点。只包含待测应用树，不计 DevTools 驱动进程或别的 WebView。WSL 虚拟机内负载生产者不包含在 Windows 进程树 CPU 中，报告说明此边界。
@@ -54,9 +54,9 @@ Tauri 使用 WebView 开发者工具 Performance 录制，可用 CDP `Tracing.st
 
 主要帧指标定义为**渲染器合成帧绘制事件的连续时间戳差**（ms），由浏览器 trace 的 `DrawFrame` 瞬时事件（ph=I）同一进程、同一线程序列计算，明确报告实际 PID/TID；同时列 p50、p95、p99、最大值、样本数及 >16.667 ms 比例。它是合成帧间隔，不是实际显示完成时间、JS 工作耗时、显示器扫描延迟或输入到光子的延迟。`FramePresented` 如可用可另列为显示反馈，不能混入 DrawFrame 序列。本机 trace 的反馈事件稀少，所以没有据此推断实际呈现帧率。空闲不连续产帧时长间隔表示无新帧，不解释为卡顿；输出负载与空闲分开比较。若无 DrawFrame，保留 trace 标未获得，不用 rAF 回调模拟帧耗时。
 
-`node scripts/perf/frames.mjs target/perf docs/gpui-migration/baseline/windows-frames.csv` 从 trace 提取以上指标，同时输出带源 trace SHA256 的原始帧事件子集（`.frames.json`）。完整 trace 保留在本机 target/perf，可导入开发者工具；提交的子集用于复算数字，不宣称可替代完整性能剖析。进程资源数字由 summarize.mjs 复算。
+`node scripts/perf/frames.mjs target/perf target/perf/windows-frames.csv` 从 trace 提取以上指标，同时输出带源 trace SHA256 的原始帧事件子集（`.frames.json`）。完整 trace 保留在本机 target/perf，可导入开发者工具；提交的子集用于复算数字，不宣称可替代完整性能剖析。进程资源数字由 summarize.mjs 复算。
 
-`node scripts/perf/archive.mjs target/perf docs/gpui-migration/baseline/windows-raw` 归档资源 JSON、会话条件、原始帧事件子集与截图。资源和帧事件以 gzip 保存；解压到临时目录后可分别用 summarize.mjs 复算资源 CSV，或用 frames.mjs 从帧事件复算帧 CSV。完整 trace 文件较大，仅在本机 target/perf 保留，子集包含其 SHA256。不要把无效预跑目录 preliminary 混入最终归档。
+`node scripts/perf/archive.mjs target/perf target/perf-archive/windows-raw` 归档资源 JSON、会话条件、原始帧事件子集与截图。资源和帧事件以 gzip 保存；解压到临时目录后可分别用 summarize.mjs 复算资源 CSV，或用 frames.mjs 从帧事件复算帧 CSV。完整 trace 文件较大，仅在本机 target/perf 保留，子集包含其 SHA256。不要把无效预跑目录 preliminary 混入最终归档。
 
 P0-21 原生端需在相同合成绘制阶段打点，用连续合成帧时间戳差、同样窗口和采样区间比较；GPUI 内部单帧绘制耗时另列，不与帧间隔混用。若无法提供同阶段打点，必须标口径不等价，不能直接作性能提升结论。固定 60 Hz 的门槛只是参照值；高刷新率机器要记录实际刷新率，比较仍用完全相同条件。前后台切换、窗口遮挡、trace 丢包会破坏样本，需记录或重跑。
 

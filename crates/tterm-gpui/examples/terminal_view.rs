@@ -13,7 +13,7 @@
 //!
 //! ```sh
 //! cargo run -p tterm-gpui --example terminal_view -- \
-//!   --screenshot docs/gpui-migration/reports/assets/P0-10-windows.png
+//!   --screenshot target/terminal-view.png
 //! cargo run -p tterm-gpui --example terminal_view -- --metrics
 //! cargo run -p tterm-gpui --example terminal_view -- --idle-check
 //! ```

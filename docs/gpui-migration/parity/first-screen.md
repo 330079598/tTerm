@@ -88,4 +88,4 @@ cargo run --locked -p tterm-gpui --example first_screen_capture \
 
 参照端的 `FirstScreenTerminal` 读取 `load_config` 解析后的字体族、字号、行高、字距、光标、回滚和 `terminal_renderer`，加载生产默认的 WebGL（失败回退 Canvas），并使用生产 `.terminal-surface` 的左右 6 px、下 4 px 内边距。两端使用同一份输出字节；
 最后一行是提示符，不带末尾换行，且两端都把焦点放在 terminal 上。首屏 terminal 的剩余字体与表头差异见
-[首屏复核报告](../reports/P3-05-first-screen.md)。
+首屏复核报告。

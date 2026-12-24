@@ -1,2 +1,0 @@
-    Checking tTerm v0.8.1 (/Users/stone/Code/rust/tTerm-P1-07a/src-tauri)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.50s

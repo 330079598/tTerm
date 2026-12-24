@@ -6,7 +6,7 @@
 
 ## 背景
 
-[P0-26 报告](../reports/P0-26.md)在 Windows 11 x64 上，以完全隔离的
+P0-26 报告在 Windows 11 x64 上，以完全隔离的
 `com.stone.tTerm.gpui-dev` / `tTerm GPUI Dev` 做了 release 实验：Tauri
 0.0.1 通过应用内更新安装 cargo-packager 生成的 GPUI 0.0.2 NSIS。
 只使用新测试密钥与回环服务器，正式配置、正式数据和发布工作流没有修改。

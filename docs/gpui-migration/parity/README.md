@@ -358,7 +358,7 @@ cargo run -p tterm-parity -- compare
 cargo run -p tterm-parity -- compare
 ```
 
-示例的参考布局、GPUI 布局、实际截图和热力图在 `docs/gpui-migration/reports/assets/W0-04/` 有一份证据副本；完整的 HTML 报告与 `result.json` 在 `target/parity/report/`。
+生成的 HTML 报告与 `result.json` 在 `target/parity/report/`，不提交到仓库。
 
 ## W0-05 B0 工具批
 
