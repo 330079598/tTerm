@@ -380,6 +380,7 @@ impl Prototype {
             )
             .children(restore)
             .children(self.local_shell_failed_bar(tab_id, cx))
+            .children(self.local_shell_exited_bar(tab_id, cx))
             .children(self.reconnect_hint_bar(tab_id, cx))
             .children(self.password_feedback_overlay(tab_id, cx))
             .children(self.saved_password_prompt_bar(tab_id, cx));

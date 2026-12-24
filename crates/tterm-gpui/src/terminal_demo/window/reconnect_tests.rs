@@ -35,6 +35,7 @@ use crate::terminal_demo::test_support::quiet_child;
 
 mod connection_header;
 mod failed_tab;
+mod local_shell_exited_bar;
 mod local_shell_failed_bar;
 mod notices;
 mod press_any_key;

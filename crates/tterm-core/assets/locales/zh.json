@@ -3196,7 +3196,18 @@
     "editTitle": "编辑 {{name}}",
     "retry": "重试",
     "openDefault": "改用默认 Shell 打开",
-    "openAuto": "改用自动 Shell 打开"
+    "openAuto": "改用自动 Shell 打开",
+    "exitedTitle": "Shell 已退出",
+    "exitedTitleNamed": "{{shell}} 已退出",
+    "exitedRestartIn": "将在 {{cwd}} 重新启动",
+    "exitedRestartHome": "将在主目录重新启动",
+    "exitedCwdGone": "{{cwd}} 已不存在，将在主目录重新启动",
+    "wslDisconnected": "WSL 已断开",
+    "wslRestartCwdDistro": "将在 {{distro}} 中的 {{cwd}} 重新启动",
+    "wslRestartHomeDistro": "将在 {{distro}} 的主目录重新启动",
+    "wslRestartHome": "将在该发行版的主目录重新启动",
+    "exitedRestart": "重新启动",
+    "exitedClose": "关闭"
   },
   "tabIcons": {
     "title": "标签页图标",

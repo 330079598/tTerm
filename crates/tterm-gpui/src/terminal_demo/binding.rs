@@ -248,6 +248,9 @@ pub struct TabBinding {
     sftp_connection: Mutex<Option<PtyConnectionOptions>>,
     /// The serial connection and display, kept across the tab's reconnects.
     serial: SerialBinding,
+    /// Whether this local tab ran a shell that ended and has not attached a
+    /// new generation since. It stays set across a failed restart.
+    local_has_exited: AtomicBool,
 }
 
 impl TabBinding {
@@ -265,6 +268,7 @@ impl TabBinding {
             jump_host_route: Mutex::new(None),
             sftp_connection: Mutex::new(None),
             serial: SerialBinding::default(),
+            local_has_exited: AtomicBool::new(false),
         }
     }
 
@@ -572,6 +576,30 @@ impl TabBinding {
             self.notify_scoped();
         }
         changed
+    }
+
+    /// Sets or clears the wait for an explicit local shell restart.
+    pub fn set_waiting_for_local_restart(&self, session_nonce: u32, waiting: bool) -> bool {
+        let changed = self
+            .scoped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_waiting_for_local_restart(session_nonce, waiting);
+        if changed {
+            self.notify_scoped();
+        }
+        changed
+    }
+
+    /// Whether this local tab ran a shell that ended and has not started a
+    /// new generation since.
+    pub fn local_has_exited(&self) -> bool {
+        self.local_has_exited.load(Ordering::Acquire)
+    }
+
+    /// Records whether this local tab's shell ended and awaits restart.
+    pub fn set_local_has_exited(&self, exited: bool) {
+        self.local_has_exited.store(exited, Ordering::Release);
     }
 
     /// Marks whether a `retrying` phase still waits for its `ready`.

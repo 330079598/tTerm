@@ -51,6 +51,12 @@ impl Prototype {
             cx.notify();
             return false;
         };
+        // A local generation that actually attached is a fresh start, so the
+        // tab stops offering to restart the shell that ended before it.
+        if matches!(kind, GenerationKind::Local { .. }) {
+            binding.set_local_has_exited(false);
+            binding.set_waiting_for_local_restart(attachment.session_nonce(), false);
+        }
         let font = self.factory.shared_font(cx);
         let padding = self.factory.shared_padding(cx);
         let initial = self.factory.config.read(cx).config().clone();

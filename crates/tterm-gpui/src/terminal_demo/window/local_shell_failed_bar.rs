@@ -26,6 +26,9 @@ use super::generation::GenerationKind;
 use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab, session_workspace};
 use crate::terminal_demo::session::SessionReplay;
 
+#[path = "local_shell_exited_bar.rs"]
+pub(super) mod local_shell_exited_bar;
+
 /// The alert's root, which the tests read back.
 pub(super) const FAILED_BAR_ID: &str = "local-shell-failed-bar";
 /// The action that starts the same shell again.
@@ -51,10 +54,11 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let tab = self.tabs.get(tab_id)?;
-        let binding = tab
-            .binding
-            .as_ref()
-            .filter(|binding| !binding.is_ssh() && !binding.is_serial())?;
+        // A tab whose local shell already ran and ended is handled by the
+        // ended bar, so the failed alert never offers its fallback shell there.
+        let binding = tab.binding.as_ref().filter(|binding| {
+            !binding.is_ssh() && !binding.is_serial() && !binding.local_has_exited()
+        })?;
         let error = binding.scoped_state().start_error()?.to_string();
         let (own, fallback) = {
             let config = self.factory.config.read(cx).config();
@@ -257,6 +261,9 @@ impl Prototype {
             Err(reason) => {
                 let session_nonce = binding.scoped_state().session_nonce();
                 binding.set_start_error(session_nonce, Some(reason));
+                if binding.local_has_exited() {
+                    binding.set_waiting_for_local_restart(session_nonce, true);
+                }
                 cx.notify();
                 return;
             }
@@ -273,6 +280,10 @@ impl Prototype {
             palette,
             SessionReplay::default(),
         );
+        if binding.session().is_none() && binding.local_has_exited() {
+            let session_nonce = binding.scoped_state().session_nonce();
+            binding.set_waiting_for_local_restart(session_nonce, true);
+        }
         if !self.install_generation(tab_id, binding, kind, Some(window), cx) {
             cx.notify();
         }

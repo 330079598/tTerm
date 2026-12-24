@@ -515,8 +515,8 @@ fn a_local_exit_never_shows_the_reconnect_hint_bar(cx: &mut TestAppContext) {
                 "a local shell has no connection to reopen"
             );
             assert!(
-                text_input_enabled(visual, &root, 1),
-                "a local shell keeps taking platform text input"
+                !text_input_enabled(visual, &root, 1),
+                "an ended local shell waits for an explicit restart, not typed input"
             );
         },
     );

@@ -3230,7 +3230,18 @@
     "editTitle": "Edit {{name}}",
     "retry": "Try again",
     "openDefault": "Open the default shell",
-    "openAuto": "Open Auto instead"
+    "openAuto": "Open Auto instead",
+    "exitedTitle": "The shell exited",
+    "exitedTitleNamed": "{{shell}} exited",
+    "exitedRestartIn": "Restart in {{cwd}}",
+    "exitedRestartHome": "Restart in the home directory",
+    "exitedCwdGone": "{{cwd}} no longer exists; restart will use the home directory",
+    "wslDisconnected": "WSL disconnected",
+    "wslRestartCwdDistro": "Restart in {{distro}} at {{cwd}}",
+    "wslRestartHomeDistro": "Restart in {{distro}}'s home directory",
+    "wslRestartHome": "Restart in the distro's home directory",
+    "exitedRestart": "Restart",
+    "exitedClose": "Close"
   },
   "tabIcons": {
     "title": "Tab icons",

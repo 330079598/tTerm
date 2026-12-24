@@ -115,8 +115,12 @@ impl super::Prototype {
         // The pane's IME must follow the wait, whether the tab is in sight or
         // hidden: a disconnected shell has no input path, and leaving the
         // input method enabled would let a composition hijack the press that
-        // is meant to reconnect it.
-        let text_input_enabled = !binding.scoped_state().waiting_for_reconnect();
+        // is meant to reconnect it. A local shell that ended waits for an
+        // explicit restart instead, so it keeps input disabled too.
+        let scoped = binding.scoped_state();
+        let text_input_enabled = !scoped.waiting_for_reconnect()
+            && !scoped.waiting_for_local_restart()
+            && !binding.local_has_exited();
         if let Some(tab) = self.tabs.ordered().find_map(|(_, tab)| {
             tab.binding
                 .as_ref()
@@ -237,8 +241,9 @@ pub(super) fn handle_event(
         AppEvent::Terminal(TerminalEvent::Exit { tab_id, reason }) if tab_id == target => {
             // An SSH or serial session is a connection: its pane says which
             // one closed and how to open it again, and the next key
-            // reconnects it. A local session already showed the generic exit
-            // notice.
+            // reconnects it. A local shell that ran and then ended waits for
+            // an explicit restart, while a start failure that never ran keeps
+            // its own failed bar.
             if binding.is_ssh() || binding.is_serial() {
                 let connection = binding
                     .sftp_connection()
@@ -247,6 +252,13 @@ pub(super) fn handle_event(
                     closed_banner(locale, connection.as_ref(), needs_leading_newline(&session));
                 write_display(&session, session_nonce, &banner);
                 binding.set_waiting_for_reconnect(session_nonce, true);
+            } else {
+                let never_started =
+                    binding.scoped_state().start_error().is_some() && !binding.local_has_exited();
+                if !never_started {
+                    binding.set_local_has_exited(true);
+                    binding.set_waiting_for_local_restart(session_nonce, true);
+                }
             }
             binding.set_connection_state(session_nonce, exited_state(reason.as_deref()));
             // A session that ended cannot deliver its first ready afterwards.

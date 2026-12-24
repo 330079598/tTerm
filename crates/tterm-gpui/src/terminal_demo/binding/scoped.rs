@@ -29,6 +29,8 @@ pub struct SessionScopedState {
     start_error: Option<String>,
     /// Whether the SSH session ended and waits for a key to reconnect.
     waiting_for_reconnect: bool,
+    /// Whether the local shell ended and waits for an explicit restart.
+    waiting_for_local_restart: bool,
     /// Whether the last progress phase was `retrying`, so the `ready` that
     /// follows it shows the re-established banner.
     saw_retrying_phase: bool,
@@ -46,6 +48,7 @@ impl SessionScopedState {
             connection_progress: None,
             start_error: None,
             waiting_for_reconnect: false,
+            waiting_for_local_restart: false,
             saw_retrying_phase: false,
             output_scan: TerminalOutputScanState::default(),
         }
@@ -94,6 +97,11 @@ impl SessionScopedState {
         self.waiting_for_reconnect
     }
 
+    /// Whether the local shell ended and waits for an explicit restart.
+    pub fn waiting_for_local_restart(&self) -> bool {
+        self.waiting_for_local_restart
+    }
+
     /// Whether the last retry phase has not reached its `ready` yet.
     pub fn saw_retrying_phase(&self) -> bool {
         self.saw_retrying_phase
@@ -105,6 +113,15 @@ impl SessionScopedState {
             return false;
         }
         self.waiting_for_reconnect = waiting;
+        true
+    }
+
+    /// Sets or clears the wait for an explicit local shell restart.
+    pub fn set_waiting_for_local_restart(&mut self, session_nonce: u32, waiting: bool) -> bool {
+        if session_nonce != self.session_nonce || self.waiting_for_local_restart == waiting {
+            return false;
+        }
+        self.waiting_for_local_restart = waiting;
         true
     }
 
