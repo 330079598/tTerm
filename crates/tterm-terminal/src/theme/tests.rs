@@ -2,10 +2,8 @@ use super::*;
 use crate::theme::js::{js_number, js_number_to_string, js_round, js_trim};
 use serde_json::Value;
 
-const ORACLE_JSON: &str =
-    include_str!("../../../../docs/gpui-migration/reports/P1-11f-evidence/node.json");
-const CSS_ORACLE_JSON: &str =
-    include_str!("../../../../docs/gpui-migration/reports/P1-11f-evidence/css-colors.json");
+const ORACLE_JSON: &str = include_str!("../../../../tests/fixtures/tauri/themes.json");
+const CSS_ORACLE_JSON: &str = include_str!("../../../../tests/fixtures/tauri/css-colors.json");
 
 fn oracle() -> Value {
     serde_json::from_str(ORACLE_JSON).expect("the oracle JSON is valid")

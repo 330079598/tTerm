@@ -26,7 +26,7 @@ use super::{CommandSpec, Prototype, SaveQueue, StartupWorkspace, local_tab, make
 /// command and pinned package versions.
 const FIXTURE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../docs/gpui-migration/reports/assets/P2-19/legacy.json"
+    "/../../tests/fixtures/tauri/scrollback.json"
 ));
 
 /// Set in the child process, which then uses the root the parent created.

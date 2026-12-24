@@ -15,8 +15,7 @@ use std::process::exit;
 fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut output = root.join("target/parity/settings-gpui-headless");
-    let mut reference =
-        root.join("docs/gpui-migration/reports/assets/settings-scrollback-flow/reference");
+    let mut reference = root.join("crates/tterm-gpui/tests/fixtures/settings");
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {

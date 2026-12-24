@@ -29,7 +29,7 @@ use crate::workspace::tab::{Tab, TabType};
 pub(crate) fn oracle_json() -> serde_json::Value {
     serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/gpui-migration/reports/P1-11d1-evidence/oracle.json"
+        "/../../tests/fixtures/tauri/pane-navigation.json"
     )))
     .expect("the P1-11d1 oracle is valid JSON")
 }
@@ -38,7 +38,7 @@ pub(crate) fn oracle_json() -> serde_json::Value {
 pub(crate) fn oracle_11d2() -> serde_json::Value {
     serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/gpui-migration/reports/P1-11d2-evidence/oracle.json"
+        "/../../tests/fixtures/tauri/tab-state.json"
     )))
     .expect("the P1-11d2 oracle is valid JSON")
 }

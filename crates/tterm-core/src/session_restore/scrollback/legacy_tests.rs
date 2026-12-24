@@ -4,8 +4,7 @@ use flate2::write::GzEncoder;
 
 /// The fixture is generated from the Tauri version's own serializer by
 /// `src/components/TerminalTab/legacySnapshotFixture.test.ts`.
-const FIXTURE: &str =
-    include_str!("../../../../../docs/gpui-migration/reports/assets/P2-19/legacy.json");
+const FIXTURE: &str = include_str!("../../../../../tests/fixtures/tauri/scrollback.json");
 
 struct TempDir(PathBuf);
 

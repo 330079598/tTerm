@@ -151,7 +151,7 @@ mod tests {
     /// The frozen Tauri serializer fixture the GPUI reader must not rewrite.
     const FIXTURE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/gpui-migration/reports/assets/P2-19/legacy.json"
+        "/../../tests/fixtures/tauri/scrollback.json"
     ));
 
     fn model() -> Terminal {

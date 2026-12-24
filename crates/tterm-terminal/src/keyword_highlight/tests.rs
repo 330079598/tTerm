@@ -110,7 +110,7 @@ fn js_whole_word_and_ascii_semantics() {
     // Known deviation accepted by stone (2026-11-11): JS `/s/gi` does not
     // match U+017F because legacy case folding keeps a non-ASCII character
     // whose uppercase is ASCII; regress 0.12.0 folds it to `s`. TS gives
-    // `["S"]`. See the P1-11b report and docs/gpui-migration/third-party.md.
+    // `["S"]`. See docs/gpui-migration/third-party.md.
     assert_eq!(
         matched(
             "ſ S",
@@ -605,7 +605,7 @@ fn ucs2_zero_width_progress() {
 #[test]
 fn builtin_source_equals_the_real_typescript_set() {
     let oracle: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../docs/gpui-migration/reports/P1-11b-evidence/node.json"
+        "../../../../tests/fixtures/tauri/keyword-highlight.json"
     ))
     .unwrap();
     assert_eq!(
@@ -633,10 +633,8 @@ fn colors_match_typescript_permissive_css_syntax() {
 
 #[test]
 fn colors_trim_like_the_typescript_theme_parser() {
-    let oracle: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../docs/gpui-migration/reports/P1-11f-evidence/node.json"
-    ))
-    .unwrap();
+    let oracle: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tests/fixtures/tauri/themes.json")).unwrap();
     for value in ["#abc\u{FEFF}", "#abc\u{0085}"] {
         let case = oracle["colors"]["colorToHex"]
             .as_array()

@@ -3,8 +3,7 @@ use crate::theme::types::{PresetThemeId, ThemeSlot};
 use serde_json::Value;
 use tterm_terminal::palette::TerminalPalette;
 
-const ORACLE_JSON: &str =
-    include_str!("../../../../../docs/gpui-migration/reports/P1-11f-evidence/node.json");
+const ORACLE_JSON: &str = include_str!("../../../../../tests/fixtures/tauri/themes.json");
 
 fn oracle() -> Value {
     serde_json::from_str(ORACLE_JSON).expect("the oracle JSON is valid")
