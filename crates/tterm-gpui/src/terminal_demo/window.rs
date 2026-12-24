@@ -694,7 +694,7 @@ impl TabFactory {
         });
         let config = TerminalViewConfig {
             font,
-            palette,
+            palette: self.view_palette(&palette, cx),
             keyword_highlight: live_settings::resolve_tab_highlight_policy(
                 &initial.keyword_highlight,
                 live_settings::tab_highlight_choice(&saved),

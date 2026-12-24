@@ -325,7 +325,7 @@ impl TabFactory {
                 terminal,
                 TerminalViewConfig {
                     font,
-                    palette: palette.clone(),
+                    palette: self.view_palette(&palette, cx),
                     ..TerminalViewConfig::default()
                 },
             )

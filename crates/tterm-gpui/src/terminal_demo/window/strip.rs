@@ -517,6 +517,7 @@ impl Prototype {
         } = spec;
         let tab = self.tabs.get(id)?;
         let colors = self.ui.theme.colors;
+        let tab_alpha = self.tab_alpha(cx);
         let label = self.card_label(tab, cx);
         let number = position + 1;
         let active = !page_open && self.tabs.active_id() == id;
@@ -564,14 +565,14 @@ impl Prototype {
                 } else {
                     colors.tab_background
                 },
-                1.,
+                tab_alpha,
             ))
             .when(password_waiting, |item| {
                 item.bg(hsla(colors.primary, 0.22))
                     .border_color(hsla(colors.primary, 0.55))
             })
             .when(!active, |item| {
-                item.hover(|style| style.bg(hsla(colors.tab_hover, 1.)))
+                item.hover(|style| style.bg(hsla(colors.tab_hover, tab_alpha)))
             })
             .when_some(width, |item, width| {
                 let width = px(f32::from(width));

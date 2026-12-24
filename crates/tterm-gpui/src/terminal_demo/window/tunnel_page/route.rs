@@ -24,6 +24,7 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active = self.tunnel_page_is_open();
+        let tab_alpha = self.tab_alpha(cx);
         let label = self.tunnel_page_title(cx);
         let close_label = self
             .ui
@@ -59,6 +60,7 @@ impl Prototype {
                 flash,
             },
             self.ui.theme,
+            tab_alpha,
         )
         .on_click(cx.listener(|this, _, window, cx| {
             this.activate_front_tab(FrontTab::Tunnels, window, cx);

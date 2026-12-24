@@ -170,6 +170,10 @@ pub struct SftpDrawerView {
     pub(super) controller: Arc<SftpDrawerController>,
     pub(super) locale: Entity<Locale>,
     pub(super) theme: Theme,
+    /// Whether the window blurs behind it, which makes the drawer ground clear.
+    pub(super) window_blur: bool,
+    /// The saved content opacity, used by the header card over the blur.
+    pub(super) window_opacity_percent: u8,
     /// The tab whose drawer is on screen.
     pub(super) active_tab_id: Option<String>,
     /// The connection options that tab was opened with; only the backend
@@ -278,6 +282,8 @@ impl SftpDrawerView {
             controller,
             locale,
             theme,
+            window_blur: false,
+            window_opacity_percent: 100,
             active_tab_id: None,
             active_connection: None,
             path_input: None,
@@ -747,7 +753,9 @@ impl Render for SftpDrawerView {
             .flex()
             .flex_col()
             .size_full()
-            .bg(hsla(colors.background, 1.0))
+            .when(!self.window_blur, |root| {
+                root.bg(hsla(colors.background, 1.0))
+            })
             .text_color(hsla(colors.foreground, 1.0))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 1.0))

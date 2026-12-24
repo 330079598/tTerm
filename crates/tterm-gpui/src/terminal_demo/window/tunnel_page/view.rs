@@ -85,6 +85,10 @@ pub struct TunnelPageView {
     /// Whether the page is rendered; a result that lands after it closes is
     /// dropped instead of reopening a dialog nobody asked for.
     pub(super) visible: bool,
+    /// Whether the window blurs behind it, which makes the page ground clear.
+    pub(super) window_blur: bool,
+    /// The saved content opacity, used by page cards over the blur.
+    pub(super) window_opacity_percent: u8,
 }
 
 impl TunnelPageView {
@@ -104,6 +108,8 @@ impl TunnelPageView {
             busy_rule_id: None,
             toast_center: None,
             visible: false,
+            window_blur: false,
+            window_opacity_percent: 100,
         }
     }
 
@@ -144,6 +150,21 @@ impl TunnelPageView {
             return;
         }
         self.theme = theme;
+        cx.notify();
+    }
+
+    /// Applies the window's saved blur and opacity to the page surfaces.
+    pub fn set_window_appearance(
+        &mut self,
+        window_blur: bool,
+        opacity_percent: u8,
+        cx: &mut Context<Self>,
+    ) {
+        if self.window_blur == window_blur && self.window_opacity_percent == opacity_percent {
+            return;
+        }
+        self.window_blur = window_blur;
+        self.window_opacity_percent = opacity_percent;
         cx.notify();
     }
 
@@ -193,7 +214,9 @@ impl TunnelPageView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(hsla(colors.background, 1.0))
+            .when(!self.window_blur, |page| {
+                page.bg(hsla(colors.background, 1.0))
+            })
             .text_color(hsla(colors.foreground, 1.0))
             .child(self.header(model, cx))
             .child(ScrollContainer::with_vertical_scrollbar(

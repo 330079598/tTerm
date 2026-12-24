@@ -52,6 +52,7 @@ impl Prototype {
         let page_open = self.settings_is_open() || self.tunnel_page_is_open();
         let active = !page_open && self.remote_editors.active_id() == Some(id);
         let colors = self.ui.theme.colors;
+        let tab_alpha = self.tab_alpha(cx);
         let title = entry.view.read(cx).file_name().to_owned();
         let path = entry.path(cx);
         let dirty = entry.view.read(cx).is_dirty();
@@ -105,10 +106,10 @@ impl Prototype {
                 } else {
                     colors.tab_background
                 },
-                1.,
+                tab_alpha,
             ))
             .when(!active, |card| {
-                card.hover(|style| style.bg(hsla(colors.tab_hover, 1.)))
+                card.hover(|style| style.bg(hsla(colors.tab_hover, tab_alpha)))
             })
             .when_some(width, |card, width| {
                 let width = px(f32::from(width));

@@ -214,6 +214,73 @@ fn the_blur_switch_reveals_the_opacity_slider_and_saves_its_steps(cx: &mut TestA
     harness.visual.update(|window, _| window.remove_window());
 }
 
+#[cfg(not(target_os = "linux"))]
+#[gpui_kit::test]
+fn enabling_blur_makes_the_live_view_palette_transparent(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx, english_config());
+    let root = harness.root.clone();
+    let config = harness.config.clone();
+    open_appearance_tab(&mut harness, &root);
+
+    click(harness.visual, WINDOW_BLUR_SWITCH_ID);
+    wait_for_config(&mut harness, "the saved window blur", |config| {
+        config.window_blur
+    });
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        let resolved = crate::app_window::theme::resolve(
+            config.read(cx).config(),
+            config.read(cx).custom_themes(),
+            workspace.system_dark,
+        );
+        let opaque = resolved.terminal_palette();
+        let tab = workspace.tabs.get(1).expect("the first tab exists");
+        let view_palette = tab.view.read(cx).palette();
+        assert_eq!(
+            view_palette.background.a, 0,
+            "the live view background becomes transparent with blur on"
+        );
+        assert_eq!(
+            (
+                view_palette.background.r,
+                view_palette.background.g,
+                view_palette.background.b,
+            ),
+            (
+                opaque.background.r,
+                opaque.background.g,
+                opaque.background.b,
+            ),
+            "the transparent view background keeps the theme RGB"
+        );
+        let binding = tab.binding.as_ref().expect("the first tab has a binding");
+        assert_eq!(
+            binding.session().expect("the session is live").palette(),
+            opaque,
+            "the session and binding palette stay opaque for OSC replies"
+        );
+    });
+
+    click(harness.visual, WINDOW_BLUR_SWITCH_ID);
+    wait_for_config(&mut harness, "the cleared window blur", |config| {
+        !config.window_blur
+    });
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        let resolved = crate::app_window::theme::resolve(
+            config.read(cx).config(),
+            config.read(cx).custom_themes(),
+            workspace.system_dark,
+        );
+        let tab = workspace.tabs.get(1).expect("the first tab exists");
+        assert_eq!(tab.view.read(cx).palette(), &resolved.terminal_palette());
+    });
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
 #[gpui_kit::test]
 fn the_pane_controls_save_and_deleting_a_layout_leaves_the_empty_state(cx: &mut TestAppContext) {
     let mut harness = tall_harness(cx, config_with_saved_layout());

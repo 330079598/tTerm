@@ -191,6 +191,15 @@ impl RemoteEditorTabs {
         }
     }
 
+    /// Applies the window's saved blur to every editor tab's ground.
+    pub(super) fn set_window_blur(&self, window_blur: bool, cx: &mut App) {
+        for entry in &self.entries {
+            entry
+                .view
+                .update(cx, |view, cx| view.set_window_blur(window_blur, cx));
+        }
+    }
+
     /// Puts an existing editor in front, or answers `false` when it is gone.
     fn activate(&mut self, id: usize) -> bool {
         if self.get(id).is_none() {

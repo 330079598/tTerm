@@ -22,6 +22,7 @@ use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::panel::{DrawerSnapshot, HEADER_HEIGHT, SftpDrawerView};
+use crate::app_window::chrome::shell::content_alpha;
 
 /// The drawer's own name in the header, which starts its left-hand group.
 pub const TITLE_ID: &str = "sftp-drawer-title";
@@ -70,6 +71,21 @@ const COMPACT_ICON: f32 = 12.0;
 const PILL_HEIGHT: f32 = 30.0;
 
 impl SftpDrawerView {
+    /// Applies the window's saved blur and content opacity to the drawer.
+    pub fn set_window_appearance(
+        &mut self,
+        window_blur: bool,
+        opacity_percent: u8,
+        cx: &mut Context<Self>,
+    ) {
+        if self.window_blur == window_blur && self.window_opacity_percent == opacity_percent {
+            return;
+        }
+        self.window_blur = window_blur;
+        self.window_opacity_percent = opacity_percent;
+        cx.notify();
+    }
+
     /// Builds the header band that sits above the table.
     ///
     /// A drawer working as root carries the destructive color along its top
@@ -91,7 +107,10 @@ impl SftpDrawerView {
             .gap(px(12.0))
             .h(px(HEADER_HEIGHT))
             .px(px(14.0))
-            .bg(hsla(colors.card, 1.0))
+            .bg(hsla(
+                colors.card,
+                content_alpha(self.window_blur, self.window_opacity_percent),
+            ))
             .when(snapshot.sudo_mode, |bar| {
                 bar.border_t(px(2.0))
                     .border_color(hsla(colors.destructive, 1.0))

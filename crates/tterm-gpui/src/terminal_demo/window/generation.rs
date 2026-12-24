@@ -64,6 +64,7 @@ impl Prototype {
             Some(tab) => self.tab_palette(&tab.saved, cx),
             None => return false,
         };
+        let palette = self.factory.view_palette(&palette, cx);
         let is_active = self.tabs.active_id() == tab_id;
         let is_visible = self.visible_ids().contains(&tab_id);
         let session_nonce = attachment.session_nonce();

@@ -101,6 +101,20 @@ impl ResolvedTheme {
             custom_themes,
         )
     }
+
+    /// The palette a terminal view paints with for the saved window blur.
+    ///
+    /// With blur on, the view background turns transparent so the frame's
+    /// theme tint shows through, matching Tauri's `#rrggbb00`; the RGB channels
+    /// stay the theme's because cells that clear to the default background
+    /// should still see that color rather than black.
+    pub fn view_palette(palette: &TerminalPalette, window_blur: bool) -> TerminalPalette {
+        let mut palette = palette.clone();
+        if window_blur {
+            palette.background = palette.background.with_alpha(0);
+        }
+        palette
+    }
 }
 
 /// Resolves the theme the Tauri client would show for `config`.

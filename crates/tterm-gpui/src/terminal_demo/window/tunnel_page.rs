@@ -141,6 +141,18 @@ impl TunnelPage {
         self.view.update(cx, |view, cx| view.set_theme(theme, cx));
     }
 
+    /// Applies the window's saved blur and opacity without losing page state.
+    pub(super) fn set_window_appearance(
+        &mut self,
+        window_blur: bool,
+        opacity_percent: u8,
+        cx: &mut Context<Prototype>,
+    ) {
+        self.view.update(cx, |view, cx| {
+            view.set_window_appearance(window_blur, opacity_percent, cx);
+        });
+    }
+
     /// Points the page at the window's toast stack, where its action failures
     /// and copy confirmations appear.
     pub(super) fn set_toast_center(

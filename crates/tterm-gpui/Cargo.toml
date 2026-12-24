@@ -148,4 +148,4 @@ tray-icon = { version = "=0.25.1", default-features = false }
 raw-window-handle = "=0.6.2"
 # Loads the bundled conpty.dll by full path; the version is the one pins.md
 # fixes for tTerm and gpui-pre.
-windows = { version = "=0.62.2", features = ["Win32_System_LibraryLoader", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "=0.62.2", features = ["Win32_System_LibraryLoader", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Ole", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }

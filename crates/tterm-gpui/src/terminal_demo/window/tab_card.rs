@@ -212,7 +212,7 @@ pub(super) struct PageTabSpec {
 }
 
 /// Builds a singleton page's tab with the same chrome as a session card.
-pub(super) fn page_tab_card(spec: PageTabSpec, theme: Theme) -> Stateful<Div> {
+pub(super) fn page_tab_card(spec: PageTabSpec, theme: Theme, tab_alpha: f32) -> Stateful<Div> {
     let colors = theme.colors;
     let flash = spec.flash;
     let title_selector = format!("tab-card-title-{}-{}", spec.id, spec.label);
@@ -245,10 +245,10 @@ pub(super) fn page_tab_card(spec: PageTabSpec, theme: Theme) -> Stateful<Div> {
             } else {
                 colors.tab_background
             },
-            1.,
+            tab_alpha,
         ))
         .when(!spec.active, |tab| {
-            tab.hover(|style| style.bg(hsla(colors.tab_hover, 1.)))
+            tab.hover(|style| style.bg(hsla(colors.tab_hover, tab_alpha)))
         })
         .when_some(spec.width, |tab, width| {
             let width = px(f32::from(width));

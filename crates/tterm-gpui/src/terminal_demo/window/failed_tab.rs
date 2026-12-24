@@ -21,6 +21,7 @@ use super::password_prompt;
 use super::picker;
 use super::predictive_echo;
 use super::{INITIAL_CELL, INITIAL_GRID, Prototype, WindowTab};
+use crate::app_window::theme::ResolvedTheme;
 
 /// The parts of a failed launch needed to build its placeholder tab.
 pub(super) struct FailedTab {
@@ -87,13 +88,14 @@ pub(super) fn failed(
     if is_connection && let Some(hint) = tab.press_any_key_hint.as_deref() {
         terminal.write(format!("\x1b[36m{hint}\x1b[0m").as_bytes());
     }
+    let view_palette = ResolvedTheme::view_palette(&palette, config.window_blur);
     let view = cx.new(|cx| {
         TerminalView::new(
             cx,
             terminal,
             TerminalViewConfig {
                 font,
-                palette,
+                palette: view_palette,
                 ..TerminalViewConfig::default()
             },
         )

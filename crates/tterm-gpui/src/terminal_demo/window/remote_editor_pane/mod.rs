@@ -180,6 +180,8 @@ pub(super) struct RemoteFileEditorView {
     active: bool,
     locale: Entity<Locale>,
     theme: Theme,
+    /// Whether the window blurs behind it, which makes the pane ground clear.
+    window_blur: bool,
     /// The requests the tab runs, and the runtime they run on.
     operations: RemoteFileEditorOperations,
     /// The spinner style the loading and saving marks animate with.
@@ -312,6 +314,7 @@ impl RemoteFileEditorView {
             active: false,
             locale,
             theme,
+            window_blur: false,
             operations,
             working_style,
             save_shortcut,
@@ -459,6 +462,15 @@ impl RemoteFileEditorView {
     /// Repaints the tab after the window's theme changed.
     pub(super) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         self.theme = theme;
+        cx.notify();
+    }
+
+    /// Repaints the tab after the window's blur changed its ground.
+    pub(super) fn set_window_blur(&mut self, window_blur: bool, cx: &mut Context<Self>) {
+        if self.window_blur == window_blur {
+            return;
+        }
+        self.window_blur = window_blur;
         cx.notify();
     }
 
@@ -711,7 +723,9 @@ impl Render for RemoteFileEditorView {
             .flex_col()
             .overflow_hidden()
             .track_focus(&self.focus)
-            .bg(hsla(colors.background, 1.0))
+            .when(!self.window_blur, |pane| {
+                pane.bg(hsla(colors.background, 1.0))
+            })
             .text_color(hsla(colors.foreground, 1.0))
             .child(self.header(cx))
             .children(self.error_strip())

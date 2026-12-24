@@ -62,6 +62,7 @@ pub(super) fn page(
         return div().into_any_element();
     }
     let colors = page.theme.colors;
+    let window_blur = page.config.read(cx).config().window_blur;
     let typography = UiTypography::for_scale(page.ui_scale_percent(cx));
     let searching = page.has_query();
     let body: AnyElement = if searching {
@@ -82,7 +83,7 @@ pub(super) fn page(
         .size_full()
         .flex()
         .flex_col()
-        .bg(hsla(colors.background, 1.0))
+        .when(!window_blur, |page| page.bg(hsla(colors.background, 1.0)))
         .text_color(hsla(colors.foreground, 1.0))
         .text_size(body_size)
         .line_height(body_line)

@@ -493,3 +493,32 @@ fn the_default_resolution_paints_the_dark_workspace_background() {
             .clone()
     );
 }
+
+#[test]
+fn view_palette_keeps_the_theme_rgb_and_clears_only_the_background_for_blur() {
+    let resolved = resolve(&config(DEFAULT_THEME_ID), &[], true);
+    let opaque = resolved.terminal_palette();
+
+    let clear = ResolvedTheme::view_palette(&opaque, false);
+    assert_eq!(clear, opaque, "blur off keeps the opaque background");
+    assert_eq!(clear.background.a, 255);
+
+    let blurred = ResolvedTheme::view_palette(&opaque, true);
+    assert_eq!(blurred.background.a, 0);
+    assert_eq!(
+        (
+            blurred.background.r,
+            blurred.background.g,
+            blurred.background.b
+        ),
+        (
+            opaque.background.r,
+            opaque.background.g,
+            opaque.background.b
+        ),
+        "the theme RGB stays, never transparent black"
+    );
+    let mut expected = opaque.clone();
+    expected.background = expected.background.with_alpha(0);
+    assert_eq!(blurred, expected);
+}

@@ -155,6 +155,7 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active = self.settings_is_open();
+        let tab_alpha = self.tab_alpha(cx);
         let label = self.settings_text(cx, keys::SETTINGS_TITLE);
         let close_label = self.settings_text(cx, keys::TAB_CLOSE);
         let group = "settings-page-tab-group";
@@ -185,6 +186,7 @@ impl Prototype {
                 flash,
             },
             self.ui.theme,
+            tab_alpha,
         )
         .on_click(cx.listener(|this, _, window, cx| {
             this.activate_front_tab(FrontTab::Settings, window, cx);

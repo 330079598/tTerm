@@ -38,6 +38,7 @@ use crate::app_window::chrome::{ActionHandler, TitleBarAction};
 use crate::app_window::config::window_background_for;
 use crate::app_window::state::WindowGeometry;
 use crate::app_window::theme::{self, ResolvedTheme};
+use crate::app_window::{root_surface, windows_backdrop};
 use crate::config_state::general::LanguageChanged;
 use crate::config_state::window_appearance::WindowAppearanceChanged;
 use crate::config_state::{ConfigState, ThemeChanged};
@@ -170,8 +171,10 @@ pub(super) fn subscribe_window_appearance(
     cx: &mut Context<Prototype>,
     config: &Entity<ConfigState>,
 ) -> Subscription {
-    cx.subscribe(config, |_, _, _: &WindowAppearanceChanged, cx| {
-        cx.notify();
+    cx.subscribe(config, |prototype, _, _: &WindowAppearanceChanged, cx| {
+        // A blur change leaves the theme id alone, but its view background
+        // still has to become transparent or opaque again.
+        prototype.reapply_view_palettes(cx);
     })
 }
 
@@ -185,6 +188,13 @@ impl TabFactory {
     ) -> TerminalPalette {
         self.theme
             .palette_for_tab(tab, self.config.read(cx).custom_themes())
+    }
+
+    /// The palette a terminal view paints with: the tab's palette with a
+    /// transparent background when the saved window blur is on.
+    pub(super) fn view_palette(&self, palette: &TerminalPalette, cx: &App) -> TerminalPalette {
+        let window_blur = self.config.read(cx).config().window_blur;
+        ResolvedTheme::view_palette(palette, window_blur)
     }
 }
 
@@ -394,6 +404,12 @@ impl Prototype {
         self.factory.palette_for_tab(tab, cx)
     }
 
+    /// The opacity a tab card paints over the saved window blur.
+    pub(super) fn tab_alpha(&self, cx: &App) -> f32 {
+        let saved = self.factory.config.read(cx).config();
+        shell::content_alpha(saved.window_blur, saved.window_opacity_percent)
+    }
+
     /// Paints one resolved palette across every open surface. A transient
     /// library preview and an accepted configuration edit share this path.
     fn apply_resolved_theme(&mut self, resolved: ResolvedTheme, cx: &mut Context<Self>) {
@@ -464,11 +480,34 @@ impl Prototype {
         // Every tab keeps its view, session and draft. A connection theme
         // still wins for its own palette and OSC replies, while the window
         // chrome follows the application theme.
-        let custom_themes = self.factory.config.read(cx).custom_themes().to_vec();
+        self.apply_tab_palettes(&resolved, cx);
+        // The monitor bars draw with the window palette, so a preview or an
+        // accepted theme repaints them in place too.
+        self.set_server_monitor_theme(ui_theme, cx);
+        cx.notify();
+    }
+
+    /// Reapplies the view palettes from the current theme and saved blur after
+    /// a Window Appearance change, which leaves the theme id unchanged.
+    fn reapply_view_palettes(&mut self, cx: &mut Context<Self>) {
+        let resolved = self.factory.theme.clone();
+        self.apply_tab_palettes(&resolved, cx);
+        cx.notify();
+    }
+
+    /// Paints one resolved palette on every tab, keeping each session and
+    /// binding palette opaque for OSC replies while the view follows the blur.
+    fn apply_tab_palettes(&mut self, resolved: &ResolvedTheme, cx: &mut Context<Self>) {
+        let (custom_themes, window_blur) = {
+            let config = self.factory.config.read(cx);
+            (config.custom_themes().to_vec(), config.config().window_blur)
+        };
+        let ui_theme = resolved.ui;
         for (_, tab) in self.tabs.ordered() {
             let palette = resolved.palette_for_tab(&tab.saved, &custom_themes);
+            let view_palette = ResolvedTheme::view_palette(&palette, window_blur);
             tab.view
-                .update(cx, |view, cx| view.set_palette(palette.clone(), cx));
+                .update(cx, |view, cx| view.set_palette(view_palette, cx));
             if let Some(binding) = &tab.binding {
                 binding.set_palette(palette);
             }
@@ -482,10 +521,6 @@ impl Prototype {
                 serial_bar.update(cx, |bar, cx| bar.set_theme(ui_theme, cx));
             }
         }
-        // The monitor bars draw with the window palette, so a preview or an
-        // accepted theme repaints them in place too.
-        self.set_server_monitor_theme(ui_theme, cx);
-        cx.notify();
     }
 
     /// Installs the platform appearance observer once and applies any change
@@ -527,7 +562,7 @@ impl Prototype {
     /// It runs once per frame, so the platform call is made only when the saved
     /// blur or material actually changed.
     pub(super) fn sync_window_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (appearance, theme, scale, max_visible) = {
+        let (appearance, theme, scale, max_visible, window_blur, opacity_percent, material) = {
             let saved = self.factory.config.read(cx).config();
             (
                 window_background_for(
@@ -538,17 +573,32 @@ impl Prototype {
                 self.ui.theme,
                 saved.ui_scale_percent,
                 usize::from(saved.toast_max_visible),
+                saved.window_blur,
+                saved.window_opacity_percent,
+                saved.window_blur_material.clone(),
             )
         };
         if self.window_background != Some(appearance) {
             window.set_background_appearance(appearance);
             self.window_background = Some(appearance);
+            windows_backdrop::reset();
         }
+        root_surface::sync(window, cx, window_blur);
+        windows_backdrop::apply(window, window_blur, &material);
         self.ui.toast_center.update(cx, |center, cx| {
             center.set_theme(theme, cx);
             center.set_scale(scale, cx);
             center.set_max_visible(max_visible, cx);
         });
+        self.ui
+            .tunnel_page
+            .set_window_appearance(window_blur, opacity_percent, cx);
+        if let Some(drawer) = self.ui.sftp_drawer.clone() {
+            drawer.update(cx, |drawer, cx| {
+                drawer.set_window_appearance(window_blur, opacity_percent, cx);
+            });
+        }
+        self.remote_editors.set_window_blur(window_blur, cx);
     }
 
     /// The tints and shape of the window frame for the saved look.

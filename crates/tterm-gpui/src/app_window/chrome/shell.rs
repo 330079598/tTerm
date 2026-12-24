@@ -44,14 +44,13 @@ pub fn content_alpha(window_blur: bool, opacity_percent: u8) -> f32 {
 
 /// The opacity of the title bar over the blur.
 ///
-/// The bar is deliberately more opaque than the content, so its buttons and
-/// tabs keep their contrast at low content opacity (`window-blur.css` lifts
-/// the bars halfway toward opaque).
+/// The bar sits halfway between the content opacity and opaque, so its buttons
+/// and tabs keep their contrast at low content opacity. This matches Tauri's
+/// `--window-bar-opacity` formula in `window-blur.css`.
 pub fn titlebar_alpha(window_blur: bool, opacity_percent: u8) -> f32 {
     if window_blur {
-        (f32::from(opacity_percent) / 100.0)
-            .max(0.75)
-            .clamp(0.0, 1.0)
+        let content = (f32::from(opacity_percent) / 100.0).clamp(0.0, 1.0);
+        (content + 1.0) / 2.0
     } else {
         1.0
     }
@@ -191,9 +190,9 @@ mod tests {
         assert_eq!(content_alpha(false, 70), 1.0);
         assert_eq!(titlebar_alpha(false, 70), 1.0);
         assert!((content_alpha(true, 70) - 0.7).abs() < 1e-6);
-        assert!((titlebar_alpha(true, 70) - 0.75).abs() < 1e-6);
-        assert!((titlebar_alpha(true, 40) - 0.75).abs() < 1e-6);
-        assert!((titlebar_alpha(true, 95) - 0.95).abs() < 1e-6);
+        assert!((titlebar_alpha(true, 70) - 0.85).abs() < 1e-6);
+        assert!((titlebar_alpha(true, 40) - 0.70).abs() < 1e-6);
+        assert!((titlebar_alpha(true, 95) - 0.975).abs() < 1e-6);
     }
 
     #[gpui_kit::test]

@@ -7,9 +7,11 @@
 pub mod chrome;
 pub mod config;
 pub mod logical_bounds;
+pub(crate) mod root_surface;
 pub mod startup;
 pub mod state;
 pub mod theme;
+pub(crate) mod windows_backdrop;
 
 /// The desktop platform this build targets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
