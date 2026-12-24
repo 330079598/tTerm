@@ -179,7 +179,7 @@ impl Prototype {
         let insets = self
             .tabs
             .ordered()
-            .map(|(tab_id, tab)| (tab.view.clone(), self.connection_header_inset(tab_id)))
+            .map(|(tab_id, tab)| (tab.view.clone(), self.pane_top_inset(tab_id, cx)))
             .collect::<Vec<_>>();
         for (view, inset) in insets {
             view.update(cx, |view, cx| view.set_top_inset(inset, cx));

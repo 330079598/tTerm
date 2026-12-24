@@ -319,3 +319,38 @@ fn an_exit_stops_the_repeat_and_leaves_the_lines_as_set(cx: &mut TestAppContext)
         ConnectionState::Error
     );
 }
+
+#[gpui_kit::test]
+fn a_split_serial_pane_keeps_its_grip_below_the_serial_bar(cx: &mut TestAppContext) {
+    use crate::terminal_demo::command::CommandSpec;
+    use crate::terminal_demo::window::split_state::Edge;
+
+    let harness = harness(cx, serial_options("/dev/ttyUSB8", Some("utf-8")));
+    let tab_id = harness.tab_id;
+    harness.visual.update(|window, cx| {
+        harness.root.update(cx, |workspace, cx| {
+            workspace.tabs.push(|id| {
+                workspace
+                    .factory
+                    .open(id, CommandSpec::Shell, &workspace.ui.locale, cx)
+            });
+            workspace.select_tab(tab_id, window, cx);
+            workspace.split_tab(2, tab_id, Edge::Right, window, cx);
+        });
+        window.render_frame(cx);
+    });
+    let bar = harness
+        .visual
+        .debug_bounds(BAR_ID)
+        .expect("the serial pane draws its bar");
+    let grip = harness
+        .visual
+        .debug_bounds(selector(format!("workspace-pane-grip-{tab_id}")))
+        .expect("the split serial pane draws its grip");
+    assert!(
+        grip.top() >= bar.bottom(),
+        "the grip sits below the serial bar: grip {:?}, bar {:?}",
+        grip,
+        bar
+    );
+}

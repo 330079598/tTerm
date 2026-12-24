@@ -211,14 +211,35 @@ fn verify_split(cx: &mut TestAppContext, config: AppConfig, key: &str, axis: Spl
         send_marker(visual, &second.model(), "newpane");
         assert!(!output(&source.model()).contains("newpane"));
         press(visual, key);
+        let third = visual.update(|window, cx| {
+            let workspace = root.read(cx);
+            check_visible(workspace, &[1, 2, 3], 3, window, cx);
+            assert_eq!(workspace.tabs.ordered().len(), 3);
+            match workspace.splits.root(1).expect("split root") {
+                PaneNode::Split { orientation, .. } => assert_eq!(*orientation, axis),
+                PaneNode::Pane { .. } => panic!("expected a split root"),
+            }
+            workspace
+                .tabs
+                .active()
+                .binding
+                .as_ref()
+                .unwrap()
+                .session()
+                .unwrap()
+        });
+        assert!(!Arc::ptr_eq(&second, &third));
+        send_marker(visual, &third.model(), "nestedpane");
+        assert!(!output(&source.model()).contains("nestedpane"));
+        assert!(!output(&second.model()).contains("nestedpane"));
         visual.update(|window, cx| {
             root.update(cx, |workspace, cx| {
+                workspace.close_tab(3, window, cx);
                 check_visible(workspace, &[1, 2], 2, window, cx);
-                assert_eq!(workspace.tabs.ordered().len(), 2);
-                assert!(workspace.factory.sessions.tab("gpui-3").is_none());
                 workspace.close_tab(2, window, cx);
                 check_visible(workspace, &[1], 1, window, cx);
                 assert!(workspace.factory.sessions.tab("gpui-2").is_none());
+                assert!(workspace.factory.sessions.tab("gpui-3").is_none());
             })
         });
         send_marker(visual, &source.model(), "survivorpane");

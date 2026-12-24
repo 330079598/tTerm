@@ -15,10 +15,10 @@ use tterm_ui::tokens::ui_scale::UiTypography;
 use super::keyboard::tab_position;
 use super::nudge::TabFlash;
 use super::remote_editor_tabs::FrontTab;
-use super::split_state::{Edge, FOCUS_ACTIONS};
+use super::split_state::FOCUS_ACTIONS;
 use super::tab_card::{self, SessionCardSpec};
 use super::tab_context_menu::TabMenuTarget;
-use super::{CommandSpec, KeymapRouter, Prototype, TabLaunch, WindowTab};
+use super::{KeymapRouter, Prototype, WindowTab};
 use crate::app_window::chrome::shell::ISLAND_MARGIN;
 use crate::terminal_demo::binding::TabBinding;
 
@@ -361,61 +361,6 @@ impl Prototype {
         true
     }
 
-    pub(super) fn split_shell(&mut self, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
-        let original = self.tabs.active_id();
-        if !self.tabs.active().live_default_shell() || self.splits.is_split(original) {
-            self.nudge_active_tab(cx);
-            return;
-        }
-        let previous = self.visible_ids();
-        let saved_id = self.next_saved_id();
-        self.tabs.push(|id| {
-            self.factory.open_launch(
-                id,
-                TabLaunch::command(saved_id, CommandSpec::Shell),
-                &self.ui.locale,
-                cx,
-            )
-        });
-        let new = self.tabs.active_id();
-        if new == original {
-            return;
-        }
-        self.refresh_local_titles(cx);
-        self.splits.open(new);
-        if self.tabs.active().live_default_shell() && self.splits.split(new, original, edge) {
-            self.sync_tab_order();
-            self.refresh_panes(previous, window, cx);
-            self.mark_workspace_dirty(cx);
-        } else {
-            self.splits.close(new);
-            self.release_tab(new, cx);
-            self.tabs.select(original);
-            self.nudge_active_tab(cx);
-        }
-    }
-
-    pub(super) fn restore_single_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let previous = self.visible_ids();
-        if self.splits.ungroup(self.tabs.active_id()) {
-            self.sync_tab_order();
-            self.refresh_panes(previous, window, cx);
-            self.mark_workspace_dirty(cx);
-        } else {
-            self.nudge_active_tab(cx);
-        }
-    }
-
-    pub(super) fn toggle_pane_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let previous = self.visible_ids();
-        if self.splits.toggle_zoom(self.tabs.active_id()) {
-            self.refresh_panes(previous, window, cx);
-            self.mark_workspace_dirty(cx);
-        } else {
-            self.nudge_active_tab(cx);
-        }
-    }
-
     pub(super) fn close_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.neighbour(true).is_none() {
             return;
@@ -444,7 +389,7 @@ impl Prototype {
         self.mark_workspace_dirty(cx);
     }
 
-    fn release_tab(&mut self, id: usize, cx: &mut Context<Self>) {
+    pub(super) fn release_tab(&mut self, id: usize, cx: &mut Context<Self>) {
         if let Some(closed) = self.tabs.close(id) {
             // The command a closed tab ran is no tab's business any more, and
             // the tabs left may no longer need setting apart.

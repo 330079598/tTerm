@@ -5,7 +5,7 @@
 //! edit lock and changes only the fields the edit sets, so a setting another
 //! client changed just before it, and a key this version does not know, survive
 //! the save. The nested `panes` object is merged field by field for the same
-//! reason: showing the pane headers again keeps the saved layouts and the
+//! reason: showing the pane grips again keeps the saved layouts and the
 //! dimming beside them. A damaged file is never overwritten with defaults.
 
 use std::{fs, io::ErrorKind, path::Path};

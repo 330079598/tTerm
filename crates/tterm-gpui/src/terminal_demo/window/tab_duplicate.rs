@@ -51,19 +51,25 @@ pub(super) fn duplicate_title(source: &Tab, custom: bool, existing: &[String]) -
     }
 }
 
+/// Whether a copy can start a session from `tab`.
+pub(super) fn can_duplicate(tab: &Tab) -> bool {
+    !is_page_tab(tab) && tab.tab_type != TabType::RemoteFileEditor
+}
+
+/// The launch and title fields a copy of a tab starts with.
+pub(super) struct DuplicateSession {
+    pub(super) launch: TabLaunch,
+    pub(super) title: DuplicateTitle,
+}
+
 impl Prototype {
-    /// Opens a copy of `tab` as a new card at the end of the bar.
+    /// Builds the launch and title fields for a copy of `tab`.
     ///
-    /// Returns the new pane's key, or `None` for a page tab, which has no
-    /// session to copy.
-    pub(super) fn duplicate_tab(
-        &mut self,
-        tab: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<usize> {
+    /// Returns `None` for a page or editor tab, which has no session to copy,
+    /// and when the bar has no room for another card.
+    pub(super) fn duplicate_session(&mut self, tab: usize, cx: &App) -> Option<DuplicateSession> {
         let source = self.tabs.get(tab)?;
-        if is_page_tab(source.saved()) || source.saved().tab_type == TabType::RemoteFileEditor {
+        if !can_duplicate(source.saved()) {
             return None;
         }
         let custom = source.has_custom_title();
@@ -91,11 +97,12 @@ impl Prototype {
         let saved_id = self.next_saved_id();
         saved.set_id(saved_id);
         let launch = duplicate_launch(self, saved, cx);
-        let previous = self.visible_ids();
-        self.tabs
-            .push(|id| self.factory.open_launch(id, launch, &self.ui.locale, cx));
-        let new_id = self.tabs.active_id();
-        if let Some(entry) = self.tabs.get_mut(new_id) {
+        Some(DuplicateSession { launch, title })
+    }
+
+    /// Copies the title fields a duplicate chose onto its new tab.
+    pub(super) fn apply_duplicate_title(&mut self, id: usize, title: DuplicateTitle) {
+        if let Some(entry) = self.tabs.get_mut(id) {
             entry.saved.set_title(title.title);
             entry.saved.set_auto_title(title.auto_title);
             entry
@@ -103,6 +110,24 @@ impl Prototype {
                 .set_duplicate_base_title(title.duplicate_base_title);
             entry.custom_title = title.custom;
         }
+    }
+
+    /// Opens a copy of `tab` as a new card at the end of the bar.
+    ///
+    /// Returns the new pane's key, or `None` for a page or editor tab, which
+    /// has no session to copy.
+    pub(super) fn duplicate_tab(
+        &mut self,
+        tab: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let DuplicateSession { launch, title } = self.duplicate_session(tab, cx)?;
+        let previous = self.visible_ids();
+        self.tabs
+            .push(|id| self.factory.open_launch(id, launch, &self.ui.locale, cx));
+        let new_id = self.tabs.active_id();
+        self.apply_duplicate_title(new_id, title);
         self.refresh_local_titles(cx);
         self.splits.open(new_id);
         self.refresh_panes(previous, window, cx);

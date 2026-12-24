@@ -8,6 +8,7 @@ use super::*;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 
 mod focus_tests;
+mod grip_tests;
 mod nested_tests;
 mod sash_tests;
 mod shortcut_tests;

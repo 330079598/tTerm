@@ -129,10 +129,12 @@ fn six_hundred_pixel_viewport_starts_at_ten_then_drags_to_eight(cx: &mut TestApp
         assert_eq!(pane.size.width, px(600.) - px(12.));
         assert_eq!(initial.left() - pane.left(), px(10.));
         assert_eq!(pane.right() - initial.right(), px(10.));
-        assert_eq!(initial.top() - pane.top(), px(10.));
+        // A zoomed split still paints the grip band, so the search surface
+        // starts 10px below the pane top and the bar keeps its own 10px inset.
+        assert_eq!(initial.top() - pane.top(), px(20.));
         let left = drag_to(visual, pane.origin - point(px(200.), px(200.)));
         assert_eq!(left.size, initial.size);
-        assert_eq!(left.origin - pane.origin, point(px(8.), px(8.)));
+        assert_eq!(left.origin - pane.origin, point(px(8.), px(18.)));
         let right = drag_to(visual, pane.bottom_right() + point(px(200.), px(200.)));
         assert_eq!(right.size, initial.size);
         assert_eq!(

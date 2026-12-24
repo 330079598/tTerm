@@ -55,8 +55,8 @@ pub(super) enum TabMenuTarget {
 pub(super) struct TabMenuState {
     /// The clicked card holds more than one pane.
     is_split: bool,
-    /// The clicked card's pane is a live default shell.
-    live_default_shell: bool,
+    /// The clicked card's pane can start a session of its kind when split.
+    duplicable: bool,
     /// The window holds more than one tab, so closing this one leaves a window.
     closable: bool,
     /// The clicked card is an SSH session, so it has a connection header.
@@ -122,7 +122,7 @@ impl TabMenuState {
         let entry = prototype.tabs.get(tab);
         Self {
             is_split: prototype.splits.is_split(tab),
-            live_default_shell: entry.is_some_and(super::WindowTab::live_default_shell),
+            duplicable: entry.is_some_and(super::WindowTab::can_split),
             closable: prototype.tabs.len() > 1,
             ssh: entry.is_some_and(|entry| entry.saved.tab_type == TabType::Ssh),
             log_recording: entry.and_then(|entry| super::tab_log::row_state(prototype, entry)),

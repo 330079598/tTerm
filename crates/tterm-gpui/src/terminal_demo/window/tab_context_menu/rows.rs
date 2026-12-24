@@ -54,10 +54,10 @@ pub(super) fn session_actions(locale: &Locale, state: TabMenuState) -> Vec<MenuA
         Some(MenuIcon::Duplicate),
         chords.duplicate.as_deref(),
     ));
-    // Only a live default shell has a session a new pane can copy, and a card
-    // that is already split has nowhere to put another row of panes. The menu
-    // has no split glyph, so the copy and pop-out icons stand in for it.
-    if state.live_default_shell && !state.is_split {
+    // A session whose kind Duplicate Tab can copy can also fill a new pane,
+    // even when the card is already split. The menu has no split glyph, so
+    // the copy and pop-out icons stand in for it.
+    if state.duplicable {
         rows.push(row(
             label(locale, keys::window::CONTEXT_SPLIT_RIGHT),
             SPLIT_RIGHT,

@@ -12,11 +12,26 @@ use super::motion::{Motion, Placement, destination};
 #[derive(Default)]
 pub(super) struct DragLayout {
     pub(super) gesture: Rc<Cell<Option<(usize, Pixels)>>>,
+    pub(super) pane_gesture: Rc<Cell<Option<usize>>>,
+    pub(super) grip_hover: Rc<Cell<Option<usize>>>,
+    /// Whether the pointer is over the grip root, which holds the bar.
+    pub(super) grip_hover_root: Rc<Cell<bool>>,
+    /// Whether the pointer is over the floating action row.
+    pub(super) grip_hover_actions: Rc<Cell<bool>>,
+    /// Generation token that cancels a pending hover-hide.
+    pub(super) grip_hover_token: Rc<Cell<u64>>,
+    pub(super) grip_pinned: Rc<Cell<Option<usize>>>,
     press_x: Rc<Cell<Pixels>>,
     pub(super) motion: Motion,
 }
 
 pub(super) struct TabDrag {
+    pub(super) owner: EntityId,
+    pub(super) id: usize,
+}
+
+/// A pane picked up by its grip, which may move into another split or card.
+pub(super) struct PaneDrag {
     pub(super) owner: EntityId,
     pub(super) id: usize,
 }
@@ -107,6 +122,7 @@ pub(super) fn reorderable(
 ) -> Stateful<Div> {
     let owner = cx.entity_id();
     let gesture = layout.gesture.clone();
+    let pane_gesture = layout.pane_gesture.clone();
     let press = layout.press_x.clone();
     let start = press.clone();
     item.on_mouse_down(gpui_kit::MouseButton::Left, move |event, window, _| {
@@ -115,6 +131,7 @@ pub(super) fn reorderable(
     })
     .on_drag(TabDrag { owner, id }, move |_, grab, window, cx| {
         gesture.set(Some((id, grab.x + start.get() - window.mouse_position().x)));
+        pane_gesture.set(None);
         cx.notify(owner);
         cx.new(|_| Preview {
             title: title.clone(),
@@ -124,19 +141,29 @@ pub(super) fn reorderable(
 }
 
 pub(super) fn drop_target(strip: Div, cx: &Context<Prototype>) -> Div {
-    strip.on_drop(cx.listener(|this, drag: &TabDrag, window, cx| {
-        if drag.owner == cx.entity_id()
-            && let Some(placement) = this.placement(window)
-        {
-            let target = this.splits.card_active_ids().get(placement.target).copied();
-            if let Some(target) = target {
-                this.move_card(drag.id, target, cx);
+    strip
+        .on_drop(cx.listener(|this, drag: &TabDrag, window, cx| {
+            if drag.owner == cx.entity_id()
+                && let Some(placement) = this.placement(window)
+            {
+                let target = this.splits.card_active_ids().get(placement.target).copied();
+                if let Some(target) = target {
+                    this.move_card(drag.id, target, cx);
+                }
             }
-        }
-        this.drag_layout.gesture.set(None);
-        this.drag_layout.motion = Motion::default();
-        cx.notify();
-    }))
+            this.drag_layout.gesture.set(None);
+            this.drag_layout.pane_gesture.set(None);
+            this.drag_layout.motion = Motion::default();
+            cx.notify();
+        }))
+        .on_drop(cx.listener(|this, drag: &PaneDrag, window, cx| {
+            this.drag_layout.pane_gesture.set(None);
+            this.drag_layout.gesture.set(None);
+            if drag.owner == cx.entity_id() {
+                this.move_pane_to_new_tab(drag.id, window, cx);
+            }
+            cx.notify();
+        }))
 }
 
 #[cfg(test)]

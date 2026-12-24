@@ -221,7 +221,7 @@ fn the_pane_controls_save_and_deleting_a_layout_leaves_the_empty_state(cx: &mut 
     open_appearance_tab(&mut harness, &root);
 
     click(harness.visual, PANE_HEADERS_SWITCH_ID);
-    wait_for_config(&mut harness, "the hidden pane headers", |config| {
+    wait_for_config(&mut harness, "the hidden pane grips", |config| {
         !config.panes.show_headers
     });
 

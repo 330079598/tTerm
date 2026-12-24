@@ -15,8 +15,14 @@ use tterm_core::workspace::{
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
-use super::{Prototype, drag::TabDrag, notifications, split_state::Edge};
+use super::{
+    Prototype,
+    drag::{PaneDrag, TabDrag},
+    notifications,
+    split_state::Edge,
+};
 use crate::app_window::chrome::shell;
+mod grip;
 mod sash;
 
 #[cfg(test)]
@@ -65,6 +71,7 @@ fn preview_bounds(mut bounds: Bounds<Pixels>, edge: Edge) -> Bounds<Pixels> {
     )
 }
 
+#[cfg(test)]
 fn leaf_drop_surface(
     tab_id: usize,
     foreground: Hsla,
@@ -72,13 +79,32 @@ fn leaf_drop_surface(
     armed: bool,
     commit: impl Fn(&TabDrag, Edge, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    leaf_drop_surface_with_pane(
+        tab_id,
+        foreground,
+        background,
+        armed,
+        commit,
+        |_, _, _, _| {},
+    )
+}
+
+fn leaf_drop_surface_with_pane(
+    tab_id: usize,
+    foreground: Hsla,
+    background: Hsla,
+    armed: bool,
+    tab_commit: impl Fn(&TabDrag, Edge, &mut Window, &mut App) + 'static,
+    pane_commit: impl Fn(&PaneDrag, Edge, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     named_drop_surface(
         format!("split-drop-surface-{tab_id}"),
         format!("workspace-pane-drop-{tab_id}"),
         foreground,
         background,
         armed,
-        commit,
+        tab_commit,
+        pane_commit,
     )
 }
 
@@ -88,10 +114,12 @@ fn named_drop_surface(
     foreground: Hsla,
     background: Hsla,
     armed: bool,
-    commit: impl Fn(&TabDrag, Edge, &mut Window, &mut App) + 'static,
+    tab_commit: impl Fn(&TabDrag, Edge, &mut Window, &mut App) + 'static,
+    pane_commit: impl Fn(&PaneDrag, Edge, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let measured = Rc::new(Cell::new(None::<Bounds<Pixels>>));
     let target = measured.clone();
+    let pane_target = measured.clone();
     let mut surface = div().id(id).absolute().inset_0();
     if armed {
         surface = surface.debug_selector(move || selector).occlude();
@@ -117,7 +145,15 @@ fn named_drop_surface(
                 .get()
                 .and_then(|bounds| edge_at(bounds, window.mouse_position()))
             {
-                commit(drag, edge, window, cx);
+                tab_commit(drag, edge, window, cx);
+            }
+        })
+        .on_drop(move |drag: &PaneDrag, window, cx| {
+            if let Some(edge) = pane_target
+                .get()
+                .and_then(|bounds| edge_at(bounds, window.mouse_position()))
+            {
+                pane_commit(drag, edge, window, cx);
             }
         })
 }
@@ -144,21 +180,37 @@ struct PaneFrame {
     active: usize,
     /// The tab being dragged over the workspace, when there is one.
     source: Option<usize>,
+    /// The pane being dragged over the workspace, when there is one.
+    pane_source: Option<usize>,
     look: PaneLook,
 }
 
 impl Prototype {
     pub(super) fn workspace_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if !cx.has_active_drag() {
+            self.drag_layout.gesture.set(None);
+            self.drag_layout.pane_gesture.set(None);
+        }
+        self.sync_pane_grip_state(cx);
         let active = self.tabs.active_id();
         let source = self.drag_layout.gesture.get().and_then(|(id, _)| {
             (cx.has_active_drag() && self.tabs.get(id).is_some()).then_some(id)
         });
+        let pane_source = if cx.has_active_drag() && source.is_none() {
+            self.drag_layout
+                .pane_gesture
+                .get()
+                .filter(|id| self.tabs.get(*id).is_some())
+        } else {
+            None
+        };
         let look = self.pane_look(cx);
         let root = div().size_full().relative().flex().min_w_0().min_h_0();
         let frame = PaneFrame {
             path: Vec::new(),
             active,
             source,
+            pane_source,
             look,
         };
         let Some(tree) = self.splits.root(active).cloned() else {
@@ -239,6 +291,7 @@ impl Prototype {
                         path: child_path,
                         active: frame.active,
                         source: frame.source,
+                        pane_source: frame.pane_source,
                         look: frame.look,
                     };
                     let pane = self.render_node(child, &child_frame, window, cx);
@@ -300,9 +353,12 @@ impl Prototype {
             return div().size_full();
         };
         let source = frame.source;
+        let pane_source = frame.pane_source;
         let owner = cx.entity_id();
         let workspace = cx.weak_entity();
-        let armed = source.is_some_and(|source| self.splits.can_split(source, tab_id));
+        let armed = source.is_some_and(|source| self.splits.can_split(source, tab_id))
+            || pane_source.is_some_and(|source| self.splits.can_split(source, tab_id));
+        let show_grip = self.pane_grip_visible(tab_id, cx);
         let header = self.connection_header(tab_id, cx);
         let drawer_open = self.sftp_drawer_open_for(tab_id, cx);
         let restore = self
@@ -346,7 +402,8 @@ impl Prototype {
         }
         // The terminal keeps the whole stage, while the strip and the overlays
         // float above it.
-        let stage = pane_stage(tab.view.clone(), header, surface);
+        let stage = pane_stage(tab.view.clone(), header, surface, show_grip);
+        let grip = show_grip.then(|| self.pane_grip_overlay(tab_id, cx));
         let mut pane = div()
             .debug_selector(|| format!("workspace-pane-{tab_id}"))
             .relative()
@@ -367,13 +424,29 @@ impl Prototype {
         pane = pane
             .children(tab.serial_bar.clone())
             .children(self.broadcast_source_controls(tab_id, cx))
-            .child(stage)
-            // The monitor bar and its panel sit under the pane's terminal, drawn
-            // before the dim veil and the drop surface like the WebView's.
-            .children(tab.server_monitor.clone())
-            // The veils belong to the pane's frame rather than its content, and
-            // stay below the drop surface so a drag preview is never dimmed.
-            .child(self.pane_frame_overlays(tab_id, frame, window));
+            // The stage wrapper starts below the serial bar and broadcast
+            // controls so the grip and veils sit over the stage, not them.
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(stage)
+                    // The monitor bar and its panel sit under the pane's terminal,
+                    // drawn before the dim veil and the drop surface like the
+                    // WebView's.
+                    .children(tab.server_monitor.clone())
+                    // The veils belong to the pane's frame rather than its
+                    // content, and stay below the drop surface so a drag
+                    // preview is never dimmed.
+                    .child(self.pane_frame_overlays(tab_id, frame, window))
+                    .children(grip),
+            );
+        let pane_owner = owner;
+        let pane_workspace = workspace.clone();
         let mut pane = pane.capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
             if this.tabs.active_id() != tab_id {
                 if this
@@ -394,7 +467,7 @@ impl Prototype {
         // The surface must already be in the rendered hit-test tree when the
         // release arrives, because macOS can deliver it before the frame that
         // sees the active drag.
-        pane = pane.child(leaf_drop_surface(
+        pane = pane.child(leaf_drop_surface_with_pane(
             tab_id,
             hsla(primary, 0.9),
             hsla(primary, 0.18),
@@ -410,6 +483,18 @@ impl Prototype {
                     }
                 });
             },
+            move |drag, edge, window, cx| {
+                if drag.owner != pane_owner || drag.id == tab_id {
+                    return;
+                }
+                let _ = pane_workspace.update(cx, |this, cx| {
+                    this.drag_layout.pane_gesture.set(None);
+                    if this.splits.can_split(drag.id, tab_id) {
+                        this.split_tab(drag.id, tab_id, edge, window, cx);
+                    }
+                    cx.notify();
+                });
+            },
         ));
         pane
     }
@@ -422,7 +507,12 @@ impl Prototype {
 /// surface sit above it in a transparent column: the column holds no hitbox,
 /// and the strip leaves the scrollbar's gutter uncovered, so a click in that
 /// gutter reaches the terminal underneath.
-fn pane_stage(view: impl IntoElement, header: Option<Stateful<Div>>, surface: Div) -> Div {
+fn pane_stage(
+    view: impl IntoElement,
+    header: Option<Stateful<Div>>,
+    surface: Div,
+    grip_band: bool,
+) -> Div {
     div()
         .relative()
         .flex_1()
@@ -438,6 +528,7 @@ fn pane_stage(view: impl IntoElement, header: Option<Stateful<Div>>, surface: Di
                 .flex_col()
                 .min_w_0()
                 .min_h_0()
+                .children(grip_band.then(|| div().flex_none().h(px(grip::GRIP_BAND_HEIGHT))))
                 .children(header)
                 .child(surface),
         )

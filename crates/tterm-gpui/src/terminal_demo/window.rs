@@ -43,6 +43,7 @@ mod overflow;
 mod p5_platform;
 #[cfg(test)]
 mod p5_platform_tests;
+mod pane_actions;
 #[cfg(test)]
 mod pane_host_tests;
 mod password_prompt;

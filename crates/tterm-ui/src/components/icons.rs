@@ -6,6 +6,8 @@ pub const ARROW_BIG_UP_DASH: &[u8] = include_bytes!("../../assets/icons/arrow-bi
 pub const CHEVRON_DOWN: &[u8] = include_bytes!("../../assets/icons/chevron-down.svg");
 pub const CHEVRON_UP: &[u8] = include_bytes!("../../assets/icons/chevron-up.svg");
 pub const X: &[u8] = include_bytes!("../../assets/icons/x.svg");
+pub const SPLIT_RIGHT: &[u8] = include_bytes!("../../assets/icons/split-right.svg");
+pub const SPLIT_DOWN: &[u8] = include_bytes!("../../assets/icons/split-down.svg");
 pub const GRIP_HORIZONTAL: &[u8] = include_bytes!("../../assets/icons/grip-horizontal.svg");
 
 pub fn icon(data: &'static [u8], color: Hsla, size: f32) -> impl IntoElement {
@@ -31,6 +33,7 @@ pub const LINK: &[u8] = include_bytes!("../../assets/icons/link.svg");
 pub const CHEVRON_RIGHT: &[u8] = include_bytes!("../../assets/icons/chevron-right.svg");
 pub const CHEVRON_LEFT: &[u8] = include_bytes!("../../assets/icons/chevron-left.svg");
 pub const MAXIMIZE_2: &[u8] = include_bytes!("../../assets/icons/maximize-2.svg");
+pub const MINIMIZE_2: &[u8] = include_bytes!("../../assets/icons/minimize-2.svg");
 pub const LAPTOP: &[u8] = include_bytes!("../../assets/icons/laptop.svg");
 pub const SERVER: &[u8] = include_bytes!("../../assets/icons/server.svg");
 pub const MONITOR_COG: &[u8] = include_bytes!("../../assets/icons/monitor-cog.svg");

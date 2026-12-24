@@ -478,10 +478,14 @@ impl Prototype {
             cx.stop_propagation();
             return;
         }
-        if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
-            window.prevent_default();
-            cx.stop_propagation();
-            return;
+        if event.keystroke.key == "escape" {
+            let stopped_drag = cx.stop_active_drag(window);
+            let unpinned = self.unpin_pane_grip(cx);
+            if stopped_drag || unpinned {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
         }
         // A chord belongs to the workspace only while a terminal holds focus.
         // The compose bar may also own the keyboard, and the three chords that

@@ -41,7 +41,7 @@ fn shortcuts() -> TabMenuShortcuts {
 fn middle_card() -> TabMenuState {
     TabMenuState {
         is_split: false,
-        live_default_shell: true,
+        duplicable: true,
         closable: true,
         ssh: false,
         log_recording: Some(false),
@@ -178,6 +178,8 @@ fn a_split_card_offers_unsplit_and_moving_a_pane_out() {
             ("New Tab".into(), "new".into()),
             ("Reopen Closed Tab".into(), "reopen-closed".into()),
             ("Duplicate Tab".into(), "duplicate".into()),
+            ("Split Right".into(), "split-right".into()),
+            ("Split Down".into(), "split-down".into()),
             ("Unsplit".into(), "unsplit".into()),
             ("Move to New Tab".into(), "move-to-new-tab".into()),
             ("Split Layout…".into(), "layout-templates".into()),
@@ -392,9 +394,9 @@ fn only_an_ssh_tab_offers_a_connection_row() {
 }
 
 #[test]
-fn a_program_pane_offers_no_split_rows() {
+fn an_unduplicable_pane_offers_no_split_rows() {
     let state = TabMenuState {
-        live_default_shell: false,
+        duplicable: false,
         ..middle_card()
     };
     let actions = actions(&english(), TabMenuTarget::Session(2), state);
