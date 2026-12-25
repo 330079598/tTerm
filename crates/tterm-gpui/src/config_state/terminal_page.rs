@@ -46,6 +46,7 @@ impl ConfigState {
         self.config.terminal_line_height = saved.line_height;
         self.config.terminal_letter_spacing = saved.letter_spacing;
         self.config.cursor_style = saved.cursor_style.clone();
+        self.config.cursor_blink = saved.cursor_blink;
         self.config.cursor_smooth_animation = saved.cursor_smooth_animation.clone();
         self.config.cursor_trail = saved.cursor_trail;
         self.config.terminal_padding_left_px = saved.padding_left;

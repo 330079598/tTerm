@@ -54,6 +54,10 @@ pub(super) fn default_cursor_style() -> String {
     "block".to_string()
 }
 
+pub(super) fn default_cursor_blink() -> bool {
+    true
+}
+
 pub(super) fn default_cursor_smooth_animation() -> String {
     "off".to_string()
 }
@@ -285,6 +289,7 @@ impl Default for AppConfig {
             font_size: default_font_size(),
             ui_scale_percent: default_ui_scale_percent(),
             cursor_style: default_cursor_style(),
+            cursor_blink: default_cursor_blink(),
             cursor_smooth_animation: default_cursor_smooth_animation(),
             cursor_trail: default_cursor_trail(),
             terminal_shell: default_terminal_shell(),

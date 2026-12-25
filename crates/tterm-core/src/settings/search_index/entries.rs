@@ -258,6 +258,10 @@ pub(super) const TERMINAL: &[SettingsSearchEntry] = &[
         description: None,
     },
     SettingsSearchEntry {
+        title: "fontSettings.cursorBlink",
+        description: Some("fontSettings.cursorBlinkDesc"),
+    },
+    SettingsSearchEntry {
         title: "fontSettings.cursorSmoothAnimation",
         description: Some("fontSettings.cursorSmoothAnimationDesc"),
     },

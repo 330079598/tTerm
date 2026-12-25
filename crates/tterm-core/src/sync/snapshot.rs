@@ -58,6 +58,7 @@ pub(crate) const SYNCED_SETTINGS: &[&str] = &[
     "terminal_line_height",
     "terminal_letter_spacing",
     "cursor_style",
+    "cursor_blink",
     "cursor_smooth_animation",
     "cursor_trail",
     "copy_on_select",

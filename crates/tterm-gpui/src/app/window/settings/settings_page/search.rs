@@ -245,6 +245,11 @@ mod tests {
             "the cursor trail switch is searchable: {:?}",
             titles("cursor trail")
         );
+        assert!(
+            titles("cursor blink").contains(&"Cursor Blink".to_string()),
+            "the cursor blink switch is searchable: {:?}",
+            titles("cursor blink")
+        );
     }
 
     #[test]

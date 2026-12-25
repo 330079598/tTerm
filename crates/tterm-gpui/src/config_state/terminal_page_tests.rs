@@ -108,6 +108,7 @@ async fn saves_the_page_then_publishes_the_actual_values_and_both_events(cx: &mu
             letter_spacing: 2,
             scrollback_lines: 50_000,
             cursor_style: "underline".to_string(),
+            cursor_blink: false,
             padding_left: 12,
             padding_right: 14,
             padding_bottom: 8,
@@ -131,6 +132,7 @@ async fn saves_the_page_then_publishes_the_actual_values_and_both_events(cx: &mu
             letter_spacing: 2,
             scrollback_lines: 50_000,
             cursor_style: "underline".to_string(),
+            cursor_blink: false,
             padding_left: 12,
             padding_right: 14,
             padding_bottom: 8,
@@ -152,6 +154,7 @@ async fn saves_the_page_then_publishes_the_actual_values_and_both_events(cx: &mu
             letter_spacing: 2,
             scrollback_lines: 50_000,
             cursor_style: "underline".to_string(),
+            cursor_blink: false,
             padding_left: 12,
             padding_right: 14,
             padding_bottom: 8,
@@ -448,6 +451,35 @@ async fn cursor_animation_and_trail_save_apply_and_emit_the_font_event(cx: &mut 
         font_events.lock().expect("font events").len(),
         1,
         "a cursor animation change publishes the page event after the snapshot"
+    );
+}
+
+#[gpui_kit::test]
+async fn cursor_blink_save_applies_the_readback_and_emits_the_font_event(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let writer: TerminalPageWriter = Arc::new(|mut settings| {
+        settings.cursor_blink = false;
+        Ok(settings)
+    });
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_terminal_page_writer(AppConfig::default(), runtime.handle(), writer)
+        })
+    });
+    let font_events = subscribe_font(cx, &state);
+    cx.executor().allow_parking();
+
+    let mut draft = page(cx, &state);
+    assert!(draft.cursor_blink);
+    draft.size += 1;
+    assert_eq!(save(cx, &state, draft).await, Ok(()));
+
+    assert!(!page(cx, &state).cursor_blink);
+    cx.update(|cx| assert!(!state.read(cx).config().cursor_blink));
+    assert_eq!(
+        font_events.lock().expect("font events").len(),
+        1,
+        "a cursor blink change publishes the page event after the snapshot"
     );
 }
 

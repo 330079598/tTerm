@@ -209,6 +209,27 @@ fn window_blur_cells_defaults_to_true_and_keeps_explicit_choices() {
 }
 
 #[test]
+fn cursor_blink_defaults_to_true_and_keeps_explicit_choices() {
+    let default = normalize_config(&json!({})).unwrap();
+    assert!(default.cursor_blink);
+
+    for (input, expected) in [
+        (None, true),
+        (Some(json!(true)), true),
+        (Some(json!(false)), false),
+        (Some(json!("false")), true),
+        (Some(json!(0)), true),
+    ] {
+        let mut value = json!({});
+        if let Some(input) = input {
+            value["cursor_blink"] = input;
+        }
+        let config = normalize_config(&value).unwrap();
+        assert_eq!(config.cursor_blink, expected, "{value}");
+    }
+}
+
+#[test]
 fn cursor_smooth_animation_defaults_to_off_and_cursor_trail_to_false() {
     let default = normalize_config(&json!({})).unwrap();
     assert_eq!(default.cursor_smooth_animation, "off");

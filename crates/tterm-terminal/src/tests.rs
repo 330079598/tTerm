@@ -1211,6 +1211,48 @@ fn changing_the_default_cursor_shape_keeps_an_active_override_until_reset() {
 }
 
 #[test]
+fn configured_cursor_blinking_is_the_default_until_decscusr_overrides_it() {
+    let terminal = Terminal::new(
+        Config {
+            cursor_blinking: true,
+            ..Config::default()
+        },
+        GridSize::new(20, 5),
+        CELL,
+    );
+    assert!(terminal.snapshot().cursor().blinking);
+
+    // DECSCUSR 2 is the steady block, so the running program stops the blink.
+    terminal.write(b"\x1b[2 q");
+    assert!(!terminal.snapshot().cursor().blinking);
+
+    // DECSCUSR 0 clears the override and returns to the configured default.
+    terminal.write(b"\x1b[0 q");
+    assert!(terminal.snapshot().cursor().blinking);
+}
+
+#[test]
+fn changing_the_default_cursor_blinking_keeps_an_active_override_until_reset() {
+    let terminal = terminal(20, 5, 0);
+    assert!(!terminal.snapshot().cursor().blinking);
+
+    terminal.set_default_cursor_blinking(true);
+    assert!(terminal.snapshot().cursor().blinking);
+
+    terminal.write(b"\x1b[1 q");
+    assert!(terminal.snapshot().cursor().blinking);
+
+    terminal.set_default_cursor_blinking(false);
+    assert!(
+        terminal.snapshot().cursor().blinking,
+        "a live application override survives a settings change"
+    );
+
+    terminal.write(b"\x1b[0 q");
+    assert!(!terminal.snapshot().cursor().blinking);
+}
+
+#[test]
 fn a_hidden_cursor_is_reported_and_restores_the_default_shape() {
     let terminal = Terminal::new(
         Config {

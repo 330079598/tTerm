@@ -224,6 +224,11 @@ impl SettingsPage {
     }
 
     #[cfg(test)]
+    pub(crate) fn appearance_cursor_blink(&self, cx: &App) -> bool {
+        self.appearance.read(cx).cursor_blink()
+    }
+
+    #[cfg(test)]
     pub(crate) fn appearance_padding(&self, cx: &App) -> (String, String, String) {
         self.appearance.read(cx).padding_values(cx)
     }

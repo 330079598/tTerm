@@ -194,6 +194,8 @@ pub struct Config {
     /// and its reset (or a fresh terminal) uses this shape. The view never
     /// forces a shape, so a hidden cursor or an application override wins.
     pub cursor_shape: CursorShape,
+    /// Whether Alacritty's default cursor blinks while no DECSCUSR override is active.
+    pub cursor_blinking: bool,
     /// Whether shell-integration marks (OSC 133 and 633) create prompt and
     /// command positions.
     pub command_marks: bool,
@@ -207,6 +209,7 @@ impl Default for Config {
             clipboard: ClipboardPolicy::default(),
             word_separators: WORD_SEPARATORS.to_string(),
             cursor_shape: CursorShape::default(),
+            cursor_blinking: false,
             command_marks: true,
         }
     }
@@ -220,7 +223,7 @@ impl Config {
             semantic_escape_chars: self.word_separators.clone(),
             default_cursor_style: AnsiCursorStyle {
                 shape: self.cursor_shape.into(),
-                blinking: false,
+                blinking: self.cursor_blinking,
             },
             // Alacritty is the only clipboard reader. The model's bounded
             // scanner produces write intents so every OSC 52 store has one

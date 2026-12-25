@@ -13,8 +13,9 @@ use gpui_kit::{
 use tterm_core::config::terminal_font_file::CURSOR_SMOOTH_ANIMATIONS;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::keys::cursor_animation::{
-    CURSOR_SMOOTH_ANIMATION, CURSOR_SMOOTH_ANIMATION_DESC, CURSOR_SMOOTH_ANIMATION_EXPLICIT,
-    CURSOR_SMOOTH_ANIMATION_OFF, CURSOR_SMOOTH_ANIMATION_ON, CURSOR_TRAIL, CURSOR_TRAIL_DESC,
+    CURSOR_BLINK, CURSOR_BLINK_DESC, CURSOR_SMOOTH_ANIMATION, CURSOR_SMOOTH_ANIMATION_DESC,
+    CURSOR_SMOOTH_ANIMATION_EXPLICIT, CURSOR_SMOOTH_ANIMATION_OFF, CURSOR_SMOOTH_ANIMATION_ON,
+    CURSOR_TRAIL, CURSOR_TRAIL_DESC,
 };
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::tokens::theme::Theme;
@@ -34,6 +35,8 @@ pub(crate) const CURSOR_OPTION_PREFIX: &str = "settings-cursor-option-";
 /// The smooth cursor movement choices and the cursor trail switch.
 pub(crate) const CURSOR_SMOOTH_CHOICES_ID: &str = "terminal-cursor-smooth-choices";
 pub(crate) const CURSOR_SMOOTH_OPTION_PREFIX: &str = "terminal-cursor-smooth-";
+pub(crate) const CURSOR_BLINK_ROW_ID: &str = "terminal-cursor-blink-row";
+pub(crate) const CURSOR_BLINK_SWITCH_ID: &str = "terminal-cursor-blink-switch";
 pub(crate) const CURSOR_TRAIL_ROW_ID: &str = "terminal-cursor-trail-row";
 pub(crate) const CURSOR_TRAIL_SWITCH_ID: &str = "terminal-cursor-trail-switch";
 /// The padding section, its fields and its validation message.
@@ -64,6 +67,8 @@ pub(crate) struct AppearanceDraft {
     pub(crate) cursor_style: String,
     /// The smooth cursor movement mode: `off`, `explicit` or `on`.
     pub(crate) cursor_smooth_animation: String,
+    /// Whether the terminal cursor blinks by default.
+    pub(crate) cursor_blink: bool,
     /// Whether a fading trail follows a smoothly moving cursor.
     pub(crate) cursor_trail: bool,
     /// The left page padding in logical pixels.
@@ -164,9 +169,11 @@ pub(crate) struct AppearanceSetting {
     locale: Entity<Locale>,
     theme: Theme,
     cursor_style: String,
+    cursor_blink: bool,
     cursor_smooth_animation: String,
     cursor_trail: bool,
     cursor_focus: FocusHandle,
+    cursor_blink_focus: FocusHandle,
     cursor_trail_focus: FocusHandle,
     padding_left: Option<Entity<InputState>>,
     padding_right: Option<Entity<InputState>>,
@@ -188,10 +195,11 @@ impl AppearanceSetting {
     ) -> Self {
         cx.observe(&config, |_, _, cx| cx.notify()).detach();
         cx.observe(&locale, |_, _, cx| cx.notify()).detach();
-        let (cursor_style, cursor_smooth_animation, cursor_trail) = {
+        let (cursor_style, cursor_blink, cursor_smooth_animation, cursor_trail) = {
             let config = config.read(cx).config();
             (
                 cursor_style(&config.cursor_style),
+                config.cursor_blink,
                 cursor_smooth_animation(&config.cursor_smooth_animation),
                 config.cursor_trail,
             )
@@ -201,9 +209,11 @@ impl AppearanceSetting {
             locale,
             theme,
             cursor_style,
+            cursor_blink,
             cursor_smooth_animation,
             cursor_trail,
             cursor_focus: cx.focus_handle(),
+            cursor_blink_focus: cx.focus_handle(),
             cursor_trail_focus: cx.focus_handle(),
             padding_left: None,
             padding_right: None,
@@ -290,10 +300,19 @@ impl AppearanceSetting {
     }
 
     fn reload_from_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (cursor_style, cursor_smooth_animation, cursor_trail, left, right, bottom) = {
+        let (
+            cursor_style,
+            cursor_blink,
+            cursor_smooth_animation,
+            cursor_trail,
+            left,
+            right,
+            bottom,
+        ) = {
             let config = self.config.read(cx).config();
             (
                 cursor_style(&config.cursor_style),
+                config.cursor_blink,
                 cursor_smooth_animation(&config.cursor_smooth_animation),
                 config.cursor_trail,
                 config.terminal_padding_left_px,
@@ -302,6 +321,7 @@ impl AppearanceSetting {
             )
         };
         self.cursor_style = cursor_style;
+        self.cursor_blink = cursor_blink;
         self.cursor_smooth_animation = cursor_smooth_animation;
         self.cursor_trail = cursor_trail;
         if let Some(input) = &self.padding_left {
@@ -383,6 +403,7 @@ impl AppearanceSetting {
         cx.notify();
         Some(AppearanceDraft {
             cursor_style: self.cursor_style.clone(),
+            cursor_blink: self.cursor_blink,
             cursor_smooth_animation: self.cursor_smooth_animation.clone(),
             cursor_trail: self.cursor_trail,
             padding_left: values[0],
@@ -445,6 +466,19 @@ impl AppearanceSetting {
         cx.notify();
     }
 
+    /// Turns the default cursor blink on or off in the draft.
+    pub(crate) fn toggle_cursor_blink(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cursor_blink = enabled;
+        self.error = None;
+        self.cursor_blink_focus.focus(window, cx);
+        cx.notify();
+    }
+
     fn cursor_label(&self, cx: &App, key: TranslationKey) -> String {
         self.text(cx, key)
     }
@@ -494,6 +528,10 @@ impl AppearanceSetting {
 
     pub(crate) fn cursor_trail(&self) -> bool {
         self.cursor_trail
+    }
+
+    pub(crate) fn cursor_blink(&self) -> bool {
+        self.cursor_blink
     }
 
     pub(crate) fn padding_values(&self, cx: &App) -> (String, String, String) {

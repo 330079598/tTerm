@@ -52,6 +52,7 @@ fn applies_only_the_changed_fields_to_the_latest_file() {
     other_client.terminal_letter_spacing = 4;
     other_client.scrollback_lines = 25_000;
     other_client.cursor_style = "underline".to_string();
+    other_client.cursor_blink = false;
     other_client.cursor_smooth_animation = "on".to_string();
     other_client.cursor_trail = false;
     other_client.terminal_padding_left_px = 20;
@@ -86,6 +87,7 @@ fn applies_only_the_changed_fields_to_the_latest_file() {
             letter_spacing: 4,
             scrollback_lines: 25_000,
             cursor_style: "underline".to_string(),
+            cursor_blink: false,
             cursor_smooth_animation: "on".to_string(),
             cursor_trail: false,
             padding_left: 20,
@@ -109,6 +111,7 @@ fn applies_only_the_changed_fields_to_the_latest_file() {
     assert_eq!(reloaded.terminal_letter_spacing, 4);
     assert_eq!(reloaded.scrollback_lines, 25_000);
     assert_eq!(reloaded.cursor_style, "underline");
+    assert!(!reloaded.cursor_blink);
     assert_eq!(reloaded.cursor_smooth_animation, "on");
     assert!(!reloaded.cursor_trail);
     assert_eq!(
@@ -398,6 +401,7 @@ fn reports_the_values_the_file_holds() {
             letter_spacing: -2,
             scrollback_lines: 0,
             cursor_style: "underline".to_string(),
+            cursor_blink: false,
             cursor_smooth_animation: "on".to_string(),
             cursor_trail: true,
             padding_left: 80,
@@ -424,6 +428,7 @@ fn reports_the_values_the_file_holds() {
     assert_eq!(saved.letter_spacing, -2);
     assert_eq!(saved.scrollback_lines, 0);
     assert_eq!(saved.cursor_style, "underline");
+    assert!(!saved.cursor_blink);
     assert_eq!(saved.cursor_smooth_animation, "on");
     assert!(saved.cursor_trail);
     assert_eq!(
@@ -639,6 +644,28 @@ fn saves_command_marks_and_local_shell_integration_with_the_page() {
         (false, true)
     );
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn saves_cursor_blink_with_the_page() {
+    for blink in [false, true] {
+        let path = temp_config();
+        let previous = AppConfig {
+            cursor_blink: !blink,
+            ..AppConfig::default()
+        };
+        seed(&path, &previous);
+        let snapshot = super::super::load_config_at(&path).unwrap();
+        let mut draft = TerminalPageSettings::from(&snapshot);
+        draft.cursor_blink = blink;
+
+        let saved = save_page_at(&path, &snapshot, draft).unwrap();
+
+        assert_eq!(saved.cursor_blink, blink);
+        let reloaded = super::super::load_config_at(&path).unwrap();
+        assert_eq!(reloaded.cursor_blink, blink);
+        fs::remove_file(path).unwrap();
+    }
 }
 
 #[test]

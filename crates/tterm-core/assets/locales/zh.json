@@ -1730,6 +1730,8 @@
     "saveFailed": "保存失败",
     "scrollbackLines": "回滚行数",
     "cursorStyle": "光标样式",
+    "cursorBlink": "光标闪烁",
+    "cursorBlinkDesc": "默认开启终端光标闪烁。终端内程序仍可通过转义序列临时覆盖闪烁状态。",
     "cursorSmoothAnimation": "光标平滑移动",
     "cursorSmoothAnimationDesc": "光标在不同位置间移动时使用平滑过渡动画。",
     "cursorTrail": "光标拖尾效果",

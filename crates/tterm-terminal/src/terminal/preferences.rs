@@ -20,6 +20,16 @@ impl Terminal {
         }
     }
 
+    /// Changes the default without replacing an application's DECSCUSR override.
+    pub fn set_default_cursor_blinking(&self, blinking: bool) {
+        let mut state = self.state.lock();
+        if state.config.cursor_blinking != blinking {
+            state.config.cursor_blinking = blinking;
+            let config = state.config.to_alacritty();
+            state.term.set_options(config);
+        }
+    }
+
     /// Lets programs store text with OSC 52, or stops accepting stores.
     ///
     /// Only the two write policies are reachable here: enabling maps to

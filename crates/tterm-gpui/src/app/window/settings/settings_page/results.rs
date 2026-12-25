@@ -5,7 +5,9 @@
 
 use gpui_kit::{App, Context, Window};
 use tterm_core::i18n::keys;
-use tterm_core::i18n::keys::cursor_animation::{CURSOR_SMOOTH_ANIMATION, CURSOR_TRAIL};
+use tterm_core::i18n::keys::cursor_animation::{
+    CURSOR_BLINK, CURSOR_SMOOTH_ANIMATION, CURSOR_TRAIL,
+};
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::settings::search::SettingsSearchResult;
 
@@ -214,6 +216,7 @@ impl SettingsPage {
     fn is_cursor_title(&self, title: &str, cx: &App) -> bool {
         [
             keys::FONT_SETTINGS_CURSOR_STYLE,
+            CURSOR_BLINK,
             CURSOR_SMOOTH_ANIMATION,
             CURSOR_TRAIL,
         ]

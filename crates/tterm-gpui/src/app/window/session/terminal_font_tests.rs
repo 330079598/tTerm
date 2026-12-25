@@ -116,16 +116,20 @@ fn make_workspace(
     let handle = runtime._runtime.handle();
     let queue = SaveQueue::start(handle, Arc::new(|_| Ok(())));
     let geometry = cx.new(|_| WindowGeometry::new(None, Default::default(), queue));
+    let cursor_blinking = config.cursor_blink;
     let config = cx.new(|_| ConfigState::with_terminal_font_writer(config, handle, font_writer));
     Prototype::new(
         cx,
         PrototypeStartup {
             command: shell(),
             workspace: session_workspace::test_startup(handle),
-            sessions: Rc::new(SessionManager::new(
-                runtime.services.clone(),
-                Default::default(),
-            )),
+            sessions: Rc::new(
+                SessionManager::new(runtime.services.clone(), Default::default())
+                    .with_terminal_config(tterm_terminal::terminal::Config {
+                        cursor_blinking,
+                        ..Default::default()
+                    }),
+            ),
             events,
             keyboard: encoder_config(cfg!(target_os = "macos"), false),
             keymap,
@@ -300,6 +304,11 @@ impl Harness<'_> {
         let model = self.model(id);
         model.write(b"\x1b[0 q");
         model.snapshot().cursor().shape
+    }
+
+    /// Whether a pane's live model blinks its cursor by default.
+    fn cursor_blinking(&self, id: usize) -> bool {
+        self.model(id).snapshot().cursor().blinking
     }
 }
 
@@ -511,6 +520,52 @@ async fn a_committed_cursor_animation_reaches_open_and_new_panes(cx: &mut TestAp
     h.open_tab();
     h.draw();
     assert_eq!(h.cursor_animation(3), expected);
+}
+
+#[gpui_kit::test]
+async fn a_committed_cursor_blink_reaches_open_and_new_panes(cx: &mut TestAppContext) {
+    use tterm_core::config::terminal_font_file::TerminalPageSettings;
+
+    let mut h = harness(cx);
+    h.open_tab();
+    h.draw();
+    for id in [1, 2] {
+        assert!(h.cursor_blinking(id));
+    }
+
+    let save = h.visual.update(|_, cx| {
+        h.config.update(cx, |state, cx| {
+            let mut page = TerminalPageSettings::from(state.config());
+            page.cursor_blink = false;
+            state.save_terminal_page(page, cx)
+        })
+    });
+    save.await
+        .expect("the isolated page writer accepts the cursor blink");
+    h.draw();
+    for id in [1, 2] {
+        assert!(!h.cursor_blinking(id));
+    }
+    h.open_tab();
+    h.draw();
+    assert!(!h.cursor_blinking(3));
+
+    let save = h.visual.update(|_, cx| {
+        h.config.update(cx, |state, cx| {
+            let mut page = TerminalPageSettings::from(state.config());
+            page.cursor_blink = true;
+            state.save_terminal_page(page, cx)
+        })
+    });
+    save.await
+        .expect("the isolated page writer accepts cursor blinking");
+    h.draw();
+    for id in [1, 2, 3] {
+        assert!(h.cursor_blinking(id));
+    }
+    h.open_tab();
+    h.draw();
+    assert!(h.cursor_blinking(4));
 }
 
 #[gpui_kit::test]

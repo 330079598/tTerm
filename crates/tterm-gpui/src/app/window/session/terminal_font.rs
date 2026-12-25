@@ -94,6 +94,11 @@ impl TabFactory {
         CursorShape::from_config(&self.config.read(cx).config().cursor_style)
     }
 
+    /// Whether a reset cursor blinks by default in a pane opened now.
+    pub(in crate::app::window) fn shared_cursor_blink(&self, cx: &App) -> bool {
+        self.config.read(cx).config().cursor_blink
+    }
+
     /// The smooth cursor movement a pane opened now starts with.
     pub(in crate::app::window) fn shared_cursor_animation(
         &self,
@@ -149,7 +154,7 @@ impl Prototype {
     /// fails, is refused while another save is pending, or never happens
     /// cannot change a pane. New panes read the same snapshot in
     /// [`TabFactory::shared_font`], [`TabFactory::shared_padding`],
-    /// [`TabFactory::shared_cursor_shape`] and
+    /// [`TabFactory::shared_cursor_shape`], [`TabFactory::shared_cursor_blink`] and
     /// [`TabFactory::shared_cursor_animation`]; their open path also reads the
     /// clipboard fields from it, which keeps the two paths in agreement.
     pub(in crate::app::window) fn subscribe_shared_font(
@@ -164,6 +169,7 @@ impl Prototype {
                 let family = prototype.factory.resolved_font_family(cx);
                 let padding = prototype.factory.shared_padding(cx);
                 let cursor = prototype.factory.shared_cursor_shape(cx);
+                let cursor_blink = prototype.factory.shared_cursor_blink(cx);
                 let cursor_animation = prototype.factory.shared_cursor_animation(cx);
                 let saved = prototype.factory.config.read(cx).config();
                 let keyboard = super::super::encoder_config(
@@ -180,6 +186,10 @@ impl Prototype {
                     .set_command_marks_enabled(changed.command_marks);
                 prototype.factory.keyboard = keyboard;
                 prototype.factory.sessions.set_default_cursor_shape(cursor);
+                prototype
+                    .factory
+                    .sessions
+                    .set_default_cursor_blinking(cursor_blink);
                 // The command surfaces edit commands in the same font as the
                 // term, so a committed change reaches them too. They need the
                 // resolved family, not the CSS chain, because GPUI names one

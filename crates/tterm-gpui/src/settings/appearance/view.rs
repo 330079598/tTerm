@@ -41,6 +41,7 @@ impl AppearanceSetting {
                     .child(title),
             )
             .child(choices)
+            .child(self.cursor_blink_row(cx))
             .child(self.cursor_smooth_controls(cx))
             .child(self.cursor_trail_row(cx))
     }
@@ -150,6 +151,63 @@ impl AppearanceSetting {
             option = option.hover(|style| style.bg(hsla(colors.muted, 0.6)));
         }
         option
+    }
+
+    fn cursor_blink_row(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let label = self.text(cx, CURSOR_BLINK);
+        let description = self.text(cx, CURSOR_BLINK_DESC);
+        let switch_label = label.clone();
+        let entity = cx.entity().downgrade();
+        let control = switch(
+            CURSOR_BLINK_SWITCH_ID,
+            SwitchState {
+                checked: self.cursor_blink,
+                disabled: false,
+                ..SwitchState::default()
+            },
+            self.theme,
+            move |next, _, window, app| {
+                let _ = entity.update(app, |this, cx| this.toggle_cursor_blink(next, window, cx));
+            },
+        )
+        .track_focus(&self.cursor_blink_focus)
+        .flex_shrink_0()
+        .debug_selector(|| CURSOR_BLINK_SWITCH_ID.to_string())
+        .accessibility_label(switch_label);
+        div()
+            .id(CURSOR_BLINK_ROW_ID)
+            .debug_selector(|| CURSOR_BLINK_ROW_ID.to_string())
+            .mt(px(12.0))
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(16.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .line_height(px(16.0))
+                            .font_weight(FontWeight(500.0))
+                            .text_color(hsla(colors.foreground, 1.0))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .text_size(px(12.0))
+                            .line_height(px(20.0))
+                            .whitespace_normal()
+                            .text_color(hsla(colors.muted_foreground, 1.0))
+                            .child(description),
+                    ),
+            )
+            .child(control)
     }
 
     fn cursor_trail_row(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {

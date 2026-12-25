@@ -7,7 +7,8 @@
 
 use tterm_core::i18n::keys;
 use tterm_core::i18n::keys::cursor_animation::{
-    CURSOR_SMOOTH_ANIMATION, CURSOR_SMOOTH_ANIMATION_DESC, CURSOR_TRAIL, CURSOR_TRAIL_DESC,
+    CURSOR_BLINK, CURSOR_BLINK_DESC, CURSOR_SMOOTH_ANIMATION, CURSOR_SMOOTH_ANIMATION_DESC,
+    CURSOR_TRAIL, CURSOR_TRAIL_DESC,
 };
 use tterm_core::i18n::translate::TranslationKey;
 
@@ -273,6 +274,7 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
         Some(keys::FONT_SETTINGS_SPACING_DESC),
     ),
     (TERMINAL_PAGE_VALUE, keys::FONT_SETTINGS_CURSOR_STYLE, None),
+    (TERMINAL_PAGE_VALUE, CURSOR_BLINK, Some(CURSOR_BLINK_DESC)),
     (
         TERMINAL_PAGE_VALUE,
         CURSOR_SMOOTH_ANIMATION,

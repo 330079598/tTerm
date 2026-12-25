@@ -99,6 +99,14 @@ impl SessionManager {
         }
     }
 
+    /// Changes the default cursor blinking of every managed session.
+    pub fn set_default_cursor_blinking(&self, blinking: bool) {
+        self.terminal_config.borrow_mut().cursor_blinking = blinking;
+        for binding in self.tabs().values() {
+            binding.set_default_cursor_blinking(blinking);
+        }
+    }
+
     /// Updates the default for future sessions and the policy for live sessions.
     pub fn set_clipboard_write_enabled(&self, enabled: bool) {
         self.terminal_config.borrow_mut().clipboard =
@@ -640,6 +648,12 @@ impl TabBinding {
     fn set_default_cursor_shape(&self, shape: CursorShape) {
         if let Some(session) = self.session() {
             session.set_default_cursor_shape(shape);
+        }
+    }
+
+    fn set_default_cursor_blinking(&self, blinking: bool) {
+        if let Some(session) = self.session() {
+            session.set_default_cursor_blinking(blinking);
         }
     }
 

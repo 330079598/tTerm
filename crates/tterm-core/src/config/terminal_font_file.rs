@@ -52,6 +52,8 @@ pub struct TerminalPageSettings {
     pub scrollback_lines: u32,
     /// The cursor shape: `block`, `bar` or `underline`.
     pub cursor_style: String,
+    /// Whether the terminal cursor blinks by default.
+    pub cursor_blink: bool,
     /// The cursor movement animation: `off`, `explicit` or `on`.
     pub cursor_smooth_animation: String,
     /// Whether the cursor leaves a fading trail while it moves smoothly.
@@ -91,6 +93,7 @@ impl From<&AppConfig> for TerminalPageSettings {
             letter_spacing: config.terminal_letter_spacing,
             scrollback_lines: config.scrollback_lines,
             cursor_style: config.cursor_style.clone(),
+            cursor_blink: config.cursor_blink,
             cursor_smooth_animation: config.cursor_smooth_animation.clone(),
             cursor_trail: config.cursor_trail,
             padding_left: config.terminal_padding_left_px,
@@ -162,6 +165,9 @@ pub(super) fn save_page_at(
         }
         if checked.cursor_style != previous.cursor_style {
             config.cursor_style = checked.cursor_style;
+        }
+        if checked.cursor_blink != previous.cursor_blink {
+            config.cursor_blink = checked.cursor_blink;
         }
         if checked.cursor_smooth_animation != previous.cursor_smooth_animation {
             config.cursor_smooth_animation = checked.cursor_smooth_animation;
@@ -254,6 +260,7 @@ fn checked_page(settings: TerminalPageSettings) -> Result<TerminalPageSettings, 
         letter_spacing: settings.letter_spacing,
         scrollback_lines: normalize_scrollback_config(Some(f64::from(settings.scrollback_lines))),
         cursor_style: settings.cursor_style,
+        cursor_blink: settings.cursor_blink,
         cursor_smooth_animation: settings.cursor_smooth_animation,
         cursor_trail: settings.cursor_trail,
         padding_left: settings.padding_left,

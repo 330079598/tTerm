@@ -550,6 +550,7 @@ impl SettingsPage {
             letter_spacing,
             scrollback_lines,
             cursor_style: appearance.cursor_style,
+            cursor_blink: appearance.cursor_blink,
             cursor_smooth_animation: appearance.cursor_smooth_animation,
             cursor_trail: appearance.cursor_trail,
             padding_left: appearance.padding_left,

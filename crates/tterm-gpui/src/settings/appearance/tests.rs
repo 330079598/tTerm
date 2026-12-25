@@ -125,7 +125,12 @@ async fn draft_edits_modes_and_trail_and_reloads_from_saved(cx: &mut TestAppCont
         let setting = setting.read(cx);
         assert_eq!(setting.cursor_smooth_animation(), "off");
         assert!(!setting.cursor_trail());
+        assert!(setting.cursor_blink());
     });
+    click_selector(visual, CURSOR_BLINK_SWITCH_ID);
+    visual.update(|_, cx| assert!(!setting.read(cx).cursor_blink()));
+    click_selector(visual, CURSOR_BLINK_SWITCH_ID);
+    visual.update(|_, cx| assert!(setting.read(cx).cursor_blink()));
     click_selector(visual, &format!("{CURSOR_SMOOTH_OPTION_PREFIX}explicit"));
     visual.update(|_, cx| {
         assert_eq!(setting.read(cx).cursor_smooth_animation(), "explicit");
@@ -156,6 +161,7 @@ async fn draft_edits_modes_and_trail_and_reloads_from_saved(cx: &mut TestAppCont
             let mut page = TerminalPageSettings::from(state.config());
             page.cursor_smooth_animation = "explicit".to_string();
             page.cursor_trail = true;
+            page.cursor_blink = false;
             state.save_terminal_page(page, cx)
         })
     });
@@ -171,6 +177,7 @@ async fn draft_edits_modes_and_trail_and_reloads_from_saved(cx: &mut TestAppCont
         let setting = setting.read(cx);
         assert_eq!(setting.cursor_smooth_animation(), "explicit");
         assert!(setting.cursor_trail());
+        assert!(!setting.cursor_blink());
     });
 
     // Closing drops the open state, and reopening reloads the saved values
@@ -189,5 +196,6 @@ async fn draft_edits_modes_and_trail_and_reloads_from_saved(cx: &mut TestAppCont
         assert!(setting.open);
         assert_eq!(setting.cursor_smooth_animation(), "explicit");
         assert!(setting.cursor_trail());
+        assert!(!setting.cursor_blink());
     });
 }

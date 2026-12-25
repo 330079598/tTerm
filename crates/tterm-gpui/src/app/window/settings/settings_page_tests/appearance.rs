@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::page_save::{echo_page_writer, wait_for_page_idle, wait_for_page_writes};
 use super::*;
 use crate::settings::appearance::{
-    CURSOR_OPTION_PREFIX, CURSOR_SMOOTH_OPTION_PREFIX, CURSOR_TRAIL_SWITCH_ID,
-    PADDING_BOTTOM_INPUT_ID, PADDING_RIGHT_INPUT_ID, PADDING_SECTION_ID,
+    CURSOR_BLINK_SWITCH_ID, CURSOR_OPTION_PREFIX, CURSOR_SMOOTH_OPTION_PREFIX,
+    CURSOR_TRAIL_SWITCH_ID, PADDING_BOTTOM_INPUT_ID, PADDING_RIGHT_INPUT_ID, PADDING_SECTION_ID,
 };
 
 fn page_cursor_focused(root: &Entity<Prototype>, window: &Window, cx: &App) -> bool {
@@ -209,6 +209,62 @@ fn smooth_cursor_mode_and_trail_save_with_the_page_and_persist(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn cursor_blink_toggle_saves_persists_and_reloads(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let mut harness = harness_with_page_writer(
+        cx,
+        AppConfig::default(),
+        echo_page_writer(Arc::clone(&writes)),
+    );
+    let root = harness.root.clone();
+    let config = harness.config.clone();
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
+
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert!(page.appearance_cursor_blink(cx));
+    });
+    click_id(harness.visual, CURSOR_BLINK_SWITCH_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert!(!page.appearance_cursor_blink(cx));
+    });
+
+    press(harness.visual, "enter");
+    wait_for_page_writes(&writes, 1);
+    wait_for_page_idle(&mut harness, &root);
+    assert_eq!(
+        *writes.lock().expect("page writes"),
+        vec![TerminalPageSettings {
+            cursor_blink: false,
+            ..TerminalPageSettings::from(&AppConfig::default())
+        }]
+    );
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let config = config.read(cx).config();
+        assert!(!config.cursor_blink);
+    });
+
+    click(harness.visual, SETTINGS_CLOSE_BUTTON_ID);
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert!(!page.appearance_cursor_blink(cx));
+    });
+
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
 fn a_failed_appearance_save_keeps_the_draft_and_retry_succeeds(cx: &mut TestAppContext) {
     let attempts = Arc::new(Mutex::new(Vec::new()));
     let failures = Arc::new(AtomicUsize::new(1));
@@ -355,7 +411,7 @@ fn search_scrolls_the_cursor_padding_and_preview_sections_into_view(cx: &mut Tes
         assert!(page_cursor_focused(&root, window, cx));
     });
 
-    for query in ["smooth cursor", "cursor trail"] {
+    for query in ["cursor blink", "smooth cursor", "cursor trail"] {
         click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
         type_search(&mut harness, query);
         press(harness.visual, "enter");

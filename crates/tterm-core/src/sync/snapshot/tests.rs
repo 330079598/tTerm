@@ -31,6 +31,7 @@ fn every_synced_setting_names_a_config_field() {
     assert!(SYNCED_SETTINGS.contains(&"tab_icons"));
     assert!(SYNCED_SETTINGS.contains(&"tab_agent_indicator"));
     assert!(SYNCED_SETTINGS.contains(&"custom_agents"));
+    assert!(SYNCED_SETTINGS.contains(&"cursor_blink"));
     assert!(SYNCED_SETTINGS.contains(&"cursor_smooth_animation"));
     assert!(SYNCED_SETTINGS.contains(&"cursor_trail"));
 }

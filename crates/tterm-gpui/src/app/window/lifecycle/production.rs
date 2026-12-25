@@ -128,6 +128,7 @@ impl WindowLaunch {
                 clipboard: clipboard_policy,
                 scrollback: history_capacity(app_config.scrollback_lines),
                 cursor_shape: CursorShape::from_config(&app_config.cursor_style),
+                cursor_blinking: app_config.cursor_blink,
                 command_marks: app_config.command_marks,
                 ..Config::default()
             }),

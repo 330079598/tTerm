@@ -416,6 +416,12 @@ impl Session {
         self.wake();
     }
 
+    /// Changes whether a reset cursor blinks by default in this session's model.
+    pub fn set_default_cursor_blinking(&self, blinking: bool) {
+        self.model().set_default_cursor_blinking(blinking);
+        self.wake();
+    }
+
     /// Turns shell-integration command marks on or off for this generation.
     ///
     /// Disabling drops the positions already collected, so the overview ruler
