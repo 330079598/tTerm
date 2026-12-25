@@ -238,6 +238,10 @@ pub const SETTINGS_SEARCH_INDEX: [SettingsPageIndex; 14] = [
                 description: Some("settings.uiStyleDesc"),
             },
             SettingsSearchEntry {
+                title: "settings.uiIslandGap",
+                description: Some("settings.uiIslandGapDesc"),
+            },
+            SettingsSearchEntry {
                 title: "settings.window",
                 description: None,
             },

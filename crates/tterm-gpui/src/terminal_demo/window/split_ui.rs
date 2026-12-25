@@ -5,8 +5,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Div, Hsla, Pixels, Point, Stateful, Window, canvas, div, fill, outline,
-    px,
+    AnyElement, App, Bounds, Context, Div, Hsla, Pixels, Point, Stateful, Window, canvas, div,
+    fill, outline, px,
 };
 use tterm_core::workspace::{
     pane_layout::{PaneMinimum, minimum_extent},
@@ -23,7 +23,7 @@ use super::{
     notifications,
     split_state::Edge,
 };
-use crate::app_window::chrome::shell;
+use crate::app_window::chrome::{island_cutout, shell};
 mod grip;
 mod sash;
 pub(super) mod sftp_clip;
@@ -174,6 +174,8 @@ struct PaneLook {
     window_blur: bool,
     /// How much a pane without the keyboard fades toward the background.
     dim_percent: u8,
+    /// The saved islands gap, which sizes split gaps and corner radii.
+    island_gap: f32,
 }
 
 /// The details one split node and its leaves share, including the path the
@@ -210,6 +212,9 @@ impl Prototype {
             None
         };
         let look = self.pane_look(cx);
+        let holes =
+            (look.islands && look.window_blur && look.split).then(island_cutout::new_island_holes);
+        *self.drag_layout.island_holes.borrow_mut() = holes;
         let root = div().size_full().relative().flex().min_w_0().min_h_0();
         let frame = PaneFrame {
             path: Vec::new(),
@@ -229,12 +234,13 @@ impl Prototype {
 
     /// The look every pane of this window shares for the frame being drawn.
     fn pane_look(&self, cx: &App) -> PaneLook {
-        let (window_blur, opacity_percent, dim_percent) = {
+        let (window_blur, opacity_percent, dim_percent, island_gap) = {
             let config = self.factory.config.read(cx).config();
             (
                 config.window_blur,
                 config.window_opacity_percent,
                 config.panes.dim_inactive_percent,
+                config.ui_island_gap,
             )
         };
         PaneLook {
@@ -243,6 +249,7 @@ impl Prototype {
             background_alpha: shell::content_alpha(window_blur, opacity_percent),
             window_blur,
             dim_percent,
+            island_gap: f32::from(island_gap),
         }
     }
 
@@ -252,10 +259,10 @@ impl Prototype {
         frame: &PaneFrame,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         match node {
             PaneNode::Pane { tab_id } => tab_id.parse::<usize>().ok().map_or_else(
-                || div().size_full(),
+                || div().size_full().into_any_element(),
                 |id| self.render_pane(id, frame, window, cx),
             ),
             PaneNode::Split {
@@ -270,9 +277,14 @@ impl Prototype {
                     width: 220.,
                     height: 140.,
                 };
+                let gap = if frame.look.islands {
+                    sash::island_sash_gap(frame.look.island_gap)
+                } else {
+                    sash::GAP
+                };
                 let minimums = children
                     .iter()
-                    .map(|child| minimum_extent(child, *orientation, minimum, f64::from(sash::GAP)))
+                    .map(|child| minimum_extent(child, *orientation, minimum, f64::from(gap)))
                     .collect();
                 let sashes = sash::Sashes::new(
                     sash::SplitSpec {
@@ -282,6 +294,7 @@ impl Prototype {
                         sizes: &resolved,
                         minimums,
                         signature: get_pane_ids(node),
+                        gap,
                     },
                     window,
                     cx,
@@ -315,7 +328,7 @@ impl Prototype {
                             split.child(sashes.divider(index, self.ui.theme, frame.look.islands));
                     }
                 }
-                split.child(sashes.tracker())
+                split.child(sashes.tracker()).into_any_element()
             }
         }
     }
@@ -354,9 +367,9 @@ impl Prototype {
         frame: &PaneFrame,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let Some(tab) = self.tabs.get(tab_id) else {
-            return div().size_full();
+            return div().size_full().into_any_element();
         };
         let source = frame.source;
         let pane_source = frame.pane_source;
@@ -435,7 +448,7 @@ impl Prototype {
                 frame.look.background_alpha,
             ));
             if frame.look.islands {
-                pane = pane.rounded(px(8.0));
+                pane = pane.rounded(px(shell::island_corner_radius(frame.look.island_gap)));
             }
         }
         pane = pane
@@ -513,7 +526,16 @@ impl Prototype {
                 });
             },
         ));
-        pane
+        let holes = self.drag_layout.island_holes.borrow().clone();
+        if let Some(holes) = holes
+            && frame.look.islands
+            && frame.look.window_blur
+            && frame.look.split
+        {
+            island_cutout::record_island_hole(pane, holes).into_any_element()
+        } else {
+            pane.into_any_element()
+        }
     }
 }
 
@@ -568,7 +590,7 @@ fn active_pane_frame(tab_id: usize, look: PaneLook, primary: Hsl, window_active:
         .border_color(hsla(primary, alpha));
     if look.islands {
         // `islands.css` gives the frame the corners of the card it marks.
-        marker.rounded(px(8.0))
+        marker.rounded(px(shell::island_corner_radius(look.island_gap)))
     } else {
         marker
     }

@@ -11,13 +11,13 @@ use tterm_core::config::panes::{PaneConfig, PaneLayoutTemplate};
 use tterm_ui::components::toast::ToastVariant;
 
 use super::*;
-use crate::app_window::chrome::shell::ISLANDS_FRAME;
+use crate::app_window::chrome::shell::{ISLANDS_CARD, ISLANDS_FRAME};
 use crate::pane_appearance_setting::{
     DIM_OPTION_PREFIX, PANE_HEADERS_SWITCH_ID, TEMPLATE_DELETE_PREFIX, TEMPLATES_EMPTY_ID,
 };
 use crate::window_appearance_setting::{
-    INTERFACE_SECTION_ID, UI_SCALE_RESET_ID, UI_SCALE_SLIDER_ID, UI_STYLE_CLASSIC_ID,
-    UI_STYLE_ISLANDS_ID,
+    INTERFACE_SECTION_ID, UI_ISLAND_GAP_ROW_ID, UI_ISLAND_GAP_SLIDER_ID, UI_SCALE_RESET_ID,
+    UI_SCALE_SLIDER_ID, UI_STYLE_CLASSIC_ID, UI_STYLE_ISLANDS_ID,
 };
 use crate::window_appearance_setting::{WINDOW_BLUR_SWITCH_ID, WINDOW_OPACITY_SLIDER_ID};
 
@@ -211,6 +211,59 @@ fn the_blur_switch_reveals_the_opacity_slider_and_saves_its_steps(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn the_island_gap_slider_resizes_the_live_card_and_follows_the_style(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx, english_config());
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(UI_ISLAND_GAP_ROW_ID).is_some(),
+        "the islands style shows the island gap row"
+    );
+    let card = harness
+        .visual
+        .debug_bounds(ISLANDS_CARD)
+        .expect("the settings content floats on one island card");
+    assert!((f32::from(card.origin.x) - 6.0).abs() < 0.5);
+
+    click_id(harness.visual, &format!("{UI_ISLAND_GAP_SLIDER_ID}-inc"));
+    wait_for_config(&mut harness, "the saved 7px island gap", |config| {
+        config.ui_island_gap == 7
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    let card = harness
+        .visual
+        .debug_bounds(ISLANDS_CARD)
+        .expect("the island card after the gap change");
+    assert!(
+        (f32::from(card.origin.x) - 7.0).abs() < 0.5,
+        "the card margin follows the saved island gap"
+    );
+
+    click(harness.visual, UI_STYLE_CLASSIC_ID);
+    wait_for_config(&mut harness, "the saved classic style", |config| {
+        config.ui_style == "classic"
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(UI_ISLAND_GAP_ROW_ID).is_none(),
+        "the classic style hides the island gap row"
+    );
+
+    click(harness.visual, UI_STYLE_ISLANDS_ID);
+    wait_for_config(&mut harness, "the saved islands style", |config| {
+        config.ui_style == "islands"
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(UI_ISLAND_GAP_ROW_ID).is_some(),
+        "choosing islands again brings the gap row back"
+    );
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
 fn enabling_blur_makes_the_live_view_palette_transparent(cx: &mut TestAppContext) {
     let mut harness = tall_harness(cx, english_config());
     let root = harness.root.clone();
@@ -314,6 +367,7 @@ fn search_finds_the_new_appearance_settings_and_opens_their_page(cx: &mut TestAp
     for (query, title) in [
         ("Islands", "Window style"),
         ("Window style", "Window style"),
+        ("Island gap", "Island gap"),
         ("Dim inactive panes", "Dim inactive panes"),
     ] {
         click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);

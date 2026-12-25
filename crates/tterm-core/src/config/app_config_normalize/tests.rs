@@ -166,6 +166,27 @@ fn numeric_fields_round_and_clamp_independently() {
 }
 
 #[test]
+fn ui_island_gap_defaults_to_six_and_clamps_to_its_range() {
+    let default = normalize_config(&json!({})).unwrap();
+    assert_eq!(default.ui_island_gap, 6);
+
+    for (input, expected) in [
+        (-12.0, 0),
+        (-0.4, 0),
+        (0.0, 0),
+        (5.6, 6),
+        (6.0, 6),
+        (10.0, 10),
+        (15.5, 16),
+        (16.0, 16),
+        (40.0, 16),
+    ] {
+        let config = normalize_config(&json!({"ui_island_gap": input})).unwrap();
+        assert_eq!(config.ui_island_gap, expected, "{input}");
+    }
+}
+
+#[test]
 fn invalid_types_do_not_coerce_strings_to_numbers_or_booleans() {
     let config = normalize_config(&json!({
         "font_size": "18", "scrollback_lines": -1, "reconnect_max_attempts": "2",

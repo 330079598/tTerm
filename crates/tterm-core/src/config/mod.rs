@@ -350,6 +350,12 @@ pub struct AppConfig {
     /// floats each pane as a rounded card on the title bar's color.
     #[serde(default = "defaults::default_ui_style")]
     pub ui_style: String,
+    /// Space around and between floating panes in the Islands layout, in pixels.
+    #[serde(
+        default = "defaults::default_ui_island_gap",
+        deserialize_with = "deserialize::deserialize_ui_island_gap"
+    )]
+    pub ui_island_gap: u8,
     /// What closing the main window does: "ask", "tray" (keep running in the
     /// background behind a tray icon) or "quit".
     #[serde(default = "defaults::default_close_behavior")]

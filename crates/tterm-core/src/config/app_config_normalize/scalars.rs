@@ -166,6 +166,7 @@ pub(super) fn numbers(config: &mut AppConfig, input: &Value) {
         limits::TERMINAL_LETTER_SPACING_RANGE
     );
     ranged!(window_blur_radius, limits::WINDOW_BLUR_RADIUS_RANGE);
+    ranged!(ui_island_gap, limits::UI_ISLAND_GAP_RANGE);
     ranged!(window_opacity_percent, limits::WINDOW_OPACITY_PERCENT_RANGE);
     ranged!(
         notify_command_min_secs,

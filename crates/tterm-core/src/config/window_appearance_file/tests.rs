@@ -36,6 +36,7 @@ fn all_fields() -> WindowAppearanceEdit {
     WindowAppearanceEdit {
         ui_scale_percent: Some(110),
         ui_style: Some("classic".to_string()),
+        ui_island_gap: Some(10),
         window_blur: Some(true),
         window_blur_material: Some("mica".to_string()),
         window_blur_radius: Some(24),
@@ -60,6 +61,7 @@ fn a_missing_config_gets_a_complete_first_file() {
         .expect("parse config fields");
     assert_eq!(fields["ui_scale_percent"].get(), "110");
     assert_eq!(fields["ui_style"].get(), r#""classic""#);
+    assert_eq!(fields["ui_island_gap"].get(), "10");
     assert_eq!(fields["window_blur"].get(), "true");
     assert_eq!(fields["window_blur_material"].get(), r#""mica""#);
     assert_eq!(fields["window_blur_radius"].get(), "24");
@@ -67,6 +69,7 @@ fn a_missing_config_gets_a_complete_first_file() {
     let reloaded = crate::config::load_config_at(&path).expect("reload config");
     assert_eq!(reloaded.ui_scale_percent, 110);
     assert_eq!(reloaded.ui_style, "classic");
+    assert_eq!(reloaded.ui_island_gap, 10);
     assert!(reloaded.window_blur);
     assert_eq!(reloaded.window_blur_material, "mica");
     assert_eq!(reloaded.window_blur_radius, 24);
@@ -262,6 +265,35 @@ fn values_outside_the_accepted_ranges_are_clamped_or_rounded() {
         assert_eq!(clamp_window_blur_radius(requested), expected);
     }
 
+    let gaps = [(0, 0), (6, 6), (16, 16), (17, 16), (u8::MAX, 16)];
+    for (requested, expected) in gaps {
+        assert_eq!(clamp_ui_island_gap(requested), expected);
+    }
+
+    for (requested, expected) in [(0, 0), (10, 10), (40, 16), (u8::MAX, 16)] {
+        let mut config = AppConfig::default();
+        WindowAppearanceEdit {
+            ui_island_gap: Some(requested),
+            ..WindowAppearanceEdit::default()
+        }
+        .apply_to_config(&mut config)
+        .expect("island gap applies");
+        assert_eq!(config.ui_island_gap, expected, "gap {requested}");
+
+        let (path, _) = seeded(&AppConfig::default());
+        save_at(
+            &path,
+            &WindowAppearanceEdit {
+                ui_island_gap: Some(requested),
+                ..WindowAppearanceEdit::default()
+            },
+        )
+        .expect("island gap save");
+        let reloaded = crate::config::load_config_at(&path).expect("reload config");
+        assert_eq!(reloaded.ui_island_gap, expected, "gap {requested}");
+        fs::remove_file(path).expect("remove config");
+    }
+
     let opacities = [
         (0, 30),
         (30, 30),
@@ -373,6 +405,7 @@ fn an_edit_that_sets_no_field_leaves_the_config_alone() {
     };
     let before = serde_json::to_value(&config).expect("serialize config");
 
+    assert!(WindowAppearanceEdit::default().is_empty());
     WindowAppearanceEdit::default()
         .apply_to_config(&mut config)
         .expect("empty edit");

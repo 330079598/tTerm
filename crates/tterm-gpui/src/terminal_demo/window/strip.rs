@@ -19,7 +19,6 @@ use super::split_state::FOCUS_ACTIONS;
 use super::tab_card::{self, SessionCardSpec};
 use super::tab_context_menu::TabMenuTarget;
 use super::{KeymapRouter, Prototype, WindowTab};
-use crate::app_window::chrome::shell::ISLAND_MARGIN;
 use crate::terminal_demo::binding::TabBinding;
 
 pub(super) fn register_actions(router: &KeymapRouter) {
@@ -440,7 +439,7 @@ impl Prototype {
                 if cfg!(target_os = "macos") && !window.is_fullscreen() {
                     0.
                 } else if self.uses_islands(cx) {
-                    ISLAND_MARGIN
+                    f32::from(self.factory.config.read(cx).config().ui_island_gap)
                 } else {
                     0.
                 },

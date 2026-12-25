@@ -24,6 +24,17 @@ where
     Ok(value.round().clamp(1.0, 60.0) as u8)
 }
 
+pub(super) fn deserialize_ui_island_gap<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = f64::deserialize(deserializer)?;
+    let range = super::limits::UI_ISLAND_GAP_RANGE;
+    Ok(value
+        .round()
+        .clamp(f64::from(*range.start()), f64::from(*range.end())) as u8)
+}
+
 pub(super) fn deserialize_window_opacity_percent<'de, D>(deserializer: D) -> Result<u8, D::Error>
 where
     D: Deserializer<'de>,

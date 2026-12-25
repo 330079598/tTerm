@@ -5,6 +5,8 @@
 //! value stays with the caller, so `on_change` reports the next value and the
 //! owner re-renders.
 
+use std::rc::Rc;
+
 use crate::components::surface::css_opacity;
 use crate::tokens::gpui::hsla;
 use crate::tokens::theme::Theme;
@@ -12,8 +14,14 @@ use crate::tokens::ui_scale::UiTypography;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, Div, FontWeight, InteractiveElement, KeyDownEvent, ParentElement, Role,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, px, relative,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, px,
 };
+
+#[cfg(test)]
+mod tests;
+mod track;
+
+use self::track::{SliderTrack, TrackSpec};
 
 /// The bar height and the thumb diameter; the thumb overhangs the bar.
 const TRACK_HEIGHT: f32 = 6.0;
@@ -111,9 +119,9 @@ pub fn slider(
     let colors = theme.colors;
     let (font_size, line_height) = typography.sm();
     let (low, high) = bounds(min, max);
-    let ratio = slider_ratio(value, low, high);
     let decrement = step_slider_value(value, -1, low, high, step);
     let increment = step_slider_value(value, 1, low, high, step);
+    let track_change: track::ChangeCallback = Rc::new(on_change.clone());
     let dec_change = on_change.clone();
     let inc_change = on_change.clone();
     let key_change = on_change;
@@ -159,7 +167,16 @@ pub fn slider(
             typography,
             move |_, window, cx| dec_change(decrement, window, cx),
         ))
-        .child(track(theme, ratio))
+        .child(track(TrackSpec {
+            id,
+            value,
+            low,
+            high,
+            step,
+            disabled,
+            theme,
+            on_change: track_change,
+        }))
         .child(step_button(
             format!("{id}-inc"),
             "+",
@@ -218,141 +235,15 @@ fn step_button(
     button
 }
 
-fn track(theme: Theme, ratio: f32) -> Div {
-    let colors = theme.colors;
+/// The full-height hit area around the painted rail, with its own selector.
+fn track(spec: TrackSpec) -> impl gpui_kit::IntoElement {
+    let id = spec.id;
+    let selector = format!("{id}-track");
     div()
         .relative()
         .flex_1()
         .min_w_0()
-        .h(px(TRACK_HEIGHT))
-        .rounded_full()
-        .bg(hsla(colors.muted, 1.0))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .w(relative(ratio))
-                .rounded_full()
-                .bg(hsla(colors.primary, 1.0)),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px((TRACK_HEIGHT - THUMB_SIZE) / 2.0))
-                .left(relative(ratio))
-                .ml(px(-THUMB_SIZE / 2.0))
-                .size(px(THUMB_SIZE))
-                .rounded_full()
-                .border(px(1.0))
-                .border_color(hsla(colors.primary, 1.0))
-                .bg(hsla(colors.background, 1.0)),
-        )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tokens::palette::DARK;
-    use gpui_kit::{
-        IntoElement, Keystroke, Modifiers, ParentElement, Render, TestAppContext,
-        VisualTestContext, point,
-    };
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    fn spec() -> SliderSpec {
-        SliderSpec {
-            id: "test-slider",
-            label: "Interface font scale".into(),
-            min: 80,
-            max: 200,
-            step: 10,
-            value: 100,
-            disabled: false,
-            value_text: "100%".into(),
-            theme: DARK,
-            typography: UiTypography::default(),
-        }
-    }
-
-    fn press(visual: &mut VisualTestContext, key: &'static str) {
-        visual.simulate_event(KeyDownEvent {
-            keystroke: Keystroke::parse(key).expect("keystroke"),
-            is_held: false,
-            prefer_character_input: false,
-        });
-    }
-
-    struct Probe {
-        changes: Rc<RefCell<Vec<i32>>>,
-    }
-
-    impl Render for Probe {
-        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
-            let changes = self.changes.clone();
-            div().p(px(20.0)).child(slider(spec(), move |value, _, _| {
-                changes.borrow_mut().push(value)
-            }))
-        }
-    }
-
-    #[test]
-    fn ratio_and_steps_follow_the_range() {
-        assert_eq!(slider_ratio(80, 80, 200), 0.0);
-        assert_eq!(slider_ratio(140, 80, 200), 0.5);
-        assert_eq!(slider_ratio(200, 80, 200), 1.0);
-        assert_eq!(slider_ratio(0, 80, 200), 0.0);
-        assert_eq!(slider_ratio(300, 80, 200), 1.0);
-        assert_eq!(slider_ratio(150, 200, 200), 0.0);
-
-        assert_eq!(step_slider_value(100, 1, 80, 200, 10), 110);
-        assert_eq!(step_slider_value(100, -1, 80, 200, 10), 90);
-        assert_eq!(step_slider_value(200, 1, 80, 200, 10), 200);
-        assert_eq!(step_slider_value(80, -1, 80, 200, 10), 80);
-        assert_eq!(step_slider_value(95, 1, 80, 200, 10), 105);
-    }
-
-    #[test]
-    fn a_ratio_maps_to_the_nearest_step() {
-        assert_eq!(slider_value_from_ratio(0.0, 80, 200, 10), 80);
-        assert_eq!(slider_value_from_ratio(1.0, 80, 200, 10), 200);
-        assert_eq!(slider_value_from_ratio(0.5, 80, 200, 10), 140);
-        assert_eq!(slider_value_from_ratio(0.53, 80, 200, 10), 140);
-        assert_eq!(slider_value_from_ratio(-1.0, 80, 200, 10), 80);
-        assert_eq!(slider_value_from_ratio(2.0, 80, 200, 10), 200);
-        // A range that does not end on a step stops at the last grid value.
-        assert_eq!(slider_value_from_ratio(1.0, 0, 100, 30), 90);
-    }
-
-    #[gpui_kit::test]
-    fn buttons_and_arrow_keys_report_the_next_value(cx: &mut TestAppContext) {
-        use gpui_kit::test::TestWindowExt as _;
-
-        cx.update(gpui_kit::init);
-        let changes = Rc::new(RefCell::new(Vec::new()));
-        let recorded = changes.clone();
-        let (_, visual) = cx.add_window_view(move |_, _| Probe { changes: recorded });
-        visual.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(visual.debug_bounds("test-slider").is_some());
-
-        // The decrement button starts at the padded origin and is 24 px wide.
-        visual.simulate_click(point(px(32.0), px(32.0)), Modifiers::default());
-        assert_eq!(changes.borrow().as_slice(), &[90]);
-        // The click focused the control, so the arrow keys reach its handler.
-        press(visual, "right");
-        press(visual, "left");
-        press(visual, "home");
-        press(visual, "end");
-        assert_eq!(changes.borrow().as_slice(), &[90, 110, 90, 80, 200]);
-
-        visual.update(|window, cx| window.render_frame(cx));
-        for selector in ["test-slider-dec", "test-slider-inc", "test-slider-value"] {
-            assert!(
-                visual.debug_bounds(selector).is_some(),
-                "{selector} should be laid out"
-            );
-        }
-    }
+        .h(px(BUTTON_SIZE))
+        .debug_selector(move || selector)
+        .child(SliderTrack::new(spec).size_full())
 }

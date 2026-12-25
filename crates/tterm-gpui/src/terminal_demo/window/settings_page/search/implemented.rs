@@ -134,6 +134,11 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
         keys::window_appearance::UI_STYLE,
         Some(keys::window_appearance::UI_STYLE_DESC),
     ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::UI_ISLAND_GAP,
+        Some(keys::window_appearance::UI_ISLAND_GAP_DESC),
+    ),
     (APPEARANCE_PAGE_VALUE, keys::window_appearance::WINDOW, None),
     (
         APPEARANCE_PAGE_VALUE,

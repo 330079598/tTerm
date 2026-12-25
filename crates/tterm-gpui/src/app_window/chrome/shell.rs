@@ -2,15 +2,18 @@
 
 use gpui_kit::{Div, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, Styled, div, px};
 
+use super::island_cutout::{self, IslandHoles};
+
 /// The selector of the islands content wrapper, which tests read back.
 pub const ISLANDS_FRAME: &str = "workspace-islands-frame";
 /// The selector of the rounded card a single islands surface paints.
 pub const ISLANDS_CARD: &str = "workspace-islands-card";
+/// The selector of the vector cutout ground painted around the cards.
+pub const ISLANDS_CUTOUT: &str = "workspace-islands-cutout";
 
-/// The margin `islands.css` leaves around the workspace (`--island-margin`).
+/// The default margin `islands.css` leaves around the workspace
+/// (`--island-margin`).
 pub(crate) const ISLAND_MARGIN: f32 = 6.0;
-/// The top margin, which is smaller so the panes sit close under the bar.
-const ISLAND_TOP: f32 = 2.0;
 /// `--island-radius`: the corner of an island card.
 const ISLAND_RADIUS: f32 = 8.0;
 
@@ -28,6 +31,22 @@ pub struct FrameSurface {
     pub round_content: bool,
     /// Whether the window is translucent, so the tint follows the blur.
     pub blur: bool,
+    /// The saved gap around and between floating panes, in pixels.
+    pub island_gap: f32,
+}
+
+/// The top margin of an islands frame: a third of the gap, at least 1px.
+pub(crate) fn island_top_margin(gap: f32) -> f32 {
+    if gap <= 0.0 {
+        0.0
+    } else {
+        (gap / 3.0).clamp(1.0, gap)
+    }
+}
+
+/// The corner radius of an islands card; a zero gap leaves square corners.
+pub(crate) fn island_corner_radius(gap: f32) -> f32 {
+    if gap <= 0.0 { 0.0 } else { ISLAND_RADIUS }
 }
 
 /// The opacity the content paints its theme background at over the blur.
@@ -69,8 +88,18 @@ pub fn frame(titlebar: impl IntoElement, content: impl IntoElement, background: 
             islands: false,
             round_content: false,
             blur: false,
+            island_gap: ISLAND_MARGIN,
         },
     )
+}
+
+/// Paints the islands ground around the recorded cards, cutting them out.
+fn cutout_ground(color: Hsla, radius: f32, holes: IslandHoles) -> Div {
+    div()
+        .debug_selector(|| ISLANDS_CUTOUT.to_string())
+        .absolute()
+        .inset_0()
+        .child(island_cutout::island_cutout_backdrop(color, radius, holes))
 }
 
 /// Puts `titlebar` above `content` in the layout `surface` asks for.
@@ -84,25 +113,51 @@ pub fn styled_frame(
     content: impl IntoElement,
     surface: FrameSurface,
 ) -> Div {
+    styled_frame_with_holes(titlebar, content, surface, None)
+}
+
+/// Like [`styled_frame`], but the split workspace shares its recorded pane
+/// bounds so the cutout ground can cut every card out of the blur.
+pub(crate) fn styled_frame_with_holes(
+    titlebar: impl IntoElement,
+    content: impl IntoElement,
+    surface: FrameSurface,
+    island_holes: Option<IslandHoles>,
+) -> Div {
     let content_area = if surface.islands {
+        let gap = surface.island_gap.max(0.0);
+        let top = island_top_margin(gap);
+        let radius = island_corner_radius(gap);
         let mut area = div()
             .debug_selector(|| ISLANDS_FRAME.to_string())
+            .relative()
             .flex_1()
             .min_h(px(0.0))
-            .pt(px(ISLAND_TOP))
-            .px(px(ISLAND_MARGIN))
-            .pb(px(ISLAND_MARGIN));
+            .pt(px(top))
+            .px(px(gap))
+            .pb(px(gap));
         if surface.round_content {
-            area = area.child(
-                div()
-                    .debug_selector(|| ISLANDS_CARD.to_string())
-                    .size_full()
-                    .rounded(px(ISLAND_RADIUS))
-                    .overflow_hidden()
-                    .bg(surface.background)
-                    .child(content),
-            );
+            let card = div()
+                .debug_selector(|| ISLANDS_CARD.to_string())
+                .size_full()
+                .rounded(px(radius))
+                .overflow_hidden()
+                .bg(surface.background)
+                .child(content);
+            if surface.blur {
+                let holes = island_cutout::new_island_holes();
+                area = area
+                    .child(cutout_ground(surface.titlebar, radius, holes.clone()))
+                    .child(island_cutout::record_island_hole(card, holes));
+            } else {
+                area = area.child(card);
+            }
         } else {
+            if surface.blur
+                && let Some(holes) = island_holes
+            {
+                area = area.child(cutout_ground(surface.titlebar, radius, holes));
+            }
             area = area.child(content);
         }
         area
@@ -140,12 +195,15 @@ pub fn styled_frame(
 
 #[cfg(test)]
 mod tests {
+    use super::super::island_cutout::{IslandHoles, new_island_holes, record_island_hole};
     use super::{
-        FrameSurface, ISLANDS_CARD, ISLANDS_FRAME, content_alpha, styled_frame, titlebar_alpha,
+        FrameSurface, ISLAND_MARGIN, ISLANDS_CARD, ISLANDS_CUTOUT, ISLANDS_FRAME, content_alpha,
+        island_corner_radius, island_top_margin, styled_frame, styled_frame_with_holes,
+        titlebar_alpha,
     };
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        Context, Hsla, InteractiveElement, IntoElement, Render, Styled, TestAppContext,
+        AnyElement, Context, Hsla, InteractiveElement, IntoElement, Render, Styled, TestAppContext,
         VisualTestContext, Window, div, px,
     };
 
@@ -172,30 +230,56 @@ mod tests {
             islands,
             round_content,
             blur,
+            island_gap: ISLAND_MARGIN,
         }
     }
 
     struct FrameProbe {
         surface: FrameSurface,
+        holes: Option<IslandHoles>,
     }
 
     impl Render for FrameProbe {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            styled_frame(
-                div().h(px(BAR)).w_full(),
-                div()
-                    .debug_selector(|| "frame-content".to_string())
-                    .size_full(),
-                self.surface,
-            )
+            let content = div()
+                .debug_selector(|| "frame-content".to_string())
+                .size_full();
+            let content: AnyElement = match self.holes.clone() {
+                Some(holes) => record_island_hole(content, holes).into_any_element(),
+                None => content.into_any_element(),
+            };
+            let holes = self.holes.clone();
+            if let Some(holes) = holes {
+                styled_frame_with_holes(
+                    div().h(px(BAR)).w_full(),
+                    content,
+                    self.surface,
+                    Some(holes),
+                )
+            } else {
+                styled_frame(div().h(px(BAR)).w_full(), content, self.surface)
+            }
         }
     }
 
     fn probe(cx: &mut TestAppContext, surface: FrameSurface) -> &mut VisualTestContext {
+        probe_with_holes(cx, surface, None)
+    }
+
+    fn probe_with_holes(
+        cx: &mut TestAppContext,
+        surface: FrameSurface,
+        holes: Option<IslandHoles>,
+    ) -> &mut VisualTestContext {
         cx.update(gpui_kit::init);
-        let (_root, visual) = cx.add_window_view(|_, _| FrameProbe { surface });
+        let (_root, visual) = cx.add_window_view(|_, _| FrameProbe { surface, holes });
         visual.update(|window, cx| window.render_frame(cx));
         visual
+    }
+
+    fn with_gap(mut surface: FrameSurface, gap: f32) -> FrameSurface {
+        surface.island_gap = gap;
+        surface
     }
 
     #[test]
@@ -288,5 +372,90 @@ mod tests {
             .expect("the split classic content is laid out");
         assert!((f32::from(content.origin.x) - 0.0).abs() < 0.5);
         assert!((f32::from(content.origin.y) - BAR).abs() < 0.5);
+    }
+
+    #[test]
+    fn island_gap_scales_the_top_margin_and_zero_clears_the_corners() {
+        assert_eq!(island_top_margin(6.0), 2.0);
+        assert_eq!(island_top_margin(12.0), 4.0);
+        assert_eq!(island_top_margin(1.0), 1.0);
+        assert_eq!(island_top_margin(0.0), 0.0);
+        assert_eq!(island_corner_radius(6.0), 8.0);
+        assert_eq!(island_corner_radius(12.0), 8.0);
+        assert_eq!(island_corner_radius(0.0), 0.0);
+    }
+
+    #[gpui_kit::test]
+    fn a_twelve_pixel_gap_scales_the_margins_around_the_card(cx: &mut TestAppContext) {
+        let visual = probe(cx, with_gap(surface(true, true), 12.0));
+        let viewport = visual.update(|window, _| window.viewport_size());
+        let area = visual
+            .debug_bounds(ISLANDS_FRAME)
+            .expect("the islands wrapper is laid out");
+        assert!((f32::from(area.origin.y) - BAR).abs() < 0.5);
+        let card = visual
+            .debug_bounds(ISLANDS_CARD)
+            .expect("the single surface stays one rounded card");
+        assert!((f32::from(card.origin.x) - 12.0).abs() < 0.5);
+        assert!((f32::from(card.origin.y) - (BAR + 4.0)).abs() < 0.5);
+        assert!((f32::from(card.size.width) - (f32::from(viewport.width) - 24.0)).abs() < 0.5);
+        assert!(
+            (f32::from(card.size.height) - (f32::from(viewport.height) - BAR - 16.0)).abs() < 0.5
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_zero_gap_puts_the_card_edge_to_edge(cx: &mut TestAppContext) {
+        let visual = probe(cx, with_gap(surface(true, true), 0.0));
+        let viewport = visual.update(|window, _| window.viewport_size());
+        let card = visual
+            .debug_bounds(ISLANDS_CARD)
+            .expect("the single surface stays one card");
+        assert!((f32::from(card.origin.x) - 0.0).abs() < 0.5);
+        assert!((f32::from(card.origin.y) - BAR).abs() < 0.5);
+        assert!((f32::from(card.size.width) - f32::from(viewport.width)).abs() < 0.5);
+        assert!((f32::from(card.size.height) - (f32::from(viewport.height) - BAR)).abs() < 0.5);
+    }
+
+    #[gpui_kit::test]
+    fn islands_blur_paints_a_cutout_ground_around_the_card(cx: &mut TestAppContext) {
+        let visual = probe(cx, blurred_surface(true, true, true));
+        let cutout = visual
+            .debug_bounds(ISLANDS_CUTOUT)
+            .expect("the blurred islands paint the cutout ground");
+        let area = visual
+            .debug_bounds(ISLANDS_FRAME)
+            .expect("the islands frame");
+        assert!((f32::from(cutout.origin.x) - f32::from(area.origin.x)).abs() < 0.5);
+        assert!((f32::from(cutout.origin.y) - f32::from(area.origin.y)).abs() < 0.5);
+        assert!((f32::from(cutout.size.width) - f32::from(area.size.width)).abs() < 0.5);
+        assert!((f32::from(cutout.size.height) - f32::from(area.size.height)).abs() < 0.5);
+        assert!(visual.debug_bounds(ISLANDS_CARD).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn opaque_islands_paint_no_cutout_ground(cx: &mut TestAppContext) {
+        let visual = probe(cx, surface(true, true));
+        assert!(
+            visual.debug_bounds(ISLANDS_CUTOUT).is_none(),
+            "the opaque islands keep the ground as a plain background"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn classic_blur_paints_no_islands_cutout(cx: &mut TestAppContext) {
+        let visual = probe(cx, blurred_surface(false, true, true));
+        assert!(visual.debug_bounds(ISLANDS_CUTOUT).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn a_blurred_split_workspace_uses_the_holes_the_panes_recorded(cx: &mut TestAppContext) {
+        let surface = blurred_surface(true, false, true);
+        let holes = new_island_holes();
+        let visual = probe_with_holes(cx, surface, Some(holes.clone()));
+        assert_eq!(holes.borrow().len(), 1, "the pane recorded its bounds");
+        assert!(visual.debug_bounds(ISLANDS_CUTOUT).is_some());
+        assert!(visual.debug_bounds(ISLANDS_CARD).is_none());
+        assert!(visual.debug_bounds("frame-content").is_some());
     }
 }

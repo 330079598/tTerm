@@ -17,7 +17,7 @@ use serde_json::value::{RawValue, to_raw_value};
 use super::AppConfig;
 use super::app_config_normalize::normalize_ui_scale_percent;
 use super::atomic::atomic_write;
-use super::limits::{WINDOW_BLUR_RADIUS_RANGE, WINDOW_OPACITY_PERCENT_RANGE};
+use super::limits::{UI_ISLAND_GAP_RANGE, WINDOW_BLUR_RADIUS_RANGE, WINDOW_OPACITY_PERCENT_RANGE};
 use super::panes::PaneLayoutTemplate;
 use super::panes_file::canonical_pane_templates;
 use super::paths::ensure_config_dir;
@@ -43,6 +43,9 @@ pub struct WindowAppearanceEdit {
     pub ui_scale_percent: Option<u16>,
     /// `"classic"`, or `"islands"` for each pane floating as a rounded card.
     pub ui_style: Option<String>,
+    /// The space around and between floating panes in the Islands layout, in
+    /// pixels, clamped into [`UI_ISLAND_GAP_RANGE`].
+    pub ui_island_gap: Option<u8>,
     /// Whether what is behind the window is blurred.
     pub window_blur: Option<bool>,
     /// The Windows backdrop: `"acrylic"` blurs, `"mica"` tints with the
@@ -76,6 +79,20 @@ struct ValidatedChoices {
 }
 
 impl WindowAppearanceEdit {
+    /// Whether this edit sets no field at all.
+    pub fn is_empty(&self) -> bool {
+        self.ui_scale_percent.is_none()
+            && self.ui_style.is_none()
+            && self.ui_island_gap.is_none()
+            && self.window_blur.is_none()
+            && self.window_blur_material.is_none()
+            && self.window_blur_radius.is_none()
+            && self.window_opacity_percent.is_none()
+            && self.pane_show_headers.is_none()
+            && self.pane_dim_inactive_percent.is_none()
+            && self.pane_templates.is_none()
+    }
+
     /// Applies every field this edit sets to `config`, normalizing each choice.
     ///
     /// Every fallible field is validated before any field is applied, so a
@@ -87,6 +104,9 @@ impl WindowAppearanceEdit {
         }
         if let Some(style) = choices.ui_style {
             config.ui_style = style.to_owned();
+        }
+        if let Some(gap) = self.ui_island_gap {
+            config.ui_island_gap = clamp_ui_island_gap(gap);
         }
         if let Some(blur) = self.window_blur {
             config.window_blur = blur;
@@ -147,6 +167,9 @@ impl WindowAppearanceEdit {
         }
         if let Some(style) = choices.ui_style {
             insert(fields, "ui_style", style)?;
+        }
+        if let Some(gap) = self.ui_island_gap {
+            insert(fields, "ui_island_gap", &clamp_ui_island_gap(gap))?;
         }
         if let Some(blur) = self.window_blur {
             insert(fields, "window_blur", &blur)?;
@@ -299,6 +322,11 @@ fn clamp_window_blur_radius(radius: u8) -> u8 {
         *WINDOW_BLUR_RADIUS_RANGE.start(),
         *WINDOW_BLUR_RADIUS_RANGE.end(),
     )
+}
+
+/// `gap` limited to the island gaps the settings page accepts.
+fn clamp_ui_island_gap(gap: u8) -> u8 {
+    gap.clamp(*UI_ISLAND_GAP_RANGE.start(), *UI_ISLAND_GAP_RANGE.end())
 }
 
 /// `percent` limited to the window opacities the settings page accepts.

@@ -388,6 +388,8 @@
     "uiStyleDesc": "Islands floats each terminal and page as a rounded card on the title bar's color, with gaps between split panes instead of lines.",
     "uiStyleClassic": "Classic",
     "uiStyleIslands": "Islands",
+    "uiIslandGap": "Island gap",
+    "uiIslandGapDesc": "Space around and between floating panes in the Islands layout.",
     "window": "Window",
     "windowBlur": "Background blur",
     "windowBlurDesc": "Blur what is behind the window and show it through the theme background.",

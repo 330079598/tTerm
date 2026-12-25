@@ -147,6 +147,7 @@ impl ConfigState {
 fn window_appearance_fields_changed(before: &AppConfig, after: &AppConfig) -> bool {
     before.ui_scale_percent != after.ui_scale_percent
         || before.ui_style != after.ui_style
+        || before.ui_island_gap != after.ui_island_gap
         || before.window_blur != after.window_blur
         || before.window_blur_material != after.window_blur_material
         || before.window_blur_radius != after.window_blur_radius

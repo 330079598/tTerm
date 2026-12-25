@@ -51,6 +51,7 @@ pub(crate) const SYNCED_SETTINGS: &[&str] = &[
     "theme_dark",
     "favorite_themes",
     "ui_style",
+    "ui_island_gap",
     "language",
     "font_size",
     "terminal_line_height",

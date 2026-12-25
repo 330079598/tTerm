@@ -22,11 +22,12 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("test runtime")
 }
 
-/// The nine fields the Window Appearance page edits, as the state holds them.
+/// The ten fields the Window Appearance page edits, as the state holds them.
 #[derive(Debug, PartialEq)]
 struct Saved {
     ui_scale_percent: u16,
     ui_style: String,
+    ui_island_gap: u8,
     window_blur: bool,
     window_blur_material: String,
     window_blur_radius: u8,
@@ -42,6 +43,7 @@ fn saved(cx: &TestAppContext, state: &Entity<ConfigState>) -> Saved {
         Saved {
             ui_scale_percent: config.ui_scale_percent,
             ui_style: config.ui_style.clone(),
+            ui_island_gap: config.ui_island_gap,
             window_blur: config.window_blur,
             window_blur_material: config.window_blur_material.clone(),
             window_blur_radius: config.window_blur_radius,
@@ -63,6 +65,7 @@ fn defaults() -> Saved {
     Saved {
         ui_scale_percent: 100,
         ui_style: "islands".to_string(),
+        ui_island_gap: 6,
         window_blur: false,
         window_blur_material: "acrylic".to_string(),
         window_blur_radius: 20,
@@ -97,6 +100,7 @@ fn every_field() -> WindowAppearanceEdit {
     WindowAppearanceEdit {
         ui_scale_percent: Some(120),
         ui_style: Some("classic".to_string()),
+        ui_island_gap: Some(10),
         window_blur: Some(true),
         window_blur_material: Some("mica".to_string()),
         window_blur_radius: Some(30),
@@ -112,6 +116,7 @@ fn stored_values() -> WindowAppearanceEdit {
     WindowAppearanceEdit {
         ui_scale_percent: Some(104),
         ui_style: Some(" Islands ".to_string()),
+        ui_island_gap: Some(6),
         window_blur: Some(false),
         window_blur_material: Some(" ACRYLIC ".to_string()),
         window_blur_radius: Some(20),
@@ -223,6 +228,7 @@ async fn saving_every_field_publishes_the_snapshot_and_notifies(cx: &mut TestApp
         Saved {
             ui_scale_percent: 120,
             ui_style: "classic".to_string(),
+            ui_island_gap: 10,
             window_blur: true,
             window_blur_material: "mica".to_string(),
             window_blur_radius: 30,
@@ -278,6 +284,7 @@ async fn an_injected_writer_receives_the_edit(cx: &mut TestAppContext) {
         Saved {
             ui_scale_percent: 120,
             ui_style: "classic".to_string(),
+            ui_island_gap: 10,
             window_blur: true,
             window_blur_material: "mica".to_string(),
             window_blur_radius: 30,
@@ -469,4 +476,51 @@ async fn refuses_an_overlapping_save_without_changing_the_choices(cx: &mut TestA
     assert_eq!(saved(cx, &state).window_blur_material, "mica");
 
     drop(release_on_drop);
+}
+
+#[gpui_kit::test]
+async fn saving_only_the_island_gap_writes_and_announces(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_window_appearance_writer(
+                AppConfig::default(),
+                runtime.handle(),
+                recording_writer(Arc::clone(&writes)),
+            )
+        })
+    });
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let emitted = Arc::clone(&events);
+    let _subscription = cx.update(|app| {
+        app.subscribe(&state, move |_, event: &WindowAppearanceChanged, _| {
+            emitted
+                .lock()
+                .expect("window appearance events")
+                .push(*event);
+        })
+    });
+    cx.executor().allow_parking();
+
+    let result = save(
+        cx,
+        &state,
+        WindowAppearanceEdit {
+            ui_island_gap: Some(12),
+            ..WindowAppearanceEdit::default()
+        },
+    )
+    .await;
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(saved(cx, &state).ui_island_gap, 12);
+    let writes = writes.lock().expect("window appearance writes");
+    assert_eq!(writes.len(), 1, "the island gap alone starts a write");
+    assert_eq!(writes[0].ui_island_gap, Some(12));
+    assert_eq!(
+        *events.lock().expect("window appearance events"),
+        vec![WindowAppearanceChanged]
+    );
+    assert!(!save_pending(cx, &state));
 }

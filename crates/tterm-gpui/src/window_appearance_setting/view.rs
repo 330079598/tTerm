@@ -55,10 +55,16 @@ impl WindowAppearanceSetting {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let typography = self.typography(cx);
-        let rows = vec![
+        let mut rows = vec![
             self.ui_scale_row(values, typography, cx).into_any_element(),
             self.ui_style_row(values, typography, cx).into_any_element(),
         ];
+        if values.ui_style == ISLANDS_STYLE {
+            rows.push(
+                self.island_gap_row(values, typography, cx)
+                    .into_any_element(),
+            );
+        }
         settings_section(
             SettingsSectionSpec {
                 id: INTERFACE_SECTION_ID,
@@ -92,7 +98,7 @@ impl WindowAppearanceSetting {
                 max: UI_SCALE_MAX,
                 step: UI_SCALE_STEP,
                 value: scale,
-                disabled: self.saving,
+                disabled: false,
                 value_text: format!("{scale}%"),
                 theme: self.theme,
                 typography,
@@ -123,7 +129,7 @@ impl WindowAppearanceSetting {
     /// The Reset button, which writes the 100% scale the reference page uses.
     fn reset_button(&self, scale: u16, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let label = self.text(cx, keys::window_appearance::RESET_SCALE);
-        let disabled = self.saving || scale == UI_SCALE_RESET;
+        let disabled = scale == UI_SCALE_RESET;
         let entity = cx.entity().downgrade();
         // The icon goes before the label, so the button text is added as a
         // child after the glyph rather than through the label argument.
@@ -195,6 +201,44 @@ impl WindowAppearanceSetting {
         })
     }
 
+    /// The islands gap slider, shown only while the Islands style is chosen.
+    fn island_gap_row(
+        &self,
+        values: &WindowAppearanceValues,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let gap = i32::from(values.ui_island_gap);
+        let entity = cx.entity().downgrade();
+        let control = slider(
+            SliderSpec {
+                id: UI_ISLAND_GAP_SLIDER_ID,
+                label: self.text(cx, keys::window_appearance::UI_ISLAND_GAP),
+                min: i32::from(*UI_ISLAND_GAP_RANGE.start()),
+                max: i32::from(*UI_ISLAND_GAP_RANGE.end()),
+                step: 1,
+                value: gap,
+                disabled: false,
+                value_text: format!("{gap}px"),
+                theme: self.theme,
+                typography,
+            },
+            move |next: i32, _window: &mut Window, app: &mut App| {
+                let _ = entity.update(app, |this, cx| this.set_ui_island_gap(next, cx));
+            },
+        );
+        settings_row(SettingsRowSpec {
+            id: UI_ISLAND_GAP_ROW_ID,
+            title: self.text(cx, keys::window_appearance::UI_ISLAND_GAP),
+            description: Some(self.text(cx, keys::window_appearance::UI_ISLAND_GAP_DESC)),
+            icon: None,
+            action: Some(div().w(px(SLIDER_WIDTH)).child(control).into_any_element()),
+            body: None,
+            theme: self.theme,
+            typography,
+        })
+    }
+
     fn style_choice(
         &self,
         id: &'static str,
@@ -210,7 +254,7 @@ impl WindowAppearanceSetting {
             label.clone(),
             choice_variant(active),
             ButtonSize::Sm,
-            choice_state(self.saving),
+            ButtonState::default(),
             self.theme,
         )
         .debug_selector(move || id.to_string())
@@ -260,7 +304,6 @@ impl WindowAppearanceSetting {
             WINDOW_BLUR_SWITCH_ID,
             SwitchState {
                 checked: values.window_blur,
-                disabled: self.saving,
                 ..SwitchState::default()
             },
             self.theme,
@@ -338,7 +381,7 @@ impl WindowAppearanceSetting {
             label.clone(),
             choice_variant(active),
             ButtonSize::Sm,
-            choice_state(self.saving),
+            ButtonState::default(),
             self.theme,
         )
         .debug_selector(move || id.to_string())
@@ -367,7 +410,7 @@ impl WindowAppearanceSetting {
                 max: i32::from(*WINDOW_BLUR_RADIUS_RANGE.end()),
                 step: 1,
                 value: radius,
-                disabled: self.saving,
+                disabled: false,
                 value_text: radius.to_string(),
                 theme: self.theme,
                 typography,
@@ -405,7 +448,7 @@ impl WindowAppearanceSetting {
                 max: i32::from(*WINDOW_OPACITY_PERCENT_RANGE.end()),
                 step: 5,
                 value: opacity,
-                disabled: self.saving,
+                disabled: false,
                 value_text: format!("{opacity}%"),
                 theme: self.theme,
                 typography,
@@ -433,14 +476,6 @@ fn choice_variant(active: bool) -> Variant {
         Variant::Default
     } else {
         Variant::Outline
-    }
-}
-
-/// The state of a two-choice button, disabled while a write is in flight.
-fn choice_state(saving: bool) -> ButtonState {
-    ButtonState {
-        disabled: saving,
-        ..ButtonState::default()
     }
 }
 

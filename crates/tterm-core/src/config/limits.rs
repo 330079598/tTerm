@@ -50,6 +50,8 @@ pub const TAB_STANDARD_WIDTH_RANGE: RangeInclusive<u16> = 80..=300;
 pub const WINDOW_OPACITY_PERCENT_RANGE: RangeInclusive<u8> = 30..=95;
 /// Accepted window blur radii.
 pub const WINDOW_BLUR_RADIUS_RANGE: RangeInclusive<u8> = 1..=60;
+/// Accepted gaps around and between floating panes in the Islands layout, in pixels.
+pub const UI_ISLAND_GAP_RANGE: RangeInclusive<u8> = 0..=16;
 /// Accepted minimum command duration for notifications, in seconds.
 pub const NOTIFY_COMMAND_MIN_SECS_RANGE: RangeInclusive<u16> = 1..=3600;
 /// Accepted number of simultaneous visible toasts.

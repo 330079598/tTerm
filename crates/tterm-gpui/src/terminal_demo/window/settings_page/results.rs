@@ -234,10 +234,11 @@ impl SettingsPage {
 /// The theme and window groups have no focusable control of their own, so a
 /// title that no editor claims is mapped to the section it renders in.
 fn appearance_section(locale: &Locale, title: &str) -> AppearanceSection {
-    const WINDOW_TITLES: [TranslationKey; 8] = [
+    const WINDOW_TITLES: [TranslationKey; 9] = [
         keys::window_appearance::INTERFACE,
         keys::window_appearance::INTERFACE_SCALE,
         keys::window_appearance::UI_STYLE,
+        keys::window_appearance::UI_ISLAND_GAP,
         keys::window_appearance::WINDOW,
         keys::window_appearance::WINDOW_BLUR,
         keys::window_appearance::WINDOW_BLUR_MATERIAL,

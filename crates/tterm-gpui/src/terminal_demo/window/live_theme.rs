@@ -619,9 +619,14 @@ impl Prototype {
 
     /// The tints and shape of the window frame for the saved look.
     pub(super) fn frame_surface(&self, cx: &App) -> shell::FrameSurface {
-        let (window_blur, opacity_percent) = {
+        self.drag_layout.island_holes.borrow_mut().take();
+        let (window_blur, opacity_percent, island_gap) = {
             let saved = self.factory.config.read(cx).config();
-            (saved.window_blur, saved.window_opacity_percent)
+            (
+                saved.window_blur,
+                saved.window_opacity_percent,
+                saved.ui_island_gap,
+            )
         };
         let colors = self.ui.theme.colors;
         // An opaque window paints the resolved background exactly. A blurring
@@ -653,7 +658,20 @@ impl Prototype {
             islands: self.uses_islands(cx),
             round_content: !self.is_split_workspace(),
             blur: window_blur,
+            island_gap: f32::from(island_gap),
         }
+    }
+
+    /// Builds the window frame, handing the split workspace's recorded card
+    /// bounds to the islands cutout ground.
+    pub(super) fn styled_frame(
+        &self,
+        titlebar: impl IntoElement,
+        content: impl IntoElement,
+        surface: shell::FrameSurface,
+    ) -> Div {
+        let holes = self.drag_layout.island_holes.borrow_mut().take();
+        shell::styled_frame_with_holes(titlebar, content, surface, holes)
     }
 
     /// Whether the interface floats each pane as a rounded card.

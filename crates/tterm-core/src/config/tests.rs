@@ -284,6 +284,21 @@ fn window_blur_config_is_clamped() {
 }
 
 #[test]
+fn ui_island_gap_defaults_to_six_and_clamps_on_deserialize() {
+    let parse = |value: &str| -> AppConfig {
+        serde_json::from_str(&format!(r#"{{"theme":"default","ui_island_gap":{value}}}"#)).unwrap()
+    };
+
+    assert_eq!(parse("5.6").ui_island_gap, 6);
+    assert_eq!(parse("-3").ui_island_gap, 0);
+    assert_eq!(parse("10").ui_island_gap, 10);
+    assert_eq!(parse("200").ui_island_gap, 16);
+    let missing: AppConfig = serde_json::from_str(r#"{"theme":"default"}"#).unwrap();
+    assert_eq!(missing.ui_island_gap, 6);
+    assert_eq!(AppConfig::default().ui_island_gap, 6);
+}
+
+#[test]
 fn tab_icons_default_to_shown_with_built_in_looks() {
     let config: AppConfig = serde_json::from_str(r#"{"theme":"default"}"#).unwrap();
 

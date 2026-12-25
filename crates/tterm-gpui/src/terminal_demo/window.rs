@@ -165,7 +165,6 @@ use super::command::{CommandSpec, TabLaunch};
 use super::conpty::log_conpty_source;
 use super::intents::DEFAULT_TITLE;
 use super::keymap::{KeymapRouter, encoder_config, route_keymap};
-use crate::app_window::chrome::shell;
 use crate::app_window::state;
 use crate::app_window::state::WindowGeometry;
 use crate::app_window::theme::{self, ResolvedTheme};
@@ -789,7 +788,7 @@ impl Render for Prototype {
             .on_modifiers_changed(cx.listener(Self::password_prompt_modifiers_changed))
             .size_full()
             .relative()
-            .child(shell::styled_frame(titlebar, content, surface))
+            .child(self.styled_frame(titlebar, content, surface))
             .children(self.workspace_overlays(window, cx))
             .children(self.log_library_overlay())
             .child(self.ui.toast_center.clone())

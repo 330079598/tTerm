@@ -4,7 +4,7 @@
 //! injected writer to answer, because the only write path is the shared
 //! [`ConfigState`] save.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
@@ -348,4 +348,129 @@ fn a_slider_value_stays_inside_its_range() {
     assert_eq!(stepped_value(21, WINDOW_BLUR_RADIUS_RANGE, 20), 21);
     assert_eq!(stepped_value(0, WINDOW_OPACITY_PERCENT_RANGE, 70), 30);
     assert_eq!(stepped_value(100, WINDOW_OPACITY_PERCENT_RANGE, 70), 95);
+    assert_eq!(stepped_value(-1, UI_ISLAND_GAP_RANGE, 6), 0);
+    assert_eq!(stepped_value(40, UI_ISLAND_GAP_RANGE, 6), 16);
+}
+
+struct ReleaseGate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Drop for ReleaseGate {
+    fn drop(&mut self) {
+        let (lock, condvar) = &*self.0;
+        *lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        condvar.notify_all();
+    }
+}
+
+fn wait_for_writes(
+    visual: &mut VisualTestContext,
+    writes: &Arc<Mutex<Vec<WindowAppearanceEdit>>>,
+    count: usize,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while writes.lock().expect("window appearance writes").len() < count {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for write {count}"
+        );
+        visual.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[gpui_kit::test]
+fn the_island_gap_row_follows_the_islands_style(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+
+    render(visual);
+    assert!(visual.debug_bounds(UI_ISLAND_GAP_ROW_ID).is_some());
+    assert!(visual.debug_bounds(UI_ISLAND_GAP_SLIDER_ID).is_some());
+
+    click_and_wait(visual, &setting, UI_STYLE_CLASSIC_ID);
+    render(visual);
+    assert!(visual.debug_bounds(UI_ISLAND_GAP_ROW_ID).is_none());
+
+    click_and_wait(visual, &setting, UI_STYLE_ISLANDS_ID);
+    render(visual);
+    assert!(visual.debug_bounds(UI_ISLAND_GAP_ROW_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn rapid_island_gap_and_opacity_drags_coalesce_and_preview_live(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let latch = Arc::new((Mutex::new(false), Condvar::new()));
+    let release = ReleaseGate(latch.clone());
+    let gate = latch.clone();
+    let recorded = Arc::clone(&writes);
+    let writer: WindowAppearanceWriter = Arc::new(move |edit| {
+        let first = {
+            let mut writes = recorded
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            writes.push(edit.clone());
+            writes.len() == 1
+        };
+        if first {
+            let (lock, condvar) = &*gate;
+            let mut open = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            while !*open {
+                open = condvar
+                    .wait(open)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+        }
+        Ok(())
+    });
+    let mut config = english_config();
+    config.window_blur = true;
+    let (_runtime, setting) = editor(cx, config, writer);
+    setting.update(cx, |setting, cx| setting.set_platform(Platform::MacOs, cx));
+    let visual = show(cx, setting.clone());
+    render(visual);
+
+    let gap_inc = format!("{UI_ISLAND_GAP_SLIDER_ID}-inc");
+    let opacity_inc = format!("{WINDOW_OPACITY_SLIDER_ID}-inc");
+    click_selector(visual, &gap_inc);
+    wait_for_writes(visual, &writes, 1);
+
+    // The sliders stay draggable while the first write is in flight.
+    click_selector(visual, &gap_inc);
+    click_selector(visual, &gap_inc);
+    click_selector(visual, &opacity_inc);
+    visual.update(|_, cx| {
+        let setting = setting.read(cx);
+        assert_eq!(setting.values(cx).ui_island_gap, 9);
+        assert_eq!(setting.values(cx).window_opacity_percent, 75);
+        assert_eq!(setting.config.read(cx).config().ui_island_gap, 6);
+        assert_eq!(setting.config.read(cx).config().window_opacity_percent, 70);
+        assert!(setting.is_saving());
+    });
+    assert_eq!(
+        writes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len(),
+        1,
+        "the drag edits wait in the coalesced queue"
+    );
+
+    drop(release);
+    wait_until(visual, |cx| !setting.read(cx).is_saving());
+    visual.update(|_, cx| {
+        let config = setting.read(cx).config.read(cx).config();
+        assert_eq!(config.ui_island_gap, 9);
+        assert_eq!(config.window_opacity_percent, 75);
+    });
+    let edits = writes
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    assert_eq!(edits.len(), 2, "the queued drag lands as one merged write");
+    assert_eq!(edits[0].ui_island_gap, Some(7));
+    assert_eq!(edits[1].ui_island_gap, Some(9));
+    assert_eq!(edits[1].window_opacity_percent, Some(75));
 }

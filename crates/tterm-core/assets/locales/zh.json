@@ -379,6 +379,8 @@
     "uiStyleDesc": "孤岛风格把每个终端和页面做成圆角卡片，浮在标题栏颜色的底色上，分屏之间用间隙代替分隔线。",
     "uiStyleClassic": "经典",
     "uiStyleIslands": "孤岛",
+    "uiIslandGap": "孤岛间隙",
+    "uiIslandGapDesc": "孤岛风格下悬浮面板四周与分屏之间的间隙大小。",
     "window": "窗口",
     "windowBlur": "背景模糊",
     "windowBlurDesc": "模糊窗口后面的内容，并透过主题背景色显示出来。",

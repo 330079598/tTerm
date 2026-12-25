@@ -26,6 +26,7 @@ fn every_synced_setting_names_a_config_field() {
     for key in SYNCED_SETTINGS {
         assert!(config.get(key).is_some(), "{key} is not a config field");
     }
+    assert!(SYNCED_SETTINGS.contains(&"ui_island_gap"));
     assert!(SYNCED_SETTINGS.contains(&"tab_icons"));
     assert!(SYNCED_SETTINGS.contains(&"tab_agent_indicator"));
     assert!(SYNCED_SETTINGS.contains(&"custom_agents"));

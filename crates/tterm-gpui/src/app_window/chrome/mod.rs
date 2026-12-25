@@ -9,6 +9,7 @@ pub const BAR_HEIGHT: f32 = 36.0;
 
 pub mod actions;
 pub mod buttons;
+pub(crate) mod island_cutout;
 pub mod shell;
 pub mod titlebar;
 

@@ -1,0 +1,274 @@
+use super::*;
+use crate::tokens::palette::DARK;
+use gpui_kit::{
+    Bounds, IntoElement, Keystroke, Modifiers, MouseButton, ParentElement, Pixels, Point, Render,
+    TestAppContext, VisualTestContext, Window, point, px,
+};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn spec() -> SliderSpec {
+    SliderSpec {
+        id: "test-slider",
+        label: "Interface font scale".into(),
+        min: 80,
+        max: 200,
+        step: 10,
+        value: 100,
+        disabled: false,
+        value_text: "100%".into(),
+        theme: DARK,
+        typography: UiTypography::default(),
+    }
+}
+
+fn disabled_spec() -> SliderSpec {
+    SliderSpec {
+        disabled: true,
+        ..spec()
+    }
+}
+
+fn press(visual: &mut VisualTestContext, key: &'static str) {
+    visual.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse(key).expect("keystroke"),
+        is_held: false,
+        prefer_character_input: false,
+    });
+}
+
+fn draw(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+struct Probe {
+    changes: Rc<RefCell<Vec<i32>>>,
+    disabled: bool,
+}
+
+impl Render for Probe {
+    fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+        let changes = self.changes.clone();
+        let spec = if self.disabled {
+            disabled_spec()
+        } else {
+            spec()
+        };
+        div().p(px(20.0)).child(slider(spec, move |value, _, _| {
+            changes.borrow_mut().push(value)
+        }))
+    }
+}
+
+fn track_bounds(visual: &mut VisualTestContext) -> Bounds<Pixels> {
+    visual
+        .debug_bounds("test-slider-track")
+        .expect("the track should be laid out")
+}
+
+fn track_point(bounds: Bounds<Pixels>, ratio: f32, y_offset: f32) -> Point<Pixels> {
+    let x = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * ratio;
+    let y = f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0 + y_offset;
+    point(px(x), px(y))
+}
+
+#[test]
+fn ratio_and_steps_follow_the_range() {
+    assert_eq!(slider_ratio(80, 80, 200), 0.0);
+    assert_eq!(slider_ratio(140, 80, 200), 0.5);
+    assert_eq!(slider_ratio(200, 80, 200), 1.0);
+    assert_eq!(slider_ratio(0, 80, 200), 0.0);
+    assert_eq!(slider_ratio(300, 80, 200), 1.0);
+    assert_eq!(slider_ratio(150, 200, 200), 0.0);
+
+    assert_eq!(step_slider_value(100, 1, 80, 200, 10), 110);
+    assert_eq!(step_slider_value(100, -1, 80, 200, 10), 90);
+    assert_eq!(step_slider_value(200, 1, 80, 200, 10), 200);
+    assert_eq!(step_slider_value(80, -1, 80, 200, 10), 80);
+    assert_eq!(step_slider_value(95, 1, 80, 200, 10), 105);
+}
+
+#[test]
+fn a_ratio_maps_to_the_nearest_step() {
+    assert_eq!(slider_value_from_ratio(0.0, 80, 200, 10), 80);
+    assert_eq!(slider_value_from_ratio(1.0, 80, 200, 10), 200);
+    assert_eq!(slider_value_from_ratio(0.5, 80, 200, 10), 140);
+    assert_eq!(slider_value_from_ratio(0.53, 80, 200, 10), 140);
+    assert_eq!(slider_value_from_ratio(-1.0, 80, 200, 10), 80);
+    assert_eq!(slider_value_from_ratio(2.0, 80, 200, 10), 200);
+    // A range that does not end on a step stops at the last grid value.
+    assert_eq!(slider_value_from_ratio(1.0, 0, 100, 30), 90);
+}
+
+#[gpui_kit::test]
+fn buttons_and_arrow_keys_report_the_next_value(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let recorded = changes.clone();
+    let (_, visual) = cx.add_window_view(move |_, _| Probe {
+        changes: recorded,
+        disabled: false,
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("test-slider").is_some());
+
+    // The decrement button starts at the padded origin and is 24 px wide.
+    visual.simulate_click(point(px(32.0), px(32.0)), Modifiers::default());
+    assert_eq!(changes.borrow().as_slice(), &[90]);
+    // The click focused the control, so the arrow keys reach its handler.
+    press(visual, "right");
+    press(visual, "left");
+    press(visual, "home");
+    press(visual, "end");
+    assert_eq!(changes.borrow().as_slice(), &[90, 110, 90, 80, 200]);
+
+    draw(visual);
+    for selector in [
+        "test-slider-dec",
+        "test-slider-inc",
+        "test-slider-value",
+        "test-slider-track",
+    ] {
+        assert!(
+            visual.debug_bounds(selector).is_some(),
+            "{selector} should be laid out"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn clicking_the_track_jumps_to_the_matching_step(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let recorded = changes.clone();
+    let (_, visual) = cx.add_window_view(move |_, _| Probe {
+        changes: recorded,
+        disabled: false,
+    });
+    draw(visual);
+    let track = track_bounds(visual);
+
+    visual.simulate_click(track_point(track, 0.5, 0.0), Modifiers::default());
+    draw(visual);
+    assert_eq!(changes.borrow().as_slice(), &[140]);
+
+    let left = point(
+        track.origin.x + px(1.0),
+        track.origin.y + track.size.height / 2.0,
+    );
+    visual.simulate_click(left, Modifiers::default());
+    draw(visual);
+    assert_eq!(changes.borrow().as_slice(), &[140, 80]);
+
+    let right = point(
+        track.origin.x + track.size.width - px(1.0),
+        track.origin.y + track.size.height / 2.0,
+    );
+    visual.simulate_click(right, Modifiers::default());
+    draw(visual);
+    assert_eq!(changes.borrow().as_slice(), &[140, 80, 200]);
+}
+
+#[gpui_kit::test]
+fn dragging_the_track_emits_steps_and_clamps_outside_bounds(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let recorded = changes.clone();
+    let (_, visual) = cx.add_window_view(move |_, _| Probe {
+        changes: recorded,
+        disabled: false,
+    });
+    draw(visual);
+    let track = track_bounds(visual);
+
+    visual.simulate_mouse_down(
+        track_point(track, 0.25, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().as_slice(), &[110]);
+
+    // Moving above the rail and below it still tracks the horizontal position.
+    visual.simulate_mouse_move(
+        track_point(track, 0.5, -60.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().as_slice(), &[110, 140]);
+
+    visual.simulate_mouse_move(
+        track_point(track, 0.75, 60.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().as_slice(), &[110, 140, 170]);
+
+    // Beyond either horizontal edge clamps to the nearest end of the range.
+    visual.simulate_mouse_move(
+        track_point(track, 1.5, 0.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().as_slice(), &[110, 140, 170, 200]);
+
+    visual.simulate_mouse_move(
+        track_point(track, -0.5, 0.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().as_slice(), &[110, 140, 170, 200, 80]);
+
+    visual.simulate_mouse_up(
+        track_point(track, -0.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    let emitted = changes.borrow().len();
+
+    // After release, further pointer movement no longer reports changes.
+    visual.simulate_mouse_move(track_point(track, 0.5, 0.0), None, Modifiers::default());
+    draw(visual);
+    assert_eq!(changes.borrow().len(), emitted);
+    assert_eq!(changes.borrow().as_slice(), &[110, 140, 170, 200, 80]);
+}
+
+#[gpui_kit::test]
+fn a_disabled_track_ignores_clicks_and_drags(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let recorded = changes.clone();
+    let (_, visual) = cx.add_window_view(move |_, _| Probe {
+        changes: recorded,
+        disabled: true,
+    });
+    draw(visual);
+    let track = track_bounds(visual);
+
+    visual.simulate_click(track_point(track, 0.5, 0.0), Modifiers::default());
+    draw(visual);
+    visual.simulate_mouse_down(
+        track_point(track, 0.25, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_move(
+        track_point(track, 0.75, -40.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_up(
+        track_point(track, 1.25, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert!(changes.borrow().is_empty());
+}

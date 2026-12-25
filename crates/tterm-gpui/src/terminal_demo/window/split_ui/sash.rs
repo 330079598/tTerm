@@ -19,6 +19,12 @@ use tterm_ui::tokens::{gpui::hsla, theme::Theme};
 
 pub(super) const GAP: f32 = 8.;
 
+/// The gap between islands panes; a zero setting keeps a small hit area so
+/// the divider can still be dragged.
+pub(super) fn island_sash_gap(gap: f32) -> f32 {
+    if gap <= 0.0 { 4.0 } else { gap }
+}
+
 #[derive(Clone)]
 struct Drag {
     origin: Pixels,
@@ -36,6 +42,7 @@ pub(super) struct SplitSpec<'a> {
     pub(super) sizes: &'a [f64],
     pub(super) minimums: Vec<f64>,
     pub(super) signature: Vec<String>,
+    pub(super) gap: f32,
 }
 
 /// The sash state shared by every divider in one split.
@@ -50,6 +57,7 @@ pub(super) struct Sashes {
     gesture: Rc<RefCell<Option<Drag>>>,
     room: Rc<Cell<f64>>,
     count: usize,
+    gap: f32,
 }
 
 impl Sashes {
@@ -81,6 +89,7 @@ impl Sashes {
             gesture,
             room: Rc::new(Cell::new(0.)),
             count: spec.sizes.len(),
+            gap: spec.gap,
         }
     }
 
@@ -88,7 +97,7 @@ impl Sashes {
     ///
     /// In the islands style the two panes are already told apart by the gap
     /// between their cards, so the divider draws no line until a drag starts;
-    /// the hover highlight and the eight-pixel hit area stay either way.
+    /// the hover highlight and the hit area stay either way.
     pub(super) fn divider(&self, index: usize, theme: Theme, islands: bool) -> Stateful<Div> {
         let selector = selector(&self.path, index);
         let horizontal = self.orientation == SplitOrientation::Horizontal;
@@ -107,12 +116,14 @@ impl Sashes {
             .flex_shrink_0()
             .occlude()
             .when(horizontal, |sash| {
-                sash.w(px(GAP))
+                sash.w(px(self.gap))
                     .h_full()
                     .cursor(CursorStyle::ResizeLeftRight)
             })
             .when(!horizontal, |sash| {
-                sash.h(px(GAP)).w_full().cursor(CursorStyle::ResizeUpDown)
+                sash.h(px(self.gap))
+                    .w_full()
+                    .cursor(CursorStyle::ResizeUpDown)
             })
             .hover(|sash| sash.bg(hsla(theme.colors.foreground, 0.12)));
         if rule {
@@ -148,7 +159,7 @@ impl Sashes {
         let release_owner = owner.clone();
         let tab = self.tab;
         let path = self.path.clone();
-        let span = GAP * (self.count.saturating_sub(1) as f32);
+        let span = self.gap * (self.count.saturating_sub(1) as f32);
         canvas(
             move |bounds, _, _| {
                 let extent = if horizontal {
@@ -262,7 +273,14 @@ fn split_signature(root: &PaneNode, path: &[usize]) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::selector;
+    use super::{island_sash_gap, selector};
+
+    #[test]
+    fn islands_sash_gap_uses_the_configured_gap_with_a_drag_floor() {
+        assert_eq!(island_sash_gap(0.0), 4.0);
+        assert_eq!(island_sash_gap(6.0), 6.0);
+        assert_eq!(island_sash_gap(12.0), 12.0);
+    }
 
     #[test]
     fn sash_selectors_are_distinct_for_root_and_nested_paths() {

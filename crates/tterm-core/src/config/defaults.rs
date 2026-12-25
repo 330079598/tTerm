@@ -34,6 +34,10 @@ pub(super) fn default_window_blur_radius() -> u8 {
     20
 }
 
+pub(super) fn default_ui_island_gap() -> u8 {
+    6
+}
+
 pub(super) fn default_window_blur_material() -> String {
     "acrylic".to_string()
 }
@@ -340,6 +344,7 @@ impl Default for AppConfig {
             window_opacity_percent: default_window_opacity_percent(),
             window_blur_material: default_window_blur_material(),
             ui_style: "islands".to_string(),
+            ui_island_gap: default_ui_island_gap(),
             close_behavior: default_close_behavior(),
             notifications_enabled: true,
             notify_command_finished: true,

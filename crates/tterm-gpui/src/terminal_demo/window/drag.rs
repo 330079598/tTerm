@@ -2,12 +2,16 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, EntityId, Pixels, ScrollHandle, Stateful, Window, div, px};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::Prototype;
 use super::motion::{Motion, Placement, destination};
+use crate::app_window::chrome::island_cutout::IslandHoles;
 
 #[derive(Default)]
 pub(super) struct DragLayout {
@@ -23,6 +27,8 @@ pub(super) struct DragLayout {
     pub(super) grip_pinned: Rc<Cell<Option<usize>>>,
     press_x: Rc<Cell<Pixels>>,
     pub(super) motion: Motion,
+    /// The cutout holes the split panes record for the frame being drawn.
+    pub(super) island_holes: RefCell<Option<IslandHoles>>,
 }
 
 pub(super) struct TabDrag {

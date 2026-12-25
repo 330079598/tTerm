@@ -18,6 +18,8 @@ translation_keys! {
     UI_STYLE_DESC => "settings.uiStyleDesc",
     UI_STYLE_CLASSIC => "settings.uiStyleClassic",
     UI_STYLE_ISLANDS => "settings.uiStyleIslands",
+    UI_ISLAND_GAP => "settings.uiIslandGap",
+    UI_ISLAND_GAP_DESC => "settings.uiIslandGapDesc",
     // The window's backdrop, blur and opacity.
     WINDOW => "settings.window",
     WINDOW_BLUR => "settings.windowBlur",

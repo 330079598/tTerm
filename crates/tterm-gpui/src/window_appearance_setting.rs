@@ -7,17 +7,21 @@
 //! accepted the edit, so a refused write leaves the saved values alone and
 //! shows the writer's message.
 //!
-//! The Window group is shown only where the window system can blur the window
-//! behind it. macOS adds the blur radius, Windows the acrylic-or-mica material,
-//! and Linux hides the group because its compositor decides, matching
-//! `isWindowBlurSupported()` in `src/lib/uiPlatform.ts`.
+//! The Window group is shown on every platform that offers window blur. macOS
+//! adds the blur radius, Windows the acrylic-or-mica material, and Linux shows
+//! the shared blur switch and opacity so a synchronized blur can be turned off.
+//!
+//! Slider edits are coalesced while a write is in flight, so dragging a slider
+//! previews every value at once and always lands its final value on disk.
 
 use std::ops::RangeInclusive;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity};
 use tterm_core::config::AppConfig;
-use tterm_core::config::limits::{WINDOW_BLUR_RADIUS_RANGE, WINDOW_OPACITY_PERCENT_RANGE};
+use tterm_core::config::limits::{
+    UI_ISLAND_GAP_RANGE, WINDOW_BLUR_RADIUS_RANGE, WINDOW_OPACITY_PERCENT_RANGE,
+};
 use tterm_core::config::window_appearance_file::WindowAppearanceEdit;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::tokens::theme::Theme;
@@ -40,6 +44,8 @@ pub(crate) const UI_SCALE_RESET_ID: &str = "settings-appearance-ui-scale-reset";
 pub(crate) const UI_STYLE_ROW_ID: &str = "settings-appearance-ui-style";
 pub(crate) const UI_STYLE_CLASSIC_ID: &str = "settings-appearance-ui-style-classic";
 pub(crate) const UI_STYLE_ISLANDS_ID: &str = "settings-appearance-ui-style-islands";
+pub(crate) const UI_ISLAND_GAP_ROW_ID: &str = "settings-appearance-ui-island-gap";
+pub(crate) const UI_ISLAND_GAP_SLIDER_ID: &str = "settings-appearance-ui-island-gap-slider";
 /// The Window group and its blur, material, radius and opacity controls.
 pub(crate) const WINDOW_SECTION_ID: &str = "settings-appearance-window";
 pub(crate) const WINDOW_BLUR_ROW_ID: &str = "settings-appearance-window-blur";
@@ -80,6 +86,8 @@ struct WindowAppearanceValues {
     ui_scale_percent: u16,
     /// `"classic"`, or `"islands"` for each pane floating as a rounded card.
     ui_style: String,
+    /// The space around and between floating panes in the Islands layout.
+    ui_island_gap: u8,
     /// Whether what is behind the window is blurred.
     window_blur: bool,
     /// The Windows backdrop: `"acrylic"` or `"mica"`.
@@ -95,6 +103,7 @@ impl From<&AppConfig> for WindowAppearanceValues {
         Self {
             ui_scale_percent: config.ui_scale_percent,
             ui_style: config.ui_style.clone(),
+            ui_island_gap: config.ui_island_gap,
             window_blur: config.window_blur,
             window_blur_material: config.window_blur_material.clone(),
             window_blur_radius: config.window_blur_radius,
@@ -117,6 +126,10 @@ pub(crate) struct WindowAppearanceSetting {
     theme: Theme,
     platform: Platform,
     saving: bool,
+    /// The edit the current write is persisting, previewed until it lands.
+    in_flight: Option<WindowAppearanceEdit>,
+    /// The newest coalesced edit waiting for the in-flight write to finish.
+    pending: Option<WindowAppearanceEdit>,
     error: Option<String>,
 }
 
@@ -140,6 +153,8 @@ impl WindowAppearanceSetting {
             theme,
             platform: Platform::current(),
             saving: false,
+            in_flight: None,
+            pending: None,
             error: None,
         }
     }
@@ -177,6 +192,22 @@ impl WindowAppearanceSetting {
         self.save(
             WindowAppearanceEdit {
                 ui_style: Some(style.to_string()),
+                ..WindowAppearanceEdit::default()
+            },
+            cx,
+        );
+    }
+
+    /// Saves the islands gap the slider reports.
+    fn set_ui_island_gap(&mut self, gap: i32, cx: &mut Context<Self>) {
+        let saved = self.values(cx).ui_island_gap;
+        let gap = stepped_value(gap, UI_ISLAND_GAP_RANGE, saved);
+        if saved == gap {
+            return;
+        }
+        self.save(
+            WindowAppearanceEdit {
+                ui_island_gap: Some(gap),
                 ..WindowAppearanceEdit::default()
             },
             cx,
@@ -243,12 +274,23 @@ impl WindowAppearanceSetting {
         );
     }
 
-    /// Queues one edit and shows its result, then enables the controls again.
+    /// Queues one edit, coalescing it behind the write already in flight.
     fn save(&mut self, edit: WindowAppearanceEdit, cx: &mut Context<Self>) {
         if self.saving {
+            self.pending = Some(match self.pending.take() {
+                Some(pending) => merge_edit(pending, edit),
+                None => edit,
+            });
+            cx.notify();
             return;
         }
+        self.start_save(edit, cx);
+    }
+
+    /// Starts one write and keeps the edit visible while it is persisted.
+    fn start_save(&mut self, edit: WindowAppearanceEdit, cx: &mut Context<Self>) {
         self.saving = true;
+        self.in_flight = Some(edit.clone());
         self.error = None;
         cx.notify();
         let task = self
@@ -262,21 +304,31 @@ impl WindowAppearanceSetting {
     }
 
     fn finish_save(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
-        self.saving = false;
-        match result {
-            Ok(()) => self.error = None,
-            Err(message) => self.error = Some(message),
+        self.in_flight = None;
+        if let Some(next) = self.pending.take() {
+            self.start_save(next, cx);
+            return;
         }
+        self.saving = false;
+        self.error = result.err();
         cx.notify();
     }
 
+    /// The saved values overlaid with the in-flight and queued previews.
     fn values(&self, cx: &App) -> WindowAppearanceValues {
-        WindowAppearanceValues::from(self.config.read(cx).config())
+        let mut values = WindowAppearanceValues::from(self.config.read(cx).config());
+        if let Some(edit) = &self.in_flight {
+            apply_edit_to_values(&mut values, edit);
+        }
+        if let Some(edit) = &self.pending {
+            apply_edit_to_values(&mut values, edit);
+        }
+        values
     }
 
     /// The interface scale every label of the section follows.
     fn typography(&self, cx: &App) -> UiTypography {
-        UiTypography::for_scale(self.config.read(cx).config().ui_scale_percent)
+        UiTypography::for_scale(self.values(cx).ui_scale_percent)
     }
 
     fn text(&self, cx: &App, key: TranslationKey) -> String {
@@ -285,6 +337,66 @@ impl WindowAppearanceSetting {
             key.as_str().to_string()
         })
     }
+}
+
+/// Overlays the fields `edit` sets onto the values the controls render.
+fn apply_edit_to_values(values: &mut WindowAppearanceValues, edit: &WindowAppearanceEdit) {
+    if let Some(percent) = edit.ui_scale_percent {
+        values.ui_scale_percent = percent;
+    }
+    if let Some(style) = &edit.ui_style {
+        values.ui_style.clone_from(style);
+    }
+    if let Some(gap) = edit.ui_island_gap {
+        values.ui_island_gap = gap;
+    }
+    if let Some(blur) = edit.window_blur {
+        values.window_blur = blur;
+    }
+    if let Some(material) = &edit.window_blur_material {
+        values.window_blur_material.clone_from(material);
+    }
+    if let Some(radius) = edit.window_blur_radius {
+        values.window_blur_radius = radius;
+    }
+    if let Some(opacity) = edit.window_opacity_percent {
+        values.window_opacity_percent = opacity;
+    }
+}
+
+/// Coalesces `next` into `base`, keeping the latest value of every field.
+fn merge_edit(mut base: WindowAppearanceEdit, next: WindowAppearanceEdit) -> WindowAppearanceEdit {
+    if next.ui_scale_percent.is_some() {
+        base.ui_scale_percent = next.ui_scale_percent;
+    }
+    if next.ui_style.is_some() {
+        base.ui_style = next.ui_style;
+    }
+    if next.ui_island_gap.is_some() {
+        base.ui_island_gap = next.ui_island_gap;
+    }
+    if next.window_blur.is_some() {
+        base.window_blur = next.window_blur;
+    }
+    if next.window_blur_material.is_some() {
+        base.window_blur_material = next.window_blur_material;
+    }
+    if next.window_blur_radius.is_some() {
+        base.window_blur_radius = next.window_blur_radius;
+    }
+    if next.window_opacity_percent.is_some() {
+        base.window_opacity_percent = next.window_opacity_percent;
+    }
+    if next.pane_show_headers.is_some() {
+        base.pane_show_headers = next.pane_show_headers;
+    }
+    if next.pane_dim_inactive_percent.is_some() {
+        base.pane_dim_inactive_percent = next.pane_dim_inactive_percent;
+    }
+    if next.pane_templates.is_some() {
+        base.pane_templates = next.pane_templates;
+    }
+    base
 }
 
 /// Test access to the platform the section shows and to a pending write.
