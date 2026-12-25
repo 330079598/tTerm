@@ -367,6 +367,8 @@ pub fn spawn_local_pty(
     log_conpty_source();
 
     let cmd = build_terminal_command(shell_config)?;
+    #[cfg(target_os = "windows")]
+    restore_child_ctrl_c_handling();
     let child = pair
         .slave
         .spawn_command(cmd)
@@ -404,6 +406,22 @@ fn log_conpty_source() {
             );
         }
     });
+}
+
+/// Clears any inherited `CTRL_C_EVENT`-ignored flag before spawning a local
+/// Windows child into ConPTY.
+///
+/// On Windows, `SetConsoleCtrlHandler(NULL, TRUE)` is inherited across
+/// `CreateProcessW`. When tTerm (or a test runner) is started from a shell or
+/// launcher that ignores Ctrl+C—such as non-interactive MSYS2 / Git Bash—local
+/// shells spawned inside ConPTY inherit that flag and ignore `0x03`.
+#[cfg(target_os = "windows")]
+fn restore_child_ctrl_c_handling() {
+    use windows::Win32::System::Console::SetConsoleCtrlHandler;
+
+    // SAFETY: Passing `None` and `false` only clears this process's inherited
+    // ignore-Ctrl+C attribute so children spawned into ConPTY honor Ctrl+C.
+    let _ = unsafe { SetConsoleCtrlHandler(None, false) };
 }
 
 #[cfg(test)]
