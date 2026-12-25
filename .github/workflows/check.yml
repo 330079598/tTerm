@@ -67,10 +67,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Hosted macOS arm64 runners are often unavailable, so the macOS
-        # checks run on the Intel runner.
-        platform: [ubuntu-24.04, windows-latest, macos-15-intel]
+        # Run macOS checks natively on both Apple Silicon and Intel runners.
+        platform: [ubuntu-24.04, windows-latest, macos-15, macos-15-intel]
     runs-on: ${{ matrix.platform }}
+    # GitHub's hosted macOS arm64 pool can fail to acquire a runner during
+    # capacity crunches; keep macos-15-intel as the required macOS gate so a
+    # missing arm64 runner does not block the workflow.
+    continue-on-error: ${{ matrix.platform == 'macos-15' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -143,7 +146,7 @@ jobs:
       # macOS limits the number of PTYs. The window tests open local shells in
       # parallel, and a later open fails with ENXIO once that limit is reached.
       - name: Raise the macOS PTY limit
-        if: matrix.platform == 'macos-15-intel'
+        if: startsWith(matrix.platform, 'macos-')
         run: |
           sudo sysctl -w kern.tty.ptmx_max=999 || true
 
@@ -151,13 +154,22 @@ jobs:
       # (crates/tterm-terminal/tests/compatibility.rs) and sustained-memory
       # (crates/tterm-terminal/tests/sustained_memory_self_check.rs) tests on all
       # three platforms. The window tests open many PTYs and sockets in
-      # parallel, so the soft open-file limit is raised before they run.
+      # parallel, so the soft open-file limit is raised on Unix before they run.
       - name: Test
+        if: matrix.platform != 'windows-latest'
         shell: bash
         run: |
           ulimit -n 65536 || ulimit -n "$(ulimit -Hn)" || true
           ulimit -n
           cargo test --workspace
+
+      # Run the Windows suite from pwsh instead of Git Bash: non-interactive
+      # MSYS2 bash ignores CTRL_C_EVENT for child processes, and ulimit does
+      # not apply on Windows.
+      - name: Test (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: cargo test --workspace
 
       # RSA host keys and key files depend on which russh features are on, so
       # they are checked against a real OpenSSH server, which only this
@@ -175,7 +187,7 @@ jobs:
       # The server monitor's script has a section per system, which only the
       # system's own tools show working.
       - name: Test server monitoring and OS detection against a real sshd (Ubuntu and macOS)
-        if: matrix.platform == 'ubuntu-24.04' || matrix.platform == 'macos-15-intel'
+        if: matrix.platform == 'ubuntu-24.04' || startsWith(matrix.platform, 'macos-')
         shell: bash
         run: >-
           ulimit -n 65536 || ulimit -n "$(ulimit -Hn)" || true;
@@ -193,7 +205,7 @@ jobs:
 
       # macOS's own bash takes a path of its own in unix/start.sh.
       - name: Test shell integration with real shells (macOS only)
-        if: matrix.platform == 'macos-15-intel'
+        if: startsWith(matrix.platform, 'macos-')
         shell: bash
         run: >-
           ulimit -n 65536 || ulimit -n "$(ulimit -Hn)" || true;
