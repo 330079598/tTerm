@@ -551,7 +551,18 @@ fn input_and_ctrl_c_bypass_a_saturated_output_parser() {
             &interrupt_started,
             INTERRUPT_BUDGET
         ),
-        "Ctrl+C did not stop the flood within {INTERRUPT_BUDGET:?}"
+        "Ctrl+C did not stop the flood within {INTERRUPT_BUDGET:?}; \
+         [Process exited] anywhere in buffer: {}; last rows:\n{}",
+        model.buffer_text().contains("[Process exited]"),
+        {
+            let snapshot = model.snapshot();
+            let rows = snapshot.rows();
+            rows.iter()
+                .skip(rows.len().saturating_sub(6))
+                .map(|row| row.cells().iter().map(|cell| cell.ch).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
     );
     eprintln!(
         "P2-02 input latency: input={input_latency:?}, ctrl_c_write={interrupt_write:?}, \

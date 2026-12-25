@@ -115,20 +115,21 @@ pub fn create_pty_blocking(
         runtime_handle: runtime_handle.clone(),
     };
 
-    let (pid, initial_active) = spawn_initial_session(&tab, rows, cols).inspect_err(|_| {
-        tab.prompt_state
-            .cancel_session(&crate::prompts::SessionKey {
-                tab_id: tab_id.clone(),
-                session_nonce,
-            });
-    })?;
+    let (pid, initial_active, reader_done) =
+        spawn_initial_session(&tab, rows, cols).inspect_err(|_| {
+            tab.prompt_state
+                .cancel_session(&crate::prompts::SessionKey {
+                    tab_id: tab_id.clone(),
+                    session_nonce,
+                });
+        })?;
 
     {
         let mut guard = runtime_handle.block_on(active.lock());
         *guard = Some(initial_active);
     }
 
-    let supervisor = spawn_supervisor(tab, exit_rx, size.clone());
+    let supervisor = spawn_supervisor(tab, exit_rx, size.clone(), reader_done);
 
     let session = PtySession {
         pid,
@@ -149,12 +150,13 @@ pub fn create_pty_blocking(
 }
 
 /// Starts a tab's first connection attempt, returning the pid of its local
-/// shell (0 when there is none) and the live session.
+/// shell (0 when there is none), the live session, and the local reader's
+/// completion signal when there is one.
 fn spawn_initial_session(
     tab: &TabConnection,
     rows: u16,
     cols: u16,
-) -> Result<(u32, ActiveSession), String> {
+) -> Result<(u32, ActiveSession, Option<watch::Receiver<bool>>), String> {
     let channel = &tab.channel;
     match tab.plan.kind {
         crate::core::state::SessionKind::Terminal => {
@@ -181,7 +183,7 @@ fn spawn_initial_session(
                 &channel.tab_id,
                 channel.sink.clone(),
             );
-            crate::terminal::reader::spawn_reader_thread(
+            let reader_done = crate::terminal::reader::spawn_reader_thread(
                 reader,
                 channel.clone(),
                 tab.exit_tx.clone(),
@@ -200,17 +202,17 @@ fn spawn_initial_session(
                 tab.stop_rx.clone(),
             );
 
-            Ok((pid, ActiveSession::Local(pty)))
+            Ok((pid, ActiveSession::Local(pty), Some(reader_done)))
         }
         crate::core::state::SessionKind::Ssh => {
             let ssh = spawn_ssh_attempt(tab.clone(), rows, cols, ZmodemSettings::load());
 
-            Ok((0, ActiveSession::Ssh(ssh)))
+            Ok((0, ActiveSession::Ssh(ssh), None))
         }
         crate::core::state::SessionKind::Serial => {
             let serial = crate::serial::session::spawn_first_serial_attempt(tab)?;
 
-            Ok((0, ActiveSession::Serial(serial)))
+            Ok((0, ActiveSession::Serial(serial), None))
         }
     }
 }

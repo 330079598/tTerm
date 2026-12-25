@@ -8,7 +8,7 @@ use crate::zmodem::session::ZmodemSettings;
 use std::io::{Read, Write};
 use std::sync::PoisonError;
 use std::thread;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 /// Result of reading a PTY reader to end-of-stream.
 #[derive(Debug, PartialEq, Eq)]
@@ -93,6 +93,9 @@ pub fn reader_log(app: &LogContext, tab_id: &str) -> ReaderLog {
     Box::new(move |bytes| crate::session_log::record_output(&app, &tab_id, bytes))
 }
 
+/// Spawns the blocking reader thread and returns a receiver that flips to
+/// `true` once the reader has finished flushing all buffered output, so callers
+/// can delay the exit notice until the output queue is drained.
 pub fn spawn_reader_thread(
     reader: Box<dyn Read + Send>,
     channel: ChannelContext,
@@ -101,7 +104,8 @@ pub fn spawn_reader_thread(
     settings: ZmodemSettings,
     mut filter: Option<Box<dyn OutputFilter>>,
     log_output: ReaderLog,
-) {
+) -> watch::Receiver<bool> {
+    let (done_tx, done_rx) = watch::channel(false);
     thread::spawn(move || {
         let _task = channel.tasks.begin();
         // Shared between the deliver closure and the final flush: the sender
@@ -190,6 +194,9 @@ pub fn spawn_reader_thread(
             },
         );
 
+        // Signal after `run_pty_reader` returned so its `finish()` has already
+        // flushed the sender queue to the session sink.
+        let _ = done_tx.send(true);
         let _ = exit_tx.send(match outcome {
             ReaderOutcome::Terminated => crate::core::state::SessionExitSignal::Terminated,
             ReaderOutcome::Failed(reason) => crate::core::state::SessionExitSignal::Recoverable {
@@ -198,4 +205,5 @@ pub fn spawn_reader_thread(
             },
         });
     });
+    done_rx
 }

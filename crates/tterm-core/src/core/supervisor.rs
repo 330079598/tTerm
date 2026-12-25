@@ -21,6 +21,10 @@ const RECONNECT_MAX_DELAY_SECS: u64 = 30;
 /// proportional credit instead of an all-or-nothing reset — see
 /// `decayed_attempt`.
 const RECONNECT_STABLE_RESET: Duration = Duration::from_secs(60);
+/// Bounded wait for a local PTY reader to flush its output before the exit
+/// notice is reported. A leaked grandchild can hold the PTY handle open, so
+/// this must not block exit reporting forever.
+const LOCAL_READER_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Map the raw SSH task outcome onto the supervisor's exit taxonomy.
 pub(crate) fn map_ssh_exit_signal(result: SshExitSignal) -> SessionExitSignal {
@@ -260,12 +264,38 @@ impl SshBackoff {
     }
 }
 
+/// Waits for a local PTY reader to finish flushing buffered output before the
+/// exit notice is reported, so the notice cannot be interleaved in the middle
+/// of a flood whose trailing batches would scroll it out of the viewport.
+///
+/// Returns early when the tab stops or the reader is already done, and gives
+/// up after [`LOCAL_READER_DRAIN_TIMEOUT`] so a leaked grandchild holding the
+/// PTY handle open can never hang exit reporting.
+async fn wait_for_local_reader_drain(
+    reader_done: Option<&mut watch::Receiver<bool>>,
+    stop_rx: &mut watch::Receiver<bool>,
+) {
+    let Some(reader_done) = reader_done else {
+        return;
+    };
+    if *reader_done.borrow() || *stop_rx.borrow() {
+        return;
+    }
+    tokio::select! {
+        _ = reader_done.wait_for(|done| *done) => {}
+        _ = stop_rx.wait_for(|stopped| *stopped) => {}
+        _ = tokio::time::sleep(LOCAL_READER_DRAIN_TIMEOUT) => {}
+    }
+}
+
 /// Watches one tab's connection attempts and starts a new one, with backoff,
-/// after each recoverable drop.
+/// after each recoverable drop. `local_reader_done` lets a local PTY session
+/// delay its exit report until the reader has flushed buffered output.
 pub fn spawn_supervisor(
     tab: TabConnection,
     mut exit_rx: mpsc::UnboundedReceiver<SessionExitSignal>,
     size: Arc<super::state::AtomicTerminalSize>,
+    mut local_reader_done: Option<watch::Receiver<bool>>,
 ) -> tokio::task::JoinHandle<()> {
     let task_guard = tab.channel.tasks.begin();
     tab.runtime_handle.clone().spawn(async move {
@@ -294,6 +324,10 @@ pub fn spawn_supervisor(
                 _ => None,
             };
             let Some((reason, connected_duration)) = retry else {
+                wait_for_local_reader_drain(local_reader_done.as_mut(), &mut stop_rx).await;
+                if *stop_rx.borrow() {
+                    break;
+                }
                 report_exit(app, &channel, &signal);
                 break;
             };
@@ -335,8 +369,77 @@ pub fn spawn_supervisor(
 
 #[cfg(test)]
 mod tests {
-    use super::{RECONNECT_STABLE_RESET, decayed_attempt, equal_jitter, reconnect_nominal_secs};
-    use std::time::Duration;
+    use super::{
+        LOCAL_READER_DRAIN_TIMEOUT, RECONNECT_STABLE_RESET, decayed_attempt, equal_jitter,
+        reconnect_nominal_secs, wait_for_local_reader_drain,
+    };
+    use std::time::{Duration, Instant};
+    use tokio::sync::watch;
+
+    #[tokio::test]
+    async fn local_reader_drain_returns_immediately_when_done_or_absent() {
+        let (_stop_tx, mut stop_rx) = watch::channel(false);
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            wait_for_local_reader_drain(None, &mut stop_rx),
+        )
+        .await
+        .expect("a session without a local reader should not wait");
+
+        let (done_tx, mut done_rx) = watch::channel(false);
+        let _ = done_tx.send(true);
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            wait_for_local_reader_drain(Some(&mut done_rx), &mut stop_rx),
+        )
+        .await
+        .expect("a reader that already flushed should not wait");
+    }
+
+    #[tokio::test]
+    async fn local_reader_drain_waits_until_output_is_flushed() {
+        let (_stop_tx, mut stop_rx) = watch::channel(false);
+        let (done_tx, mut done_rx) = watch::channel(false);
+        let started = Instant::now();
+        let flusher = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = done_tx.send(true);
+        });
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            wait_for_local_reader_drain(Some(&mut done_rx), &mut stop_rx),
+        )
+        .await
+        .expect("the drain should return after the reader flushes");
+        assert!(
+            started.elapsed() >= Duration::from_millis(50),
+            "the drain returned before output flushing finished"
+        );
+        flusher.await.expect("flusher task completes");
+    }
+
+    #[tokio::test]
+    async fn local_reader_drain_stops_promptly_when_tab_stops() {
+        let (_done_tx, mut done_rx) = watch::channel(false);
+        let (stop_tx, mut stop_rx) = watch::channel(false);
+        let started = Instant::now();
+        let stopper = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = stop_tx.send(true);
+        });
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            wait_for_local_reader_drain(Some(&mut done_rx), &mut stop_rx),
+        )
+        .await
+        .expect("the drain should stop when the tab stops");
+        assert!(*stop_rx.borrow(), "the stop signal is observed");
+        assert!(
+            started.elapsed() < LOCAL_READER_DRAIN_TIMEOUT,
+            "the drain waited for its timeout instead of the stop signal"
+        );
+        stopper.await.expect("stopper task completes");
+    }
 
     #[test]
     fn decayed_attempt_is_untouched_after_an_immediate_drop() {
