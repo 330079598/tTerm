@@ -8,6 +8,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, MouseButton, TestAppContext, VisualTestContext};
 use tterm_core::config::AppConfig;
 use tterm_core::config::local_shells::LocalShell;
+use tterm_core::events::AppEvent;
+use tterm_core::events::terminal::{CwdPayload, TerminalEvent};
 use tterm_core::i18n::language::Language;
 use tterm_core::workspace::tab::{TabConnection, TerminalShellType};
 
@@ -28,6 +30,8 @@ fn drawn(visual: &mut VisualTestContext, selector: &'static str) -> bool {
 
 /// Clicks the element with `selector`, which must be on screen.
 fn click(visual: &mut VisualTestContext, selector: &'static str) {
+    visual.run_until_parked();
+    visual.update(|window, cx| window.render_frame(cx));
     let bounds = visual
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
@@ -384,6 +388,64 @@ fn a_failed_restart_after_a_shell_ran_keeps_the_ended_bar_and_its_error(cx: &mut
             assert_eq!(content.detail, error);
         },
     );
+}
+
+#[gpui_kit::test]
+fn a_late_cwd_report_after_a_local_exit_keeps_the_frozen_directory_and_bar(
+    cx: &mut TestAppContext,
+) {
+    let dir = temp_folder();
+    let dir_text = dir.to_string_lossy().into_owned();
+    with_workspace(
+        cx,
+        super::quiet_child(),
+        AppConfig::default(),
+        |root, visual, services| {
+            let nonce = scoped(visual, &root, 1).session_nonce();
+            dispatch(visual, &root, &services, 1, exit(None));
+            assert!(binding(visual, &root, 1).local_has_exited());
+            assert!(drawn(visual, EXITED_BAR_ID));
+            let before_content =
+                content_for(visual, &root, 1).expect("the ended alert has content");
+            let before_cwd = visual.update(|_, cx| {
+                root.read(cx)
+                    .tabs
+                    .get(1)
+                    .and_then(|tab| tab.saved.connection.clone())
+                    .and_then(|connection| connection.cwd.clone())
+            });
+
+            let late = AppEvent::Terminal(TerminalEvent::Cwd {
+                tab_id: "gpui-1".to_string(),
+                payload: CwdPayload {
+                    session_nonce: nonce,
+                    cwd: dir_text.clone(),
+                },
+            });
+            assert!(
+                !dispatch(visual, &root, &services, 1, late),
+                "a late Cwd event after a local exit is ignored"
+            );
+
+            let after_content = content_for(visual, &root, 1).expect("the ended alert has content");
+            let after_cwd = visual.update(|_, cx| {
+                root.read(cx)
+                    .tabs
+                    .get(1)
+                    .and_then(|tab| tab.saved.connection.clone())
+                    .and_then(|connection| connection.cwd.clone())
+            });
+            assert_eq!(
+                after_cwd, before_cwd,
+                "the exited tab's saved cwd stays frozen"
+            );
+            assert_eq!(
+                after_content.detail, before_content.detail,
+                "the ended bar keeps its detail after a late cwd report"
+            );
+        },
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

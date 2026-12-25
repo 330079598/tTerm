@@ -367,6 +367,12 @@ impl Prototype {
         if !current {
             return false;
         }
+        // Once a local shell has exited, its last directory is frozen so a
+        // late watcher tick cannot overwrite it or shift the ended-shell bar
+        // under the user's cursor.
+        if binding.local_has_exited() {
+            return false;
+        }
         if self.apply_local_cwd_report(tab_id, &payload.cwd, cx) {
             cx.notify();
         }
