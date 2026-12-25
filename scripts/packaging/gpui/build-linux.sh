@@ -28,7 +28,7 @@ Usage: scripts/packaging/gpui/build-linux.sh [options]
 
 Options:
   --arch x86_64           Target architecture (only x86_64 for now).
-  --version <ver>         Package version (default: package.json).
+  --version <ver>         Package version (default: crates/tterm-gpui/Cargo.toml).
   --channel <name>        production or gpui-dev (default: production).
   --stage-dir <dir>       Where the binary and the notices are staged.
   --out-dir <dir>         Where the packages are written.
@@ -164,7 +164,7 @@ case "$CHANNEL" in
 esac
 
 if [[ -z "${VERSION:-}" ]]; then
-  VERSION="$(node -p "require('./package.json').version")" || fail 'Could not read the version from package.json.'
+  VERSION="$(node scripts/packaging/gpui/app-version.mjs)" || fail 'Could not read the version from crates/tterm-gpui/Cargo.toml.'
 fi
 
 PACKAGER_BIN="${PACKAGER_BIN:-cargo-packager}"
@@ -374,7 +374,7 @@ sign_artifact() {
   [[ -f "$artifact" ]] || fail "Cannot sign the missing artifact $artifact."
   printf '[build-linux] Signing %s with the updater key.\n' "$(basename "$artifact")"
   # The key and its password come from the environment; never echo them.
-  pnpm tauri signer sign --app-version "$VERSION" "$artifact"
+  node scripts/packaging/gpui/sign-artifact.mjs --app-version "$VERSION" "$artifact"
 }
 
 if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" || -n "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then

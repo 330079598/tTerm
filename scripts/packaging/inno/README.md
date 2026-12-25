@@ -23,11 +23,8 @@ Set `ISCC` to the full path of `ISCC.exe` if it is installed somewhere else.
 From the repository root:
 
 ```powershell
-pnpm package:windows:inno
+pwsh -NoProfile -File scripts/packaging/inno/build-installer.ps1
 ```
-
-The script can also be invoked directly with
-`pwsh -NoProfile -File scripts/packaging/inno/build-installer.ps1`.
 
 | Option           | Effect                                                                   |
 | ---------------- | ------------------------------------------------------------------------ |

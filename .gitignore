@@ -2,7 +2,6 @@
 logs
 *.log
 npm-debug.log*
-pnpm-debug.log*
 
 node_modules
 dist
@@ -31,7 +30,6 @@ __pycache__/
 /target
 .codex
 .agents
-.pnpm-store/*
 
 # ConPTY binaries staged by scripts/prepare-conpty.ps1.
 /crates/tterm-gpui/resources/conpty/

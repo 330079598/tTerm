@@ -6,8 +6,8 @@
 #   scripts/migration/run-pi.sh CARD WORKTREE PROMPT_FILE [SESSION_ID]
 #
 # pi has no sandbox of its own, so it runs under a macOS Seatbelt profile:
-# writes are limited to the worktree, the repository's .git, cargo's and
-# pnpm's caches, pi's own state and the temporary directories, and the two
+# writes are limited to the worktree, the repository's .git, cargo's cache,
+# pi's own state and the temporary directories, and the two
 # data directories that hold stone's real connections cannot be read or
 # written at all. Everything else (network, processes, ptys) stays allowed,
 # so tests that need a pty run without asking for anything.
@@ -59,10 +59,8 @@ cat >"$profile" <<EOF
   (subpath "$cargo_home")
   (subpath "$home/.rustup")
   (subpath "$home/.pi")
-  (subpath "$home/Library/pnpm")
   (subpath "$home/Library/Caches")
   (subpath "$home/.cache")
-  (subpath "$home/.local/share/pnpm")
   (subpath "$home/.local/state")
   (subpath "$tmp")
   (subpath "/private/tmp")

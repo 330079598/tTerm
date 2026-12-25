@@ -8,8 +8,8 @@ coding agents alike, so read it before your first pull request.
 
 ## Prerequisites
 
-- Use the current Node.js LTS (as in CI).
-- Use pnpm 11, not npm or yarn.
+- Use the current Node.js LTS (as in CI). The repository scripts use plain
+  Node, with no package manager or npm dependencies.
 - Rust via rustup. `rust-toolchain.toml` pins the compiler, rustfmt and Clippy.
 - **Windows**: Microsoft C++ Build Tools.
 - **macOS**: Xcode Command Line Tools.
@@ -17,14 +17,14 @@ coding agents alike, so read it before your first pull request.
   `crates/tterm-gpui/README.md`; CI installs the same packages in
   `.github/workflows/check.yml`.
 
-The Tauri CLI is installed by `pnpm install`, but it is not the application
-build tool. It remains only for updater signing (`pnpm tauri signer sign`) and
-for regenerating the bundle icons (`pnpm icons:update`).
+The scripts have zero Node dependencies, so there is no install step. Updater
+signatures use the existing minisign key through
+`node scripts/packaging/gpui/sign-artifact.mjs`; see
+[the packaging README](./scripts/packaging/gpui/README.md) for the variables.
 
 ## Build and run
 
 ```bash
-pnpm install
 cargo run -p tterm-gpui
 ```
 
@@ -50,7 +50,7 @@ Every change must pass these. CI runs the first two in
 and macOS. The release measurements run from the release workflows.
 
 ```bash
-pnpm check:tokens && pnpm check:size && pnpm test
+node scripts/tokens/generate.mjs --check && node scripts/check-file-size.mjs && node --test scripts/migration/*.test.mjs scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 node scripts/perf/gpui-release-frame-budget.mjs
 ```
@@ -76,16 +76,14 @@ split a file that is already too big.
 ## Scripts
 
 ```bash
-pnpm test                # Script, migration, performance and release tooling tests
-pnpm check:size          # File size limits
-pnpm check:tokens        # tterm-ui constants match tokens.json
-pnpm tokens:generate     # Regenerate them from crates/tterm-ui/tokens.json
-pnpm themes:update       # Refresh the theme library from iTerm2-Color-Schemes
-pnpm icons:update        # Regenerate the app, mascot and bundle icons
-pnpm package:windows:inno  # Build the local Windows self-test installer
+node --test scripts/migration/*.test.mjs scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs  # Script, migration, performance and release tooling tests
+node scripts/check-file-size.mjs       # File size limits
+node scripts/tokens/generate.mjs --check  # tterm-ui constants match tokens.json
+node scripts/tokens/generate.mjs       # Regenerate them from crates/tterm-ui/tokens.json
+node scripts/update-themes.mjs         # Refresh the theme library from iTerm2-Color-Schemes
+node scripts/app-icon/build.mjs        # Regenerate the app, mascot and bundle icons
+pwsh -NoProfile -File scripts/packaging/inno/build-installer.ps1  # Build the local Windows self-test installer
 ```
-
-The Tauri CLI is used only by `pnpm icons:update` and the release signing step.
 
 ## How tTerm is built
 
@@ -105,8 +103,8 @@ password.
 - **UI**: Rust, GPUI through `gpui-kit`, `alacritty_terminal`, `tterm-terminal-view`
 - **Backend**: Rust, Tokio, `portable-pty`, `russh`, `russh-sftp`, SQLite
   (`rusqlite`), keyring, `aes-gcm`, `argon2`, `zeroize`
-- **Tooling**: Node.js LTS and pnpm 11 for scripts, `cargo-packager` 0.11.8
-  for release packaging
+- **Tooling**: Node.js LTS for scripts, `cargo-packager` 0.11.8 for release
+  packaging
 
 ### Project structure
 

@@ -23,8 +23,8 @@ provides `rpmbuild` and is already installed by the release workflow and the
 Linux dependency command below.
 
 The scripts also need Node (for `packager-config.mjs`, `rpm.mjs`, the notice
-generator and `pnpm tauri signer sign`), so run
-`pnpm install --frozen-lockfile` once in the checkout.
+generator and `sign-artifact.mjs`). The packaging helpers have zero Node
+dependencies, so no install step is needed.
 
 ## Build locally
 
@@ -56,7 +56,7 @@ Common options are `--stage-dir` / `-StageDir`, `--out-dir` / `-OutDir`,
 `--packager-bin` / `-PackagerBin`, and `--skip-build` / `-SkipBuild`, which
 packages the binary that is already built or staged. The Linux script also
 takes `--skip-rpm`, `--rpmbuild-bin` and `--rpm-release`. The default version
-is the one in `package.json`; the default channel is `production`.
+is the one in `crates/tterm-gpui/Cargo.toml`; the default channel is `production`.
 
 Every build script builds the `dist` profile, which is `release` with
 incremental compilation, and injects `TTERM_APP_VERSION` and
@@ -140,8 +140,9 @@ the password when the key has one:
 - `TAURI_SIGNING_PRIVATE_KEY_PATH`: a path to the key file.
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: the key password.
 
-The scripts call `pnpm tauri signer sign --app-version <version> <artifact>` and
-write `<artifact>.sig` next to every updater artifact: the macOS
+The scripts call `node scripts/packaging/gpui/sign-artifact.mjs --app-version
+<version> <artifact>` and write `<artifact>.sig` next to every updater
+artifact: the macOS
 `.app.tar.gz`, the Windows NSIS installer, and the Linux AppImage, deb and RPM.
 Neither the key nor the password is ever printed. When neither key variable is
 set, signing is skipped with a log line so a local build can finish without
@@ -249,12 +250,12 @@ on the `github-pages` branch from the release assets. The Tauri `stable` and
 
 `.github/workflows/release-main.yml` is the formal `stable` GPUI release. It
 runs on stable `v*` tags (excluding `v*-*` prerelease tags) or by manual
-dispatch, checks that `package.json` and `crates/tterm-gpui/Cargo.toml` share a
-stable version, generates release notes, publishes the non-prerelease GitHub
-Release and writes `update/stable/latest.json` on `github-pages`.
+dispatch, reads the stable version from `crates/tterm-gpui/Cargo.toml`,
+generates release notes, publishes the non-prerelease GitHub Release and writes
+`update/stable/latest.json` on `github-pages`.
 
 `.github/workflows/release-dev-beta.yml` is the formal `beta-dev` GPUI
 prerelease workflow. Pushes to `dev-beta` or manual dispatch compute the next
-`v<base>-beta.<n>` tag from the package version, generate release notes, publish
-a prerelease and write both `update/beta-dev/latest.json` and
-`beta-dev/latest.json` on `github-pages`.
+`v<base>-beta.<n>` tag from `crates/tterm-gpui/Cargo.toml`, generate
+release notes, publish a prerelease and write both
+`update/beta-dev/latest.json` and `beta-dev/latest.json` on `github-pages`.

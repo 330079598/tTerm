@@ -43,6 +43,7 @@ jobs:
       - name: Test
         run: >-
           node --test scripts/migration/*.test.mjs scripts/perf/*.test.mjs
+          scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs
           .github/scripts/*.test.mjs
 
   rust-fmt:

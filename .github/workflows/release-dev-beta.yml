@@ -48,36 +48,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          VERSION="$(node -p "require('./package.json').version")"
-          CARGO_VERSION="$(node -e '
-          const fs = require("node:fs")
-          const lines = fs
-            .readFileSync("crates/tterm-gpui/Cargo.toml", "utf8")
-            .split(/\r?\n/)
-          let inPackage = false
-          let version = null
-          for (const line of lines) {
-            if (/^\s*\[[^\]]+\]\s*$/.test(line)) {
-              inPackage = line.trim() === "[package]"
-              continue
-            }
-            if (inPackage) {
-              const match = line.match(/^version\s*=\s*"([^"]+)"/)
-              if (match) {
-                version = match[1]
-                break
-              }
-            }
-          }
-          if (!version) throw new Error("Missing [package] version in crates/tterm-gpui/Cargo.toml")
-          process.stdout.write(version)
-          ')"
-          if [ "$VERSION" != "$CARGO_VERSION" ]; then
-            echo "package.json version $VERSION does not match crates/tterm-gpui/Cargo.toml version $CARGO_VERSION." >&2
-            exit 1
-          fi
-
-          BETA_BASE="$(node -p "const version = require('./package.json').version; const match = /^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-[0-9A-Za-z.-]+)?$/.exec(version); if (!match) throw new Error('Invalid package version'); [match[1], match[2], Number(match[3]) + 1].join('.')")"
+          VERSION="$(node scripts/packaging/gpui/app-version.mjs)"
+          BETA_BASE="$(node scripts/packaging/gpui/app-version.mjs --next-patch)"
 
           LATEST_BETA="$(
             git ls-remote --refs --tags origin "v${BETA_BASE}-beta.*" |
@@ -212,17 +184,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 11
-
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
           node-version: lts/*
-          cache: "pnpm"
-          cache-dependency-path: pnpm-lock.yaml
 
       - name: Install Rust
         run: rustup show
@@ -294,9 +259,6 @@ jobs:
           } catch {
             Write-Host "Windows Defender exclusion was not applied: $_"
           }
-
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
 
       # cargo-packager 0.11.8 has no published prebuilt binaries, and
       # `cargo install` rebuilds it from source whenever the Rust cache misses.

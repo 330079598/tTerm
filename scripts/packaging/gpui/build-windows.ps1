@@ -29,9 +29,9 @@ $RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).ProviderPa
 Set-Location $RepositoryRoot
 
 if (-not $Version) {
-    $Version = (node -p "require('./package.json').version")
-    if ($LASTEXITCODE -ne 0) { throw 'Could not read the version from package.json.' }
-    $Version = $Version.Trim()
+    $Version = (& node scripts/packaging/gpui/app-version.mjs)
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the version from crates/tterm-gpui/Cargo.toml.' }
+    $Version = ($Version | Out-String).Trim()
 }
 
 if ($RequireSigning -and -not ($env:TAURI_SIGNING_PRIVATE_KEY -or $env:TAURI_SIGNING_PRIVATE_KEY_PATH)) {
@@ -217,7 +217,7 @@ if (-not (Test-Path -LiteralPath $Installer -PathType Leaf) -or
 if ($env:TAURI_SIGNING_PRIVATE_KEY -or $env:TAURI_SIGNING_PRIVATE_KEY_PATH) {
     Write-Host "[build-windows] Signing $ExpectedInstallerName with the updater key."
     # The key and its password come from the environment; never echo them.
-    pnpm tauri signer sign --app-version $Version $Installer
+    & node scripts/packaging/gpui/sign-artifact.mjs --app-version $Version $Installer
     if ($LASTEXITCODE -ne 0) { throw 'Updater signing failed.' }
     if (-not (Test-Path -LiteralPath "$Installer.sig")) {
         throw "The updater signature $Installer.sig was not written."

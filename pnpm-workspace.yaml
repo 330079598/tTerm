@@ -1,4 +1,0 @@
-# pnpm 11 runs no dependency build scripts unless they are listed under
-# allowBuilds. The GPUI branch keeps only @tauri-apps/cli as a dev dependency,
-# which ships prebuilt binaries and needs no build script, so nothing is
-# listed here.

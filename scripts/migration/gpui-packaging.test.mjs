@@ -117,9 +117,8 @@ test("production and gpui-dev never share a name or identifier", () => {
 })
 
 test("channel identities keep the production and P0-26 development values", () => {
-  const packageJson = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"))
-
-  assert.equal(CHANNELS.production.name, packageJson.name)
+  assert.equal(CHANNELS.production.name, "tterm")
+  assert.ok(!existsSync(join(ROOT, "package.json")))
   assert.equal(CHANNELS.production.productName, "tTerm")
   assert.equal(CHANNELS.production.identifier, "com.stone.tTerm")
   assert.equal(CHANNELS.production.mainBinary, "tTerm")
@@ -1865,6 +1864,26 @@ test("every release workflow installs libudev-dev and pins cargo-packager 0.11.8
   }
 })
 
+test("release workflows and packaging scripts sign artifacts with Node instead of pnpm", () => {
+  for (const name of ["release-gpui.yml", "release-main.yml", "release-dev-beta.yml"]) {
+    const source = readFileSync(join(ROOT, ".github", "workflows", name), "utf8")
+    assert.ok(!source.includes("pnpm/action-setup"), `${name} installs pnpm`)
+    assert.ok(!source.includes("pnpm install"), `${name} runs pnpm install`)
+    assert.ok(source.includes("actions/setup-node@v6"), `${name} sets up Node`)
+    assert.match(source, /node-version: lts\/\*/, `${name} pins Node lts/*`)
+  }
+
+  for (const name of ["build-macos.sh", "build-linux.sh", "build-windows.ps1"]) {
+    const source = readFileSync(join(PACKAGING_DIR, name), "utf8")
+    assert.ok(
+      source.includes("node scripts/packaging/gpui/sign-artifact.mjs"),
+      `${name} calls sign-artifact.mjs`
+    )
+    assert.ok(!source.includes("pnpm tauri signer"), `${name} still calls pnpm tauri signer`)
+    assert.ok(!source.includes("pnpm"), `${name} still references pnpm`)
+  }
+})
+
 test("release-main publishes stable releases and the stable updater manifest", () => {
   const source = readFileSync(
     join(ROOT, ".github", "workflows", "release-main.yml"),
@@ -1874,9 +1893,8 @@ test("release-main publishes stable releases and the stable updater manifest", (
   assert.match(source, /tags: \['v\*', '!v\*-\*'\]/)
   assert.match(source, /workflow_dispatch:[\s\S]*?dry_run:[\s\S]*?default: true/)
   assert.match(source, /group: release-production/)
-  assert.ok(source.includes("crates/tterm-gpui/Cargo.toml"))
-  assert.ok(source.includes("package.json"))
-  assert.match(source, /PACKAGE_VERSION[\s\S]*CARGO_VERSION/)
+  assert.ok(source.includes("scripts/packaging/gpui/app-version.mjs"))
+  assert.ok(!source.includes("package.json"))
   assert.ok(source.includes("git merge-base --is-ancestor"))
   assert.ok(source.includes(".github/scripts/generate-release-notes.mjs"))
   assert.match(source, /--prerelease=false/)
@@ -1895,8 +1913,8 @@ test("release-dev-beta computes the next beta tag and publishes both beta-dev ma
   assert.match(source, /branches: \['dev-beta'\]/)
   assert.match(source, /workflow_dispatch:[\s\S]*?dry_run:[\s\S]*?default: true/)
   assert.match(source, /group: release-dev-beta/)
-  assert.ok(source.includes("crates/tterm-gpui/Cargo.toml"))
-  assert.ok(source.includes("package.json"))
+  assert.ok(source.includes("scripts/packaging/gpui/app-version.mjs"))
+  assert.ok(!source.includes("package.json"))
   assert.match(source, /git ls-remote --refs --tags origin "v\$\{BETA_BASE\}-beta\.\*"/)
   assert.ok(source.includes('BETA_VERSION="${BETA_BASE}-beta.$(( ${LATEST_BETA:-0} + 1 ))"'))
   assert.ok(source.includes("git merge-base --is-ancestor"))

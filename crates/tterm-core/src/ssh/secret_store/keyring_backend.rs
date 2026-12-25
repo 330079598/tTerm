@@ -20,8 +20,9 @@ const PROBE_ACCOUNT: &str = "__probe__";
 const PROBE_SECRET: &str = "tterm-keyring-probe";
 
 /// The service for an app identifier. Builds with another identifier, such
-/// as `pnpm tauri:dev`, keep their own items: they have their own database,
-/// and sharing the data key item would let each one replace the other's.
+/// as the GPUI dev bundle's, keep their own items: they have their own
+/// database, and sharing the data key item would let each one replace the
+/// other's.
 fn service_for(identifier: &str) -> String {
     if identifier == APP_IDENTIFIER {
         SERVICE_NAME.to_string()

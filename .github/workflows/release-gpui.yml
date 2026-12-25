@@ -69,11 +69,11 @@ jobs:
           version="$INPUT_VERSION"
           if [ -z "$version" ]; then
             if [ "$INPUT_CHANNEL" = "gpui-dev" ]; then
-              # The dev candidate keeps the package version and only gets the
+              # The dev candidate keeps the app version and only gets the
               # isolated tag and identity.
-              base="$(node -p "require('./package.json').version.split('-')[0]")"
+              base="$(node scripts/packaging/gpui/app-version.mjs --base)"
             else
-              base="$(node -p "const parts = require('./package.json').version.split('-')[0].split('.').map(Number); if (parts.length !== 3 || parts.some(Number.isNaN)) throw new Error('Invalid package version'); [parts[0], parts[1], parts[2] + 1].join('.')")"
+              base="$(node scripts/packaging/gpui/app-version.mjs --next-patch)"
             fi
             latest="$(
               git ls-remote --refs --tags origin "v${base}-gpui-beta.*" |
@@ -205,17 +205,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 11
-
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
           node-version: lts/*
-          cache: "pnpm"
-          cache-dependency-path: pnpm-lock.yaml
 
       - name: Install Rust
         run: rustup show
@@ -287,9 +280,6 @@ jobs:
           } catch {
             Write-Host "Windows Defender exclusion was not applied: $_"
           }
-
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
 
       # cargo-packager 0.11.8 has no published prebuilt binaries, and
       # `cargo install` rebuilds it from source whenever the Rust cache misses.

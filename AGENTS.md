@@ -14,7 +14,8 @@ tTerm is a native desktop SSH terminal written in Rust and drawn with GPUI.
 - `crates/tterm-ui/`: the widgets the interface draws with, and the design tokens it draws from.
 - `crates/tterm-terminal/` and `crates/tterm-terminal-view/`: the framework-free terminal model and its GPUI input encoders.
 - `crates/tterm-platform/`: native platform capabilities behind traits the interface injects.
-- Use pnpm, never npm or yarn. Run every `cargo` command from the repository root;
+- The repository scripts use plain Node (no package manager or npm dependencies).
+  Run every `cargo` command from the repository root;
   the workspace holds `crates/*`, so pass `--workspace` to commands that take a
   package selection.
 
@@ -26,7 +27,7 @@ Windows and macOS. The last command is the release measurement: CI runs it
 from the release workflows, not from a `dev` or `main` push.
 
 ```sh
-pnpm check:tokens && pnpm check:size && pnpm test
+node scripts/tokens/generate.mjs --check && node scripts/check-file-size.mjs && node --test scripts/migration/*.test.mjs scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 node scripts/perf/gpui-release-frame-budget.mjs
 ```
@@ -69,7 +70,7 @@ enforced. Test files and generated files are exempt.
 
 | What | Limit | Enforced by |
 | --- | --- | --- |
-| `.rs` file | 800 lines | `pnpm check:size` |
+| `.rs` file | 800 lines | `node scripts/check-file-size.mjs` |
 | Rust function | 150 lines | clippy `too_many_lines` (threshold in `clippy.toml` at the repository root) |
 | Rust function arguments | 7 | clippy `too_many_arguments` |
 
@@ -107,7 +108,7 @@ separate commit.
   `tunnel`, `backup`, `sync`, `profiles`, `terminal`, and so on.
 - `crates/tterm-ui/` holds the shared widgets. `src/tokens/palette.rs` and
   `src/tokens/type_scale.rs` are generated from `tokens.json` by
-  `pnpm tokens:generate`; change the JSON, never the Rust.
+  `node scripts/tokens/generate.mjs`; change the JSON, never the Rust.
 - `crates/tterm-platform/` holds the native capabilities behind traits, so a
   caller can inject a test double.
 - Logic that has nothing to do with drawing belongs in `tterm-core`, so it can be
