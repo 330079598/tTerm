@@ -55,6 +55,8 @@ pub struct TabAppearanceEdit {
     /// Whether the active tab shows the horizontal indicator bar along its top
     /// edge.
     pub tab_active_indicator: Option<bool>,
+    /// Visual style for tabs in the title bar: `"cards"` or `"floating"`.
+    pub tab_style: Option<String>,
     /// Whether a tab shows its shell's or host's icon in front of its title.
     pub tab_icons_enabled: Option<bool>,
     /// Whether a tab shows the logo of the AI agent running in it, in place of
@@ -79,6 +81,11 @@ impl TabAppearanceEdit {
             .as_deref()
             .map(normalize_tab_width_mode)
             .transpose()?;
+        let tab_style = self
+            .tab_style
+            .as_deref()
+            .map(normalize_tab_style)
+            .transpose()?;
         let shells = tab_icons::checked_choices(self.tab_icons_shells.as_ref())?;
         let indicator = self
             .tab_agent_indicator
@@ -96,6 +103,9 @@ impl TabAppearanceEdit {
         }
         if let Some(active_indicator) = self.tab_active_indicator {
             config.tab_active_indicator = active_indicator;
+        }
+        if let Some(style) = tab_style {
+            config.tab_style = style.to_owned();
         }
         tab_icons::apply_to_config(
             config,
@@ -117,6 +127,11 @@ impl TabAppearanceEdit {
             .as_deref()
             .map(normalize_tab_width_mode)
             .transpose()?;
+        let tab_style = self
+            .tab_style
+            .as_deref()
+            .map(normalize_tab_style)
+            .transpose()?;
         if let Some(mode) = width_mode {
             insert(fields, "tab_width_mode", mode)?;
         }
@@ -132,6 +147,9 @@ impl TabAppearanceEdit {
         }
         if let Some(active_indicator) = self.tab_active_indicator {
             insert(fields, "tab_active_indicator", &active_indicator)?;
+        }
+        if let Some(style) = tab_style {
+            insert(fields, "tab_style", style)?;
         }
         let shells = tab_icons::checked_choices(self.tab_icons_shells.as_ref())?;
         tab_icons::write_fields(fields, self, &shells)?;
@@ -207,6 +225,17 @@ fn normalize_tab_width_mode(value: &str) -> Result<&'static str, String> {
         "standard" => Ok("standard"),
         _ => Err(format!(
             "The tab width mode '{value}' is not 'adaptive' or 'standard'; choose one of them."
+        )),
+    }
+}
+
+/// The stored tab style for `value`, or an error naming the two choices.
+fn normalize_tab_style(value: &str) -> Result<&'static str, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "cards" => Ok("cards"),
+        "floating" => Ok("floating"),
+        _ => Err(format!(
+            "The tab style '{value}' is not 'cards' or 'floating'; choose one of them."
         )),
     }
 }

@@ -64,7 +64,9 @@ pub(crate) const STANDARD_WIDTH_INPUT_ID: &str = "settings-tab-standard-width-in
 pub(crate) const TOOLTIP_SECTION_ID: &str = "settings-tab-hover-tooltip";
 pub(crate) const TOOLTIP_ROW_ID: &str = "settings-tab-hover-tooltip-row";
 pub(crate) const TOOLTIP_SWITCH_ID: &str = "settings-tab-hover-tooltip-switch";
-pub(crate) const ACTIVE_INDICATOR_SECTION_ID: &str = "settings-tab-active-indicator";
+pub(crate) const STYLE_SECTION_ID: &str = "settings-tab-style";
+pub(crate) const STYLE_CARDS_ID: &str = "settings-tab-style-cards";
+pub(crate) const STYLE_FLOATING_ID: &str = "settings-tab-style-floating";
 pub(crate) const ACTIVE_INDICATOR_ROW_ID: &str = "settings-tab-active-indicator-row";
 pub(crate) const ACTIVE_INDICATOR_SWITCH_ID: &str = "settings-tab-active-indicator-switch";
 pub(crate) const ICONS_SECTION_ID: &str = "settings-tab-icons";
@@ -94,6 +96,9 @@ pub(crate) const AGENT_WAITING_COLOR_ID: &str = "settings-agent-waiting-color";
 /// The stored width mode that gives every tab the same width.
 const STANDARD_WIDTH_MODE: &str = "standard";
 
+/// The stored tab style that blends inactive tabs into the title bar.
+const FLOATING_TAB_STYLE: &str = "floating";
+
 /// The style id of the crab, the one style that keeps its own colours.
 const CRAB: &str = "crab";
 
@@ -114,6 +119,8 @@ struct TabAppearanceValues {
     /// Whether the active tab shows the horizontal indicator bar along its top
     /// edge.
     active_indicator: bool,
+    /// Visual style of tabs in the title bar: `"cards"` or `"floating"`.
+    tab_style: String,
     /// Whether a tab shows an icon, whether it shows an agent's logo, and the
     /// look chosen for each shell.
     icons: TabIconConfig,
@@ -128,6 +135,7 @@ impl From<&AppConfig> for TabAppearanceValues {
             standard_width: config.tab_standard_width,
             hover_tooltip: config.tab_hover_tooltip,
             active_indicator: config.tab_active_indicator,
+            tab_style: config.tab_style.clone(),
             icons: config.tab_icons.clone(),
             agent: config.tab_agent_indicator.clone(),
         }
@@ -184,6 +192,7 @@ pub(crate) struct TabAppearanceSetting {
     _width_observer: Option<Subscription>,
     width_mode_focus: FocusHandle,
     tooltip_show_focus: FocusHandle,
+    tab_style_focus: FocusHandle,
     active_indicator_show_focus: FocusHandle,
     icons_show_focus: FocusHandle,
     icons_agents_focus: FocusHandle,
@@ -236,6 +245,7 @@ impl TabAppearanceSetting {
             _width_observer: None,
             width_mode_focus: cx.focus_handle(),
             tooltip_show_focus: cx.focus_handle(),
+            tab_style_focus: cx.focus_handle(),
             active_indicator_show_focus: cx.focus_handle(),
             icons_show_focus: cx.focus_handle(),
             icons_agents_focus: cx.focus_handle(),
@@ -379,10 +389,8 @@ impl TabAppearanceSetting {
                 keys::tab_appearance::TAB_HOVER_TOOLTIP_SHOW,
                 &self.tooltip_show_focus,
             ),
-            (
-                keys::tab_appearance::TAB_ACTIVE_INDICATOR,
-                &self.active_indicator_show_focus,
-            ),
+            (keys::tab_appearance::TAB_STYLE, &self.tab_style_focus),
+            (keys::tab_appearance::TAB_STYLE_MODE, &self.tab_style_focus),
             (
                 keys::tab_appearance::TAB_ACTIVE_INDICATOR_SHOW,
                 &self.active_indicator_show_focus,
@@ -502,6 +510,20 @@ impl TabAppearanceSetting {
         self.save(
             TabAppearanceEdit {
                 tab_active_indicator: Some(enabled),
+                ..TabAppearanceEdit::default()
+            },
+            cx,
+        );
+    }
+
+    /// Saves the tab card style the user chose (`"cards"` or `"floating"`).
+    pub(crate) fn set_tab_style(&mut self, style: &'static str, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.save(
+            TabAppearanceEdit {
+                tab_style: Some(style.to_string()),
                 ..TabAppearanceEdit::default()
             },
             cx,

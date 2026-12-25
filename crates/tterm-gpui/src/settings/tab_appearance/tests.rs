@@ -351,9 +351,25 @@ fn toggling_the_active_indicator_switch_persists_both_values(cx: &mut TestAppCon
         "the active indicator switch is on the page"
     );
     assert!(
-        shown(visual, ACTIVE_INDICATOR_SECTION_ID),
-        "the active indicator group is on the page"
+        shown(visual, STYLE_SECTION_ID),
+        "the tab style group is on the page"
     );
+    assert!(
+        shown(visual, STYLE_CARDS_ID) && shown(visual, STYLE_FLOATING_ID),
+        "both tab style choices are on the page"
+    );
+
+    click_and_wait(visual, &setting, STYLE_FLOATING_ID);
+    visual.update(|_, cx| {
+        assert_eq!(
+            setting.read(cx).config.read(cx).config().tab_style,
+            "floating"
+        );
+    });
+    click_and_wait(visual, &setting, STYLE_CARDS_ID);
+    visual.update(|_, cx| {
+        assert_eq!(setting.read(cx).config.read(cx).config().tab_style, "cards");
+    });
 
     click_and_wait(visual, &setting, ACTIVE_INDICATOR_SWITCH_ID);
     visual.update(|_, cx| {
@@ -384,9 +400,11 @@ fn toggling_the_active_indicator_switch_persists_both_values(cx: &mut TestAppCon
     });
 
     let edits = writes.lock().expect("tab appearance writes");
-    assert_eq!(edits.len(), 2);
-    assert_eq!(edits[0].tab_active_indicator, Some(false));
-    assert_eq!(edits[1].tab_active_indicator, Some(true));
+    assert_eq!(edits.len(), 4);
+    assert_eq!(edits[0].tab_style.as_deref(), Some("floating"));
+    assert_eq!(edits[1].tab_style.as_deref(), Some("cards"));
+    assert_eq!(edits[2].tab_active_indicator, Some(false));
+    assert_eq!(edits[3].tab_active_indicator, Some(true));
 }
 
 #[gpui_kit::test]
@@ -808,20 +826,30 @@ fn search_results_focus_the_active_indicator_switch(cx: &mut TestAppContext) {
 
     visual.update(|window, cx| {
         setting.update(cx, |setting, cx| {
-            for key in [
-                keys::tab_appearance::TAB_ACTIVE_INDICATOR,
-                keys::tab_appearance::TAB_ACTIVE_INDICATOR_SHOW,
+            for (key, expected) in [
+                (
+                    keys::tab_appearance::TAB_STYLE,
+                    setting.tab_style_focus.clone(),
+                ),
+                (
+                    keys::tab_appearance::TAB_STYLE_MODE,
+                    setting.tab_style_focus.clone(),
+                ),
+                (
+                    keys::tab_appearance::TAB_ACTIVE_INDICATOR_SHOW,
+                    setting.active_indicator_show_focus.clone(),
+                ),
             ] {
                 let title = setting.text(cx, key);
                 assert!(
                     setting.focus_search_result(&title, window, cx),
-                    "{} must focus the active indicator switch",
+                    "{} must focus its tab style control",
                     key.as_str()
                 );
                 assert_eq!(
                     window.focused(cx),
-                    Some(setting.active_indicator_show_focus.clone()),
-                    "{} must focus the switch it names",
+                    Some(expected),
+                    "{} must focus the control it names",
                     key.as_str()
                 );
             }

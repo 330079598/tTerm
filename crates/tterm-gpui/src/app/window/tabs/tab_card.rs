@@ -7,7 +7,7 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Div, ElementId, FontWeight, MouseButton, Role, Stateful,
+    AnyElement, Div, ElementId, FontWeight, Hsla, MouseButton, Role, Stateful,
     StatefulInteractiveElement, Window, div, px,
 };
 use tterm_core::i18n::keys;
@@ -19,6 +19,80 @@ use tterm_ui::tokens::ui_scale::UiTypography;
 
 use crate::app::window::remote::remote_editor_tabs::FrontTab;
 use crate::app::window::{Locale, Prototype, WindowTab};
+
+/// How tabs sit in the title bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app::window) enum TabCardStyle {
+    /// Every tab has its own card fill, separating tabs from each other.
+    Cards,
+    /// Inactive tabs blend into the title bar while the active tab keeps its
+    /// card fill.
+    Floating,
+}
+
+impl TabCardStyle {
+    /// Parses the stored `tab_style` configuration string.
+    pub(in crate::app::window) fn from_config(value: &str) -> Self {
+        if value == "floating" {
+            Self::Floating
+        } else {
+            Self::Cards
+        }
+    }
+}
+
+/// The visual tokens one tab card uses for its active or inactive state.
+///
+/// The active tab keeps its original `tab_active` fill without extra borders or
+/// shadows. `Cards` gives inactive tabs their `tab_background` fill; `Floating`
+/// blends inactive tabs transparently into the title bar with dimmed text.
+pub(in crate::app::window) struct TabCardChrome {
+    pub(in crate::app::window) background: Hsla,
+    pub(in crate::app::window) foreground: Hsla,
+    pub(in crate::app::window) hover_background: Hsla,
+    pub(in crate::app::window) hover_foreground: Hsla,
+    pub(in crate::app::window) number_opacity: f32,
+}
+
+/// Resolves the active or inactive chrome for a tab card in `theme`.
+pub(in crate::app::window) fn tab_card_chrome(
+    theme: Theme,
+    style: TabCardStyle,
+    active: bool,
+    tab_alpha: f32,
+) -> TabCardChrome {
+    let colors = theme.colors;
+    let (background, foreground, number_opacity, hover_foreground) = if active {
+        (
+            hsla(colors.tab_active, tab_alpha),
+            hsla(colors.foreground, 1.),
+            0.72,
+            hsla(colors.foreground, 1.),
+        )
+    } else {
+        match style {
+            TabCardStyle::Cards => (
+                hsla(colors.tab_background, tab_alpha),
+                hsla(colors.foreground, 0.8),
+                0.55,
+                hsla(colors.foreground, 0.8),
+            ),
+            TabCardStyle::Floating => (
+                gpui_kit::transparent_black(),
+                hsla(colors.foreground, 0.56),
+                0.42,
+                hsla(colors.foreground, 0.88),
+            ),
+        }
+    };
+    TabCardChrome {
+        background,
+        foreground,
+        hover_background: hsla(colors.tab_hover, tab_alpha),
+        hover_foreground,
+        number_opacity,
+    }
+}
 
 /// Adaptive tabs measure the full title. A fixed card lets it shrink to an ellipsis.
 pub(in crate::app::window) fn session_title(
@@ -224,6 +298,8 @@ pub(in crate::app::window) struct PageTabSpec {
     pub active: bool,
     /// Whether the active card paints the top horizontal indicator bar.
     pub show_active_indicator: bool,
+    /// Whether inactive tabs render as separate cards or blend into the bar.
+    pub style: TabCardStyle,
     /// The fixed width when the tab bar uses the standard width mode.
     pub width: Option<u16>,
     /// The Lucide icon the page shows.
@@ -242,11 +318,11 @@ pub(in crate::app::window) fn page_tab_card(
     theme: Theme,
     tab_alpha: f32,
 ) -> Stateful<Div> {
-    let colors = theme.colors;
+    let chrome = tab_card_chrome(theme, spec.style, spec.active, tab_alpha);
     let flash = spec.flash;
     let title_selector = format!("tab-card-title-{}-{}", spec.id, spec.label);
     let number_selector = format!("tab-card-number-{}-{}", spec.number, spec.id);
-    let foreground = hsla(colors.foreground, if spec.active { 1. } else { 0.8 });
+    let foreground = chrome.foreground;
     div()
         .id(spec.id)
         .debug_selector(move || spec.id.to_string())
@@ -268,16 +344,13 @@ pub(in crate::app::window) fn page_tab_card(
         .max_w(px(220.))
         .text_color(foreground)
         .cursor_pointer()
-        .bg(hsla(
-            if spec.active {
-                colors.tab_active
-            } else {
-                colors.tab_background
-            },
-            tab_alpha,
-        ))
+        .bg(chrome.background)
         .when(!spec.active, |tab| {
-            tab.hover(|style| style.bg(hsla(colors.tab_hover, tab_alpha)))
+            tab.hover(move |style| {
+                style
+                    .bg(chrome.hover_background)
+                    .text_color(chrome.hover_foreground)
+            })
         })
         .when_some(spec.width, |tab, width| {
             let width = px(f32::from(width));
@@ -296,7 +369,7 @@ pub(in crate::app::window) fn page_tab_card(
                 .debug_selector(move || number_selector.clone())
                 .min_w(px(12.))
                 .text_size(px(11.))
-                .opacity(if spec.active { 0.72 } else { 0.55 })
+                .opacity(chrome.number_opacity)
                 .child(spec.number.to_string()),
         )
         .child(icon(spec.icon_data, foreground, 13.))
@@ -389,5 +462,29 @@ mod tests {
             pane_count_aria_label(&locale, 2, true),
             "2 个分屏, 有分屏已最大化"
         );
+    }
+
+    #[test]
+    fn active_tab_chrome_matches_each_tab_style() {
+        for theme in [
+            tterm_ui::tokens::palette::DARK,
+            tterm_ui::tokens::palette::LIGHT,
+        ] {
+            let active = tab_card_chrome(theme, TabCardStyle::Floating, true, 1.0);
+            let cards_active = tab_card_chrome(theme, TabCardStyle::Cards, true, 1.0);
+            let floating_inactive = tab_card_chrome(theme, TabCardStyle::Floating, false, 1.0);
+            let cards_inactive = tab_card_chrome(theme, TabCardStyle::Cards, false, 1.0);
+
+            assert_eq!(active.background, cards_active.background);
+            assert_eq!(active.background, hsla(theme.colors.tab_active, 1.0));
+            assert_eq!(floating_inactive.background.a, 0.0);
+            assert_eq!(
+                cards_inactive.background,
+                hsla(theme.colors.tab_background, 1.0)
+            );
+            assert!(active.foreground.a > cards_inactive.foreground.a);
+            assert!(cards_inactive.foreground.a > floating_inactive.foreground.a);
+            assert!(active.number_opacity > cards_inactive.number_opacity);
+        }
     }
 }

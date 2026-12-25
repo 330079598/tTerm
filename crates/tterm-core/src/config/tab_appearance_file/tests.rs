@@ -657,6 +657,7 @@ fn a_saved_edit_reads_back_as_the_config_it_applies_to() {
         tab_standard_width: Some(200),
         tab_hover_tooltip: Some(true),
         tab_active_indicator: Some(false),
+        tab_style: Some("floating".to_string()),
         tab_icons_enabled: Some(true),
         tab_icons_agents: Some(false),
         tab_icons_shells: Some(shell_choices(&[
@@ -684,6 +685,7 @@ fn a_saved_edit_reads_back_as_the_config_it_applies_to() {
     assert_eq!(reloaded.tab_standard_width, expected.tab_standard_width);
     assert_eq!(reloaded.tab_hover_tooltip, expected.tab_hover_tooltip);
     assert_eq!(reloaded.tab_active_indicator, expected.tab_active_indicator);
+    assert_eq!(reloaded.tab_style, expected.tab_style);
     assert_eq!(reloaded.tab_icons.enabled, expected.tab_icons.enabled);
     assert_eq!(reloaded.tab_icons.agents, expected.tab_icons.agents);
     assert_eq!(reloaded.tab_icons.shells, expected.tab_icons.shells);
@@ -824,6 +826,7 @@ fn a_refused_width_mode_applies_no_other_field() {
             tab_standard_width: Some(200),
             tab_hover_tooltip: Some(true),
             tab_active_indicator: Some(false),
+            tab_style: Some("floating".to_string()),
             tab_icons_enabled: Some(false),
             tab_icons_agents: Some(false),
             tab_icons_shells: Some(shell_choices(&[("fish", Some(style("fish", "")))])),

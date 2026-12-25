@@ -22,7 +22,13 @@ translation_keys! {
     TAB_HOVER_TOOLTIP_DESC => "settings.tabHoverTooltipDesc",
     TAB_HOVER_TOOLTIP_SHOW => "settings.tabHoverTooltipShow",
     TAB_HOVER_TOOLTIP_SHOW_DESC => "settings.tabHoverTooltipShowDesc",
-    // The top accent bar on the active tab.
+    // The tab card style and top accent bar on the active tab.
+    TAB_STYLE => "settings.tabStyle",
+    TAB_STYLE_DESC => "settings.tabStyleDesc",
+    TAB_STYLE_MODE => "settings.tabStyleMode",
+    TAB_STYLE_MODE_DESC => "settings.tabStyleModeDesc",
+    TAB_STYLE_CARDS => "settings.tabStyleCards",
+    TAB_STYLE_FLOATING => "settings.tabStyleFloating",
     TAB_ACTIVE_INDICATOR => "settings.tabActiveIndicator",
     TAB_ACTIVE_INDICATOR_DESC => "settings.tabActiveIndicatorDesc",
     TAB_ACTIVE_INDICATOR_SHOW => "settings.tabActiveIndicatorShow",

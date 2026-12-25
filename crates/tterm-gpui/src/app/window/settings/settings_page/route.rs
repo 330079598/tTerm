@@ -184,6 +184,9 @@ impl Prototype {
                 number,
                 active,
                 show_active_indicator: self.factory.config.read(cx).config().tab_active_indicator,
+                style: tab_card::TabCardStyle::from_config(
+                    &self.factory.config.read(cx).config().tab_style,
+                ),
                 width,
                 icon_data: SETTINGS,
                 label,

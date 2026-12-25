@@ -52,15 +52,18 @@ impl Prototype {
         let page_open = self.settings_is_open() || self.tunnel_page_is_open();
         let active = !page_open && self.remote_editors.active_id() == Some(id);
         let colors = self.ui.theme.colors;
-        let show_active_indicator = self.factory.config.read(cx).config().tab_active_indicator;
+        let config = self.factory.config.read(cx).config();
+        let show_active_indicator = config.tab_active_indicator;
+        let tab_style = tab_card::TabCardStyle::from_config(&config.tab_style);
         let tab_alpha = self.tab_alpha(cx);
+        let chrome = tab_card::tab_card_chrome(self.ui.theme, tab_style, active, tab_alpha);
         let title = entry.view.read(cx).file_name().to_owned();
         let path = entry.path(cx);
         let dirty = entry.view.read(cx).is_dirty();
         let number = position + 1;
         let title_selector = format!("tab-card-title-remote-editor-{id}-{title}");
         let number_selector = format!("tab-card-number-{number}-remote-editor-{id}");
-        let foreground = hsla(colors.foreground, if active { 1. } else { 0.8 });
+        let foreground = chrome.foreground;
         let close_label = self
             .ui
             .locale
@@ -101,16 +104,13 @@ impl Prototype {
             .max_w(px(220.))
             .text_color(foreground)
             .cursor_pointer()
-            .bg(hsla(
-                if active {
-                    colors.tab_active
-                } else {
-                    colors.tab_background
-                },
-                tab_alpha,
-            ))
+            .bg(chrome.background)
             .when(!active, |card| {
-                card.hover(|style| style.bg(hsla(colors.tab_hover, tab_alpha)))
+                card.hover(move |style| {
+                    style
+                        .bg(chrome.hover_background)
+                        .text_color(chrome.hover_foreground)
+                })
             })
             .when_some(width, |card, width| {
                 let width = px(f32::from(width));
@@ -129,7 +129,7 @@ impl Prototype {
                     .debug_selector(move || number_selector.clone())
                     .min_w(px(12.))
                     .text_size(px(11.))
-                    .opacity(if active { 0.72 } else { 0.55 })
+                    .opacity(chrome.number_opacity)
                     .child(number.to_string()),
             )
             .child(icon(FILE_PEN, foreground, 13.))

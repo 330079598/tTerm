@@ -4,7 +4,7 @@
 use serde::{Deserialize, Deserializer};
 
 use super::defaults::{
-    default_predictive_echo, default_profile_sort, default_sftp_external_upload,
+    default_predictive_echo, default_profile_sort, default_sftp_external_upload, default_tab_style,
     default_tab_width_mode,
 };
 
@@ -84,6 +84,18 @@ where
         mode
     } else {
         default_tab_width_mode()
+    })
+}
+
+pub(super) fn deserialize_tab_style<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let style = String::deserialize(deserializer)?;
+    Ok(if style == "floating" {
+        style
+    } else {
+        default_tab_style()
     })
 }
 

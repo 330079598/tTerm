@@ -39,6 +39,18 @@ fn shows_the_active_indicator_unless_turned_off() {
 }
 
 #[test]
+fn knows_only_the_two_tab_styles() {
+    assert_eq!(
+        normalize_tab_settings(&json!({"tab_style": "floating"})).tab_style,
+        "floating"
+    );
+    assert_eq!(
+        normalize_tab_settings(&json!({"tab_style": "minimal"})).tab_style,
+        "cards"
+    );
+}
+
+#[test]
 fn fills_in_the_defaults() {
     let settings = normalize_tab_settings(&json!({}));
     assert_eq!(settings, default_tab_settings());
@@ -46,6 +58,7 @@ fn fills_in_the_defaults() {
     assert_eq!(DEFAULT_TAB_STANDARD_WIDTH, 120);
     assert!(!settings.tab_hover_tooltip);
     assert!(settings.tab_active_indicator);
+    assert_eq!(settings.tab_style, "cards");
     assert!(settings.tab_icons.enabled && settings.tab_icons.agents);
     assert!(settings.panes.show_headers);
     assert_eq!(settings.panes.dim_inactive_percent, 0);

@@ -81,6 +81,7 @@ pub(crate) const SYNCED_SETTINGS: &[&str] = &[
     "tab_standard_width",
     "tab_hover_tooltip",
     "tab_active_indicator",
+    "tab_style",
     "tab_icons",
     "tab_agent_indicator",
     "profile_sort",

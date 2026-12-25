@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::settings::general::LANGUAGE_ZH_ID;
 use crate::settings::tab_appearance::{
-    ACTIVE_INDICATOR_SECTION_ID, ACTIVE_INDICATOR_SWITCH_ID, AGENT_SECTION_ID,
-    AGENT_WAITING_GROUP_ID, AGENT_WORKING_COLOR_ID, AGENT_WORKING_GROUP_ID, ICONS_AGENTS_SWITCH_ID,
-    ICONS_SHELLS_LIST_ID, ICONS_SHOW_SWITCH_ID, SECTION_ID, STANDARD_WIDTH_INPUT_ID,
+    ACTIVE_INDICATOR_SWITCH_ID, AGENT_SECTION_ID, AGENT_WAITING_GROUP_ID, AGENT_WORKING_COLOR_ID,
+    AGENT_WORKING_GROUP_ID, ICONS_AGENTS_SWITCH_ID, ICONS_SHELLS_LIST_ID, ICONS_SHOW_SWITCH_ID,
+    SECTION_ID, STANDARD_WIDTH_INPUT_ID, STYLE_CARDS_ID, STYLE_FLOATING_ID, STYLE_SECTION_ID,
     TOOLTIP_SECTION_ID, TOOLTIP_SWITCH_ID, WIDTH_ADAPTIVE_ID, WIDTH_STANDARD_ID,
 };
 
@@ -30,7 +30,7 @@ fn tall_harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
     let harness = harness(cx, english_config());
     harness
         .visual
-        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(4000.0)));
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(4200.0)));
     harness
 }
 
@@ -376,6 +376,14 @@ fn toggling_active_indicator_repaints_the_live_tab_strip(cx: &mut TestAppContext
     );
 
     click(harness.visual, SETTINGS_TAB_ID);
+    click(harness.visual, STYLE_FLOATING_ID);
+    wait_for_config(&mut harness, "the floating tab style", |config| {
+        config.tab_style == "floating"
+    });
+    click(harness.visual, STYLE_CARDS_ID);
+    wait_for_config(&mut harness, "the separate cards tab style", |config| {
+        config.tab_style == "cards"
+    });
     click(harness.visual, ACTIVE_INDICATOR_SWITCH_ID);
     wait_for_config(
         &mut harness,
@@ -404,42 +412,36 @@ fn search_finds_and_focuses_the_active_indicator_switch(cx: &mut TestAppContext)
     let root = harness.root.clone();
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
 
-    for query in ["Active tab indicator", "Show top bar on active tab"] {
-        click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
-        type_search(&mut harness, query);
-        harness.visual.update(|window, cx| {
-            window.render_frame(cx);
-            assert_eq!(
-                root.read(cx)
-                    .ui
-                    .settings_page
-                    .read(cx)
-                    .result_titles(cx)
-                    .first()
-                    .map(String::as_str),
-                Some(query),
-                "{query} must be the first result"
-            );
-        });
-        press(harness.visual, "enter");
-        harness.visual.update(|window, cx| {
-            window.render_frame(cx);
-            let page = root.read(cx).ui.settings_page.read(cx);
-            assert_eq!(page.search_query(), "");
-            assert_eq!(page.active_tab(), SettingsTab::Appearance);
-        });
-        assert!(
-            harness
-                .visual
-                .debug_bounds(ACTIVE_INDICATOR_SECTION_ID)
-                .is_some(),
-            "{query} must open the group that holds the active indicator switch"
+    click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
+    type_search(&mut harness, "Show top bar on active tab");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            root.read(cx)
+                .ui
+                .settings_page
+                .read(cx)
+                .result_titles(cx)
+                .first()
+                .map(String::as_str),
+            Some("Show top bar on active tab"),
         );
-        assert!(
-            element_focused(&mut harness, ACTIVE_INDICATOR_SWITCH_ID),
-            "{query} must focus the active indicator switch"
-        );
-    }
+    });
+    press(harness.visual, "enter");
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(page.search_query(), "");
+        assert_eq!(page.active_tab(), SettingsTab::Appearance);
+    });
+    assert!(
+        harness.visual.debug_bounds(STYLE_SECTION_ID).is_some(),
+        "must open the Tab style group that holds the active indicator switch"
+    );
+    assert!(
+        element_focused(&mut harness, ACTIVE_INDICATOR_SWITCH_ID),
+        "must focus the active indicator switch"
+    );
 
     harness.visual.update(|window, _| window.remove_window());
 }

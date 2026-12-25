@@ -286,8 +286,12 @@ pub const SETTINGS_SEARCH_INDEX: [SettingsPageIndex; 14] = [
                 description: Some("settings.tabHoverTooltipShowDesc"),
             },
             SettingsSearchEntry {
-                title: "settings.tabActiveIndicator",
-                description: None,
+                title: "settings.tabStyle",
+                description: Some("settings.tabStyleDesc"),
+            },
+            SettingsSearchEntry {
+                title: "settings.tabStyleMode",
+                description: Some("settings.tabStyleModeDesc"),
             },
             SettingsSearchEntry {
                 title: "settings.tabActiveIndicatorShow",

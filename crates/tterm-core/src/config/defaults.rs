@@ -139,6 +139,10 @@ pub(super) fn default_tab_width_mode() -> String {
     "adaptive".to_string()
 }
 
+pub(super) fn default_tab_style() -> String {
+    "cards".to_string()
+}
+
 pub(super) fn default_tab_standard_width() -> u16 {
     120
 }
@@ -307,6 +311,7 @@ impl Default for AppConfig {
             profile_sort: default_profile_sort(),
             tab_hover_tooltip: false,
             tab_active_indicator: true,
+            tab_style: default_tab_style(),
             terminal_log_enabled: false,
             terminal_log_directory: String::new(),
             terminal_log_format: default_terminal_log_format(),

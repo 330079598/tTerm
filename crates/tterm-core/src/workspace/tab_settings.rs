@@ -41,6 +41,8 @@ pub struct TabSettings {
     pub tab_hover_tooltip: bool,
     /// Show the accent indicator bar along the top edge of the active tab.
     pub tab_active_indicator: bool,
+    /// How tabs appear in the title bar: `"cards"` or `"floating"`.
+    pub tab_style: String,
     /// How local terminal tabs show their shell's icon.
     pub tab_icons: TabIconConfig,
     /// How a tab shows an AI agent at work or waiting for the user.
@@ -56,6 +58,7 @@ pub fn default_tab_settings() -> TabSettings {
         tab_standard_width: DEFAULT_TAB_STANDARD_WIDTH,
         tab_hover_tooltip: false,
         tab_active_indicator: true,
+        tab_style: "cards".to_string(),
         tab_icons: TabIconConfig::default(),
         tab_agent_indicator: DEFAULT_TAB_AGENT_INDICATOR,
         panes: PaneSettings {
@@ -90,6 +93,15 @@ pub fn normalize_tab_settings(value: &Value) -> TabSettings {
             .and_then(|saved| saved.get("tab_active_indicator"))
             .and_then(Value::as_bool)
             != Some(false),
+        tab_style: if saved
+            .and_then(|saved| saved.get("tab_style"))
+            .and_then(Value::as_str)
+            == Some("floating")
+        {
+            "floating".to_string()
+        } else {
+            "cards".to_string()
+        },
         tab_icons: normalize_tab_icon_config(saved_value(saved, "tab_icons")),
         tab_agent_indicator: normalize_tab_agent_indicator(saved_value(
             saved,

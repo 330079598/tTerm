@@ -137,6 +137,7 @@ fn tab_appearance_fields_changed(before: &AppConfig, after: &AppConfig) -> bool 
         || before.tab_standard_width != after.tab_standard_width
         || before.tab_hover_tooltip != after.tab_hover_tooltip
         || before.tab_active_indicator != after.tab_active_indicator
+        || before.tab_style != after.tab_style
         || before.tab_icons.enabled != after.tab_icons.enabled
         || before.tab_icons.agents != after.tab_icons.agents
         || before.tab_icons.shells != after.tab_icons.shells

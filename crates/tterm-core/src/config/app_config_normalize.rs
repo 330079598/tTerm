@@ -69,5 +69,6 @@ pub fn apply_tab_settings(config: &mut AppConfig, settings: TabSettings) -> serd
     config.tab_standard_width = settings.tab_standard_width;
     config.tab_hover_tooltip = settings.tab_hover_tooltip;
     config.tab_active_indicator = settings.tab_active_indicator;
+    config.tab_style = settings.tab_style;
     Ok(())
 }

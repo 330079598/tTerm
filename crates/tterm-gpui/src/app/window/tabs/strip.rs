@@ -548,6 +548,7 @@ impl Prototype {
         let config = self.factory.config.read(cx).config();
         let typography = UiTypography::for_scale(config.ui_scale_percent);
         let show_active_indicator = config.tab_active_indicator;
+        let tab_style = tab_card::TabCardStyle::from_config(&config.tab_style);
         let pane_ids = self.splits.card_panes(id);
         let pane_count = pane_ids.len();
         let zoomed = self
@@ -557,7 +558,8 @@ impl Prototype {
         let pane_count_label =
             tab_card::pane_count_aria_label(self.ui.locale.read(cx), pane_count, zoomed);
         let theme = self.ui.theme;
-        let icon_color = hsla(colors.foreground, if active { 1. } else { 0.8 });
+        let chrome = tab_card::tab_card_chrome(theme, tab_style, active, tab_alpha);
+        let icon_color = chrome.foreground;
         let mark = self.render_tab_mark(id, &pane_ids, cx);
         // React marks a tab out of sight that waits at a password prompt, so
         // the key is not the only thing that has to be noticed.
@@ -580,22 +582,20 @@ impl Prototype {
             .border(px(1.))
             .border_color(gpui_kit::transparent_black())
             .min_w(px(96.))
-            .text_color(hsla(colors.foreground, if active { 1. } else { 0.8 }))
+            .text_color(chrome.foreground)
             .cursor_pointer()
-            .bg(hsla(
-                if active {
-                    colors.tab_active
-                } else {
-                    colors.tab_background
-                },
-                tab_alpha,
-            ))
+            .bg(chrome.background)
             .when(password_waiting, |item| {
                 item.bg(hsla(colors.primary, 0.22))
                     .border_color(hsla(colors.primary, 0.55))
+                    .text_color(hsla(colors.foreground, 0.95))
             })
             .when(!active, |item| {
-                item.hover(|style| style.bg(hsla(colors.tab_hover, tab_alpha)))
+                item.hover(move |style| {
+                    style
+                        .bg(chrome.hover_background)
+                        .text_color(chrome.hover_foreground)
+                })
             })
             .when_some(width, |item, width| {
                 let width = px(f32::from(width));
@@ -614,7 +614,7 @@ impl Prototype {
                     .debug_selector(move || number_selector.clone())
                     .min_w(px(12.))
                     .text_size(typography.px(11.))
-                    .opacity(if active { 0.72 } else { 0.55 })
+                    .opacity(chrome.number_opacity)
                     .child(number.to_string()),
             )
             .when_some(

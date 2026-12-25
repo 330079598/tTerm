@@ -26,6 +26,8 @@ use super::*;
 
 /// The row that holds the width-mode choice, which starts its own group.
 const WIDTH_MODE_ROW_ID: &str = "settings-tab-width-mode-row";
+/// The row that holds the tab-style choice.
+const STYLE_MODE_ROW_ID: &str = "settings-tab-style-mode-row";
 
 /// The width mode choices in the order the reference page shows them.
 const WIDTH_MODE_CHOICES: [(&str, &str, TranslationKey); 2] = [
@@ -41,16 +43,31 @@ const WIDTH_MODE_CHOICES: [(&str, &str, TranslationKey); 2] = [
     ),
 ];
 
+/// The tab card style choices shown in the Tab style group.
+const STYLE_CHOICES: [(&str, &str, TranslationKey); 2] = [
+    (
+        "cards",
+        STYLE_CARDS_ID,
+        keys::tab_appearance::TAB_STYLE_CARDS,
+    ),
+    (
+        FLOATING_TAB_STYLE,
+        STYLE_FLOATING_ID,
+        keys::tab_appearance::TAB_STYLE_FLOATING,
+    ),
+];
+
 /// The field width in logical pixels, wide enough for three digits and their
 /// spinner in the reference layout.
 const WIDTH_INPUT: f32 = 96.0;
 
-/// One button of the width-mode choice row.
-struct WidthModeOption {
+/// One button of a two-option segmented choice row.
+struct SegmentOption {
     id: &'static str,
     label: String,
     active: bool,
-    mode: &'static str,
+    value: &'static str,
+    setter: fn(&mut TabAppearanceSetting, &'static str, &mut Context<TabAppearanceSetting>),
 }
 
 impl TabAppearanceSetting {
@@ -71,8 +88,8 @@ impl TabAppearanceSetting {
         }
         section
             .child(self.width_section(&values, cx))
+            .child(self.style_section(&values, cx))
             .child(self.tooltip_section(&values, cx))
-            .child(self.active_indicator_section(&values, cx))
             .child(self.icons_section(&values, cx))
             .child(self.agent_section(&values, cx))
     }
@@ -139,15 +156,16 @@ impl TabAppearanceSetting {
         .test_support()
     }
 
-    /// The active tab indicator group: whether the active tab draws the accent
-    /// bar along its top edge.
-    fn active_indicator_section(
+    /// The tab style group: whether inactive tabs show separate cards or blend
+    /// into the title bar, and whether the active tab draws the top bar.
+    fn style_section(
         &self,
         values: &TabAppearanceValues,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let typography = self.typography(cx);
-        let row = self.switch_row(
+        let style_row = self.tab_style_row(values, typography, cx);
+        let indicator_row = self.switch_row(
             SwitchRow {
                 row_id: ACTIVE_INDICATOR_ROW_ID,
                 switch_id: ACTIVE_INDICATOR_SWITCH_ID,
@@ -162,16 +180,56 @@ impl TabAppearanceSetting {
         );
         settings_section(
             SettingsSectionSpec {
-                id: ACTIVE_INDICATOR_SECTION_ID,
+                id: STYLE_SECTION_ID,
                 icon: Some(PANELS_TOP_LEFT),
-                title: self.text(cx, keys::tab_appearance::TAB_ACTIVE_INDICATOR),
-                description: Some(self.text(cx, keys::tab_appearance::TAB_ACTIVE_INDICATOR_DESC)),
+                title: self.text(cx, keys::tab_appearance::TAB_STYLE),
+                description: Some(self.text(cx, keys::tab_appearance::TAB_STYLE_DESC)),
                 theme: self.theme,
                 typography,
             },
-            vec![row.into_any_element()],
+            vec![
+                style_row.into_any_element(),
+                indicator_row.into_any_element(),
+            ],
         )
         .test_support()
+    }
+
+    fn tab_style_row(
+        &self,
+        values: &TabAppearanceValues,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let current = if values.tab_style == FLOATING_TAB_STYLE {
+            FLOATING_TAB_STYLE
+        } else {
+            "cards"
+        };
+        let options = STYLE_CHOICES
+            .into_iter()
+            .map(|(value, id, key)| SegmentOption {
+                id,
+                label: self.text(cx, key),
+                active: current == value,
+                value,
+                setter: TabAppearanceSetting::set_tab_style,
+            })
+            .collect::<Vec<_>>();
+        let mut segments = div().flex().gap(px(8.0)).track_focus(&self.tab_style_focus);
+        for option in options {
+            segments = segments.child(self.segment(option, typography, cx));
+        }
+        settings_row(SettingsRowSpec {
+            id: STYLE_MODE_ROW_ID,
+            title: self.text(cx, keys::tab_appearance::TAB_STYLE_MODE),
+            description: Some(self.text(cx, keys::tab_appearance::TAB_STYLE_MODE_DESC)),
+            icon: None,
+            action: None,
+            body: Some(segments.into_any_element()),
+            theme: self.theme,
+            typography,
+        })
     }
 
     fn width_mode_row(
@@ -182,11 +240,12 @@ impl TabAppearanceSetting {
     ) -> Stateful<Div> {
         let options = WIDTH_MODE_CHOICES
             .into_iter()
-            .map(|(mode, id, key)| WidthModeOption {
+            .map(|(value, id, key)| SegmentOption {
                 id,
                 label: self.text(cx, key),
-                active: values.width_mode == mode,
-                mode,
+                active: values.width_mode == value,
+                value,
+                setter: TabAppearanceSetting::set_width_mode,
             })
             .collect::<Vec<_>>();
         let mut segments = div()
@@ -210,17 +269,18 @@ impl TabAppearanceSetting {
 
     fn segment(
         &self,
-        option: WidthModeOption,
+        option: SegmentOption,
         typography: UiTypography,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let colors = self.theme.colors;
         let (font_size, line_height) = typography.xs();
-        let WidthModeOption {
+        let SegmentOption {
             id,
             label,
             active,
-            mode,
+            value,
+            setter,
         } = option;
         let text = label.clone();
         let mut segment = div()
@@ -249,7 +309,7 @@ impl TabAppearanceSetting {
             .role(Role::Button)
             .aria_selected(active)
             .aria_label(label)
-            .on_click(cx.listener(move |this, _, _, cx| this.set_width_mode(mode, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| setter(this, value, cx)))
             .child(
                 div()
                     .truncate()

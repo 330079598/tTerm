@@ -187,6 +187,13 @@ pub struct AppConfig {
     /// Show the accent indicator bar along the top edge of the active tab.
     #[serde(default = "defaults::default_true")]
     pub tab_active_indicator: bool,
+    /// Visual style for tabs in the title bar: `"cards"` for separated cards or
+    /// `"floating"` for transparent inactive tabs with an elevated active card.
+    #[serde(
+        default = "defaults::default_tab_style",
+        deserialize_with = "deserialize::deserialize_tab_style"
+    )]
+    pub tab_style: String,
     #[serde(default)]
     pub terminal_log_enabled: bool,
     #[serde(default)]
