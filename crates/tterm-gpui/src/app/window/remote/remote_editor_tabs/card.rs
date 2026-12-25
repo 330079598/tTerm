@@ -52,6 +52,7 @@ impl Prototype {
         let page_open = self.settings_is_open() || self.tunnel_page_is_open();
         let active = !page_open && self.remote_editors.active_id() == Some(id);
         let colors = self.ui.theme.colors;
+        let show_active_indicator = self.factory.config.read(cx).config().tab_active_indicator;
         let tab_alpha = self.tab_alpha(cx);
         let title = entry.view.read(cx).file_name().to_owned();
         let path = entry.path(cx);
@@ -116,15 +117,12 @@ impl Prototype {
                 card.w(width).min_w(width).max_w(width)
             })
             .when(active, |card| {
-                card.children(flash).child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(5.))
-                        .right(px(5.))
-                        .h(px(2.5))
-                        .bg(hsla(colors.tab_active_border, 1.)),
-                )
+                card.children(flash).when(show_active_indicator, |card| {
+                    card.child(tab_card::tab_active_indicator(
+                        format!("remote-editor-tab-active-indicator-{id}"),
+                        self.ui.theme,
+                    ))
+                })
             })
             .child(
                 div()

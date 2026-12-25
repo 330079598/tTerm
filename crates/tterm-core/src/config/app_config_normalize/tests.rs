@@ -18,13 +18,13 @@ fn numeric_settings_follow_js_rounding_and_limits() {
 fn tab_conversion_preserves_persisted_shapes() {
     let root = json!({"type":"split","orientation":"horizontal","children":[{"type":"pane"},{"type":"pane"}],"sizes":[0.30000000000000004,0.7]});
     let settings = normalize_tab_settings(
-        &json!({"tab_standard_width":165,"tab_icons":{"enabled":false},"tab_hover_tooltip":true,"panes":{"templates":[{"id":"layout","name":"Layout","root":root}]}}),
+        &json!({"tab_standard_width":165,"tab_icons":{"enabled":false},"tab_hover_tooltip":true,"tab_active_indicator":false,"panes":{"templates":[{"id":"layout","name":"Layout","root":root}]}}),
     );
     let indicator = serde_json::to_string(&settings.tab_agent_indicator).unwrap();
     let mut config = AppConfig::default();
     apply_tab_settings(&mut config, settings).unwrap();
     assert_eq!(config.tab_standard_width, 165);
-    assert!(!config.tab_icons.enabled && config.tab_hover_tooltip);
+    assert!(!config.tab_icons.enabled && config.tab_hover_tooltip && !config.tab_active_indicator);
     assert_eq!(
         serde_json::to_string(&config.tab_agent_indicator).unwrap(),
         indicator

@@ -12,7 +12,7 @@ use gpui_kit::{Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::icons::{
-    CHECK, GALLERY_HORIZONTAL, MESSAGE_SQUARE_TEXT, TRIANGLE_ALERT, icon,
+    CHECK, GALLERY_HORIZONTAL, MESSAGE_SQUARE_TEXT, PANELS_TOP_LEFT, TRIANGLE_ALERT, icon,
 };
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::settings_layout::{
@@ -72,6 +72,7 @@ impl TabAppearanceSetting {
         section
             .child(self.width_section(&values, cx))
             .child(self.tooltip_section(&values, cx))
+            .child(self.active_indicator_section(&values, cx))
             .child(self.icons_section(&values, cx))
             .child(self.agent_section(&values, cx))
     }
@@ -130,6 +131,41 @@ impl TabAppearanceSetting {
                 icon: Some(MESSAGE_SQUARE_TEXT),
                 title: self.text(cx, keys::tab_appearance::TAB_HOVER_TOOLTIP),
                 description: Some(self.text(cx, keys::tab_appearance::TAB_HOVER_TOOLTIP_DESC)),
+                theme: self.theme,
+                typography,
+            },
+            vec![row.into_any_element()],
+        )
+        .test_support()
+    }
+
+    /// The active tab indicator group: whether the active tab draws the accent
+    /// bar along its top edge.
+    fn active_indicator_section(
+        &self,
+        values: &TabAppearanceValues,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let typography = self.typography(cx);
+        let row = self.switch_row(
+            SwitchRow {
+                row_id: ACTIVE_INDICATOR_ROW_ID,
+                switch_id: ACTIVE_INDICATOR_SWITCH_ID,
+                title: self.text(cx, keys::tab_appearance::TAB_ACTIVE_INDICATOR_SHOW),
+                description: self.text(cx, keys::tab_appearance::TAB_ACTIVE_INDICATOR_SHOW_DESC),
+                checked: values.active_indicator,
+                focus: self.active_indicator_show_focus.clone(),
+                setter: TabAppearanceSetting::set_active_indicator,
+            },
+            typography,
+            cx,
+        );
+        settings_section(
+            SettingsSectionSpec {
+                id: ACTIVE_INDICATOR_SECTION_ID,
+                icon: Some(PANELS_TOP_LEFT),
+                title: self.text(cx, keys::tab_appearance::TAB_ACTIVE_INDICATOR),
+                description: Some(self.text(cx, keys::tab_appearance::TAB_ACTIVE_INDICATOR_DESC)),
                 theme: self.theme,
                 typography,
             },

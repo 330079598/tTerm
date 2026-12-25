@@ -183,6 +183,7 @@ impl Prototype {
                 group,
                 number,
                 active,
+                show_active_indicator: self.factory.config.read(cx).config().tab_active_indicator,
                 width,
                 icon_data: SETTINGS,
                 label,

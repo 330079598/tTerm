@@ -188,6 +188,16 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
     ),
     (
         APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::TAB_ACTIVE_INDICATOR,
+        None,
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::tab_appearance::TAB_ACTIVE_INDICATOR_SHOW,
+        Some(keys::tab_appearance::TAB_ACTIVE_INDICATOR_SHOW_DESC),
+    ),
+    (
+        APPEARANCE_PAGE_VALUE,
         keys::tab_appearance::TAB_ICONS_TITLE,
         Some(keys::tab_appearance::TAB_ICONS_DESC),
     ),

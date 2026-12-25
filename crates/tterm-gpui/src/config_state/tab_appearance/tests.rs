@@ -298,6 +298,61 @@ async fn saving_only_the_hover_tooltip_persists_and_notifies(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+async fn saving_the_active_indicator_updates_the_snapshot_and_skips_no_ops(
+    cx: &mut TestAppContext,
+) {
+    let runtime = runtime();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let writer = recording_writer(Arc::clone(&writes));
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_tab_appearance_writer(AppConfig::default(), runtime.handle(), writer)
+        })
+    });
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&notifications);
+    let _observer = cx.update(|app| {
+        app.observe(&state, move |_, _| {
+            observed.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+    cx.executor().allow_parking();
+    assert!(
+        cx.read(|app| state.read(app).config().tab_active_indicator),
+        "the default shows the active tab indicator"
+    );
+
+    let edit = TabAppearanceEdit {
+        tab_active_indicator: Some(false),
+        ..TabAppearanceEdit::default()
+    };
+    let result = save(cx, &state, edit.clone()).await;
+
+    assert_eq!(result, Ok(()));
+    assert!(
+        !cx.read(|app| state.read(app).config().tab_active_indicator),
+        "the hidden active indicator applies to the snapshot"
+    );
+    {
+        let writes = writes.lock().expect("tab appearance writes");
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].tab_active_indicator, Some(false));
+        assert_eq!(writes[0].tab_width_mode, None);
+    }
+    assert!(notifications.load(Ordering::SeqCst) >= 1);
+    assert!(!save_pending(cx, &state));
+
+    let result = save(cx, &state, edit).await;
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        writes.lock().expect("tab appearance writes").len(),
+        1,
+        "saving the stored active indicator choice must not write"
+    );
+}
+
+#[gpui_kit::test]
 async fn saving_a_shell_icon_sets_updates_and_removes_the_entry(cx: &mut TestAppContext) {
     let runtime = runtime();
     let writes = Arc::new(Mutex::new(Vec::new()));

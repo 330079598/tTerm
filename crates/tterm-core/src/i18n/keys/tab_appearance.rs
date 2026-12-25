@@ -22,6 +22,11 @@ translation_keys! {
     TAB_HOVER_TOOLTIP_DESC => "settings.tabHoverTooltipDesc",
     TAB_HOVER_TOOLTIP_SHOW => "settings.tabHoverTooltipShow",
     TAB_HOVER_TOOLTIP_SHOW_DESC => "settings.tabHoverTooltipShowDesc",
+    // The top accent bar on the active tab.
+    TAB_ACTIVE_INDICATOR => "settings.tabActiveIndicator",
+    TAB_ACTIVE_INDICATOR_DESC => "settings.tabActiveIndicatorDesc",
+    TAB_ACTIVE_INDICATOR_SHOW => "settings.tabActiveIndicatorShow",
+    TAB_ACTIVE_INDICATOR_SHOW_DESC => "settings.tabActiveIndicatorShowDesc",
     // Tab icons.
     TAB_ICONS_TITLE => "tabIcons.title",
     TAB_ICONS_DESC => "tabIcons.description",

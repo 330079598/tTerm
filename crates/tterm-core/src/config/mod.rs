@@ -184,6 +184,9 @@ pub struct AppConfig {
     /// Show a tab's full title and connection in a tooltip on hover.
     #[serde(default)]
     pub tab_hover_tooltip: bool,
+    /// Show the accent indicator bar along the top edge of the active tab.
+    #[serde(default = "defaults::default_true")]
+    pub tab_active_indicator: bool,
     #[serde(default)]
     pub terminal_log_enabled: bool,
     #[serde(default)]

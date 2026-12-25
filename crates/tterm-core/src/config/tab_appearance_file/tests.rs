@@ -193,6 +193,56 @@ fn saving_the_hover_tooltip_round_trips_and_keeps_unknown_keys() {
 }
 
 #[test]
+fn saving_the_active_indicator_round_trips_and_keeps_unknown_keys() {
+    let (path, content) = seeded(&AppConfig {
+        font_size: 23,
+        tab_active_indicator: true,
+        ..AppConfig::default()
+    });
+    let raw = r#"{"precision":123456789012345678901234567890,"exponent":1.2300e+45}"#;
+    let extended = content.replacen('{', &format!(r#"{{"future":{raw},"#), 1);
+    fs::write(&path, &extended).expect("extend config");
+
+    save_at(
+        &path,
+        &TabAppearanceEdit {
+            tab_active_indicator: Some(false),
+            ..TabAppearanceEdit::default()
+        },
+    )
+    .expect("save hidden active indicator");
+
+    let saved = fs::read_to_string(&path).expect("read config");
+    let fields: Fields = serde_json::from_str(&saved).expect("parse config fields");
+    assert_eq!(fields["tab_active_indicator"].get(), "false");
+    assert_eq!(fields["future"].get(), raw);
+    assert_eq!(fields["font_size"].get(), "23");
+    let reloaded = crate::config::load_config_at(&path).expect("reload config");
+    assert!(!reloaded.tab_active_indicator);
+    assert_eq!(reloaded.font_size, 23);
+
+    save_at(
+        &path,
+        &TabAppearanceEdit {
+            tab_active_indicator: Some(true),
+            ..TabAppearanceEdit::default()
+        },
+    )
+    .expect("save shown active indicator");
+
+    let fields: Fields = serde_json::from_str(&fs::read_to_string(&path).expect("read config"))
+        .expect("parse config fields");
+    assert_eq!(fields["tab_active_indicator"].get(), "true");
+    assert_eq!(fields["future"].get(), raw);
+    assert!(
+        crate::config::load_config_at(&path)
+            .expect("reload config")
+            .tab_active_indicator
+    );
+    fs::remove_file(path).expect("remove config");
+}
+
+#[test]
 fn saving_keeps_unrelated_unknown_and_nested_settings() {
     let mut shells = BTreeMap::new();
     shells.insert("pwsh".to_string(), style("python", "#123456"));
@@ -606,6 +656,7 @@ fn a_saved_edit_reads_back_as_the_config_it_applies_to() {
         tab_width_mode: Some("adaptive".to_string()),
         tab_standard_width: Some(200),
         tab_hover_tooltip: Some(true),
+        tab_active_indicator: Some(false),
         tab_icons_enabled: Some(true),
         tab_icons_agents: Some(false),
         tab_icons_shells: Some(shell_choices(&[
@@ -632,6 +683,7 @@ fn a_saved_edit_reads_back_as_the_config_it_applies_to() {
     assert_eq!(reloaded.tab_width_mode, expected.tab_width_mode);
     assert_eq!(reloaded.tab_standard_width, expected.tab_standard_width);
     assert_eq!(reloaded.tab_hover_tooltip, expected.tab_hover_tooltip);
+    assert_eq!(reloaded.tab_active_indicator, expected.tab_active_indicator);
     assert_eq!(reloaded.tab_icons.enabled, expected.tab_icons.enabled);
     assert_eq!(reloaded.tab_icons.agents, expected.tab_icons.agents);
     assert_eq!(reloaded.tab_icons.shells, expected.tab_icons.shells);
@@ -771,6 +823,7 @@ fn a_refused_width_mode_applies_no_other_field() {
             tab_width_mode: Some("fixed".to_string()),
             tab_standard_width: Some(200),
             tab_hover_tooltip: Some(true),
+            tab_active_indicator: Some(false),
             tab_icons_enabled: Some(false),
             tab_icons_agents: Some(false),
             tab_icons_shells: Some(shell_choices(&[("fish", Some(style("fish", "")))])),

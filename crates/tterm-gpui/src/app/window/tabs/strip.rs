@@ -545,8 +545,9 @@ impl Prototype {
         let active = !page_open && self.tabs.active_id() == id;
         let group = format!("session-tab-{id}");
         let number_selector = format!("tab-card-number-{number}-{id}");
-        let typography =
-            UiTypography::for_scale(self.factory.config.read(cx).config().ui_scale_percent);
+        let config = self.factory.config.read(cx).config();
+        let typography = UiTypography::for_scale(config.ui_scale_percent);
+        let show_active_indicator = config.tab_active_indicator;
         let pane_ids = self.splits.card_panes(id);
         let pane_count = pane_ids.len();
         let zoomed = self
@@ -601,15 +602,12 @@ impl Prototype {
                 item.w(width).min_w(width).max_w(width)
             })
             .when(active, |item| {
-                item.children(flash).child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(5.))
-                        .right(px(5.))
-                        .h(px(2.5))
-                        .bg(hsla(colors.tab_active_border, 1.)),
-                )
+                item.children(flash).when(show_active_indicator, |item| {
+                    item.child(tab_card::tab_active_indicator(
+                        format!("session-tab-active-indicator-{id}"),
+                        theme,
+                    ))
+                })
             })
             .child(
                 div()

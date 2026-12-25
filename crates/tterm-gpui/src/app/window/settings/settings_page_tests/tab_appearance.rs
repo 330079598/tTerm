@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::settings::general::LANGUAGE_ZH_ID;
 use crate::settings::tab_appearance::{
-    AGENT_SECTION_ID, AGENT_WAITING_GROUP_ID, AGENT_WORKING_COLOR_ID, AGENT_WORKING_GROUP_ID,
-    ICONS_AGENTS_SWITCH_ID, ICONS_SHELLS_LIST_ID, ICONS_SHOW_SWITCH_ID, SECTION_ID,
-    STANDARD_WIDTH_INPUT_ID, TOOLTIP_SECTION_ID, TOOLTIP_SWITCH_ID, WIDTH_ADAPTIVE_ID,
-    WIDTH_STANDARD_ID,
+    ACTIVE_INDICATOR_SECTION_ID, ACTIVE_INDICATOR_SWITCH_ID, AGENT_SECTION_ID,
+    AGENT_WAITING_GROUP_ID, AGENT_WORKING_COLOR_ID, AGENT_WORKING_GROUP_ID, ICONS_AGENTS_SWITCH_ID,
+    ICONS_SHELLS_LIST_ID, ICONS_SHOW_SWITCH_ID, SECTION_ID, STANDARD_WIDTH_INPUT_ID,
+    TOOLTIP_SECTION_ID, TOOLTIP_SWITCH_ID, WIDTH_ADAPTIVE_ID, WIDTH_STANDARD_ID,
 };
 
 /// A configuration that starts in English whatever locale the host reports.
@@ -333,6 +333,111 @@ fn search_finds_and_focuses_the_hover_tooltip_switch(cx: &mut TestAppContext) {
         assert!(
             element_focused(&mut harness, TOOLTIP_SWITCH_ID),
             "{query} must focus the tooltip switch"
+        );
+    }
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn toggling_active_indicator_repaints_the_live_tab_strip(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    let settings_indicator = "settings-page-tab-active-indicator";
+    let session_indicator = "session-tab-active-indicator-1";
+
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(session_indicator).is_some(),
+        "the active session tab paints the top bar by default"
+    );
+
+    open_appearance_tab(&mut harness, &root);
+    assert!(
+        harness.visual.debug_bounds(settings_indicator).is_some(),
+        "the active settings tab paints the top bar by default"
+    );
+
+    click(harness.visual, ACTIVE_INDICATOR_SWITCH_ID);
+    wait_for_config(&mut harness, "the hidden active tab indicator", |config| {
+        !config.tab_active_indicator
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(settings_indicator).is_none(),
+        "turning off the switch hides the settings tab's top bar"
+    );
+
+    click(harness.visual, "session-tab-1");
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(session_indicator).is_none(),
+        "turning off the switch hides the active session tab's top bar"
+    );
+
+    click(harness.visual, SETTINGS_TAB_ID);
+    click(harness.visual, ACTIVE_INDICATOR_SWITCH_ID);
+    wait_for_config(
+        &mut harness,
+        "the restored active tab indicator",
+        |config| config.tab_active_indicator,
+    );
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(settings_indicator).is_some(),
+        "turning the switch back on restores the settings tab's top bar"
+    );
+
+    click(harness.visual, "session-tab-1");
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(session_indicator).is_some(),
+        "turning the switch back on restores the session tab's top bar"
+    );
+
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn search_finds_and_focuses_the_active_indicator_switch(cx: &mut TestAppContext) {
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+
+    for query in ["Active tab indicator", "Show top bar on active tab"] {
+        click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
+        type_search(&mut harness, query);
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                root.read(cx)
+                    .ui
+                    .settings_page
+                    .read(cx)
+                    .result_titles(cx)
+                    .first()
+                    .map(String::as_str),
+                Some(query),
+                "{query} must be the first result"
+            );
+        });
+        press(harness.visual, "enter");
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let page = root.read(cx).ui.settings_page.read(cx);
+            assert_eq!(page.search_query(), "");
+            assert_eq!(page.active_tab(), SettingsTab::Appearance);
+        });
+        assert!(
+            harness
+                .visual
+                .debug_bounds(ACTIVE_INDICATOR_SECTION_ID)
+                .is_some(),
+            "{query} must open the group that holds the active indicator switch"
+        );
+        assert!(
+            element_focused(&mut harness, ACTIVE_INDICATOR_SWITCH_ID),
+            "{query} must focus the active indicator switch"
         );
     }
 

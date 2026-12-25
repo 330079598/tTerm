@@ -200,6 +200,18 @@ pub(in crate::app::window) fn pane_count_badge(
         .child(pane_count.to_string())
 }
 
+/// The top horizontal indicator bar painted on an active tab when enabled.
+pub(in crate::app::window) fn tab_active_indicator(selector: String, theme: Theme) -> Div {
+    div()
+        .debug_selector(move || selector.clone())
+        .absolute()
+        .top_0()
+        .left(px(5.))
+        .right(px(5.))
+        .h(px(2.5))
+        .bg(hsla(theme.colors.tab_active_border, 1.))
+}
+
 /// The per-card values the singleton page routes hand to [`page_tab_card`].
 pub(in crate::app::window) struct PageTabSpec {
     /// The card's element and debug selector id.
@@ -210,6 +222,8 @@ pub(in crate::app::window) struct PageTabSpec {
     pub number: usize,
     /// Whether the page owns the window.
     pub active: bool,
+    /// Whether the active card paints the top horizontal indicator bar.
+    pub show_active_indicator: bool,
     /// The fixed width when the tab bar uses the standard width mode.
     pub width: Option<u16>,
     /// The Lucide icon the page shows.
@@ -270,15 +284,12 @@ pub(in crate::app::window) fn page_tab_card(
             tab.w(width).min_w(width).max_w(width)
         })
         .when(spec.active, |tab| {
-            tab.children(flash).child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(5.))
-                    .right(px(5.))
-                    .h(px(2.5))
-                    .bg(hsla(colors.tab_active_border, 1.)),
-            )
+            tab.children(flash).when(spec.show_active_indicator, |tab| {
+                tab.child(tab_active_indicator(
+                    format!("{}-active-indicator", spec.id),
+                    theme,
+                ))
+            })
         })
         .child(
             div()

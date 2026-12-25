@@ -306,6 +306,7 @@ impl Default for AppConfig {
             tab_standard_width: default_tab_standard_width(),
             profile_sort: default_profile_sort(),
             tab_hover_tooltip: false,
+            tab_active_indicator: true,
             terminal_log_enabled: false,
             terminal_log_directory: String::new(),
             terminal_log_format: default_terminal_log_format(),

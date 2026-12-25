@@ -52,6 +52,9 @@ pub struct TabAppearanceEdit {
     /// Whether a tab shows its full title and connection in a tooltip while the
     /// pointer rests on it.
     pub tab_hover_tooltip: Option<bool>,
+    /// Whether the active tab shows the horizontal indicator bar along its top
+    /// edge.
+    pub tab_active_indicator: Option<bool>,
     /// Whether a tab shows its shell's or host's icon in front of its title.
     pub tab_icons_enabled: Option<bool>,
     /// Whether a tab shows the logo of the AI agent running in it, in place of
@@ -91,6 +94,9 @@ impl TabAppearanceEdit {
         if let Some(hover_tooltip) = self.tab_hover_tooltip {
             config.tab_hover_tooltip = hover_tooltip;
         }
+        if let Some(active_indicator) = self.tab_active_indicator {
+            config.tab_active_indicator = active_indicator;
+        }
         tab_icons::apply_to_config(
             config,
             self.tab_icons_enabled,
@@ -123,6 +129,9 @@ impl TabAppearanceEdit {
         }
         if let Some(hover_tooltip) = self.tab_hover_tooltip {
             insert(fields, "tab_hover_tooltip", &hover_tooltip)?;
+        }
+        if let Some(active_indicator) = self.tab_active_indicator {
+            insert(fields, "tab_active_indicator", &active_indicator)?;
         }
         let shells = tab_icons::checked_choices(self.tab_icons_shells.as_ref())?;
         tab_icons::write_fields(fields, self, &shells)?;

@@ -340,6 +340,56 @@ fn toggling_the_hover_tooltip_switch_persists_both_values(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn toggling_the_active_indicator_switch_persists_both_values(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+    assert!(
+        shown(visual, ACTIVE_INDICATOR_SWITCH_ID),
+        "the active indicator switch is on the page"
+    );
+    assert!(
+        shown(visual, ACTIVE_INDICATOR_SECTION_ID),
+        "the active indicator group is on the page"
+    );
+
+    click_and_wait(visual, &setting, ACTIVE_INDICATOR_SWITCH_ID);
+    visual.update(|_, cx| {
+        assert!(
+            !setting
+                .read(cx)
+                .config
+                .read(cx)
+                .config()
+                .tab_active_indicator,
+            "the hidden indicator reaches the snapshot"
+        );
+        assert!(setting.read(cx).error().is_none());
+    });
+
+    click_and_wait(visual, &setting, ACTIVE_INDICATOR_SWITCH_ID);
+    visual.update(|_, cx| {
+        assert!(
+            setting
+                .read(cx)
+                .config
+                .read(cx)
+                .config()
+                .tab_active_indicator,
+            "the shown indicator reaches the snapshot"
+        );
+        assert!(setting.read(cx).can_close());
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0].tab_active_indicator, Some(false));
+    assert_eq!(edits[1].tab_active_indicator, Some(true));
+}
+
+#[gpui_kit::test]
 fn a_failed_hover_tooltip_write_shows_its_message_and_keeps_the_saved_choice(
     cx: &mut TestAppContext,
 ) {
@@ -737,6 +787,40 @@ fn search_results_focus_the_hover_tooltip_switch(cx: &mut TestAppContext) {
                 assert_eq!(
                     window.focused(cx),
                     Some(setting.tooltip_show_focus.clone()),
+                    "{} must focus the switch it names",
+                    key.as_str()
+                );
+            }
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn search_results_focus_the_active_indicator_switch(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+
+    visual.update(|window, cx| {
+        setting.update(cx, |setting, cx| {
+            for key in [
+                keys::tab_appearance::TAB_ACTIVE_INDICATOR,
+                keys::tab_appearance::TAB_ACTIVE_INDICATOR_SHOW,
+            ] {
+                let title = setting.text(cx, key);
+                assert!(
+                    setting.focus_search_result(&title, window, cx),
+                    "{} must focus the active indicator switch",
+                    key.as_str()
+                );
+                assert_eq!(
+                    window.focused(cx),
+                    Some(setting.active_indicator_show_focus.clone()),
                     "{} must focus the switch it names",
                     key.as_str()
                 );

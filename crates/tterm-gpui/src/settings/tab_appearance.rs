@@ -64,6 +64,9 @@ pub(crate) const STANDARD_WIDTH_INPUT_ID: &str = "settings-tab-standard-width-in
 pub(crate) const TOOLTIP_SECTION_ID: &str = "settings-tab-hover-tooltip";
 pub(crate) const TOOLTIP_ROW_ID: &str = "settings-tab-hover-tooltip-row";
 pub(crate) const TOOLTIP_SWITCH_ID: &str = "settings-tab-hover-tooltip-switch";
+pub(crate) const ACTIVE_INDICATOR_SECTION_ID: &str = "settings-tab-active-indicator";
+pub(crate) const ACTIVE_INDICATOR_ROW_ID: &str = "settings-tab-active-indicator-row";
+pub(crate) const ACTIVE_INDICATOR_SWITCH_ID: &str = "settings-tab-active-indicator-switch";
 pub(crate) const ICONS_SECTION_ID: &str = "settings-tab-icons";
 pub(crate) const ICONS_SHOW_ROW_ID: &str = "settings-tab-icons-row";
 pub(crate) const ICONS_SHOW_SWITCH_ID: &str = "settings-tab-icons-show-switch";
@@ -108,6 +111,9 @@ struct TabAppearanceValues {
     /// Whether a tab shows its full title and connection in a tooltip while the
     /// pointer rests on it.
     hover_tooltip: bool,
+    /// Whether the active tab shows the horizontal indicator bar along its top
+    /// edge.
+    active_indicator: bool,
     /// Whether a tab shows an icon, whether it shows an agent's logo, and the
     /// look chosen for each shell.
     icons: TabIconConfig,
@@ -121,6 +127,7 @@ impl From<&AppConfig> for TabAppearanceValues {
             width_mode: config.tab_width_mode.clone(),
             standard_width: config.tab_standard_width,
             hover_tooltip: config.tab_hover_tooltip,
+            active_indicator: config.tab_active_indicator,
             icons: config.tab_icons.clone(),
             agent: config.tab_agent_indicator.clone(),
         }
@@ -177,6 +184,7 @@ pub(crate) struct TabAppearanceSetting {
     _width_observer: Option<Subscription>,
     width_mode_focus: FocusHandle,
     tooltip_show_focus: FocusHandle,
+    active_indicator_show_focus: FocusHandle,
     icons_show_focus: FocusHandle,
     icons_agents_focus: FocusHandle,
     icons_shells_focus: FocusHandle,
@@ -228,6 +236,7 @@ impl TabAppearanceSetting {
             _width_observer: None,
             width_mode_focus: cx.focus_handle(),
             tooltip_show_focus: cx.focus_handle(),
+            active_indicator_show_focus: cx.focus_handle(),
             icons_show_focus: cx.focus_handle(),
             icons_agents_focus: cx.focus_handle(),
             icons_shells_focus: cx.focus_handle(),
@@ -371,6 +380,14 @@ impl TabAppearanceSetting {
                 &self.tooltip_show_focus,
             ),
             (
+                keys::tab_appearance::TAB_ACTIVE_INDICATOR,
+                &self.active_indicator_show_focus,
+            ),
+            (
+                keys::tab_appearance::TAB_ACTIVE_INDICATOR_SHOW,
+                &self.active_indicator_show_focus,
+            ),
+            (
                 keys::tab_appearance::TAB_ICONS_TITLE,
                 &self.icons_show_focus,
             ),
@@ -470,6 +487,21 @@ impl TabAppearanceSetting {
         self.save(
             TabAppearanceEdit {
                 tab_hover_tooltip: Some(enabled),
+                ..TabAppearanceEdit::default()
+            },
+            cx,
+        );
+    }
+
+    /// Saves whether the active tab shows the horizontal indicator bar along
+    /// its top edge.
+    pub(crate) fn set_active_indicator(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.save(
+            TabAppearanceEdit {
+                tab_active_indicator: Some(enabled),
                 ..TabAppearanceEdit::default()
             },
             cx,
