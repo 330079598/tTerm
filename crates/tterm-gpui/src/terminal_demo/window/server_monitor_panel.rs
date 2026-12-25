@@ -68,7 +68,13 @@ impl TabFactory {
         init.active = true;
         init.connected = binding.scoped_state().connection_state() == ConnectionState::Connected;
         init.on_copy_ip = Some(copy_ip_hook(cx));
-        Some(cx.new(|cx| ServerMonitorView::new(init, cx)))
+        let monitor = cx.new(|cx| ServerMonitorView::new(init, cx));
+        // Seed the bar's window appearance before its first frame so it does
+        // not flash an opaque background over the window blur.
+        monitor.update(cx, |monitor, cx| {
+            monitor.set_window_appearance(config.window_blur, config.window_opacity_percent, cx);
+        });
+        Some(monitor)
     }
 
     /// Where samples come from. A test may install an in-memory backend.
@@ -271,6 +277,23 @@ impl Prototype {
         for (_, tab) in self.tabs.ordered() {
             if let Some(monitor) = &tab.server_monitor {
                 monitor.update(cx, |monitor, cx| monitor.set_theme(theme, cx));
+            }
+        }
+    }
+
+    /// Pushes the window's blur and opacity into every open monitor bar, so
+    /// the bar tints the window blur like the surface behind it.
+    pub(super) fn set_server_monitor_window_appearance(
+        &self,
+        window_blur: bool,
+        opacity_percent: u8,
+        cx: &mut Context<Self>,
+    ) {
+        for (_, tab) in self.tabs.ordered() {
+            if let Some(monitor) = &tab.server_monitor {
+                monitor.update(cx, |monitor, cx| {
+                    monitor.set_window_appearance(window_blur, opacity_percent, cx);
+                });
             }
         }
     }

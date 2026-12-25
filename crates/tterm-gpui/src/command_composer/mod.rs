@@ -114,6 +114,10 @@ pub struct ComposerHooks {
 pub struct CommandComposerView {
     locale: Entity<Locale>,
     theme: Theme,
+    /// Whether the window blurs behind the bar.
+    pub(super) window_blur: bool,
+    /// The saved content opacity the bar follows.
+    pub(super) window_opacity_percent: u8,
     hooks: ComposerHooks,
 
     open: bool,
@@ -160,6 +164,8 @@ impl CommandComposerView {
         Self {
             locale,
             theme,
+            window_blur: false,
+            window_opacity_percent: 100,
             hooks,
             open: frontend_state::load_command_composer_open(),
             text: String::new(),
@@ -336,6 +342,21 @@ impl CommandComposerView {
             return;
         }
         self.theme = theme;
+        cx.notify();
+    }
+
+    /// Applies the window's saved blur and content opacity to the bar.
+    pub fn set_window_appearance(
+        &mut self,
+        window_blur: bool,
+        opacity_percent: u8,
+        cx: &mut Context<Self>,
+    ) {
+        if self.window_blur == window_blur && self.window_opacity_percent == opacity_percent {
+            return;
+        }
+        self.window_blur = window_blur;
+        self.window_opacity_percent = opacity_percent;
         cx.notify();
     }
 

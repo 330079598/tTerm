@@ -223,6 +223,8 @@ fn sidebar_tab(
     cx: &mut Context<SettingsPage>,
 ) -> Stateful<Div> {
     let colors = page.theme.colors;
+    let window_blur = page.config.read(cx).config().window_blur;
+    let selected_alpha = if window_blur { 0.65 } else { 1.0 };
     let label = search::text(page.locale.read(cx), label_key);
     let label_size = typography.px(13.0);
     let label_line = typography.px(18.2);
@@ -255,7 +257,7 @@ fn sidebar_tab(
         .line_height(label_line)
         .font_weight(FontWeight(500.0))
         .when(selected, |tab_view| {
-            tab_view.bg(hsla(colors.background, 1.0))
+            tab_view.bg(hsla(colors.background, selected_alpha))
         })
         .when(!selected, |tab_view| {
             tab_view
@@ -288,7 +290,7 @@ fn sidebar_tab(
         .child(div().min_w(px(0.0)).truncate().child(label));
     if key_focused {
         tab_view = tab_view
-            .bg(hsla(colors.background, 1.0))
+            .bg(hsla(colors.background, selected_alpha))
             .shadow(focus_ring_shadow(hsla(colors.ring, 1.0)));
     }
     tab_view

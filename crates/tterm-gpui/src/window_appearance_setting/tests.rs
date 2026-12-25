@@ -264,7 +264,7 @@ fn windows_blur_reveals_the_material_choice_and_saves_mica(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn linux_hides_the_blur_group(cx: &mut TestAppContext) {
+fn linux_shows_the_blur_group_without_the_platform_specific_rows(cx: &mut TestAppContext) {
     let (_runtime, setting) = editor(
         cx,
         english_config(),
@@ -276,9 +276,28 @@ fn linux_hides_the_blur_group(cx: &mut TestAppContext) {
     render(visual);
     assert!(visual.debug_bounds(INTERFACE_SECTION_ID).is_some());
     assert!(
-        visual.debug_bounds(WINDOW_SECTION_ID).is_none(),
-        "the compositor decides the blur on Linux"
+        visual.debug_bounds(WINDOW_SECTION_ID).is_some(),
+        "Linux keeps the Window group so a synchronized blur can be turned off"
     );
+    assert!(
+        visual.debug_bounds(WINDOW_OPACITY_ROW_ID).is_none(),
+        "the opacity follows the blur switch"
+    );
+
+    click_and_wait(visual, &setting, WINDOW_BLUR_SWITCH_ID);
+    render(visual);
+    assert!(visual.debug_bounds(WINDOW_OPACITY_ROW_ID).is_some());
+    assert!(
+        visual.debug_bounds(WINDOW_BLUR_MATERIAL_ROW_ID).is_none(),
+        "only Windows has a backdrop material"
+    );
+    assert!(
+        visual.debug_bounds(WINDOW_BLUR_RADIUS_ROW_ID).is_none(),
+        "only macOS has a blur radius"
+    );
+    visual.update(|_, cx| {
+        assert!(setting.read(cx).config.read(cx).config().window_blur);
+    });
 }
 
 #[gpui_kit::test]

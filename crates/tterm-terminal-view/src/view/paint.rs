@@ -17,7 +17,7 @@ use super::search::{
     ACTIVE_MATCH_BACKGROUND, ACTIVE_MATCH_BORDER, MATCH_BACKGROUND, MATCH_BORDER, MATCH_FOREGROUND,
     VisibleSearch, VisibleSearchSpan,
 };
-use super::style::hsla;
+use super::style::{block_cursor_accent, hsla};
 
 /// Where the cursor is drawn, after focus and blink are applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,10 +305,7 @@ impl PaintContext<'_> {
         let bounds = cursor_bounds(self.origin, &cursor, &self.metrics);
         self.paint_cursor_shape(bounds, &cursor);
         if cursor.is_filled_block() {
-            let accent = self
-                .palette
-                .cursor_accent
-                .unwrap_or(self.palette.background);
+            let accent = block_cursor_accent(self.palette);
             self.paint_cell_content(cursor.row, row, cursor.column, accent);
         }
     }

@@ -308,6 +308,7 @@ fn harness<'a>(cx: &'a mut TestAppContext, path: &str, content: &str) -> Harness
             save_shortcut: None,
             locale,
             theme: DARK,
+            window_blur: false,
             operations: memory_operations(handle.clone(), content.clone()),
             close: Rc::new(|_: &mut Window, _: &mut App| {}),
             metadata: Rc::new(|_: RemoteEditorMetadataUpdate, _: &mut App| {}),

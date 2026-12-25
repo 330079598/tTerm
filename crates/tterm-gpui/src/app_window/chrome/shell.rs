@@ -108,19 +108,28 @@ pub fn styled_frame(
         area
     } else if surface.blur {
         // Each sibling tints the blur once, so the content area carries the
-        // tint instead of also painting it behind the title bar.
-        div()
-            .flex_1()
-            .min_h(px(0.0))
-            .bg(surface.background)
-            .child(content)
+        // tint only when it is the one surface; a split workspace paints one
+        // tint per pane from its own connection palette.
+        let area = div().flex_1().min_h(px(0.0));
+        let area = if surface.round_content {
+            area.bg(surface.background)
+        } else {
+            area
+        };
+        area.child(content)
     } else {
         div().flex_1().min_h(px(0.0)).child(content)
     };
 
     let root = div().size_full().flex().flex_col();
     let root = if surface.islands {
-        root.bg(surface.titlebar)
+        // Over the blur the ground stays transparent so the system glass
+        // shows through the margins and the pane gaps.
+        if surface.blur {
+            root
+        } else {
+            root.bg(surface.titlebar)
+        }
     } else if surface.blur {
         root
     } else {
@@ -143,22 +152,26 @@ mod tests {
     const BAR: f32 = 36.0;
 
     fn surface(islands: bool, round_content: bool) -> FrameSurface {
+        blurred_surface(islands, round_content, false)
+    }
+
+    fn blurred_surface(islands: bool, round_content: bool, blur: bool) -> FrameSurface {
         FrameSurface {
             background: Hsla {
                 h: 0.0,
                 s: 0.0,
                 l: 0.1,
-                a: 1.0,
+                a: if blur { 0.7 } else { 1.0 },
             },
             titlebar: Hsla {
                 h: 0.0,
                 s: 0.0,
                 l: 0.2,
-                a: 1.0,
+                a: if blur { 0.85 } else { 1.0 },
             },
             islands,
             round_content,
-            blur: false,
+            blur,
         }
     }
 
@@ -234,6 +247,45 @@ mod tests {
         let content = visual
             .debug_bounds("frame-content")
             .expect("the classic content is laid out");
+        assert!((f32::from(content.origin.x) - 0.0).abs() < 0.5);
+        assert!((f32::from(content.origin.y) - BAR).abs() < 0.5);
+    }
+
+    #[gpui_kit::test]
+    fn islands_blur_keeps_the_same_card_geometry(cx: &mut TestAppContext) {
+        let visual = probe(cx, blurred_surface(true, true, true));
+        let size = visual.update(|window, _| window.viewport_size());
+        let area = visual
+            .debug_bounds(ISLANDS_FRAME)
+            .expect("the islands wrapper stays laid out over the blur");
+        assert!((f32::from(area.origin.y) - BAR).abs() < 0.5);
+        assert!((f32::from(area.size.width) - f32::from(size.width)).abs() < 0.5);
+
+        let card = visual
+            .debug_bounds(ISLANDS_CARD)
+            .expect("the single surface stays one rounded card");
+        assert!((f32::from(card.origin.x) - 6.0).abs() < 0.5);
+        assert!((f32::from(card.origin.y) - (BAR + 2.0)).abs() < 0.5);
+        assert!((f32::from(card.size.width) - (f32::from(size.width) - 12.0)).abs() < 0.5);
+        assert!((f32::from(card.size.height) - (f32::from(size.height) - BAR - 8.0)).abs() < 0.5);
+    }
+
+    #[gpui_kit::test]
+    fn islands_blur_split_leaves_the_panes_their_own_cards(cx: &mut TestAppContext) {
+        let visual = probe(cx, blurred_surface(true, false, true));
+        assert!(visual.debug_bounds(ISLANDS_FRAME).is_some());
+        assert!(visual.debug_bounds(ISLANDS_CARD).is_none());
+        assert!(visual.debug_bounds("frame-content").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn classic_blur_split_keeps_full_bleed_content(cx: &mut TestAppContext) {
+        let visual = probe(cx, blurred_surface(false, false, true));
+        assert!(visual.debug_bounds(ISLANDS_FRAME).is_none());
+        assert!(visual.debug_bounds(ISLANDS_CARD).is_none());
+        let content = visual
+            .debug_bounds("frame-content")
+            .expect("the split classic content is laid out");
         assert!((f32::from(content.origin.x) - 0.0).abs() < 0.5);
         assert!((f32::from(content.origin.y) - BAR).abs() < 0.5);
     }

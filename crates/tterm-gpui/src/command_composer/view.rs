@@ -20,6 +20,7 @@ use super::{
     COMMAND_COMPOSER_SEND_ID, COMMAND_COMPOSER_SUGGESTION_ID, COMMAND_COMPOSER_TARGET_BROADCAST_ID,
     COMMAND_COMPOSER_TARGET_PANE_ID, CommandComposerView,
 };
+use crate::app_window::chrome::shell::titlebar_alpha;
 
 /// The most rows the field grows to before it scrolls.
 const MAX_ROWS: usize = 6;
@@ -52,7 +53,10 @@ impl Render for CommandComposerView {
             .py(px(6.0))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 0.8))
-            .bg(hsla(colors.titlebar, 1.0));
+            .bg(hsla(
+                colors.titlebar,
+                titlebar_alpha(self.window_blur, self.window_opacity_percent),
+            ));
         if let Some(run) = run_progress::render(self, cx) {
             bar = bar.child(run);
         }

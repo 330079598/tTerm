@@ -262,6 +262,10 @@ pub struct ServerMonitorView {
     pub(super) config: ServerMonitorConfig,
     /// The palette both views draw with.
     pub(super) theme: Theme,
+    /// Whether the window blurs behind the pane, so child surfaces soften.
+    pub(super) window_blur: bool,
+    /// The saved content opacity, used by child surfaces over the blur.
+    pub(super) window_opacity_percent: u8,
     /// Where samples and releases go.
     pub(super) backend: Arc<dyn MonitorBackend>,
     /// The newest sample, its history and whether it is stale.
@@ -320,6 +324,8 @@ impl ServerMonitorView {
             target,
             config,
             theme,
+            window_blur: false,
+            window_opacity_percent: 100,
             backend,
             state: MonitorState::new(interval_ms),
             visible,
@@ -465,6 +471,21 @@ impl ServerMonitorView {
             return;
         }
         self.theme = theme;
+        cx.notify();
+    }
+
+    /// Applies the window's saved blur and content opacity to the surfaces.
+    pub fn set_window_appearance(
+        &mut self,
+        window_blur: bool,
+        opacity_percent: u8,
+        cx: &mut Context<Self>,
+    ) {
+        if self.window_blur == window_blur && self.window_opacity_percent == opacity_percent {
+            return;
+        }
+        self.window_blur = window_blur;
+        self.window_opacity_percent = opacity_percent;
         cx.notify();
     }
 

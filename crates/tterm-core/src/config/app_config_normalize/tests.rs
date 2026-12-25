@@ -221,6 +221,19 @@ fn saved_choices_preserve_known_values_and_fall_back_for_unknown_ones() {
 }
 
 #[test]
+fn window_blur_material_normalizes_case_and_whitespace() {
+    for (stored, expected) in [
+        ("Mica", "mica"),
+        (" MICA ", "mica"),
+        (" Acrylic ", "acrylic"),
+        ("unknown", "acrylic"),
+    ] {
+        let config = normalize_config(&json!({"window_blur_material": stored})).unwrap();
+        assert_eq!(config.window_blur_material, expected, "{stored}");
+    }
+}
+
+#[test]
 fn legacy_vault_mode_maps_to_password_storage() {
     let config = normalize_config(&json!({"secret_storage_mode": "vault"})).unwrap();
     assert_eq!(config.secret_storage_mode, "password");

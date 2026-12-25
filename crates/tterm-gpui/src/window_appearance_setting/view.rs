@@ -43,7 +43,7 @@ impl WindowAppearanceSetting {
             section = section.child(error_banner(ERROR_ID, self.theme, typography, &error));
         }
         section = section.child(self.interface_section(&values, cx));
-        if self.platform != Platform::Linux {
+        if crate::app_window::config::is_window_blur_supported(self.platform) {
             section = section.child(self.window_section(&values, cx));
         }
         section

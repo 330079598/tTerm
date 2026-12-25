@@ -65,7 +65,13 @@ pub(super) fn choices(config: &mut AppConfig, input: &Value) {
     choice!(terminal_log_format, "both", "raw" | "plain");
     choice!(predictive_echo, "auto", "always" | "off");
     choice!(background_throttling, "throttle", "disabled" | "suspend");
-    choice!(window_blur_material, "acrylic", "mica");
+    let material = text("window_blur_material").trim().to_ascii_lowercase();
+    config.window_blur_material = match material.as_str() {
+        "acrylic" => "acrylic",
+        "mica" => "mica",
+        _ => "acrylic",
+    }
+    .to_owned();
     choice!(ui_style, "classic", "islands");
     choice!(profile_sort, "default", "recent");
     choice!(close_behavior, "ask", "tray" | "quit");

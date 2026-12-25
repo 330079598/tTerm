@@ -419,6 +419,7 @@ impl Prototype {
             save_shortcut: hooks::save_shortcut(config),
             locale,
             theme,
+            window_blur: config.window_blur,
             operations,
             close,
             metadata,

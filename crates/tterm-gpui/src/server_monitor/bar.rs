@@ -87,7 +87,10 @@ impl ServerMonitorBar<'_> {
             .max_h(px(26.0))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 0.72))
-            .bg(hsla(colors.titlebar, 1.0))
+            .bg(hsla(
+                colors.titlebar,
+                if view.window_blur { 0.45 } else { 1.0 },
+            ))
             .text_size(px(11.0))
             .line_height(px(11.0))
             .text_color(hsla(colors.muted_foreground, 1.0))

@@ -45,11 +45,13 @@ impl ResolvedStyle {
     pub fn for_cell(cell: &Cell, palette: &TerminalPalette) -> Self {
         let mut foreground = palette.resolve(cell.foreground, cell.attributes.bold);
         let mut background = palette.resolve(cell.background, false);
+        let opaque_bg = background.with_alpha(255);
         if cell.attributes.dim {
-            foreground = foreground.mix(background, 0.5);
+            foreground = foreground.mix(opaque_bg, 0.5);
         }
         if cell.attributes.inverse {
-            std::mem::swap(&mut foreground, &mut background);
+            background = foreground;
+            foreground = opaque_bg;
         }
         let underline_color = cell
             .underline_color
@@ -73,6 +75,13 @@ impl ResolvedStyle {
     pub fn has_background(&self, palette: &TerminalPalette) -> bool {
         self.background != palette.background && self.background.a > 0
     }
+}
+
+/// The glyph color drawn inside a filled block cursor.
+pub(crate) fn block_cursor_accent(palette: &TerminalPalette) -> Rgba {
+    palette
+        .cursor_accent
+        .unwrap_or_else(|| palette.background.with_alpha(255))
 }
 
 /// Converts a palette color to the color type GPUI paints with.
@@ -144,6 +153,64 @@ mod tests {
         let resolved = ResolvedStyle::for_cell(&cell, &palette);
         assert_eq!(resolved.text.foreground, palette.bright_red);
         assert!(resolved.text.bold);
+    }
+
+    #[test]
+    fn dim_stays_opaque_over_a_transparent_background() {
+        let mut palette = TerminalPalette::default();
+        palette.background = palette.background.with_alpha(0);
+        let mut cell = cell();
+        cell.attributes.dim = true;
+        let resolved = ResolvedStyle::for_cell(&cell, &palette);
+        let opaque_bg = palette.background.with_alpha(255);
+        assert_eq!(
+            resolved.text.foreground,
+            palette.foreground.mix(opaque_bg, 0.5)
+        );
+        assert_eq!(resolved.text.foreground.a, 255);
+    }
+
+    #[test]
+    fn inverse_stays_opaque_over_a_transparent_background() {
+        let mut palette = TerminalPalette::default();
+        palette.background = palette.background.with_alpha(0);
+        let mut cell = cell();
+        cell.attributes.inverse = true;
+        let resolved = ResolvedStyle::for_cell(&cell, &palette);
+        assert_eq!(resolved.text.foreground, palette.background.with_alpha(255));
+        assert_eq!(resolved.text.foreground.a, 255);
+        assert_eq!(resolved.background, palette.foreground);
+        assert!(resolved.has_background(&palette));
+    }
+
+    #[test]
+    fn dim_and_inverse_stay_opaque_over_a_transparent_background() {
+        let mut palette = TerminalPalette::default();
+        palette.background = palette.background.with_alpha(0);
+        let mut cell = cell();
+        cell.attributes.dim = true;
+        cell.attributes.inverse = true;
+        let resolved = ResolvedStyle::for_cell(&cell, &palette);
+        let opaque_bg = palette.background.with_alpha(255);
+        assert_eq!(resolved.text.foreground, opaque_bg);
+        assert_eq!(resolved.text.foreground.a, 255);
+        assert_eq!(resolved.background, palette.foreground.mix(opaque_bg, 0.5));
+        assert_eq!(resolved.background.a, 255);
+        assert!(resolved.has_background(&palette));
+    }
+
+    #[test]
+    fn block_cursor_accent_falls_back_to_an_opaque_background() {
+        let mut palette = TerminalPalette::default();
+        palette.background = palette.background.with_alpha(0);
+        palette.cursor_accent = None;
+        let accent = block_cursor_accent(&palette);
+        assert_eq!(accent, palette.background.with_alpha(255));
+        assert_eq!(accent.a, 255);
+
+        let custom = Rgba::rgb(0x11, 0x22, 0x33);
+        palette.cursor_accent = Some(custom);
+        assert_eq!(block_cursor_accent(&palette), custom);
     }
 
     #[test]

@@ -15,6 +15,8 @@ use tterm_core::workspace::{
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
+use super::live_theme::terminal_background_hsla;
+
 use super::{
     Prototype,
     drag::{PaneDrag, TabDrag},
@@ -24,6 +26,7 @@ use super::{
 use crate::app_window::chrome::shell;
 mod grip;
 mod sash;
+pub(super) mod sftp_clip;
 
 #[cfg(test)]
 mod tests;
@@ -167,6 +170,8 @@ struct PaneLook {
     split: bool,
     /// The alpha of a pane's own background over the window blur.
     background_alpha: f32,
+    /// Whether the panes sit over the system blur.
+    window_blur: bool,
     /// How much a pane without the keyboard fades toward the background.
     dim_percent: u8,
 }
@@ -236,6 +241,7 @@ impl Prototype {
             islands: self.uses_islands(cx),
             split: self.is_split_workspace(),
             background_alpha: shell::content_alpha(window_blur, opacity_percent),
+            window_blur,
             dim_percent,
         }
     }
@@ -393,17 +399,22 @@ impl Prototype {
         {
             surface = surface.child(notifications::bell_flash_overlay(tab_id, self.ui.theme));
         }
+        // Over the window blur the terminal pixels under the drawer are masked
+        // out, so the drawer's translucency shows the system glass instead of
+        // text through it. The terminal keeps its layout bounds, so its PTY
+        // size never changes.
+        let clip_slot = (drawer_open && frame.look.window_blur).then(sftp_clip::new_top_edge_slot);
         // An open drawer covers all but the strip of terminal above it, so the
         // strip is its own target: a click there closes the drawer and gives
         // the keyboard back to the terminal behind it.
         if drawer_open && let Some(drawer) = self.ui.sftp_drawer.clone() {
             surface = surface
                 .child(self.sftp_peek_backdrop(tab_id, cx))
-                .child(self.sftp_drawer_overlay(drawer));
+                .child(self.sftp_drawer_overlay(drawer, clip_slot.clone()));
         }
         // The terminal keeps the whole stage, while the strip and the overlays
         // float above it.
-        let stage = pane_stage(tab.view.clone(), header, surface, show_grip);
+        let stage = pane_stage(tab.view.clone(), header, surface, show_grip, clip_slot);
         let grip = show_grip.then(|| self.pane_grip_overlay(tab_id, cx));
         let mut pane = div()
             .debug_selector(|| format!("workspace-pane-{tab_id}"))
@@ -414,13 +425,18 @@ impl Prototype {
             .min_w_0()
             .min_h_0()
             .overflow_hidden();
-        if frame.look.islands && frame.look.split {
-            // A tile of a split workspace is its own card, so the ground of
-            // the islands frame shows in the gaps the sashes leave.
-            pane = pane.rounded(px(8.0)).bg(hsla(
-                self.ui.theme.colors.background,
+        if frame.look.split && (frame.look.islands || frame.look.window_blur) {
+            // A tile of a split workspace paints its own connection palette
+            // once, so the islands ground or the system blur shows through
+            // the gaps without a double tint.
+            let palette = self.tab_palette(&tab.saved, cx);
+            pane = pane.bg(terminal_background_hsla(
+                palette.background,
                 frame.look.background_alpha,
             ));
+            if frame.look.islands {
+                pane = pane.rounded(px(8.0));
+            }
         }
         pane = pane
             .children(tab.serial_bar.clone())
@@ -513,7 +529,12 @@ fn pane_stage(
     header: Option<Stateful<Div>>,
     surface: Div,
     grip_band: bool,
+    clip_slot: Option<sftp_clip::TopEdgeSlot>,
 ) -> Div {
+    let view = match clip_slot {
+        Some(slot) => sftp_clip::clip_below_edge(view, slot).into_any_element(),
+        None => view.into_any_element(),
+    };
     div()
         .relative()
         .flex_1()

@@ -83,6 +83,8 @@ pub(super) struct RemoteFileEditorInit {
     pub locale: Entity<Locale>,
     /// The window's theme.
     pub theme: Theme,
+    /// Whether the window blurs behind the tab when it is first drawn.
+    pub window_blur: bool,
     /// The requests the tab runs, and the runtime they run on.
     pub operations: RemoteFileEditorOperations,
     /// The workspace's answer to the close question's Discard.
@@ -224,6 +226,7 @@ impl RemoteFileEditorView {
             save_shortcut,
             locale,
             theme,
+            window_blur,
             operations,
             close,
             metadata,
@@ -314,7 +317,7 @@ impl RemoteFileEditorView {
             active: false,
             locale,
             theme,
-            window_blur: false,
+            window_blur,
             operations,
             working_style,
             save_shortcut,

@@ -22,7 +22,6 @@ use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::panel::{DrawerSnapshot, HEADER_HEIGHT, SftpDrawerView};
-use crate::app_window::chrome::shell::content_alpha;
 
 /// The drawer's own name in the header, which starts its left-hand group.
 pub const TITLE_ID: &str = "sftp-drawer-title";
@@ -107,10 +106,7 @@ impl SftpDrawerView {
             .gap(px(12.0))
             .h(px(HEADER_HEIGHT))
             .px(px(14.0))
-            .bg(hsla(
-                colors.card,
-                content_alpha(self.window_blur, self.window_opacity_percent),
-            ))
+            .bg(hsla(colors.card, if self.window_blur { 0.32 } else { 1.0 }))
             .when(snapshot.sudo_mode, |bar| {
                 bar.border_t(px(2.0))
                     .border_color(hsla(colors.destructive, 1.0))

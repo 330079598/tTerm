@@ -133,6 +133,10 @@ tray-icon = { version = "=0.25.1", default-features = false }
 # GPUI's Window implements HasWindowHandle, so native verification and dragging
 # receive the live NSView instead of searching for the window by title.
 raw-window-handle = "=0.6.2"
+# The blur radius is pushed into the NSVisualEffectView layer filter through the
+# Objective-C runtime, using the versions GPUI already resolves.
+objc2 = "=0.6.4"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSObject", "NSString", "NSValue"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The ksni backend talks StatusNotifierItem over D-Bus and needs neither GTK
@@ -148,4 +152,4 @@ tray-icon = { version = "=0.25.1", default-features = false }
 raw-window-handle = "=0.6.2"
 # Loads the bundled conpty.dll by full path; the version is the one pins.md
 # fixes for tTerm and gpui-pre.
-windows = { version = "=0.62.2", features = ["Win32_System_LibraryLoader", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Ole", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "=0.62.2", features = ["Win32_System_LibraryLoader", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Ole", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }

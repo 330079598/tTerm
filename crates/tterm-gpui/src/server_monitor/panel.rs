@@ -131,7 +131,9 @@ impl ServerMonitorPanel<'_> {
             .max_h(px(MAX_PANEL_HEIGHT))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
+            .when(!view.window_blur, |panel| {
+                panel.bg(hsla(colors.background, 1.0))
+            })
             .text_color(hsla(colors.foreground, 1.0))
             .overflow_hidden()
             .child(self.header(cx))
@@ -184,7 +186,10 @@ impl ServerMonitorPanel<'_> {
             .pt(px(5.0))
             .border_b(px(1.0))
             .border_color(hsla(colors.border, 0.72))
-            .bg(hsla(colors.titlebar, 1.0))
+            .bg(hsla(
+                colors.titlebar,
+                if self.view.window_blur { 0.45 } else { 1.0 },
+            ))
             .child(div().flex_none().size(px(28.0)))
             .child(list)
             .child(self.collapse_button(cx))

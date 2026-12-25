@@ -7,6 +7,7 @@
 pub mod chrome;
 pub mod config;
 pub mod logical_bounds;
+pub(crate) mod macos_backdrop;
 pub(crate) mod root_surface;
 pub mod startup;
 pub mod state;

@@ -65,7 +65,7 @@ impl TunnelPageView {
             .rounded(px(8.0))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.card, 1.0))
+            .bg(hsla(colors.card, if self.window_blur { 0.45 } else { 1.0 }))
             .p(px(CARD_PADDING))
             .shadow(card_shadows());
         card = card

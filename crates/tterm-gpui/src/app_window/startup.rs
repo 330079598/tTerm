@@ -61,6 +61,11 @@ pub fn open_with_background<V: Render + 'static>(
     .map_err(|error| error.to_string())?;
     handle
         .update(cx, |_, window, cx| {
+            super::root_surface::sync(
+                window,
+                cx,
+                window_background != WindowBackgroundAppearance::Opaque,
+            );
             geometry.update(cx, |geometry, cx| geometry.observe(window, cx));
         })
         .map_err(|error| error.to_string())?;

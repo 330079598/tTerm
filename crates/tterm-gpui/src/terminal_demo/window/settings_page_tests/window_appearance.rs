@@ -19,9 +19,6 @@ use crate::window_appearance_setting::{
     INTERFACE_SECTION_ID, UI_SCALE_RESET_ID, UI_SCALE_SLIDER_ID, UI_STYLE_CLASSIC_ID,
     UI_STYLE_ISLANDS_ID,
 };
-// Blur and opacity are macOS and Windows only, so their scenario and the
-// identifiers it drives are compiled out on Linux.
-#[cfg(not(target_os = "linux"))]
 use crate::window_appearance_setting::{WINDOW_BLUR_SWITCH_ID, WINDOW_OPACITY_SLIDER_ID};
 
 /// The toast stack's container, which `tterm-ui` keeps private.
@@ -178,7 +175,6 @@ fn the_scale_slider_steps_to_110_and_the_reset_returns_to_100(cx: &mut TestAppCo
     harness.visual.update(|window, _| window.remove_window());
 }
 
-#[cfg(not(target_os = "linux"))]
 #[gpui_kit::test]
 fn the_blur_switch_reveals_the_opacity_slider_and_saves_its_steps(cx: &mut TestAppContext) {
     let mut harness = tall_harness(cx, english_config());
@@ -214,7 +210,6 @@ fn the_blur_switch_reveals_the_opacity_slider_and_saves_its_steps(cx: &mut TestA
     harness.visual.update(|window, _| window.remove_window());
 }
 
-#[cfg(not(target_os = "linux"))]
 #[gpui_kit::test]
 fn enabling_blur_makes_the_live_view_palette_transparent(cx: &mut TestAppContext) {
     let mut harness = tall_harness(cx, english_config());

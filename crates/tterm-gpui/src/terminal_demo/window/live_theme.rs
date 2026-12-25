@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::services::AppServices;
-use tterm_terminal::palette::TerminalPalette;
+use tterm_terminal::palette::{Rgba as TerminalRgba, TerminalPalette};
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -38,7 +38,7 @@ use crate::app_window::chrome::{ActionHandler, TitleBarAction};
 use crate::app_window::config::window_background_for;
 use crate::app_window::state::WindowGeometry;
 use crate::app_window::theme::{self, ResolvedTheme};
-use crate::app_window::{root_surface, windows_backdrop};
+use crate::app_window::{macos_backdrop, root_surface, windows_backdrop};
 use crate::config_state::general::LanguageChanged;
 use crate::config_state::window_appearance::WindowAppearanceChanged;
 use crate::config_state::{ConfigState, ThemeChanged};
@@ -562,7 +562,16 @@ impl Prototype {
     /// It runs once per frame, so the platform call is made only when the saved
     /// blur or material actually changed.
     pub(super) fn sync_window_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (appearance, theme, scale, max_visible, window_blur, opacity_percent, material) = {
+        let (
+            appearance,
+            theme,
+            scale,
+            max_visible,
+            window_blur,
+            opacity_percent,
+            blur_radius,
+            material,
+        ) = {
             let saved = self.factory.config.read(cx).config();
             (
                 window_background_for(
@@ -575,6 +584,7 @@ impl Prototype {
                 usize::from(saved.toast_max_visible),
                 saved.window_blur,
                 saved.window_opacity_percent,
+                saved.window_blur_radius,
                 saved.window_blur_material.clone(),
             )
         };
@@ -582,9 +592,11 @@ impl Prototype {
             window.set_background_appearance(appearance);
             self.window_background = Some(appearance);
             windows_backdrop::reset();
+            macos_backdrop::reset();
         }
         root_surface::sync(window, cx, window_blur);
-        windows_backdrop::apply(window, window_blur, &material);
+        windows_backdrop::apply(window, window_blur, &material, theme.uses_dark_variant());
+        macos_backdrop::apply(window, window_blur, blur_radius);
         self.ui.toast_center.update(cx, |center, cx| {
             center.set_theme(theme, cx);
             center.set_scale(scale, cx);
@@ -598,6 +610,10 @@ impl Prototype {
                 drawer.set_window_appearance(window_blur, opacity_percent, cx);
             });
         }
+        self.set_server_monitor_window_appearance(window_blur, opacity_percent, cx);
+        self.ui.command_tools.composer.update(cx, |composer, cx| {
+            composer.set_window_appearance(window_blur, opacity_percent, cx);
+        });
         self.remote_editors.set_window_blur(window_blur, cx);
     }
 
@@ -609,12 +625,22 @@ impl Prototype {
         };
         let colors = self.ui.theme.colors;
         // An opaque window paints the resolved background exactly. A blurring
-        // one tints the theme colour by the saved content opacity instead.
+        // one tints the single content surface by the saved opacity, using
+        // the active connection's own palette so a connection theme keeps
+        // its tone through the blur. Split workspaces paint their panes
+        // individually, and pages use the window theme.
         let background = if window_blur {
-            hsla(
-                colors.background,
-                shell::content_alpha(true, opacity_percent),
-            )
+            let alpha = shell::content_alpha(true, opacity_percent);
+            let shows_connection_theme = !self.settings_is_open()
+                && !self.tunnel_page_is_open()
+                && !self.remote_editor_in_front()
+                && !self.is_split_workspace();
+            if shows_connection_theme {
+                let palette = self.tab_palette(&self.tabs.active().saved, cx);
+                terminal_background_hsla(palette.background, alpha)
+            } else {
+                hsla(colors.background, alpha)
+            }
         } else {
             Hsla::from(self.ui.background)
         };
@@ -634,7 +660,19 @@ impl Prototype {
     pub(super) fn uses_islands(&self, cx: &App) -> bool {
         self.factory.config.read(cx).config().ui_style == "islands"
     }
+}
 
+/// Converts a terminal palette RGB colour to GPUI `Hsla` with an explicit alpha.
+pub(super) fn terminal_background_hsla(color: TerminalRgba, alpha: f32) -> Hsla {
+    Hsla::from(gpui_kit::Rgba {
+        r: f32::from(color.r) / 255.0,
+        g: f32::from(color.g) / 255.0,
+        b: f32::from(color.b) / 255.0,
+        a: alpha,
+    })
+}
+
+impl Prototype {
     /// Whether the window shows tiled panes, each of which paints its own
     /// card instead of the content area painting one card for all of them.
     pub(super) fn is_split_workspace(&self) -> bool {

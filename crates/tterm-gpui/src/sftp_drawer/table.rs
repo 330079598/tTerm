@@ -34,6 +34,7 @@ use super::panel::{DrawerSnapshot, SftpDrawerView, TABLE_HEADER_HEIGHT};
 use super::row::{
     CELL_TEXT, CHECKBOX_SIZE, COLUMN_GAP, ICON_SIZE, KindLabels, ROW_PADDING, RowPaint,
 };
+use crate::app_window::chrome::shell::content_alpha;
 
 /// The scrollable body of the table.
 pub const LIST_ID: &str = "sftp-entry-list";
@@ -711,7 +712,10 @@ impl SftpDrawerView {
                     .border(px(2.0))
                     .border_dashed()
                     .border_color(hsla(colors.primary, 0.9))
-                    .bg(hsla(colors.background, 1.0))
+                    .bg(hsla(
+                        colors.background,
+                        content_alpha(self.window_blur, self.window_opacity_percent),
+                    ))
                     .child(icon(ARROW_UP_FROM_LINE, hsla(colors.primary, 1.0), 36.0))
                     .child(
                         div()

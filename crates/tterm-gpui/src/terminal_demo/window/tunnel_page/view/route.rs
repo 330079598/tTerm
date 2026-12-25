@@ -11,7 +11,6 @@ use tterm_ui::tokens::gpui::hsla;
 
 use super::super::data::TunnelRow;
 use super::TunnelPageView;
-use crate::app_window::chrome::shell::content_alpha;
 
 const ROUTE_CONNECTOR_WIDTH: f32 = 34.0;
 
@@ -103,7 +102,7 @@ impl TunnelPageView {
             .border_color(hsla(colors.border, 1.0))
             .bg(hsla(
                 colors.background,
-                content_alpha(self.window_blur, self.window_opacity_percent),
+                if self.window_blur { 0.55 } else { 1.0 },
             ))
             .text_center()
             .when(flow == FlowState::Idle, |node| node.opacity(0.6))

@@ -140,8 +140,15 @@ impl Prototype {
 
     /// The box an open drawer fills: the pane's full width, from just below
     /// the strip of terminal down to the bottom, as `.sftp-drawer` sits.
-    pub(super) fn sftp_drawer_overlay(&self, drawer: Entity<SftpDrawerView>) -> impl IntoElement {
-        div()
+    ///
+    /// When the window blurs, the box records its top edge so the terminal
+    /// behind it can mask out everything the drawer covers.
+    pub(super) fn sftp_drawer_overlay(
+        &self,
+        drawer: Entity<SftpDrawerView>,
+        top_edge: Option<super::split_ui::sftp_clip::TopEdgeSlot>,
+    ) -> impl IntoElement {
+        let overlay = div()
             .debug_selector(|| DRAWER_OVERLAY_ID.to_string())
             .absolute()
             .left_0()
@@ -151,7 +158,13 @@ impl Prototype {
             // The sheet covers the terminal, so a click, a wheel or a drag on
             // it belongs to the drawer and never reaches the view below.
             .occlude()
-            .child(drawer)
+            .child(drawer);
+        match top_edge {
+            Some(slot) => {
+                super::split_ui::sftp_clip::track_top_edge(overlay, slot).into_any_element()
+            }
+            None => overlay.into_any_element(),
+        }
     }
 
     /// Draws the panes. The open drawer is an overlay inside the active pane,

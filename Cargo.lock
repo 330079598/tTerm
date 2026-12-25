@@ -9447,6 +9447,8 @@ dependencies = [
  "embed-resource",
  "gpui-kit",
  "image",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
  "portable-pty",
  "rand 0.10.3",
  "raw-window-handle",

@@ -57,10 +57,15 @@ pub fn window_background_for(
 
 /// Whether the platform's window system can blur what is behind the window.
 ///
-/// This mirrors `isWindowBlurSupported` in `src/lib/uiPlatform.ts`: Linux
-/// leaves the blur to the compositor, which this build cannot rely on.
+/// Every desktop target supports it: macOS and Windows through their native
+/// window backdrops, and Linux through the Wayland background-effect protocol,
+/// the KDE blur protocol or a plain transparent X11 window. The setting stays
+/// visible on Linux so a synchronized blur can still be turned off or tuned.
 pub fn is_window_blur_supported(platform: Platform) -> bool {
-    matches!(platform, Platform::MacOs | Platform::Windows)
+    matches!(
+        platform,
+        Platform::MacOs | Platform::Windows | Platform::Linux
+    )
 }
 
 /// Builds the plan from GPUI's current display list. This keeps monitor and
@@ -311,10 +316,10 @@ mod tests {
     }
 
     #[test]
-    fn only_macos_and_windows_support_the_window_blur() {
-        assert!(is_window_blur_supported(Platform::MacOs));
-        assert!(is_window_blur_supported(Platform::Windows));
-        assert!(!is_window_blur_supported(Platform::Linux));
+    fn every_platform_supports_the_window_blur() {
+        for platform in [Platform::MacOs, Platform::Windows, Platform::Linux] {
+            assert!(is_window_blur_supported(platform), "{platform:?}");
+        }
     }
 
     #[test]
