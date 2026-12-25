@@ -18,6 +18,7 @@ use super::{
 };
 use crate::app_window::state::SaveQueue;
 use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
+use crate::terminal_demo::test_support::quiet_child;
 
 const TEST_SHELL_ID: &str = "test-sh";
 
@@ -27,7 +28,9 @@ fn test_local_shells() -> Vec<LocalShell> {
             id: TEST_SHELL_ID.to_string(),
             name: "sh".to_string(),
             path: "/bin/sh".to_string(),
-            args: String::new(),
+            // A sleeping child never prints a prompt, reports a directory, or
+            // emits command marks on its own schedule.
+            args: "-c 'sleep 60'".to_string(),
         }]
     } else {
         Vec::new()
@@ -36,9 +39,9 @@ fn test_local_shells() -> Vec<LocalShell> {
 
 /// A saved local tab carrying `resume` exactly as the workspace write stores it.
 fn saved_local_tab(id: &str, resume: Option<&AgentResumeSession>) -> Tab {
-    // Use `/bin/sh` on Unix so a developer's interactive zsh/bash rc files
-    // cannot emit OSC 133 prompt marks and clear the restored record before
-    // the test inspects it.
+    // Use the quiet `/bin/sh` entry on Unix so an interactive zsh/bash from
+    // the runner cannot start shell integration, emit OSC 7/133 reports, or
+    // clear the restored record before the test inspects it.
     let mut connection = if cfg!(unix) {
         serde_json::json!({
             "type": "terminal",
@@ -176,15 +179,32 @@ fn open_window_with_snapshot_writes(
     load: WorkspaceLoad,
     mut config: AppConfig,
 ) -> LiveWindow<'_> {
-    // The login shell on the macOS runner reports its working directory and
-    // can clear or rewrite the resume record the test just observed.
-    if cfg!(unix) {
+    // `CommandSpec::Shell` ignores the configured shell and starts the
+    // runner's login shell. On macOS that shell can start integration, report
+    // its directory with OSC 7, and clear the resume record with OSC 133
+    // prompt marks. On Unix open a saved local tab instead, which starts the
+    // explicit quiet `/bin/sh` command and still allows agent resume capture.
+    let (load, command) = if cfg!(unix) {
         config.terminal_shell = "custom".to_string();
         config.terminal_shell_id = TEST_SHELL_ID.to_string();
         config.terminal_shell_custom_path = "/bin/sh".to_string();
         config.terminal_shell_custom_args = String::new();
         config.local_shells = test_local_shells();
-    }
+        let load = match load {
+            WorkspaceLoad::Empty => WorkspaceLoad::Readable {
+                snapshot: WorkspaceSnapshot {
+                    tabs: vec![saved_local_tab("tab-1", None)],
+                    active_tab_id: Some("tab-1".to_string()),
+                    groups: Vec::new(),
+                },
+                can_save: true,
+            },
+            other => other,
+        };
+        (load, quiet_child())
+    } else {
+        (load, CommandSpec::Shell)
+    };
     let mut runtime = test_runtime();
     let events = std::mem::replace(
         &mut runtime.events,
@@ -218,7 +238,7 @@ fn open_window_with_snapshot_writes(
                 defer_ssh: false,
             },
             geometry_queue,
-            CommandSpec::Shell,
+            command,
             config,
             cx,
         )
@@ -243,12 +263,61 @@ fn saved_resume(snapshot: &WorkspaceSnapshot, tab_id: &str) -> Option<serde_json
         .cloned()
 }
 
-fn wait_for_write(visual: &mut VisualTestContext, notifications: &mpsc::Receiver<()>) {
-    visual.run_until_parked();
-    notifications
-        .recv_timeout(Duration::from_secs(2))
-        .expect("workspace write");
-    visual.run_until_parked();
+fn drain_notifications(notifications: &mpsc::Receiver<()>) {
+    while notifications.try_recv().is_ok() {}
+}
+
+fn wait_for_saved_resume(
+    visual: &mut VisualTestContext,
+    notifications: &mpsc::Receiver<()>,
+    snapshots: &RecordedSnapshots,
+    tab_id: &str,
+    expected: Option<&AgentResumeSession>,
+) {
+    let expected = expected.map(|resume| serde_json::to_value(resume).expect("resume json"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        visual.run_until_parked();
+        {
+            let snapshots = snapshots.lock().expect("snapshots");
+            if let Some(latest) = snapshots.last()
+                && saved_resume(latest, tab_id) == expected
+            {
+                return;
+            }
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "the workspace did not save agent resume {expected:?} for {tab_id}"
+        );
+        match notifications.recv_timeout(remaining.min(Duration::from_millis(50))) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("workspace write notifications disconnected")
+            }
+        }
+    }
+}
+
+fn wait_for_live_resume(
+    visual: &mut VisualTestContext,
+    root: &gpui_kit::Entity<crate::terminal_demo::window::Prototype>,
+    expected: Option<&AgentResumeSession>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        visual.run_until_parked();
+        let actual = visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned());
+        if actual.as_ref() == expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the active tab did not capture agent resume {expected:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[gpui_kit::test]
@@ -282,13 +351,14 @@ fn live_reports_capture_and_persist_agent_resume_immediately(cx: &mut TestAppCon
 
     // A direct OpenCode idle report captures and persists without waiting for
     // the debounce timer.
-    reports.observe(b"\x1b]777;tterm-agent;opencode;idle;ses_abc123;direct;%2Fwork%2Foc\x07");
-    wait_for_write(visual, &notifications);
     let opencode = AgentResumeSession {
         agent: "openCode".to_string(),
         session_id: "ses_abc123".to_string(),
         cwd: Some("/work/oc".to_string()),
     };
+    drain_notifications(&notifications);
+    reports.observe(b"\x1b]777;tterm-agent;opencode;idle;ses_abc123;direct;%2Fwork%2Foc\x07");
+    wait_for_saved_resume(visual, &notifications, &snapshots, &tab_id, Some(&opencode));
     assert_eq!(
         visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
         Some(opencode.clone())
@@ -303,8 +373,9 @@ fn live_reports_capture_and_persist_agent_resume_immediately(cx: &mut TestAppCon
     }
 
     // An OpenCode idle report without a session clears and persists immediately.
+    drain_notifications(&notifications);
     reports.observe(b"\x1b]777;tterm-agent;opencode;idle\x07");
-    wait_for_write(visual, &notifications);
+    wait_for_saved_resume(visual, &notifications, &snapshots, &tab_id, None);
     assert_eq!(
         visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
         None
@@ -316,13 +387,14 @@ fn live_reports_capture_and_persist_agent_resume_immediately(cx: &mut TestAppCon
     }
 
     // A direct Pi idle report captures its own session directory and persists.
-    reports.observe(b"\x1b]777;tterm-agent;pi;idle;01a21adb-4f42-707b-b59d-0a7c6c4ee16b;direct;%2Fwork%2Fpi\x07");
-    wait_for_write(visual, &notifications);
     let pi = AgentResumeSession {
         agent: "pi".to_string(),
         session_id: "01a21adb-4f42-707b-b59d-0a7c6c4ee16b".to_string(),
         cwd: Some("/work/pi".to_string()),
     };
+    drain_notifications(&notifications);
+    reports.observe(b"\x1b]777;tterm-agent;pi;idle;01a21adb-4f42-707b-b59d-0a7c6c4ee16b;direct;%2Fwork%2Fpi\x07");
+    wait_for_saved_resume(visual, &notifications, &snapshots, &tab_id, Some(&pi));
     assert_eq!(
         visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
         Some(pi.clone())
@@ -338,13 +410,22 @@ fn live_reports_capture_and_persist_agent_resume_immediately(cx: &mut TestAppCon
 
     // Notifications observes the same session, but its tracker has its own
     // registry, so the direct Claude report still reaches agent capture.
+    drain_notifications(&notifications);
     reports.observe(b"\x1b]777;tterm-agent;claude;processing;0b28e9a1-6998-4191-8e2b-aed9275e28ab;direct;%2Fwork%2Fclaude\x07");
-    wait_for_write(visual, &notifications);
-    let claude = visual
+    let claude = AgentResumeSession {
+        agent: "claudeCode".to_string(),
+        session_id: "0b28e9a1-6998-4191-8e2b-aed9275e28ab".to_string(),
+        cwd: Some("/work/claude".to_string()),
+    };
+    wait_for_saved_resume(visual, &notifications, &snapshots, &tab_id, Some(&claude));
+    let live_claude = visual
         .update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned())
         .expect("captured Claude session");
-    assert_eq!(claude.agent, "claudeCode");
-    assert_eq!(claude.session_id, "0b28e9a1-6998-4191-8e2b-aed9275e28ab");
+    assert_eq!(live_claude.agent, "claudeCode");
+    assert_eq!(
+        live_claude.session_id,
+        "0b28e9a1-6998-4191-8e2b-aed9275e28ab"
+    );
     {
         let snapshots = snapshots.lock().expect("snapshots");
         let latest = snapshots.last().expect("saved snapshot");
@@ -462,10 +543,11 @@ fn live_custom_agent_resume_snapshot(
             active.saved_id().to_string(),
         )
     });
+    drain_notifications(&notifications);
     session
         .reports()
         .observe(b"\x1b]777;tterm-agent;my-agent;processing;sess-custom-1;direct;%2Fwork\x07");
-    wait_for_write(visual, &notifications);
+    wait_for_saved_resume(visual, &notifications, &snapshots, &tab_id, Some(resume));
     assert_eq!(
         visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
         Some(resume.clone())
@@ -625,9 +707,6 @@ fn custom_agent_report_persists_and_restart_resumes_with_its_argv(cx: &mut TestA
 
 #[gpui_kit::test]
 fn replacing_a_generation_disposes_the_old_capture_for_the_new_session(cx: &mut TestAppContext) {
-    use crate::terminal_demo::window::session_workspace::launch::local_options_for_choice;
-    use tterm_core::workspace::local_shells::types::LocalShellChoice;
-
     let config = AppConfig {
         resume_agent_sessions: false,
         command_marks: false,
@@ -653,28 +732,29 @@ fn replacing_a_generation_disposes_the_old_capture_for_the_new_session(cx: &mut 
             id,
         )
     });
+    let first = AgentResumeSession {
+        agent: "codex".to_string(),
+        session_id: "sess-replace".to_string(),
+        cwd: None,
+    };
+    drain_notifications(&notifications);
     session
         .reports()
         .observe(b"\x1b]777;tterm-agent;codex;processing;sess-replace;direct\x07");
-    wait_for_write(visual, &notifications);
+    wait_for_live_resume(visual, &root, Some(&first));
     assert_eq!(
         visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
-        Some(AgentResumeSession {
-            agent: "codex".to_string(),
-            session_id: "sess-replace".to_string(),
-            cwd: None,
-        })
+        Some(first)
     );
 
     let old_nonce = session.session_nonce();
+    // Replace with the same explicit quiet shell; the default choice would
+    // start the runner's integrated login shell and its prompt mark would
+    // clear the new session's capture.
+    let replacement_options = quiet_child().connection_options();
     visual.update(|window, cx| {
         root.update(cx, |workspace, cx| {
-            workspace.restart_local_tab(
-                internal_id,
-                local_options_for_choice(&LocalShellChoice::default()),
-                window,
-                cx,
-            );
+            workspace.restart_local_tab(internal_id, replacement_options, window, cx);
         });
     });
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -695,18 +775,19 @@ fn replacing_a_generation_disposes_the_old_capture_for_the_new_session(cx: &mut 
         );
         std::thread::sleep(Duration::from_millis(10));
     };
-    while notifications.try_recv().is_ok() {}
+    drain_notifications(&notifications);
     replacement
         .reports()
         .observe(b"\x1b]777;tterm-agent;codex;processing;sess-replace;direct;%2Fafter\x07");
-    wait_for_write(visual, &notifications);
+    let after = AgentResumeSession {
+        agent: "codex".to_string(),
+        session_id: "sess-replace".to_string(),
+        cwd: Some("/after".to_string()),
+    };
+    wait_for_live_resume(visual, &root, Some(&after));
     assert_eq!(
         visual.update(|_, cx| root.read(cx).tabs.active().agent_resume().cloned()),
-        Some(AgentResumeSession {
-            agent: "codex".to_string(),
-            session_id: "sess-replace".to_string(),
-            cwd: Some("/after".to_string()),
-        })
+        Some(after)
     );
     visual.update(|window, _| window.remove_window());
 }

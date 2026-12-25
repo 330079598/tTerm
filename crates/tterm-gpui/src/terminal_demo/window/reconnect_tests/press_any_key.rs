@@ -441,10 +441,12 @@ fn chinese_locale_shows_disconnected_banner_and_retry_hint(cx: &mut TestAppConte
             // replaying the startup config, so the language is switched here.
             switch_language(visual, &root, Language::Zh);
             mark_ssh(visual, &root, 1, ssh_options(None));
+            let model = model(visual, &root, 1);
+            settle_quiet_pty(&model, visual);
             dispatch(visual, &root, &services, 1, exit(None));
             visual.update(|window, cx| window.render_frame(cx));
 
-            let text = wide_text(&model(visual, &root, 1));
+            let text = wide_text(&model);
             assert!(
                 text.contains("连接已断开"),
                 "the pane named the disconnected connection in Chinese: {text}"
@@ -470,6 +472,8 @@ fn chinese_locale_shows_failed_reconnect_before_the_retry_hint(cx: &mut TestAppC
         |root, visual, services| {
             switch_language(visual, &root, Language::Zh);
             mark_serial(visual, &root, 1, serial_options("tterm-no-such-port"));
+            let model = model(visual, &root, 1);
+            settle_quiet_pty(&model, visual);
             dispatch(visual, &root, &services, 1, exit(Some("device unplugged")));
             visual.update(|window, cx| window.render_frame(cx));
             assert!(
@@ -480,7 +484,6 @@ fn chinese_locale_shows_failed_reconnect_before_the_retry_hint(cx: &mut TestAppC
             // The failed generation never starts, so the banner lands in the
             // model the pane already draws; the tab's binding drops its
             // session when the new launch takes over the tab.
-            let model = model(visual, &root, 1);
             visual.simulate_keystrokes("a");
 
             let text = wide_text(&model);
@@ -679,13 +682,15 @@ fn a_failed_reconnect_after_the_closed_hint_starts_below_it_with_no_blank_line(
         |root, visual, services| {
             mark_serial(visual, &root, 1, serial_options("tterm-no-such-port"));
             let nonce = scoped(visual, &root, 1).session_nonce();
+            let model = model(visual, &root, 1);
+            settle_quiet_pty(&model, visual);
             dispatch(visual, &root, &services, 1, output(nonce, "logout\r\n"));
             dispatch(visual, &root, &services, 1, exit(Some("device unplugged")));
-            let model = model(visual, &root, 1);
             let old_hints = rows_containing(&model, "Press any key to retry");
             assert_eq!(old_hints.len(), 1, "the disconnected banner shows one hint");
             let old_hint_row = old_hints[0];
 
+            visual.update(|window, cx| window.render_frame(cx));
             visual.simulate_keystrokes("a");
             // Opening a missing serial port can take longer than the quiet
             // window on a loaded Windows runner, so wait for the retry's own
