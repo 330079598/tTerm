@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::{Context, EventEmitter, Task};
+use tterm_core::agents::custom::{CustomAgent, validate_custom_agents_map};
 use tterm_core::config::AppConfig;
 use tterm_core::core::blocking::run_blocking;
-use tterm_core::custom_agents::{CustomAgent, validate_custom_agents_map};
 
 use super::ConfigState;
 use super::errors::pending_save_error;
@@ -145,8 +145,8 @@ mod tests {
 
     use gpui_kit::prelude::*;
     use gpui_kit::{Entity, TestAppContext};
+    use tterm_core::agents::custom::CustomAgent;
     use tterm_core::config::AppConfig;
-    use tterm_core::custom_agents::CustomAgent;
 
     use super::{CustomAgentsChanged, CustomAgentsWriter};
     use crate::config_state::ConfigState;

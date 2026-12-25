@@ -87,20 +87,20 @@ tree-sitter-properties = "=0.3.0"
 tterm-core = { path = "../tterm-core" }
 tterm-platform = { path = "../tterm-platform" }
 tterm-ui = { path = "../tterm-ui" }
-chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
+chrono = { workspace = true, features = ["clock"] }
 # Implements the core updater state machine's `UpdateBackend` trait.
-async-trait = "=0.1.92"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 # The sudo prompt patterns are compiled once per tab and kept in step with the
 # Connection settings page, which validates them with the same engine.
-regress = { version = "=0.12.0", features = ["utf16"] }
-rusqlite = { version = "=0.40.2", features = ["bundled"] }
-zeroize = "=1.9.0"
+regress.workspace = true
+rusqlite.workspace = true
+zeroize.workspace = true
 tterm-terminal-view = { path = "../tterm-terminal-view" }
 tterm-terminal = { path = "../tterm-terminal" }
-tokio = { version = "=1.53.1", features = ["rt-multi-thread", "sync"] }
-uuid = { version = "=1.26.1", features = ["v4"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
+uuid.workspace = true
 # Decodes the embedded tray icon at runtime; the automation examples reuse it.
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 
@@ -108,9 +108,9 @@ image = { version = "=0.25.10", default-features = false, features = ["png"] }
 embed-resource = "=3.0.11"
 
 [dev-dependencies]
-tempfile = "=3.27.0"
-rand = "=0.10.3"
-russh = { version = "=0.63.3", default-features = false, features = ["ring", "rsa"] }
+tempfile.workspace = true
+rand.workspace = true
+russh = { workspace = true, features = ["ring", "rsa"] }
 # The opt-in tunnel screenshot test crops its rendered viewport to the fixed
 # 800x600 page before saving the PNG.
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
@@ -121,10 +121,10 @@ gpui-kit = { workspace = true, features = ["test-support", "profiler"] }
 # In-memory database fixtures for the window-state tests.
 tterm-core = { path = "../tterm-core", features = ["test-support"] }
 # The proxy approval test derives the key the trusted-command store keeps.
-sha2 = "=0.11.0"
+sha2.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
-portable-pty = "=0.9.0"
+portable-pty.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The native tray icon. Only the main thread may create one, and only while the
@@ -135,8 +135,8 @@ tray-icon = { version = "=0.25.1", default-features = false }
 raw-window-handle = "=0.6.2"
 # The blur radius is pushed into the NSVisualEffectView layer filter through the
 # Objective-C runtime, using the versions GPUI already resolves.
-objc2 = "=0.6.4"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSObject", "NSString", "NSValue"] }
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSObject", "NSString", "NSValue"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The ksni backend talks StatusNotifierItem over D-Bus and needs neither GTK
@@ -152,4 +152,4 @@ tray-icon = { version = "=0.25.1", default-features = false }
 raw-window-handle = "=0.6.2"
 # Loads the bundled conpty.dll by full path; the version is the one pins.md
 # fixes for tTerm and gpui-pre.
-windows = { version = "=0.62.2", features = ["Win32_System_LibraryLoader", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Ole", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Win32_System_LibraryLoader", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Ole", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }

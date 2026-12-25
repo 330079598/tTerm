@@ -12,7 +12,7 @@ use gpui_kit::{MouseButton, NavigationDirection, Pixels, Point, TestAppContext};
 use tterm_core::events::sftp::SftpEvent;
 use tterm_core::events::sftp::external::{EditStatus, ExternalEdit};
 
-use super::super::sftp_panel::PEEK_BACKDROP_ID;
+use super::super::remote::sftp_panel::PEEK_BACKDROP_ID;
 use super::{Harness, MockSftp, START_DIR, file, folder, small_preview};
 use crate::sftp_drawer::dialog_state::SftpDialogState;
 use crate::sftp_drawer::dialogs::CREATE_FOLDER_DIALOG_ID;

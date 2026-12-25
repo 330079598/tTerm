@@ -41,9 +41,9 @@ const PACKAGE = "tterm-gpui"
 // Cargo names the artifact after the crate, with underscores.
 const TARGET = PACKAGE.replaceAll("-", "_")
 const FRAME_TEST =
-  "terminal_demo::pipeline::tests::thirty_background_parsers_keep_the_foreground_within_its_frame_budget"
+  "app::pipeline::tests::thirty_background_parsers_keep_the_foreground_within_its_frame_budget"
 const THROUGHPUT_TEST =
-  "terminal_demo::pipeline::throughput_tests::thirty_sessions_apply_and_acknowledge_one_mebibyte_each_within_the_deadline"
+  "app::pipeline::throughput_tests::thirty_sessions_apply_and_acknowledge_one_mebibyte_each_within_the_deadline"
 const FRAME_EVIDENCE = "P2-02 foreground frames:"
 const THROUGHPUT_EVIDENCE = "P2-02 background throughput:"
 

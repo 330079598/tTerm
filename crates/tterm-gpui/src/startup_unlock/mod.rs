@@ -26,7 +26,7 @@ use tterm_core::ssh::secret_store::types::{SecretBackendStatus, SecretStoreState
 use tterm_ui::tokens::theme::Theme;
 
 use crate::locale::Locale;
-use crate::security_setting::actions;
+use crate::settings::security::actions;
 
 use self::state::{StartupUnlockEvent, StartupUnlockVariant};
 

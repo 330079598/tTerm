@@ -43,7 +43,7 @@ fn main() {
         "settings_capture: debug-only, isolated in-memory config; output {}",
         output.display()
     );
-    match tterm_gpui::terminal_demo::capture_settings_headlessly(&output, &reference) {
+    match tterm_gpui::app::capture_settings_headlessly(&output, &reference) {
         Ok(()) => println!("settings_capture: wrote {}", output.display()),
         Err(error) => {
             eprintln!("settings_capture: {error}");

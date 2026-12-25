@@ -71,7 +71,7 @@ pub(super) fn collections(config: &mut AppConfig, input: &Value) -> serde_json::
         .filter(|pattern| !js_trim(pattern).is_empty())
         .map(str::to_owned)
         .collect();
-    config.custom_agents = crate::custom_agents::normalize_custom_agents(&input["custom_agents"]);
+    config.custom_agents = crate::agents::custom::normalize_custom_agents(&input["custom_agents"]);
     config.agent_config_dirs = input["agent_config_dirs"]
         .as_object()
         .into_iter()

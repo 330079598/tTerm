@@ -968,7 +968,7 @@ fn imported_settings_bring_their_agent_badge_and_spinner_style_along() {
 #[test]
 fn imported_settings_bring_their_custom_agents_along() {
     let mut exported = AppConfig::default();
-    let agent: crate::custom_agents::CustomAgent = serde_json::from_value(serde_json::json!({
+    let agent: crate::agents::custom::CustomAgent = serde_json::from_value(serde_json::json!({
         "id": "my-agent",
         "displayName": "My Agent",
         "icon": "bot",

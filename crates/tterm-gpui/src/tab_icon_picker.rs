@@ -21,7 +21,7 @@ use gpui_kit::{
     AnyElement, App, Context, Div, ElementId, Entity, Role, SharedString, Stateful,
     StatefulInteractiveElement, WeakEntity, Window, div, px,
 };
-use tterm_core::agent_status::agent_display_name;
+use tterm_core::agents::status::agent_display_name;
 use tterm_core::distro::{DISTRO_IDS, distro_name};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::keys::tab_appearance::tab_icon_glyph_key;

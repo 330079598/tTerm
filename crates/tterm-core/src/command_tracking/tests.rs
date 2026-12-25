@@ -5,14 +5,14 @@ use std::sync::Arc;
 use tterm_terminal::command_marks::CommandMarkViewport;
 
 use super::{CommandProfile, CommandTracking, CommandTrackingCallbacks, ExecutedCommand};
-use crate::agent_status::{
+use crate::agents::status::{
     AgentTracker, AgentTrackerCallbacks, AgentTrackerRegistry, parse_agent_report,
 };
+use crate::notification::terminal::TerminalAttentionEvent;
 use crate::saved_password_prompts::{
     PromptConnection, PromptConnectionKind, SavedPasswordPromptAction, SavedPasswordPromptState,
     SavedPasswordPrompts, SudoPasswordSource,
 };
-use crate::terminal_notifications::TerminalAttentionEvent;
 
 struct Viewport {
     normal: bool,

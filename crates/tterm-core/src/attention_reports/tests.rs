@@ -3,10 +3,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::AttentionReports;
-use crate::agent_status::{
+use crate::agents::status::{
     AgentResumeSession, AgentTracker, AgentTrackerCallbacks, AgentTrackerRegistry,
 };
-use crate::terminal_notifications::TerminalAttentionEvent;
+use crate::notification::terminal::TerminalAttentionEvent;
 
 struct Tab {
     tracker: AgentTracker,

@@ -395,9 +395,9 @@ pub struct AppConfig {
     /// across devices.
     #[serde(
         default,
-        deserialize_with = "crate::custom_agents::deserialize_custom_agents_map"
+        deserialize_with = "crate::agents::custom::deserialize_custom_agents_map"
     )]
-    pub custom_agents: std::collections::BTreeMap<String, crate::custom_agents::CustomAgent>,
+    pub custom_agents: std::collections::BTreeMap<String, crate::agents::custom::CustomAgent>,
     /// Announce a bell in a terminal the user is not looking at.
     #[serde(default)]
     pub bell_notify: bool,

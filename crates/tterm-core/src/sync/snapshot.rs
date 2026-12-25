@@ -337,7 +337,7 @@ pub(crate) fn normalize(category: &str, collection: &Collection) -> Result<Colle
                 SERIAL_SENDS => serial_send_record(&serial_send_from(id, &record.data)?)?.data,
                 PROFILE_GROUPS => profile_group_data(&profile_group_from(id, &record.data)?),
                 SETTINGS if id == "custom_agents" => serde_json::to_value(
-                    crate::custom_agents::normalize_custom_agents(&record.data),
+                    crate::agents::custom::normalize_custom_agents(&record.data),
                 )
                 .map_err(|error| format!("Failed to encode custom agents: {error}"))?,
                 SECRETS if record.data.is_string() => record.data.clone(),

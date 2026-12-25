@@ -10,8 +10,8 @@ use serde_json::value::{RawValue, to_raw_value};
 use super::AppConfig;
 use super::atomic::atomic_write;
 use super::paths::ensure_config_dir;
-use crate::custom_agents::CustomAgent;
-use crate::custom_agents::validate_custom_agents_map;
+use crate::agents::custom::CustomAgent;
+use crate::agents::custom::validate_custom_agents_map;
 
 /// One top-level config file field, kept as raw JSON so a value this version
 /// does not own is written back byte for byte.

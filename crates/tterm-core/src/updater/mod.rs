@@ -1,8 +1,12 @@
 //! Update IPC keeps its wire DTOs and pending-channel map while using owned platform releases.
 pub mod native;
+/// Update routing and cache policy.
+pub mod policy;
+/// The updater's state machine, independent of the platform's IPC.
+pub mod state;
 
 use crate::paths::AppPaths;
-use crate::updates::{
+use crate::updater::policy::{
     pending_update_download_path, remove_pending_update_file, update_endpoint,
     write_pending_update_download,
 };
@@ -224,7 +228,7 @@ async fn remove_pending_update_download(download: Option<Arc<PendingUpdateDownlo
     }
 }
 pub fn cleanup_stale_pending_update_files(paths: &AppPaths) -> Result<(), String> {
-    crate::updates::cleanup_stale_pending_update_files(paths)
+    crate::updater::policy::cleanup_stale_pending_update_files(paths)
 }
 
 #[cfg(test)]

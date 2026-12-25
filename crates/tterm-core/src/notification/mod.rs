@@ -7,7 +7,11 @@ use crate::events::notification::NotificationEvent;
 use crate::events::{AppEvent, EventSink};
 
 pub mod badge;
+/// The unseen-notification label and overlay size.
+pub mod badge_layout;
 pub mod sound;
+/// Notification requests and the rules for announcing them.
+pub mod terminal;
 
 use serde::{Deserialize, Serialize};
 

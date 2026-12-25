@@ -54,7 +54,7 @@ fn main() {
         }
         Some("--metrics") if arguments.len() == 1 => print_metrics(),
         Some("--idle-check") if arguments.len() == 1 => run_idle_check(),
-        _ => tterm_gpui::terminal_demo::run(),
+        _ => tterm_gpui::app::run(),
     }
 }
 

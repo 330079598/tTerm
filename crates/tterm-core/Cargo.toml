@@ -2,7 +2,7 @@
 name = "tterm-core"
 version = "0.1.0"
 edition = "2024"
-description = "Domain services shared by the Tauri and the GPUI client"
+description = "Domain services the GPUI client is built on"
 license = "MIT"
 publish = false
 
@@ -15,13 +15,13 @@ test-support = []
 [dependencies]
 aes-gcm = "=0.11.1"
 argon2 = "=0.6.0"
-async-trait = "=0.1.92"
+async-trait.workspace = true
 dirs = "=7.0.0"
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
 indexmap = { version = "=2.14.2", features = ["serde"] }
 base64 = "=0.23.1"
-chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
+chrono = { workspace = true, features = ["clock"] }
 crc32fast = "=1.5.2"
 encoding_rs = "=0.8.42"
 flate2 = "=1.1.10"
@@ -29,14 +29,14 @@ flate2 = "=1.1.10"
 # rustls already link both.
 hmac = "=0.13.0"
 keyring = "=4.2.0"
-# Verifies the Minisign signature tauri-plugin-updater would check; both crates
-# already come in through the Tauri backend, so no new package is added.
+# Verifies the Minisign signature the updater checks, keeping the update path
+# limited to signed bundles without adding a new signing stack.
 minisign-verify = "=0.2.5"
 num-bigint = "=0.5.1"
 percent-encoding = "=2.3.2"
-portable-pty = "=0.9.0"
+portable-pty.workspace = true
 quick-xml = "=0.42.0"
-rand = "=0.10.3"
+rand.workspace = true
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider"] }
 ring = "=0.17.14"
 rustls = { version = "=0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
@@ -44,40 +44,40 @@ rustls = { version = "=0.23.45", default-features = false, features = ["ring", "
 # crate, whose RUSTSEC-2023-0071 leaks a private key through the timing of
 # private-key operations; verifying a server's signature uses only its public
 # key, and tTerm still signs with RSA keys through ring (ssh/rsa_signer.rs).
-russh = { version = "=0.63.3", default-features = false, features = ["ring", "rsa"] }
+russh = { workspace = true, features = ["ring", "rsa"] }
 russh-sftp = "=3.0.1"
-# The pure-Rust updater compares release versions with the same semver crate the
-# Tauri plugin uses, and unpacks a downloaded macOS bundle with `tar`.
+# The pure-Rust updater compares release versions with semver and unpacks a
+# downloaded macOS bundle with `tar`.
 semver = "=1.0.28"
 tar = "=0.4.46"
 sha1 = "=0.11.0"
 serialport = "=4.10.1"
-sha2 = "=0.11.0"
+sha2.workspace = true
 unicode-width = "=0.2.2"
 vte = "=0.15.0"
-zeroize = "=1.9.0"
-rusqlite = { version = "=0.40.2", features = ["bundled"] }
+zeroize.workspace = true
+rusqlite.workspace = true
 gethostname = "=1.1.0"
-regex = "=1.13.1"
-regress = { version = "=0.12.0", features = ["utf16"] }
+regex.workspace = true
+regress.workspace = true
 tterm-platform = { path = "../tterm-platform" }
 tterm-terminal = { path = "../tterm-terminal" }
-uuid = { version = "=1.26.1", features = ["v4"] }
-# Reuses the locked runtime used by the Tauri backend.
-tokio = { version = "=1.53.1", features = ["fs", "io-util", "net", "process", "sync", "time"] }
+uuid.workspace = true
+# Pins the runtime so every crate shares the locked tokio version.
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "sync", "time"] }
 sys-locale = "=0.3.2"
 ttf-parser = "=0.25.1"
 zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "=3.7.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Graphics_DirectWrite", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_SystemInformation"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_DirectWrite", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_SystemInformation"] }
 
 [dev-dependencies]
-tempfile = "=3.27.0"
-tokio = { version = "=1.53.1", features = ["rt", "macros", "test-util"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "test-util"] }

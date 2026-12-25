@@ -31,7 +31,7 @@ fn main() {
         "theme_library_capture: isolated in-memory config; output {}",
         output.display()
     );
-    match tterm_gpui::terminal_demo::capture_theme_library_headlessly(&output) {
+    match tterm_gpui::app::capture_theme_library_headlessly(&output) {
         Ok(()) => println!("theme_library_capture: wrote {}", output.display()),
         Err(error) => {
             eprintln!("theme_library_capture: {error}");

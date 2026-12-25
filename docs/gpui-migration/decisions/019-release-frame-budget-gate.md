@@ -10,7 +10,7 @@ W0-05 第二轮在未改代码上测量了 10 次隔离运行，只通过 5 次�
 
 ## 决定
 
-1. **只分离这一个用例。** `thirty_background_parsers_keep_the_foreground_within_its_frame_budget` 在 `crates/tterm-gpui/src/terminal_demo/pipeline/tests.rs` 里加上带理由的 `#[ignore]`。`#[gpui_kit::test]` 会把外层属性转发到它生成的 `#[test]` 函数上，所以普通套件真的不跑它；普通 `cargo test --workspace` 的默认并发、过滤条件与其余 267 项覆盖不变，不加 `--test-threads`、不拆套件、不改 profile。
+1. **只分离这一个用例。** `thirty_background_parsers_keep_the_foreground_within_its_frame_budget` 在 `crates/tterm-gpui/src/app/pipeline/tests.rs` 里加上带理由的 `#[ignore]`。`#[gpui_kit::test]` 会把外层属性转发到它生成的 `#[test]` 函数上，所以普通套件真的不跑它；普通 `cargo test --workspace` 的默认并发、过滤条件与其余 267 项覆盖不变，不加 `--test-threads`、不拆套件、不改 profile。
 2. **一个入口，本地与 CI 同一条路。** 仓库根脚本 `scripts/perf/gpui-release-frame-budget.mjs` 是唯一入口。它按 `rust-toolchain.toml` 校验 `rustc`，以 `-p tterm-gpui --release` 构建 lib 测试二进制（AGENTS.md 的 `--workspace` 约定在这里明确例外：只选性能专用包，不为一个用例重编整个 workspace 的 release），从 cargo 的 JSON 构建消息里唯一定位可执行文件，然后：
    - 用 `--list --format terse --ignored --exact <完整名>` 要求恰好列出这一个 ignored 用例；
    - 直接运行该二进制，参数固定为完整测试名、`--exact`、`--ignored`、`--nocapture`、`--test-threads=1`；

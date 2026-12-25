@@ -17,10 +17,9 @@ alacritty_terminal.workspace = true
 # Ground-state framing bulk-finds ESC instead of visiting every byte. The lock
 # file already carries memchr through regex, so this adds no new package.
 memchr = "2"
-regress = { version = "=0.12.0", features = ["utf16"] }
-# The default hint pattern is Alacritty's URL regex. The lock file already
-# carries regex 1.13.1 through src-tauri, so this adds no new package and no
-# new version; P0-28's report records it as a new direct dependency.
-regex = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+regress.workspace = true
+# The default hint pattern is Alacritty's URL regex; the workspace pins
+# regex 1.13.1 so this adds no new package and no new version.
+regex.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }

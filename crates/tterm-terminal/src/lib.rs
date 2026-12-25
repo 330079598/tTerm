@@ -2,7 +2,7 @@
 //! the selection, search, and the escape-sequence answers a session has to
 //! send back.
 //!
-//! It depends on neither Tauri nor GPUI; the GPUI element that draws it lives
+//! It depends on no UI framework; the GPUI element that draws it lives
 //! in its own crate, `tterm-terminal-view`. Parsing, the grid, the scrollback
 //! buffer, the selection and the search matcher all come from the official
 //! `alacritty_terminal` 0.26.0 crate the workspace pins since P0-06. This crate

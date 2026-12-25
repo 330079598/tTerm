@@ -9,7 +9,7 @@ use regress::{Flags, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::custom_agents::CustomAgent;
+use crate::agents::custom::CustomAgent;
 use crate::distro::{DistroId, is_distro_id};
 use crate::workspace::pane_templates::js_trim;
 use crate::workspace::tab::{Tab, TabType, is_session_tab};

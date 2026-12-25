@@ -16,7 +16,7 @@ target/debug/examples/p0_19_drag_out.exe --local-check
 
 ## Windows 实拖 `[人工]`
 
-开发接口 `crates/tterm-gpui/AUTOMATION.md` 绑定主程序的 `terminal_demo::window::Prototype`，其 Root/实体校验不接受本例；本卡不改主程序或绕过校验。没有使用系统级自动输入，也没有窗口截图或录屏。下面由评估者真人执行；若之后适配开发接口，自动操作每次输入前必须确认前台为本例，且目标只能是自己新建的 TEMP 空目录窗口。
+开发接口 `crates/tterm-gpui/AUTOMATION.md` 绑定主程序的 `app::window::Prototype`，其 Root/实体校验不接受本例；本卡不改主程序或绕过校验。没有使用系统级自动输入，也没有窗口截图或录屏。下面由评估者真人执行；若之后适配开发接口，自动操作每次输入前必须确认前台为本例，且目标只能是自己新建的 TEMP 空目录窗口。
 
 ```powershell
 $probeTarget = Join-Path $env:TEMP ('tTerm-P0-19-target-' + [guid]::NewGuid().ToString('N'))

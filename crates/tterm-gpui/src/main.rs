@@ -1,8 +1,8 @@
-//! The tTerm GPUI client.
+//! The tTerm GPUI client entry point.
 //!
-//! For now it is a runtime prototype: one window using the shared
-//! `AppServices` for a local or saved SSH session. See
-//! [`tterm_gpui::terminal_demo`].
+//! It answers the helper invocations that must finish before any window or
+//! database exists, then hands the process to
+//! [`tterm_gpui::app`].
 
 // An installed release build must not open a console window beside its own
 // window, while debug builds keep the console so `eprintln!` diagnostics stay
@@ -20,15 +20,15 @@ fn main() {
     }
     // The installer starts this executable to add or remove its shell command
     // and folder menu before any window, database or single-instance lock
-    // exists, exactly as the Tauri client does.
+    // exists.
     #[cfg(target_os = "windows")]
     if let Some(code) = tterm_core::system_integration::run_installer_request() {
         std::process::exit(code);
     }
     // An agent's hook starts this executable to report over OSC 777, so it
     // must answer before any window, database or single-instance lock exists.
-    if let Some(code) = tterm_core::agent_integration::cli_report::run_helper_if_requested() {
+    if let Some(code) = tterm_core::agents::integration::cli_report::run_helper_if_requested() {
         std::process::exit(code);
     }
-    tterm_gpui::terminal_demo::run();
+    tterm_gpui::app::run();
 }

@@ -34,7 +34,7 @@ fn main() {
         "search_capture: debug-only, synthetic model; output {}",
         output.display()
     );
-    match tterm_gpui::terminal_demo::capture_search_headlessly(&output) {
+    match tterm_gpui::app::capture_search_headlessly(&output) {
         Ok(()) => println!("search_capture: wrote {}", output.display()),
         Err(error) => {
             eprintln!("search_capture: {error}");

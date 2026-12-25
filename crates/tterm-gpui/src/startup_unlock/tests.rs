@@ -24,8 +24,8 @@ use super::{
     CANCEL_ID, DIALOG_ID, ERROR_ID, ProductionVault, SUBMIT_ID, StartupUnlockDialog, StartupVault,
     StartupVaultFuture,
 };
+use crate::app::runtime::test_runtime_with_secrets;
 use crate::locale::Locale;
-use crate::terminal_demo::runtime::test_runtime_with_secrets;
 
 /// A backend status a test asks the prompt about.
 fn status(

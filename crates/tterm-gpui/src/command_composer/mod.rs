@@ -83,9 +83,8 @@ pub type SubscribePromptsHook = Rc<
     dyn Fn(
         &str,
         &App,
-    ) -> Option<
-        tokio::sync::broadcast::Receiver<crate::terminal_demo::injection::ComposerPromptEvent>,
-    >,
+    )
+        -> Option<tokio::sync::broadcast::Receiver<crate::app::injection::ComposerPromptEvent>>,
 >;
 /// Records a command in the recent list.
 pub type RecordRecentHook = Rc<dyn Fn(String, &mut App)>;

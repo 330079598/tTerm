@@ -10,8 +10,8 @@ use tterm_terminal::command_marks::{CommandMarkViewport, CommandMarks, parse_com
 use tterm_terminal::js_text::js_trim;
 use tterm_terminal::terminal_command_capture::parse_shell_integration_command;
 
-use crate::agent_status::AgentTracker;
-use crate::terminal_notifications::{CommandTimer, TerminalAttentionEvent};
+use crate::agents::status::AgentTracker;
+use crate::notification::terminal::{CommandTimer, TerminalAttentionEvent};
 
 /// A command line sent to the command history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

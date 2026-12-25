@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::custom_agents::CustomAgent;
+use crate::agents::custom::CustomAgent;
 
 /// The agents whose sessions tTerm can resume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

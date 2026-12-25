@@ -46,7 +46,7 @@ fn main() {
         return;
     }
     if std::env::var_os(CHILD_MARKER).is_some() {
-        tterm_gpui::terminal_demo::run();
+        tterm_gpui::app::run();
         return;
     }
     if let Err(error) = run() {

@@ -4,8 +4,8 @@
 //! session events call this state machine instead; whether the terminal is
 //! local or remote does not change these rules.
 
-use crate::agent_status::{AgentReportState, AgentResumeSession, AgentTracker};
-use crate::terminal_notifications::{
+use crate::agents::status::{AgentReportState, AgentResumeSession, AgentTracker};
+use crate::notification::terminal::{
     KittyNotificationAssembler, TerminalAttentionEvent, TerminalNotificationRequest,
     parse_osc9_notification, parse_osc777_notification,
 };
@@ -57,7 +57,7 @@ impl AttentionReports {
         now_ms: u64,
     ) -> bool {
         if code == OSC_777
-            && let Some(report) = crate::agent_status::parse_agent_report(data)
+            && let Some(report) = crate::agents::status::parse_agent_report(data)
         {
             if !tracker.report(&report, now_ms) {
                 return false;

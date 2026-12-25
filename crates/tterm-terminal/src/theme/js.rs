@@ -1,51 +1,17 @@
 //! JavaScript-compatible string and number helpers used by the theme code.
 
 /// Trims the characters JavaScript's `String.prototype.trim` removes.
-///
-/// Rust's `trim` also removes some characters JavaScript keeps, and misses
-/// U+FEFF, so the set is written out explicitly.
 pub fn js_trim(value: &str) -> &str {
-    value.trim_matches(|character: char| {
-        matches!(character,
-            '\u{0009}'..='\u{000D}'
-                | '\u{0020}'
-                | '\u{00A0}'
-                | '\u{1680}'
-                | '\u{2000}'..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}')
-    })
+    crate::js_text::js_trim(value)
 }
 
 /// Returns what `value.slice(start)` would return for a non-negative `start`.
 ///
 /// JavaScript slices strings by UTF-16 code unit. Rust strings are UTF-8 and
 /// cannot hold an unpaired surrogate, so a slice that starts in the middle of
-/// a surrogate pair replaces the trailing half with U+FFFD. That only happens
-/// when `start` falls inside an astral character; every catalog id starts with
-/// the eight ASCII units of `catalog:` before any such character.
+/// a surrogate pair replaces the trailing half with U+FFFD.
 pub fn js_slice_from(value: &str, start: usize) -> String {
-    let mut units = 0;
-    let mut result = String::new();
-    for character in value.chars() {
-        let length = character.len_utf16();
-        if units + length <= start {
-            units += length;
-            continue;
-        }
-        if units < start {
-            result.push('\u{FFFD}');
-            units += length;
-            continue;
-        }
-        result.push(character);
-        units += length;
-    }
-    result
+    crate::js_text::utf16_slice_from(value, start)
 }
 
 /// Rounds a number the way JavaScript's `Math.round` does.

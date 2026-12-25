@@ -19,19 +19,20 @@ use tterm_core::sftp::entry::SftpDirectoryEntry;
 use tterm_core::sftp::internal::types::SftpDirectoryListing;
 use tterm_core::sftp::view::paths::{join_remote_path, parent_remote_path};
 
-use super::sftp_panel::{DRAWER_OVERLAY_ID, PEEK_BACKDROP_ID};
+use super::remote::sftp_panel::{DRAWER_OVERLAY_ID, PEEK_BACKDROP_ID};
+use super::session::session_workspace;
 use super::*;
+use crate::app::binding::TabBinding;
+use crate::app::runtime::{GpuiRuntime, test_runtime};
+use crate::app::window::connections::connection_header::{
+    HEADER_ID, RESTORE_ID, SFTP_BUTTON_ID, UNPIN_ID,
+};
 use crate::sftp_drawer::header::{BACK_ID, CLOSE_ID, FORWARD_ID, HIDDEN_ID, UP_ID};
 use crate::sftp_drawer::loader::{SftpDirectoryLoader, SftpListRequest};
 use crate::sftp_drawer::panel::{DRAWER_ID, SftpDrawerView};
 use crate::sftp_drawer::path_bar::{PATH_EDIT_ID, PATH_INPUT_ID, breadcrumb_id};
 use crate::sftp_drawer::state::SftpDrawerState;
 use crate::sftp_drawer::table::{ERROR_ID, LIST_ID, RETRY_ID};
-use crate::terminal_demo::binding::TabBinding;
-use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
-use crate::terminal_demo::window::connection_header::{
-    HEADER_ID, RESTORE_ID, SFTP_BUTTON_ID, UNPIN_ID,
-};
 
 const START_DIR: &str = "/home/user";
 

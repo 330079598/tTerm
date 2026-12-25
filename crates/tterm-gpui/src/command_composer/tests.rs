@@ -16,8 +16,8 @@ use super::run_progress::{
     COMMAND_COMPOSER_RUN_RETRY_ID, COMMAND_COMPOSER_RUN_STOP_ID, translate_event,
 };
 use super::*;
+use crate::app::injection::ComposerPromptEvent as InjectionPromptEvent;
 use crate::locale::Locale;
-use crate::terminal_demo::injection::ComposerPromptEvent as InjectionPromptEvent;
 
 /// What the bar asked the shell to do.
 #[derive(Default)]

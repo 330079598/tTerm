@@ -51,7 +51,7 @@ fn run() -> Result<(), String> {
         "ssh_tui_field: opening the fixed SSH profile; output {}",
         output.display()
     );
-    tterm_gpui::terminal_demo::run_ssh_tui_field(password, Some(output))?;
+    tterm_gpui::app::run_ssh_tui_field(password, Some(output))?;
     println!("ssh_tui_field: the window closed");
     Ok(())
 }

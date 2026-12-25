@@ -35,10 +35,13 @@ use tterm_core::sftp::view::paths::{join_remote_path, parent_remote_path};
 use tterm_core::workspace::tab::{Tab, TabType};
 use tterm_ui::components::toast::{ToastEntry, ToastVariant};
 
-use super::connection_header::SFTP_BUTTON_ID;
-use super::nudge::editor_flash_id;
-use super::remote_editor_tabs::FrontTab;
+use super::chrome::nudge::editor_flash_id;
+use super::connections::connection_header::SFTP_BUTTON_ID;
+use super::remote::remote_editor_tabs::FrontTab;
+use super::session::session_workspace;
 use super::*;
+use crate::app::binding::TabBinding;
+use crate::app::runtime::{GpuiRuntime, test_runtime};
 use crate::sftp_drawer::controller::SftpDrawerController;
 use crate::sftp_drawer::controller::edit::{RemoteFileEditorLoad, RemoteFileEditorSave};
 use crate::sftp_drawer::dialog_state::{SftpConflictDirection, SftpDialogState};
@@ -67,8 +70,6 @@ use crate::sftp_drawer::operations::{
 use crate::sftp_drawer::panel::SftpDrawerView;
 use crate::sftp_drawer::state::SftpDrawerState;
 use crate::sftp_drawer::table::{LIST_ID, SUMMARY_ID};
-use crate::terminal_demo::binding::TabBinding;
-use crate::terminal_demo::runtime::{GpuiRuntime, test_runtime};
 
 const START_DIR: &str = "/home/user";
 const WAIT: Duration = Duration::from_secs(20);

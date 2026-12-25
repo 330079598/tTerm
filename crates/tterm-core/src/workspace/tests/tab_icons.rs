@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
 
-use crate::custom_agents::CustomAgent;
+use crate::agents::custom::CustomAgent;
 use crate::distro::DistroId;
 use crate::workspace::tab::{Tab, TabType};
 use crate::workspace::tab_icons::{

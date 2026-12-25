@@ -20,7 +20,7 @@ use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::CommandComposerView;
-use crate::terminal_demo::injection::ComposerPromptEvent as InjectionPromptEvent;
+use crate::app::injection::ComposerPromptEvent as InjectionPromptEvent;
 
 /// The strip's selector.
 pub const COMMAND_COMPOSER_RUN_ID: &str = "command-composer-run";
