@@ -10,28 +10,41 @@
 //! their glyphs. The block is painted at the interpolated position and the
 //! glyphs under it are re-drawn through a content mask in the cursor accent,
 //! which makes the inverted text slide with the block instead of flickering.
+//!
+//! The optional trail is an elastic four-corner smear: each corner of the
+//! cursor shape catches up on its own schedule, so leading corners arrive
+//! first and trailing corners stretch the polygon behind them.
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Bounds, ContentMask, Context, PathBuilder, Pixels, Window, point, px, size};
+use gpui_kit::{Context, Window};
 use tterm_terminal::grid::GridSize;
-use tterm_terminal::palette::Rgba;
 use tterm_terminal::snapshot::CursorShape;
 
 use super::TerminalView;
 use super::font::CellGeometry;
 use super::frame::FrameData;
-use super::paint::{CursorPaint, PaintContext};
-use super::row::{PlacedGlyph, RowLayout};
-use super::style::{block_cursor_accent, hsla};
+use super::paint::CursorPaint;
+use trail::{
+    TrailAnimation, centroid, corners, distance_in_cells, ease_out_cubic, progress, shape_rect,
+    snap_rect, trail_paint,
+};
+
+mod paint;
+pub(in crate::view) mod trail;
 
 /// How long one smooth cursor glide takes.
 pub(super) const CURSOR_DURATION: Duration = Duration::from_millis(80);
-/// How long the optional cursor trail takes to catch up with the cursor.
-pub(super) const TRAIL_DURATION: Duration = Duration::from_millis(125);
+/// How long leading trail corners take to catch up with the cursor.
+pub(super) const TRAIL_FAST_DURATION: Duration = Duration::from_millis(80);
+/// How long trailing trail corners take to catch up with the cursor.
+pub(super) const TRAIL_SLOW_DURATION: Duration = Duration::from_millis(200);
+/// Minimum cursor jump distance, in cells, before a trail is shown.
+pub(super) const TRAIL_MIN_DISTANCE_CELLS: f32 = 1.5;
 /// How long after explicit user input `Explicit` mode keeps animating.
 pub(super) const EXPLICIT_INPUT_WINDOW: Duration = Duration::from_millis(200);
+/// How long a hidden cursor keeps its anchor so a flicker glides smoothly.
+pub(super) const TRANSIENT_HIDE_WINDOW: Duration = Duration::from_millis(100);
 
 /// When the cursor animates between cells.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,7 +126,7 @@ struct Animation {
     started: Instant,
     from_cursor: CursorRect,
     to: CursorRect,
-    from_trail: CursorRect,
+    trail: TrailAnimation,
 }
 
 /// The inputs one frame gives the smooth cursor state.
@@ -142,6 +155,7 @@ pub(super) struct SmoothCursor {
     config: CursorAnimationConfig,
     animation: Option<Animation>,
     anchor: Option<CursorAnchor>,
+    hidden_since: Option<Instant>,
     last_explicit_input: Option<Instant>,
 }
 
@@ -152,6 +166,7 @@ impl SmoothCursor {
             config,
             animation: None,
             anchor: None,
+            hidden_since: None,
             last_explicit_input: None,
         }
     }
@@ -175,6 +190,7 @@ impl SmoothCursor {
     pub(super) fn cancel(&mut self) -> bool {
         let was_active = self.animation.take().is_some();
         self.anchor = None;
+        self.hidden_since = None;
         was_active
     }
 
@@ -186,10 +202,12 @@ impl SmoothCursor {
     /// Advances the animation and returns the paint for this frame.
     pub(super) fn update(&mut self, request: SmoothCursorRequest) -> Option<SmoothCursorPaint> {
         let Some(cursor) = request.cursor else {
-            self.animation = None;
-            self.anchor = None;
-            return None;
+            return self.hide(request.now);
         };
+        if cursor.shape == CursorShape::Hidden {
+            return self.hide(request.now);
+        }
+        let hidden_since = self.hidden_since.take();
         let target = cursor_rect(&cursor, &request.metrics);
         let metadata = CursorAnchor {
             rect: target,
@@ -201,6 +219,16 @@ impl SmoothCursor {
             display_offset: request.display_offset,
             scrollback_generation: request.scrollback_generation,
         };
+        // A cursor that stayed hidden past the tolerance window has moved
+        // somewhere unrelated, so snap to it instead of gliding from a stale
+        // anchor.
+        if hidden_since.is_some_and(|since| {
+            request.now.saturating_duration_since(since) > TRANSIENT_HIDE_WINDOW
+        }) {
+            self.animation = None;
+            self.anchor = Some(metadata);
+            return None;
+        }
         let previous = self.adjusted_anchor(&request);
         if self.must_snap(&request, previous.as_ref()) {
             self.animation = None;
@@ -217,7 +245,7 @@ impl SmoothCursor {
                 let dy = shift as f32 * request.metrics.cell_height;
                 animation.from_cursor.y -= dy;
                 animation.to.y -= dy;
-                animation.from_trail.y -= dy;
+                animation.trail.shift_y(dy);
                 self.animation = Some(animation);
             }
             let now = request.now;
@@ -225,7 +253,7 @@ impl SmoothCursor {
             // grace window elapses before the cursor settles.
             if rect_approx_eq(animation.to, target) {
                 let elapsed = now.saturating_duration_since(animation.started);
-                if elapsed >= self.duration() {
+                if elapsed >= self.duration(&animation) {
                     self.animation = None;
                     self.anchor = Some(metadata);
                     return None;
@@ -244,12 +272,21 @@ impl SmoothCursor {
                 return None;
             }
             let elapsed = now.saturating_duration_since(animation.started);
-            let (cursor_pos, trail_pos) = sample_animation(&animation, elapsed);
+            let cursor_pos = sample_cursor(&animation, elapsed);
+            let trail_corners = animation.trail.sample(elapsed);
+            let to_corners = corners(shape_rect(target, cursor.shape));
+            let distance = distance_in_cells(
+                centroid(trail_corners),
+                centroid(to_corners),
+                &request.metrics,
+            );
+            let active = self.config.trail
+                && (animation.trail.active || distance >= TRAIL_MIN_DISTANCE_CELLS);
             let retarget = Animation {
                 started: now,
                 from_cursor: cursor_pos,
                 to: target,
-                from_trail: trail_pos,
+                trail: TrailAnimation::new(trail_corners, to_corners, active),
             };
             self.animation = Some(retarget);
             self.anchor = Some(metadata);
@@ -264,15 +301,32 @@ impl SmoothCursor {
             self.anchor = Some(metadata);
             return None;
         }
+        let from_corners = corners(shape_rect(previous.rect, previous.shape));
+        let to_corners = corners(shape_rect(target, cursor.shape));
+        let distance = distance_in_cells(
+            centroid(from_corners),
+            centroid(to_corners),
+            &request.metrics,
+        );
+        let active = self.config.trail && distance >= TRAIL_MIN_DISTANCE_CELLS;
         let animation = Animation {
             started: request.now,
             from_cursor: previous.rect,
             to: target,
-            from_trail: previous.rect,
+            trail: TrailAnimation::new(from_corners, to_corners, active),
         };
         self.animation = Some(animation);
         self.anchor = Some(metadata);
         Some(self.paint_animation(&animation, &cursor, Duration::ZERO, request.scale_factor))
+    }
+
+    /// Drops the in-flight glide while keeping the last anchor alive for a
+    /// brief cursor hide during terminal redraws (for example ConPTY or TUI
+    /// DECTCEM sequences).
+    fn hide(&mut self, now: Instant) -> Option<SmoothCursorPaint> {
+        self.animation = None;
+        self.hidden_since.get_or_insert(now);
+        None
     }
 
     /// The previous anchor with this frame's scroll shift applied.
@@ -327,9 +381,9 @@ impl SmoothCursor {
     }
 
     /// How long this animation lasts before settling back to the plain cursor.
-    fn duration(&self) -> Duration {
-        if self.config.trail {
-            TRAIL_DURATION
+    fn duration(&self, animation: &Animation) -> Duration {
+        if self.config.trail && animation.trail.active {
+            TRAIL_SLOW_DURATION
         } else {
             CURSOR_DURATION
         }
@@ -343,45 +397,15 @@ impl SmoothCursor {
         elapsed: Duration,
         scale_factor: f32,
     ) -> SmoothCursorPaint {
-        let (cursor_pos, trail_pos) = sample_animation(animation, elapsed);
+        let cursor_pos = sample_cursor(animation, elapsed);
         let rect = snap_rect(cursor_pos, scale_factor);
         let trail = if self.config.trail {
-            trail_paint(trail_pos, rect, cursor, elapsed, scale_factor)
+            trail_paint(&animation.trail, rect, cursor, elapsed, scale_factor)
         } else {
             None
         };
         SmoothCursorPaint { rect, trail }
     }
-}
-
-/// Builds the optional trail polygon and its fading opacity.
-fn trail_paint(
-    trail_pos: CursorRect,
-    rect: CursorRect,
-    cursor: &CursorPaint,
-    elapsed: Duration,
-    scale_factor: f32,
-) -> Option<CursorTrailPaint> {
-    let trail_progress = progress(elapsed, TRAIL_DURATION);
-    if trail_progress >= 1.0 {
-        return None;
-    }
-    let trail_rect = snap_rect(trail_pos, scale_factor);
-    let trail_shape = shape_rect(trail_rect, cursor.shape);
-    let current_shape = shape_rect(rect, cursor.shape);
-    if geometry_distance(trail_shape, current_shape) <= 1.0 {
-        return None;
-    }
-    let base = if cursor.focused { 0.28 } else { 0.14 };
-    let opacity = (base * (1.0 - ease_out_cubic(trail_progress))).clamp(0.0, 1.0);
-    if opacity < 0.01 {
-        return None;
-    }
-    let polygon = convex_hull_for(trail_shape, current_shape);
-    if polygon.len() < 3 {
-        return None;
-    }
-    Some(CursorTrailPaint { polygon, opacity })
 }
 
 /// The rectangle of one cell cursor from its paint and cell metrics.
@@ -394,32 +418,6 @@ fn cursor_rect(cursor: &CursorPaint, metrics: &CellGeometry) -> CursorRect {
     }
 }
 
-/// The visual geometry of a cursor shape inside `rect`.
-pub(super) fn shape_rect(rect: CursorRect, shape: CursorShape) -> CursorRect {
-    match shape {
-        CursorShape::Beam => CursorRect { width: 2.0, ..rect },
-        CursorShape::Underline => CursorRect {
-            y: rect.y + rect.height - 2.0,
-            height: 2.0,
-            ..rect
-        },
-        CursorShape::Block | CursorShape::HollowBlock | CursorShape::Hidden => rect,
-    }
-}
-
-/// Cubic ease-out, so motion starts quickly and settles gently.
-pub(super) fn ease_out_cubic(t: f32) -> f32 {
-    let inv = 1.0 - t.clamp(0.0, 1.0);
-    1.0 - inv * inv * inv
-}
-
-fn progress(elapsed: Duration, duration: Duration) -> f32 {
-    if duration.is_zero() {
-        return 1.0;
-    }
-    (elapsed.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
-}
-
 fn lerp_rect(a: CursorRect, b: CursorRect, t: f32) -> CursorRect {
     CursorRect {
         x: a.x + (b.x - a.x) * t,
@@ -429,13 +427,9 @@ fn lerp_rect(a: CursorRect, b: CursorRect, t: f32) -> CursorRect {
     }
 }
 
-fn sample_animation(animation: &Animation, elapsed: Duration) -> (CursorRect, CursorRect) {
+fn sample_cursor(animation: &Animation, elapsed: Duration) -> CursorRect {
     let cursor_t = ease_out_cubic(progress(elapsed, CURSOR_DURATION));
-    let trail_t = ease_out_cubic(progress(elapsed, TRAIL_DURATION));
-    (
-        lerp_rect(animation.from_cursor, animation.to, cursor_t),
-        lerp_rect(animation.from_trail, animation.to, trail_t),
-    )
+    lerp_rect(animation.from_cursor, animation.to, cursor_t)
 }
 
 fn rect_approx_eq(a: CursorRect, b: CursorRect) -> bool {
@@ -443,90 +437,6 @@ fn rect_approx_eq(a: CursorRect, b: CursorRect) -> bool {
         && (a.y - b.y).abs() < 0.01
         && (a.width - b.width).abs() < 0.01
         && (a.height - b.height).abs() < 0.01
-}
-
-fn snap_rect(rect: CursorRect, scale_factor: f32) -> CursorRect {
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let snap = |value: f32| (value * scale).round() / scale;
-    CursorRect {
-        x: snap(rect.x),
-        y: snap(rect.y),
-        width: snap(rect.width),
-        height: snap(rect.height),
-    }
-}
-
-/// The farthest matching corner or center distance between two rectangles.
-fn geometry_distance(a: CursorRect, b: CursorRect) -> f32 {
-    let distance =
-        |p: (f32, f32), q: (f32, f32)| ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
-    let center = |r: CursorRect| (r.x + r.width / 2.0, r.y + r.height / 2.0);
-    let mut max = distance(center(a), center(b));
-    let corners_a = corners(a);
-    let corners_b = corners(b);
-    for index in 0..4 {
-        max = max.max(distance(corners_a[index], corners_b[index]));
-    }
-    max
-}
-
-fn corners(rect: CursorRect) -> [(f32, f32); 4] {
-    let right = rect.x + rect.width;
-    let bottom = rect.y + rect.height;
-    [
-        (rect.x, rect.y),
-        (right, rect.y),
-        (right, bottom),
-        (rect.x, bottom),
-    ]
-}
-
-fn convex_hull_for(trail: CursorRect, current: CursorRect) -> Vec<(f32, f32)> {
-    let mut points = Vec::with_capacity(8);
-    points.extend(corners(trail));
-    points.extend(corners(current));
-    convex_hull(points)
-}
-
-/// A 2D monotone chain convex hull, returning counter-clockwise vertices.
-pub(super) fn convex_hull(mut points: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
-    if points.len() < 3 {
-        return points;
-    }
-    points.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    points.dedup_by(|a, b| (a.0 - b.0).abs() <= f32::EPSILON && (a.1 - b.1).abs() <= f32::EPSILON);
-    if points.len() < 3 {
-        return points;
-    }
-    let cross = |o: (f32, f32), p: (f32, f32), q: (f32, f32)| {
-        (p.0 - o.0) * (q.1 - o.1) - (p.1 - o.1) * (q.0 - o.0)
-    };
-    let mut lower: Vec<(f32, f32)> = Vec::with_capacity(points.len());
-    for point in points.iter().copied() {
-        while lower.len() >= 2
-            && cross(lower[lower.len() - 2], lower[lower.len() - 1], point) <= 0.0
-        {
-            lower.pop();
-        }
-        lower.push(point);
-    }
-    let mut upper: Vec<(f32, f32)> = Vec::with_capacity(points.len());
-    for point in points.iter().rev().copied() {
-        while upper.len() >= 2
-            && cross(upper[upper.len() - 2], upper[upper.len() - 1], point) <= 0.0
-        {
-            upper.pop();
-        }
-        upper.push(point);
-    }
-    lower.pop();
-    upper.pop();
-    lower.extend(upper);
-    lower
 }
 
 /// One frame's smooth cursor inputs gathered by `prepare`.
@@ -610,163 +520,5 @@ impl TerminalView {
             window.request_animation_frame();
         }
         paint
-    }
-}
-
-impl PaintContext<'_> {
-    /// Paints the trailing polygon of a moving cursor.
-    pub(super) fn paint_cursor_trail(&mut self, smooth: &SmoothCursorPaint) {
-        let Some(trail) = &smooth.trail else {
-            return;
-        };
-        if trail.polygon.len() < 3 || trail.opacity < 0.01 {
-            return;
-        }
-        let mut builder = PathBuilder::fill();
-        let first = trail.polygon[0];
-        builder.move_to(point(
-            self.origin.x + px(first.0),
-            self.origin.y + px(first.1),
-        ));
-        for &(x, y) in &trail.polygon[1..] {
-            builder.line_to(point(self.origin.x + px(x), self.origin.y + px(y)));
-        }
-        builder.close();
-        if let Ok(path) = builder.build() {
-            let color = hsla(self.palette.cursor).opacity(trail.opacity);
-            self.window.paint_path(path, color);
-        }
-    }
-
-    /// The screen bounds of a grid-relative cursor rectangle.
-    fn smooth_cursor_bounds(&self, rect: CursorRect) -> Bounds<Pixels> {
-        Bounds {
-            origin: point(self.origin.x + px(rect.x), self.origin.y + px(rect.y)),
-            size: size(px(rect.width), px(rect.height)),
-        }
-    }
-
-    /// Paints the animated cursor, its trail and the masked block glyphs.
-    pub(super) fn paint_smooth_cursor(
-        &mut self,
-        cursor: &CursorPaint,
-        smooth: &SmoothCursorPaint,
-        rows: &[Arc<RowLayout>],
-    ) {
-        if !self.show_cursor {
-            return;
-        }
-        self.paint_cursor_trail(smooth);
-        let bounds = self.smooth_cursor_bounds(smooth.rect);
-        self.paint_cursor_shape(bounds, cursor);
-        if cursor.is_filled_block() {
-            let color = block_cursor_accent(self.palette);
-            self.paint_masked_block_glyphs(bounds, smooth.rect, rows, color);
-        }
-    }
-
-    /// Re-paints the cell glyphs clipped to a moving filled block cursor.
-    pub(super) fn paint_masked_block_glyphs(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        rect: CursorRect,
-        rows: &[Arc<RowLayout>],
-        color: Rgba,
-    ) {
-        let origin = self.origin;
-        let metrics = self.metrics;
-        let palette = self.palette;
-        let display_offset = self.display_offset;
-        let window = &mut *self.window;
-        window.with_content_mask(Some(ContentMask { bounds }), |masked_window| {
-            let mut inner = PaintContext {
-                window: masked_window,
-                origin,
-                metrics,
-                palette,
-                selection: None,
-                display_offset,
-                show_cursor: false,
-                cursor: None,
-                search: None,
-                highlights: None,
-                hovered_link: None,
-                smooth_cursor: None,
-            };
-            inner.paint_block_glyph_region(rect, rows, color);
-        });
-    }
-
-    fn paint_block_glyph_region(&mut self, rect: CursorRect, rows: &[Arc<RowLayout>], color: Rgba) {
-        let cell_width = self.metrics.cell_width;
-        let cell_height = self.metrics.cell_height;
-        if cell_width <= 0.0 || cell_height <= 0.0 {
-            return;
-        }
-        let start_row = (rect.y / cell_height).floor().max(0.0) as usize;
-        let end_row = ((rect.y + rect.height) / cell_height).ceil().max(0.0) as usize;
-        // Include one preceding column so a wide glyph whose trailing cell
-        // overlaps the block still gets inverted inside the content mask.
-        let start_column = ((rect.x / cell_width).floor().max(0.0) as usize).saturating_sub(1);
-        let end_column = ((rect.x + rect.width) / cell_width).ceil().max(0.0) as usize;
-        for row_index in start_row..end_row {
-            let Some(row) = rows.get(row_index) else {
-                continue;
-            };
-            let row_origin = self.row_origin(row_index);
-            for glyph in &row.glyphs {
-                if glyph.column >= start_column && glyph.column < end_column {
-                    self.paint_glyph(row_origin, glyph, color);
-                }
-            }
-            for builtin in &row.builtins {
-                if builtin.column >= start_column && builtin.column < end_column {
-                    self.paint_builtin(row_origin, builtin.column, &builtin.glyph, color);
-                }
-            }
-        }
-    }
-
-    /// Paints an animated prediction cursor and its trail over the prediction.
-    pub(super) fn paint_smooth_prediction_cursor(
-        &mut self,
-        cursor: &CursorPaint,
-        smooth: &SmoothCursorPaint,
-        glyphs: &[PlacedGlyph],
-    ) {
-        if !self.show_cursor {
-            return;
-        }
-        self.paint_cursor_trail(smooth);
-        let bounds = self.smooth_cursor_bounds(smooth.rect);
-        self.paint_cursor_shape(bounds, cursor);
-        if !cursor.is_filled_block() || glyphs.is_empty() {
-            return;
-        }
-        let glyph_origin = bounds.origin;
-        let origin = self.origin;
-        let metrics = self.metrics;
-        let palette = self.palette;
-        let display_offset = self.display_offset;
-        let window = &mut *self.window;
-        window.with_content_mask(Some(ContentMask { bounds }), |masked_window| {
-            let mut inner = PaintContext {
-                window: masked_window,
-                origin,
-                metrics,
-                palette,
-                selection: None,
-                display_offset,
-                show_cursor: false,
-                cursor: None,
-                search: None,
-                highlights: None,
-                hovered_link: None,
-                smooth_cursor: None,
-            };
-            for glyph in glyphs {
-                inner.paint_glyph(glyph_origin, glyph, glyph.color);
-            }
-        });
     }
 }

@@ -10,9 +10,10 @@ use super::TerminalViewConfig;
 use super::font::CellGeometry;
 use super::input_tests::Harness;
 use super::paint::CursorPaint;
+use super::smooth_cursor::trail::shape_rect;
 use super::smooth_cursor::{
     CURSOR_DURATION, CursorAnimationConfig, CursorRect, EXPLICIT_INPUT_WINDOW, SmoothCursor,
-    SmoothCursorMode, SmoothCursorRequest, TRAIL_DURATION, shape_rect,
+    SmoothCursorMode, SmoothCursorRequest, TRAIL_SLOW_DURATION, TRANSIENT_HIDE_WINDOW,
 };
 
 fn metrics() -> CellGeometry {
@@ -261,7 +262,7 @@ fn trail_builds_a_hull_with_decaying_opacity_for_all_directions() {
             .expect("the trail animation is live");
         let trail = early.trail.expect("the trail is painted");
         assert!(trail.polygon.len() >= 3);
-        assert!(trail.opacity > 0.0 && trail.opacity <= 0.28);
+        assert!(trail.opacity > 0.0 && trail.opacity <= 0.62);
 
         let late = state
             .update(request(
@@ -278,10 +279,10 @@ fn trail_builds_a_hull_with_decaying_opacity_for_all_directions() {
             state
                 .update(request(
                     Some(cursor(row, column, 1, CursorShape::Block)),
-                    move_now + TRAIL_DURATION,
+                    move_now + TRAIL_SLOW_DURATION,
                 ))
                 .is_none(),
-            "the trail animation ends at TRAIL_DURATION"
+            "the trail animation ends at TRAIL_SLOW_DURATION"
         );
         assert!(!state.is_animating());
     }
@@ -619,4 +620,316 @@ fn set_cursor_animation_updates_mode_and_trail_at_runtime(cx: &mut TestAppContex
             "turning an already-off mode off does not redraw"
         );
     });
+}
+
+fn trail_extent_fractions(
+    polygon: &[(f32, f32)],
+    from_center: (f32, f32),
+    target_center: (f32, f32),
+    target_corners: [(f32, f32); 4],
+) -> (f32, f32) {
+    let dx = target_center.0 - from_center.0;
+    let dy = target_center.1 - from_center.1;
+    let length = (dx * dx + dy * dy).sqrt();
+    let direction = (dx / length, dy / length);
+    let projection = |point: (f32, f32)| {
+        (point.0 - from_center.0) * direction.0 + (point.1 - from_center.1) * direction.1
+    };
+    let min_projection = polygon
+        .iter()
+        .copied()
+        .map(projection)
+        .fold(f32::INFINITY, f32::min);
+    let max_projection = polygon
+        .iter()
+        .copied()
+        .map(projection)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let half_extent = target_corners
+        .iter()
+        .map(|corner| {
+            (corner.0 - target_center.0) * direction.0 + (corner.1 - target_center.1) * direction.1
+        })
+        .fold(0.0f32, f32::max);
+    (
+        (max_projection - half_extent) / length,
+        (min_projection + half_extent) / length,
+    )
+}
+
+#[test]
+fn single_cell_moves_glide_without_a_trail_and_settle_at_cursor_duration() {
+    for (row, column) in [(0, 1), (1, 0)] {
+        let mut state = SmoothCursor::new(config(SmoothCursorMode::On, true));
+        let start = Instant::now();
+        state.update(request(Some(cursor(0, 0, 1, CursorShape::Block)), start));
+        let move_now = start + Duration::from_millis(10);
+        let first = state
+            .update(request(
+                Some(cursor(row, column, 1, CursorShape::Block)),
+                move_now,
+            ))
+            .expect("a one-cell move still glides");
+        assert!(first.trail.is_none());
+
+        let mid = state
+            .update(request(
+                Some(cursor(row, column, 1, CursorShape::Block)),
+                move_now + Duration::from_millis(40),
+            ))
+            .expect("the one-cell glide is live halfway");
+        assert!(
+            mid.trail.is_none(),
+            "a one-cell move stays below the trail distance threshold"
+        );
+        assert!(mid.rect.x > 0.0 || mid.rect.y > 0.0);
+
+        assert!(
+            state
+                .update(request(
+                    Some(cursor(row, column, 1, CursorShape::Block)),
+                    move_now + CURSOR_DURATION,
+                ))
+                .is_none(),
+            "an inactive trail settles at CURSOR_DURATION"
+        );
+        assert!(!state.is_animating());
+    }
+}
+
+#[test]
+fn multi_cell_moves_emit_an_elastic_fading_trail_and_settle_at_trail_slow_duration() {
+    for (row, column) in [(0, 3), (3, 0), (3, 3)] {
+        let mut state = SmoothCursor::new(config(SmoothCursorMode::On, true));
+        let start = Instant::now();
+        state.update(request(Some(cursor(0, 0, 1, CursorShape::Block)), start));
+        let move_now = start + Duration::from_millis(10);
+        let first = state
+            .update(request(
+                Some(cursor(row, column, 1, CursorShape::Block)),
+                move_now,
+            ))
+            .expect("the move starts an animation");
+        assert!(first.trail.is_none(), "a fresh move has no separation yet");
+
+        let early = state
+            .update(request(
+                Some(cursor(row, column, 1, CursorShape::Block)),
+                move_now + Duration::from_millis(40),
+            ))
+            .expect("the trail animation is live");
+        let trail = early.trail.expect("the trail is painted");
+        assert!(trail.polygon.len() >= 3);
+        assert!(trail.opacity > 0.0 && trail.opacity <= 0.62);
+
+        let target_center = (column as f32 * 8.0 + 4.0, row as f32 * 16.0 + 8.0);
+        let target_corners = [
+            (target_center.0 - 4.0, target_center.1 - 8.0),
+            (target_center.0 + 4.0, target_center.1 - 8.0),
+            (target_center.0 + 4.0, target_center.1 + 8.0),
+            (target_center.0 - 4.0, target_center.1 + 8.0),
+        ];
+        let (leading, trailing) =
+            trail_extent_fractions(&trail.polygon, (4.0, 8.0), target_center, target_corners);
+        assert!(
+            leading > trailing,
+            "leading corners advance faster than trailing corners"
+        );
+        assert!(
+            (leading - 0.875).abs() < 0.02,
+            "leading corners follow the cursor glide"
+        );
+        assert!(
+            (trailing - 0.488).abs() < 0.02,
+            "trailing corners follow the slower trail duration"
+        );
+
+        let mid = state
+            .update(request(
+                Some(cursor(row, column, 1, CursorShape::Block)),
+                move_now + Duration::from_millis(80),
+            ))
+            .expect("the trail is still fading");
+        let mid_opacity = mid.trail.expect("the mid trail is painted").opacity;
+        let late = state
+            .update(request(
+                Some(cursor(row, column, 1, CursorShape::Block)),
+                move_now + Duration::from_millis(120),
+            ))
+            .expect("the trail is still fading late");
+        let late_opacity = late.trail.expect("the late trail is painted").opacity;
+        assert!(trail.opacity > mid_opacity && mid_opacity > late_opacity);
+        assert!(mid_opacity > 0.0 && mid_opacity <= 0.62);
+
+        let just_before = state.update(request(
+            Some(cursor(row, column, 1, CursorShape::Block)),
+            move_now + TRAIL_SLOW_DURATION - Duration::from_millis(1),
+        ));
+        assert!(just_before.is_some(), "the active trail still holds frames");
+        assert!(
+            state
+                .update(request(
+                    Some(cursor(row, column, 1, CursorShape::Block)),
+                    move_now + TRAIL_SLOW_DURATION,
+                ))
+                .is_none(),
+            "the active trail settles at TRAIL_SLOW_DURATION"
+        );
+        assert!(!state.is_animating());
+    }
+}
+
+#[test]
+fn rapid_mid_flight_retargeting_activates_the_trail_and_keeps_corners_continuous() {
+    let mut state = SmoothCursor::new(config(SmoothCursorMode::On, true));
+    let start = Instant::now();
+    state.update(request(Some(cursor(0, 0, 1, CursorShape::Block)), start));
+    let first_now = start + Duration::from_millis(10);
+    state
+        .update(request(
+            Some(cursor(0, 1, 1, CursorShape::Block)),
+            first_now,
+        ))
+        .expect("the first one-cell move animates");
+    let mid_now = first_now + Duration::from_millis(10);
+    let mid = state
+        .update(request(Some(cursor(0, 1, 1, CursorShape::Block)), mid_now))
+        .expect("the one-cell glide is live at the midpoint");
+    assert!(mid.trail.is_none());
+
+    let retargeted = state
+        .update(request(Some(cursor(0, 2, 1, CursorShape::Block)), mid_now))
+        .expect("retargeting continues");
+    assert_eq!(retargeted.rect, mid.rect);
+    let activated = retargeted
+        .trail
+        .expect("the accumulated separation activates the trail");
+    assert!(activated.polygon.len() >= 3);
+    assert!(activated.opacity > 0.0 && activated.opacity <= 0.62);
+
+    let later_now = mid_now + Duration::from_millis(10);
+    let before = state
+        .update(request(
+            Some(cursor(0, 2, 1, CursorShape::Block)),
+            later_now,
+        ))
+        .expect("the active trail continues");
+    let before_polygon = before
+        .trail
+        .as_ref()
+        .expect("the active trail is painted")
+        .polygon
+        .clone();
+    let retargeted_again = state
+        .update(request(
+            Some(cursor(0, 3, 1, CursorShape::Block)),
+            later_now,
+        ))
+        .expect("another one-cell retarget continues");
+    assert_eq!(retargeted_again.rect, before.rect);
+    let after_polygon = retargeted_again
+        .trail
+        .as_ref()
+        .expect("the active trail stays visible across retargeting")
+        .polygon
+        .clone();
+    assert_eq!(
+        after_polygon, before_polygon,
+        "the hull corners are continuous across a retarget"
+    );
+}
+
+#[test]
+fn transient_hide_within_window_preserves_the_anchor_and_glides_on_reappearance() {
+    for hidden in [None, Some(CursorShape::Hidden)] {
+        let mut state = SmoothCursor::new(config(SmoothCursorMode::On, false));
+        let start = Instant::now();
+        state.update(request(Some(cursor(0, 0, 1, CursorShape::Block)), start));
+        let hide_now = start + Duration::from_millis(10);
+        let hidden_cursor = hidden.map(|shape| cursor(0, 0, 1, shape));
+        assert!(state.update(request(hidden_cursor, hide_now)).is_none());
+        assert!(!state.is_animating());
+
+        let show_now = hide_now + TRANSIENT_HIDE_WINDOW;
+        let shown = state
+            .update(request(Some(cursor(0, 3, 1, CursorShape::Block)), show_now))
+            .expect("a brief hide still glides on reappearance");
+        assert_eq!(
+            shown.rect,
+            CursorRect {
+                x: 0.0,
+                y: 0.0,
+                width: 8.0,
+                height: 16.0,
+            }
+        );
+        let mid = state
+            .update(request(
+                Some(cursor(0, 3, 1, CursorShape::Block)),
+                show_now + Duration::from_millis(40),
+            ))
+            .expect("the reappearance glide is live");
+        assert_eq!(mid.rect.x, 21.0);
+    }
+}
+
+#[test]
+fn hide_longer_than_the_window_snaps_and_updates_the_anchor() {
+    let mut state = SmoothCursor::new(config(SmoothCursorMode::On, true));
+    let start = Instant::now();
+    state.update(request(Some(cursor(0, 0, 1, CursorShape::Block)), start));
+    let hide_now = start + Duration::from_millis(10);
+    assert!(state.update(request(None, hide_now)).is_none());
+    let repeated_hide = hide_now + Duration::from_millis(60);
+    assert!(
+        state
+            .update(request(
+                Some(cursor(0, 0, 1, CursorShape::Hidden)),
+                repeated_hide,
+            ))
+            .is_none()
+    );
+    let show_now = hide_now + TRANSIENT_HIDE_WINDOW + Duration::from_millis(1);
+    assert!(
+        state
+            .update(request(Some(cursor(0, 3, 1, CursorShape::Block)), show_now,))
+            .is_none(),
+        "a long hide snaps instead of gliding from the stale anchor"
+    );
+    assert!(!state.is_animating());
+
+    let moved = state
+        .update(request(
+            Some(cursor(0, 4, 1, CursorShape::Block)),
+            show_now + Duration::from_millis(10),
+        ))
+        .expect("the anchor was updated to the snapped cursor");
+    assert_eq!(
+        moved.rect,
+        CursorRect {
+            x: 24.0,
+            y: 0.0,
+            width: 8.0,
+            height: 16.0,
+        }
+    );
+}
+
+#[test]
+fn transient_hide_across_an_alt_screen_change_still_snaps() {
+    let mut state = SmoothCursor::new(config(SmoothCursorMode::On, false));
+    let start = Instant::now();
+    state.update(request(Some(cursor(0, 0, 1, CursorShape::Block)), start));
+    let hide_now = start + Duration::from_millis(10);
+    assert!(state.update(request(None, hide_now)).is_none());
+    let mut show = request(
+        Some(cursor(0, 3, 1, CursorShape::Block)),
+        hide_now + Duration::from_millis(10),
+    );
+    show.alt_screen = true;
+    assert!(
+        state.update(show).is_none(),
+        "an alt screen change during a hide still snaps"
+    );
+    assert!(!state.is_animating());
 }
