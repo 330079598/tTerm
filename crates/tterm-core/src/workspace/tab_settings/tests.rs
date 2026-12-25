@@ -39,16 +39,6 @@ fn shows_the_active_indicator_unless_turned_off() {
 }
 
 #[test]
-fn shows_the_active_indicator_unless_turned_off() {
-    assert!(
-        !normalize_tab_settings(&json!({"tab_active_indicator": false})).tab_active_indicator
-    );
-    assert!(
-        normalize_tab_settings(&json!({"tab_active_indicator": "no"})).tab_active_indicator
-    );
-}
-
-#[test]
 fn fills_in_the_defaults() {
     let settings = normalize_tab_settings(&json!({}));
     assert_eq!(settings, default_tab_settings());
