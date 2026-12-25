@@ -326,6 +326,16 @@ test("check.yml keeps the gates over the GPUI and P2-24 suites", () => {
     false,
     "check.yml leaves the frame budget to the manual workflow"
   )
+  assert.match(
+    workflows.check,
+    /^\s+if: github\.event_name != 'push' \|\| github\.ref == 'refs\/heads\/main'$/m,
+    "check.yml skips the heavy Rust matrix on direct dev pushes"
+  )
+  assert.match(
+    workflows.check,
+    /^\s+platform: \[ubuntu-24\.04, windows-latest, macos-15-intel\]$/m,
+    "check.yml runs one runner per platform without the unreliable macos-15 pool"
+  )
   for (const file of [
     "crates/tterm-terminal/tests/compatibility.rs",
     "crates/tterm-terminal/tests/sustained_memory_self_check.rs",

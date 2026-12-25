@@ -62,19 +62,20 @@ jobs:
   rust:
     # Clippy and the tests run on every platform the app ships for, since
     # much of the backend is behind cfg(target_os) and only builds there.
+    # Keep pushes to dev lightweight (scripts + rust-fmt only) so frequent dev
+    # pushes do not burn runner minutes or evict the release build caches; run
+    # the full cross-platform Rust matrix on PRs, pushes to main and manual runs.
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     permissions:
       contents: read
       actions: write
     strategy:
       fail-fast: false
       matrix:
-        # Run macOS checks natively on both Apple Silicon and Intel runners.
-        platform: [ubuntu-24.04, windows-latest, macos-15, macos-15-intel]
+        # Hosted macOS arm64 runners are often unavailable, so the macOS
+        # checks run on the Intel runner.
+        platform: [ubuntu-24.04, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.platform }}
-    # GitHub's hosted macOS arm64 pool can fail to acquire a runner during
-    # capacity crunches; keep macos-15-intel as the required macOS gate so a
-    # missing arm64 runner does not block the workflow.
-    continue-on-error: ${{ matrix.platform == 'macos-15' }}
     steps:
       - uses: actions/checkout@v6
 
