@@ -129,6 +129,7 @@ pub fn slider(
     div()
         .id(id)
         .debug_selector(move || id.to_string())
+        .w_full()
         .flex()
         .items_center()
         .gap(px(GAP))

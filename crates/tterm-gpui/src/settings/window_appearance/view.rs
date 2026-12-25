@@ -106,7 +106,9 @@ impl WindowAppearanceSetting {
             move |next: i32, _window: &mut Window, app: &mut App| {
                 let _ = entity.update(app, |this, cx| this.set_ui_scale(next, cx));
             },
-        );
+        )
+        .flex_1()
+        .min_w_0();
         let action = div()
             .flex()
             .items_center()

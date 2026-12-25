@@ -153,6 +153,52 @@ fn the_scale_slider_steps_by_ten_and_reset_returns_to_one_hundred(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn the_scale_slider_fills_its_row_and_keeps_a_draggable_track(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(900.0), gpui_kit::px(800.0)));
+    render(visual);
+
+    let track_selector: &'static str =
+        Box::leak(format!("{UI_SCALE_SLIDER_ID}-track").into_boxed_str());
+    let track = visual
+        .debug_bounds(track_selector)
+        .expect("the interface scale slider track should be laid out");
+    let reset = visual
+        .debug_bounds(UI_SCALE_RESET_ID)
+        .expect("the reset button should be laid out");
+    let island_gap_slider = visual
+        .debug_bounds(UI_ISLAND_GAP_SLIDER_ID)
+        .expect("the island gap slider should be laid out");
+
+    assert!(
+        f32::from(track.size.width) > 40.0,
+        "the scale track should expand into the available action width, got {:?}",
+        track.size.width
+    );
+    let reset_right = f32::from(reset.origin.x + reset.size.width);
+    let other_right = f32::from(island_gap_slider.origin.x + island_gap_slider.size.width);
+    assert!(
+        (reset_right - other_right).abs() < 1.0,
+        "the reset button should align with the right edge of the other rows ({reset_right} vs {other_right})"
+    );
+
+    // Clicking the middle of the track should jump directly from 100% to 140%.
+    let center = track.center();
+    visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    render(visual);
+    wait_until(visual, |cx| !setting.read(cx).is_saving());
+    visual.update(|_, cx| {
+        assert_eq!(
+            setting.read(cx).config.read(cx).config().ui_scale_percent,
+            140
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn choosing_classic_then_islands_saves_each_style(cx: &mut TestAppContext) {
     let writes = Arc::new(Mutex::new(Vec::new()));
     let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
