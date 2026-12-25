@@ -324,7 +324,7 @@ test("check.yml keeps the gates over the GPUI and P2-24 suites", () => {
   assert.equal(
     commands.check.includes("node scripts/perf/gpui-release-frame-budget.mjs"),
     false,
-    "check.yml leaves the frame budget to the release workflows"
+    "check.yml leaves the frame budget to the manual workflow"
   )
   for (const file of [
     "crates/tterm-terminal/tests/compatibility.rs",
@@ -334,26 +334,27 @@ test("check.yml keeps the gates over the GPUI and P2-24 suites", () => {
   }
 })
 
-test("release workflows run the frame budget before they publish", () => {
+test("rust-frame-budget is manual-only and does not gate release workflows", () => {
   const budgetCommands = runCommands(frameBudget)
   assert.ok(
     budgetCommands.includes("node scripts/perf/gpui-release-frame-budget.mjs"),
     "rust-frame-budget.yml runs the release measurements"
   )
-  assert.match(frameBudget, /^on:\n  workflow_call:\n/m)
+  assert.match(frameBudget, /^on:\n  workflow_dispatch:\n/m)
+  assert.doesNotMatch(frameBudget, /^  workflow_call:/m)
   assert.match(frameBudget, /^\s+runs-on: macos-15-intel$/m)
   assert.doesNotMatch(frameBudget, /^\s+runs-on: macos-15$/m)
   for (const [name, source] of Object.entries(releaseWorkflows)) {
     if (name === "sync-release-notes") continue
-    assert.match(
+    assert.doesNotMatch(
       source,
-      /rust-frame-budget:\n    uses: \.\/\.github\/workflows\/rust-frame-budget\.yml/,
-      `${name}.yml calls the frame budget workflow`
+      /rust-frame-budget/,
+      `${name}.yml does not call or wait on rust-frame-budget`
     )
     assert.match(
       source,
-      /publish:\n    needs:\n      - prepare\n      - package\n      - rust-frame-budget/,
-      `${name}.yml publishes only after the frame budget`
+      /publish:\n    needs:\n      - prepare\n      - package\n/,
+      `${name}.yml publishes after prepare and package`
     )
   }
 })

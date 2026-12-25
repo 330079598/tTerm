@@ -21,47 +21,57 @@ tTerm is a native desktop SSH terminal written in Rust and drawn with GPUI.
 
 ## Before you finish
 
-Run these checks and make them pass. CI runs the first two in
-`.github/workflows/check.yml`, and it runs clippy and the tests on Linux,
-Windows and macOS. The last command is the release measurement: CI runs it
-from the release workflows, not from a `dev` or `main` push.
+Run these checks and make them pass. CI runs them in
+`.github/workflows/check.yml`, with clippy and the tests on Linux,
+Windows and macOS.
 
 ```sh
 node scripts/tokens/generate.mjs --check && node scripts/check-file-size.mjs && node --test scripts/migration/*.test.mjs scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
-node scripts/perf/gpui-release-frame-budget.mjs
 ```
 
 - Don't silence a failing check to get it green. That means no `--no-verify`,
   no blanket `#[allow]`, and no raising a limit or a baseline entry. Fix the
   cause.
 - If you can't fix it, stop and say so.
-- The last command runs two independent release measurements through the same
-  entry point: the 30-session foreground frame budget and the 30-session
-  background throughput. Both fixtures are `#[ignore]`d so
-  `cargo test --workspace` keeps its default parallelism and never runs them;
-  the script builds the release lib test binary once, checks that libtest lists
-  each ignored test by its full name, and runs each alone with
-  `--exact --ignored --nocapture --test-threads=1`. It needs an idle machine and
-  CI runs it from the release workflows on `macos-15-intel`, not from `check.yml`.
+
+### Manual performance measurement (on demand)
+
+Do not run this on every commit. Run it manually on an idle machine only when
+changing terminal parsing, rendering or pipeline hot paths (or trigger
+`.github/workflows/rust-frame-budget.yml` manually in GitHub Actions):
+
+```sh
+node scripts/perf/gpui-release-frame-budget.mjs
+```
+
+- It runs two independent release measurements through the same entry point:
+  the 30-session foreground frame budget and the 30-session background
+  throughput. Both fixtures are `#[ignore]`d so `cargo test --workspace` keeps
+  its default parallelism and never runs them; the script builds the release
+  lib test binary once, checks that libtest lists each ignored test by its full
+  name, and runs each alone with `--exact --ignored --nocapture --test-threads=1`.
+- Neither `check.yml` nor the release workflows run it automatically;
+  `.github/workflows/rust-frame-budget.yml` is `workflow_dispatch`-only on
+  `macos-15-intel`.
 - The frame fixture keeps 30 active parsers, the 2 ms pacing, 100 ms warm-up,
-  120 baseline and 120 loaded frames, and the 16.667 ms p95 budget. It no longer
-  asserts a cumulative 30 MiB; instead it requires all 30 sessions to advance in
-  warm-up and the sampled frame window to show real background progress. The
-  throughput fixture uses 30 fresh parsers, sends exactly 1 MiB through each
-  (30 MiB total) in 16 KiB printable blocks at a 2 ms cadence, starts its timer
-  before any input, and requires every session's applied and acknowledged
-  counters to reach 1 MiB within a fixed 500 ms deadline (at least 60 MiB/s).
-  Neither measurement reads the other's data.
-- The gate exits non-zero when either test is renamed, when a filter matches
+  120 baseline and 120 loaded frames, and the 16.667 ms p95 budget. It requires
+  all 30 sessions to advance in warm-up and the sampled frame window to show
+  real background progress. The throughput fixture uses 30 fresh parsers, sends
+  exactly 1 MiB through each (30 MiB total) in 16 KiB printable blocks at a
+  2 ms cadence, starts its timer before any input, and requires every session's
+  applied and acknowledged counters to reach 1 MiB within a fixed 500 ms
+  deadline (at least 60 MiB/s). Neither measurement reads the other's data.
+- The script exits non-zero when either test is renamed, when a filter matches
   zero or several tests, when the harness runs in the wrong mode, when one
   measurement is missing or its evidence line is absent or malformed, when the
   500 ms deadline is missed, or when an assertion fails.
-- That gate is not desktop acceptance and not a G2 pass: it measures one
-  release job on one fixed macOS runner ([decision 020](docs/gpui-migration/decisions/020-independent-frame-and-throughput-measurements.md)).
-  Reach green by fixing the cause, not by touching the load, the pacing, the
-  sampling window, the 16.667 ms p95 budget, the 500 ms deadline or the 30 MiB
-  total. If the numbers miss, stop and report the measured values.
+- That measurement is not desktop acceptance and not a G2 pass
+  ([decision 020](docs/gpui-migration/decisions/020-independent-frame-and-throughput-measurements.md)).
+  When running it, reach green by fixing the cause, not by touching the load,
+  the pacing, the sampling window, the 16.667 ms p95 budget, the 500 ms
+  deadline or the 30 MiB total. If the numbers miss, stop and report the
+  measured values.
 
 ## Size limits
 

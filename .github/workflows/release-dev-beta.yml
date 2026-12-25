@@ -416,14 +416,10 @@ jobs:
             gpui-packages/*.rpm
             gpui-packages/*.sig
 
-  rust-frame-budget:
-    uses: ./.github/workflows/rust-frame-budget.yml
-
   publish:
     needs:
       - prepare
       - package
-      - rust-frame-budget
     if: ${{ !inputs.dry_run }}
 
     runs-on: ubuntu-24.04

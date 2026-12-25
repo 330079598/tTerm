@@ -45,27 +45,31 @@ see [their README](./scripts/packaging/gpui/README.md) for the pinned
 
 ## Checks
 
-Every change must pass these. CI runs the first two in
-`.github/workflows/check.yml`, with clippy and the Rust tests on Linux, Windows
-and macOS. The release measurements run from the release workflows.
+Every change must pass these. CI runs them in `.github/workflows/check.yml`,
+with clippy and the Rust tests on Linux, Windows and macOS.
 
 ```bash
 node scripts/tokens/generate.mjs --check && node scripts/check-file-size.mjs && node --test scripts/migration/*.test.mjs scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```
+
+When changing terminal parsing or rendering hot paths, you can also run the
+30-session foreground frame budget and background throughput measurements on
+demand on an idle machine (or trigger `.github/workflows/rust-frame-budget.yml`
+manually on `macos-15-intel`):
+
+```bash
 node scripts/perf/gpui-release-frame-budget.mjs
 ```
 
-The last command runs two independent release measurements through one entry
-point: the 30-session foreground frame budget and the 30-session background
-throughput. Both are `#[ignore]`d release fixtures that run alone on an idle
-machine, so CI runs them from the release workflows on a dedicated
-`macos-15-intel` job instead of the parallel Check matrix. A push to `dev` or
-`main` does not run them. The frame fixture keeps the 16.667 ms p95 budget and must
-show background progress during the sampled frames; the throughput fixture
-requires exactly 1 MiB applied and acknowledged per session (30 MiB total)
-within a fixed 500 ms deadline (at least 60 MiB/s). The script fails closed when
-a fixture is renamed or missing, an evidence line is absent or malformed, only
-one measurement runs, the deadline is missed, or an assertion fails. See
+Both fixtures are `#[ignore]`d release tests that run alone. Neither
+`check.yml` nor the release workflows run them automatically. The frame fixture
+keeps the 16.667 ms p95 budget and must show background progress during the
+sampled frames; the throughput fixture requires exactly 1 MiB applied and
+acknowledged per session (30 MiB total) within a fixed 500 ms deadline (at
+least 60 MiB/s). The script fails closed when a fixture is renamed or missing,
+an evidence line is absent or malformed, only one measurement runs, the
+deadline is missed, or an assertion fails. See
 [decision 020](./docs/gpui-migration/decisions/020-independent-frame-and-throughput-measurements.md).
 
 Don't silence a failing check to get it green: no `--no-verify`, no blanket
@@ -152,8 +156,8 @@ GitHub Actions builds and publishes releases:
 - **sync-release-notes.yml** runs on release edits or by hand and copies
   release notes into a channel's updater manifest.
 - **check.yml** runs the checks above; **sudo-mode.yml** runs the real-host sudo
-  and SFTP tests. The release workflows call **rust-frame-budget.yml** and
-  publish only after that measurement passes.
+  and SFTP tests; **rust-frame-budget.yml** is started manually on demand when
+  verifying terminal parsing or rendering performance.
 
 The packaging contract, signing variables and updater manifest names are in
 `scripts/packaging/gpui/README.md` and `.github/workflows/release-gpui.yml`.

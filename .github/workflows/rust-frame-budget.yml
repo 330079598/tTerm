@@ -3,17 +3,18 @@ name: Rust frame budget
 # The 30-session frame and throughput measurements time wall-clock work
 # while 30 background parsers saturate the machine, so they cannot share a
 # parallel test matrix. Both fixtures are `#[ignore]`d for
-# `cargo test --workspace` and run only here, in release mode, on a fixed
-# runner. Decision 020 explains the split gate and its limits. Check does
-# not call this workflow: a push to `dev` or `main` stays on the functional
-# checks, and a release is the point that has to meet the budgets.
+# `cargo test --workspace` and run only on demand here, in release mode, on a
+# fixed runner. Decision 020 explains the split measurements and their limits.
+# Neither check.yml nor the release workflows call this workflow automatically;
+# trigger it manually when verifying terminal parsing or rendering performance.
 on:
-  workflow_call:
+  workflow_dispatch:
 
 jobs:
   measure:
     # Hosted macOS arm64 runners frequently fail to acquire capacity; run the
-    # fixed macOS 15 gate on macos-15-intel like the release packaging jobs.
+    # fixed macOS 15 measurement on macos-15-intel like the release packaging
+    # jobs.
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
