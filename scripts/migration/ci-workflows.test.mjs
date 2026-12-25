@@ -341,6 +341,8 @@ test("release workflows run the frame budget before they publish", () => {
     "rust-frame-budget.yml runs the release measurements"
   )
   assert.match(frameBudget, /^on:\n  workflow_call:\n/m)
+  assert.match(frameBudget, /^\s+runs-on: macos-15-intel$/m)
+  assert.doesNotMatch(frameBudget, /^\s+runs-on: macos-15$/m)
   for (const [name, source] of Object.entries(releaseWorkflows)) {
     if (name === "sync-release-notes") continue
     assert.match(

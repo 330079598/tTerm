@@ -228,6 +228,9 @@ jobs:
           shared-key: release-package-${{ matrix.target }}
           save-if: true
           cache-workspace-crates: true
+          # cargo-packager has its own cache below; keeping ~/.cargo/bin out of
+          # rust-cache prevents an untracked binary from blocking cargo install.
+          cache-bin: false
 
       # rust-cache turns incremental compilation off and drops incremental
       # artifacts. The dist profile relies on them, so restore and save them
@@ -296,7 +299,7 @@ jobs:
 
       - name: Install cargo-packager 0.11.8
         if: steps.packager-cache.outputs.cache-hit != 'true'
-        run: cargo install --locked --version 0.11.8 cargo-packager
+        run: cargo install --locked --force --version 0.11.8 cargo-packager
 
       - name: Preflight the macOS package contract
         if: matrix.platform == 'macos'

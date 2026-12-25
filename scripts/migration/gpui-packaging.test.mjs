@@ -1446,7 +1446,7 @@ test("the GPUI release workflow runs only on workflow_dispatch", () => {
 })
 
 test("the GPUI release workflow pins the packager and builds every release target", () => {
-  assert.match(WORKFLOW, /cargo install --locked --version 0\.11\.8 cargo-packager/)
+  assert.match(WORKFLOW, /cargo install --locked --force --version 0\.11\.8 cargo-packager/)
   for (const target of TARGETS) {
     assert.ok(WORKFLOW.includes(target.triple), target.triple)
   }
@@ -1860,7 +1860,8 @@ test("every release workflow installs libudev-dev and pins cargo-packager 0.11.8
   for (const name of ["release-gpui.yml", "release-main.yml", "release-dev-beta.yml"]) {
     const source = readFileSync(join(ROOT, ".github", "workflows", name), "utf8")
     assert.match(source, /sudo apt-get install -y[\s\S]*?libudev-dev/, name)
-    assert.match(source, /cargo install --locked --version 0\.11\.8 cargo-packager/, name)
+    assert.match(source, /cache-bin: false/, name)
+    assert.match(source, /cargo install --locked --force --version 0\.11\.8 cargo-packager/, name)
   }
 })
 

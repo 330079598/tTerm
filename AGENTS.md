@@ -43,7 +43,7 @@ node scripts/perf/gpui-release-frame-budget.mjs
   the script builds the release lib test binary once, checks that libtest lists
   each ignored test by its full name, and runs each alone with
   `--exact --ignored --nocapture --test-threads=1`. It needs an idle machine and
-  CI runs it from the release workflows on `macos-15`, not from `check.yml`.
+  CI runs it from the release workflows on `macos-15-intel`, not from `check.yml`.
 - The frame fixture keeps 30 active parsers, the 2 ms pacing, 100 ms warm-up,
   120 baseline and 120 loaded frames, and the 16.667 ms p95 budget. It no longer
   asserts a cumulative 30 MiB; instead it requires all 30 sessions to advance in

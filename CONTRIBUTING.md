@@ -59,7 +59,7 @@ The last command runs two independent release measurements through one entry
 point: the 30-session foreground frame budget and the 30-session background
 throughput. Both are `#[ignore]`d release fixtures that run alone on an idle
 machine, so CI runs them from the release workflows on a dedicated
-`macos-15` job instead of the parallel Check matrix. A push to `dev` or
+`macos-15-intel` job instead of the parallel Check matrix. A push to `dev` or
 `main` does not run them. The frame fixture keeps the 16.667 ms p95 budget and must
 show background progress during the sampled frames; the throughput fixture
 requires exactly 1 MiB applied and acknowledged per session (30 MiB total)

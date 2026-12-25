@@ -12,7 +12,9 @@ on:
 
 jobs:
   measure:
-    runs-on: macos-15
+    # Hosted macOS arm64 runners frequently fail to acquire capacity; run the
+    # fixed macOS 15 gate on macos-15-intel like the release packaging jobs.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
 
