@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::page_save::{echo_page_writer, wait_for_page_idle, wait_for_page_writes};
 use super::*;
 use crate::settings::appearance::{
-    CURSOR_OPTION_PREFIX, PADDING_BOTTOM_INPUT_ID, PADDING_RIGHT_INPUT_ID, PADDING_SECTION_ID,
+    CURSOR_OPTION_PREFIX, CURSOR_SMOOTH_OPTION_PREFIX, CURSOR_TRAIL_SWITCH_ID,
+    PADDING_BOTTOM_INPUT_ID, PADDING_RIGHT_INPUT_ID, PADDING_SECTION_ID,
 };
 
 fn page_cursor_focused(root: &Entity<Prototype>, window: &Window, cx: &App) -> bool {
@@ -109,6 +110,98 @@ fn cursor_and_padding_save_with_the_page_and_reload_on_reopen(cx: &mut TestAppCo
             page.appearance_padding(cx),
             ("12".to_string(), "14".to_string(), "8".to_string())
         );
+    });
+
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn smooth_cursor_mode_and_trail_save_with_the_page_and_persist(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let mut harness = harness_with_page_writer(
+        cx,
+        AppConfig::default(),
+        echo_page_writer(Arc::clone(&writes)),
+    );
+    let root = harness.root.clone();
+    let config = harness.config.clone();
+    harness
+        .visual
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, SETTINGS_TAB_TERMINAL_ID);
+
+    click_id(
+        harness.visual,
+        &format!("{CURSOR_SMOOTH_OPTION_PREFIX}explicit"),
+    );
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(page.appearance_cursor_smooth_animation(cx), "explicit");
+        assert!(!page.appearance_cursor_trail(cx));
+    });
+    click_id(harness.visual, CURSOR_TRAIL_SWITCH_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(page.appearance_cursor_smooth_animation(cx), "explicit");
+        assert!(page.appearance_cursor_trail(cx));
+    });
+
+    press(harness.visual, "enter");
+    wait_for_page_writes(&writes, 1);
+    wait_for_page_idle(&mut harness, &root);
+    assert_eq!(
+        *writes.lock().expect("page writes"),
+        vec![TerminalPageSettings {
+            cursor_smooth_animation: "explicit".to_string(),
+            cursor_trail: true,
+            ..TerminalPageSettings::from(&AppConfig::default())
+        }]
+    );
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let config = config.read(cx).config();
+        assert_eq!(config.cursor_smooth_animation, "explicit");
+        assert!(config.cursor_trail);
+    });
+
+    // Turning smooth movement off disables the trail switch but keeps the
+    // draft's saved boolean so turning movement back on restores it.
+    click_id(harness.visual, &format!("{CURSOR_SMOOTH_OPTION_PREFIX}off"));
+    click_id(harness.visual, CURSOR_TRAIL_SWITCH_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let page = root.read(cx).ui.settings_page.read(cx);
+        assert_eq!(page.appearance_cursor_smooth_animation(cx), "off");
+        assert!(page.appearance_cursor_trail(cx));
+    });
+
+    press(harness.visual, "enter");
+    wait_for_page_writes(&writes, 2);
+    wait_for_page_idle(&mut harness, &root);
+    assert_eq!(
+        *writes.lock().expect("page writes"),
+        vec![
+            TerminalPageSettings {
+                cursor_smooth_animation: "explicit".to_string(),
+                cursor_trail: true,
+                ..TerminalPageSettings::from(&AppConfig::default())
+            },
+            TerminalPageSettings {
+                cursor_smooth_animation: "off".to_string(),
+                cursor_trail: true,
+                ..TerminalPageSettings::from(&AppConfig::default())
+            },
+        ]
+    );
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let config = config.read(cx).config();
+        assert_eq!(config.cursor_smooth_animation, "off");
+        assert!(config.cursor_trail);
     });
 
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
@@ -261,6 +354,18 @@ fn search_scrolls_the_cursor_padding_and_preview_sections_into_view(cx: &mut Tes
     harness.visual.update(|window, cx| {
         assert!(page_cursor_focused(&root, window, cx));
     });
+
+    for query in ["smooth cursor", "cursor trail"] {
+        click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);
+        type_search(&mut harness, query);
+        press(harness.visual, "enter");
+        harness.visual.update(|window, cx| {
+            assert!(
+                page_cursor_focused(&root, window, cx),
+                "the {query} result should focus the cursor section"
+            );
+        });
+    }
 
     open_padding_from_search(&mut harness, &root);
     let panel = page_bounds(harness.visual, settings_page::SETTINGS_PANEL_ID);

@@ -19,6 +19,7 @@ use super::row::{plan_row, row_hash, shape_row};
 use super::scrollbar::ScrollbarGeometry;
 use super::search::VisibleSearch;
 use super::smooth::SmoothFrameRequest;
+use super::smooth_cursor::SmoothCursorFrameRequest;
 
 struct FrameVisuals {
     search: VisibleSearch,
@@ -47,6 +48,7 @@ impl TerminalView {
         self.last_bounds = Some(bounds);
         if !self.visible {
             self.smooth.cancel();
+            self.smooth_cursor.cancel();
             return PreparedFrame::Empty {
                 background: self.palette.background,
             };
@@ -62,59 +64,25 @@ impl TerminalView {
 
         let scale_factor = window.scale_factor();
         let text_system = window.text_system().clone();
-        let mut metrics_changed = false;
-        let metrics = match self.geometry {
-            Some(geometry) if (self.geometry_scale - scale_factor).abs() <= 1e-4 => geometry,
-            previous => {
-                self.fonts = FontSet::resolve(&self.font, &text_system);
-                let geometry = measure_cell(&text_system, &self.fonts, &self.font, scale_factor);
-                self.stats.font_measurements = self.stats.font_measurements.saturating_add(1);
-                if previous != Some(geometry) {
-                    metrics_changed = true;
-                    self.style_epoch = self.style_epoch.wrapping_add(1);
-                    self.cache.clear();
-                    self.last_frame = None;
-                }
-                self.geometry = Some(geometry);
-                self.geometry_scale = scale_factor;
-                geometry
-            }
-        };
-
-        let grid = grid_for(
-            content.size.width,
-            content.size.height,
-            &metrics,
-            self.terminal.scrollback() > 0,
-        );
-        let cell_size = metrics.model_cell_size();
-        if metrics_changed || self.last_grid != Some(grid) {
-            if self.last_grid.is_some_and(|previous| previous != grid) {
-                // A grid resize renumbers the columns and lines the guesses
-                // were placed on, so drop any stale prediction on the same
-                // frame instead of letting it draw at the old coordinates.
-                self.predictive_echo = None;
-            }
-            self.terminal.resize(grid, cell_size);
-            if let Some(resize) = &self.resize {
-                resize(grid, cell_size);
-            }
-            self.last_grid = Some(grid);
-            self.stats.resizes = self.stats.resizes.saturating_add(1);
-            self.last_frame = None;
-        }
+        let (metrics, grid) = self.measure_grid(content, &text_system, scale_factor);
 
         let focused = self.focus_handle.is_focused(window);
         let window_active = window.is_window_active();
         let previous_frame = self.last_frame.clone();
         let style_epoch = self.style_epoch;
+        let scroll_animating = self.smooth.is_animating();
+        let cursor_animating = self.smooth_cursor.is_animating();
         let continuation = !output_pending
-            && self.smooth.is_animating()
+            && (scroll_animating || cursor_animating)
             && previous_frame.as_ref().is_some_and(|frame| {
                 frame.grid() == grid
                     && frame.style_epoch == style_epoch
                     && frame.metrics == metrics
-                    && !self.smooth_blocked(frame, cx, bounds_changed)
+                    && if scroll_animating {
+                        !self.smooth_blocked(frame, cx, bounds_changed)
+                    } else {
+                        !bounds_changed && !cx.reduce_motion()
+                    }
             });
         // A blink-only frame repaints the previous frame as it is, as long as
         // the grid and style epoch still match and no output is waiting.
@@ -142,7 +110,11 @@ impl TerminalView {
             None => self.build_frame(grid, metrics, &text_system),
         };
         let smooth_paint = if continuation {
-            self.smooth_continue(&data, now, scale_factor, window)
+            if scroll_animating {
+                self.smooth_continue(&data, now, scale_factor, window)
+            } else {
+                None
+            }
         } else {
             self.smooth_after_data(
                 SmoothFrameRequest {
@@ -157,6 +129,11 @@ impl TerminalView {
                 cx,
             )
         };
+        let scroll_shift = if continuation {
+            None
+        } else {
+            self.smooth.last_shift()
+        };
         let FrameVisuals {
             search,
             highlights,
@@ -169,6 +146,24 @@ impl TerminalView {
         self.input_origin = Some(origin);
         self.composition.refresh(&data.snapshot, now);
         self.prepare_ime(&data, content, origin, window, cx);
+        let smooth_cursor_paint = self.smooth_cursor_frame(
+            SmoothCursorFrameRequest {
+                data: &data,
+                cursor,
+                prediction_cursor: prediction
+                    .as_deref()
+                    .and_then(|prediction| prediction.cursor),
+                grid,
+                bounds_changed,
+                scroll_shift,
+                focused,
+                now,
+                scale_factor,
+            },
+            window,
+            cx,
+        );
+        let show_cursor = show_cursor || smooth_cursor_paint.is_some();
         let (scrollbar, overview) = self.prepare_chrome(&data, scrollbar_bounds);
         let hovered_link = self.visible_link().filter(|link| !link.is_empty());
         PreparedFrame::Full {
@@ -185,7 +180,58 @@ impl TerminalView {
             highlights,
             hovered_link,
             smooth: smooth_paint.map(Box::new),
+            smooth_cursor: smooth_cursor_paint.map(Box::new),
         }
+    }
+
+    /// Measures the cell grid and applies a model/grid resize when needed.
+    fn measure_grid(
+        &mut self,
+        content: Bounds<Pixels>,
+        text_system: &std::rc::Rc<gpui_kit::WindowTextSystem>,
+        scale_factor: f32,
+    ) -> (super::font::CellGeometry, GridSize) {
+        let mut metrics_changed = false;
+        let metrics = match self.geometry {
+            Some(geometry) if (self.geometry_scale - scale_factor).abs() <= 1e-4 => geometry,
+            previous => {
+                self.fonts = FontSet::resolve(&self.font, text_system);
+                let geometry = measure_cell(text_system, &self.fonts, &self.font, scale_factor);
+                self.stats.font_measurements = self.stats.font_measurements.saturating_add(1);
+                if previous != Some(geometry) {
+                    metrics_changed = true;
+                    self.style_epoch = self.style_epoch.wrapping_add(1);
+                    self.cache.clear();
+                    self.last_frame = None;
+                }
+                self.geometry = Some(geometry);
+                self.geometry_scale = scale_factor;
+                geometry
+            }
+        };
+        let grid = grid_for(
+            content.size.width,
+            content.size.height,
+            &metrics,
+            self.terminal.scrollback() > 0,
+        );
+        let cell_size = metrics.model_cell_size();
+        if metrics_changed || self.last_grid != Some(grid) {
+            if self.last_grid.is_some_and(|previous| previous != grid) {
+                // A grid resize renumbers the columns and lines the guesses
+                // were placed on, so drop any stale prediction on the same
+                // frame instead of letting it draw at the old coordinates.
+                self.predictive_echo = None;
+            }
+            self.terminal.resize(grid, cell_size);
+            if let Some(resize) = &self.resize {
+                resize(grid, cell_size);
+            }
+            self.last_grid = Some(grid);
+            self.stats.resizes = self.stats.resizes.saturating_add(1);
+            self.last_frame = None;
+        }
+        (metrics, grid)
     }
 
     fn prepare_chrome(

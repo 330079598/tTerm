@@ -209,6 +209,27 @@ fn window_blur_cells_defaults_to_true_and_keeps_explicit_choices() {
 }
 
 #[test]
+fn cursor_smooth_animation_defaults_to_off_and_cursor_trail_to_false() {
+    let default = normalize_config(&json!({})).unwrap();
+    assert_eq!(default.cursor_smooth_animation, "off");
+    assert!(!default.cursor_trail);
+
+    for (input, expected) in [
+        (None, false),
+        (Some(json!(true)), true),
+        (Some(json!(false)), false),
+        (Some(json!("true")), false),
+    ] {
+        let mut value = json!({});
+        if let Some(input) = input {
+            value["cursor_trail"] = input;
+        }
+        let config = normalize_config(&value).unwrap();
+        assert_eq!(config.cursor_trail, expected, "{value}");
+    }
+}
+
+#[test]
 fn invalid_types_do_not_coerce_strings_to_numbers_or_booleans() {
     let config = normalize_config(&json!({
         "font_size": "18", "scrollback_lines": -1, "reconnect_max_attempts": "2",
@@ -238,6 +259,7 @@ fn saved_choices_preserve_known_values_and_fall_back_for_unknown_ones() {
             "daily",
         ),
         ("terminal_log_format", &["raw", "plain"], "both"),
+        ("cursor_smooth_animation", &["explicit", "on"], "off"),
         ("predictive_echo", &["always", "off"], "auto"),
         ("window_blur_material", &["mica"], "acrylic"),
         ("ui_style", &["islands"], "classic"),

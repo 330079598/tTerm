@@ -1730,6 +1730,10 @@
     "saveFailed": "保存失败",
     "scrollbackLines": "回滚行数",
     "cursorStyle": "光标样式",
+    "cursorSmoothAnimation": "光标平滑移动",
+    "cursorSmoothAnimationDesc": "光标在不同位置间移动时使用平滑过渡动画。",
+    "cursorTrail": "光标拖尾效果",
+    "cursorTrailDesc": "光标平滑移动时附加柔和的拖尾残影效果。",
     "macOptionIsMeta": "将 Option 键用作 Meta 键",
     "macOptionIsMetaDesc": "开启后，Option+B、Option+F、Option+. 等组合会发送 Meta 键（ESC 前缀），即 shell 行编辑、Emacs、tmux 里的 Alt 快捷键。关闭时 Option 输入 macOS 的特殊字符。",
     "confirmMultilinePaste": "多行粘贴前确认",
@@ -1767,6 +1771,11 @@
       "bar": "竖线",
       "block": "方块",
       "underline": "下划线"
+    },
+    "cursorSmoothAnimations": {
+      "off": "关闭",
+      "explicit": "仅主动操作",
+      "on": "始终开启"
     },
     "familyRequired": "请选择字体或填写 CSS 字体列表。",
     "sizeRequired": "请输入 6 到 72 之间的字号。",

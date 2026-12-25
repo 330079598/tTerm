@@ -334,6 +334,7 @@ impl TabFactory {
                 TerminalViewConfig {
                     font,
                     palette: self.view_palette(&palette, cx),
+                    cursor_animation: self.shared_cursor_animation(cx),
                     ..TerminalViewConfig::default()
                 },
             )

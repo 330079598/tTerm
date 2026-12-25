@@ -3,6 +3,7 @@
 use gpui_kit::{FontWeight, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::*;
@@ -40,6 +41,173 @@ impl AppearanceSetting {
                     .child(title),
             )
             .child(choices)
+            .child(self.cursor_smooth_controls(cx))
+            .child(self.cursor_trail_row(cx))
+    }
+
+    fn cursor_smooth_controls(&mut self, cx: &mut Context<Self>) -> Div {
+        let colors = self.theme.colors;
+        let title = self.text(cx, CURSOR_SMOOTH_ANIMATION);
+        let description = self.text(cx, CURSOR_SMOOTH_ANIMATION_DESC);
+        let mut choices = div()
+            .id(CURSOR_SMOOTH_CHOICES_ID)
+            .debug_selector(|| CURSOR_SMOOTH_CHOICES_ID.to_string())
+            .flex()
+            .gap(px(8.0));
+        for (mode, label_key) in CURSOR_SMOOTH_OPTIONS {
+            choices = choices.child(self.cursor_smooth_option(mode, label_key, cx));
+        }
+        div()
+            .mt(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .line_height(px(16.0))
+                    .font_weight(FontWeight(500.0))
+                    .text_color(hsla(colors.foreground, 1.0))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(description),
+            )
+            .child(choices)
+    }
+
+    fn cursor_smooth_option(
+        &mut self,
+        mode: &'static str,
+        label_key: TranslationKey,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let selected = self.cursor_smooth_animation == mode;
+        let label = self.cursor_label(cx, label_key);
+        let row_id = format!("{CURSOR_SMOOTH_OPTION_PREFIX}{mode}");
+        let selector_id = row_id.clone();
+        let mut option = div()
+            .id(row_id)
+            .debug_selector(move || selector_id.clone())
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(px(6.0))
+            .px(px(12.0))
+            .py(px(6.0))
+            .rounded(px(6.0))
+            .border(px(1.0))
+            .border_color(hsla(
+                if selected {
+                    colors.primary
+                } else {
+                    colors.border
+                },
+                1.0,
+            ))
+            .bg(hsla(colors.primary, if selected { 0.1 } else { 0.0 }))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_selected(selected)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select_cursor_smooth_animation(mode, window, cx);
+            }))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .font_weight(if selected {
+                        FontWeight(500.0)
+                    } else {
+                        FontWeight(400.0)
+                    })
+                    .text_color(hsla(
+                        if selected {
+                            colors.primary
+                        } else {
+                            colors.foreground
+                        },
+                        1.0,
+                    ))
+                    .child(label),
+            );
+        if selected {
+            option = option.child(
+                div()
+                    .flex_none()
+                    .text_color(hsla(colors.primary, 1.0))
+                    .child("✓"),
+            );
+        } else {
+            option = option.hover(|style| style.bg(hsla(colors.muted, 0.6)));
+        }
+        option
+    }
+
+    fn cursor_trail_row(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = self.theme.colors;
+        let label = self.text(cx, CURSOR_TRAIL);
+        let description = self.text(cx, CURSOR_TRAIL_DESC);
+        let switch_label = label.clone();
+        let entity = cx.entity().downgrade();
+        let disabled = self.cursor_smooth_animation == "off";
+        let control = switch(
+            CURSOR_TRAIL_SWITCH_ID,
+            SwitchState {
+                checked: self.cursor_trail,
+                disabled,
+                ..SwitchState::default()
+            },
+            self.theme,
+            move |next, _, window, app| {
+                let _ = entity.update(app, |this, cx| this.toggle_cursor_trail(next, window, cx));
+            },
+        )
+        .track_focus(&self.cursor_trail_focus)
+        .flex_shrink_0()
+        .debug_selector(|| CURSOR_TRAIL_SWITCH_ID.to_string())
+        .accessibility_label(switch_label);
+        div()
+            .id(CURSOR_TRAIL_ROW_ID)
+            .debug_selector(|| CURSOR_TRAIL_ROW_ID.to_string())
+            .mt(px(8.0))
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(16.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .line_height(px(16.0))
+                            .font_weight(FontWeight(500.0))
+                            .text_color(hsla(colors.foreground, 1.0))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .text_size(px(12.0))
+                            .line_height(px(20.0))
+                            .whitespace_normal()
+                            .text_color(hsla(colors.muted_foreground, 1.0))
+                            .child(description),
+                    ),
+            )
+            .child(control)
     }
 
     fn cursor_option(

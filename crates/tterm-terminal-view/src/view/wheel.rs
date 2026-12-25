@@ -40,6 +40,9 @@ impl TerminalView {
                 self.invalidate(cx);
             }
             WheelAction::Alternate(arrows) => {
+                if self.input.is_some() {
+                    self.note_explicit_cursor_input(cx.background_executor().now());
+                }
                 if let Some(input) = &self.input {
                     for arrow in arrows {
                         input(arrow.sequence());
@@ -48,6 +51,7 @@ impl TerminalView {
             }
             WheelAction::Report(buttons) => {
                 if let Some((point, _)) = self.pointer_cell(event.position) {
+                    self.note_explicit_cursor_input(cx.background_executor().now());
                     for button in buttons {
                         self.report_button(
                             point,

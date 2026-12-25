@@ -224,6 +224,30 @@ mod tests {
     }
 
     #[test]
+    fn smooth_cursor_animation_and_trail_are_searchable() {
+        use tterm_core::i18n::language::Language;
+
+        let locale = Locale::new(Language::En);
+        let titles = |query: &str| {
+            results(&locale, query)
+                .into_iter()
+                .map(|result| result.title)
+                .collect::<Vec<_>>()
+        };
+
+        assert!(
+            titles("smooth cursor").contains(&"Smooth Cursor Movement".to_string()),
+            "the smooth cursor mode is searchable: {:?}",
+            titles("smooth cursor")
+        );
+        assert!(
+            titles("cursor trail").contains(&"Cursor Trail".to_string()),
+            "the cursor trail switch is searchable: {:?}",
+            titles("cursor trail")
+        );
+    }
+
+    #[test]
     fn resume_agent_sessions_is_searchable() {
         use tterm_core::i18n::language::Language;
 

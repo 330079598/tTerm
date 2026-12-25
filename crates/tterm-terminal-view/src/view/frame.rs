@@ -18,6 +18,7 @@ use super::row::RowLayout;
 use super::scrollbar::{SCROLLBAR_THUMB, SCROLLBAR_TRACK, SCROLLBAR_WIDTH, ScrollbarGeometry};
 use super::search::VisibleSearch;
 use super::smooth::SmoothPaint;
+use super::smooth_cursor::SmoothCursorPaint;
 use super::style::hsla;
 
 /// One snapshot plus its shaped rows.
@@ -91,6 +92,9 @@ pub enum PreparedFrame {
         /// The downward offset and retained top rows of a smooth output scroll.
         /// It is boxed so it does not enlarge every prepared frame.
         smooth: Option<Box<SmoothPaint>>,
+        /// The interpolated cursor and trail while a cursor animation is live.
+        /// It is boxed so it does not enlarge every prepared frame.
+        smooth_cursor: Option<Box<SmoothCursorPaint>>,
     },
 }
 
@@ -115,7 +119,9 @@ impl PreparedFrame {
                 highlights,
                 hovered_link,
                 smooth,
+                smooth_cursor,
             } => {
+                let smooth_cursor_paint = smooth_cursor.as_deref();
                 let grid = data.grid();
                 let rows_bounds = Bounds {
                     origin: *origin,
@@ -170,6 +176,7 @@ impl PreparedFrame {
                         } else {
                             hovered_link.as_ref()
                         },
+                        smooth_cursor: smooth_cursor_paint,
                     };
                     if let Some(smooth) = smooth {
                         let rows = smooth.top_rows.len();
@@ -186,10 +193,12 @@ impl PreparedFrame {
                     for (index, row) in data.rows.iter().enumerate() {
                         context.paint_row(index, row);
                     }
-                    if let Some(cursor) = context.cursor
-                        && let Some(row) = data.rows.get(cursor.row)
-                    {
-                        context.paint_cursor(row);
+                    if let Some(cursor) = context.cursor {
+                        if let Some(animated) = smooth_cursor_paint {
+                            context.paint_smooth_cursor(&cursor, animated, &data.rows);
+                        } else if let Some(row) = data.rows.get(cursor.row) {
+                            context.paint_cursor(row);
+                        }
                     }
                     if smooth.is_none()
                         && let Some(prediction) = prediction
@@ -200,53 +209,51 @@ impl PreparedFrame {
                 if let Some(scrollbar) = scrollbar
                     && scrollbar_bounds.size.width >= gpui_kit::px(SCROLLBAR_WIDTH)
                 {
-                    let mask = ContentMask {
-                        bounds: *scrollbar_bounds,
-                    };
-                    window.with_content_mask(Some(mask), |window| {
-                        let track = Bounds {
-                            origin: gpui_kit::point(
-                                scrollbar_bounds.right() - gpui_kit::px(SCROLLBAR_WIDTH),
-                                scrollbar_bounds.origin.y,
-                            ),
-                            size: gpui_kit::size(
-                                gpui_kit::px(SCROLLBAR_WIDTH),
-                                gpui_kit::px(scrollbar.track),
-                            ),
-                        };
-                        window.paint_quad(gpui_kit::fill(track, hsla(SCROLLBAR_TRACK)));
-                        for mark in &overview.rects {
-                            if mark.height <= 0.0 {
-                                continue;
-                            }
-                            let mark_bounds = Bounds {
-                                origin: gpui_kit::point(
-                                    track.origin.x + gpui_kit::px(mark.x),
-                                    track.origin.y + gpui_kit::px(mark.y),
-                                ),
-                                size: gpui_kit::size(
-                                    gpui_kit::px(mark.width),
-                                    gpui_kit::px(mark.height),
-                                ),
-                            };
-                            window.paint_quad(gpui_kit::fill(mark_bounds, hsla(mark.color)));
-                        }
-                        let thumb = Bounds {
-                            origin: gpui_kit::point(
-                                track.origin.x,
-                                track.origin.y + gpui_kit::px(scrollbar.top),
-                            ),
-                            size: gpui_kit::size(
-                                gpui_kit::px(SCROLLBAR_WIDTH),
-                                gpui_kit::px(scrollbar.thumb),
-                            ),
-                        };
-                        window.paint_quad(gpui_kit::fill(thumb, hsla(SCROLLBAR_THUMB)));
-                    });
+                    paint_scrollbar(scrollbar, *scrollbar_bounds, overview, window);
                 }
             }
         }
     }
+}
+
+/// Paints the scrollbar track, overview marks and thumb inside `scrollbar_bounds`.
+fn paint_scrollbar(
+    scrollbar: &ScrollbarGeometry,
+    scrollbar_bounds: Bounds<Pixels>,
+    overview: &OverviewLayout,
+    window: &mut Window,
+) {
+    let mask = ContentMask {
+        bounds: scrollbar_bounds,
+    };
+    window.with_content_mask(Some(mask), |window| {
+        let track = Bounds {
+            origin: gpui_kit::point(
+                scrollbar_bounds.right() - gpui_kit::px(SCROLLBAR_WIDTH),
+                scrollbar_bounds.origin.y,
+            ),
+            size: gpui_kit::size(gpui_kit::px(SCROLLBAR_WIDTH), gpui_kit::px(scrollbar.track)),
+        };
+        window.paint_quad(gpui_kit::fill(track, hsla(SCROLLBAR_TRACK)));
+        for mark in &overview.rects {
+            if mark.height <= 0.0 {
+                continue;
+            }
+            let mark_bounds = Bounds {
+                origin: gpui_kit::point(
+                    track.origin.x + gpui_kit::px(mark.x),
+                    track.origin.y + gpui_kit::px(mark.y),
+                ),
+                size: gpui_kit::size(gpui_kit::px(mark.width), gpui_kit::px(mark.height)),
+            };
+            window.paint_quad(gpui_kit::fill(mark_bounds, hsla(mark.color)));
+        }
+        let thumb = Bounds {
+            origin: gpui_kit::point(track.origin.x, track.origin.y + gpui_kit::px(scrollbar.top)),
+            size: gpui_kit::size(gpui_kit::px(SCROLLBAR_WIDTH), gpui_kit::px(scrollbar.thumb)),
+        };
+        window.paint_quad(gpui_kit::fill(thumb, hsla(SCROLLBAR_THUMB)));
+    });
 }
 
 /// Builds the cursor from a snapshot, when it falls inside the viewport.

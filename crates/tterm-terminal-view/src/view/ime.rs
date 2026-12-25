@@ -106,6 +106,7 @@ impl EntityInputHandler for TerminalView {
         self.terminal.scroll(Scroll::Bottom);
         // Dictation and multi-line IME commits separate lines with `\n` or
         // `\r\n`; the model and the shell expect a bare CR.
+        self.note_explicit_cursor_input(cx.background_executor().now());
         self.send_bytes(normalize_commit(text).as_bytes(), cx);
         window.notify_text_input_changed(&self.focus_handle);
         window.invalidate_character_coordinates();

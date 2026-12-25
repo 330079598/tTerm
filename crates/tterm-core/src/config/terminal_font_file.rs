@@ -20,6 +20,7 @@ use super::scrollback::{MAX_EXPLICIT_SCROLLBACK_LINES, normalize_scrollback_conf
 use tterm_terminal::js_text::js_trim;
 
 const CURSOR_STYLES: [&str; 3] = ["block", "bar", "underline"];
+pub const CURSOR_SMOOTH_ANIMATIONS: [&str; 3] = ["off", "explicit", "on"];
 const MAX_PAGE_PADDING: u16 = 80;
 
 /// The Terminal font settings after a save, already read back from the file.
@@ -51,6 +52,10 @@ pub struct TerminalPageSettings {
     pub scrollback_lines: u32,
     /// The cursor shape: `block`, `bar` or `underline`.
     pub cursor_style: String,
+    /// The cursor movement animation: `off`, `explicit` or `on`.
+    pub cursor_smooth_animation: String,
+    /// Whether the cursor leaves a fading trail while it moves smoothly.
+    pub cursor_trail: bool,
     /// The left page padding in logical pixels.
     pub padding_left: u16,
     /// The right page padding in logical pixels.
@@ -86,6 +91,8 @@ impl From<&AppConfig> for TerminalPageSettings {
             letter_spacing: config.terminal_letter_spacing,
             scrollback_lines: config.scrollback_lines,
             cursor_style: config.cursor_style.clone(),
+            cursor_smooth_animation: config.cursor_smooth_animation.clone(),
+            cursor_trail: config.cursor_trail,
             padding_left: config.terminal_padding_left_px,
             padding_right: config.terminal_padding_right_px,
             padding_bottom: config.terminal_padding_bottom_px,
@@ -156,6 +163,12 @@ pub(super) fn save_page_at(
         if checked.cursor_style != previous.cursor_style {
             config.cursor_style = checked.cursor_style;
         }
+        if checked.cursor_smooth_animation != previous.cursor_smooth_animation {
+            config.cursor_smooth_animation = checked.cursor_smooth_animation;
+        }
+        if checked.cursor_trail != previous.cursor_trail {
+            config.cursor_trail = checked.cursor_trail;
+        }
         if checked.padding_left != previous.padding_left {
             config.terminal_padding_left_px = checked.padding_left;
         }
@@ -225,6 +238,12 @@ fn checked_page(settings: TerminalPageSettings) -> Result<TerminalPageSettings, 
             settings.cursor_style
         ));
     }
+    if !CURSOR_SMOOTH_ANIMATIONS.contains(&settings.cursor_smooth_animation.as_str()) {
+        return Err(format!(
+            "The cursor smooth animation '{}' is not one of off, explicit or on.",
+            settings.cursor_smooth_animation
+        ));
+    }
     checked_padding("left", settings.padding_left)?;
     checked_padding("right", settings.padding_right)?;
     checked_padding("bottom", settings.padding_bottom)?;
@@ -235,6 +254,8 @@ fn checked_page(settings: TerminalPageSettings) -> Result<TerminalPageSettings, 
         letter_spacing: settings.letter_spacing,
         scrollback_lines: normalize_scrollback_config(Some(f64::from(settings.scrollback_lines))),
         cursor_style: settings.cursor_style,
+        cursor_smooth_animation: settings.cursor_smooth_animation,
+        cursor_trail: settings.cursor_trail,
         padding_left: settings.padding_left,
         padding_right: settings.padding_right,
         padding_bottom: settings.padding_bottom,

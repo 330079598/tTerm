@@ -21,6 +21,7 @@ use tterm_terminal::grid::GridSize;
 use tterm_terminal::snapshot::CursorShape;
 use tterm_terminal::terminal::Terminal;
 use tterm_terminal_view::view::layout::TerminalPadding;
+use tterm_terminal_view::view::smooth_cursor::{CursorAnimationConfig, SmoothCursorMode};
 
 use super::super::*;
 use super::split_state::Edge;
@@ -268,6 +269,18 @@ impl Harness<'_> {
         })
     }
 
+    fn cursor_animation(&self, id: usize) -> CursorAnimationConfig {
+        self.root.read_with(self.visual, |workspace, cx| {
+            workspace
+                .tabs
+                .get(id)
+                .expect("the tab")
+                .view
+                .read(cx)
+                .cursor_animation()
+        })
+    }
+
     fn multiline_confirmation(&self, id: usize) -> bool {
         self.root.read_with(self.visual, |workspace, cx| {
             workspace
@@ -446,6 +459,58 @@ async fn an_equivalent_chain_spelling_does_not_remeasure(cx: &mut TestAppContext
     assert_eq!(h.save_font("Fira Code,  monospace", SIZE).await, Ok(()));
     assert_eq!(h.font(1), font);
     assert_eq!(h.measurements(1), measurements);
+}
+
+#[gpui_kit::test]
+fn new_panes_start_with_the_configured_cursor_animation(cx: &mut TestAppContext) {
+    let configured = AppConfig {
+        cursor_smooth_animation: "explicit".to_string(),
+        cursor_trail: true,
+        ..config()
+    };
+    let mut h = harness_with(cx, configured, echoing_font());
+    h.draw();
+    let expected = CursorAnimationConfig {
+        mode: SmoothCursorMode::Explicit,
+        trail: true,
+    };
+    assert_eq!(h.cursor_animation(1), expected);
+    h.open_tab();
+    h.draw();
+    assert_eq!(h.cursor_animation(2), expected);
+}
+
+#[gpui_kit::test]
+async fn a_committed_cursor_animation_reaches_open_and_new_panes(cx: &mut TestAppContext) {
+    use tterm_core::config::terminal_font_file::TerminalPageSettings;
+
+    let mut h = harness(cx);
+    h.open_tab();
+    h.draw();
+    assert_eq!(h.cursor_animation(1), CursorAnimationConfig::default());
+    assert_eq!(h.cursor_animation(2), CursorAnimationConfig::default());
+
+    let save = h.visual.update(|_, cx| {
+        h.config.update(cx, |state, cx| {
+            let mut page = TerminalPageSettings::from(state.config());
+            page.cursor_smooth_animation = "on".to_string();
+            page.cursor_trail = true;
+            state.save_terminal_page(page, cx)
+        })
+    });
+    save.await
+        .expect("the isolated page writer accepts the cursor animation");
+    h.draw();
+    let expected = CursorAnimationConfig {
+        mode: SmoothCursorMode::On,
+        trail: true,
+    };
+    assert_eq!(h.cursor_animation(1), expected);
+    assert_eq!(h.cursor_animation(2), expected);
+
+    h.open_tab();
+    h.draw();
+    assert_eq!(h.cursor_animation(3), expected);
 }
 
 #[gpui_kit::test]

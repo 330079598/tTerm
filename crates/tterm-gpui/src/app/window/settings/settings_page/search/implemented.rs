@@ -6,6 +6,9 @@
 //! keeps the lists from drifting apart.
 
 use tterm_core::i18n::keys;
+use tterm_core::i18n::keys::cursor_animation::{
+    CURSOR_SMOOTH_ANIMATION, CURSOR_SMOOTH_ANIMATION_DESC, CURSOR_TRAIL, CURSOR_TRAIL_DESC,
+};
 use tterm_core::i18n::translate::TranslationKey;
 
 use super::{
@@ -270,6 +273,12 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
         Some(keys::FONT_SETTINGS_SPACING_DESC),
     ),
     (TERMINAL_PAGE_VALUE, keys::FONT_SETTINGS_CURSOR_STYLE, None),
+    (
+        TERMINAL_PAGE_VALUE,
+        CURSOR_SMOOTH_ANIMATION,
+        Some(CURSOR_SMOOTH_ANIMATION_DESC),
+    ),
+    (TERMINAL_PAGE_VALUE, CURSOR_TRAIL, Some(CURSOR_TRAIL_DESC)),
     (
         TERMINAL_PAGE_VALUE,
         keys::FONT_SETTINGS_MAC_OPTION_IS_META,

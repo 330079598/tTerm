@@ -27,6 +27,8 @@ fn applies_only_the_changed_fields_to_the_latest_file() {
             terminal_letter_spacing: 1,
             scrollback_lines: 10_000,
             cursor_style: "bar".to_string(),
+            cursor_smooth_animation: "explicit".to_string(),
+            cursor_trail: true,
             terminal_padding_left_px: 7,
             terminal_padding_right_px: 8,
             terminal_padding_bottom_px: 9,
@@ -50,6 +52,8 @@ fn applies_only_the_changed_fields_to_the_latest_file() {
     other_client.terminal_letter_spacing = 4;
     other_client.scrollback_lines = 25_000;
     other_client.cursor_style = "underline".to_string();
+    other_client.cursor_smooth_animation = "on".to_string();
+    other_client.cursor_trail = false;
     other_client.terminal_padding_left_px = 20;
     other_client.terminal_padding_right_px = 21;
     other_client.terminal_padding_bottom_px = 22;
@@ -82,6 +86,8 @@ fn applies_only_the_changed_fields_to_the_latest_file() {
             letter_spacing: 4,
             scrollback_lines: 25_000,
             cursor_style: "underline".to_string(),
+            cursor_smooth_animation: "on".to_string(),
+            cursor_trail: false,
             padding_left: 20,
             padding_right: 21,
             padding_bottom: 22,
@@ -103,6 +109,8 @@ fn applies_only_the_changed_fields_to_the_latest_file() {
     assert_eq!(reloaded.terminal_letter_spacing, 4);
     assert_eq!(reloaded.scrollback_lines, 25_000);
     assert_eq!(reloaded.cursor_style, "underline");
+    assert_eq!(reloaded.cursor_smooth_animation, "on");
+    assert!(!reloaded.cursor_trail);
     assert_eq!(
         (
             reloaded.terminal_padding_left_px,
@@ -390,6 +398,8 @@ fn reports_the_values_the_file_holds() {
             letter_spacing: -2,
             scrollback_lines: 0,
             cursor_style: "underline".to_string(),
+            cursor_smooth_animation: "on".to_string(),
+            cursor_trail: true,
             padding_left: 80,
             padding_right: 0,
             padding_bottom: 80,
@@ -414,6 +424,8 @@ fn reports_the_values_the_file_holds() {
     assert_eq!(saved.letter_spacing, -2);
     assert_eq!(saved.scrollback_lines, 0);
     assert_eq!(saved.cursor_style, "underline");
+    assert_eq!(saved.cursor_smooth_animation, "on");
+    assert!(saved.cursor_trail);
     assert_eq!(
         (
             saved.padding_left,
@@ -505,6 +517,14 @@ fn refuses_an_invalid_page_without_touching_the_file() {
         },
         TerminalPageSettings {
             cursor_style: String::new(),
+            ..base.clone()
+        },
+        TerminalPageSettings {
+            cursor_smooth_animation: "auto".to_string(),
+            ..base.clone()
+        },
+        TerminalPageSettings {
+            cursor_smooth_animation: String::new(),
             ..base.clone()
         },
         TerminalPageSettings {
@@ -619,4 +639,26 @@ fn saves_command_marks_and_local_shell_integration_with_the_page() {
         (false, true)
     );
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn saves_each_cursor_smooth_animation_and_the_trail_with_the_page() {
+    for (animation, trail) in [("off", false), ("explicit", true), ("on", false)] {
+        let path = temp_config();
+        let previous = AppConfig::default();
+        seed(&path, &previous);
+        let snapshot = super::super::load_config_at(&path).unwrap();
+        let mut draft = TerminalPageSettings::from(&snapshot);
+        draft.cursor_smooth_animation = animation.to_string();
+        draft.cursor_trail = trail;
+
+        let saved = save_page_at(&path, &snapshot, draft).unwrap();
+
+        assert_eq!(saved.cursor_smooth_animation, animation);
+        assert_eq!(saved.cursor_trail, trail);
+        let reloaded = super::super::load_config_at(&path).unwrap();
+        assert_eq!(reloaded.cursor_smooth_animation, animation);
+        assert_eq!(reloaded.cursor_trail, trail);
+        fs::remove_file(path).unwrap();
+    }
 }

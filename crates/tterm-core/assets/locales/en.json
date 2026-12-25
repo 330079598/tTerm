@@ -1748,6 +1748,10 @@
     "saveFailed": "Failed to save",
     "scrollbackLines": "Scrollback Lines",
     "cursorStyle": "Cursor Style",
+    "cursorSmoothAnimation": "Smooth Cursor Movement",
+    "cursorSmoothAnimationDesc": "Smoothly animate the terminal cursor between positions.",
+    "cursorTrail": "Cursor Trail",
+    "cursorTrailDesc": "Add a subtle fading trail while the cursor moves smoothly.",
     "macOptionIsMeta": "Use Option as Meta key",
     "macOptionIsMetaDesc": "Option+B, Option+F, Option+. and the like send Meta (an ESC prefix), which is what shell line editing, Emacs and tmux expect from Alt. When off, Option types macOS's alternate characters.",
     "confirmMultilinePaste": "Confirm multiline paste",
@@ -1785,6 +1789,11 @@
       "bar": "Bar",
       "block": "Block",
       "underline": "Underline"
+    },
+    "cursorSmoothAnimations": {
+      "off": "Off",
+      "explicit": "Explicit",
+      "on": "Always"
     },
     "familyRequired": "Choose a font or a CSS font-family chain.",
     "sizeRequired": "Enter a font size between 6 and 72.",

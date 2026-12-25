@@ -27,6 +27,7 @@ use gpui_kit::{App, Context, Subscription};
 use tterm_terminal::snapshot::CursorShape;
 use tterm_terminal_view::view::font::{FontSet, TerminalFont};
 use tterm_terminal_view::view::layout::TerminalPadding;
+use tterm_terminal_view::view::smooth_cursor::{CursorAnimationConfig, SmoothCursorMode};
 
 use crate::config_state::TerminalFontChanged;
 
@@ -92,6 +93,18 @@ impl TabFactory {
     pub(in crate::app::window) fn shared_cursor_shape(&self, cx: &App) -> CursorShape {
         CursorShape::from_config(&self.config.read(cx).config().cursor_style)
     }
+
+    /// The smooth cursor movement a pane opened now starts with.
+    pub(in crate::app::window) fn shared_cursor_animation(
+        &self,
+        cx: &App,
+    ) -> CursorAnimationConfig {
+        let config = self.config.read(cx).config();
+        CursorAnimationConfig {
+            mode: SmoothCursorMode::from_config(&config.cursor_smooth_animation),
+            trail: config.cursor_trail,
+        }
+    }
 }
 
 impl Prototype {
@@ -135,8 +148,9 @@ impl Prototype {
     /// The event carries the values the config file now holds, so a save that
     /// fails, is refused while another save is pending, or never happens
     /// cannot change a pane. New panes read the same snapshot in
-    /// [`TabFactory::shared_font`], [`TabFactory::shared_padding`] and
-    /// [`TabFactory::shared_cursor_shape`]; their open path also reads the
+    /// [`TabFactory::shared_font`], [`TabFactory::shared_padding`],
+    /// [`TabFactory::shared_cursor_shape`] and
+    /// [`TabFactory::shared_cursor_animation`]; their open path also reads the
     /// clipboard fields from it, which keeps the two paths in agreement.
     pub(in crate::app::window) fn subscribe_shared_font(
         &self,
@@ -150,6 +164,7 @@ impl Prototype {
                 let family = prototype.factory.resolved_font_family(cx);
                 let padding = prototype.factory.shared_padding(cx);
                 let cursor = prototype.factory.shared_cursor_shape(cx);
+                let cursor_animation = prototype.factory.shared_cursor_animation(cx);
                 let saved = prototype.factory.config.read(cx).config();
                 let keyboard = super::super::encoder_config(
                     cfg!(target_os = "macos"),
@@ -181,6 +196,7 @@ impl Prototype {
                         view.set_keyboard_config(keyboard);
                         view.set_font(font.clone(), cx);
                         view.set_padding(padding, cx);
+                        view.set_cursor_animation(cursor_animation, cx);
                         view.set_clipboard_options(
                             changed.copy_on_select,
                             changed.right_click_paste,

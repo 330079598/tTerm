@@ -229,6 +229,10 @@ impl PaintContext<'_> {
         let Some(cursor) = prediction.cursor else {
             return;
         };
+        if let Some(smooth) = self.smooth_cursor {
+            self.paint_smooth_prediction_cursor(&cursor, smooth, &prediction.cursor_glyph);
+            return;
+        }
         let bounds = cursor_bounds(self.origin, &cursor, &self.metrics);
         self.paint_cursor_shape(bounds, &cursor);
         if cursor.is_filled_block() {

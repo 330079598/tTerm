@@ -39,6 +39,7 @@ pub(super) struct SmoothScroll {
     animation: Option<Animation>,
     top_rows: Vec<Arc<RowLayout>>,
     painted_offset: f32,
+    last_shift: Option<usize>,
 }
 
 /// The inputs one output frame needs to start or continue smoothing.
@@ -68,6 +69,11 @@ impl SmoothScroll {
         self.top_rows.len()
     }
 
+    /// The clean output scroll distance detected on the last data frame.
+    pub(super) fn last_shift(&self) -> Option<usize> {
+        self.last_shift
+    }
+
     /// Drops the animation, its retained rows and the painted offset.
     pub(super) fn cancel(&mut self) -> bool {
         let was_active = self.animation.take().is_some()
@@ -75,6 +81,7 @@ impl SmoothScroll {
             || self.painted_offset != 0.0;
         self.top_rows.clear();
         self.painted_offset = 0.0;
+        self.last_shift = None;
         was_active
     }
 
@@ -287,6 +294,7 @@ impl TerminalView {
         scale_factor: f32,
         window: &Window,
     ) -> Option<SmoothPaint> {
+        self.smooth.last_shift = None;
         let paint = self
             .smooth
             .animate(now, data.metrics.cell_height, scale_factor);
@@ -307,10 +315,12 @@ impl TerminalView {
             return None;
         }
         let blocked = self.smooth_blocked(request.data, cx, request.bounds_changed);
+        let mut shift = None;
         match request.previous {
             Some(previous) if !blocked => {
-                if let Some(shift) = scroll_shift(previous, request.data) {
-                    self.smooth.extend(shift, &previous.rows, request.now);
+                if let Some(found) = scroll_shift(previous, request.data) {
+                    shift = Some(found);
+                    self.smooth.extend(found, &previous.rows, request.now);
                 } else if !(self.smooth.is_animating()
                     && only_appended_last_line(previous, request.data))
                 {
@@ -321,6 +331,7 @@ impl TerminalView {
                 self.smooth.cancel();
             }
         }
+        self.smooth.last_shift = shift;
         let paint = self.smooth.animate(
             request.now,
             request.data.metrics.cell_height,

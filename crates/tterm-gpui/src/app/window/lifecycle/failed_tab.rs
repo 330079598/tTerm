@@ -13,6 +13,7 @@ use tterm_core::workspace::tab::Tab;
 use tterm_terminal::palette::TerminalPalette;
 use tterm_terminal::terminal::{Config, Terminal};
 use tterm_terminal_view::view::font::TerminalFont;
+use tterm_terminal_view::view::smooth_cursor::{CursorAnimationConfig, SmoothCursorMode};
 use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 
 use super::super::super::binding::TabBinding;
@@ -102,6 +103,10 @@ pub(in crate::app::window) fn failed(
             TerminalViewConfig {
                 font,
                 palette: view_palette,
+                cursor_animation: CursorAnimationConfig {
+                    mode: SmoothCursorMode::from_config(&config.cursor_smooth_animation),
+                    trail: config.cursor_trail,
+                },
                 ..TerminalViewConfig::default()
             },
         )

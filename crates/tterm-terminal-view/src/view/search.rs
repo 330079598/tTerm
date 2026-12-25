@@ -13,11 +13,12 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::App;
+use gpui_kit::{App, Context};
 use tterm_terminal::palette::Rgba;
 use tterm_terminal::search::{SearchMatch, SearchPosition, SearchResult};
 use tterm_terminal::snapshot::Snapshot;
 
+use super::TerminalView;
 use super::overview::OverviewSearchMark;
 
 /// The fixed match colors from the frontend's `searchTypes.ts`.
@@ -242,6 +243,107 @@ impl SearchOverlay {
     /// selection across a rescan.
     pub fn active_start(&self) -> Option<SearchPosition> {
         self.active_match().map(|matched| matched.start)
+    }
+}
+
+impl TerminalView {
+    /// The search marks the overview ruler currently reads.
+    pub fn search_marks(&self) -> &[OverviewSearchMark] {
+        &self.search_marks
+    }
+
+    /// The accepted search overlay, empty until a result is installed.
+    pub fn search_overlay(&self) -> &SearchOverlay {
+        &self.search_overlay
+    }
+
+    /// Installs a scan result and its active match.
+    ///
+    /// The overlay carries the content version, scrollback generation and row
+    /// count it scanned. The next frame drops it when they no longer match,
+    /// so callers do not have to clear it on output, eviction or reflow. The
+    /// overview ruler is rebuilt from the same matches.
+    pub fn set_search_overlay(&mut self, overlay: SearchOverlay, cx: &mut Context<Self>) {
+        self.search_marks = overlay.marks().into();
+        self.search_overlay = overlay;
+        self.invalidate(cx);
+    }
+
+    /// Replaces only the overview ruler's search marks.
+    ///
+    /// Lines use the same retained-history coordinate as command marks. This
+    /// is the low-level ruler input retained for diagnostics and the P2-06
+    /// regression; production installs matches through
+    /// [`Self::set_search_overlay`] so the ruler and the cell highlights
+    /// cannot disagree.
+    pub fn set_search_marks(&mut self, marks: Vec<OverviewSearchMark>, cx: &mut Context<Self>) {
+        let marks: Arc<[OverviewSearchMark]> = marks.into();
+        if self.search_marks == marks {
+            return;
+        }
+        self.search_marks = marks;
+        self.invalidate(cx);
+    }
+
+    /// Drops every match and ruler mark.
+    pub fn clear_search_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.search_overlay.is_empty() && self.search_marks.is_empty() {
+            return;
+        }
+        self.search_overlay = SearchOverlay::default();
+        self.search_marks = Arc::from(Vec::new());
+        self.invalidate(cx);
+    }
+
+    /// Installs the callback the view calls when it drops a stale overlay.
+    pub fn set_search_stale_listener(
+        &mut self,
+        listener: Option<SearchStaleListener>,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_stale = listener;
+        if !self.visible {
+            return;
+        }
+        cx.notify();
+    }
+
+    /// The retained-history line at the top of the last prepared frame.
+    ///
+    /// A new search starts from what the user can see. Before the first frame
+    /// the fallback is the oldest retained line.
+    pub fn search_origin(&self) -> SearchPosition {
+        let Some(frame) = &self.last_frame else {
+            return SearchPosition::default();
+        };
+        let offset = i64::try_from(frame.snapshot.display_offset()).unwrap_or_default();
+        SearchPosition {
+            line: frame.snapshot.history_size() as i64 - offset,
+            column: 0,
+        }
+    }
+
+    /// Scrolls a retained-history line into view and reports whether it moved.
+    pub fn reveal_search_line(&mut self, line: i64, cx: &mut Context<Self>) -> bool {
+        let moved = self.terminal.scroll_to_retained_line(line);
+        if moved {
+            self.invalidate(cx);
+        }
+        moved
+    }
+
+    /// Drops the overlay and tells its owner to rescan.
+    pub(crate) fn search_became_stale(&mut self, cx: &mut Context<Self>) {
+        if self.search_overlay.is_empty() {
+            return;
+        }
+        self.search_overlay = SearchOverlay::default();
+        self.search_marks = Arc::from(Vec::new());
+        self.stats.search_stale_clears = self.stats.search_stale_clears.saturating_add(1);
+        if let Some(listener) = self.search_stale.take() {
+            listener(cx);
+            self.search_stale = Some(listener);
+        }
     }
 }
 

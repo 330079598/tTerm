@@ -24,6 +24,7 @@ pub mod collapsed_tabs;
 pub mod command_library;
 pub mod composer;
 pub mod connection;
+pub mod cursor_animation;
 pub mod general;
 pub mod highlight;
 pub mod keymap;

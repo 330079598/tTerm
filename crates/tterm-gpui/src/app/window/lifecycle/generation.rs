@@ -59,6 +59,7 @@ impl Prototype {
         }
         let font = self.factory.shared_font(cx);
         let padding = self.factory.shared_padding(cx);
+        let cursor_animation = self.factory.shared_cursor_animation(cx);
         let initial = self.factory.config.read(cx).config().clone();
         let palette = match self.tabs.get(tab_id) {
             Some(tab) => self.tab_palette(&tab.saved, cx),
@@ -92,6 +93,7 @@ impl Prototype {
             font,
             palette,
             padding,
+            cursor_animation,
             input: Some(Rc::new(attachment.input())),
             resize: Some(Rc::new(attachment.resizer())),
             keyboard: self.factory.keyboard,

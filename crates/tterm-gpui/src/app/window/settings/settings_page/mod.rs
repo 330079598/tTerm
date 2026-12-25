@@ -527,7 +527,7 @@ impl SettingsPage {
         else {
             return;
         };
-        let Some((cursor_style, padding_left, padding_right, padding_bottom)) = self
+        let Some(appearance) = self
             .appearance
             .update(cx, |appearance, cx| appearance.page_values(window, cx))
         else {
@@ -549,10 +549,12 @@ impl SettingsPage {
             line_height,
             letter_spacing,
             scrollback_lines,
-            cursor_style,
-            padding_left,
-            padding_right,
-            padding_bottom,
+            cursor_style: appearance.cursor_style,
+            cursor_smooth_animation: appearance.cursor_smooth_animation,
+            cursor_trail: appearance.cursor_trail,
+            padding_left: appearance.padding_left,
+            padding_right: appearance.padding_right,
+            padding_bottom: appearance.padding_bottom,
             confirm_multiline_paste: clipboard.confirm_multiline_paste,
             copy_on_select: clipboard.copy_on_select,
             right_click_paste: clipboard.right_click_paste,

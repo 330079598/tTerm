@@ -5,6 +5,7 @@
 
 use gpui_kit::{App, Context, Window};
 use tterm_core::i18n::keys;
+use tterm_core::i18n::keys::cursor_animation::{CURSOR_SMOOTH_ANIMATION, CURSOR_TRAIL};
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::settings::search::SettingsSearchResult;
 
@@ -124,9 +125,7 @@ impl SettingsPage {
                         self.font.update(cx, |setting, cx| {
                             setting.focus_family(window, cx);
                         });
-                    } else if result.title
-                        == search::text(self.locale.read(cx), keys::FONT_SETTINGS_CURSOR_STYLE)
-                    {
+                    } else if self.is_cursor_title(&result.title, cx) {
                         self.appearance.update(cx, |setting, cx| {
                             setting.focus_cursor(window, cx);
                         });
@@ -209,6 +208,17 @@ impl SettingsPage {
                 self.focus_updates_search_result(title, window, cx);
             }
         }
+    }
+
+    /// Whether a search result names a control in the cursor section.
+    fn is_cursor_title(&self, title: &str, cx: &App) -> bool {
+        [
+            keys::FONT_SETTINGS_CURSOR_STYLE,
+            CURSOR_SMOOTH_ANIMATION,
+            CURSOR_TRAIL,
+        ]
+        .iter()
+        .any(|key| title == search::text(self.locale.read(cx), *key))
     }
 
     /// Scrolls a section to the top using the shared section order, never a

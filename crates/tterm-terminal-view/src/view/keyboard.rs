@@ -130,6 +130,9 @@ impl TerminalView {
             self.terminal.clear_selection();
             self.terminal.scroll(Scroll::Bottom);
         }
+        if state == KeyState::Pressed {
+            self.note_explicit_cursor_input(cx.background_executor().now());
+        }
         self.send_bytes(&bytes, cx);
         true
     }

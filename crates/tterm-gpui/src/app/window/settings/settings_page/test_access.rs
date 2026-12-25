@@ -211,6 +211,19 @@ impl SettingsPage {
     }
 
     #[cfg(test)]
+    pub(crate) fn appearance_cursor_smooth_animation(&self, cx: &App) -> String {
+        self.appearance
+            .read(cx)
+            .cursor_smooth_animation()
+            .to_string()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn appearance_cursor_trail(&self, cx: &App) -> bool {
+        self.appearance.read(cx).cursor_trail()
+    }
+
+    #[cfg(test)]
     pub(crate) fn appearance_padding(&self, cx: &App) -> (String, String, String) {
         self.appearance.read(cx).padding_values(cx)
     }

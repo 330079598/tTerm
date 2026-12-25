@@ -414,6 +414,44 @@ async fn a_cursor_and_padding_only_page_updates_the_snapshot_before_the_font_eve
 }
 
 #[gpui_kit::test]
+async fn cursor_animation_and_trail_save_apply_and_emit_the_font_event(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let writer: TerminalPageWriter = Arc::new(|mut settings| {
+        // The readback wins over the submitted draft, the way a file another
+        // client changed while this save was queued reads back.
+        settings.cursor_smooth_animation = "explicit".to_string();
+        settings.cursor_trail = true;
+        Ok(settings)
+    });
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_terminal_page_writer(AppConfig::default(), runtime.handle(), writer)
+        })
+    });
+    let font_events = subscribe_font(cx, &state);
+    cx.executor().allow_parking();
+
+    let mut draft = page(cx, &state);
+    draft.cursor_smooth_animation = "on".to_string();
+    draft.cursor_trail = true;
+    assert_eq!(save(cx, &state, draft).await, Ok(()));
+
+    let saved = page(cx, &state);
+    assert_eq!(saved.cursor_smooth_animation, "explicit");
+    assert!(saved.cursor_trail);
+    cx.update(|cx| {
+        let config = state.read(cx).config();
+        assert_eq!(config.cursor_smooth_animation, "explicit");
+        assert!(config.cursor_trail);
+    });
+    assert_eq!(
+        font_events.lock().expect("font events").len(),
+        1,
+        "a cursor animation change publishes the page event after the snapshot"
+    );
+}
+
+#[gpui_kit::test]
 async fn keeps_the_old_page_when_the_write_fails_and_remains_usable(cx: &mut TestAppContext) {
     let runtime = runtime();
     let fail = Arc::new(AtomicUsize::new(1));
@@ -557,6 +595,14 @@ async fn refuses_an_invalid_page_before_the_writer_runs(cx: &mut TestAppContext)
         },
         TerminalPageSettings {
             cursor_style: "beam".to_string(),
+            ..before.clone()
+        },
+        TerminalPageSettings {
+            cursor_smooth_animation: "auto".to_string(),
+            ..before.clone()
+        },
+        TerminalPageSettings {
+            cursor_smooth_animation: String::new(),
             ..before.clone()
         },
         TerminalPageSettings {

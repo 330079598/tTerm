@@ -608,6 +608,7 @@ impl TabFactory {
                 settings::live_settings::tab_highlight_choice(&saved),
             ),
             padding: self.shared_padding(cx),
+            cursor_animation: self.shared_cursor_animation(cx),
             input: Some(Rc::new(attachment.input())),
             resize: Some(Rc::new(attachment.resizer())),
             keyboard: self.keyboard,

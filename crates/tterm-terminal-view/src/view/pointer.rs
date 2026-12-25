@@ -284,6 +284,7 @@ impl TerminalView {
             && matches!(button, mouse::MouseButton::Left | mouse::MouseButton::Right);
         self.pointer.reported_press = action == ButtonAction::Report;
         if action == ButtonAction::Report {
+            self.note_explicit_cursor_input(cx.background_executor().now());
             self.report_button(point, button, ButtonState::Pressed, event.modifiers, cx);
         } else if button == mouse::MouseButton::Middle {
             if self.pointer_policy.middle_click_pastes {

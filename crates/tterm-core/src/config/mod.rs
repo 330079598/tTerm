@@ -84,6 +84,10 @@ pub struct AppConfig {
     pub ui_scale_percent: u16,
     #[serde(default = "defaults::default_cursor_style")]
     pub cursor_style: String,
+    #[serde(default = "defaults::default_cursor_smooth_animation")]
+    pub cursor_smooth_animation: String,
+    #[serde(default = "defaults::default_cursor_trail")]
+    pub cursor_trail: bool,
     #[serde(default = "defaults::default_terminal_shell")]
     pub terminal_shell: String,
     #[serde(default)]

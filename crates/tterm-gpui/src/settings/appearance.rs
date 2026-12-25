@@ -10,7 +10,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription, Window,
 };
+use tterm_core::config::terminal_font_file::CURSOR_SMOOTH_ANIMATIONS;
 use tterm_core::i18n::keys;
+use tterm_core::i18n::keys::cursor_animation::{
+    CURSOR_SMOOTH_ANIMATION, CURSOR_SMOOTH_ANIMATION_DESC, CURSOR_SMOOTH_ANIMATION_EXPLICIT,
+    CURSOR_SMOOTH_ANIMATION_OFF, CURSOR_SMOOTH_ANIMATION_ON, CURSOR_TRAIL, CURSOR_TRAIL_DESC,
+};
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::tokens::theme::Theme;
 
@@ -26,6 +31,11 @@ mod tests;
 pub(crate) const CURSOR_SECTION_ID: &str = "settings-cursor-style";
 pub(crate) const CURSOR_CHOICES_ID: &str = "settings-cursor-choices";
 pub(crate) const CURSOR_OPTION_PREFIX: &str = "settings-cursor-option-";
+/// The smooth cursor movement choices and the cursor trail switch.
+pub(crate) const CURSOR_SMOOTH_CHOICES_ID: &str = "terminal-cursor-smooth-choices";
+pub(crate) const CURSOR_SMOOTH_OPTION_PREFIX: &str = "terminal-cursor-smooth-";
+pub(crate) const CURSOR_TRAIL_ROW_ID: &str = "terminal-cursor-trail-row";
+pub(crate) const CURSOR_TRAIL_SWITCH_ID: &str = "terminal-cursor-trail-switch";
 /// The padding section, its fields and its validation message.
 pub(crate) const PADDING_SECTION_ID: &str = "settings-terminal-padding";
 pub(crate) const PADDING_LEFT_INPUT_ID: &str = "settings-padding-left-input";
@@ -39,6 +49,30 @@ pub(crate) const CURSOR_STYLES: [(&str, TranslationKey); 3] = [
     ("block", keys::FONT_SETTINGS_CURSOR_STYLE_BLOCK),
     ("underline", keys::FONT_SETTINGS_CURSOR_STYLE_UNDERLINE),
 ];
+
+/// The smooth cursor modes the page shows, with the label each one uses.
+pub(crate) const CURSOR_SMOOTH_OPTIONS: [(&str, TranslationKey); 3] = [
+    ("off", CURSOR_SMOOTH_ANIMATION_OFF),
+    ("explicit", CURSOR_SMOOTH_ANIMATION_EXPLICIT),
+    ("on", CURSOR_SMOOTH_ANIMATION_ON),
+];
+
+/// The cursor and padding draft the page submits as one configuration edit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AppearanceDraft {
+    /// The cursor shape: `block`, `bar` or `underline`.
+    pub(crate) cursor_style: String,
+    /// The smooth cursor movement mode: `off`, `explicit` or `on`.
+    pub(crate) cursor_smooth_animation: String,
+    /// Whether a fading trail follows a smoothly moving cursor.
+    pub(crate) cursor_trail: bool,
+    /// The left page padding in logical pixels.
+    pub(crate) padding_left: u16,
+    /// The right page padding in logical pixels.
+    pub(crate) padding_right: u16,
+    /// The bottom page padding in logical pixels.
+    pub(crate) padding_bottom: u16,
+}
 
 /// The sharing bound the shared config applies to each padding field.
 const MAX_PADDING: u16 = 80;
@@ -115,13 +149,25 @@ fn cursor_style(value: &str) -> String {
         .unwrap_or_else(|| "block".to_string())
 }
 
+/// Keeps a saved smooth cursor mode only when the shared config accepts it.
+fn cursor_smooth_animation(value: &str) -> String {
+    CURSOR_SMOOTH_ANIMATIONS
+        .iter()
+        .find(|mode| **mode == value)
+        .map(|mode| (*mode).to_string())
+        .unwrap_or_else(|| "off".to_string())
+}
+
 /// The cursor and padding editor shown on the Terminal page.
 pub(crate) struct AppearanceSetting {
     config: Entity<ConfigState>,
     locale: Entity<Locale>,
     theme: Theme,
     cursor_style: String,
+    cursor_smooth_animation: String,
+    cursor_trail: bool,
     cursor_focus: FocusHandle,
+    cursor_trail_focus: FocusHandle,
     padding_left: Option<Entity<InputState>>,
     padding_right: Option<Entity<InputState>>,
     padding_bottom: Option<Entity<InputState>>,
@@ -142,13 +188,23 @@ impl AppearanceSetting {
     ) -> Self {
         cx.observe(&config, |_, _, cx| cx.notify()).detach();
         cx.observe(&locale, |_, _, cx| cx.notify()).detach();
-        let cursor_style = cursor_style(&config.read(cx).config().cursor_style);
+        let (cursor_style, cursor_smooth_animation, cursor_trail) = {
+            let config = config.read(cx).config();
+            (
+                cursor_style(&config.cursor_style),
+                cursor_smooth_animation(&config.cursor_smooth_animation),
+                config.cursor_trail,
+            )
+        };
         Self {
             config,
             locale,
             theme,
             cursor_style,
+            cursor_smooth_animation,
+            cursor_trail,
             cursor_focus: cx.focus_handle(),
+            cursor_trail_focus: cx.focus_handle(),
             padding_left: None,
             padding_right: None,
             padding_bottom: None,
@@ -234,16 +290,20 @@ impl AppearanceSetting {
     }
 
     fn reload_from_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (cursor_style, left, right, bottom) = {
+        let (cursor_style, cursor_smooth_animation, cursor_trail, left, right, bottom) = {
             let config = self.config.read(cx).config();
             (
                 cursor_style(&config.cursor_style),
+                cursor_smooth_animation(&config.cursor_smooth_animation),
+                config.cursor_trail,
                 config.terminal_padding_left_px,
                 config.terminal_padding_right_px,
                 config.terminal_padding_bottom_px,
             )
         };
         self.cursor_style = cursor_style;
+        self.cursor_smooth_animation = cursor_smooth_animation;
+        self.cursor_trail = cursor_trail;
         if let Some(input) = &self.padding_left {
             input.update(cx, |state, cx| {
                 state.set_value(left.to_string(), window, cx)
@@ -306,7 +366,7 @@ impl AppearanceSetting {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(String, u16, u16, u16)> {
+    ) -> Option<AppearanceDraft> {
         let mut values = Vec::with_capacity(3);
         for side in [PaddingSide::Left, PaddingSide::Right, PaddingSide::Bottom] {
             match parse_padding(&self.padding_value(side, cx)) {
@@ -321,7 +381,14 @@ impl AppearanceSetting {
         }
         self.error = None;
         cx.notify();
-        Some((self.cursor_style.clone(), values[0], values[1], values[2]))
+        Some(AppearanceDraft {
+            cursor_style: self.cursor_style.clone(),
+            cursor_smooth_animation: self.cursor_smooth_animation.clone(),
+            cursor_trail: self.cursor_trail,
+            padding_left: values[0],
+            padding_right: values[1],
+            padding_bottom: values[2],
+        })
     }
 
     /// Applies the unified page save result to this draft.
@@ -347,6 +414,34 @@ impl AppearanceSetting {
         }
         self.error = None;
         self.cursor_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Selects one smooth cursor movement mode for the draft.
+    pub(crate) fn select_cursor_smooth_animation(
+        &mut self,
+        mode: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if CURSOR_SMOOTH_ANIMATIONS.contains(&mode) {
+            self.cursor_smooth_animation = mode.to_string();
+        }
+        self.error = None;
+        self.cursor_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Turns the cursor trail on or off in the draft.
+    pub(crate) fn toggle_cursor_trail(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cursor_trail = enabled;
+        self.error = None;
+        self.cursor_trail_focus.focus(window, cx);
         cx.notify();
     }
 
@@ -391,6 +486,14 @@ impl AppearanceSetting {
 impl AppearanceSetting {
     pub(crate) fn cursor_style(&self) -> &str {
         &self.cursor_style
+    }
+
+    pub(crate) fn cursor_smooth_animation(&self) -> &str {
+        &self.cursor_smooth_animation
+    }
+
+    pub(crate) fn cursor_trail(&self) -> bool {
+        self.cursor_trail
     }
 
     pub(crate) fn padding_values(&self, cx: &App) -> (String, String, String) {

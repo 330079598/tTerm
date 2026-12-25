@@ -18,6 +18,7 @@ use super::search::{
     ACTIVE_MATCH_BACKGROUND, ACTIVE_MATCH_BORDER, MATCH_BACKGROUND, MATCH_BORDER, MATCH_FOREGROUND,
     VisibleSearch, VisibleSearchSpan,
 };
+use super::smooth_cursor::SmoothCursorPaint;
 use super::style::{block_cursor_accent, hsla};
 
 /// Where the cursor is drawn, after focus and blink are applied.
@@ -66,6 +67,8 @@ pub struct PaintContext<'a> {
     pub highlights: Option<&'a VisibleHighlights>,
     /// The hovered link mapped onto the visible rows.
     pub hovered_link: Option<&'a VisibleLink>,
+    /// The animated cursor that replaces the plain cursor paint for this frame.
+    pub smooth_cursor: Option<&'a SmoothCursorPaint>,
 }
 
 /// How far above the bottom of the cell the link underline is drawn.
@@ -78,16 +81,13 @@ const LINK_UNDERLINE_THICKNESS: f32 = 1.0;
 fn row_uses_plain_path(
     row_index: usize,
     selection: Option<SelectionRange>,
-    cursor: Option<CursorPaint>,
-    show_cursor: bool,
+    block_cursor_row: Option<usize>,
     search_spans: bool,
     highlight_spans: bool,
     link_span: bool,
 ) -> bool {
     selection.is_none()
-        && !cursor.is_some_and(|cursor| {
-            cursor.row == row_index && cursor.is_filled_block() && show_cursor
-        })
+        && block_cursor_row != Some(row_index)
         && !search_spans
         && !highlight_spans
         && !link_span
@@ -108,11 +108,16 @@ impl PaintContext<'_> {
 
     /// Whether this row has no overlays that need the per-cell path.
     fn can_paint_plain_row(&self, row_index: usize) -> bool {
+        let block_cursor_row = self
+            .cursor
+            .filter(|cursor| {
+                cursor.is_filled_block() && self.show_cursor && self.smooth_cursor.is_none()
+            })
+            .map(|cursor| cursor.row);
         row_uses_plain_path(
             row_index,
             self.selection,
-            self.cursor,
-            self.show_cursor,
+            block_cursor_row,
             self.search
                 .is_some_and(|search| !search.row(row_index).is_empty()),
             self.highlights
@@ -132,7 +137,10 @@ impl PaintContext<'_> {
         let cursor_column = self
             .cursor
             .filter(|cursor| {
-                cursor.row == row_index && cursor.is_filled_block() && self.show_cursor
+                cursor.row == row_index
+                    && cursor.is_filled_block()
+                    && self.show_cursor
+                    && self.smooth_cursor.is_none()
             })
             .map(|cursor| cursor.column);
         let row_highlights = self
@@ -431,7 +439,7 @@ impl PaintContext<'_> {
         }
     }
 
-    fn paint_builtin(
+    pub(super) fn paint_builtin(
         &mut self,
         origin: Point<Pixels>,
         column: usize,
@@ -714,24 +722,23 @@ mod tests {
 
     #[test]
     fn focused_block_cursor_only_blocks_its_own_row() {
-        let cursor = Some(cursor(5, CursorShape::Block, true));
+        let cursor = cursor(5, CursorShape::Block, true);
+        let block_row = Some(cursor.row);
         for row in (0..=10).filter(|row| *row != 5) {
             assert!(
-                row_uses_plain_path(row, None, cursor, true, false, false, false),
+                row_uses_plain_path(row, None, block_row, false, false, false),
                 "row {row} should keep the plain path"
             );
         }
         assert!(!row_uses_plain_path(
-            5, None, cursor, true, false, false, false
+            5, None, block_row, false, false, false
         ));
     }
 
     #[test]
     fn a_hidden_cursor_blink_keeps_the_plain_path() {
-        let cursor = Some(cursor(5, CursorShape::Block, true));
-        assert!(row_uses_plain_path(
-            5, None, cursor, false, false, false, false
-        ));
+        let block_row = None;
+        assert!(row_uses_plain_path(5, None, block_row, false, false, false));
     }
 
     #[test]
@@ -741,25 +748,17 @@ mod tests {
             cursor(5, CursorShape::Beam, true),
             cursor(5, CursorShape::Underline, true),
         ] {
-            assert!(row_uses_plain_path(
-                5,
-                None,
-                Some(cursor),
-                true,
-                false,
-                false,
-                false
-            ));
+            assert!(!cursor.is_filled_block());
+            assert!(row_uses_plain_path(5, None, None, false, false, false));
         }
     }
 
     #[test]
     fn per_row_overlays_only_block_the_row_they_cover() {
-        let cursor = Some(cursor(5, CursorShape::Block, true));
         for row in 0..10 {
             let blocked = [2, 4, 5, 7].contains(&row);
             assert_eq!(
-                row_uses_plain_path(row, None, cursor, true, row == 2, row == 4, row == 7),
+                row_uses_plain_path(row, None, Some(5), row == 2, row == 4, row == 7),
                 !blocked,
                 "row {row}"
             );

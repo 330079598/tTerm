@@ -92,6 +92,7 @@ fn every_gpui_key_exists_in_both_languages() {
         .chain(keys::collapsed_tabs::ALL)
         .chain(keys::command_library::ALL)
         .chain(keys::composer::ALL)
+        .chain(keys::cursor_animation::ALL)
         .chain(keys::connection::ALL)
         .chain(keys::general::ALL)
         .chain(keys::highlight::ALL)

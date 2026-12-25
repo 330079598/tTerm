@@ -36,6 +36,7 @@ pub(super) fn flags(config: &mut AppConfig, input: &Value) {
         ssh_shell_integration,
         window_blur,
         window_blur_cells,
+        cursor_trail,
         notifications_enabled,
         notify_command_finished,
         notify_terminal_requests,
@@ -64,6 +65,7 @@ pub(super) fn choices(config: &mut AppConfig, input: &Value) {
         "every-3-days" | "weekly" | "never"
     );
     choice!(terminal_log_format, "both", "raw" | "plain");
+    choice!(cursor_smooth_animation, "off", "off" | "explicit" | "on");
     choice!(predictive_echo, "auto", "always" | "off");
     choice!(background_throttling, "throttle", "disabled" | "suspend");
     let material = text("window_blur_material").trim().to_ascii_lowercase();
