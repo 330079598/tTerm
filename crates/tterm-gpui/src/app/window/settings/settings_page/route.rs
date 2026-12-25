@@ -229,13 +229,6 @@ impl Prototype {
 }
 
 impl SettingsPage {
-    /// Opens the route from the headless capture, which mounts the page
-    /// without a window workspace.
-    #[cfg(all(debug_assertions, feature = "automation"))]
-    pub(crate) fn open_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open(window, cx);
-    }
-
     /// Opens the route, rebuilds the search field for this window and focuses
     /// it the way the reference page does.
     pub(super) fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {

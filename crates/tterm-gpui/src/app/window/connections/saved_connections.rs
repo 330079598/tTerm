@@ -251,12 +251,6 @@ impl SavedConnectionsUi {
         &self.profiles
     }
 
-    /// The picker's visibility and row count for the visual-acceptance capture.
-    #[cfg(all(feature = "automation", debug_assertions))]
-    pub(in crate::app::window) fn capture_state(&self, _cx: &App) -> (bool, bool, usize) {
-        (self.open, self.loading, self.profiles.len())
-    }
-
     #[cfg(test)]
     pub(in crate::app::window) fn error(&self) -> Option<&str> {
         self.error.as_deref()

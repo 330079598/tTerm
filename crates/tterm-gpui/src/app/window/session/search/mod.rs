@@ -12,8 +12,6 @@
 //! and mouse events.
 
 mod bar;
-#[cfg(all(debug_assertions, feature = "automation"))]
-pub(crate) mod capture;
 mod controller;
 mod drag;
 

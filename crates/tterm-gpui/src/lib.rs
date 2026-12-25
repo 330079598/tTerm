@@ -1,4 +1,4 @@
-//! The tTerm GPUI client's code, shared by the binary and the examples.
+//! The tTerm GPUI client's code.
 
 mod about_dialog;
 pub mod app;

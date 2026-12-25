@@ -7,57 +7,6 @@ description = "The native GPUI desktop client of tTerm"
 license = "MIT"
 publish = false
 
-[[example]]
-name = "p0_19_drag_out"
-path = "examples/p0_19_drag_out/main.rs"
-test = true
-
-[[example]]
-name = "p0_20_remote_editor"
-path = "examples/p0_20_remote_editor/main.rs"
-# Keep the probe's regression tests in the required workspace test run.
-test = true
-
-[[example]]
-name = "settings_capture"
-path = "examples/settings_capture.rs"
-# The headless Metal/WGPU capture needs the automation feature's test support.
-required-features = ["automation"]
-
-[[example]]
-name = "theme_library_capture"
-path = "examples/theme_library_capture.rs"
-# The headless Metal/WGPU gallery capture needs the automation feature's test support.
-required-features = ["automation"]
-test = false
-
-[[example]]
-name = "search_capture"
-path = "examples/search_capture.rs"
-# The headless Metal/WGPU capture needs the automation feature's test support.
-required-features = ["automation"]
-
-[[example]]
-name = "first_screen_capture"
-path = "examples/first_screen_capture/main.rs"
-# The native-window capture drives the debug automation endpoint.
-required-features = ["automation"]
-# The example's fixture tests run without opening a native window.
-test = true
-
-[[example]]
-name = "seed_ssh_check"
-path = "examples/seed_ssh_check.rs"
-# The example writes a disposable debug instance; it is not a test target.
-test = false
-
-[[example]]
-name = "ssh_tui_field"
-path = "examples/ssh_tui_field.rs"
-# The field entry only exists in debug builds with the gated automation module.
-required-features = ["automation"]
-test = false
-
 [features]
 # The automation endpoint is intentionally opt-in. Its source is also gated
 # by `debug_assertions`, so a release build cannot contain the endpoint.
@@ -101,7 +50,7 @@ tterm-terminal-view = { path = "../tterm-terminal-view" }
 tterm-terminal = { path = "../tterm-terminal" }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
 uuid.workspace = true
-# Decodes the embedded tray icon at runtime; the automation examples reuse it.
+# Decodes the embedded tray icon at runtime.
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 
 [build-dependencies]
@@ -111,13 +60,9 @@ embed-resource = "=3.0.11"
 tempfile.workspace = true
 rand.workspace = true
 russh = { workspace = true, features = ["ring", "rsa"] }
-# The opt-in tunnel screenshot test crops its rendered viewport to the fixed
-# 800x600 page before saving the PNG.
-image = { version = "=0.25.10", default-features = false, features = ["png"] }
-# `test-support` gives the terminal_view example `Window::render_to_image` for
-# its screenshot; `profiler` enables GPUI's frame timings for the P0-10
-# drawing benchmark.
-gpui-kit = { workspace = true, features = ["test-support", "profiler"] }
+# `test-support` gives the visual tests and automation endpoint the GPUI test
+# utilities they need.
+gpui-kit = { workspace = true, features = ["test-support"] }
 # In-memory database fixtures for the window-state tests.
 tterm-core = { path = "../tterm-core", features = ["test-support"] }
 # The proxy approval test derives the key the trusted-command store keeps.

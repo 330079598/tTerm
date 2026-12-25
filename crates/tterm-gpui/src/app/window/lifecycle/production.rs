@@ -297,11 +297,7 @@ fn run_application(cx: &mut App, launch: WindowLaunch) {
         #[cfg(target_os = "macos")]
         macos_menu::install(cx, prototype.clone(), menu_app_name);
         #[cfg(all(feature = "automation", debug_assertions))]
-        if crate::app::field::is_armed() {
-            crate::app::field::after_window(handle, prototype, cx);
-        } else {
-            crate::app::automation::start(handle, prototype, cx);
-        }
+        crate::app::automation::start(handle, prototype, cx);
     }
 }
 

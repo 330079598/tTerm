@@ -86,10 +86,10 @@ fn theme_saver_stopped() -> String {
     "The theme saver stopped before it reported a result.".to_string()
 }
 
-/// A writer for tests and captures that do not persist settings: it applies
-/// each theme edit to the config the state started with, so the shared rules
-/// decide an edit without touching a config file.
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
+/// A writer for tests that do not persist settings: it applies each theme
+/// edit to the config the state started with, so the shared rules decide an
+/// edit without touching a config file.
+#[cfg(test)]
 pub(super) fn isolated_theme_writer(
     config: &tterm_core::config::AppConfig,
 ) -> super::ThemeSettingsWriter {

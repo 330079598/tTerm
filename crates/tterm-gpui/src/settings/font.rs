@@ -565,15 +565,8 @@ impl FontSetting {
         cx.notify();
     }
 
-    /// Whether the font picker finished its system-font load, for the capture.
-    #[cfg(all(feature = "automation", debug_assertions))]
-    pub(crate) fn capture_fonts_loaded(&self) -> bool {
-        !self.fonts_loading && self.system_fonts.is_some()
-    }
-
-    /// Replaces the system list without starting the loader, for tests and the
-    /// headless capture.
-    #[cfg(any(test, all(debug_assertions, feature = "automation")))]
+    /// Replaces the system list without starting the loader, for tests.
+    #[cfg(test)]
     pub(crate) fn set_system_fonts(&mut self, fonts: Vec<String>) {
         self.system_fonts = Some(fonts);
         self.fonts_loading = false;

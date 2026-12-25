@@ -232,7 +232,7 @@ impl SettingsPage {
         }
     }
 
-    #[cfg(any(test, all(debug_assertions, feature = "automation")))]
+    #[cfg(test)]
     pub(in crate::app::window) fn set_font_system_fonts(&self, fonts: Vec<String>, cx: &mut App) {
         self.font
             .update(cx, |setting, _| setting.set_system_fonts(fonts));
@@ -385,12 +385,6 @@ impl SettingsPage {
             _logging_events: None,
             _updates_events: None,
         }
-    }
-
-    /// Whether the Terminal page's font picker has loaded its fonts.
-    #[cfg(all(feature = "automation", debug_assertions))]
-    pub(in crate::app::window) fn capture_fonts_loaded(&self, cx: &App) -> bool {
-        self.font.read(cx).capture_fonts_loaded()
     }
 
     /// Clears the settings search field. Returns whether there was a query to

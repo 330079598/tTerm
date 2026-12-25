@@ -12,12 +12,12 @@ use std::sync::Arc;
 use self::custom_themes::{CustomThemeStore, FavoriteThemesWriter};
 #[cfg(test)]
 use self::isolated_writers::echo_local_shells_writer;
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
+#[cfg(test)]
 use self::isolated_writers::{
     composed_page_saver, echo_terminal_font_writer, isolated_close_behavior_writer,
     isolated_default_proxy_writer, isolated_default_shell_writer, isolated_shell_list_writer,
 };
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
+#[cfg(test)]
 use self::theme::isolated_theme_writer;
 use gpui_kit::{Context, EventEmitter, Task};
 use tterm_core::background::CloseBehavior;
@@ -27,7 +27,7 @@ use tterm_core::config::local_shells_file::{SavedLocalShells, SavedShellLists, S
 use tterm_core::config::panes::PaneLayoutTemplate;
 use tterm_core::config::panes_file::canonical_pane_templates;
 use tterm_core::config::scrollback::normalize_scrollback_config;
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
+#[cfg(test)]
 use tterm_core::config::terminal_font_file::SavedTerminalFont;
 use tterm_core::config::terminal_font_file::TerminalPageSettings;
 use tterm_core::config::theme_file::ThemeSettings;
@@ -85,7 +85,7 @@ struct ConfigWriters {
 }
 
 /// Records font edits in isolated tests and captures.
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
+#[cfg(test)]
 pub(crate) type TerminalFontWriter =
     Arc<dyn Fn(String, u16) -> Result<SavedTerminalFont, String> + Send + Sync>;
 
@@ -310,12 +310,11 @@ impl ConfigState {
         state
     }
 
-    /// Creates the state with writers controlled by a cross-module test or
-    /// the settings capture.
+    /// Creates the state with writers controlled by a cross-module test.
     ///
-    /// The Terminal font writer only reports the requested values, so
-    /// neither a test nor an automation run can write the user's settings.
-    #[cfg(any(test, all(debug_assertions, feature = "automation")))]
+    /// The Terminal font writer only reports the requested values, so a
+    /// test cannot write the user's settings.
+    #[cfg(test)]
     pub(crate) fn with_writers(
         config: AppConfig,
         runtime: &tokio::runtime::Handle,
@@ -767,7 +766,7 @@ impl ConfigState {
     }
 }
 
-#[cfg(any(test, all(debug_assertions, feature = "automation")))]
+#[cfg(test)]
 pub(crate) mod isolated_writers;
 
 mod close_behavior;
