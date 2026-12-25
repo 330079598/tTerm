@@ -194,7 +194,12 @@ pub struct Config {
     /// and its reset (or a fresh terminal) uses this shape. The view never
     /// forces a shape, so a hidden cursor or an application override wins.
     pub cursor_shape: CursorShape,
-    /// Whether Alacritty's default cursor blinks while no DECSCUSR override is active.
+    /// Whether the cursor stays blinking by default.
+    ///
+    /// When enabled, the cursor keeps blinking even if a program sends a
+    /// steady DECSCUSR style such as `\x1b[2 q` (its shape override still
+    /// applies). When disabled, the cursor is steady by default while still
+    /// honoring an explicit blinking DECSCUSR request such as `\x1b[1 q`.
     pub cursor_blinking: bool,
     /// Whether shell-integration marks (OSC 133 and 633) create prompt and
     /// command positions.
@@ -703,6 +708,7 @@ fn take_snapshot(state: &mut State, version: u64) -> Snapshot {
     let selection = selection_text::active_selection_range(state);
     let State {
         term,
+        config,
         cell_size,
         scrollback_generation,
         content_version,
@@ -718,7 +724,7 @@ fn take_snapshot(state: &mut State, version: u64) -> Snapshot {
     let modes = Modes::from(content.mode);
     let shape = CursorShape::from(content.cursor.shape);
     let point = content.cursor.point;
-    let blinking = term.cursor_style().blinking;
+    let blinking = config.cursor_blinking || term.cursor_style().blinking;
     let (rows, bottom_line_occupied) = copy_rows(content.display_iter, grid);
     let cursor = build_cursor(point, shape, blinking, &rows, display_offset);
     Snapshot::new(SnapshotParts {

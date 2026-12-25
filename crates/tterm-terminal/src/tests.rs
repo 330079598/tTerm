@@ -1211,9 +1211,10 @@ fn changing_the_default_cursor_shape_keeps_an_active_override_until_reset() {
 }
 
 #[test]
-fn configured_cursor_blinking_is_the_default_until_decscusr_overrides_it() {
+fn enabled_cursor_blinking_stays_blinking_across_steady_decscusr_while_keeping_shape() {
     let terminal = Terminal::new(
         Config {
+            cursor_shape: CursorShape::Block,
             cursor_blinking: true,
             ..Config::default()
         },
@@ -1222,34 +1223,93 @@ fn configured_cursor_blinking_is_the_default_until_decscusr_overrides_it() {
     );
     assert!(terminal.snapshot().cursor().blinking);
 
-    // DECSCUSR 2 is the steady block, so the running program stops the blink.
-    terminal.write(b"\x1b[2 q");
-    assert!(!terminal.snapshot().cursor().blinking);
+    // DECSCUSR 6 requests a steady beam: shape changes, while enabled blink stays on.
+    terminal.write(b"\x1b[6 q");
+    let after_beam = terminal.snapshot();
+    assert_eq!(after_beam.cursor().shape, CursorShape::Beam);
+    assert!(after_beam.cursor().blinking);
 
-    // DECSCUSR 0 clears the override and returns to the configured default.
+    // DECSCUSR 2 requests a steady block (as vim often leaves on exit).
+    terminal.write(b"\x1b[2 q");
+    let after_block = terminal.snapshot();
+    assert_eq!(after_block.cursor().shape, CursorShape::Block);
+    assert!(after_block.cursor().blinking);
+
+    // DECSCUSR 0 clears the shape override and keeps blinking enabled.
     terminal.write(b"\x1b[0 q");
-    assert!(terminal.snapshot().cursor().blinking);
+    let after_reset = terminal.snapshot();
+    assert_eq!(after_reset.cursor().shape, CursorShape::Block);
+    assert!(after_reset.cursor().blinking);
 }
 
 #[test]
-fn changing_the_default_cursor_blinking_keeps_an_active_override_until_reset() {
+fn disabled_cursor_blinking_is_steady_by_default_but_honors_program_blink_requests() {
     let terminal = terminal(20, 5, 0);
     assert!(!terminal.snapshot().cursor().blinking);
 
-    terminal.set_default_cursor_blinking(true);
-    assert!(terminal.snapshot().cursor().blinking);
-
+    // DECSCUSR 1 explicitly requests a blinking block.
     terminal.write(b"\x1b[1 q");
     assert!(terminal.snapshot().cursor().blinking);
 
+    // DECSCUSR 2 returns to steady.
+    terminal.write(b"\x1b[2 q");
+    assert!(!terminal.snapshot().cursor().blinking);
+
+    // DECSCUSR 5 requests blinking beam, and DECSCUSR 0 returns to steady default.
+    terminal.write(b"\x1b[5 q");
+    assert!(terminal.snapshot().cursor().blinking);
+    terminal.write(b"\x1b[0 q");
+    assert!(!terminal.snapshot().cursor().blinking);
+}
+
+#[test]
+fn toggling_default_cursor_blinking_updates_steady_overrides_and_keeps_explicit_blink() {
+    let terminal = terminal(20, 5, 0);
+    // Program leaves a steady block override (DECSCUSR 2).
+    terminal.write(b"\x1b[2 q");
+    assert!(!terminal.snapshot().cursor().blinking);
+
+    // Turning cursor blinking on takes effect immediately even with DECSCUSR 2 active.
+    terminal.set_default_cursor_blinking(true);
+    assert!(terminal.snapshot().cursor().blinking);
+
+    // Turning cursor blinking back off returns to steady while DECSCUSR 2 is active.
+    terminal.set_default_cursor_blinking(false);
+    assert!(!terminal.snapshot().cursor().blinking);
+
+    // Turning blinking off still honors an explicit blinking override (DECSCUSR 1) until reset.
+    terminal.set_default_cursor_blinking(true);
+    terminal.write(b"\x1b[1 q");
     terminal.set_default_cursor_blinking(false);
     assert!(
         terminal.snapshot().cursor().blinking,
-        "a live application override survives a settings change"
+        "an explicit blinking override survives turning default blink off"
     );
 
     terminal.write(b"\x1b[0 q");
     assert!(!terminal.snapshot().cursor().blinking);
+}
+
+#[test]
+fn soft_reset_clears_stale_decscusr_shape_and_blinking_overrides() {
+    let terminal = Terminal::new(
+        Config {
+            cursor_shape: CursorShape::Underline,
+            cursor_blinking: false,
+            ..Config::default()
+        },
+        GridSize::new(20, 5),
+        CELL,
+    );
+    terminal.write(b"\x1b[5 q");
+    let overridden = terminal.snapshot();
+    assert_eq!(overridden.cursor().shape, CursorShape::Beam);
+    assert!(overridden.cursor().blinking);
+
+    terminal.soft_reset();
+    let restored = terminal.snapshot();
+    assert_eq!(restored.cursor().shape, CursorShape::Underline);
+    assert!(!restored.cursor().blinking);
 }
 
 #[test]

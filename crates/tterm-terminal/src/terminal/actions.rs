@@ -24,7 +24,7 @@ const LEAVE_ALTERNATE_SCREEN: &[u8] = b"\x1b[?1049l";
 /// sequences the parser does understand; `CSI ! p` itself stays for parity
 /// with the frontend.
 const SOFT_RESET: &[u8] = b"\x1b[!p\
-\x1b[?25h\x1b[0m\x1b[59m\x1b]8;;\x07\
+\x1b[?25h\x1b[0 q\x1b[0m\x1b[59m\x1b]8;;\x07\
 \x1b[4l\x1b[?1l\x1b>\x1b[?5l\x1b[?2004l\x1b[?1004l\
 \x1b[?6l\x1b[?7h\x1b[r\
 \x1b(B\x1b)B\x0f";
