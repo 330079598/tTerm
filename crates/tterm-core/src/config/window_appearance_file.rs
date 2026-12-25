@@ -56,6 +56,9 @@ pub struct WindowAppearanceEdit {
     /// The opacity of the theme tint over the blur in percent, clamped into
     /// [`WINDOW_OPACITY_PERCENT_RANGE`].
     pub window_opacity_percent: Option<u8>,
+    /// Whether explicit cell backgrounds painted by TUI programs follow the
+    /// window opacity when blur is enabled.
+    pub window_blur_cells: Option<bool>,
     /// Whether each pane of a split tab shows a header naming it.
     pub pane_show_headers: Option<bool>,
     /// How much the panes without the keyboard fade, in percent, clamped into
@@ -88,6 +91,7 @@ impl WindowAppearanceEdit {
             && self.window_blur_material.is_none()
             && self.window_blur_radius.is_none()
             && self.window_opacity_percent.is_none()
+            && self.window_blur_cells.is_none()
             && self.pane_show_headers.is_none()
             && self.pane_dim_inactive_percent.is_none()
             && self.pane_templates.is_none()
@@ -119,6 +123,9 @@ impl WindowAppearanceEdit {
         }
         if let Some(opacity) = self.window_opacity_percent {
             config.window_opacity_percent = clamp_window_opacity_percent(opacity);
+        }
+        if let Some(blur_cells) = self.window_blur_cells {
+            config.window_blur_cells = blur_cells;
         }
         if let Some(show_headers) = self.pane_show_headers {
             config.panes.show_headers = show_headers;
@@ -190,6 +197,9 @@ impl WindowAppearanceEdit {
                 "window_opacity_percent",
                 &clamp_window_opacity_percent(opacity),
             )?;
+        }
+        if let Some(blur_cells) = self.window_blur_cells {
+            insert(fields, "window_blur_cells", &blur_cells)?;
         }
         self.write_pane_fields(fields, &choices)
     }

@@ -35,6 +35,7 @@ pub(super) fn flags(config: &mut AppConfig, input: &Value) {
         local_unix_shell_integration,
         ssh_shell_integration,
         window_blur,
+        window_blur_cells,
         notifications_enabled,
         notify_command_finished,
         notify_terminal_requests,

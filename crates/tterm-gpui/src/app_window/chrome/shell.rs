@@ -75,6 +75,38 @@ pub fn titlebar_alpha(window_blur: bool, opacity_percent: u8) -> f32 {
     }
 }
 
+/// The alpha of a settings card over the window blur.
+///
+/// The card stays translucent so the blur shows through, while the scale keeps
+/// its contrast between the faint and opaque ends of the opacity slider.
+pub fn settings_card_alpha(window_blur: bool, opacity_percent: u8) -> f32 {
+    if window_blur {
+        (content_alpha(true, opacity_percent) * 0.55).clamp(0.18, 0.58)
+    } else {
+        1.0
+    }
+}
+
+/// The alpha a terminal view paints its background with over the blur.
+///
+/// Without the blur the view stays opaque. With the blur and the cell
+/// background switch off, the frame paints the tint and the view clears its
+/// background. With both on, the view paints its own background at the saved
+/// opacity so the frame adds no second layer.
+pub fn cell_background_alpha(
+    window_blur: bool,
+    window_blur_cells: bool,
+    opacity_percent: u8,
+) -> u8 {
+    if !window_blur {
+        255
+    } else if !window_blur_cells {
+        0
+    } else {
+        ((content_alpha(true, opacity_percent) * 255.0).round() as u8).clamp(1, 254)
+    }
+}
+
 /// Puts `titlebar` above `content` and paints the window background. The
 /// content gets `min_h(0)` so the terminal can shrink inside the flex column.
 pub fn frame(titlebar: impl IntoElement, content: impl IntoElement, background: Rgba) -> Div {
@@ -197,9 +229,9 @@ pub(crate) fn styled_frame_with_holes(
 mod tests {
     use super::super::island_cutout::{IslandHoles, new_island_holes, record_island_hole};
     use super::{
-        FrameSurface, ISLAND_MARGIN, ISLANDS_CARD, ISLANDS_CUTOUT, ISLANDS_FRAME, content_alpha,
-        island_corner_radius, island_top_margin, styled_frame, styled_frame_with_holes,
-        titlebar_alpha,
+        FrameSurface, ISLAND_MARGIN, ISLANDS_CARD, ISLANDS_CUTOUT, ISLANDS_FRAME,
+        cell_background_alpha, content_alpha, island_corner_radius, island_top_margin,
+        settings_card_alpha, styled_frame, styled_frame_with_holes, titlebar_alpha,
     };
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
@@ -290,6 +322,24 @@ mod tests {
         assert!((titlebar_alpha(true, 70) - 0.85).abs() < 1e-6);
         assert!((titlebar_alpha(true, 40) - 0.70).abs() < 1e-6);
         assert!((titlebar_alpha(true, 95) - 0.975).abs() < 1e-6);
+    }
+
+    #[test]
+    fn settings_cards_scale_their_alpha_with_the_opacity_slider() {
+        assert_eq!(settings_card_alpha(false, 70), 1.0);
+        assert!((settings_card_alpha(true, 70) - 0.385).abs() < 1e-6);
+        assert!((settings_card_alpha(true, 0) - 0.18).abs() < 1e-6);
+        assert!((settings_card_alpha(true, 100) - 0.55).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cell_background_alpha_covers_the_three_blur_modes() {
+        assert_eq!(cell_background_alpha(false, false, 70), 255);
+        assert_eq!(cell_background_alpha(false, true, 70), 255);
+        assert_eq!(cell_background_alpha(true, false, 70), 0);
+        assert_eq!(cell_background_alpha(true, true, 70), 179);
+        assert_eq!(cell_background_alpha(true, true, 0), 1);
+        assert_eq!(cell_background_alpha(true, true, 100), 254);
     }
 
     #[gpui_kit::test]

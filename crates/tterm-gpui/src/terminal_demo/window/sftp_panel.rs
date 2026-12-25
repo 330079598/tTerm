@@ -17,8 +17,10 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::services::AppServices;
 use tterm_ui::components::spinner::WorkingStyle;
+use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
+use crate::app_window::chrome::shell;
 use crate::locale::Locale;
 use crate::sftp_drawer::panel::{CdHook, CloseHook, OpenRemoteFileHook, SftpDrawerView, ToastHook};
 use crate::terminal_demo::injection::{InjectionPayload, InjectionScope};
@@ -147,7 +149,16 @@ impl Prototype {
         &self,
         drawer: Entity<SftpDrawerView>,
         top_edge: Option<super::split_ui::sftp_clip::TopEdgeSlot>,
+        cx: &App,
     ) -> impl IntoElement {
+        let (window_blur, window_blur_cells, opacity_percent) = {
+            let saved = self.factory.config.read(cx).config();
+            (
+                saved.window_blur,
+                saved.window_blur_cells,
+                saved.window_opacity_percent,
+            )
+        };
         let overlay = div()
             .debug_selector(|| DRAWER_OVERLAY_ID.to_string())
             .absolute()
@@ -158,6 +169,15 @@ impl Prototype {
             // The sheet covers the terminal, so a click, a wheel or a drag on
             // it belongs to the drawer and never reaches the view below.
             .occlude()
+            .when(window_blur && window_blur_cells, |overlay| {
+                // The pane underneath no longer paints a background and the
+                // terminal is masked out below the drawer, so the sheet carries the
+                // blur tint itself.
+                overlay.bg(hsla(
+                    self.ui.theme.colors.background,
+                    shell::content_alpha(true, opacity_percent),
+                ))
+            })
             .child(drawer);
         match top_edge {
             Some(slot) => {

@@ -29,6 +29,7 @@ struct Saved {
     ui_style: String,
     ui_island_gap: u8,
     window_blur: bool,
+    window_blur_cells: bool,
     window_blur_material: String,
     window_blur_radius: u8,
     window_opacity_percent: u8,
@@ -45,6 +46,7 @@ fn saved(cx: &TestAppContext, state: &Entity<ConfigState>) -> Saved {
             ui_style: config.ui_style.clone(),
             ui_island_gap: config.ui_island_gap,
             window_blur: config.window_blur,
+            window_blur_cells: config.window_blur_cells,
             window_blur_material: config.window_blur_material.clone(),
             window_blur_radius: config.window_blur_radius,
             window_opacity_percent: config.window_opacity_percent,
@@ -67,6 +69,7 @@ fn defaults() -> Saved {
         ui_style: "islands".to_string(),
         ui_island_gap: 6,
         window_blur: false,
+        window_blur_cells: true,
         window_blur_material: "acrylic".to_string(),
         window_blur_radius: 20,
         window_opacity_percent: 70,
@@ -102,6 +105,7 @@ fn every_field() -> WindowAppearanceEdit {
         ui_style: Some("classic".to_string()),
         ui_island_gap: Some(10),
         window_blur: Some(true),
+        window_blur_cells: Some(false),
         window_blur_material: Some("mica".to_string()),
         window_blur_radius: Some(30),
         window_opacity_percent: Some(60),
@@ -118,6 +122,7 @@ fn stored_values() -> WindowAppearanceEdit {
         ui_style: Some(" Islands ".to_string()),
         ui_island_gap: Some(6),
         window_blur: Some(false),
+        window_blur_cells: Some(true),
         window_blur_material: Some(" ACRYLIC ".to_string()),
         window_blur_radius: Some(20),
         window_opacity_percent: Some(70),
@@ -230,6 +235,7 @@ async fn saving_every_field_publishes_the_snapshot_and_notifies(cx: &mut TestApp
             ui_style: "classic".to_string(),
             ui_island_gap: 10,
             window_blur: true,
+            window_blur_cells: false,
             window_blur_material: "mica".to_string(),
             window_blur_radius: 30,
             window_opacity_percent: 60,
@@ -286,6 +292,7 @@ async fn an_injected_writer_receives_the_edit(cx: &mut TestAppContext) {
             ui_style: "classic".to_string(),
             ui_island_gap: 10,
             window_blur: true,
+            window_blur_cells: false,
             window_blur_material: "mica".to_string(),
             window_blur_radius: 30,
             window_opacity_percent: 60,
@@ -518,6 +525,57 @@ async fn saving_only_the_island_gap_writes_and_announces(cx: &mut TestAppContext
     let writes = writes.lock().expect("window appearance writes");
     assert_eq!(writes.len(), 1, "the island gap alone starts a write");
     assert_eq!(writes[0].ui_island_gap, Some(12));
+    assert_eq!(
+        *events.lock().expect("window appearance events"),
+        vec![WindowAppearanceChanged]
+    );
+    assert!(!save_pending(cx, &state));
+}
+
+#[gpui_kit::test]
+async fn saving_only_the_blur_cells_writes_and_announces(cx: &mut TestAppContext) {
+    let runtime = runtime();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_window_appearance_writer(
+                AppConfig::default(),
+                runtime.handle(),
+                recording_writer(Arc::clone(&writes)),
+            )
+        })
+    });
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let emitted = Arc::clone(&events);
+    let _subscription = cx.update(|app| {
+        app.subscribe(&state, move |_, event: &WindowAppearanceChanged, _| {
+            emitted
+                .lock()
+                .expect("window appearance events")
+                .push(*event);
+        })
+    });
+    cx.executor().allow_parking();
+
+    let result = save(
+        cx,
+        &state,
+        WindowAppearanceEdit {
+            window_blur_cells: Some(false),
+            ..WindowAppearanceEdit::default()
+        },
+    )
+    .await;
+
+    assert_eq!(result, Ok(()));
+    assert!(!saved(cx, &state).window_blur_cells);
+    let writes = writes.lock().expect("window appearance writes");
+    assert_eq!(
+        writes.len(),
+        1,
+        "the blur cells switch alone starts a write"
+    );
+    assert_eq!(writes[0].window_blur_cells, Some(false));
     assert_eq!(
         *events.lock().expect("window appearance events"),
         vec![WindowAppearanceChanged]

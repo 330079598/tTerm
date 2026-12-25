@@ -10,6 +10,7 @@
 //! frame. A frame comes from output ([`TerminalView::notify_output`]) or
 //! a blink timer, and nothing at all otherwise, so an idle terminal draws no frames.
 
+mod background;
 mod blink;
 mod cache;
 mod clipboard;

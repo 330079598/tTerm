@@ -32,6 +32,8 @@ translation_keys! {
     WINDOW_BLUR_RADIUS_DESC => "settings.windowBlurRadiusDesc",
     WINDOW_OPACITY => "settings.windowOpacity",
     WINDOW_OPACITY_DESC => "settings.windowOpacityDesc",
+    WINDOW_BLUR_CELLS => "settings.windowBlurCells",
+    WINDOW_BLUR_CELLS_DESC => "settings.windowBlurCellsDesc",
     // How the panes of a split tab look.
     PANES => "settings.panes",
     PANES_DESC => "settings.panesDesc",

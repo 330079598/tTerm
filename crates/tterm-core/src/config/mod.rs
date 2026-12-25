@@ -342,6 +342,10 @@ pub struct AppConfig {
         deserialize_with = "deserialize::deserialize_window_opacity_percent"
     )]
     pub window_opacity_percent: u8,
+    /// Whether explicit cell backgrounds painted by TUI programs follow the
+    /// window opacity when blur is enabled.
+    #[serde(default = "defaults::default_window_blur_cells")]
+    pub window_blur_cells: bool,
     /// Windows backdrop: "acrylic" blurs what is behind the window, "mica"
     /// tints it with the desktop wallpaper (Windows 11).
     #[serde(default = "defaults::default_window_blur_material")]

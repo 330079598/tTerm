@@ -26,6 +26,7 @@ use tterm_ui::tokens::gpui::hsla;
 
 use super::state::MonitorStatus;
 use super::{ServerMonitorView, rounded_percent, severity_color};
+use crate::app_window::chrome::shell;
 
 /// The bar's own debug selector.
 pub const BAR_ID: &str = "server-monitor-bar";
@@ -76,6 +77,13 @@ impl ServerMonitorBar<'_> {
             return div().into_any_element();
         }
         let colors = view.theme.colors;
+        let background_alpha = if !view.window_blur {
+            1.0
+        } else if view.window_blur_cells {
+            shell::titlebar_alpha(true, view.window_opacity_percent)
+        } else {
+            0.45
+        };
         div()
             .id(BAR_ID)
             .debug_selector(|| BAR_ID.to_string())
@@ -87,10 +95,7 @@ impl ServerMonitorBar<'_> {
             .max_h(px(26.0))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 0.72))
-            .bg(hsla(
-                colors.titlebar,
-                if view.window_blur { 0.45 } else { 1.0 },
-            ))
+            .bg(hsla(colors.titlebar, background_alpha))
             .text_size(px(11.0))
             .line_height(px(11.0))
             .text_color(hsla(colors.muted_foreground, 1.0))

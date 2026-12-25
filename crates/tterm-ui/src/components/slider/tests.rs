@@ -66,8 +66,13 @@ fn track_bounds(visual: &mut VisualTestContext) -> Bounds<Pixels> {
         .expect("the track should be laid out")
 }
 
+/// A point on the painted rail, which is inset by half a thumb at each end.
 fn track_point(bounds: Bounds<Pixels>, ratio: f32, y_offset: f32) -> Point<Pixels> {
-    let x = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * ratio;
+    let width = f32::from(bounds.size.width);
+    let inset = (THUMB_SIZE / 2.0).min(width / 2.0);
+    let rail_left = f32::from(bounds.origin.x) + inset;
+    let rail_width = (width - 2.0 * inset).max(1.0);
+    let x = rail_left + rail_width * ratio;
     let y = f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0 + y_offset;
     point(px(x), px(y))
 }
@@ -236,6 +241,198 @@ fn dragging_the_track_emits_steps_and_clamps_outside_bounds(cx: &mut TestAppCont
     draw(visual);
     assert_eq!(changes.borrow().len(), emitted);
     assert_eq!(changes.borrow().as_slice(), &[110, 140, 170, 200, 80]);
+}
+
+#[gpui_kit::test]
+fn the_max_thumb_can_be_grabbed_again_after_release(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let recorded = changes.clone();
+    let (_, visual) = cx.add_window_view(move |_, _| Probe {
+        changes: recorded,
+        disabled: false,
+    });
+    draw(visual);
+    let track = track_bounds(visual);
+
+    // Drag past the right edge so the slider clamps to its maximum and release.
+    visual.simulate_mouse_down(
+        track_point(track, 0.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_move(
+        track_point(track, 1.5, 0.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_up(
+        track_point(track, 1.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().last().copied(), Some(200));
+
+    // The thumb centre is fully inside the track, so pressing it starts a drag.
+    visual.simulate_mouse_down(
+        track_point(track, 1.0, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_move(
+        track_point(track, 0.5, 0.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().last().copied(), Some(140));
+    visual.simulate_mouse_up(
+        track_point(track, 0.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+
+    // Pressing 4 px right of the maximum thumb centre still lands inside the
+    // track bounds, so a fresh drag can move it back left.
+    visual.simulate_mouse_down(
+        track_point(track, 0.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_move(
+        track_point(track, 1.5, 0.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_up(
+        track_point(track, 1.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    let max_thumb = track_point(track, 1.0, 0.0);
+    visual.simulate_mouse_down(
+        point(max_thumb.x + px(4.0), max_thumb.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_move(
+        track_point(track, 0.25, 0.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().last().copied(), Some(110));
+    visual.simulate_mouse_up(
+        track_point(track, 0.25, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+}
+
+#[gpui_kit::test]
+fn the_min_thumb_can_be_grabbed_again_after_release(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let recorded = changes.clone();
+    let (_, visual) = cx.add_window_view(move |_, _| Probe {
+        changes: recorded,
+        disabled: false,
+    });
+    draw(visual);
+    let track = track_bounds(visual);
+
+    // Drag past the left edge so the slider clamps to its minimum and release.
+    visual.simulate_mouse_down(
+        track_point(track, 0.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_move(
+        track_point(track, -0.5, 0.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_up(
+        track_point(track, -0.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().last().copied(), Some(80));
+
+    // The thumb centre is fully inside the track, so pressing it starts a drag.
+    visual.simulate_mouse_down(
+        track_point(track, 0.0, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_move(
+        track_point(track, 0.5, 0.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().last().copied(), Some(140));
+    visual.simulate_mouse_up(
+        track_point(track, 0.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+
+    // Pressing 4 px left of the minimum thumb centre still lands inside the
+    // track bounds, so a fresh drag can move it back right.
+    visual.simulate_mouse_down(
+        track_point(track, 0.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_move(
+        track_point(track, -0.5, 0.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_up(
+        track_point(track, -0.5, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    let min_thumb = track_point(track, 0.0, 0.0);
+    visual.simulate_mouse_down(
+        point(min_thumb.x - px(4.0), min_thumb.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
+    visual.simulate_mouse_move(
+        track_point(track, 0.75, 0.0),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw(visual);
+    assert_eq!(changes.borrow().last().copied(), Some(170));
+    visual.simulate_mouse_up(
+        track_point(track, 0.75, 0.0),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw(visual);
 }
 
 #[gpui_kit::test]

@@ -392,6 +392,8 @@
     "windowBlurRadiusDesc": "数值越大，背景越模糊。",
     "windowOpacity": "背景不透明度",
     "windowOpacityDesc": "数值越低，透出的模糊背景越多。",
+    "windowBlurCells": "应用背景透明",
+    "windowBlurCellsDesc": "让 OpenCode、Neovim 等自带背景色的全屏 TUI 应用与 Agent 也透出窗口模糊效果。",
     "resetScale": "恢复默认",
     "about": "关于 tTerm",
     "secretStorage": "密钥存储",

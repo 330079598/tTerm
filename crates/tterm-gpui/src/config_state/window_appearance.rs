@@ -149,6 +149,7 @@ fn window_appearance_fields_changed(before: &AppConfig, after: &AppConfig) -> bo
         || before.ui_style != after.ui_style
         || before.ui_island_gap != after.ui_island_gap
         || before.window_blur != after.window_blur
+        || before.window_blur_cells != after.window_blur_cells
         || before.window_blur_material != after.window_blur_material
         || before.window_blur_radius != after.window_blur_radius
         || before.window_opacity_percent != after.window_opacity_percent

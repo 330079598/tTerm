@@ -10,11 +10,12 @@ use gpui_kit::{Div, Styled, div, px};
 /// `CardContent` do in React.
 pub fn card(theme: Theme) -> Div {
     let colors = theme.colors;
+    let alpha = theme.card_alpha();
     div()
         .rounded(px(12.0))
         .border(px(1.0))
-        .border_color(hsla(colors.border, 1.0))
-        .bg(hsla(colors.card, 1.0))
+        .border_color(hsla(colors.border, if alpha < 1.0 { 0.55 } else { 1.0 }))
+        .bg(hsla(colors.card, alpha))
         .text_color(hsla(colors.card_foreground, 1.0))
 }
 
@@ -29,6 +30,6 @@ pub fn card_row_surface(theme: Theme) -> Div {
         .rounded(px(12.0))
         .border(px(1.0))
         .border_color(hsla(colors.border, 0.5))
-        .bg(hsla(colors.card, 1.0))
+        .bg(hsla(colors.card, theme.card_alpha()))
         .p(px(16.0))
 }

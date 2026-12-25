@@ -58,6 +58,15 @@ fn simulated_keystrokes_update_the_editable_state(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn a_glass_card_keeps_the_field_fill_translucent() {
+    assert_eq!(field_fill(DARK).a, 1.0);
+    let dark_glass = field_fill(DARK.with_card_alpha(0.4));
+    assert!(dark_glass.a > 0.0 && dark_glass.a < 1.0);
+    let light_glass = field_fill(LIGHT.with_card_alpha(0.4));
+    assert!(light_glass.a > 0.0 && light_glass.a < 1.0);
+}
+
+#[test]
 fn a_composed_field_keeps_the_page_backdrop_in_light_mode() {
     assert_eq!(
         field_fill(LIGHT),

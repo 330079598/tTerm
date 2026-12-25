@@ -172,6 +172,8 @@ struct PaneLook {
     background_alpha: f32,
     /// Whether the panes sit over the system blur.
     window_blur: bool,
+    /// Whether each view paints its own background at the saved opacity.
+    window_blur_cells: bool,
     /// How much a pane without the keyboard fades toward the background.
     dim_percent: u8,
     /// The saved islands gap, which sizes split gaps and corner radii.
@@ -234,10 +236,11 @@ impl Prototype {
 
     /// The look every pane of this window shares for the frame being drawn.
     fn pane_look(&self, cx: &App) -> PaneLook {
-        let (window_blur, opacity_percent, dim_percent, island_gap) = {
+        let (window_blur, window_blur_cells, opacity_percent, dim_percent, island_gap) = {
             let config = self.factory.config.read(cx).config();
             (
                 config.window_blur,
+                config.window_blur_cells,
                 config.window_opacity_percent,
                 config.panes.dim_inactive_percent,
                 config.ui_island_gap,
@@ -248,6 +251,7 @@ impl Prototype {
             split: self.is_split_workspace(),
             background_alpha: shell::content_alpha(window_blur, opacity_percent),
             window_blur,
+            window_blur_cells,
             dim_percent,
             island_gap: f32::from(island_gap),
         }
@@ -361,6 +365,34 @@ impl Prototype {
         overlays
     }
 
+    /// Gives a split tile its own card background and rounded corners.
+    ///
+    /// With the cell background switch on, the view inside paints its own
+    /// background at the saved opacity, so the tile adds no second layer over
+    /// the blur.
+    fn split_pane_frame(
+        &self,
+        mut pane: Div,
+        saved: &tterm_core::workspace::tab::Tab,
+        look: PaneLook,
+        cx: &App,
+    ) -> Div {
+        if !(look.split && (look.islands || look.window_blur)) {
+            return pane;
+        }
+        if !(look.window_blur && look.window_blur_cells) {
+            let palette = self.tab_palette(saved, cx);
+            pane = pane.bg(terminal_background_hsla(
+                palette.background,
+                look.background_alpha,
+            ));
+        }
+        if look.islands {
+            pane = pane.rounded(px(shell::island_corner_radius(look.island_gap)));
+        }
+        pane
+    }
+
     fn render_pane(
         &self,
         tab_id: usize,
@@ -423,7 +455,7 @@ impl Prototype {
         if drawer_open && let Some(drawer) = self.ui.sftp_drawer.clone() {
             surface = surface
                 .child(self.sftp_peek_backdrop(tab_id, cx))
-                .child(self.sftp_drawer_overlay(drawer, clip_slot.clone()));
+                .child(self.sftp_drawer_overlay(drawer, clip_slot.clone(), cx));
         }
         // The terminal keeps the whole stage, while the strip and the overlays
         // float above it.
@@ -438,19 +470,7 @@ impl Prototype {
             .min_w_0()
             .min_h_0()
             .overflow_hidden();
-        if frame.look.split && (frame.look.islands || frame.look.window_blur) {
-            // A tile of a split workspace paints its own connection palette
-            // once, so the islands ground or the system blur shows through
-            // the gaps without a double tint.
-            let palette = self.tab_palette(&tab.saved, cx);
-            pane = pane.bg(terminal_background_hsla(
-                palette.background,
-                frame.look.background_alpha,
-            ));
-            if frame.look.islands {
-                pane = pane.rounded(px(shell::island_corner_radius(frame.look.island_gap)));
-            }
-        }
+        pane = self.split_pane_frame(pane, &tab.saved, frame.look, cx);
         pane = pane
             .children(tab.serial_bar.clone())
             .children(self.broadcast_source_controls(tab_id, cx))

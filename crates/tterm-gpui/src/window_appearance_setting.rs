@@ -60,6 +60,8 @@ pub(crate) const WINDOW_BLUR_RADIUS_SLIDER_ID: &str =
     "settings-appearance-window-blur-radius-slider";
 pub(crate) const WINDOW_OPACITY_ROW_ID: &str = "settings-appearance-window-opacity";
 pub(crate) const WINDOW_OPACITY_SLIDER_ID: &str = "settings-appearance-window-opacity-slider";
+pub(crate) const WINDOW_BLUR_CELLS_ROW_ID: &str = "settings-appearance-window-blur-cells";
+pub(crate) const WINDOW_BLUR_CELLS_SWITCH_ID: &str = "settings-appearance-window-blur-cells-switch";
 /// The banner that shows a refused write above the groups.
 pub(crate) const ERROR_ID: &str = "settings-window-appearance-error";
 
@@ -96,6 +98,8 @@ struct WindowAppearanceValues {
     window_blur_radius: u8,
     /// The opacity of the theme tint over the blur in percent.
     window_opacity_percent: u8,
+    /// Whether the views paint their own backgrounds at the saved opacity.
+    window_blur_cells: bool,
 }
 
 impl From<&AppConfig> for WindowAppearanceValues {
@@ -108,6 +112,7 @@ impl From<&AppConfig> for WindowAppearanceValues {
             window_blur_material: config.window_blur_material.clone(),
             window_blur_radius: config.window_blur_radius,
             window_opacity_percent: config.window_opacity_percent,
+            window_blur_cells: config.window_blur_cells,
         }
     }
 }
@@ -258,6 +263,21 @@ impl WindowAppearanceSetting {
         );
     }
 
+    /// Saves whether the views paint their own backgrounds at the saved
+    /// opacity.
+    fn set_window_blur_cells(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.values(cx).window_blur_cells == enabled {
+            return;
+        }
+        self.save(
+            WindowAppearanceEdit {
+                window_blur_cells: Some(enabled),
+                ..WindowAppearanceEdit::default()
+            },
+            cx,
+        );
+    }
+
     /// Saves the opacity the slider reports.
     fn set_window_opacity(&mut self, percent: i32, cx: &mut Context<Self>) {
         let saved = self.values(cx).window_opacity_percent;
@@ -362,6 +382,9 @@ fn apply_edit_to_values(values: &mut WindowAppearanceValues, edit: &WindowAppear
     if let Some(opacity) = edit.window_opacity_percent {
         values.window_opacity_percent = opacity;
     }
+    if let Some(cells) = edit.window_blur_cells {
+        values.window_blur_cells = cells;
+    }
 }
 
 /// Coalesces `next` into `base`, keeping the latest value of every field.
@@ -386,6 +409,9 @@ fn merge_edit(mut base: WindowAppearanceEdit, next: WindowAppearanceEdit) -> Win
     }
     if next.window_opacity_percent.is_some() {
         base.window_opacity_percent = next.window_opacity_percent;
+    }
+    if next.window_blur_cells.is_some() {
+        base.window_blur_cells = next.window_blur_cells;
     }
     if next.pane_show_headers.is_some() {
         base.pane_show_headers = next.pane_show_headers;

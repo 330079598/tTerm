@@ -284,6 +284,21 @@ fn window_blur_config_is_clamped() {
 }
 
 #[test]
+fn window_blur_cells_defaults_to_true_and_round_trips() {
+    let missing: AppConfig = serde_json::from_str(r#"{"theme":"default"}"#).unwrap();
+    assert!(missing.window_blur_cells);
+    assert!(AppConfig::default().window_blur_cells);
+
+    let disabled: AppConfig =
+        serde_json::from_str(r#"{"theme":"default","window_blur_cells":false}"#).unwrap();
+    assert!(!disabled.window_blur_cells);
+
+    let serialized = serde_json::to_string(&disabled).unwrap();
+    let reparsed: AppConfig = serde_json::from_str(&serialized).unwrap();
+    assert!(!reparsed.window_blur_cells);
+}
+
+#[test]
 fn ui_island_gap_defaults_to_six_and_clamps_on_deserialize() {
     let parse = |value: &str| -> AppConfig {
         serde_json::from_str(&format!(r#"{{"theme":"default","ui_island_gap":{value}}}"#)).unwrap()

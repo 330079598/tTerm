@@ -7,6 +7,7 @@ use tterm_terminal::grid::GridSize;
 use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal::snapshot::Snapshot;
 
+use super::background::{is_translucent, padding_bounds};
 use super::font::CellGeometry;
 use super::highlight::VisibleHighlights;
 use super::link::VisibleLink;
@@ -115,8 +116,6 @@ impl PreparedFrame {
                 hovered_link,
                 smooth,
             } => {
-                // The padding shows the terminal background, not empty window color.
-                window.paint_quad(gpui_kit::fill(bounds, hsla(data.palette.background)));
                 let grid = data.grid();
                 let rows_bounds = Bounds {
                     origin: *origin,
@@ -125,6 +124,16 @@ impl PreparedFrame {
                         gpui_kit::px(grid.screen_lines as f32 * data.metrics.cell_height),
                     ),
                 };
+                if is_translucent(data.palette.background) {
+                    // Each row paints its own background once, so the padding
+                    // must only cover the area outside the grid rows.
+                    for padding in padding_bounds(bounds, rows_bounds) {
+                        window.paint_quad(gpui_kit::fill(padding, hsla(data.palette.background)));
+                    }
+                } else {
+                    // The padding shows the terminal background, not empty window color.
+                    window.paint_quad(gpui_kit::fill(bounds, hsla(data.palette.background)));
+                }
                 let row_mask = ContentMask {
                     bounds: if smooth.is_some() {
                         rows_bounds

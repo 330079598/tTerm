@@ -160,6 +160,11 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
         keys::window_appearance::WINDOW_OPACITY,
         Some(keys::window_appearance::WINDOW_OPACITY_DESC),
     ),
+    (
+        APPEARANCE_PAGE_VALUE,
+        keys::window_appearance::WINDOW_BLUR_CELLS,
+        Some(keys::window_appearance::WINDOW_BLUR_CELLS_DESC),
+    ),
     (APPEARANCE_PAGE_VALUE, keys::tab_appearance::TAB_WIDTH, None),
     (
         APPEARANCE_PAGE_VALUE,

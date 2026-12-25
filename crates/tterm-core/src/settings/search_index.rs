@@ -262,6 +262,10 @@ pub const SETTINGS_SEARCH_INDEX: [SettingsPageIndex; 14] = [
                 description: Some("settings.windowOpacityDesc"),
             },
             SettingsSearchEntry {
+                title: "settings.windowBlurCells",
+                description: Some("settings.windowBlurCellsDesc"),
+            },
+            SettingsSearchEntry {
                 title: "settings.tabWidth",
                 description: None,
             },

@@ -401,6 +401,8 @@
     "windowBlurRadiusDesc": "Higher values blur the background more.",
     "windowOpacity": "Background opacity",
     "windowOpacityDesc": "Lower values let more of the blurred background show through.",
+    "windowBlurCells": "Apply opacity to app backgrounds",
+    "windowBlurCellsDesc": "Let full-screen TUI apps and agents like OpenCode or Neovim show the window blur through their own background colors.",
     "resetScale": "Reset",
     "about": "About tTerm",
     "secretStorage": "Secret Storage",

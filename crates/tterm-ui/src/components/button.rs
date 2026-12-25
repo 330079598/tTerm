@@ -133,19 +133,39 @@ pub fn style(variant: Variant, size: ButtonSize, state: ButtonState, theme: Them
     }
 }
 
+/// The fill an `Outline` button paints.
+///
+/// Opaque themes composite the translucent variant over the page background,
+/// which keeps the 1 px border crisp. A glass theme keeps the fill
+/// translucent at the card alpha so the button does not turn into a solid
+/// block on a card.
+fn outline_fill(computed: ButtonStyle, theme: Theme, hovered: bool) -> Hsla {
+    let card_alpha = theme.card_alpha();
+    if card_alpha >= 1.0 {
+        return css_backdrop_color(
+            computed.background,
+            computed.background_alpha,
+            theme.colors.background,
+        );
+    }
+    let alpha = if theme.uses_dark_variant() {
+        computed.background_alpha * card_alpha
+    } else if hovered {
+        (card_alpha + 0.08).min(1.0)
+    } else {
+        card_alpha
+    };
+    css_color(computed.background, alpha)
+}
+
 /// The fill a button's own hover overlay paints, if its variant fills at all.
 ///
-/// `Link` only underlines its label. `Outline` composites its translucent
-/// accent over the page background, which keeps the 1 px border crisp; the
-/// other variants paint their hover fill directly.
+/// `Link` only underlines its label. `Outline` uses the variant fill, while
+/// the other variants paint their hover fill directly.
 fn hover_background(variant: Variant, hovered: ButtonStyle, theme: Theme) -> Option<Hsla> {
     match variant {
         Variant::Link => None,
-        Variant::Outline => Some(css_backdrop_color(
-            hovered.background,
-            hovered.background_alpha,
-            theme.colors.background,
-        )),
+        Variant::Outline => Some(outline_fill(hovered, theme, true)),
         _ => Some(css_color(hovered.background, hovered.background_alpha)),
     }
 }
@@ -193,11 +213,7 @@ pub fn button(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let computed = style(variant, size, state, theme);
     let background = if variant == Variant::Outline {
-        css_backdrop_color(
-            computed.background,
-            computed.background_alpha,
-            theme.colors.background,
-        )
+        outline_fill(computed, theme, state.hovered)
     } else {
         css_color(computed.background, computed.background_alpha)
     };

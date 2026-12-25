@@ -88,7 +88,12 @@ pub(super) fn failed(
     if is_connection && let Some(hint) = tab.press_any_key_hint.as_deref() {
         terminal.write(format!("\x1b[36m{hint}\x1b[0m").as_bytes());
     }
-    let view_palette = ResolvedTheme::view_palette(&palette, config.window_blur);
+    let view_palette = ResolvedTheme::view_palette(
+        &palette,
+        config.window_blur,
+        config.window_blur_cells,
+        config.window_opacity_percent,
+    );
     let view = cx.new(|cx| {
         TerminalView::new(
             cx,

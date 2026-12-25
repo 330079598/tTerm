@@ -65,6 +65,7 @@ const rust = (tokens) => {
 pub const ${constant(theme.name)}: Theme = Theme {
     id: "${theme.name}",
     dark: ${theme.selector !== '[data-theme="light"]'},
+    card_alpha: 1.0,
     colors: Colors {
 ${fields.join("\n")}
     },

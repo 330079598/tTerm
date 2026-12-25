@@ -117,12 +117,18 @@ pub fn settings_row(spec: SettingsRowSpec) -> Stateful<Div> {
     let (title_size, title_line) = typography.sm();
     let (body_size, _) = typography.xs();
     let muted = hsla(colors.muted_foreground, 1.0);
+    // Opaque themes keep `border-transparent` so the row still shows the
+    // card behind it; a glass row keeps a soft border to hold its edge over a
+    // blurred wallpaper.
+    let border = if theme.card_alpha() < 1.0 {
+        hsla(colors.border, 0.45)
+    } else {
+        transparent_black()
+    };
     card(theme)
         .id(id)
         .debug_selector(move || id.to_string())
-        // `border-transparent` keeps the card's border width but paints none
-        // of it, and `p-4` replaces the card's default padding.
-        .border_color(transparent_black())
+        .border_color(border)
         .p(px(16.0))
         .child(
             div()

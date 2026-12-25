@@ -46,6 +46,10 @@ pub(super) fn default_window_opacity_percent() -> u8 {
     70
 }
 
+pub(super) fn default_window_blur_cells() -> bool {
+    true
+}
+
 pub(super) fn default_cursor_style() -> String {
     "block".to_string()
 }
@@ -343,6 +347,7 @@ impl Default for AppConfig {
             window_blur_radius: default_window_blur_radius(),
             window_opacity_percent: default_window_opacity_percent(),
             window_blur_material: default_window_blur_material(),
+            window_blur_cells: default_window_blur_cells(),
             ui_style: "islands".to_string(),
             ui_island_gap: default_ui_island_gap(),
             close_behavior: default_close_behavior(),

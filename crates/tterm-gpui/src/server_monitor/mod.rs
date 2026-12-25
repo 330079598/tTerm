@@ -264,6 +264,8 @@ pub struct ServerMonitorView {
     pub(super) theme: Theme,
     /// Whether the window blurs behind the pane, so child surfaces soften.
     pub(super) window_blur: bool,
+    /// Whether the view paints its own background at the saved opacity.
+    pub(super) window_blur_cells: bool,
     /// The saved content opacity, used by child surfaces over the blur.
     pub(super) window_opacity_percent: u8,
     /// Where samples and releases go.
@@ -325,6 +327,7 @@ impl ServerMonitorView {
             config,
             theme,
             window_blur: false,
+            window_blur_cells: true,
             window_opacity_percent: 100,
             backend,
             state: MonitorState::new(interval_ms),
@@ -474,17 +477,22 @@ impl ServerMonitorView {
         cx.notify();
     }
 
-    /// Applies the window's saved blur and content opacity to the surfaces.
+    /// Applies the window's saved blur, cell background switch and opacity.
     pub fn set_window_appearance(
         &mut self,
         window_blur: bool,
+        window_blur_cells: bool,
         opacity_percent: u8,
         cx: &mut Context<Self>,
     ) {
-        if self.window_blur == window_blur && self.window_opacity_percent == opacity_percent {
+        if self.window_blur == window_blur
+            && self.window_blur_cells == window_blur_cells
+            && self.window_opacity_percent == opacity_percent
+        {
             return;
         }
         self.window_blur = window_blur;
+        self.window_blur_cells = window_blur_cells;
         self.window_opacity_percent = opacity_percent;
         cx.notify();
     }

@@ -474,3 +474,38 @@ fn rapid_island_gap_and_opacity_drags_coalesce_and_preview_live(cx: &mut TestApp
     assert_eq!(edits[1].ui_island_gap, Some(9));
     assert_eq!(edits[1].window_opacity_percent, Some(75));
 }
+
+#[gpui_kit::test]
+fn the_blur_cells_switch_follows_the_blur_and_saves_its_choice(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    setting.update(cx, |setting, cx| setting.set_platform(Platform::MacOs, cx));
+    let visual = show(cx, setting.clone());
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(900.0), gpui_kit::px(2000.0)));
+
+    render(visual);
+    assert!(
+        visual.debug_bounds(WINDOW_BLUR_CELLS_ROW_ID).is_none(),
+        "the cell background switch waits for the blur switch"
+    );
+
+    click_and_wait(visual, &setting, WINDOW_BLUR_SWITCH_ID);
+    render(visual);
+    assert!(visual.debug_bounds(WINDOW_BLUR_CELLS_ROW_ID).is_some());
+    assert!(visual.debug_bounds(WINDOW_BLUR_CELLS_SWITCH_ID).is_some());
+    visual.update(|_, cx| {
+        assert!(setting.read(cx).config.read(cx).config().window_blur_cells);
+    });
+
+    click_and_wait(visual, &setting, WINDOW_BLUR_CELLS_SWITCH_ID);
+    visual.update(|_, cx| {
+        assert!(!setting.read(cx).config.read(cx).config().window_blur_cells);
+    });
+    let edits = writes.lock().expect("window appearance writes");
+    assert!(
+        edits
+            .iter()
+            .any(|edit| edit.window_blur_cells == Some(false)),
+        "turning the switch off writes the saved choice"
+    );
+}

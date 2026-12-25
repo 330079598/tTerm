@@ -17,9 +17,9 @@ use crate::pane_appearance_setting::{
 };
 use crate::window_appearance_setting::{
     INTERFACE_SECTION_ID, UI_ISLAND_GAP_ROW_ID, UI_ISLAND_GAP_SLIDER_ID, UI_SCALE_RESET_ID,
-    UI_SCALE_SLIDER_ID, UI_STYLE_CLASSIC_ID, UI_STYLE_ISLANDS_ID,
+    UI_SCALE_SLIDER_ID, UI_STYLE_CLASSIC_ID, UI_STYLE_ISLANDS_ID, WINDOW_BLUR_CELLS_SWITCH_ID,
+    WINDOW_BLUR_SWITCH_ID, WINDOW_OPACITY_SLIDER_ID,
 };
-use crate::window_appearance_setting::{WINDOW_BLUR_SWITCH_ID, WINDOW_OPACITY_SLIDER_ID};
 
 /// The toast stack's container, which `tterm-ui` keeps private.
 const TOAST_VIEWPORT_ID: &str = "toast-viewport";
@@ -270,6 +270,15 @@ fn enabling_blur_makes_the_live_view_palette_transparent(cx: &mut TestAppContext
     let config = harness.config.clone();
     open_appearance_tab(&mut harness, &root);
 
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let card_alpha = root.read(cx).ui.settings_page.read(cx).theme().card_alpha();
+        assert!(
+            (card_alpha - 1.0).abs() < 1e-6,
+            "an opaque window keeps the settings cards opaque"
+        );
+    });
+
     click(harness.visual, WINDOW_BLUR_SWITCH_ID);
     wait_for_config(&mut harness, "the saved window blur", |config| {
         config.window_blur
@@ -286,8 +295,8 @@ fn enabling_blur_makes_the_live_view_palette_transparent(cx: &mut TestAppContext
         let tab = workspace.tabs.get(1).expect("the first tab exists");
         let view_palette = tab.view.read(cx).palette();
         assert_eq!(
-            view_palette.background.a, 0,
-            "the live view background becomes transparent with blur on"
+            view_palette.background.a, 179,
+            "the default cell background mode paints 70% as 179/255"
         );
         assert_eq!(
             (
@@ -300,13 +309,37 @@ fn enabling_blur_makes_the_live_view_palette_transparent(cx: &mut TestAppContext
                 opaque.background.g,
                 opaque.background.b,
             ),
-            "the transparent view background keeps the theme RGB"
+            "the translucent view background keeps the theme RGB"
         );
         let binding = tab.binding.as_ref().expect("the first tab has a binding");
         assert_eq!(
             binding.session().expect("the session is live").palette(),
             opaque,
             "the session and binding palette stay opaque for OSC replies"
+        );
+        let card_alpha = workspace.ui.settings_page.read(cx).theme().card_alpha();
+        assert!(
+            card_alpha < 1.0,
+            "the settings cards turn translucent over the window blur"
+        );
+    });
+
+    click(harness.visual, WINDOW_BLUR_CELLS_SWITCH_ID);
+    wait_for_config(&mut harness, "the cleared blur cells switch", |config| {
+        !config.window_blur_cells
+    });
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let workspace = root.read(cx);
+        let tab = workspace.tabs.get(1).expect("the first tab exists");
+        let view_palette = tab.view.read(cx).palette();
+        assert_eq!(
+            view_palette.background.a, 0,
+            "with the cell background switch off the frame paints the tint"
+        );
+        assert!(
+            workspace.ui.settings_page.read(cx).theme().card_alpha() < 1.0,
+            "the blur still makes the settings cards translucent"
         );
     });
 
@@ -324,6 +357,11 @@ fn enabling_blur_makes_the_live_view_palette_transparent(cx: &mut TestAppContext
         );
         let tab = workspace.tabs.get(1).expect("the first tab exists");
         assert_eq!(tab.view.read(cx).palette(), &resolved.terminal_palette());
+        let card_alpha = workspace.ui.settings_page.read(cx).theme().card_alpha();
+        assert!(
+            (card_alpha - 1.0).abs() < 1e-6,
+            "turning the blur off restores opaque settings cards"
+        );
     });
 
     harness.visual.update(|window, _| window.remove_window());
@@ -368,6 +406,10 @@ fn search_finds_the_new_appearance_settings_and_opens_their_page(cx: &mut TestAp
         ("Islands", "Window style"),
         ("Window style", "Window style"),
         ("Island gap", "Island gap"),
+        (
+            "Apply opacity to app backgrounds",
+            "Apply opacity to app backgrounds",
+        ),
         ("Dim inactive panes", "Dim inactive panes"),
     ] {
         click(harness.visual, settings_page::SETTINGS_SEARCH_FIELD_ID);

@@ -72,7 +72,12 @@ impl TabFactory {
         // Seed the bar's window appearance before its first frame so it does
         // not flash an opaque background over the window blur.
         monitor.update(cx, |monitor, cx| {
-            monitor.set_window_appearance(config.window_blur, config.window_opacity_percent, cx);
+            monitor.set_window_appearance(
+                config.window_blur,
+                config.window_blur_cells,
+                config.window_opacity_percent,
+                cx,
+            );
         });
         Some(monitor)
     }
@@ -286,13 +291,19 @@ impl Prototype {
     pub(super) fn set_server_monitor_window_appearance(
         &self,
         window_blur: bool,
+        window_blur_cells: bool,
         opacity_percent: u8,
         cx: &mut Context<Self>,
     ) {
         for (_, tab) in self.tabs.ordered() {
             if let Some(monitor) = &tab.server_monitor {
                 monitor.update(cx, |monitor, cx| {
-                    monitor.set_window_appearance(window_blur, opacity_percent, cx);
+                    monitor.set_window_appearance(
+                        window_blur,
+                        window_blur_cells,
+                        opacity_percent,
+                        cx,
+                    );
                 });
             }
         }

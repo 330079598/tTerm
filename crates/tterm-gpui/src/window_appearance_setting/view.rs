@@ -281,6 +281,7 @@ impl WindowAppearanceSetting {
                 rows.push(self.radius_row(values, typography, cx).into_any_element());
             }
             rows.push(self.opacity_row(values, typography, cx).into_any_element());
+            rows.push(self.blur_cells_row(values, cx).into_any_element());
         }
         settings_section(
             SettingsSectionSpec {
@@ -425,6 +426,42 @@ impl WindowAppearanceSetting {
             description: Some(self.text(cx, keys::window_appearance::WINDOW_BLUR_RADIUS_DESC)),
             icon: None,
             action: Some(div().w(px(SLIDER_WIDTH)).child(control).into_any_element()),
+            body: None,
+            theme: self.theme,
+            typography,
+        })
+    }
+
+    /// Whether views paint their own backgrounds at the saved opacity, so
+    /// full-screen TUI apps show the blur through their backgrounds.
+    fn blur_cells_row(
+        &self,
+        values: &WindowAppearanceValues,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let typography = self.typography(cx);
+        let label = self.text(cx, keys::window_appearance::WINDOW_BLUR_CELLS);
+        let entity = cx.entity().downgrade();
+        let control = switch(
+            WINDOW_BLUR_CELLS_SWITCH_ID,
+            SwitchState {
+                checked: values.window_blur_cells,
+                ..SwitchState::default()
+            },
+            self.theme,
+            move |next, _, _, app| {
+                let _ = entity.update(app, |this, cx| this.set_window_blur_cells(next, cx));
+            },
+        )
+        .flex_shrink_0()
+        .debug_selector(|| WINDOW_BLUR_CELLS_SWITCH_ID.to_string())
+        .accessibility_label(label.clone());
+        settings_row(SettingsRowSpec {
+            id: WINDOW_BLUR_CELLS_ROW_ID,
+            title: label,
+            description: Some(self.text(cx, keys::window_appearance::WINDOW_BLUR_CELLS_DESC)),
+            icon: None,
+            action: Some(control.into_any_element()),
             body: None,
             theme: self.theme,
             typography,

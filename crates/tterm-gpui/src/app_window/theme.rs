@@ -104,14 +104,27 @@ impl ResolvedTheme {
 
     /// The palette a terminal view paints with for the saved window blur.
     ///
-    /// With blur on, the view background turns transparent so the frame's
-    /// theme tint shows through, matching Tauri's `#rrggbb00`; the RGB channels
-    /// stay the theme's because cells that clear to the default background
-    /// should still see that color rather than black.
-    pub fn view_palette(palette: &TerminalPalette, window_blur: bool) -> TerminalPalette {
+    /// With blur off, the view keeps its opaque background. With blur on and
+    /// the cell background switch off, the view background turns transparent
+    /// so the frame's theme tint shows through, matching Tauri's `#rrggbb00`.
+    /// With both on, the view paints the background at the saved opacity so
+    /// the frame adds no second layer. The RGB channels stay the theme's
+    /// because cells that clear to the default background should still see
+    /// that color rather than black.
+    pub fn view_palette(
+        palette: &TerminalPalette,
+        window_blur: bool,
+        window_blur_cells: bool,
+        opacity_percent: u8,
+    ) -> TerminalPalette {
         let mut palette = palette.clone();
-        if window_blur {
-            palette.background = palette.background.with_alpha(0);
+        let alpha = crate::app_window::chrome::shell::cell_background_alpha(
+            window_blur,
+            window_blur_cells,
+            opacity_percent,
+        );
+        if alpha != 255 {
+            palette.background = palette.background.with_alpha(alpha);
         }
         palette
     }

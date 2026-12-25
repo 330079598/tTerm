@@ -7,13 +7,15 @@
 //! with the header when a split or a dialog shrinks the area.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, FontWeight, Role, Stateful, Window, div, px};
+use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::icons::icon;
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
+
+use crate::app_window::chrome::shell;
 
 use super::search;
 use super::tabs::SettingsTab;
@@ -42,6 +44,7 @@ pub(super) fn sidebar(
     cx: &mut Context<SettingsPage>,
 ) -> ScrollContainer {
     let colors = page.theme.colors;
+    let sidebar_alpha = sidebar_background_alpha(page, cx);
     // The Workspace group lists the Groups page first, then Connection and the
     // proxy page, and omits the pages this window has no services for.
     let mut workspace = Vec::new();
@@ -166,7 +169,7 @@ pub(super) fn sidebar(
         .min_h(px(0.0))
         .border_r(px(1.0))
         .border_color(hsla(colors.border, 1.0))
-        .bg(hsla(colors.muted, 0.3))
+        .bg(hsla(colors.muted, sidebar_alpha))
         .pt(px(SIDEBAR_PAD))
         .pb(px(SIDEBAR_PAD))
         .pl(px(SIDEBAR_PAD))
@@ -175,6 +178,16 @@ pub(super) fn sidebar(
         // inside a group 2px apart.
         .child(groups);
     ScrollContainer::with_vertical_scrollbar("settings-sidebar-scroll", sidebar)
+}
+
+/// The sidebar's background alpha, scaled by the saved window opacity.
+fn sidebar_background_alpha(page: &SettingsPage, cx: &App) -> f32 {
+    let saved = page.config.read(cx).config();
+    if saved.window_blur {
+        (shell::content_alpha(true, saved.window_opacity_percent) * 0.35).clamp(0.12, 0.35)
+    } else {
+        0.3
+    }
 }
 
 /// One sidebar group: the uppercase heading over the tabs it lists.
@@ -223,8 +236,15 @@ fn sidebar_tab(
     cx: &mut Context<SettingsPage>,
 ) -> Stateful<Div> {
     let colors = page.theme.colors;
-    let window_blur = page.config.read(cx).config().window_blur;
-    let selected_alpha = if window_blur { 0.65 } else { 1.0 };
+    let (window_blur, opacity_percent) = {
+        let saved = page.config.read(cx).config();
+        (saved.window_blur, saved.window_opacity_percent)
+    };
+    let selected_alpha = if window_blur {
+        (shell::content_alpha(true, opacity_percent) * 0.72).clamp(0.25, 0.72)
+    } else {
+        1.0
+    };
     let label = search::text(page.locale.read(cx), label_key);
     let label_size = typography.px(13.0);
     let label_line = typography.px(18.2);

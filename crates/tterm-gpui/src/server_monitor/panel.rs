@@ -20,6 +20,7 @@ use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::ServerMonitorView;
+use crate::app_window::chrome::shell;
 
 /// The height a panel opens at.
 pub const DEFAULT_PANEL_HEIGHT: f32 = 228.0;
@@ -131,8 +132,11 @@ impl ServerMonitorPanel<'_> {
             .max_h(px(MAX_PANEL_HEIGHT))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .when(!view.window_blur, |panel| {
-                panel.bg(hsla(colors.background, 1.0))
+            .when(!view.window_blur || view.window_blur_cells, |panel| {
+                panel.bg(hsla(
+                    colors.background,
+                    shell::content_alpha(view.window_blur, view.window_opacity_percent),
+                ))
             })
             .text_color(hsla(colors.foreground, 1.0))
             .overflow_hidden()

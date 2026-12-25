@@ -200,6 +200,24 @@ mod tests {
     }
 
     #[test]
+    fn dim_and_inverse_stay_opaque_over_a_translucent_background() {
+        let mut palette = TerminalPalette::default();
+        palette.background = palette.background.with_alpha(180);
+        let mut cell = cell();
+        cell.attributes.dim = true;
+        let resolved = ResolvedStyle::for_cell(&cell, &palette);
+        assert_eq!(resolved.text.foreground.a, 255);
+
+        cell.attributes.inverse = true;
+        let resolved = ResolvedStyle::for_cell(&cell, &palette);
+        assert_eq!(resolved.text.foreground.a, 255);
+        assert_eq!(resolved.background.a, 255);
+
+        palette.cursor_accent = None;
+        assert_eq!(block_cursor_accent(&palette).a, 255);
+    }
+
+    #[test]
     fn block_cursor_accent_falls_back_to_an_opaque_background() {
         let mut palette = TerminalPalette::default();
         palette.background = palette.background.with_alpha(0);

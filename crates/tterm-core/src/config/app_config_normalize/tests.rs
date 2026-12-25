@@ -187,6 +187,27 @@ fn ui_island_gap_defaults_to_six_and_clamps_to_its_range() {
 }
 
 #[test]
+fn window_blur_cells_defaults_to_true_and_keeps_explicit_choices() {
+    let default = normalize_config(&json!({})).unwrap();
+    assert!(default.window_blur_cells);
+
+    for (input, expected) in [
+        (None, true),
+        (Some(json!(true)), true),
+        (Some(json!(false)), false),
+        (Some(json!("false")), true),
+        (Some(json!(0)), true),
+    ] {
+        let mut value = json!({});
+        if let Some(input) = input {
+            value["window_blur_cells"] = input;
+        }
+        let config = normalize_config(&value).unwrap();
+        assert_eq!(config.window_blur_cells, expected, "{value}");
+    }
+}
+
+#[test]
 fn invalid_types_do_not_coerce_strings_to_numbers_or_booleans() {
     let config = normalize_config(&json!({
         "font_size": "18", "scrollback_lines": -1, "reconnect_max_attempts": "2",

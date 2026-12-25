@@ -19,6 +19,10 @@ use crate::tokens::theme::Theme;
 /// The callback the track reports its snapped value to.
 pub(super) type ChangeCallback = Rc<dyn Fn(i32, &mut Window, &mut App)>;
 
+/// Half the thumb diameter: the rail stops this far from either edge so the
+/// thumb stays entirely inside the track bounds at both extremes.
+const RAIL_INSET: f32 = THUMB_SIZE / 2.0;
+
 /// Everything the track needs for one render, grouped to keep constructors
 /// within the argument limit.
 pub(super) struct TrackSpec {
@@ -279,12 +283,13 @@ fn paint_track(
     emphasis: f32,
 ) {
     let colors = theme.colors;
-    let width = f32::from(bounds.size.width);
     let height = f32::from(bounds.size.height);
-    if width <= 0.0 || height <= 0.0 {
+    let Some((rail_left, rail_width)) = rail_span(bounds) else {
+        return;
+    };
+    if height <= 0.0 {
         return;
     }
-    let left = f32::from(bounds.origin.x);
     let track_top = f32::from(bounds.origin.y) + (height - TRACK_HEIGHT) / 2.0;
     let centre_y = f32::from(bounds.origin.y) + height / 2.0;
     let ratio = visual_ratio.clamp(0.0, 1.0);
@@ -292,8 +297,8 @@ fn paint_track(
     let clear = gpui_kit::transparent_black();
 
     let rail = Bounds::new(
-        point(px(left), px(track_top)),
-        size(px(width), px(TRACK_HEIGHT)),
+        point(px(rail_left), px(track_top)),
+        size(px(rail_width), px(TRACK_HEIGHT)),
     );
     window.paint_quad(quad(
         rail,
@@ -304,10 +309,10 @@ fn paint_track(
         BorderStyle::default(),
     ));
 
-    let filled = width * ratio;
+    let filled = rail_width * ratio;
     if filled > 0.0 {
         let fill = Bounds::new(
-            point(px(left), px(track_top)),
+            point(px(rail_left), px(track_top)),
             size(px(filled), px(TRACK_HEIGHT)),
         );
         window.paint_quad(quad(
@@ -320,7 +325,7 @@ fn paint_track(
         ));
     }
 
-    let thumb_x = left + filled;
+    let thumb_x = rail_left + filled;
     let emphasis = emphasis.clamp(0.0, 1.0);
     if emphasis > 0.01 {
         let diameter = THUMB_SIZE + 8.0 * emphasis;
@@ -372,14 +377,29 @@ impl TrackInteraction {
     }
 }
 
-/// The horizontal ratio under `x`, clamped to `0.0..=1.0`; `None` when the
-/// rail has no width to divide by.
-fn ratio_at(bounds: Bounds<Pixels>, x: Pixels) -> Option<f32> {
+/// The horizontal extent of the rail, inset by half the thumb at each end so
+/// the thumb never overhangs the track bounds. `None` when the track has no
+/// width to draw in.
+fn rail_span(bounds: Bounds<Pixels>) -> Option<(f32, f32)> {
     let width = f32::from(bounds.size.width);
     if width <= 0.0 {
         return None;
     }
-    let ratio = f32::from(x - bounds.origin.x) / width;
+    let left = f32::from(bounds.origin.x);
+    if width <= 2.0 * RAIL_INSET {
+        return Some((left, width));
+    }
+    let inset = RAIL_INSET.min(width / 2.0);
+    let rail_left = left + inset;
+    let rail_width = (width - 2.0 * inset).max(1.0);
+    Some((rail_left, rail_width))
+}
+
+/// The horizontal ratio under `x`, clamped to `0.0..=1.0`; `None` when the
+/// rail has no width to divide by.
+fn ratio_at(bounds: Bounds<Pixels>, x: Pixels) -> Option<f32> {
+    let (rail_left, rail_width) = rail_span(bounds)?;
+    let ratio = (f32::from(x) - rail_left) / rail_width;
     Some(ratio.clamp(0.0, 1.0))
 }
 

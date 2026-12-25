@@ -41,6 +41,7 @@ fn all_fields() -> WindowAppearanceEdit {
         window_blur_material: Some("mica".to_string()),
         window_blur_radius: Some(24),
         window_opacity_percent: Some(80),
+        window_blur_cells: Some(false),
         pane_show_headers: Some(false),
         pane_dim_inactive_percent: Some(15),
         pane_templates: Some(vec![template("ops", "Ops")]),
@@ -66,6 +67,7 @@ fn a_missing_config_gets_a_complete_first_file() {
     assert_eq!(fields["window_blur_material"].get(), r#""mica""#);
     assert_eq!(fields["window_blur_radius"].get(), "24");
     assert_eq!(fields["window_opacity_percent"].get(), "80");
+    assert_eq!(fields["window_blur_cells"].get(), "false");
     let reloaded = crate::config::load_config_at(&path).expect("reload config");
     assert_eq!(reloaded.ui_scale_percent, 110);
     assert_eq!(reloaded.ui_style, "classic");
@@ -74,6 +76,7 @@ fn a_missing_config_gets_a_complete_first_file() {
     assert_eq!(reloaded.window_blur_material, "mica");
     assert_eq!(reloaded.window_blur_radius, 24);
     assert_eq!(reloaded.window_opacity_percent, 80);
+    assert!(!reloaded.window_blur_cells);
     assert!(!reloaded.panes.show_headers);
     assert_eq!(reloaded.panes.dim_inactive_percent, 15);
     assert_eq!(reloaded.panes.templates.len(), 1);
@@ -96,6 +99,40 @@ fn saving_in_a_config_directory_writes_its_config_file() {
     assert_eq!(reloaded.window_blur_material, "mica");
     assert_eq!(reloaded.panes.templates.len(), 1);
     fs::remove_dir_all(dir).expect("remove config directory");
+}
+
+#[test]
+fn window_blur_cells_can_be_turned_off_and_back_on() {
+    let (path, _) = seeded(&AppConfig::default());
+
+    save_at(
+        &path,
+        &WindowAppearanceEdit {
+            window_blur_cells: Some(false),
+            ..WindowAppearanceEdit::default()
+        },
+    )
+    .expect("turn off blur cells");
+    assert!(
+        !crate::config::load_config_at(&path)
+            .expect("reload config")
+            .window_blur_cells
+    );
+
+    save_at(
+        &path,
+        &WindowAppearanceEdit {
+            window_blur_cells: Some(true),
+            ..WindowAppearanceEdit::default()
+        },
+    )
+    .expect("turn on blur cells");
+    assert!(
+        crate::config::load_config_at(&path)
+            .expect("reload config")
+            .window_blur_cells
+    );
+    fs::remove_file(path).expect("remove config");
 }
 
 #[test]

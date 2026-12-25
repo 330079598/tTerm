@@ -69,19 +69,25 @@ pub fn style(options: InputOptions) -> InputStyle {
     }
 }
 
-/// The opaque fill of a composed field's input surface on the theme
-/// background.
+/// The fill of a composed field's input surface.
 ///
 /// `Input` paints `bg-transparent dark:bg-input/30`, so a light theme shows
 /// the page background through the field while a dark theme tints it. A
 /// caller that composes an icon or a clear button around gpui-kit's `Input`
-/// uses this fill instead of the opacity the dark variant adds.
+/// uses this fill instead of the opacity the dark variant adds. A glass theme
+/// keeps the fill translucent so the card shows through.
 pub fn field_fill(theme: Theme) -> gpui_kit::Hsla {
     field_fill_at(theme, 1.0)
 }
 
 fn field_fill_at(theme: Theme, opacity: f32) -> gpui_kit::Hsla {
     let alpha = if theme.uses_dark_variant() { 0.3 } else { 0.0 };
+    if theme.card_alpha() < 1.0 {
+        // A glass field stays translucent over the card instead of flattening
+        // onto the page background, which would become an opaque block.
+        let glass = alpha * css_opacity(opacity) * (0.4 + 0.6 * theme.card_alpha());
+        return hsla(theme.colors.input, glass.clamp(0.12, 0.65));
+    }
     css_backdrop_color(
         theme.colors.input,
         alpha * css_opacity(opacity),

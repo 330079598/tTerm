@@ -193,8 +193,13 @@ impl TabFactory {
     /// The palette a terminal view paints with: the tab's palette with a
     /// transparent background when the saved window blur is on.
     pub(super) fn view_palette(&self, palette: &TerminalPalette, cx: &App) -> TerminalPalette {
-        let window_blur = self.config.read(cx).config().window_blur;
-        ResolvedTheme::view_palette(palette, window_blur)
+        let saved = self.config.read(cx).config();
+        ResolvedTheme::view_palette(
+            palette,
+            saved.window_blur,
+            saved.window_blur_cells,
+            saved.window_opacity_percent,
+        )
     }
 }
 
@@ -420,9 +425,12 @@ impl Prototype {
         self.ui.theme = resolved.ui;
         self.ui.background = resolved.background();
         let ui_theme = resolved.ui;
+        let saved = self.factory.config.read(cx).config();
+        let settings_theme =
+            blurred_settings_theme(ui_theme, saved.window_blur, saved.window_opacity_percent);
         tterm_ui::sync_toolkit_theme(ui_theme, cx);
         self.ui.settings_page.update(cx, |page, cx| {
-            page.set_theme(ui_theme, cx);
+            page.set_theme(settings_theme, cx);
             page.set_terminal_palette(resolved.terminal_palette(), cx);
         });
         self.ui
@@ -498,14 +506,21 @@ impl Prototype {
     /// Paints one resolved palette on every tab, keeping each session and
     /// binding palette opaque for OSC replies while the view follows the blur.
     fn apply_tab_palettes(&mut self, resolved: &ResolvedTheme, cx: &mut Context<Self>) {
-        let (custom_themes, window_blur) = {
-            let config = self.factory.config.read(cx);
-            (config.custom_themes().to_vec(), config.config().window_blur)
-        };
+        let config = self.factory.config.read(cx);
+        let custom_themes = config.custom_themes().to_vec();
+        let saved = config.config();
+        let window_blur = saved.window_blur;
+        let window_blur_cells = saved.window_blur_cells;
+        let opacity_percent = saved.window_opacity_percent;
         let ui_theme = resolved.ui;
         for (_, tab) in self.tabs.ordered() {
             let palette = resolved.palette_for_tab(&tab.saved, &custom_themes);
-            let view_palette = ResolvedTheme::view_palette(&palette, window_blur);
+            let view_palette = ResolvedTheme::view_palette(
+                &palette,
+                window_blur,
+                window_blur_cells,
+                opacity_percent,
+            );
             tab.view
                 .update(cx, |view, cx| view.set_palette(view_palette, cx));
             if let Some(binding) = &tab.binding {
@@ -568,6 +583,7 @@ impl Prototype {
             scale,
             max_visible,
             window_blur,
+            window_blur_cells,
             opacity_percent,
             blur_radius,
             material,
@@ -583,11 +599,16 @@ impl Prototype {
                 saved.ui_scale_percent,
                 usize::from(saved.toast_max_visible),
                 saved.window_blur,
+                saved.window_blur_cells,
                 saved.window_opacity_percent,
                 saved.window_blur_radius,
                 saved.window_blur_material.clone(),
             )
         };
+        let settings_theme = blurred_settings_theme(theme, window_blur, opacity_percent);
+        self.ui.settings_page.update(cx, |page, cx| {
+            page.set_theme(settings_theme, cx);
+        });
         if self.window_background != Some(appearance) {
             window.set_background_appearance(appearance);
             self.window_background = Some(appearance);
@@ -610,7 +631,12 @@ impl Prototype {
                 drawer.set_window_appearance(window_blur, opacity_percent, cx);
             });
         }
-        self.set_server_monitor_window_appearance(window_blur, opacity_percent, cx);
+        self.set_server_monitor_window_appearance(
+            window_blur,
+            window_blur_cells,
+            opacity_percent,
+            cx,
+        );
         self.ui.command_tools.composer.update(cx, |composer, cx| {
             composer.set_window_appearance(window_blur, opacity_percent, cx);
         });
@@ -620,10 +646,11 @@ impl Prototype {
     /// The tints and shape of the window frame for the saved look.
     pub(super) fn frame_surface(&self, cx: &App) -> shell::FrameSurface {
         self.drag_layout.island_holes.borrow_mut().take();
-        let (window_blur, opacity_percent, island_gap) = {
+        let (window_blur, window_blur_cells, opacity_percent, island_gap) = {
             let saved = self.factory.config.read(cx).config();
             (
                 saved.window_blur,
+                saved.window_blur_cells,
                 saved.window_opacity_percent,
                 saved.ui_island_gap,
             )
@@ -641,8 +668,12 @@ impl Prototype {
                 && !self.remote_editor_in_front()
                 && !self.is_split_workspace();
             if shows_connection_theme {
-                let palette = self.tab_palette(&self.tabs.active().saved, cx);
-                terminal_background_hsla(palette.background, alpha)
+                if window_blur_cells {
+                    gpui_kit::transparent_black()
+                } else {
+                    let palette = self.tab_palette(&self.tabs.active().saved, cx);
+                    terminal_background_hsla(palette.background, alpha)
+                }
             } else {
                 hsla(colors.background, alpha)
             }
@@ -678,6 +709,11 @@ impl Prototype {
     pub(super) fn uses_islands(&self, cx: &App) -> bool {
         self.factory.config.read(cx).config().ui_style == "islands"
     }
+}
+
+/// The settings page theme, with the card opacity scaled by the window blur.
+fn blurred_settings_theme(theme: Theme, window_blur: bool, opacity_percent: u8) -> Theme {
+    theme.with_card_alpha(shell::settings_card_alpha(window_blur, opacity_percent))
 }
 
 /// Converts a terminal palette RGB colour to GPUI `Hsla` with an explicit alpha.

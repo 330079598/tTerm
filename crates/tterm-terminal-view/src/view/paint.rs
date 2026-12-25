@@ -9,6 +9,7 @@ use tterm_terminal::snapshot::CursorShape;
 
 use crate::glyphs::{GlyphFill, GlyphShape};
 
+use super::background;
 use super::font::CellGeometry;
 use super::highlight::{VisibleHighlightSpan, VisibleHighlights, highlight_ink};
 use super::link::{VisibleLink, VisibleLinkSpan};
@@ -93,6 +94,18 @@ fn row_uses_plain_path(
 }
 
 impl PaintContext<'_> {
+    /// Paints a row's program backgrounds and, in translucent mode, its
+    /// default-background gaps so every pixel carries the palette alpha once.
+    fn paint_row_backgrounds(&mut self, origin: Point<Pixels>, row: &RowLayout) {
+        background::paint_row_backgrounds(
+            self.window,
+            origin,
+            &self.metrics,
+            row,
+            self.palette.background,
+        );
+    }
+
     /// Whether this row has no overlays that need the per-cell path.
     fn can_paint_plain_row(&self, row_index: usize) -> bool {
         row_uses_plain_path(
@@ -126,21 +139,7 @@ impl PaintContext<'_> {
             .highlights
             .map_or(&[][..], |highlights| highlights.row(row_index));
 
-        for background in &row.backgrounds {
-            self.window.paint_quad(fill(
-                Bounds {
-                    origin: point(
-                        origin.x + px(background.start as f32 * self.metrics.cell_width),
-                        origin.y,
-                    ),
-                    size: size(
-                        px(background.len as f32 * self.metrics.cell_width),
-                        px(self.metrics.cell_height),
-                    ),
-                },
-                hsla(background.color),
-            ));
-        }
+        self.paint_row_backgrounds(origin, row);
 
         // Keyword highlights are a bottom layer: above the program's own
         // backgrounds, below the selection and the search marks.
@@ -253,21 +252,7 @@ impl PaintContext<'_> {
     /// Paints the common row path without per-glyph overlay checks.
     fn paint_plain_row(&mut self, row_index: usize, row: &RowLayout) {
         let origin = self.row_origin(row_index);
-        for background in &row.backgrounds {
-            self.window.paint_quad(fill(
-                Bounds {
-                    origin: point(
-                        origin.x + px(background.start as f32 * self.metrics.cell_width),
-                        origin.y,
-                    ),
-                    size: size(
-                        px(background.len as f32 * self.metrics.cell_width),
-                        px(self.metrics.cell_height),
-                    ),
-                },
-                hsla(background.color),
-            ));
-        }
+        self.paint_row_backgrounds(origin, row);
         for glyph in &row.glyphs {
             self.paint_glyph(origin, glyph, glyph.color);
         }
