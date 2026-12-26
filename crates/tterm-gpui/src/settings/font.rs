@@ -18,7 +18,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{EYE, SQUARE_TERMINAL, icon};
-use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::input::{InputClearButton, InputOptions, input, input_with_clear};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -40,6 +40,7 @@ use self::parsers::{is_nerd_font, parse_letter_spacing, parse_line_height, parse
 pub(crate) const SECTION_ID: &str = "settings-font";
 pub(crate) const TITLE_ID: &str = "settings-font-title";
 pub(crate) const FAMILY_INPUT_ID: &str = "settings-font-family-input";
+pub(crate) const FAMILY_CLEAR_ID: &str = "settings-font-family-clear";
 pub(crate) const SIZE_INPUT_ID: &str = "settings-font-size-input";
 pub(crate) const LINE_HEIGHT_INPUT_ID: &str = "settings-font-line-height-input";
 pub(crate) const LETTER_SPACING_INPUT_ID: &str = "settings-font-letter-spacing-input";
@@ -230,6 +231,20 @@ impl FontSetting {
                 state.select_all(window, cx);
             });
         }
+    }
+
+    /// Empties the family field, clearing its validation state, and puts the
+    /// caret back.
+    pub(super) fn clear_family(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = &self.family_input {
+            input.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.focus(window, cx);
+            });
+        }
+        self.error = None;
+        self.saved = false;
+        cx.notify();
     }
 
     /// Puts the custom size field in focus when its search result opens.

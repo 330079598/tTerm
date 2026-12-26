@@ -45,6 +45,7 @@ pub(crate) const PAGE_ADD_ID: &str = "settings-local-shells-add";
 pub(crate) const PAGE_EMPTY_ID: &str = "settings-local-shells-empty";
 pub(crate) const EDITOR_ID: &str = "settings-local-shells-editor";
 pub(crate) const PATH_INPUT_ID: &str = "settings-local-shells-path";
+pub(crate) const PATH_CLEAR_ID: &str = "settings-local-shells-path-clear";
 pub(crate) const BROWSE_ID: &str = "settings-local-shells-browse";
 pub(crate) const NAME_INPUT_ID: &str = "settings-local-shells-name";
 pub(crate) const ARGS_INPUT_ID: &str = "settings-local-shells-args";
@@ -256,6 +257,17 @@ impl LocalShellsSetting {
         if let Some(draft) = &self.editor {
             draft.path.update(cx, |state, cx| state.focus(window, cx));
         }
+    }
+
+    /// Empties the editor's program field and puts the caret back.
+    pub(super) fn clear_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(draft) = &self.editor {
+            draft.path.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.focus(window, cx);
+            });
+        }
+        cx.notify();
     }
 
     /// Refreshes the name placeholder after a language change.

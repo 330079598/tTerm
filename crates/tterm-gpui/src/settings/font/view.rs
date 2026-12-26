@@ -220,6 +220,27 @@ impl FontSetting {
 
     fn family_controls(&mut self, cx: &mut Context<Self>) -> Div {
         let theme = self.theme;
+        let family = self.family_input.as_ref().map(|state| {
+            let clear_label = self.text(cx, keys::TAB_CLEAR);
+            let filled = !state.read(cx).value().is_empty();
+            let clear = filled.then(|| InputClearButton {
+                id: FAMILY_CLEAR_ID,
+                aria_label: clear_label,
+                on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.clear_family(window, cx);
+                })),
+            });
+            input_with_clear(
+                state,
+                InputOptions {
+                    theme: Some(theme),
+                    ..InputOptions::default()
+                },
+                clear,
+            )
+            .id(FAMILY_INPUT_ID)
+            .debug_selector(|| FAMILY_INPUT_ID.to_string())
+        });
         let mut column = div()
             .flex()
             .flex_col()
@@ -230,22 +251,14 @@ impl FontSetting {
                     .font_weight(FontWeight(500.0))
                     .child(self.text(cx, keys::FONT_SETTINGS_FONT_FAMILY)),
             )
-            .child(div().mt(px(8.0)).flex().flex_col().gap(px(8.0)).when_some(
-                self.family_input.as_ref(),
-                |column, state| {
-                    column.child(
-                        input(
-                            state,
-                            InputOptions {
-                                theme: Some(theme),
-                                ..InputOptions::default()
-                            },
-                        )
-                        .id(FAMILY_INPUT_ID)
-                        .debug_selector(|| FAMILY_INPUT_ID.to_string()),
-                    )
-                },
-            ));
+            .child(
+                div()
+                    .mt(px(8.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .children(family),
+            );
         let family = self.family_value(cx);
         if self.nerd_warning(&family) {
             column = column.child(

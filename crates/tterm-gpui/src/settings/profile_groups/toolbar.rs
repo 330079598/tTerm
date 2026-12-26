@@ -7,13 +7,14 @@ use gpui_kit::{AnyElement, ClickEvent, Context, Div, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{CHECK_CHECK, PLUS, icon};
-use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::input::{InputClearButton, InputOptions, input_with_clear};
 use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{
-    ADD_GROUP_ID, NEW_GROUP_INPUT_ID, ProfileGroupsDrag, ProfileGroupsDropTarget,
-    ProfileGroupsSetting, ROOT_DROP_ID, SEARCH_CLEAR_ID, SEARCH_FIELD_ID, SELECT_MATCHES_ID,
+    ADD_GROUP_ID, NEW_GROUP_CLEAR_ID, NEW_GROUP_INPUT_ID, ProfileGroupsDrag,
+    ProfileGroupsDropTarget, ProfileGroupsSetting, ROOT_DROP_ID, SEARCH_CLEAR_ID, SEARCH_FIELD_ID,
+    SELECT_MATCHES_ID,
 };
 
 const CONTROL_HEIGHT: f32 = 32.0;
@@ -63,7 +64,15 @@ fn add_group_field(page: &ProfileGroupsSetting, cx: &mut Context<ProfileGroupsSe
     };
     let mut field = div().min_w(px(0.0)).flex_1();
     if let Some(input_state) = &page.new_group_input {
-        field = field.child(input(
+        let filled = !input_state.read(cx).value().is_empty();
+        let clear = filled.then(|| InputClearButton {
+            id: NEW_GROUP_CLEAR_ID,
+            aria_label: page.text(cx, keys::TAB_CLEAR),
+            on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.clear_new_group(window, cx);
+            })),
+        });
+        field = field.child(input_with_clear(
             input_state,
             InputOptions {
                 disabled: busy,
@@ -72,6 +81,7 @@ fn add_group_field(page: &ProfileGroupsSetting, cx: &mut Context<ProfileGroupsSe
                 height: CONTROL_HEIGHT,
                 ..InputOptions::default()
             },
+            clear,
         ));
     }
     let field = field

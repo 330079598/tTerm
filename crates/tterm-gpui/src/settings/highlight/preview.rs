@@ -6,12 +6,12 @@
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, div, px};
+use gpui_kit::{App, ClickEvent, Context, div, px};
 use tterm_core::i18n::keys;
 use tterm_terminal::keyword_highlight::{HighlightSpan, compile_highlight_set, match_highlights};
 use tterm_terminal_view::view::highlight::palette_to_highlight_palette;
 use tterm_ui::components::icons::EYE;
-use tterm_ui::components::input::{InputOptions, input as text_input};
+use tterm_ui::components::input::{InputClearButton, InputOptions, input_with_clear};
 use tterm_ui::components::settings_layout::{SettingsSectionSpec, settings_section};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -22,6 +22,7 @@ use super::color_picker::{hex_color, palette_color};
 pub(crate) const HIGHLIGHT_PREVIEW_SECTION_ID: &str = "settings-highlight-preview";
 pub(crate) const HIGHLIGHT_PREVIEW_ID: &str = "highlight-preview";
 pub(crate) const HIGHLIGHT_PREVIEW_SAMPLE_ID: &str = "highlight-preview-sample";
+pub(crate) const HIGHLIGHT_PREVIEW_SAMPLE_CLEAR_ID: &str = "highlight-preview-sample-clear";
 
 const LINE_HEIGHT: f32 = 18.0;
 
@@ -44,7 +45,7 @@ impl HighlightSetting {
         let description = self.text(cx, keys::highlight::PREVIEW_DESC);
         let children = vec![
             self.preview_box(cx).into_any_element(),
-            self.preview_sample_input(),
+            self.preview_sample_input(cx),
         ];
         let focus = self.preview_focus.clone();
         settings_section(
@@ -104,17 +105,32 @@ impl HighlightSetting {
     }
 
     /// The field the user replaces the sample with.
-    fn preview_sample_input(&self) -> gpui_kit::AnyElement {
+    fn preview_sample_input(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let Some(input) = self.preview_input.clone() else {
             return div().into_any_element();
         };
-        text_input(
+        let clear_label = self.text(cx, keys::TAB_CLEAR);
+        let filled = !input.read(cx).value().is_empty();
+        let target = input.clone();
+        let clear = filled.then(|| InputClearButton {
+            id: HIGHLIGHT_PREVIEW_SAMPLE_CLEAR_ID,
+            aria_label: clear_label,
+            on_click: Box::new(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                target.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                    state.focus(window, cx);
+                });
+                cx.notify();
+            })),
+        });
+        input_with_clear(
             &input,
             InputOptions {
                 theme: Some(self.theme),
                 height: 32.0,
                 ..InputOptions::default()
             },
+            clear,
         )
         .id(gpui_kit::ElementId::Name(
             HIGHLIGHT_PREVIEW_SAMPLE_ID.into(),

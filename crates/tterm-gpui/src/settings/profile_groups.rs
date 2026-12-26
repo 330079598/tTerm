@@ -44,6 +44,7 @@ pub(crate) use self::state::UNGROUPED_KEY;
 pub(crate) const PAGE_ID: &str = "settings-profile-groups-page";
 pub(crate) const SECTION_ID: &str = "settings-profile-groups";
 pub(crate) const NEW_GROUP_INPUT_ID: &str = "settings-profile-groups-new-name";
+pub(crate) const NEW_GROUP_CLEAR_ID: &str = "settings-profile-groups-new-clear";
 pub(crate) const ADD_GROUP_ID: &str = "settings-profile-groups-add";
 pub(crate) const SEARCH_FIELD_ID: &str = "settings-profile-groups-search";
 pub(crate) const SEARCH_CLEAR_ID: &str = "profile-groups-search-clear";
@@ -286,6 +287,17 @@ impl ProfileGroupsSetting {
             });
         }
         self.set_query(String::new(), cx);
+        cx.notify();
+    }
+
+    /// Empties the new group field and puts the caret back.
+    pub(super) fn clear_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(field) = &self.new_group_input {
+            field.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.focus(window, cx);
+            });
+        }
         cx.notify();
     }
 

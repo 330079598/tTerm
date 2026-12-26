@@ -10,7 +10,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Focusable, FontWeight, Role, SharedString, Stateful,
+    AnyElement, App, ClickEvent, Context, Div, Focusable, FontWeight, Role, SharedString, Stateful,
     Subscription, TestSupportExt as _, Window, div, px,
 };
 use tterm_core::i18n::keys;
@@ -21,6 +21,7 @@ use tterm_core::serial::history::SerialSendMode;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::LIST_CHECKS;
 use tterm_ui::components::input::caret::caret_overlay;
+use tterm_ui::components::input::{InputClearButton, clear_button};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::actions::SerialRequest;
@@ -33,6 +34,8 @@ use super::{
 
 /// The height of the send bar's fields and buttons.
 const FIELD_HEIGHT: f32 = 24.0;
+/// The send field's trailing clear button.
+pub(super) const SEND_INPUT_CLEAR_ID: &str = "serial-send-input-clear";
 /// The placeholder hex mode shows, as `SerialSendBar.tsx` does.
 const HEX_PLACEHOLDER: &str = "AA 55 01 0D";
 
@@ -532,6 +535,21 @@ impl SerialTabBar {
         let Some(input) = &self.state.input else {
             return div().into_any_element();
         };
+        let filled = !input.read(cx).value().is_empty();
+        let clear_label = self.text(cx, keys::TAB_CLEAR);
+        let clear = filled.then(|| InputClearButton {
+            id: SEND_INPUT_CLEAR_ID,
+            aria_label: clear_label,
+            on_click: Box::new(cx.listener(|bar, _: &ClickEvent, window, cx| {
+                if let Some(field) = &bar.state.input {
+                    field.update(cx, |state, cx| {
+                        state.set_value("", window, cx);
+                        state.focus(window, cx);
+                    });
+                }
+                cx.notify();
+            })),
+        });
         div()
             .id(SEND_INPUT_ID)
             .debug_selector(|| SEND_INPUT_ID.to_string())
@@ -540,6 +558,7 @@ impl SerialTabBar {
             .flex_1()
             .min_w(px(160.0))
             .items_center()
+            .gap(px(4.0))
             .h(px(FIELD_HEIGHT))
             .px(px(6.0))
             .rounded(px(4.0))
@@ -563,6 +582,9 @@ impl SerialTabBar {
                     )
                     .child(caret_overlay(input, self.theme, false)),
             )
+            .when_some(clear, |row, clear| {
+                row.child(clear_button(clear, self.theme))
+            })
             .into_any_element()
     }
 

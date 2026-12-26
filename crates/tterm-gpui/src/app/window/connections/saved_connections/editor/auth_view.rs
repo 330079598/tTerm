@@ -10,7 +10,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Role, Stateful, Window
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::input::{InputClearButton, InputOptions, input_with_clear};
 use tterm_ui::components::password_input::{PasswordOptions, password_input};
 use tterm_ui::tokens::gpui::hsla;
 
@@ -228,6 +228,27 @@ impl SavedConnectionsUi {
             ))
     }
 
+    /// Empties a path field and puts the caret back.
+    fn clear_editor_path(
+        &mut self,
+        field: EditorField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        if editor.saving {
+            return;
+        }
+        editor.field_input(field).update(cx, |state, cx| {
+            state.set_value("", window, cx);
+            state.focus(window, cx);
+        });
+        editor.error = None;
+        cx.notify();
+    }
+
     /// A path field with the button that opens the native file picker.
     fn path_field(
         &self,
@@ -241,6 +262,15 @@ impl SavedConnectionsUi {
         let theme = self.theme;
         let browse_label = self.text(cx, keys::SSH_BROWSE_KEY);
         let disabled = editor.saving;
+        let clear_label = self.text(cx, keys::TAB_CLEAR);
+        let filled = !editor.field_input(field).read(cx).value().is_empty();
+        let clear = (filled && !disabled).then(|| InputClearButton {
+            id: path_clear_id(field),
+            aria_label: clear_label,
+            on_click: Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.clear_editor_path(field, window, cx);
+            })),
+        });
         let browse = button(
             browse_id,
             browse_label.clone(),
@@ -268,12 +298,13 @@ impl SavedConnectionsUi {
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(div().flex_1().min_w_0().child(input(
+                .child(div().flex_1().min_w_0().child(input_with_clear(
                     editor.field_input(field),
                     InputOptions {
                         theme: Some(theme),
                         ..InputOptions::default()
                     },
+                    clear,
                 )))
                 .child(browse)
                 .into_any_element(),
@@ -443,6 +474,15 @@ impl SavedConnectionsUi {
             .text_color(hsla(theme.colors.secondary_foreground, 1.0))
             .text_size(px(10.0))
             .child(text)
+    }
+}
+
+/// The clear button selector of one path field.
+fn path_clear_id(field: EditorField) -> &'static str {
+    match field {
+        EditorField::KeyPath => "saved-connections-editor-key-path-clear",
+        EditorField::CertificatePath => "saved-connections-editor-certificate-path-clear",
+        _ => "saved-connections-editor-path-clear",
     }
 }
 

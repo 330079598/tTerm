@@ -560,6 +560,34 @@ fn creates_a_top_level_group_and_clears_the_field(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_new_group_clear_button_empties_the_field(cx: &mut TestAppContext) {
+    let mut harness = harness(cx, FakeBackend::new());
+    harness.wait_loaded();
+    harness.settle();
+    assert!(harness.visual.debug_bounds(NEW_GROUP_CLEAR_ID).is_none());
+
+    type_into(&mut harness, NEW_GROUP_INPUT_ID, "Prod");
+    harness.settle();
+    assert!(
+        harness.visual.debug_bounds(NEW_GROUP_CLEAR_ID).is_some(),
+        "a filled field shows its clear button"
+    );
+
+    harness.click(NEW_GROUP_CLEAR_ID);
+    harness.settle();
+    assert!(harness.read(|setting, cx| {
+        setting
+            .new_group_input
+            .as_ref()
+            .is_some_and(|field| field.read(cx).value().is_empty())
+    }));
+    assert!(
+        harness.visual.debug_bounds(NEW_GROUP_CLEAR_ID).is_none(),
+        "the clear button hides once the field is empty"
+    );
+}
+
+#[gpui_kit::test]
 fn creates_a_subgroup_and_expands_its_parent(cx: &mut TestAppContext) {
     let backend = seeded(&[group("p", "prod", None)], &[]);
     backend.lock().collapsed = vec!["p".to_owned()];

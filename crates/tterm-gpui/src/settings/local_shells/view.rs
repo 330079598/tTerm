@@ -2,7 +2,7 @@
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Entity, FontWeight, Role, Stateful, div, px};
+use gpui_kit::{App, ClickEvent, Context, Div, Entity, FontWeight, Role, Stateful, div, px};
 use tterm_core::config::local_shells::LocalShell;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
@@ -11,7 +11,7 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
     ARROW_DOWN, ARROW_UP, EYE, EYE_OFF, PLUS, TRIANGLE_ALERT, X, icon,
 };
-use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::input::{InputClearButton, InputOptions, input, input_with_clear};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -20,9 +20,9 @@ use super::path_status::EditorStatus;
 use super::{
     ARGS_INPUT_ID, BROWSE_ID, CANCEL_ID, COPY_PREFIX, DEFAULT_PREFIX, DETECTED_PREFIX, EDIT_PREFIX,
     EDITOR_ID, EDITOR_PADDING, ERROR_ID, HIDDEN_PREFIX, LocalShellsSetting, MISSING_ID,
-    MISSING_PREFIX, MOVE_DOWN_PREFIX, MOVE_UP_PREFIX, NAME_INPUT_ID, PATH_INPUT_ID, REMOVE_PREFIX,
-    ROW_PAD_Y, ROW_PREFIX, RowLabels, RowSlot, SAVE_ID, SECTION_GAP, SET_DEFAULT_PREFIX,
-    VISIBILITY_PREFIX,
+    MISSING_PREFIX, MOVE_DOWN_PREFIX, MOVE_UP_PREFIX, NAME_INPUT_ID, PATH_CLEAR_ID, PATH_INPUT_ID,
+    REMOVE_PREFIX, ROW_PAD_Y, ROW_PREFIX, RowLabels, RowSlot, SAVE_ID, SECTION_GAP,
+    SET_DEFAULT_PREFIX, VISIBILITY_PREFIX,
 };
 
 /// What one row's action buttons need besides their translated labels.
@@ -382,6 +382,7 @@ impl LocalShellsSetting {
         let path_input = draft.path.clone();
         let name_input = draft.name.clone();
         let args_input = draft.args.clone();
+        let path_clear = self.path_clear_button(cx);
         let status_line = self.status_line(cx);
         let error = self.error.clone();
         let state = ButtonState {
@@ -415,11 +416,12 @@ impl LocalShellsSetting {
                             .flex()
                             .items_end()
                             .gap(px(6.0))
-                            .child(div().min_w(px(0.0)).flex_1().child(field(
+                            .child(div().min_w(px(0.0)).flex_1().child(path_field(
                                 theme,
                                 program,
                                 PATH_INPUT_ID,
                                 &path_input,
+                                path_clear,
                             )))
                             .child(
                                 button(
@@ -503,6 +505,20 @@ impl LocalShellsSetting {
                 ),
         )
     }
+
+    /// The program field's clear button, while its text is not empty.
+    fn path_clear_button(&self, cx: &mut Context<Self>) -> Option<InputClearButton> {
+        let field = self.editor.as_ref()?.path.clone();
+        let filled = !field.read(cx).value().is_empty();
+        let aria_label = self.text(cx, keys::TAB_CLEAR);
+        filled.then(|| InputClearButton {
+            id: PATH_CLEAR_ID,
+            aria_label,
+            on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.clear_path(window, cx);
+            })),
+        })
+    }
 }
 
 fn field(theme: Theme, label: String, id: &'static str, state: &Entity<InputState>) -> Div {
@@ -523,6 +539,37 @@ fn field(theme: Theme, label: String, id: &'static str, state: &Entity<InputStat
                     theme: Some(theme),
                     ..InputOptions::default()
                 },
+            )
+            .id(id)
+            .debug_selector(move || id.to_string()),
+        )
+}
+
+fn path_field(
+    theme: Theme,
+    label: String,
+    id: &'static str,
+    state: &Entity<InputState>,
+    clear: Option<InputClearButton>,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight(500.0))
+                .child(label),
+        )
+        .child(
+            input_with_clear(
+                state,
+                InputOptions {
+                    theme: Some(theme),
+                    ..InputOptions::default()
+                },
+                clear,
             )
             .id(id)
             .debug_selector(move || id.to_string()),

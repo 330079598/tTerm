@@ -287,6 +287,38 @@ fn the_custom_size_input_matches_the_preset_height_and_alignment(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn the_family_clear_button_empties_the_family_field(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        AppConfig {
+            font_family: "Menlo, monospace".to_string(),
+            ..AppConfig::default()
+        },
+        save_echo(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    visual.simulate_resize(gpui_kit::size(px(900.0), px(1200.0)));
+    open(visual, &setting);
+    activate(visual);
+    visual.update(|window, cx| window.render_frame(cx));
+
+    assert!(
+        visual.debug_bounds(FAMILY_CLEAR_ID).is_some(),
+        "a saved family shows its clear button"
+    );
+    click(visual, FAMILY_CLEAR_ID);
+    visual.update(|_, cx| {
+        assert_eq!(setting.read(cx).family(cx), "");
+        assert_eq!(setting.read(cx).error(), None);
+        assert!(!setting.read(cx).saved());
+    });
+    assert!(
+        visual.debug_bounds(FAMILY_CLEAR_ID).is_none(),
+        "the clear button hides once the field is empty"
+    );
+}
+
+#[gpui_kit::test]
 fn the_search_clear_button_clears_the_query_and_restores_the_font_list(cx: &mut TestAppContext) {
     let (_runtime, setting) = editor(
         cx,
