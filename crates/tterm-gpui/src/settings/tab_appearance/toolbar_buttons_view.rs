@@ -6,19 +6,21 @@
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Role, Stateful, TestSupportExt as _, div, px};
+use gpui_kit::{Context, Div, EntityId, Role, Stateful, TestSupportExt as _, Window, div, px};
 use tterm_core::config::titlebar_buttons::{
     TitleBarButtonId, TitleBarButtonZone, buttons_in_zone, default_titlebar_buttons,
 };
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
-    ARROW_DOWN, ARROW_UP, CHECK, LOCK, PANELS_TOP_LEFT, ROTATE_CCW, icon,
+    ARROW_DOWN, ARROW_UP, CHECK, GRIP_VERTICAL, LOCK, PANELS_TOP_LEFT, ROTATE_CCW, icon,
 };
 use tterm_ui::components::settings_layout::{
     SettingsRowSpec, SettingsSectionSpec, settings_row, settings_section,
 };
+use tterm_ui::components::surface::shadow_lg;
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::TabAppearanceSetting;
@@ -26,7 +28,7 @@ use super::TabAppearanceValues;
 use super::toolbar_buttons::{
     TITLEBAR_BUTTONS_RESET_ID, TITLEBAR_BUTTONS_ROW_ID, TITLEBAR_BUTTONS_SECTION_ID,
     titlebar_button_checkbox_id, titlebar_button_down_id, titlebar_button_meta,
-    titlebar_button_up_id, titlebar_button_zone_id,
+    titlebar_button_row_id, titlebar_button_up_id, titlebar_button_zone_id, titlebar_zone_id,
 };
 
 /// The size of a title-bar button's visibility checkbox.
@@ -35,6 +37,51 @@ const CHECKBOX_SIZE: f32 = 16.0;
 const ROW_ICON_SIZE: f32 = 15.0;
 /// The arrow glyph size of a move control.
 const MOVE_ICON_SIZE: f32 = 14.0;
+/// The glyph size of the drag handle at the start of a row.
+const GRIP_ICON_SIZE: f32 = 14.0;
+
+/// The value a title-bar button drag carries between rows and zones.
+#[derive(Clone, Debug)]
+struct TitlebarButtonDrag {
+    owner: EntityId,
+    id: TitleBarButtonId,
+    label: String,
+    icon: &'static [u8],
+}
+
+/// The floating pill a title-bar button drag shows under the pointer.
+struct TitlebarButtonDragPreview {
+    label: String,
+    icon: &'static [u8],
+    theme: Theme,
+}
+
+impl Render for TitlebarButtonDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let colors = self.theme.colors;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(6.0))
+            .border(px(1.0))
+            .border_color(hsla(colors.border, 1.0))
+            .bg(hsla(colors.card, 0.96))
+            .text_color(hsla(colors.foreground, 1.0))
+            .text_size(px(12.0))
+            .line_height(px(16.0))
+            .font_weight(gpui_kit::FontWeight(500.0))
+            .shadow(shadow_lg())
+            .child(icon(
+                self.icon,
+                hsla(colors.muted_foreground, 1.0),
+                ROW_ICON_SIZE,
+            ))
+            .child(self.label.clone())
+    }
+}
 
 /// One button's placement in the list.
 struct ButtonRowSpec {
@@ -53,14 +100,6 @@ struct MoveButtonSpec {
     disabled: bool,
     glyph: &'static [u8],
     aria_label: String,
-}
-
-/// The debug selector of one zone's group.
-fn zone_group_id(zone: TitleBarButtonZone) -> &'static str {
-    match zone {
-        TitleBarButtonZone::AfterTabs => "settings-tab-titlebar-buttons-zone-after-tabs",
-        TitleBarButtonZone::Right => "settings-tab-titlebar-buttons-zone-right",
-    }
 }
 
 impl TabAppearanceSetting {
@@ -129,7 +168,9 @@ impl TabAppearanceSetting {
             TitleBarButtonZone::Right => keys::tab_appearance::TITLEBAR_ZONE_RIGHT,
         };
         let heading = self.text(cx, label_key);
-        let mut list = div().id(zone_group_id(zone)).flex().flex_col().gap(px(8.0));
+        let colors = self.theme.colors;
+        let zone_selector = titlebar_zone_id(zone);
+        let mut list = div().flex().flex_col().gap(px(8.0)).min_h(px(24.0));
         for (index, entry) in entries.iter().enumerate() {
             let Some(id) = TitleBarButtonId::parse(&entry.id) else {
                 continue;
@@ -144,22 +185,44 @@ impl TabAppearanceSetting {
             };
             list = list.child(self.titlebar_button_row(spec, typography, cx));
         }
-        div()
+        let mut container = div()
+            .id(zone_selector)
+            .debug_selector(move || zone_selector.to_string())
             .flex()
             .flex_col()
             .gap(px(8.0))
+            .rounded(px(6.0))
             .child(
                 div()
                     .text_size(typography.xs().0)
                     .line_height(typography.xs().1)
                     .font_weight(gpui_kit::FontWeight(600.0))
-                    .text_color(hsla(self.theme.colors.muted_foreground, 1.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
                     .child(heading),
             )
-            .child(list)
+            .child(list);
+        if !self.saving {
+            let owner = cx.entity_id();
+            container = container
+                .drag_over::<TitlebarButtonDrag>(move |style, drag, _, _| {
+                    if drag.owner == owner {
+                        style.bg(hsla(colors.primary, 0.06))
+                    } else {
+                        style
+                    }
+                })
+                .on_drop(
+                    cx.listener(move |this, drag: &TitlebarButtonDrag, _window, cx| {
+                        if drag.owner == cx.entity_id() {
+                            this.reorder_titlebar_button(drag.id, zone, None, cx);
+                        }
+                    }),
+                );
+        }
+        container
     }
 
-    /// One button card: checkbox, glyph, name, metadata and placement controls.
+    /// One button card: drag handle, checkbox, glyph, name, metadata and controls.
     fn titlebar_button_row(
         &self,
         spec: ButtonRowSpec,
@@ -169,12 +232,25 @@ impl TabAppearanceSetting {
         let colors = self.theme.colors;
         let meta = titlebar_button_meta(spec.id);
         let title = self.text(cx, meta.label);
+        let grip = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .cursor_grab()
+            .child(icon(
+                GRIP_VERTICAL,
+                hsla(colors.muted_foreground, 0.7),
+                GRIP_ICON_SIZE,
+            ));
         let checkbox = self.titlebar_button_checkbox(&spec, &title, typography, cx);
         let identity = self.titlebar_button_identity(&spec, meta.icon, &title, typography, cx);
         let controls = self.titlebar_button_controls(&spec, &title, typography, cx);
-        let row_id = format!("settings-tab-titlebar-buttons-{}-row", spec.id.as_str());
-        div()
+        let row_id = titlebar_button_row_id(spec.id);
+        let row_selector = row_id.clone();
+        let mut row = div()
             .id(row_id)
+            .debug_selector(move || row_selector.clone())
             .flex()
             .items_center()
             .gap(px(8.0))
@@ -186,9 +262,48 @@ impl TabAppearanceSetting {
             .py(px(6.0))
             .role(Role::ListItem)
             .when(!spec.visible, |row| row.opacity(0.62))
+            .child(grip)
             .child(checkbox)
             .child(identity)
-            .child(controls)
+            .child(controls);
+        if !self.saving {
+            let owner = cx.entity_id();
+            let theme = self.theme;
+            let row_zone = spec.zone;
+            let row_button = spec.id;
+            let payload = TitlebarButtonDrag {
+                owner,
+                id: row_button,
+                label: title,
+                icon: meta.icon,
+            };
+            row = row
+                .on_drag(payload, move |drag, _, _, cx| {
+                    cx.new(|_| TitlebarButtonDragPreview {
+                        label: drag.label.clone(),
+                        icon: drag.icon,
+                        theme,
+                    })
+                })
+                .drag_over::<TitlebarButtonDrag>(move |style, drag, _, _| {
+                    if drag.owner == owner && drag.id != row_button {
+                        style
+                            .border_color(hsla(colors.ring, 1.0))
+                            .bg(hsla(colors.primary, 0.08))
+                    } else {
+                        style
+                    }
+                })
+                .on_drop(
+                    cx.listener(move |this, drag: &TitlebarButtonDrag, _window, cx| {
+                        if drag.owner == cx.entity_id() {
+                            cx.stop_propagation();
+                            this.reorder_titlebar_button(drag.id, row_zone, Some(row_button), cx);
+                        }
+                    }),
+                );
+        }
+        row
     }
 
     /// The visibility checkbox, locked on for the required Settings button.

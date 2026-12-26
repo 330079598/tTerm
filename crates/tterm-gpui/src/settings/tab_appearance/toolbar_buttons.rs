@@ -62,6 +62,19 @@ pub(crate) fn titlebar_button_down_id(id: TitleBarButtonId) -> String {
     format!("settings-tab-titlebar-buttons-{}-down", id.as_str())
 }
 
+/// The debug selector of one button's draggable row.
+pub(crate) fn titlebar_button_row_id(id: TitleBarButtonId) -> String {
+    format!("settings-tab-titlebar-buttons-{}-row", id.as_str())
+}
+
+/// The debug selector of one title-bar button zone container.
+pub(crate) fn titlebar_zone_id(zone: TitleBarButtonZone) -> &'static str {
+    match zone {
+        TitleBarButtonZone::AfterTabs => "settings-tab-titlebar-buttons-zone-after-tabs",
+        TitleBarButtonZone::Right => "settings-tab-titlebar-buttons-zone-right",
+    }
+}
+
 /// The label key, glyph and keymap action of one title-bar button.
 pub(super) fn titlebar_button_meta(id: TitleBarButtonId) -> TitlebarButtonMeta {
     match id {
@@ -171,6 +184,22 @@ impl TabAppearanceSetting {
         }
         let current = self.config.read(cx).config().titlebar_buttons.clone();
         let next = titlebar_config::set_titlebar_button_zone(&current, id, zone);
+        self.save_titlebar_buttons(current, next, cx);
+    }
+
+    /// Moves one title-bar button to `target_zone`, placed relative to `target`.
+    pub(crate) fn reorder_titlebar_button(
+        &mut self,
+        dragged: TitleBarButtonId,
+        target_zone: TitleBarButtonZone,
+        target: Option<TitleBarButtonId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saving {
+            return;
+        }
+        let current = self.config.read(cx).config().titlebar_buttons.clone();
+        let next = titlebar_config::reorder_titlebar_button(&current, dragged, target_zone, target);
         self.save_titlebar_buttons(current, next, cx);
     }
 

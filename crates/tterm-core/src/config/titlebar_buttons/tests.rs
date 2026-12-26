@@ -372,3 +372,157 @@ fn move_in_zone_swaps_only_within_the_same_zone() {
         ids(&buttons_in_zone(&defaults, TitleBarButtonZone::AfterTabs))
     );
 }
+
+#[test]
+fn reorder_dragging_down_in_the_same_zone_inserts_after_the_target() {
+    let defaults = default_titlebar_buttons();
+    let adjacent = reorder_titlebar_button(
+        &defaults,
+        TitleBarButtonId::SavedConnections,
+        TitleBarButtonZone::AfterTabs,
+        Some(TitleBarButtonId::CommandLibrary),
+    );
+    assert_eq!(
+        ids(&buttons_in_zone(&adjacent, TitleBarButtonZone::AfterTabs))[..4],
+        [
+            "command_library",
+            "saved_connections",
+            "tunnels",
+            "transfers",
+        ]
+    );
+
+    let last = reorder_titlebar_button(
+        &defaults,
+        TitleBarButtonId::SavedConnections,
+        TitleBarButtonZone::AfterTabs,
+        Some(TitleBarButtonId::ReopenClosedTab),
+    );
+    let after_tabs = buttons_in_zone(&last, TitleBarButtonZone::AfterTabs);
+    assert_eq!(after_tabs[0].id, "command_library");
+    assert_eq!(
+        after_tabs.last().map(|entry| entry.id.as_str()),
+        Some("saved_connections")
+    );
+}
+
+#[test]
+fn reorder_dragging_up_in_the_same_zone_inserts_before_the_target() {
+    let defaults = default_titlebar_buttons();
+    let adjacent = reorder_titlebar_button(
+        &defaults,
+        TitleBarButtonId::CommandLibrary,
+        TitleBarButtonZone::AfterTabs,
+        Some(TitleBarButtonId::SavedConnections),
+    );
+    assert_eq!(
+        ids(&buttons_in_zone(&adjacent, TitleBarButtonZone::AfterTabs))[..4],
+        [
+            "command_library",
+            "saved_connections",
+            "tunnels",
+            "transfers",
+        ]
+    );
+
+    let first = reorder_titlebar_button(
+        &defaults,
+        TitleBarButtonId::Tunnels,
+        TitleBarButtonZone::AfterTabs,
+        Some(TitleBarButtonId::SavedConnections),
+    );
+    assert_eq!(
+        ids(&buttons_in_zone(&first, TitleBarButtonZone::AfterTabs))[..4],
+        [
+            "tunnels",
+            "saved_connections",
+            "command_library",
+            "transfers",
+        ]
+    );
+}
+
+#[test]
+fn reorder_dropping_onto_self_leaves_the_layout_unchanged() {
+    let defaults = default_titlebar_buttons();
+    let unchanged = reorder_titlebar_button(
+        &defaults,
+        TitleBarButtonId::Tunnels,
+        TitleBarButtonZone::AfterTabs,
+        Some(TitleBarButtonId::Tunnels),
+    );
+    assert_eq!(unchanged, normalize_titlebar_buttons(Some(&defaults)));
+
+    let other_zone_target = reorder_titlebar_button(
+        &defaults,
+        TitleBarButtonId::Tunnels,
+        TitleBarButtonZone::Right,
+        Some(TitleBarButtonId::Tunnels),
+    );
+    assert_eq!(other_zone_target, unchanged);
+}
+
+#[test]
+fn reorder_across_zones_onto_a_button_inserts_before_it() {
+    let defaults = default_titlebar_buttons();
+    let moved = reorder_titlebar_button(
+        &defaults,
+        TitleBarButtonId::SavedConnections,
+        TitleBarButtonZone::Right,
+        Some(TitleBarButtonId::Updates),
+    );
+    assert_eq!(
+        ids(&buttons_in_zone(&moved, TitleBarButtonZone::Right)),
+        [
+            "collapsed_tabs",
+            "tab_picker",
+            "saved_connections",
+            "updates",
+            "settings",
+        ]
+    );
+    assert!(
+        !buttons_in_zone(&moved, TitleBarButtonZone::AfterTabs)
+            .iter()
+            .any(|entry| entry.id == "saved_connections")
+    );
+}
+
+#[test]
+fn reorder_onto_the_zone_container_appends_to_the_end() {
+    let defaults = default_titlebar_buttons();
+    let appended = reorder_titlebar_button(
+        &defaults,
+        TitleBarButtonId::SavedConnections,
+        TitleBarButtonZone::Right,
+        None,
+    );
+    let right = buttons_in_zone(&appended, TitleBarButtonZone::Right);
+    assert_eq!(
+        ids(&right),
+        [
+            "collapsed_tabs",
+            "tab_picker",
+            "updates",
+            "settings",
+            "saved_connections",
+        ]
+    );
+
+    let all_after_tabs: Vec<TitleBarButtonEntry> = defaults
+        .iter()
+        .cloned()
+        .map(|mut entry| {
+            entry.zone = TitleBarButtonZone::AfterTabs;
+            entry
+        })
+        .collect();
+    let moved = reorder_titlebar_button(
+        &all_after_tabs,
+        TitleBarButtonId::SavedConnections,
+        TitleBarButtonZone::Right,
+        None,
+    );
+    let right = buttons_in_zone(&moved, TitleBarButtonZone::Right);
+    assert_eq!(ids(&right), ["saved_connections"]);
+}

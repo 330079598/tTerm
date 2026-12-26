@@ -19,7 +19,8 @@ use tterm_ui::tokens::palette::{DARK, LIGHT};
 
 use super::toolbar_buttons::{
     TITLEBAR_BUTTONS_RESET_ID, TITLEBAR_BUTTONS_SECTION_ID, titlebar_button_checkbox_id,
-    titlebar_button_down_id, titlebar_button_up_id, titlebar_button_zone_id,
+    titlebar_button_down_id, titlebar_button_row_id, titlebar_button_up_id,
+    titlebar_button_zone_id, titlebar_zone_id,
 };
 use super::*;
 use crate::config_state::tab_appearance::TabAppearanceWriter;
@@ -939,6 +940,23 @@ fn titlebar_zone_order(
         .collect()
 }
 
+fn titlebar_bounds(visual: &mut VisualTestContext, id: &str) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    let selector: &'static str = Box::leak(id.to_string().into_boxed_str());
+    render(visual);
+    visual
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{id} should be laid out"))
+}
+
+fn drag_titlebar(
+    visual: &mut VisualTestContext,
+    from: gpui_kit::Point<gpui_kit::Pixels>,
+    to: gpui_kit::Point<gpui_kit::Pixels>,
+) {
+    visual.update(|window, cx| window.drag(from, to, cx));
+    render(visual);
+}
+
 #[gpui_kit::test]
 fn titlebar_buttons_section_toggles_visibility_and_persists(cx: &mut TestAppContext) {
     let writes = Arc::new(Mutex::new(Vec::new()));
@@ -1219,4 +1237,148 @@ fn search_results_focus_the_titlebar_buttons_group(cx: &mut TestAppContext) {
             );
         });
     });
+}
+
+#[gpui_kit::test]
+fn dragging_a_titlebar_button_onto_a_row_in_its_zone_reorders_and_persists(
+    cx: &mut TestAppContext,
+) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+
+    let saved = titlebar_button_row_id(TitleBarButtonId::SavedConnections);
+    let tunnels = titlebar_button_row_id(TitleBarButtonId::Tunnels);
+    let from = titlebar_bounds(visual, &saved).center();
+    let to = titlebar_bounds(visual, &tunnels).center();
+    drag_titlebar(visual, from, to);
+    wait_until(visual, |cx| !setting.read(cx).is_saving());
+
+    let expected = [
+        TitleBarButtonId::CommandLibrary,
+        TitleBarButtonId::Tunnels,
+        TitleBarButtonId::SavedConnections,
+        TitleBarButtonId::Transfers,
+    ];
+    visual.update(|_, cx| {
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        assert_eq!(
+            &titlebar_zone_order(&entries, TitleBarButtonZone::AfterTabs)[..4],
+            &expected
+        );
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 1);
+    let saved_edit = edits[0].titlebar_buttons.as_ref().expect("buttons saved");
+    assert_eq!(
+        &titlebar_zone_order(saved_edit, TitleBarButtonZone::AfterTabs)[..4],
+        &expected
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_a_titlebar_button_onto_a_row_in_the_other_zone_moves_it_before_the_target(
+    cx: &mut TestAppContext,
+) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+
+    let command_library = TitleBarButtonId::CommandLibrary;
+    let updates = TitleBarButtonId::Updates;
+    let from = titlebar_bounds(visual, &titlebar_button_row_id(command_library)).center();
+    let to = titlebar_bounds(visual, &titlebar_button_row_id(updates)).center();
+    drag_titlebar(visual, from, to);
+    wait_until(visual, |cx| !setting.read(cx).is_saving());
+
+    visual.update(|_, cx| {
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        assert_eq!(
+            titlebar_entry(&entries, command_library).zone,
+            TitleBarButtonZone::Right
+        );
+        assert_eq!(
+            titlebar_zone_order(&entries, TitleBarButtonZone::Right),
+            vec![
+                TitleBarButtonId::CollapsedTabs,
+                TitleBarButtonId::TabPicker,
+                command_library,
+                updates,
+                TitleBarButtonId::Settings,
+            ]
+        );
+        assert!(
+            !titlebar_zone_order(&entries, TitleBarButtonZone::AfterTabs)
+                .contains(&command_library)
+        );
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 1);
+    let saved_edit = edits[0].titlebar_buttons.as_ref().expect("buttons saved");
+    assert_eq!(
+        titlebar_zone_order(saved_edit, TitleBarButtonZone::Right),
+        vec![
+            TitleBarButtonId::CollapsedTabs,
+            TitleBarButtonId::TabPicker,
+            command_library,
+            updates,
+            TitleBarButtonId::Settings,
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_a_titlebar_button_onto_the_other_zone_container_appends_to_it(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+
+    let command_library = TitleBarButtonId::CommandLibrary;
+    let from = titlebar_bounds(visual, &titlebar_button_row_id(command_library)).center();
+    let zone_bounds = titlebar_bounds(visual, titlebar_zone_id(TitleBarButtonZone::Right));
+    let to = gpui_kit::point(
+        zone_bounds.origin.x + gpui_kit::px(24.0),
+        zone_bounds.origin.y + gpui_kit::px(8.0),
+    );
+    drag_titlebar(visual, from, to);
+    wait_until(visual, |cx| !setting.read(cx).is_saving());
+
+    let expected = vec![
+        TitleBarButtonId::CollapsedTabs,
+        TitleBarButtonId::TabPicker,
+        TitleBarButtonId::Updates,
+        TitleBarButtonId::Settings,
+        command_library,
+    ];
+    visual.update(|_, cx| {
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        assert_eq!(
+            titlebar_entry(&entries, command_library).zone,
+            TitleBarButtonZone::Right
+        );
+        assert_eq!(
+            titlebar_zone_order(&entries, TitleBarButtonZone::Right),
+            expected
+        );
+        assert!(
+            !titlebar_zone_order(&entries, TitleBarButtonZone::AfterTabs)
+                .contains(&command_library)
+        );
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 1);
+    let saved_edit = edits[0].titlebar_buttons.as_ref().expect("buttons saved");
+    assert_eq!(
+        titlebar_zone_order(saved_edit, TitleBarButtonZone::Right),
+        expected
+    );
 }

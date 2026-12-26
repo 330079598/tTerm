@@ -265,6 +265,52 @@ pub fn set_titlebar_button_zone(
     normalized
 }
 
+/// Moves `dragged` into `target_zone`, placed relative to `target`.
+///
+/// Dropping onto a button in the same zone inserts after it when dragging
+/// downward and before it when dragging upward, so every adjacent drop moves
+/// the item. Dropping across zones onto a button inserts before it, and
+/// `target == None` appends to the end of `target_zone`.
+pub fn reorder_titlebar_button(
+    entries: &[TitleBarButtonEntry],
+    dragged: TitleBarButtonId,
+    target_zone: TitleBarButtonZone,
+    target: Option<TitleBarButtonId>,
+) -> Vec<TitleBarButtonEntry> {
+    let mut normalized = normalize_titlebar_buttons(Some(entries));
+    if target == Some(dragged) {
+        return normalized;
+    }
+    let Some(dragged_index) = normalized
+        .iter()
+        .position(|entry| TitleBarButtonId::parse(&entry.id) == Some(dragged))
+    else {
+        return normalized;
+    };
+    let same_zone = normalized[dragged_index].zone == target_zone;
+    if let Some(target_id) = target
+        && let Some(target_index) = normalized.iter().position(|entry| {
+            TitleBarButtonId::parse(&entry.id) == Some(target_id) && entry.zone == target_zone
+        })
+    {
+        let insert_after = same_zone && dragged_index < target_index;
+        let mut entry = normalized.remove(dragged_index);
+        entry.zone = target_zone;
+        let new_target_index = normalized
+            .iter()
+            .position(|existing| TitleBarButtonId::parse(&existing.id) == Some(target_id))
+            .unwrap_or(normalized.len());
+        let insert_at = if insert_after {
+            (new_target_index + 1).min(normalized.len())
+        } else {
+            new_target_index
+        };
+        normalized.insert(insert_at, entry);
+        return normalized;
+    }
+    set_titlebar_button_zone(&normalized, dragged, target_zone)
+}
+
 /// Moves a button up (`delta < 0`) or down (`delta > 0`) within its own zone;
 /// it never crosses into another zone or past its zone's edge.
 pub fn move_titlebar_button_in_zone(
