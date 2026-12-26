@@ -340,6 +340,11 @@ impl AppearanceSetting {
 
     fn cursor_sample(&self, style: &'static str) -> Div {
         let colors = self.theme.colors;
+        let cursor_alpha = if self.cursor_sample_visible(style) {
+            1.0
+        } else {
+            0.0
+        };
         div()
             .flex()
             .items_center()
@@ -358,19 +363,24 @@ impl AppearanceSetting {
                     .flex_none()
                     .w(px(2.0))
                     .h(px(14.0))
-                    .bg(hsla(colors.foreground, 1.0)),
+                    .bg(hsla(colors.foreground, cursor_alpha)),
                 "underline" => div()
                     .flex_none()
                     .w(px(8.0))
                     .h(px(14.0))
                     .flex()
                     .items_end()
-                    .child(div().w_full().h(px(2.0)).bg(hsla(colors.foreground, 1.0))),
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(2.0))
+                            .bg(hsla(colors.foreground, cursor_alpha)),
+                    ),
                 _ => div()
                     .flex_none()
                     .w(px(8.0))
                     .h(px(14.0))
-                    .bg(hsla(colors.foreground, 1.0)),
+                    .bg(hsla(colors.foreground, cursor_alpha)),
             })
     }
 

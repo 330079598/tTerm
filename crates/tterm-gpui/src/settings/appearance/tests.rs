@@ -1,6 +1,7 @@
 //! Validation and headless tests for the cursor and padding drafts.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::InputEvent as _;
 use gpui_kit::test::TestWindowExt as _;
@@ -197,5 +198,118 @@ async fn draft_edits_modes_and_trail_and_reloads_from_saved(cx: &mut TestAppCont
         assert_eq!(setting.cursor_smooth_animation(), "explicit");
         assert!(setting.cursor_trail());
         assert!(!setting.cursor_blink());
+    });
+}
+
+#[gpui_kit::test]
+async fn cursor_preview_blinks_only_the_selected_style(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.executor().allow_parking();
+    let runtime = runtime();
+    let config = cx.new(|_| {
+        ConfigState::with_writer(AppConfig::default(), runtime.handle(), Arc::new(|_| Ok(())))
+    });
+    let locale = cx.new(|_| Locale::new(Language::En));
+    let setting = cx.new(|cx| AppearanceSetting::new(config.clone(), locale, DARK, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Probe {
+        setting: setting.clone(),
+    });
+
+    // A closed page schedules no timer and always draws its samples solid.
+    visual.update(|_, cx| {
+        let setting = setting.read(cx);
+        assert!(!setting.cursor_blink_running());
+        assert!(setting.cursor_blink_visible());
+        assert!(setting.cursor_sample_visible("block"));
+    });
+
+    visual.update(|window, cx| {
+        setting.update(cx, |setting, cx| setting.open_page(window, cx));
+    });
+    visual.update(|_, cx| {
+        let setting = setting.read(cx);
+        assert!(setting.cursor_blink_running());
+        assert!(setting.cursor_blink_visible());
+        assert_eq!(setting.cursor_style(), "block");
+        assert!(setting.cursor_sample_visible("block"));
+    });
+
+    visual
+        .executor()
+        .advance_clock(CURSOR_PREVIEW_BLINK_INTERVAL + Duration::from_millis(10));
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        let setting = setting.read(cx);
+        assert!(!setting.cursor_blink_visible());
+        assert!(!setting.cursor_sample_visible("block"));
+        assert!(setting.cursor_sample_visible("bar"));
+        assert!(setting.cursor_sample_visible("underline"));
+    });
+
+    visual
+        .executor()
+        .advance_clock(CURSOR_PREVIEW_BLINK_INTERVAL + Duration::from_millis(10));
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        let setting = setting.read(cx);
+        assert!(setting.cursor_blink_visible());
+        assert!(setting.cursor_sample_visible("block"));
+    });
+
+    // Selecting another style while the old one is hidden shows it immediately
+    // and keeps blinking it, rather than starting the new selection hidden.
+    visual
+        .executor()
+        .advance_clock(CURSOR_PREVIEW_BLINK_INTERVAL + Duration::from_millis(10));
+    visual.run_until_parked();
+    visual.update(|_, cx| assert!(!setting.read(cx).cursor_blink_visible()));
+    click_selector(visual, &format!("{CURSOR_OPTION_PREFIX}bar"));
+    visual.update(|_, cx| {
+        let setting = setting.read(cx);
+        assert_eq!(setting.cursor_style(), "bar");
+        assert!(setting.cursor_blink_visible());
+        assert!(setting.cursor_sample_visible("bar"));
+        assert!(setting.cursor_sample_visible("block"));
+        assert!(setting.cursor_blink_running());
+    });
+
+    // Turning blink off stops the timer and keeps the selected sample solid.
+    click_selector(visual, CURSOR_BLINK_SWITCH_ID);
+    visual.update(|_, cx| {
+        let setting = setting.read(cx);
+        assert!(!setting.cursor_blink());
+        assert!(!setting.cursor_blink_running());
+        assert!(setting.cursor_blink_visible());
+    });
+    visual
+        .executor()
+        .advance_clock(CURSOR_PREVIEW_BLINK_INTERVAL + Duration::from_millis(10));
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        let setting = setting.read(cx);
+        assert!(!setting.cursor_blink_running());
+        assert!(setting.cursor_blink_visible());
+        assert!(setting.cursor_sample_visible("bar"));
+    });
+
+    // Closing while the preview is blinking cancels the timer and resets the
+    // phase so a later visit starts visible.
+    click_selector(visual, CURSOR_BLINK_SWITCH_ID);
+    visual
+        .executor()
+        .advance_clock(CURSOR_PREVIEW_BLINK_INTERVAL + Duration::from_millis(10));
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        {
+            let setting = setting.read(cx);
+            assert!(setting.cursor_blink_running());
+            assert!(!setting.cursor_blink_visible());
+        }
+        assert!(setting.update(cx, |setting, cx| setting.close_page(cx)));
+    });
+    visual.update(|_, cx| {
+        let setting = setting.read(cx);
+        assert!(!setting.cursor_blink_running());
+        assert!(setting.cursor_blink_visible());
     });
 }

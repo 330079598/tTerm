@@ -5,10 +5,12 @@
 //! reference page shows; the padding fields accept whole pixels from 0 to 80.
 //! A save that fails keeps the draft so the user can retry.
 
+use std::time::Duration;
+
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription, Window,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription, Task, Window,
 };
 use tterm_core::config::terminal_font_file::CURSOR_SMOOTH_ANIMATIONS;
 use tterm_core::i18n::keys;
@@ -81,6 +83,12 @@ pub(crate) struct AppearanceDraft {
 
 /// The sharing bound the shared config applies to each padding field.
 const MAX_PADDING: u16 = 80;
+
+/// How long the cursor preview stays in one blink phase.
+///
+/// This matches `tterm_terminal_view::view::blink::BLINK_INTERVAL` so the preview blink
+/// feels like the cursor in a live terminal.
+pub(crate) const CURSOR_PREVIEW_BLINK_INTERVAL: Duration = Duration::from_millis(530);
 
 /// Emitted when Enter in a page field asks the page to save every draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +188,9 @@ pub(crate) struct AppearanceSetting {
     padding_bottom: Option<Entity<InputState>>,
     error: Option<String>,
     open: bool,
+    cursor_blink_visible: bool,
+    cursor_blink_epoch: u64,
+    _cursor_blink_task: Option<Task<()>>,
     _left_events: Option<Subscription>,
     _right_events: Option<Subscription>,
     _bottom_events: Option<Subscription>,
@@ -220,6 +231,9 @@ impl AppearanceSetting {
             padding_bottom: None,
             error: None,
             open: false,
+            cursor_blink_visible: true,
+            cursor_blink_epoch: 0,
+            _cursor_blink_task: None,
             _left_events: None,
             _right_events: None,
             _bottom_events: None,
@@ -243,6 +257,7 @@ impl AppearanceSetting {
         self.open = true;
         self.ensure_inputs(window, cx);
         self.reload_from_saved(window, cx);
+        self.sync_cursor_blink(cx);
         cx.notify();
     }
 
@@ -252,6 +267,7 @@ impl AppearanceSetting {
             return true;
         }
         self.open = false;
+        self.sync_cursor_blink(cx);
         self.error = None;
         self.padding_left = None;
         self.padding_right = None;
@@ -266,6 +282,50 @@ impl AppearanceSetting {
     /// Whether the route may close without dropping a pending save.
     pub(crate) fn can_close(&self) -> bool {
         true
+    }
+
+    /// Starts, restarts or cancels the cursor preview blink timer.
+    ///
+    /// Every call changes the epoch so an old timer task stops on its next tick
+    /// even if the new task has not yet replaced it, and every call shows the
+    /// cursor again so changing the style or blink switch never starts hidden.
+    fn sync_cursor_blink(&mut self, cx: &mut Context<Self>) {
+        self.cursor_blink_epoch = self.cursor_blink_epoch.wrapping_add(1);
+        self.cursor_blink_visible = true;
+        if !self.open || !self.cursor_blink {
+            self._cursor_blink_task = None;
+            return;
+        }
+        let epoch = self.cursor_blink_epoch;
+        let task = cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(CURSOR_PREVIEW_BLINK_INTERVAL)
+                    .await;
+                let keep_going = weak
+                    .update(cx, |this, cx| {
+                        if !this.open || !this.cursor_blink || this.cursor_blink_epoch != epoch {
+                            return false;
+                        }
+                        this.cursor_blink_visible = !this.cursor_blink_visible;
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        });
+        self._cursor_blink_task = Some(task);
+    }
+
+    /// Whether the sample for `style` should be drawn solid right now.
+    ///
+    /// Only the selected style blinks while the switch is on; unselected
+    /// samples stay solid so users can still compare their shapes.
+    pub(super) fn cursor_sample_visible(&self, style: &str) -> bool {
+        !(self.cursor_blink && self.cursor_style == style && !self.cursor_blink_visible)
     }
 
     fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -420,7 +480,10 @@ impl AppearanceSetting {
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(()) => self.reload_from_saved(window, cx),
+            Ok(()) => {
+                self.reload_from_saved(window, cx);
+                self.sync_cursor_blink(cx);
+            }
             Err(message) => self.error = Some(message),
         }
         cx.notify();
@@ -433,6 +496,7 @@ impl AppearanceSetting {
         {
             self.cursor_style = style.to_string();
         }
+        self.sync_cursor_blink(cx);
         self.error = None;
         self.cursor_focus.focus(window, cx);
         cx.notify();
@@ -474,6 +538,7 @@ impl AppearanceSetting {
         cx: &mut Context<Self>,
     ) {
         self.cursor_blink = enabled;
+        self.sync_cursor_blink(cx);
         self.error = None;
         self.cursor_blink_focus.focus(window, cx);
         cx.notify();
@@ -532,6 +597,14 @@ impl AppearanceSetting {
 
     pub(crate) fn cursor_blink(&self) -> bool {
         self.cursor_blink
+    }
+
+    pub(crate) fn cursor_blink_visible(&self) -> bool {
+        self.cursor_blink_visible
+    }
+
+    pub(crate) fn cursor_blink_running(&self) -> bool {
+        self._cursor_blink_task.is_some()
     }
 
     pub(crate) fn padding_values(&self, cx: &App) -> (String, String, String) {
