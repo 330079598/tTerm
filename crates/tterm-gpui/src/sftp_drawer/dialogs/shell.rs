@@ -14,11 +14,13 @@ use gpui_kit::{
     Stateful, Window, div, px,
 };
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::scrollbar::ScrollContainer;
-use tterm_ui::components::surface::shadow_lg;
+use tterm_ui::components::surface::{
+    modal_border, modal_close_hover, modal_destructive_badge_bg, modal_foreground, modal_scrim,
+    modal_shadow, modal_surface, modal_viewport_frame,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -115,6 +117,12 @@ pub(super) fn modal(
     let card = shell_card(theme, card, cx, true, dismiss_dialog);
     let card = if trap {
         div()
+            .max_w_full()
+            .max_h_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .child(card)
             .focus_trap(trap_id, focus)
             .into_any_element()
@@ -155,6 +163,12 @@ pub(super) fn confirm_modal(
     let card = shell_card(theme, card, cx, can_close, on_close);
     let card = if trap {
         div()
+            .max_w_full()
+            .max_h_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .child(card)
             .focus_trap(trap_id, focus)
             .into_any_element()
@@ -183,7 +197,6 @@ fn shell_card(
     can_close: bool,
     on_close: fn(&mut SftpDrawerView, &mut Window, &mut Context<SftpDrawerView>),
 ) -> Stateful<Div> {
-    let colors = theme.colors;
     let id = parts.id;
     let body_id = format!("{id}-body");
     let close_id = format!("{id}-close");
@@ -192,17 +205,20 @@ fn shell_card(
         .debug_selector(move || id.to_string())
         .relative()
         .w(px(parts.width))
+        .max_w_full()
+        .min_w_0()
         .max_h(px(parts.max_height))
+        .min_h_0()
         .p(px(parts.padding))
         .flex()
         .flex_col()
         .gap(px(parts.gap))
         .rounded(px(8.0))
         .border(px(1.0))
-        .border_color(hsla(colors.border, 1.0))
-        .bg(hsla(colors.background, 1.0))
-        .text_color(hsla(colors.foreground, 1.0))
-        .shadow(shadow_lg())
+        .border_color(modal_border(theme, parts.destructive))
+        .bg(modal_surface(theme))
+        .text_color(modal_foreground(theme))
+        .shadow(modal_shadow(theme))
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(dialog_header(
@@ -250,7 +266,6 @@ fn modal_overlay(
     can_close: bool,
     on_close: fn(&mut SftpDrawerView, &mut Window, &mut Context<SftpDrawerView>),
 ) -> AnyElement {
-    let colors = theme.colors;
     div()
         .absolute()
         .inset_0()
@@ -262,7 +277,7 @@ fn modal_overlay(
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+                .bg(modal_scrim(theme))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
@@ -272,14 +287,7 @@ fn modal_overlay(
                     }),
                 ),
         )
-        .child(
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(card),
-        )
+        .child(modal_viewport_frame(card))
         .into_any_element()
 }
 
@@ -304,7 +312,17 @@ fn dialog_header(
         .line_height(px(title_line))
         .font_weight(FontWeight(600.0));
     if destructive {
-        title_row = title_row.child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0));
+        title_row = title_row.child(
+            div()
+                .size(px(24.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .bg(modal_destructive_badge_bg(theme))
+                .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 14.0)),
+        );
     }
     let mut header = div()
         .flex()
@@ -350,7 +368,7 @@ fn close_button(
     on_close: fn(&mut SftpDrawerView, &mut Window, &mut Context<SftpDrawerView>),
 ) -> Stateful<Div> {
     let colors = theme.colors;
-    let hover = hsla(colors.accent, 0.7);
+    let hover = modal_close_hover(theme);
     let icon_color = hsla(colors.foreground, 1.0);
     let selector = id.clone();
     let aria = label.clone();

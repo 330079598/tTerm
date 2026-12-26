@@ -12,8 +12,11 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{ROTATE_CCW, SAVE, X, icon};
+use tterm_ui::components::surface::{
+    MODAL_MAX_HEIGHT_RATIO, MODAL_MAX_WIDTH_RATIO, modal_border, modal_foreground, modal_scrim,
+    modal_shadow, modal_surface,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -23,10 +26,8 @@ use super::super::panel::{DrawerSnapshot, SftpDrawerView};
 use super::{REMOTE_EDIT_DIALOG_ID, REMOTE_EDIT_EDITOR_ID};
 
 /// The card's preferred size; the window's own size caps both.
-const CARD_WIDTH: f32 = 900.0;
-const CARD_HEIGHT: f32 = 620.0;
-const CARD_MAX_WIDTH: f32 = 0.92;
-const CARD_MAX_HEIGHT: f32 = 0.86;
+const CARD_WIDTH: f32 = 1120.0;
+const CARD_HEIGHT: f32 = 760.0;
 const ICON_SIZE: f32 = 14.0;
 const CODE_TEXT_SIZE: f32 = 13.0;
 const BADGE_TEXT: f32 = 11.0;
@@ -47,7 +48,6 @@ pub(super) fn render(
         return div().into_any_element();
     };
     let theme = view.theme;
-    let colors = theme.colors;
     let error = edit.error.clone();
     let confirm_close = edit.confirm_close;
     let loading = edit.loading;
@@ -57,17 +57,18 @@ pub(super) fn render(
         .debug_selector(|| REMOTE_EDIT_DIALOG_ID.to_string())
         .relative()
         .w(px(CARD_WIDTH))
-        .max_w(relative(CARD_MAX_WIDTH))
+        .max_w(relative(MODAL_MAX_WIDTH_RATIO))
         .h(px(CARD_HEIGHT))
-        .max_h(relative(CARD_MAX_HEIGHT))
+        .max_h(relative(MODAL_MAX_HEIGHT_RATIO))
         .flex()
         .flex_col()
         .overflow_hidden()
         .rounded(px(8.0))
         .border(px(1.0))
-        .border_color(hsla(colors.border, 1.0))
-        .bg(hsla(colors.background, 1.0))
-        .text_color(hsla(colors.foreground, 1.0))
+        .border_color(modal_border(theme, false))
+        .bg(modal_surface(theme))
+        .text_color(modal_foreground(theme))
+        .shadow(modal_shadow(theme))
         .child(header(view, edit, save_allowed, cx))
         .children(error.map(|message| error_strip(theme, message)))
         .child(body(view, loading, cx))
@@ -84,7 +85,7 @@ pub(super) fn render(
         .absolute()
         .inset_0()
         .occlude()
-        .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+        .bg(modal_scrim(theme))
         .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             SftpDrawerView::dialog_key(this, event, window, cx);
         }))

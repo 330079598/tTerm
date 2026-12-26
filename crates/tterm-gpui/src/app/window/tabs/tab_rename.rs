@@ -18,10 +18,13 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::workspace::tab::{Tab, TabType, is_session_tab};
 use tterm_core::workspace::tab_icons::{TabIconConfig, TabIconStyle, inherited_tab_icon};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{PENCIL, X, icon};
 use tterm_ui::components::input::{InputOptions, input as text_input};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_max_height, modal_scrim, modal_shadow, modal_surface,
+    modal_width,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -321,9 +324,10 @@ impl Prototype {
     /// The dialog, while one is open.
     pub(in crate::app::window) fn tab_rename_overlay(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let viewport = window.viewport_size();
         let theme = self.ui.theme;
         let colors = theme.colors;
         let (field, focus, tab, picker) = {
@@ -360,16 +364,18 @@ impl Prototype {
             .debug_selector(|| RENAME_DIALOG_ID.to_string())
             .role(Role::Dialog)
             .aria_label(title.clone())
-            .w(px(rename_dialog_width(editing)))
+            .w(modal_width(viewport, rename_dialog_width(editing)))
+            .max_h(modal_max_height(viewport, f32::from(viewport.height)))
             .p(px(DIALOG_PADDING))
             .flex()
             .flex_col()
             .gap(px(14.0))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(theme, false))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -425,7 +431,7 @@ impl Prototype {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+                .bg(modal_scrim(theme))
                 .flex()
                 .items_center()
                 .justify_center()

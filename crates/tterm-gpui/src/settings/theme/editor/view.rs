@@ -9,18 +9,18 @@
 
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Context, Div, Entity, FontWeight, Render, Role, Stateful, Window, div, px, relative,
-};
+use gpui_kit::{Context, Div, Entity, FontWeight, Render, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{PALETTE, SAVE, TERMINAL, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::surface::{
+    modal_border, modal_close_hover, modal_foreground, modal_max_height, modal_recessed_surface,
+    modal_scrim, modal_shadow, modal_surface, modal_viewport_frame, modal_width,
+};
 use tterm_ui::tokens::gpui::hsla;
-use tterm_ui::tokens::palette::Colors;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -39,11 +39,10 @@ use crate::settings::theme::live_preview::{
 };
 use crate::settings::theme::palette_preview::{terminal_palette_preview, theme_preview_swatches};
 
-/// The reference dialog is `w-[min(78rem,calc(100vw-2rem))]`; the settings
-/// area is narrower than 78rem, so the card keeps the 768 px an 800 px window
-/// leaves inside its 16 px gutter.
-const DIALOG_WIDTH: f32 = 768.0;
-const DIALOG_MAX_HEIGHT: f32 = 520.0;
+/// The reference dialog is `w-[min(78rem,calc(100vw-2rem))]`, clamped to the
+/// viewport on narrow windows by the shared modal sizing helpers.
+const DIALOG_WIDTH: f32 = 880.0;
+const DIALOG_MAX_HEIGHT: f32 = 700.0;
 const DIALOG_RADIUS: f32 = 8.0;
 const DIALOG_PADDING: f32 = 20.0;
 /// `rounded-md` on the thumbnail panel, `rounded-lg` on the action cards.
@@ -60,8 +59,8 @@ const ACTION_GLYPH: f32 = 14.0;
 const FIELD_LABEL_GAP: f32 = 5.0;
 
 impl Render for ThemeEditor {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.page_theme.colors;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
         let typography = self.typography(cx);
         let title = self.text(cx, self.title_key());
         let focus = self.focus_handle();
@@ -69,17 +68,20 @@ impl Render for ThemeEditor {
             .id(EDITOR_DIALOG_ID)
             .debug_selector(|| EDITOR_DIALOG_ID.to_string())
             .relative()
-            .w(px(DIALOG_WIDTH))
-            .max_w(relative(1.0))
-            .max_h(px(DIALOG_MAX_HEIGHT))
+            .w(modal_width(viewport, DIALOG_WIDTH))
+            .max_w_full()
+            .max_h(modal_max_height(viewport, DIALOG_MAX_HEIGHT))
+            .min_w_0()
+            .min_h_0()
             .flex()
             .flex_col()
             .overflow_hidden()
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(self.page_theme, false))
+            .bg(modal_surface(self.page_theme))
+            .text_color(modal_foreground(self.page_theme))
+            .shadow(modal_shadow(self.page_theme))
             .child(self.header(cx, typography, title))
             .child(self.body(cx, typography))
             .child(self.footer(cx, typography));
@@ -88,17 +90,9 @@ impl Render for ThemeEditor {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(modal_scrim(self.page_theme))
             .capture_key_down(cx.listener(Self::handle_key))
-            .child(
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(px(16.0))
-                    .child(trapped),
-            )
+            .child(modal_viewport_frame(trapped))
     }
 }
 
@@ -131,10 +125,11 @@ impl ThemeEditor {
                     .child(icon(PALETTE, hsla(colors.foreground, 1.0), TITLE_GLYPH))
                     .child(title),
             )
-            .child(self.close_button(colors, close_label, cx))
+            .child(self.close_button(self.page_theme, close_label, cx))
     }
 
-    fn close_button(&self, colors: Colors, label: String, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn close_button(&self, theme: Theme, label: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = theme.colors;
         div()
             .id(EDITOR_CLOSE_ID)
             .debug_selector(|| EDITOR_CLOSE_ID.to_string())
@@ -145,7 +140,7 @@ impl ThemeEditor {
             .justify_center()
             .rounded(px(PANEL_RADIUS))
             .cursor_pointer()
-            .hover(move |style| style.bg(hsla(colors.accent, 0.7)))
+            .hover(move |style| style.bg(modal_close_hover(theme)))
             .role(Role::Button)
             .aria_label(label)
             .child(icon(X, hsla(colors.muted_foreground, 1.0), CLOSE_GLYPH))
@@ -454,7 +449,7 @@ impl ThemeEditor {
             .rounded(px(CARD_RADIUS))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.muted, 0.4))
+            .bg(modal_recessed_surface(theme))
             .child(
                 div()
                     .flex()
@@ -509,7 +504,8 @@ impl ThemeEditor {
             .id(EDITOR_PREVIEW_ID)
             .debug_selector(|| EDITOR_PREVIEW_ID.to_string())
             .w(px(PREVIEW_WIDTH))
-            .flex_none()
+            .max_w_full()
+            .min_w(px(0.0))
             .child(render_theme_live_preview(spec))
     }
 

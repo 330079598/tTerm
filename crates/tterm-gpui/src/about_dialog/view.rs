@@ -14,9 +14,11 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{ARROW_UP_RIGHT, FOLDER_OPEN, GITHUB, TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_scrim, modal_shadow, modal_surface, modal_viewport_frame,
+};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::projects::{PROJECTS, Project, REPOSITORY_URL};
@@ -45,18 +47,14 @@ impl AboutDialog {
         if !self.open {
             return None;
         }
-        let colors = self.theme.colors;
         Some(
             div()
                 .id(OVERLAY_ID)
                 .debug_selector(|| OVERLAY_ID.to_string())
                 .absolute()
                 .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
                 .occlude()
-                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+                .bg(modal_scrim(self.theme))
                 .on_mouse_down(MouseButton::Left, {
                     let this = self.this.clone();
                     move |_, window, cx| {
@@ -74,7 +72,7 @@ impl AboutDialog {
                         });
                     }
                 })
-                .child(self.card())
+                .child(modal_viewport_frame(self.card()))
                 .test_support()
                 .into_any_element(),
         )
@@ -82,7 +80,6 @@ impl AboutDialog {
 
     /// The dialog's card, trapping focus and the keyboard while it is open.
     fn card(&self) -> impl IntoElement {
-        let colors = self.theme.colors;
         let card = div()
             .id(DIALOG_ID)
             .debug_selector(|| DIALOG_ID.to_string())
@@ -91,14 +88,18 @@ impl AboutDialog {
             .flex()
             .flex_col()
             .w(px(CARD_WIDTH))
+            .max_w_full()
+            .min_w_0()
             .max_h(px(CARD_MAX_HEIGHT))
+            .min_h_0()
             .gap(px(16.0))
             .p(px(CARD_PADDING))
             .rounded(px(CARD_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(self.theme, false))
+            .bg(modal_surface(self.theme))
+            .text_color(modal_foreground(self.theme))
+            .shadow(modal_shadow(self.theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.header())
@@ -108,7 +109,15 @@ impl AboutDialog {
             .test_support();
         // The trap is the card's parent so the card keeps its own place in the
         // element tree, which is what the layout tests find it by.
-        div().child(card).focus_trap(TRAP_ID, &self.focus)
+        div()
+            .max_w_full()
+            .max_h_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(card)
+            .focus_trap(TRAP_ID, &self.focus)
     }
 
     /// The icon, the application's name, its subtitle and its version.

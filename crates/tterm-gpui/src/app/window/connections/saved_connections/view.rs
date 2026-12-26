@@ -6,9 +6,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, MouseButton, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{PLUS, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_scrim, modal_shadow, modal_surface,
+};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -39,7 +41,6 @@ impl SavedConnectionsUi {
         if self.import.is_some() {
             return self.import_dialog(cx);
         }
-        let colors = self.theme.colors;
         let title = self.text(cx, keys::PROFILES_TITLE);
         let description = self.text(cx, keys::PROFILES_DESCRIPTION);
         let viewport = window.viewport_size();
@@ -56,9 +57,10 @@ impl SavedConnectionsUi {
             .overflow_hidden()
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.card, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(self.theme, false))
+            .bg(modal_surface(self.theme))
+            .text_color(modal_foreground(self.theme))
+            .shadow(modal_shadow(self.theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.header(cx))
@@ -439,7 +441,7 @@ impl Render for SavedConnectionsUi {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(hsla(self.theme.colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(modal_scrim(self.theme))
             .capture_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                     this.handle_key(event, window, cx);

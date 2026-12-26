@@ -24,9 +24,11 @@ use tterm_core::services::AppServices;
 use tterm_platform::process::ProcessControl;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::card::card_row_surface;
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{INFO, TRASH_2, TRIANGLE_ALERT, WRENCH, icon};
 use tterm_ui::components::settings_layout::{SettingsSectionSpec, settings_section};
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_scrim, modal_shadow, modal_surface, modal_viewport_frame,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -444,11 +446,16 @@ impl GeneralSetting {
             .flex()
             .flex_col()
             .w(px(CONFIRM_CARD_WIDTH))
+            .max_w_full()
+            .max_h_full()
+            .min_w_0()
+            .min_h_0()
             .rounded(px(8.0))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(theme, true))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -501,15 +508,12 @@ impl GeneralSetting {
         div()
             .absolute()
             .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
             .occlude()
-            .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(modal_scrim(theme))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.clear_session_key(event, window, cx);
             }))
-            .child(card)
+            .child(modal_viewport_frame(card))
             .into_any_element()
     }
 }

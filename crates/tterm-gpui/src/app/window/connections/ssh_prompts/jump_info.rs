@@ -17,8 +17,11 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::ssh::key_vault::is_vault_key_path;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{WAYPOINTS, icon};
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_max_height, modal_scrim, modal_shadow, modal_surface,
+    modal_width,
+};
 use tterm_ui::tokens::gpui::hsla;
 
 use crate::app::binding::TabBinding;
@@ -236,7 +239,7 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.ui.theme;
-        let colors = theme.colors;
+        let viewport = window.viewport_size();
         let title = self.ssh_prompt_text(TranslationRequest::new(keys::JUMP_HOST_INFO_TITLE), cx);
         let description = self.ssh_prompt_text(
             TranslationRequest::new(keys::JUMP_HOST_INFO_DESCRIPTION)
@@ -254,16 +257,18 @@ impl Prototype {
             .debug_selector(|| JUMP_HOST_INFO_DIALOG_ID.to_string())
             .role(Role::Dialog)
             .aria_label(title)
-            .w(px(DIALOG_WIDTH))
+            .w(modal_width(viewport, DIALOG_WIDTH))
+            .max_h(modal_max_height(viewport, 720.0))
             .p(px(DIALOG_PADDING))
             .flex()
             .flex_col()
             .gap(px(16.0))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(theme, false))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(header)
@@ -283,7 +288,7 @@ impl Prototype {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(modal_scrim(theme))
             .flex()
             .items_center()
             .justify_center()

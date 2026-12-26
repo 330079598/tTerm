@@ -3,7 +3,10 @@ use super::text::DialogText;
 use super::{Dialog, DialogAction, DialogKind};
 use crate::components::icons::{INFO, TRIANGLE_ALERT, X, icon};
 use crate::components::input::{InputOptions, input, style as input_style};
-use crate::components::surface::{css_color, shadow_lg};
+use crate::components::surface::{
+    css_color, modal_border, modal_close_hover, modal_destructive_badge_bg, modal_foreground,
+    modal_max_height, modal_scrim, modal_shadow, modal_surface,
+};
 use crate::tokens::color::Hsl;
 use crate::tokens::gpui::hsla;
 use crate::tokens::theme::Theme;
@@ -15,9 +18,6 @@ use gpui_kit::{
     ParentElement, Pixels, Render, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use std::rc::Rc;
-
-/// ui-parity.md §4.1: a denser same-colour scrim replaces element backdrop blur.
-pub const OVERLAY_OPACITY: f32 = 0.9;
 
 /// Paint declarations supplied with each observed data-slot equivalent.
 #[derive(Clone, Debug)]
@@ -112,11 +112,21 @@ impl Dialog {
                 view.flex().items_center().gap(px(8.0))
             });
         let title = if self.options.destructive {
-            title.child(icon(
-                TRIANGLE_ALERT,
-                hsla(self.theme.colors.destructive, 1.0),
-                16.0,
-            ))
+            title.child(
+                div()
+                    .size(px(24.0))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .bg(modal_destructive_badge_bg(self.theme))
+                    .child(icon(
+                        TRIANGLE_ALERT,
+                        hsla(self.theme.colors.destructive, 1.0),
+                        14.0,
+                    )),
+            )
         } else if self.options.kind == DialogKind::Info {
             title.child(icon(INFO, hsla(self.theme.colors.primary, 1.0), 16.0))
         } else {
@@ -209,19 +219,28 @@ impl Dialog {
     fn content(&self, width: f32, narrow: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let base = PartStyle::base(self.theme);
         let mut style = base.clone();
+        style.background = self.theme.colors.popover;
         style.background_alpha = 1.0;
+        style.color = self.theme.colors.popover_foreground;
         style.border_width = 1.0;
         style.radius = 8.0;
         style.padding = [24.0; 4];
         let content = style
             .apply(div())
+            .bg(modal_surface(self.theme))
+            .text_color(modal_foreground(self.theme))
+            .border_color(modal_border(self.theme, self.options.destructive))
             .id("dialog-content")
             .w(px(width))
+            .max_h(modal_max_height(
+                window.viewport_size(),
+                f32::from(window.viewport_size().height),
+            ))
             .relative()
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .shadow(shadow_lg())
+            .shadow(modal_shadow(self.theme))
             .occlude()
             .capture_key_down(cx.listener(Self::handle_key))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -232,13 +251,16 @@ impl Dialog {
             content
         };
         let mut close_style = base;
-        close_style.radius = 2.0;
+        close_style.radius = 4.0;
         close_style.opacity = if self.hovered[2] { 1.0 } else { 0.7 };
-        let close_hover = hsla(self.theme.colors.accent, 1.0);
+        let close_hover = modal_close_hover(self.theme);
         let close = close_style
             .apply(div())
             .id("dialog-close")
-            .size(px(16.0))
+            .size(px(24.0))
+            .flex()
+            .items_center()
+            .justify_center()
             .cursor_pointer()
             .hover(move |style| style.bg(close_hover))
             .track_focus(&self.controls[2])
@@ -290,11 +312,13 @@ impl Render for Dialog {
         } else {
             448.0
         };
+        let scrim = modal_scrim(self.theme);
         let mut style = PartStyle::base(self.theme);
-        style.background_alpha = OVERLAY_OPACITY;
+        style.background = Hsl::new(0.0, 0.0, 0.0);
+        style.background_alpha = scrim.a;
         let overlay = style
             .apply(div())
-            .bg(css_color(style.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(scrim)
             .id("dialog-overlay")
             .occlude()
             .on_any_mouse_down(cx.listener(|this, event, window, cx| {

@@ -20,9 +20,11 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::profiles::service::delete_profiles;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
-use tterm_ui::components::surface::shadow_lg;
+use tterm_ui::components::surface::{
+    modal_border, modal_close_hover, modal_destructive_badge_bg, modal_foreground, modal_scrim,
+    modal_shadow, modal_surface, modal_viewport_frame,
+};
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -341,7 +343,17 @@ impl SavedConnectionsUi {
             .items_center()
             .gap(px(8.0))
             .pr(px(20.0))
-            .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 18.0))
+            .child(
+                div()
+                    .size(px(24.0))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .bg(modal_destructive_badge_bg(self.theme))
+                    .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 14.0)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -359,16 +371,20 @@ impl SavedConnectionsUi {
             .aria_label(title)
             .aria_description(description.clone())
             .w(px(448.0))
+            .max_w_full()
+            .min_w_0()
+            .max_h_full()
+            .min_h_0()
             .p(px(24.0))
             .flex()
             .flex_col()
             .gap(px(16.0))
             .rounded(px(8.0))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
-            .shadow(shadow_lg())
+            .border_color(modal_border(self.theme, true))
+            .bg(modal_surface(self.theme))
+            .text_color(modal_foreground(self.theme))
+            .shadow(modal_shadow(self.theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(title_row)
@@ -395,10 +411,7 @@ impl SavedConnectionsUi {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
-                .flex()
-                .items_center()
-                .justify_center()
+                .bg(modal_scrim(self.theme))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
@@ -406,7 +419,7 @@ impl SavedConnectionsUi {
                         this.cancel_delete(cx);
                     }),
                 )
-                .child(trapped)
+                .child(modal_viewport_frame(trapped))
                 .into_any_element(),
         )
     }
@@ -429,6 +442,7 @@ impl SavedConnectionsUi {
         let colors = self.theme.colors;
         let close_label = self.text(cx, keys::COMMON_CLOSE);
         let tooltip_label = close_label.clone();
+        let hover = modal_close_hover(self.theme);
         let mut close = div()
             .id(DELETE_CLOSE_ID)
             .debug_selector(|| DELETE_CLOSE_ID.to_string())
@@ -449,7 +463,7 @@ impl SavedConnectionsUi {
         if !busy {
             close = close
                 .cursor_pointer()
-                .hover(move |style| style.bg(hsla(colors.accent, 1.0)).opacity(1.0))
+                .hover(move |style| style.bg(hover).opacity(1.0))
                 .on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx)));
         }
         close

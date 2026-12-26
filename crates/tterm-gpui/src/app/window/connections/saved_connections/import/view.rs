@@ -9,6 +9,7 @@ use tterm_core::profiles::types::{SshConfigImportHost, SshConfigImportProxy};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::surface::{modal_border, modal_foreground, modal_shadow, modal_surface};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -22,7 +23,8 @@ use super::{
     ImportSourceKind,
 };
 
-const DIALOG_WIDTH: f32 = 680.0;
+const DIALOG_WIDTH: f32 = 720.0;
+const DIALOG_HEIGHT: f32 = 740.0;
 const DIALOG_PADDING: f32 = 24.0;
 const DIALOG_RADIUS: f32 = 8.0;
 const LIST_MAX_HEIGHT: f32 = 320.0;
@@ -48,16 +50,20 @@ impl SavedConnectionsUi {
             .aria_label(title.clone())
             .aria_description(description.clone())
             .w(px(DIALOG_WIDTH))
-            .max_h(px(720.0))
+            .max_w_full()
+            .min_w_0()
+            .max_h(px(DIALOG_HEIGHT))
+            .min_h_0()
             .p(px(DIALOG_PADDING))
             .flex()
             .flex_col()
             .gap(px(14.0))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(theme, false))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -95,9 +101,16 @@ impl SavedConnectionsUi {
             .child(self.import_list(cx, dialog))
             .child(self.import_footer(cx, dialog));
         // The focus trap needs a stateful frame around the scrolling viewport.
-        div().id("saved-connections-import-dialog-frame").child(
-            ScrollContainer::with_vertical_scrollbar(IMPORT_DIALOG_ID, body),
-        )
+        div()
+            .id("saved-connections-import-dialog-frame")
+            .max_w_full()
+            .max_h_full()
+            .min_w_0()
+            .min_h_0()
+            .child(ScrollContainer::with_vertical_scrollbar(
+                IMPORT_DIALOG_ID,
+                body,
+            ))
     }
 
     fn import_paths(&self, cx: &mut Context<Self>, dialog: &ImportDialog) -> Div {

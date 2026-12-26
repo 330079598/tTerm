@@ -1,7 +1,10 @@
 //! CSS colour quantization and non-overlapping background/border painting.
 
-use crate::tokens::{color::Hsl, gpui::hsla};
-use gpui_kit::{BoxShadow, IntoElement, Rgba, Styled, canvas, px, quad};
+use crate::tokens::{color::Hsl, gpui::hsla, theme::Theme};
+use gpui_kit::{
+    BoxShadow, Div, Hsla, IntoElement, ParentElement, Pixels, Rgba, Size, Styled, canvas, div, px,
+    quad,
+};
 
 /// CSS rasterizes translucent colours through an 8-bit premultiplied surface.
 /// Quantize that surface before GPUI blends it, preserving a transparent fill.
@@ -144,6 +147,155 @@ pub fn shadow_lg() -> Vec<BoxShadow> {
     ]
 }
 
+/// Dimming scrim behind modal dialogs.
+///
+/// Using neutral black instead of `theme.colors.background` keeps the backdrop
+/// visually distinct from the elevated modal card on both dark and light
+/// themes, and naturally deepens when a nested dialog opens on top of another.
+pub fn modal_scrim(theme: Theme) -> Hsla {
+    let alpha = if theme.uses_dark_variant() {
+        0.60
+    } else {
+        0.40
+    };
+    gpui_kit::black().opacity(alpha)
+}
+
+/// Elevated opaque card background for modal dialogs.
+pub fn modal_surface(theme: Theme) -> Hsla {
+    hsla(theme.colors.popover, 1.0)
+}
+
+/// Primary text colour on an elevated modal card.
+pub fn modal_foreground(theme: Theme) -> Hsla {
+    hsla(theme.colors.popover_foreground, 1.0)
+}
+
+/// Crisp outline border for a modal card, lifted away from its elevated fill
+/// so the dialog silhouette stays legible across dark and light themes.
+pub fn modal_border(theme: Theme, destructive: bool) -> Hsla {
+    let colors = theme.colors;
+    if destructive {
+        return css_group_color(colors.destructive, 0.50, colors.popover);
+    }
+    let mut border = colors.border;
+    if theme.uses_dark_variant() {
+        border.lightness = border
+            .lightness
+            .max((colors.popover.lightness + 14.0).min(42.0));
+    } else {
+        border.lightness = border
+            .lightness
+            .min((colors.popover.lightness - 14.0).max(70.0));
+    }
+    hsla(border, 1.0)
+}
+
+/// Theme-aware elevation shadow for modal dialogs.
+pub fn modal_shadow(theme: Theme) -> Vec<BoxShadow> {
+    let (ambient, deep) = if theme.uses_dark_variant() {
+        (0.36, 0.55)
+    } else {
+        (0.10, 0.22)
+    };
+    vec![
+        BoxShadow::new(px(0.0), px(4.0), gpui_kit::black().opacity(ambient))
+            .blur_radius(px(6.0))
+            .spread_radius(px(-1.0)),
+        BoxShadow::new(px(0.0), px(16.0), gpui_kit::black().opacity(deep))
+            .blur_radius(px(20.0))
+            .spread_radius(px(-4.0)),
+    ]
+}
+
+/// Subtle hover fill for a modal's corner close button.
+pub fn modal_close_hover(theme: Theme) -> Hsla {
+    let alpha = if theme.uses_dark_variant() {
+        0.10
+    } else {
+        0.08
+    };
+    hsla(theme.colors.foreground, alpha)
+}
+
+/// Recessed surface fill for code blocks, textareas and preview wells nested
+/// inside an elevated modal card so they keep contrast on both dark and light
+/// themes.
+pub fn modal_recessed_surface(theme: Theme) -> Hsla {
+    if theme.uses_dark_variant() {
+        hsla(theme.colors.background, 0.90)
+    } else {
+        hsla(theme.colors.muted, 0.70)
+    }
+}
+
+/// Soft tinted backing for the warning icon badge in destructive dialog headers.
+pub fn modal_destructive_badge_bg(theme: Theme) -> Hsla {
+    hsla(theme.colors.destructive, 0.15)
+}
+
+/// Minimum margin reserved around modal cards on each edge of the viewport.
+pub const MODAL_VIEWPORT_GUTTER: f32 = 16.0;
+
+/// Maximum viewport fraction a relative-sized modal may occupy horizontally.
+pub const MODAL_MAX_WIDTH_RATIO: f32 = 0.92;
+
+/// Maximum viewport fraction a relative-sized modal may occupy vertically.
+pub const MODAL_MAX_HEIGHT_RATIO: f32 = 0.88;
+
+/// Clamps a modal's preferred width to fit inside the viewport with gutters.
+pub fn modal_width(viewport: Size<Pixels>, preferred: f32) -> Pixels {
+    let available = (f32::from(viewport.width) - MODAL_VIEWPORT_GUTTER * 2.0).max(0.0);
+    px(preferred.min(available))
+}
+
+/// Clamps a modal's preferred maximum height to fit inside the viewport with
+/// gutters, preventing tall cards from clipping on short or split windows.
+pub fn modal_max_height(viewport: Size<Pixels>, preferred_max: f32) -> Pixels {
+    let available = (f32::from(viewport.height) - MODAL_VIEWPORT_GUTTER * 2.0).max(0.0);
+    px(preferred_max.min(available))
+}
+
+/// Computes responsive `(width, height)` for a large workspace modal (such as
+/// Command Library or Log Library) that expands to fill available space up to
+/// `(max_width, max_height)` while staying inside the viewport on small windows.
+pub fn modal_panel_size(
+    viewport: Size<Pixels>,
+    max_width: f32,
+    max_height: f32,
+    gutter: f32,
+) -> (Pixels, Pixels) {
+    let width = (f32::from(viewport.width) - gutter * 2.0)
+        .max(0.0)
+        .min(max_width);
+    let height = (f32::from(viewport.height) - gutter * 2.0)
+        .max(0.0)
+        .min(max_height);
+    (px(width), px(height))
+}
+
+/// Centres a modal card inside a viewport-bounded flex frame with standard
+/// gutters. The card keeps its preferred dimensions on normal windows and
+/// shrinks cleanly inside the viewport on narrow or short windows.
+pub fn modal_viewport_frame(child: impl IntoElement) -> Div {
+    div()
+        .size_full()
+        .p(px(MODAL_VIEWPORT_GUTTER))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .max_w_full()
+                .max_h_full()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(child),
+        )
+}
+
 /// The outer corner radius of a CSS spread shadow (CSS Backgrounds 3, 6.1.1):
 /// corners grow by the spread, and small radii stay sharper.
 pub fn spread_radius(radius: f32, spread: f32) -> f32 {
@@ -217,9 +369,117 @@ pub fn surface(
 mod tests {
     use super::*;
     use crate::components::button::{ButtonSize, ButtonState, Variant, button, style};
-    use crate::tokens::palette::DARK;
+    use crate::tokens::palette::{DARK, LIGHT};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{ParentElement, Render, TestAppContext, div};
+
+    #[test]
+    fn modal_tokens_separate_surface_border_and_scrim_for_dark_and_light() {
+        assert!(modal_scrim(DARK).a > modal_scrim(LIGHT).a);
+        assert_eq!(modal_surface(DARK), hsla(DARK.colors.popover, 1.0));
+        assert_eq!(
+            modal_foreground(DARK),
+            hsla(DARK.colors.popover_foreground, 1.0)
+        );
+        assert!(modal_border(DARK, false).l > modal_surface(DARK).l);
+        assert!(modal_border(LIGHT, false).l < modal_surface(LIGHT).l);
+        assert_ne!(modal_border(DARK, true), modal_border(DARK, false));
+        assert_eq!(modal_shadow(DARK).len(), 2);
+        assert!(modal_shadow(DARK)[1].color.a > modal_shadow(LIGHT)[1].color.a);
+        assert!(modal_recessed_surface(DARK).l < modal_surface(DARK).l);
+        assert!(modal_recessed_surface(LIGHT).l < modal_surface(LIGHT).l);
+        assert_eq!(
+            modal_destructive_badge_bg(DARK),
+            hsla(DARK.colors.destructive, 0.15)
+        );
+    }
+
+    #[test]
+    fn modal_sizing_clamps_to_viewport_on_small_windows_and_respects_caps() {
+        let large = gpui_kit::size(px(1600.0), px(1000.0));
+        assert_eq!(modal_width(large, 512.0), px(512.0));
+        assert_eq!(modal_max_height(large, 640.0), px(640.0));
+        assert_eq!(
+            modal_panel_size(large, 1160.0, 820.0, 24.0),
+            (px(1160.0), px(820.0))
+        );
+
+        let small = gpui_kit::size(px(400.0), px(320.0));
+        assert_eq!(modal_width(small, 512.0), px(368.0));
+        assert_eq!(modal_max_height(small, 640.0), px(288.0));
+        assert_eq!(
+            modal_panel_size(small, 1160.0, 820.0, 24.0),
+            (px(352.0), px(272.0))
+        );
+
+        let tiny = gpui_kit::size(px(10.0), px(10.0));
+        assert_eq!(modal_width(tiny, 512.0), px(0.0));
+        assert_eq!(modal_max_height(tiny, 640.0), px(0.0));
+        assert_eq!(
+            modal_panel_size(tiny, 1160.0, 820.0, 24.0),
+            (px(0.0), px(0.0))
+        );
+    }
+
+    struct ResponsiveModalProbe {
+        card_bounds: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<Pixels>>>>,
+    }
+
+    impl Render for ResponsiveModalProbe {
+        fn render(
+            &mut self,
+            _window: &mut gpui_kit::Window,
+            _cx: &mut gpui_kit::Context<Self>,
+        ) -> impl IntoElement {
+            let bounds_slot = self.card_bounds.clone();
+            modal_viewport_frame(
+                div()
+                    .max_w_full()
+                    .max_h_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .on_children_prepainted(move |bounds, _, _| {
+                        if let Some(first) = bounds.first() {
+                            bounds_slot.set(Some(*first));
+                        }
+                    })
+                    .child(
+                        div()
+                            .w(px(576.0))
+                            .max_w_full()
+                            .min_w_0()
+                            .max_h(px(680.0))
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().h(px(500.0))),
+                    ),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn nested_modal_card_shrinks_within_padded_overlay_on_small_viewport(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let card_bounds = std::rc::Rc::new(std::cell::Cell::new(None));
+        let probe_bounds = card_bounds.clone();
+        let (_, visual) = cx.add_window_view(|_, _| ResponsiveModalProbe {
+            card_bounds: probe_bounds,
+        });
+        visual.simulate_resize(gpui_kit::size(px(1000.0), px(800.0)));
+        visual.update(|window, cx| window.render_frame(cx));
+        let large = card_bounds.get().expect("large bounds");
+        assert_eq!(large.size.width, px(576.0));
+        assert_eq!(large.size.height, px(500.0));
+
+        visual.simulate_resize(gpui_kit::size(px(400.0), px(360.0)));
+        visual.update(|window, cx| window.render_frame(cx));
+        let small = card_bounds.get().expect("small bounds");
+        assert_eq!(small.size.width, px(368.0));
+        assert!(small.size.height <= px(328.0));
+    }
 
     #[test]
     fn translucent_fill_is_flattened_before_shadow_paint() {

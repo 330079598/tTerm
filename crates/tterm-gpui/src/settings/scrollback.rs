@@ -9,14 +9,17 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    ParentElement, Render, Stateful, Styled, Window, div, px,
+    ParentElement, Pixels, Render, Size, Stateful, Styled, Window, div, px,
 };
 use tterm_core::config::scrollback::MAX_EXPLICIT_SCROLLBACK_LINES;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_max_height, modal_scrim, modal_shadow, modal_surface,
+    modal_viewport_frame, modal_width,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -500,7 +503,7 @@ impl ScrollbackSetting {
         cx.notify();
     }
 
-    fn dialog(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn dialog(&mut self, viewport: Size<Pixels>, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = self.theme.with_card_alpha(1.0);
         let title = self.text(cx, keys::SCROLLBACK_SETTING_TITLE);
         let description = self.text(cx, keys::SCROLLBACK_SETTING_DESCRIPTION);
@@ -523,13 +526,18 @@ impl ScrollbackSetting {
         }
         let mut content = div()
             .id(DIALOG_ID)
-            .w(px(DIALOG_WIDTH))
+            .w(modal_width(viewport, DIALOG_WIDTH))
+            .max_w_full()
+            .max_h(modal_max_height(viewport, f32::from(viewport.height)))
+            .min_w_0()
+            .min_h_0()
             .p(px(DIALOG_PADDING))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(theme.colors.border, 1.0))
-            .bg(hsla(theme.colors.background, 1.0))
-            .text_color(hsla(theme.colors.foreground, 1.0))
+            .border_color(modal_border(theme, false))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .capture_key_down(cx.listener(Self::handle_key))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -589,25 +597,19 @@ impl ScrollbackSetting {
 }
 
 impl Render for ScrollbackSetting {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
             return div();
         }
-        let dialog = self.dialog(cx);
+        let viewport = window.viewport_size();
+        let dialog = self.dialog(viewport, cx);
         div()
             .absolute()
             .inset_0()
             .occlude()
-            .bg(hsla(self.theme.colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(modal_scrim(self.theme))
             .on_any_mouse_down(cx.listener(|this, _, window, cx| this.close(window, cx)))
-            .child(
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(dialog),
-            )
+            .child(modal_viewport_frame(dialog))
     }
 }
 

@@ -32,8 +32,10 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequ
 use tterm_core::services::AppServices;
 use tterm_core::sftp::internal::api::SftpHost;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_scrim, modal_shadow, modal_surface, modal_viewport_frame,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -479,16 +481,20 @@ impl RemoteAgentIntegrationDialog {
             .role(Role::Dialog)
             .aria_label(title.clone())
             .w(px(DIALOG_WIDTH))
+            .max_w_full()
+            .min_w_0()
             .max_h(px(640.0))
+            .min_h_0()
             .p(px(DIALOG_PADDING))
             .flex()
             .flex_col()
             .gap(px(16.0))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(self.theme, false))
+            .bg(modal_surface(self.theme))
+            .text_color(modal_foreground(self.theme))
+            .shadow(modal_shadow(self.theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -616,7 +622,7 @@ impl Render for RemoteAgentIntegrationDialog {
             .flex()
             .items_center()
             .justify_center()
-            .bg(hsla(self.theme.colors.background, OVERLAY_OPACITY))
+            .bg(modal_scrim(self.theme))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|dialog, event, window, cx| {
                 if dialog.handle_key(event, window, cx) {
@@ -624,7 +630,7 @@ impl Render for RemoteAgentIntegrationDialog {
                     cx.stop_propagation();
                 }
             }))
-            .child(card)
+            .child(modal_viewport_frame(card))
     }
 }
 

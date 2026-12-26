@@ -18,6 +18,9 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_max_height, modal_shadow, modal_surface, modal_width,
+};
 use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -39,8 +42,8 @@ use super::{
 /// The scrolling body, which the tests scroll to reach the session choices.
 pub(super) const EDITOR_BODY_ID: &str = "saved-connections-editor-body";
 
-const DIALOG_WIDTH: f32 = 720.0;
-const DIALOG_HEIGHT: f32 = 640.0;
+const DIALOG_WIDTH: f32 = 780.0;
+const DIALOG_HEIGHT: f32 = 720.0;
 const DIALOG_PADDING: f32 = 24.0;
 const DIALOG_RADIUS: f32 = 8.0;
 const COLUMN_GAP: f32 = 20.0;
@@ -58,6 +61,7 @@ impl SavedConnectionsUi {
             return div().id(EDITOR_DIALOG_ID);
         };
         let theme = self.theme;
+        let viewport = window.viewport_size();
         let colors = theme.colors;
         let title = if editor.duplicate {
             self.text(cx, keys::connection::PROFILES_COPY_TITLE)
@@ -77,17 +81,18 @@ impl SavedConnectionsUi {
             .role(Role::Dialog)
             .aria_label(title.clone())
             .aria_description(description.clone())
-            .w(px(DIALOG_WIDTH))
-            .max_h(px(DIALOG_HEIGHT))
+            .w(modal_width(viewport, DIALOG_WIDTH))
+            .max_h(modal_max_height(viewport, DIALOG_HEIGHT))
             .p(px(DIALOG_PADDING))
             .flex()
             .flex_col()
             .gap(px(ROW_GAP))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(theme, false))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation()

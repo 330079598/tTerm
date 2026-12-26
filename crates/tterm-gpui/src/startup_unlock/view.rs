@@ -14,9 +14,12 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::password_input::{PasswordOptions, password_input};
 use tterm_ui::components::spinner::{WorkingStyle, spinner};
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_max_height, modal_scrim, modal_shadow, modal_surface,
+    modal_width,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -35,9 +38,9 @@ const SPINNER_SIZE: f32 = 14.0;
 
 /// The centred scrim and card.
 pub(super) fn render(dialog: &StartupUnlockDialog, window: &Window, cx: &App) -> AnyElement {
-    let colors = dialog.theme.colors;
     let title = dialog.text(keys::security::STARTUP_UNLOCK_TITLE);
     let description = dialog.text(description_key(dialog));
+    let viewport = window.viewport_size();
     let card = div()
         .id(DIALOG_ID)
         .debug_selector(|| DIALOG_ID.to_string())
@@ -45,14 +48,16 @@ pub(super) fn render(dialog: &StartupUnlockDialog, window: &Window, cx: &App) ->
         .relative()
         .flex()
         .flex_col()
-        .w(px(CARD_WIDTH))
+        .w(modal_width(viewport, CARD_WIDTH))
+        .max_h(modal_max_height(viewport, f32::from(viewport.height)))
         .gap(px(16.0))
         .p(px(CARD_PADDING))
         .rounded(px(CARD_RADIUS))
         .border(px(1.0))
-        .border_color(hsla(colors.border, 1.0))
-        .bg(hsla(colors.background, 1.0))
-        .text_color(hsla(colors.foreground, 1.0))
+        .border_color(modal_border(dialog.theme, false))
+        .bg(modal_surface(dialog.theme))
+        .text_color(modal_foreground(dialog.theme))
+        .shadow(modal_shadow(dialog.theme))
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(header(dialog.theme, title, description))
@@ -71,7 +76,7 @@ pub(super) fn render(dialog: &StartupUnlockDialog, window: &Window, cx: &App) ->
         .items_center()
         .justify_center()
         .occlude()
-        .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+        .bg(modal_scrim(dialog.theme))
         // The React dialog prevents its interact-outside handler, so a click
         // on the scrim keeps the question rather than dropping it.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

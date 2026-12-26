@@ -19,7 +19,9 @@ use tterm_core::core::batch_write::PtyWriteResult;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_scrim, modal_shadow, modal_surface, modal_viewport_frame,
+};
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -582,7 +584,8 @@ impl BroadcastManagerView {
 
     pub(super) fn dialog_element(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let confirm = self.confirm?;
-        let colors = self.theme.colors;
+        let theme = self.theme;
+        let colors = theme.colors;
         let (title, description, action) = self.dialog_text(confirm, cx);
         let cancel_label = self.text(cx, keys::COMMON_CANCEL);
         let cancel = button(
@@ -615,13 +618,18 @@ impl BroadcastManagerView {
             .debug_selector(|| BROADCAST_DIALOG_ID.to_string())
             .relative()
             .w(px(DIALOG_WIDTH))
+            .max_w_full()
+            .min_w_0()
+            .max_h_full()
+            .min_h_0()
             .flex()
             .flex_col()
             .rounded(px(8.0))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(theme, true))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .child(
                 div()
@@ -661,15 +669,8 @@ impl BroadcastManagerView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
-                .child(
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(card),
-                )
+                .bg(modal_scrim(theme))
+                .child(modal_viewport_frame(card))
                 .into_any_element(),
         )
     }

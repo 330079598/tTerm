@@ -10,10 +10,12 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
-use tterm_ui::components::surface::shadow_lg;
+use tterm_ui::components::surface::{
+    modal_border, modal_close_hover, modal_destructive_badge_bg, modal_foreground, modal_scrim,
+    modal_shadow, modal_surface, modal_viewport_frame,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -260,7 +262,17 @@ impl DataMigrationSetting {
             .text_size(px(18.0))
             .line_height(px(22.0))
             .font_weight(FontWeight(600.0))
-            .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0))
+            .child(
+                div()
+                    .size(px(24.0))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .bg(modal_destructive_badge_bg(theme))
+                    .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 14.0)),
+            )
             .child(title.clone());
         let footer = confirmation_footer(theme, cancel_label, confirm_label, busy, cx);
         let close = confirmation_close_button(theme, close_label, busy, cx);
@@ -272,16 +284,20 @@ impl DataMigrationSetting {
             .aria_label(title)
             .aria_description(description.clone())
             .w(px(448.0))
+            .max_w_full()
+            .max_h_full()
+            .min_w_0()
+            .min_h_0()
             .p(px(24.0))
             .flex()
             .flex_col()
             .gap(px(16.0))
             .rounded(px(8.0))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
-            .shadow(shadow_lg())
+            .border_color(modal_border(theme, true))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(header)
@@ -296,7 +312,7 @@ impl DataMigrationSetting {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+                .bg(modal_scrim(theme))
                 .capture_key_down(cx.listener(Self::confirmation_key))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -306,14 +322,16 @@ impl DataMigrationSetting {
                         }
                     }),
                 )
-                .child(
+                .child(modal_viewport_frame(
                     div()
-                        .size_full()
+                        .max_w_full()
+                        .max_h_full()
+                        .min_w_0()
+                        .min_h_0()
                         .flex()
-                        .items_center()
-                        .justify_center()
+                        .flex_col()
                         .child(focused),
-                )
+                ))
                 .into_any_element(),
         )
     }
@@ -451,7 +469,7 @@ fn confirmation_close_button(
     cx: &mut Context<DataMigrationSetting>,
 ) -> Stateful<Div> {
     let colors = theme.colors;
-    let hover_background = hsla(colors.accent, 0.7);
+    let hover_background = modal_close_hover(theme);
     let tooltip_label = label.clone();
     div()
         .id(CONFIRMATION_CLOSE_ID)

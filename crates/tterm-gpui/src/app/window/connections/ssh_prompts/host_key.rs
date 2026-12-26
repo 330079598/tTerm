@@ -14,8 +14,11 @@ use tterm_core::events::ssh::SshHostKeyPromptPayload;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{SERVER, TRIANGLE_ALERT, icon};
+use tterm_ui::components::surface::{
+    modal_border, modal_destructive_badge_bg, modal_foreground, modal_max_height,
+    modal_recessed_surface, modal_scrim, modal_shadow, modal_surface, modal_width,
+};
 use tterm_ui::tokens::gpui::hsla;
 
 use crate::app::binding::TabBinding;
@@ -272,6 +275,7 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.ui.theme;
+        let viewport = window.viewport_size();
         let colors = theme.colors;
         let mismatch = prompt.reason == "mismatch";
         let title = self.ssh_prompt_text(
@@ -287,7 +291,20 @@ impl Prototype {
         } else {
             hsla(colors.foreground, 1.0)
         };
-        let accent_icon = if mismatch { TRIANGLE_ALERT } else { SERVER };
+        let header_icon = if mismatch {
+            div()
+                .size(px(24.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .bg(modal_destructive_badge_bg(theme))
+                .child(icon(TRIANGLE_ALERT, accent, 14.0))
+                .into_any_element()
+        } else {
+            icon(SERVER, accent, 16.0).into_any_element()
+        };
         let info = self.host_key_info(prompt, cx);
         let buttons = self.host_key_buttons(window, cx);
 
@@ -296,16 +313,18 @@ impl Prototype {
             .debug_selector(|| HOST_KEY_DIALOG_ID.to_string())
             .role(Role::Dialog)
             .aria_label(title.clone())
-            .w(px(DIALOG_WIDTH))
+            .w(modal_width(viewport, DIALOG_WIDTH))
+            .max_h(modal_max_height(viewport, 720.0))
             .p(px(DIALOG_PADDING))
             .flex()
             .flex_col()
             .gap(px(16.0))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(theme, mismatch))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -318,7 +337,7 @@ impl Prototype {
                     .text_size(px(16.0))
                     .font_weight(gpui_kit::FontWeight(600.0))
                     .text_color(accent)
-                    .child(icon(accent_icon, accent, 16.0))
+                    .child(header_icon)
                     .child(
                         div()
                             .id(HOST_KEY_TITLE_ID)
@@ -345,7 +364,7 @@ impl Prototype {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(modal_scrim(theme))
             .flex()
             .items_center()
             .justify_center()
@@ -385,7 +404,7 @@ impl Prototype {
             .px(px(12.0))
             .py(px(10.0))
             .rounded(px(4.0))
-            .bg(hsla(colors.muted, 1.0))
+            .bg(modal_recessed_surface(self.ui.theme))
             .font_family("monospace")
             .text_size(px(13.0))
             .line_height(px(21.0));

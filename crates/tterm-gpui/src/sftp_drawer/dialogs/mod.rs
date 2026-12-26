@@ -20,6 +20,7 @@ use gpui_kit::component::input::{EditorState, InputState, Textarea, TextareaStat
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Entity, Stateful, Subscription, Window, div, px};
 use tterm_core::workspace::editor_language::detect;
+use tterm_ui::components::surface::modal_recessed_surface;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -368,10 +369,7 @@ fn command_textarea(theme: Theme, state: &Entity<TextareaState>, disabled: bool)
         .rounded(px(6.0))
         .border(px(1.0))
         .border_color(hsla(colors.input, 1.0))
-        .bg(hsla(
-            colors.input,
-            if theme.uses_dark_variant() { 0.3 } else { 0.0 },
-        ))
+        .bg(modal_recessed_surface(theme))
         .opacity(if disabled { 0.5 } else { 1.0 })
         .child(
             Textarea::new(state)

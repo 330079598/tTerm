@@ -11,10 +11,12 @@ use tterm_core::events::background::QuitBlockers;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
-use tterm_ui::components::surface::shadow_lg;
+use tterm_ui::components::surface::{
+    modal_border, modal_close_hover, modal_destructive_badge_bg, modal_foreground,
+    modal_max_height, modal_scrim, modal_shadow, modal_surface, modal_width,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -72,7 +74,7 @@ fn close_button(
     on_click: impl Fn(&mut Prototype, &mut Window, &mut Context<Prototype>) + 'static,
 ) -> Stateful<Div> {
     let colors = theme.colors;
-    let hover = hsla(colors.accent, 0.7);
+    let hover = modal_close_hover(theme);
     let icon_color = hsla(colors.foreground, 1.0);
     let selector = id.clone();
     let aria = label.clone();
@@ -108,7 +110,17 @@ fn dialog_title(theme: Theme, title: String, destructive: bool) -> Div {
         .line_height(px(22.0))
         .font_weight(gpui_kit::FontWeight(600.0));
     if destructive {
-        row = row.child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0));
+        row = row.child(
+            div()
+                .size(px(24.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .bg(modal_destructive_badge_bg(theme))
+                .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 14.0)),
+        );
     }
     row.child(title)
 }
@@ -308,8 +320,8 @@ impl Prototype {
 
     fn background_dialog(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let request = self.background.pending.request().unwrap_or(Request::Close);
+        let viewport = window.viewport_size();
         let theme = self.ui.theme;
-        let colors = theme.colors;
         let (dialog_id, title_key) = match request {
             Request::Close => (CLOSE_REQUEST_DIALOG_ID, keys::CLOSE_REQUEST_TITLE),
             Request::Quit => (QUIT_GUARD_DIALOG_ID, keys::QUIT_GUARD_TITLE),
@@ -330,18 +342,18 @@ impl Prototype {
             .role(Role::Dialog)
             .aria_label(title.clone())
             .relative()
-            .w(px(DIALOG_WIDTH))
-            .max_h(px(720.0))
+            .w(modal_width(viewport, DIALOG_WIDTH))
+            .max_h(modal_max_height(viewport, 720.0))
             .p(px(DIALOG_PADDING))
             .flex()
             .flex_col()
             .gap(px(16.0))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
-            .shadow(shadow_lg())
+            .border_color(modal_border(theme, request == Request::Quit))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(dialog_title(theme, title, request == Request::Quit))
@@ -546,6 +558,7 @@ impl Prototype {
     }
 
     fn close_error_dialog(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let viewport = window.viewport_size();
         let theme = self.ui.theme;
         let colors = theme.colors;
         let title = self.background_text(keys::CLOSE_REQUEST_SAVE_FAILED_TITLE, cx);
@@ -606,17 +619,18 @@ impl Prototype {
             .role(Role::AlertDialog)
             .aria_label(title.clone())
             .relative()
-            .w(px(DIALOG_WIDTH))
+            .w(modal_width(viewport, DIALOG_WIDTH))
+            .max_h(modal_max_height(viewport, 720.0))
             .p(px(DIALOG_PADDING))
             .flex()
             .flex_col()
             .gap(px(16.0))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.destructive, 0.45))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
-            .shadow(shadow_lg())
+            .border_color(modal_border(theme, true))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(dialog_title(theme, title, true))
@@ -654,14 +668,13 @@ impl Prototype {
         on_outside: fn(&mut Self, &mut Window, &mut Context<Self>),
         can_dismiss: bool,
     ) -> AnyElement {
-        let colors = self.ui.theme.colors;
         div()
             .id(id)
             .debug_selector(move || id.to_string())
             .absolute()
             .inset_0()
             .occlude()
-            .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(modal_scrim(self.ui.theme))
             .flex()
             .items_center()
             .justify_center()

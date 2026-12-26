@@ -22,12 +22,9 @@ const PANEL_BREAKPOINT_HEIGHT: f32 = 520.0;
 /// The small-window gutter and padding.
 const COMPACT_GUTTER: f32 = 12.0;
 const COMPACT_PADDING: f32 = 12.0;
-/// The panel's border width, radius and shadow.
+/// The panel's border width and radius.
 pub(super) const PANEL_BORDER_WIDTH: f32 = 1.0;
 pub(super) const PANEL_RADIUS: f32 = 10.0;
-pub(super) const PANEL_SHADOW_Y: f32 = 18.0;
-pub(super) const PANEL_SHADOW_BLUR: f32 = 25.0;
-pub(super) const PANEL_SHADOW_ALPHA: f32 = 0.38;
 /// The stylesheet's `--radius` at the default root size.
 pub(super) const CONTROL_RADIUS: f32 = 4.0;
 /// The mode tabs' radius, one step inside `--radius`.

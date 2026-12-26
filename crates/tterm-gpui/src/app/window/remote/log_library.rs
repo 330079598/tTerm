@@ -21,8 +21,7 @@ use gpui_kit::{
 };
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_terminal::palette::TerminalPalette;
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
-use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::components::surface::modal_scrim;
 use tterm_ui::tokens::theme::Theme;
 
 use self::data::LogEntry;
@@ -262,7 +261,6 @@ impl Render for LogLibrary {
             // of the rendering pass that first draws the overlay.
             window.defer(cx, move |window, cx| focus.focus(window, cx));
         }
-        let colors = self.theme.colors;
         div()
             .id(OVERLAY_ID)
             .debug_selector(|| OVERLAY_ID.to_string())
@@ -271,7 +269,7 @@ impl Render for LogLibrary {
             .flex()
             .items_center()
             .justify_center()
-            .bg(hsla(colors.background, OVERLAY_OPACITY))
+            .bg(modal_scrim(self.theme))
             .track_focus(&self.focus)
             .capture_action(cx.listener(|library, _: &InputEscape, window, cx| {
                 if library.confirm.is_some() {

@@ -9,6 +9,10 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{LIBRARY, PLUS, TAGS, X, icon};
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_panel_size, modal_recessed_surface, modal_shadow,
+    modal_surface,
+};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::detail_pane;
@@ -29,8 +33,10 @@ impl CommandLibraryView {
     ) -> AnyElement {
         let theme = self.theme;
         let viewport = window.viewport_size();
-        let width = (f32::from(viewport.width) - 32.0).clamp(480.0, 960.0);
-        let height = (f32::from(viewport.height) - 32.0).clamp(320.0, 720.0);
+        let (width, height) = modal_panel_size(viewport, 1160.0, 820.0, 24.0);
+        let list_width = (f32::from(width) * 0.36)
+            .clamp(220.0, 360.0)
+            .min(f32::from(width) * 0.45);
         let title = self.text(cx, keys::command_library::TITLE);
         let description = self.text(cx, keys::command_library::DESCRIPTION);
         let body = div()
@@ -41,7 +47,7 @@ impl CommandLibraryView {
                 div()
                     .flex()
                     .flex_col()
-                    .w(px(360.0))
+                    .w(px(list_width))
                     .flex_none()
                     .min_h(px(0.0))
                     .border_r(px(1.0))
@@ -134,14 +140,15 @@ impl CommandLibraryView {
             .debug_selector(|| COMMAND_LIBRARY_ID.to_string())
             .flex()
             .flex_col()
-            .w(px(width))
-            .h(px(height))
+            .w(width)
+            .h(height)
             .overflow_hidden()
             .rounded(px(10.0))
             .border(px(1.0))
-            .border_color(hsla(theme.colors.border, 1.0))
-            .bg(hsla(theme.colors.background, 1.0))
-            .text_color(hsla(theme.colors.foreground, 1.0))
+            .border_color(modal_border(theme, false))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .child(header)
             .child(body);
         dialog::modal_with_card(
@@ -260,7 +267,7 @@ impl CommandLibraryView {
             .rounded(px(6.0))
             .border(px(1.0))
             .border_color(hsla(theme.colors.border, 0.8))
-            .bg(hsla(theme.colors.muted, 0.3))
+            .bg(modal_recessed_surface(theme))
             .p(px(8.0))
             .child(
                 div()

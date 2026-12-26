@@ -19,9 +19,12 @@ use tterm_core::events::ssh::{AuthPromptField, AuthPromptPayload};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::password_input::{PasswordOptions, password_input};
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_max_height, modal_recessed_surface, modal_scrim,
+    modal_shadow, modal_surface, modal_width,
+};
 use tterm_ui::tokens::gpui::hsla;
 
 use crate::app::binding::TabBinding;
@@ -279,7 +282,7 @@ impl Prototype {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.ui.theme;
-        let colors = theme.colors;
+        let viewport = window.viewport_size();
         let sudo = prompt.kind == "sudo";
         let title = self.auth_text(
             TranslationRequest::new(if sudo {
@@ -351,16 +354,18 @@ impl Prototype {
             .debug_selector(|| SSH_AUTH_DIALOG_ID.to_string())
             .role(Role::Dialog)
             .aria_label(title)
-            .w(px(DIALOG_WIDTH))
+            .w(modal_width(viewport, DIALOG_WIDTH))
+            .max_h(modal_max_height(viewport, 720.0))
             .p(px(DIALOG_PADDING))
             .flex()
             .flex_col()
             .gap(px(16.0))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(theme, false))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(form)
@@ -374,7 +379,7 @@ impl Prototype {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(modal_scrim(theme))
             .flex()
             .items_center()
             .justify_center()
@@ -437,7 +442,7 @@ impl Prototype {
             .px(px(12.0))
             .py(px(8.0))
             .rounded(px(6.0))
-            .bg(hsla(colors.muted, 1.0))
+            .bg(modal_recessed_surface(self.ui.theme))
             .text_size(px(12.0))
             .line_height(px(20.0));
         if !prompt.name.is_empty() {

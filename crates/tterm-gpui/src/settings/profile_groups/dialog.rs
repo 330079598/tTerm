@@ -10,10 +10,12 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
-use tterm_ui::components::surface::shadow_lg;
+use tterm_ui::components::surface::{
+    modal_border, modal_close_hover, modal_destructive_badge_bg, modal_foreground, modal_scrim,
+    modal_shadow, modal_surface, modal_viewport_frame,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -29,7 +31,6 @@ pub(super) fn render(
     cx: &mut Context<ProfileGroupsSetting>,
 ) -> AnyElement {
     let theme = page.theme.with_card_alpha(1.0);
-    let colors = theme.colors;
     let title = title(page, cx);
     let description = description(page, cx);
     let close_label = page.text(cx, keys::COMMON_CLOSE);
@@ -51,15 +52,18 @@ pub(super) fn render(
         .debug_selector(|| DELETE_DIALOG_ID.to_string())
         .relative()
         .w(px(CARD_WIDTH))
+        .max_w_full()
         .max_h(px(560.0))
+        .min_w_0()
+        .min_h_0()
         .flex()
         .flex_col()
         .rounded(px(8.0))
         .border(px(1.0))
-        .border_color(hsla(colors.border, 1.0))
-        .bg(hsla(colors.background, 1.0))
-        .text_color(hsla(colors.foreground, 1.0))
-        .shadow(shadow_lg())
+        .border_color(modal_border(theme, true))
+        .bg(modal_surface(theme))
+        .text_color(modal_foreground(theme))
+        .shadow(modal_shadow(theme))
         .p(px(24.0))
         .gap(px(16.0))
         .occlude()
@@ -74,13 +78,19 @@ pub(super) fn render(
     let focus = page.focus.clone();
     let trapped = div()
         .w(px(CARD_WIDTH))
+        .max_w_full()
+        .max_h_full()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
         .focus_trap(DELETE_TRAP_ID, &focus)
         .child(card);
     div()
         .absolute()
         .inset_0()
         .occlude()
-        .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+        .bg(modal_scrim(theme))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, window, cx| {
@@ -92,14 +102,7 @@ pub(super) fn render(
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             this.delete_key(event, window, cx);
         }))
-        .child(
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(trapped),
-        )
+        .child(modal_viewport_frame(trapped))
         .into_any_element()
 }
 
@@ -113,7 +116,17 @@ fn dialog_header(theme: Theme, title: String, description: String, destructive: 
         .line_height(px(22.0))
         .font_weight(FontWeight(600.0));
     if destructive {
-        title_row = title_row.child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0));
+        title_row = title_row.child(
+            div()
+                .size(px(24.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .bg(modal_destructive_badge_bg(theme))
+                .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 14.0)),
+        );
     }
     let mut header = div()
         .flex()
@@ -165,7 +178,7 @@ fn close_button(
         .cursor_pointer()
         .role(Role::Button)
         .aria_label(label.clone())
-        .hover(move |style| style.opacity(1.0).bg(hsla(colors.accent, 0.7)))
+        .hover(move |style| style.opacity(1.0).bg(modal_close_hover(theme)))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .on_click(on_click)
         .child(icon(X, hsla(colors.foreground, 1.0), 16.0))

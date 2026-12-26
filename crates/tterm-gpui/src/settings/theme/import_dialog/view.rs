@@ -9,14 +9,17 @@
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, FontWeight, Render, Role, Stateful, Window, div, px, relative};
+use gpui_kit::{Context, Div, FontWeight, Render, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::theme::import::ThemeFileFormat;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{DOWNLOAD, FILE_UP, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::surface::{
+    modal_border, modal_close_hover, modal_foreground, modal_max_height, modal_recessed_surface,
+    modal_scrim, modal_shadow, modal_surface, modal_viewport_frame, modal_width,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -34,10 +37,10 @@ use crate::settings::theme::live_preview::{
 };
 use crate::settings::theme::palette_preview::theme_preview_swatches;
 
-/// The reference dialog is `w-[min(60rem,calc(100vw-2rem))]`; the settings
-/// area is narrower, so the card keeps the 768 px the theme editor uses.
-const DIALOG_WIDTH: f32 = 768.0;
-const DIALOG_MAX_HEIGHT: f32 = 560.0;
+/// The reference dialog is `w-[min(60rem,calc(100vw-2rem))]`, clamped to the
+/// viewport on narrow windows by the shared modal sizing helpers.
+const DIALOG_WIDTH: f32 = 860.0;
+const DIALOG_MAX_HEIGHT: f32 = 680.0;
 const DIALOG_RADIUS: f32 = 8.0;
 const DIALOG_PADDING: f32 = 20.0;
 /// The preview column is `20rem` wide in the reference.
@@ -59,8 +62,8 @@ const ACTION_GLYPH: f32 = 14.0;
 const FIELD_LABEL_GAP: f32 = 5.0;
 
 impl Render for ThemeImportDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.theme.colors;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
         let typography = self.typography(cx);
         let title = self.text(cx, keys::theme_editor::THEME_IMPORT_TITLE);
         let focus = self.focus_handle();
@@ -68,17 +71,20 @@ impl Render for ThemeImportDialog {
             .id(IMPORT_DIALOG_ID)
             .debug_selector(|| IMPORT_DIALOG_ID.to_string())
             .relative()
-            .w(px(DIALOG_WIDTH))
-            .max_w(relative(1.0))
-            .max_h(px(DIALOG_MAX_HEIGHT))
+            .w(modal_width(viewport, DIALOG_WIDTH))
+            .max_w_full()
+            .max_h(modal_max_height(viewport, DIALOG_MAX_HEIGHT))
+            .min_w_0()
+            .min_h_0()
             .flex()
             .flex_col()
             .overflow_hidden()
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(self.theme, false))
+            .bg(modal_surface(self.theme))
+            .text_color(modal_foreground(self.theme))
+            .shadow(modal_shadow(self.theme))
             .child(self.header(cx, typography, title))
             .child(self.body(cx, typography))
             .child(self.footer(cx, typography));
@@ -87,23 +93,16 @@ impl Render for ThemeImportDialog {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(modal_scrim(self.theme))
             .capture_key_down(cx.listener(Self::handle_key))
-            .child(
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(px(16.0))
-                    .child(trapped),
-            )
+            .child(modal_viewport_frame(trapped))
     }
 }
 
 impl ThemeImportDialog {
     fn header(&self, cx: &mut Context<Self>, typography: UiTypography, title: String) -> Div {
-        let colors = self.theme.colors;
+        let theme = self.theme;
+        let colors = theme.colors;
         let title_size = typography.px(16.0);
         let title_line = typography.px(20.0);
         let close_label = self.text(cx, keys::COMMON_CLOSE);
@@ -141,6 +140,7 @@ impl ThemeImportDialog {
                     .justify_center()
                     .rounded(px(PANEL_RADIUS))
                     .cursor_pointer()
+                    .hover(move |style| style.bg(modal_close_hover(theme)))
                     .role(Role::Button)
                     .aria_label(close_label)
                     .child(icon(X, hsla(colors.muted_foreground, 1.0), CLOSE_GLYPH))
@@ -286,14 +286,7 @@ impl ThemeImportDialog {
                     .rounded(px(PANEL_RADIUS))
                     .border(px(1.0))
                     .border_color(hsla(colors.input, 1.0))
-                    .bg(hsla(
-                        colors.input,
-                        if self.theme.uses_dark_variant() {
-                            0.3
-                        } else {
-                            0.0
-                        },
-                    ))
+                    .bg(modal_recessed_surface(self.theme))
                     .child(
                         Textarea::new(&self.source_input)
                             .appearance(false)

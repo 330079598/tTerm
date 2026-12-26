@@ -18,9 +18,12 @@ use tterm_core::proxy::approval::{
     RespondProxyCommandPromptInput, respond_proxy_command_prompt_service,
 };
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{SQUARE_TERMINAL, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_max_height, modal_recessed_surface, modal_scrim,
+    modal_shadow, modal_surface, modal_width,
+};
 use tterm_ui::tokens::gpui::hsla;
 
 use crate::app::window::Prototype;
@@ -177,6 +180,7 @@ impl Prototype {
             return div().into_any_element();
         };
         let theme = self.ui.theme;
+        let viewport = window.viewport_size();
         let colors = theme.colors;
         let title = self.proxy_command_text(keys::PROXIES_COMMAND_PROMPT_TITLE, cx);
         let description = self.proxy_command_description(&prompt.proxy_name, cx);
@@ -219,17 +223,18 @@ impl Prototype {
             .debug_selector(|| PROXY_COMMAND_DIALOG_ID.to_string())
             .role(Role::Dialog)
             .aria_label(title.clone())
-            .w(px(DIALOG_WIDTH))
-            .max_h(px(720.0))
+            .w(modal_width(viewport, DIALOG_WIDTH))
+            .max_h(modal_max_height(viewport, 720.0))
             .p(px(DIALOG_PADDING))
             .flex()
             .flex_col()
             .gap(px(16.0))
             .rounded(px(DIALOG_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(theme, false))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -267,7 +272,7 @@ impl Prototype {
                     .px(px(12.0))
                     .py(px(8.0))
                     .rounded(px(6.0))
-                    .bg(hsla(colors.muted, 1.0))
+                    .bg(modal_recessed_surface(theme))
                     .font_family("monospace")
                     .text_size(px(12.0))
                     .line_height(px(20.0))
@@ -300,7 +305,7 @@ impl Prototype {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+            .bg(modal_scrim(theme))
             .flex()
             .items_center()
             .justify_center()

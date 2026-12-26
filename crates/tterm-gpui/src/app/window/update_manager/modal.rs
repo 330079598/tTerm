@@ -16,8 +16,11 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::updater::state::UpdateStatus;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_recessed_surface, modal_scrim, modal_shadow,
+    modal_surface, modal_viewport_frame,
+};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::UpdateManager;
@@ -46,19 +49,15 @@ impl UpdateManager {
         if !self.modal_visible() {
             return None;
         }
-        let colors = self.theme.colors;
         Some(
             div()
                 .id(OVERLAY_ID)
                 .debug_selector(|| OVERLAY_ID.to_string())
                 .absolute()
                 .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
                 .occlude()
-                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
-                .child(self.card(cx))
+                .bg(modal_scrim(self.theme))
+                .child(modal_viewport_frame(self.card(cx)))
                 .into_any_element(),
         )
     }
@@ -181,13 +180,18 @@ impl UpdateManager {
             .flex()
             .flex_col()
             .w(px(CARD_WIDTH))
+            .max_w_full()
+            .min_w_0()
+            .max_h_full()
+            .min_h_0()
             .gap(px(16.0))
             .p(px(CARD_PADDING))
             .rounded(px(CARD_RADIUS))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
+            .border_color(modal_border(self.theme, false))
+            .bg(modal_surface(self.theme))
+            .text_color(modal_foreground(self.theme))
+            .shadow(modal_shadow(self.theme))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -245,7 +249,7 @@ impl UpdateManager {
             .rounded(px(6.0))
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.muted, 0.5))
+            .bg(modal_recessed_surface(self.theme))
             .child(
                 div()
                     .text_size(px(12.0))

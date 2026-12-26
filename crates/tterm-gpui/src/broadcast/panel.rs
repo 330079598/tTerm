@@ -14,15 +14,13 @@
 //! read beside its stylesheet rules.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, BoxShadow, Context, MouseButton, Window, div, px};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
-use tterm_ui::tokens::gpui::hsla;
+use gpui_kit::{AnyElement, Context, MouseButton, Window, div, px};
+use tterm_ui::components::surface::{
+    modal_border, modal_foreground, modal_scrim, modal_shadow, modal_surface,
+};
 
 use super::BroadcastManagerView;
-use super::layout::{
-    PANEL_BORDER_WIDTH, PANEL_RADIUS, PANEL_SHADOW_ALPHA, PANEL_SHADOW_BLUR, PANEL_SHADOW_Y,
-    PanelLayout, panel_layout,
-};
+use super::layout::{PANEL_BORDER_WIDTH, PANEL_RADIUS, PanelLayout, panel_layout};
 use super::store::BroadcastMode;
 
 mod header;
@@ -98,14 +96,13 @@ impl BroadcastManagerView {
             .items_center()
             .justify_center();
         if self.open {
-            let colors = self.theme.colors;
             let backdrop = div()
                 .id(BROADCAST_BACKDROP_ID)
                 .debug_selector(|| BROADCAST_BACKDROP_ID.to_string())
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
+                .bg(modal_scrim(self.theme))
                 .on_click(cx.listener(|this, _, window, cx| this.close_panel(window, cx)));
             overlay = overlay
                 .child(backdrop)
@@ -124,14 +121,8 @@ impl BroadcastManagerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = self.theme.colors;
+        let theme = self.theme;
         let live = self.store.mode() == BroadcastMode::Live;
-        let shadow = BoxShadow::new(
-            px(0.0),
-            px(PANEL_SHADOW_Y),
-            gpui_kit::black().opacity(PANEL_SHADOW_ALPHA),
-        )
-        .blur_radius(px(PANEL_SHADOW_BLUR));
         let mut card = div()
             .id(BROADCAST_PANEL_ID)
             .debug_selector(|| BROADCAST_PANEL_ID.to_string())
@@ -145,10 +136,10 @@ impl BroadcastManagerView {
             .p(px(layout.padding))
             .rounded(px(PANEL_RADIUS))
             .border(px(PANEL_BORDER_WIDTH))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.popover, 1.0))
-            .text_color(hsla(colors.foreground, 1.0))
-            .shadow(vec![shadow])
+            .border_color(modal_border(theme, false))
+            .bg(modal_surface(theme))
+            .text_color(modal_foreground(theme))
+            .shadow(modal_shadow(theme))
             .overflow_hidden()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

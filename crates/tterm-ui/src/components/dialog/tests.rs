@@ -373,8 +373,8 @@ fn rendering_two_dialog_themes_does_not_mutate_global_theme(cx: &mut TestAppCont
         gpui_kit::base::Root::new(content, window, cx)
     });
     redraw(visual);
-    assert!(painted.borrow().contains(&DARK.colors.background));
-    assert!(painted.borrow().contains(&LIGHT.colors.background));
+    assert!(painted.borrow().contains(&DARK.colors.popover));
+    assert!(painted.borrow().contains(&LIGHT.colors.popover));
     let after = visual.read(|cx| {
         serde_json::to_string(gpui_kit::component::theme::Theme::global(cx)).expect("theme")
     });
@@ -695,7 +695,7 @@ fn assert_narrow_title(
     cx: &mut TestAppContext,
     options: DialogOptions,
     centered: bool,
-    icon: bool,
+    icon_offset: f32,
 ) {
     let (probe, visual) = configured_harness(cx, false, options);
     visual.simulate_resize(gpui_kit::size(px(500.0), px(600.0)));
@@ -707,22 +707,19 @@ fn assert_narrow_title(
         if centered {
             assert!((f32::from(text.center().x - title.center().x)).abs() < 0.01);
         } else {
-            assert_eq!(
-                text.origin.x,
-                title.origin.x + px(if icon { 24.0 } else { 0.0 })
-            );
+            assert_eq!(text.origin.x, title.origin.x + px(icon_offset));
         }
     });
 }
 #[gpui_kit::test]
 fn narrow_confirm_title_stays_left(cx: &mut TestAppContext) {
-    assert_narrow_title(cx, options(), false, false);
+    assert_narrow_title(cx, options(), false, 0.0);
 }
 #[gpui_kit::test]
 fn narrow_destructive_title_stays_left_after_icon(cx: &mut TestAppContext) {
     let mut options = options();
     options.destructive = true;
-    assert_narrow_title(cx, options, false, true);
+    assert_narrow_title(cx, options, false, 32.0);
 }
 #[gpui_kit::test]
 fn narrow_info_title_stays_left_after_icon(cx: &mut TestAppContext) {
@@ -730,12 +727,12 @@ fn narrow_info_title_stays_left_after_icon(cx: &mut TestAppContext) {
         cx,
         DialogOptions::info("Information", "Description"),
         false,
-        true,
+        24.0,
     );
 }
 #[gpui_kit::test]
 fn narrow_prompt_title_is_centered(cx: &mut TestAppContext) {
-    assert_narrow_title(cx, prompt_options(), true, false);
+    assert_narrow_title(cx, prompt_options(), true, 0.0);
 }
 fn assert_multiline_title_alignment(cx: &mut TestAppContext, mut options: DialogOptions) {
     options.title = "This confirmation title is definitely long enough to wrap on a narrow window in every renderer".into();

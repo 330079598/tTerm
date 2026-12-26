@@ -12,9 +12,11 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::components::icons::{FILE, ROTATE_CCW, TRIANGLE_ALERT, X, icon};
-use tterm_ui::components::surface::shadow_lg;
+use tterm_ui::components::surface::{
+    modal_border, modal_close_hover, modal_destructive_badge_bg, modal_foreground,
+    modal_panel_size, modal_scrim, modal_shadow, modal_surface, modal_viewport_frame,
+};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -26,8 +28,6 @@ use super::{
 
 /// The list column's width, as the WebView's `w-80` resolves to.
 const LIST_WIDTH: f32 = 320.0;
-/// The card keeps a margin around itself in a small window.
-const VIEWPORT_MARGIN: f32 = 48.0;
 
 /// The library card: header, list and text pane.
 pub(super) fn card(
@@ -36,9 +36,10 @@ pub(super) fn card(
     cx: &mut Context<LogLibrary>,
 ) -> AnyElement {
     let theme = library.theme;
-    let viewport = window.viewport_size();
-    let width = (f32::from(viewport.width) - VIEWPORT_MARGIN).clamp(720.0, 1080.0);
-    let height = (f32::from(viewport.height) - VIEWPORT_MARGIN).clamp(420.0, 760.0);
+    let (width, height) = modal_panel_size(window.viewport_size(), 1240.0, 860.0, 24.0);
+    let list_width = (f32::from(width) * 0.30)
+        .clamp(200.0, LIST_WIDTH)
+        .min(f32::from(width) * 0.45);
     let list = list_pane::render(library, window, cx);
     let text = text_pane::render(library, window, cx);
     let body = div()
@@ -49,7 +50,7 @@ pub(super) fn card(
             div()
                 .flex()
                 .flex_col()
-                .w(px(LIST_WIDTH))
+                .w(px(list_width))
                 .flex_none()
                 .min_h(px(0.0))
                 .border_r(px(1.0))
@@ -71,14 +72,15 @@ pub(super) fn card(
         .role(Role::Dialog)
         .flex()
         .flex_col()
-        .w(px(width))
-        .h(px(height))
+        .w(width)
+        .h(height)
         .overflow_hidden()
         .rounded(px(10.0))
         .border(px(1.0))
-        .border_color(hsla(theme.colors.border, 1.0))
-        .bg(hsla(theme.colors.background, 1.0))
-        .text_color(hsla(theme.colors.foreground, 1.0))
+        .border_color(modal_border(theme, false))
+        .bg(modal_surface(theme))
+        .text_color(modal_foreground(theme))
+        .shadow(modal_shadow(theme))
         .occlude()
         .child(header(library, cx))
         .child(body);
@@ -230,7 +232,6 @@ pub(super) fn confirm(
         return None;
     };
     let theme = library.theme;
-    let colors = theme.colors;
     let local = library.text(cx, keys::log_library::LOCAL);
     let name = entry.title(&local);
     let title = library.text(cx, keys::log_library::DELETE_TITLE);
@@ -251,16 +252,20 @@ pub(super) fn confirm(
         .role(Role::AlertDialog)
         .relative()
         .w(px(448.0))
+        .max_w_full()
+        .min_w_0()
+        .max_h_full()
+        .min_h_0()
         .flex()
         .flex_col()
         .gap(px(16.0))
         .p(px(24.0))
         .rounded(px(8.0))
         .border(px(1.0))
-        .border_color(hsla(colors.border, 1.0))
-        .bg(hsla(colors.background, 1.0))
-        .text_color(hsla(colors.foreground, 1.0))
-        .shadow(shadow_lg())
+        .border_color(modal_border(theme, true))
+        .bg(modal_surface(theme))
+        .text_color(modal_foreground(theme))
+        .shadow(modal_shadow(theme))
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(confirm_header(theme, title, description))
@@ -272,16 +277,13 @@ pub(super) fn confirm(
             .debug_selector(|| CONFIRM_ID.to_string())
             .absolute()
             .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(hsla(colors.background, OVERLAY_OPACITY))
+            .bg(modal_scrim(theme))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|library, _, _, cx| library.cancel_delete(cx)),
             )
-            .child(card)
+            .child(modal_viewport_frame(card))
             .into_any_element(),
     )
 }
@@ -296,7 +298,17 @@ fn confirm_header(theme: Theme, title: String, description: String) -> Div {
         .text_size(px(18.0))
         .line_height(px(22.0))
         .font_weight(gpui_kit::FontWeight(600.0))
-        .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 16.0))
+        .child(
+            div()
+                .size(px(24.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .bg(modal_destructive_badge_bg(theme))
+                .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 14.0)),
+        )
         .child(title);
     let mut block = div()
         .flex()
@@ -375,7 +387,7 @@ fn confirm_close_button(
     cx: &mut Context<LogLibrary>,
 ) -> Stateful<Div> {
     let colors = theme.colors;
-    let hover = hsla(colors.accent, 0.7);
+    let hover = modal_close_hover(theme);
     let icon_color = hsla(colors.foreground, 1.0);
     let aria = label.clone();
     let tooltip = label;
