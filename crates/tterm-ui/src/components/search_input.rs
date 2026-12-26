@@ -1,17 +1,17 @@
 //! Reusable search field with an embedded magnifier, custom caret and optional
 //! trailing clear button.
 
-use crate::components::icons::{SEARCH, X, icon};
+use crate::components::icons::{SEARCH, icon};
 use crate::components::input::caret::caret_overlay;
-use crate::components::input::field_fill;
+use crate::components::input::{InputClearButton, clear_button, field_fill};
 use crate::tokens::gpui::hsla;
 use crate::tokens::theme::Theme;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, Div, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
-    Role, StatefulInteractiveElement as _, Styled, Window, div, px,
+    App, ClickEvent, Div, Entity, InteractiveElement as _, IntoElement, ParentElement, Styled,
+    Window, div, px,
 };
 
 /// Presentation options for a composed search field.
@@ -133,26 +133,14 @@ pub fn search_input(
             aria_label,
             on_click,
         } = clear;
-        row = row.child(
-            div()
-                .id(id)
-                .debug_selector(move || id.to_string())
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .w(px(16.0))
-                .h(px(16.0))
-                .cursor_pointer()
-                .role(Role::Button)
-                .aria_label(aria_label)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |event, window, app| on_click(event, window, app))
-                .rounded_full()
-                .bg(hsla(colors.input, 1.0))
-                .hover(move |style| style.bg(hsla(colors.accent, 0.8)))
-                .child(icon(X, hsla(colors.muted_foreground, 1.0), 10.0)),
-        );
+        row = row.child(clear_button(
+            InputClearButton {
+                id,
+                aria_label,
+                on_click,
+            },
+            options.theme,
+        ));
     }
 
     row

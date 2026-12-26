@@ -2,12 +2,17 @@
 
 pub mod caret;
 
+use crate::components::icons::{X, icon};
 use crate::components::surface::{css_backdrop_color, css_color, css_opacity, shadow_xs, surface};
 use crate::tokens::gpui::hsla;
 use crate::tokens::theme::Theme;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Sizable, Size};
-use gpui_kit::{Entity, ParentElement, Styled, div, px};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, ClickEvent, Div, Entity, InteractiveElement as _, MouseButton, ParentElement, Role,
+    Stateful, StatefulInteractiveElement as _, Styled, Window, div, px,
+};
 
 /// Presentation options shared by parity fixtures and the future app shell.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,24 +100,99 @@ fn field_fill_at(theme: Theme, opacity: f32) -> gpui_kit::Hsla {
     )
 }
 
+/// The boxed click handler run when an input's clear button is pressed.
+pub type InputClearHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// Optional clear button painted on the trailing edge of a single-line input.
+pub struct InputClearButton {
+    pub id: &'static str,
+    pub aria_label: String,
+    pub on_click: InputClearHandler,
+}
+
+/// Renders the shared 16×16 circular `×` clear button used by composed inputs.
+pub fn clear_button(clear: InputClearButton, theme: Theme) -> Stateful<Div> {
+    let colors = theme.colors;
+    let InputClearButton {
+        id,
+        aria_label,
+        on_click,
+    } = clear;
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(16.0))
+        .h(px(16.0))
+        .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(aria_label)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |event, window, app| on_click(event, window, app))
+        .rounded_full()
+        .bg(hsla(colors.input, 1.0))
+        .hover(move |style| style.bg(hsla(colors.accent, 0.8)))
+        .child(icon(X, hsla(colors.muted_foreground, 1.0), 10.0))
+}
+
 /// Creates an editable single-line input from a gpui-component state entity.
 pub fn input(state: &Entity<InputState>, options: InputOptions) -> gpui_kit::Div {
+    input_with_clear(state, options, None)
+}
+
+/// Creates an editable single-line input with an optional trailing clear button.
+///
+/// The clear button is omitted when the field is disabled so a disabled input
+/// behaves exactly like [`input`].
+pub fn input_with_clear(
+    state: &Entity<InputState>,
+    options: InputOptions,
+    clear: Option<InputClearButton>,
+) -> gpui_kit::Div {
     let computed = style(options);
     let theme = options.theme.unwrap_or(crate::tokens::palette::DARK);
     let background = field_fill_at(theme, computed.opacity);
-    div()
+    let clear = clear.filter(|_| !options.disabled);
+    let has_clear = clear.is_some();
+    let padding_right = if has_clear && computed.padding_right == PADDING_X {
+        8.0
+    } else {
+        computed.padding_right
+    };
+    // Reset gpui-component's fixed size height (`input_h`) and inner padding
+    // (`input_px`/`input_py`) so the editor fills the outer field's interior
+    // and stays vertically centered at every height.
+    let mut editor = Input::new(state)
+        .disabled(options.disabled)
+        .with_size(options.size)
+        .appearance(false)
+        .bordered(false)
+        .focus_bordered(false)
+        .size_full()
+        .min_w_0()
+        .p_0()
+        .text_color(hsla(computed.foreground, 1.0))
+        .opacity(css_opacity(computed.opacity));
+    if has_clear {
+        editor = editor.flex_1();
+    }
+    let mut row = div()
         .h(px(options.height))
         .w_full()
         .flex()
         .items_center()
         .pl(px(PADDING_X))
-        .pr(px(computed.padding_right))
+        .pr(px(padding_right))
         .rounded(px(6.0))
         .border(px(1.0))
         .border_color(gpui_kit::transparent_black())
         .shadow(vec![shadow_xs(computed.opacity)])
         .relative()
         .text_color(hsla(computed.foreground, 1.0))
+        .when(has_clear, |row| row.gap(px(6.0)))
         .child(surface(
             background,
             css_color(computed.border, 1.0).opacity(css_opacity(computed.opacity)),
@@ -120,23 +200,11 @@ pub fn input(state: &Entity<InputState>, options: InputOptions) -> gpui_kit::Div
             6.0,
             None,
         ))
-        .child(
-            // Reset gpui-component's fixed size height (`input_h`) and inner
-            // padding (`input_px`/`input_py`) so the editor fills the outer
-            // field's interior and stays vertically centered at every height.
-            Input::new(state)
-                .disabled(options.disabled)
-                .with_size(options.size)
-                .appearance(false)
-                .bordered(false)
-                .focus_bordered(false)
-                .size_full()
-                .min_w_0()
-                .p_0()
-                .text_color(hsla(computed.foreground, 1.0))
-                .opacity(css_opacity(computed.opacity)),
-        )
-        .child(caret::caret_overlay(state, theme, options.disabled))
+        .child(editor);
+    if let Some(clear) = clear {
+        row = row.child(clear_button(clear, theme));
+    }
+    row.child(caret::caret_overlay(state, theme, options.disabled))
 }
 
 #[cfg(test)]

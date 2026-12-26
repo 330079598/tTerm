@@ -1,7 +1,9 @@
 use super::*;
 use crate::components::button::{ButtonSize, ButtonState, Variant, button};
 use crate::tokens::palette::{DARK, LIGHT};
-use gpui_kit::{AppContext as _, Bounds, IntoElement, Pixels, Render, TestAppContext, Window};
+use gpui_kit::{
+    AppContext as _, Bounds, IntoElement, Modifiers, Pixels, Render, TestAppContext, Window,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -288,4 +290,95 @@ fn focused_input_resolves_a_two_pixel_centered_caret(cx: &mut TestAppContext) {
         "caret ({caret_bounds:?}) must stay inside field ({field:?})"
     );
     visual.update(|window, _| window.remove_window());
+}
+
+struct ClearProbe {
+    state: Entity<InputState>,
+    show_clear: bool,
+    disabled: bool,
+    clicks: Rc<Cell<usize>>,
+}
+
+impl Render for ClearProbe {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        let clicks = self.clicks.clone();
+        let clear = self.show_clear.then(|| InputClearButton {
+            id: "input-clear-button",
+            aria_label: "Clear".into(),
+            on_click: Box::new(move |_, _, _| clicks.set(clicks.get() + 1)),
+        });
+        let options = InputOptions {
+            disabled: self.disabled,
+            theme: Some(DARK),
+            ..InputOptions::default()
+        };
+        div()
+            .w(px(300.0))
+            .child(input_with_clear(&self.state, options, clear))
+    }
+}
+
+#[gpui_kit::test]
+fn input_clear_button_is_absent_when_none_is_passed(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let clicks = Rc::new(Cell::new(0));
+    let (_probe, visual) = cx.add_window_view({
+        let clicks = clicks.clone();
+        move |window, cx| ClearProbe {
+            state: cx.new(|cx| InputState::new(window, cx)),
+            show_clear: false,
+            disabled: false,
+            clicks,
+        }
+    });
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual.debug_bounds("input-clear-button").is_none(),
+        "no clear button is drawn without a callback"
+    );
+}
+
+#[gpui_kit::test]
+fn input_clear_button_renders_and_runs_callback(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let clicks = Rc::new(Cell::new(0));
+    let (_probe, visual) = cx.add_window_view({
+        let clicks = clicks.clone();
+        move |window, cx| ClearProbe {
+            state: cx.new(|cx| InputState::new(window, cx)),
+            show_clear: true,
+            disabled: false,
+            clicks,
+        }
+    });
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let bounds = visual
+        .debug_bounds("input-clear-button")
+        .expect("clear button is drawn");
+    visual.simulate_click(bounds.center(), Modifiers::default());
+    visual.read(|_| assert_eq!(clicks.get(), 1, "clear callback ran once"));
+}
+
+#[gpui_kit::test]
+fn disabled_input_suppresses_the_clear_button(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let clicks = Rc::new(Cell::new(0));
+    let (_probe, visual) = cx.add_window_view({
+        let clicks = clicks.clone();
+        move |window, cx| ClearProbe {
+            state: cx.new(|cx| InputState::new(window, cx)),
+            show_clear: true,
+            disabled: true,
+            clicks,
+        }
+    });
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual.debug_bounds("input-clear-button").is_none(),
+        "a disabled field does not draw the clear button"
+    );
 }
