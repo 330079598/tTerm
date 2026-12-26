@@ -349,7 +349,7 @@ fn forward_events_to(actions: UnboundedSender<String>) {
                 forward(action);
             }
         }));
-        MenuEvent::set_event_handler(Some(|event| forward(menu_action(&event))));
+        MenuEvent::set_event_handler(Some(Arc::new(|event| forward(menu_action(&event)))));
     });
 }
 

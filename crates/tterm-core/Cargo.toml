@@ -31,11 +31,11 @@ hmac = "=0.13.0"
 keyring = "=4.2.0"
 # Verifies the Minisign signature the updater checks, keeping the update path
 # limited to signed bundles without adding a new signing stack.
-minisign-verify = "=0.2.5"
+minisign-verify = "=0.3.2"
 num-bigint = "=0.5.1"
 percent-encoding = "=2.3.2"
 portable-pty.workspace = true
-quick-xml = "=0.42.0"
+quick-xml = "=0.43.0"
 rand.workspace = true
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider"] }
 ring = "=0.17.14"
@@ -69,7 +69,7 @@ uuid.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "sync", "time"] }
 sys-locale = "=0.3.2"
 ttf-parser = "=0.25.1"
-zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

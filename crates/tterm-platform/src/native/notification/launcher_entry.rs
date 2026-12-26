@@ -6,9 +6,8 @@
 use std::collections::HashMap;
 
 use tokio::sync::OnceCell;
-use zbus::Connection;
 use zbus::names::BusName;
-use zbus::zvariant::Value;
+use zbus::{Connection, Variant};
 
 const INTERFACE: &str = "com.canonical.Unity.LauncherEntry";
 /// Docks find the app from the signal's first argument; any path will do.
@@ -39,10 +38,10 @@ pub async fn set_count(name: &str, count: u32) -> Result<(), String> {
         .map_err(|error| format!("Failed to show the notification count: {error}"))
 }
 
-fn properties(count: u32) -> HashMap<&'static str, Value<'static>> {
+fn properties(count: u32) -> HashMap<&'static str, Variant<'static>> {
     HashMap::from([
-        ("count", Value::from(i64::from(count))),
-        ("count-visible", Value::from(count > 0)),
+        ("count", Variant::from(i64::from(count))),
+        ("count-visible", Variant::from(count > 0)),
     ])
 }
 
@@ -52,8 +51,8 @@ mod tests {
 
     #[test]
     fn zero_hides_the_count() {
-        assert_eq!(properties(0)["count-visible"], Value::from(false));
-        assert_eq!(properties(3)["count"], Value::from(3_i64));
-        assert_eq!(properties(3)["count-visible"], Value::from(true));
+        assert_eq!(properties(0)["count-visible"], Variant::from(false));
+        assert_eq!(properties(3)["count"], Variant::from(3_i64));
+        assert_eq!(properties(3)["count-visible"], Variant::from(true));
     }
 }

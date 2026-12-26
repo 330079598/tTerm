@@ -31,7 +31,7 @@ windows = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_Foundatio
 windows-future = "0.3"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-zbus = "5"
+zbus = "6"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

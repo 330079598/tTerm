@@ -27,6 +27,7 @@ fn click(button: MouseButton, button_state: MouseButtonState) -> TrayIconEvent {
         rect: tray_icon::Rect::default(),
         button,
         button_state,
+        activation_token: None,
     }
 }
 

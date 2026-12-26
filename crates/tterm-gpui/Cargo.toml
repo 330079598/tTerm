@@ -74,7 +74,7 @@ portable-pty.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # The native tray icon. Only the main thread may create one, and only while the
 # application's event loop runs, so it is a target dependency of the GPUI app.
-tray-icon = { version = "=0.25.1", default-features = false }
+tray-icon = { version = "=0.29.0", default-features = false }
 # GPUI's Window implements HasWindowHandle, so native verification and dragging
 # receive the live NSView instead of searching for the window by title.
 raw-window-handle = "=0.6.2"
@@ -86,11 +86,11 @@ objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSObject",
 [target.'cfg(target_os = "linux")'.dependencies]
 # The ksni backend talks StatusNotifierItem over D-Bus and needs neither GTK
 # nor libappindicator installed on the build machine.
-tray-icon = { version = "=0.25.1", default-features = false, features = ["ksni"] }
+tray-icon = { version = "=0.29.0", default-features = false, features = ["ksni"] }
 
 [target.'cfg(windows)'.dependencies]
 # The native tray icon; see the macOS entry for why it is a target dependency.
-tray-icon = { version = "=0.25.1", default-features = false }
+tray-icon = { version = "=0.29.0", default-features = false }
 # GPUI's Window implements HasWindowHandle, so hide and restore use the live
 # Win32 HWND instead of searching for the window by its title. The lockfile
 # already resolves this version for GPUI.
