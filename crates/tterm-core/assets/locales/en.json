@@ -521,6 +521,39 @@
     "tabActiveIndicatorDesc": "Control the accent bar along the top of the active tab.",
     "tabActiveIndicatorShow": "Show top bar on active tab",
     "tabActiveIndicatorShowDesc": "Show the colored horizontal indicator bar along the top edge of the active tab.",
+    "titlebarButtons": "Title bar buttons",
+    "titlebarButtonsDesc": "Choose which buttons appear in the title bar, which side they sit on, and their order.",
+    "titlebarZoneAfterTabs": "After tabs",
+    "titlebarZoneRight": "Far right",
+    "titlebarMoveToAfterTabs": "Move after tabs",
+    "titlebarMoveToRight": "Move to far right",
+    "titlebarMoveUp": "Move up",
+    "titlebarMoveDown": "Move down",
+    "titlebarNewTabPinnedNote": "The New Tab (+) button stays fixed right after tabs.",
+    "titlebarRequiredBadge": "Always shown",
+    "titlebarTransfersDynamicHint": "Appears when transfers are active",
+    "titlebarRestoreDefaults": "Restore defaults",
+    "titlebarUpdatesCheck": "Check for updates",
+    "titlebarUpdatesAvailable": "Update available",
+    "titlebarUpdatesDownloaded": "Update downloaded; restart to install",
+    "titlebarButton": {
+      "savedConnections": "Saved connections",
+      "commandLibrary": "Command library",
+      "tunnels": "Port forwarding",
+      "transfers": "Transfers",
+      "broadcast": "Broadcast",
+      "logLibrary": "Log library",
+      "layoutTemplates": "Layout templates",
+      "commandComposer": "Command composer",
+      "terminalFind": "Find in terminal",
+      "splitRight": "Split right",
+      "splitDown": "Split down",
+      "reopenClosedTab": "Reopen closed tab",
+      "collapsedTabs": "Collapsed tabs",
+      "tabPicker": "Tab picker",
+      "updates": "Updates",
+      "settings": "Settings"
+    },
     "panes": "Split panes",
     "panesDesc": "How the panes of a split tab look. A thin frame marks the pane with the keyboard.",
     "paneHeaders": "Show pane grips",
@@ -597,7 +630,10 @@
         "restoreSingleGroup": "Unsplit the active tab into tabs of their own",
         "togglePaneZoom": "Maximize or restore the active pane",
         "movePaneToNewTab": "Move the active pane to a new tab",
-        "chooseLayout": "Choose a split layout for the active tab"
+        "chooseLayout": "Choose a split layout for the active tab",
+        "openSavedConnections": "Open saved connections",
+        "openTunnels": "Open port forwarding",
+        "openLogLibrary": "Open log library"
       },
       "commandLibrary": {
         "open": "Open command library"
@@ -613,7 +649,9 @@
         "duplicateActive": "Duplicate active tab",
         "closeActive": "Close the active pane, or the tab when it has one",
         "reopenClosed": "Reopen the tab closed last",
-        "saveConnection": "Save the active tab as a connection, or edit its saved one"
+        "saveConnection": "Save the active tab as a connection, or edit its saved one",
+        "toggleCollapsed": "Toggle collapsed tabs",
+        "openPicker": "Open tab picker"
       },
       "terminal": {
         "find": "Find in terminal",

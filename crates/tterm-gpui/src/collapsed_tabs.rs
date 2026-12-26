@@ -7,13 +7,15 @@
 //! the panel are separate elements because the panel is mounted at the window
 //! root, above the title bar that owns the button.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Render, ScrollHandle, Subscription, Window, div,
+    App, Bounds, Context, Entity, FocusHandle, Pixels, Render, ScrollHandle, Subscription, Window,
+    div,
 };
 use tterm_core::config::tab_icons::TabIconConfig;
 use tterm_core::i18n::keys;
@@ -135,6 +137,8 @@ pub struct CollapsedTabsView {
     pub(super) renaming: Option<RenamingSet>,
     /// The inline search field while the search bar is open.
     pub(super) search: Option<SearchState>,
+    /// The trigger's last laid-out bounds in window coordinates.
+    pub(super) trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl CollapsedTabsView {
@@ -159,7 +163,13 @@ impl CollapsedTabsView {
             confirm_clear: false,
             renaming: None,
             search: None,
+            trigger_bounds: Rc::new(Cell::new(None)),
         }
+    }
+
+    /// Forgets the trigger bounds once its title-bar button is no longer shown.
+    pub fn clear_trigger_bounds(&self) {
+        self.trigger_bounds.set(None);
     }
 
     /// Replaces the sets the panel lists.

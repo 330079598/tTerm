@@ -39,7 +39,7 @@ use session::split_state;
 use tabs::state::Tabs;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Task, Window, WindowBackgroundAppearance, div, px};
+use gpui_kit::{App, Bounds, Entity, Pixels, Task, Window, WindowBackgroundAppearance, div, px};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::agents::status::{AgentResumeSession, AgentTrackerRegistry};
 #[cfg(test)]
@@ -105,6 +105,9 @@ pub(super) struct Prototype {
     splits: split_state::SplitState,
     drag_layout: tabs::drag::DragLayout,
     picker: Option<tabs::picker::TabPicker>,
+    /// The toolbar TabPicker button's last laid-out bounds, for anchoring the
+    /// picker panel below it.
+    tab_picker_trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     overflow: tabs::overflow::TabViewport,
     tabs: Tabs<WindowTab>,
     /// The remote file editor tabs, which have no session of their own.
@@ -320,6 +323,7 @@ impl Prototype {
             connection_notices: Default::default(),
             pending_profile_opens: Default::default(),
             picker: None,
+            tab_picker_trigger_bounds: Rc::new(Cell::new(None)),
             overflow: Default::default(),
             drag_layout: Default::default(),
             nudge: None,

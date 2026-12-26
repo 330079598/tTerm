@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, MouseButton, MouseDownEvent, Stateful, Window, div, px};
+use tterm_core::config::titlebar_buttons::TitleBarButtonZone;
 use tterm_core::i18n::keys;
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::workspace::local_shells::default_shell::default_shell_choice;
@@ -24,12 +25,13 @@ use crate::app::window::{KeymapRouter, Prototype, WindowTab};
 
 pub(in crate::app::window) fn register_actions(router: &KeymapRouter) {
     use KeymapActionId::{
-        BroadcastTogglePanel, CommandLibraryOpen, EditorSave, SettingsOpen, SftpToggleTransfers,
-        TabsCloseActive, TabsDuplicateActive, TabsNext, TabsPrev, TabsRenameActive,
-        TabsReopenClosed, TabsSwitchToNth, TerminalClear, TerminalCopyLastCommandOutput,
-        TerminalFillSavedPassword, TerminalFind, TerminalNextCommand, TerminalPreviousCommand,
-        TerminalReset, TerminalSaveSelection, TerminalToggleComposer, TerminalZoomIn,
-        TerminalZoomOut, TerminalZoomReset, WorkspaceMovePaneToNewTab, WorkspaceNewTab,
+        BroadcastTogglePanel, CollapsedTabsToggle, CommandLibraryOpen, EditorSave, LogLibraryOpen,
+        SavedConnectionsOpen, SettingsOpen, SftpToggleTransfers, TabPickerOpen, TabsCloseActive,
+        TabsDuplicateActive, TabsNext, TabsPrev, TabsRenameActive, TabsReopenClosed,
+        TabsSwitchToNth, TerminalClear, TerminalCopyLastCommandOutput, TerminalFillSavedPassword,
+        TerminalFind, TerminalNextCommand, TerminalPreviousCommand, TerminalReset,
+        TerminalSaveSelection, TerminalToggleComposer, TerminalZoomIn, TerminalZoomOut,
+        TerminalZoomReset, TunnelsOpen, WorkspaceMovePaneToNewTab, WorkspaceNewTab,
         WorkspaceRestoreSingleGroup, WorkspaceSplitBelow, WorkspaceSplitRight,
         WorkspaceTogglePaneZoom, ZmodemReceiveFiles, ZmodemSendFiles,
     };
@@ -47,6 +49,11 @@ pub(in crate::app::window) fn register_actions(router: &KeymapRouter) {
         WorkspaceTogglePaneZoom,
         WorkspaceMovePaneToNewTab,
         SettingsOpen,
+        SavedConnectionsOpen,
+        TunnelsOpen,
+        LogLibraryOpen,
+        CollapsedTabsToggle,
+        TabPickerOpen,
         EditorSave,
         TerminalFind,
         TerminalZoomIn,
@@ -713,8 +720,11 @@ impl Prototype {
             crate::app::window::tabs::drag::drop_target(strip, cx),
             self.strip_active_key(),
             focus_index,
-            self.ui.theme,
-            &self.ui.locale,
+            crate::app::window::tabs::overflow::ViewportOptions {
+                theme: self.ui.theme,
+                locale: &self.ui.locale,
+                show_all_button: !self.has_toolbar_tab_picker(cx),
+            },
             cx,
         );
         div()
@@ -737,12 +747,7 @@ impl Prototype {
                             .debug_selector(|| "new-shell-menu".into())
                             .child(self.shell_launcher(new, cx)),
                     )
-                    .child(self.saved_connections_button(cx))
-                    // As `TitleBarTabs.tsx` does, these sit before the drag space.
-                    .child(self.command_library_button(cx))
-                    .child(self.tunnel_page_button(cx))
-                    .children(self.transfer_trigger(cx))
-                    .child(self.broadcast_trigger(cx)),
+                    .children(self.titlebar_zone_buttons(TitleBarButtonZone::AfterTabs, cx)),
             )
     }
 

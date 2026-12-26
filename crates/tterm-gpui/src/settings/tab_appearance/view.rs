@@ -92,6 +92,7 @@ impl TabAppearanceSetting {
             .child(self.tooltip_section(&values, cx))
             .child(self.icons_section(&values, cx))
             .child(self.agent_section(&values, cx))
+            .child(self.toolbar_buttons_section(&values, cx))
     }
 
     fn width_section(

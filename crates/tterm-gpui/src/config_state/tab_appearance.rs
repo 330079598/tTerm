@@ -129,9 +129,9 @@ impl ConfigState {
 
 /// Whether any field the Tab Appearance settings page edits differs between two
 /// snapshots: the width, the hover tooltip, the active tab indicator, whether
-/// icons show, whether agent logos show, the per-shell icon choices and the
-/// agent indicator. Every other key stays out of the comparison, so an edit
-/// that normalizes to the stored value skips the write.
+/// icons show, whether agent logos show, the per-shell icon choices, the agent
+/// indicator and the title bar buttons. Every other key stays out of the
+/// comparison, so an edit that normalizes to the stored value skips the write.
 fn tab_appearance_fields_changed(before: &AppConfig, after: &AppConfig) -> bool {
     before.tab_width_mode != after.tab_width_mode
         || before.tab_standard_width != after.tab_standard_width
@@ -142,6 +142,7 @@ fn tab_appearance_fields_changed(before: &AppConfig, after: &AppConfig) -> bool 
         || before.tab_icons.agents != after.tab_icons.agents
         || before.tab_icons.shells != after.tab_icons.shells
         || before.tab_agent_indicator != after.tab_agent_indicator
+        || before.titlebar_buttons != after.titlebar_buttons
 }
 
 fn tab_appearance_saver_stopped() -> String {

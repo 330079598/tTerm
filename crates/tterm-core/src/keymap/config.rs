@@ -133,6 +133,11 @@ fn defaults(mac: bool) -> BTreeMap<KeymapActionId, Option<Vec<String>>> {
     n!(ZmodemReceiveFiles);
     s!(EditorSave, "mod+s");
     s!(SettingsOpen, "mod+,");
+    n!(SavedConnectionsOpen);
+    n!(TunnelsOpen);
+    n!(LogLibraryOpen);
+    n!(CollapsedTabsToggle);
+    n!(TabPickerOpen);
     m
 }
 fn normalize_binding(v: &[String]) -> Option<Vec<String>> {

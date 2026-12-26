@@ -3,8 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, Hsla, MouseButton, Subscription, Window,
-    div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Hsla, Subscription, Window, div, px,
 };
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::keys;
@@ -310,7 +309,11 @@ impl Prototype {
     ///
     /// A session pane, a remote editor that may still be reading its file and
     /// the two page tabs each keep the keyboard somewhere of their own.
-    fn focus_front_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app::window) fn focus_front_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.front_tab() {
             FrontTab::Session(id) => {
                 if let Some(tab) = self.tabs.get(id) {
@@ -382,6 +385,19 @@ impl Prototype {
             _events: events,
         });
         cx.notify();
+    }
+
+    /// Opens the tab picker, or closes it when its list is already showing.
+    pub(in crate::app::window) fn toggle_tab_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(self.picker, Some(TabPicker::Tabs { .. })) {
+            self.dismiss_picker(window, cx);
+        } else {
+            self.open_picker(window, cx);
+        }
     }
 
     pub(in crate::app::window) fn dismiss_picker(
@@ -480,14 +496,30 @@ impl Prototype {
         );
         let viewport = window.viewport_size().width;
         let width = (viewport * 0.7).min(px(320.));
-        let left = (self.overflow.trigger_right() - width)
-            .min(viewport - width - px(8.))
-            .max(px(8.));
+        let toolbar_trigger = self
+            .has_toolbar_tab_picker(cx)
+            .then(|| self.tab_picker_trigger_bounds.get())
+            .flatten();
+        let (left, top) = match toolbar_trigger {
+            Some(trigger) => {
+                let max_left = (viewport - width - px(8.)).max(px(8.));
+                (
+                    trigger.left().clamp(px(8.), max_left),
+                    (trigger.bottom() + px(4.)).max(px(40.)),
+                )
+            }
+            None => (
+                (self.overflow.trigger_right() - width)
+                    .min(viewport - width - px(8.))
+                    .max(px(8.)),
+                px(40.),
+            ),
+        };
         let panel = div()
             .id("tab-picker-panel")
             .debug_selector(|| "tab-picker-panel".to_string())
             .absolute()
-            .top(px(40.))
+            .top(top)
             .left(left)
             .w(width)
             .p_1()
@@ -498,7 +530,7 @@ impl Prototype {
             .text_color(hsla(colors.popover_foreground, 1.))
             .text_sm()
             .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .child(search)
             .child(ScrollContainer::with_vertical_scrollbar(
                 "tab-picker-results",

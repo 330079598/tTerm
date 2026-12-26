@@ -7,6 +7,7 @@ use super::defaults::{
     default_predictive_echo, default_profile_sort, default_sftp_external_upload, default_tab_style,
     default_tab_width_mode,
 };
+use super::titlebar_buttons::{TitleBarButtonEntry, normalize_titlebar_buttons};
 
 pub(super) fn deserialize_ui_scale_percent<'de, D>(deserializer: D) -> Result<u16, D::Error>
 where
@@ -151,4 +152,25 @@ where
 {
     let value = f64::deserialize(deserializer)?;
     Ok(value.round().clamp(10.0, 2000.0) as u16)
+}
+
+/// Reads the title bar layout, falling back to the defaults for a missing,
+/// null or malformed value, and drops entries that do not form a button.
+pub(super) fn deserialize_titlebar_buttons<'de, D>(
+    deserializer: D,
+) -> Result<Vec<TitleBarButtonEntry>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let entries = value
+        .as_ref()
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| serde_json::from_value::<TitleBarButtonEntry>(item.clone()).ok())
+                .collect::<Vec<_>>()
+        });
+    Ok(normalize_titlebar_buttons(entries.as_deref()))
 }

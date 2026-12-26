@@ -65,8 +65,11 @@ const PANEL_WIDTH: f32 = 380.0;
 const PANEL_MIN_WIDTH: f32 = 260.0;
 /// The gap between the panel and the window edge.
 const PANEL_MARGIN: f32 = 12.0;
-/// Where the panel starts below the top of the window.
+/// Where the panel starts below the top of the window when no trigger bounds
+/// have been recorded yet.
 const PANEL_TOP: f32 = 48.0;
+/// The gap between the trigger button and the panel it opens.
+const PANEL_GAP: f32 = 4.0;
 /// The share of the window height the card may use, capped at the WebView's
 /// `max-h-[480px]` equivalent.
 const PANEL_MAX_HEIGHT_SHARE: f32 = 0.6;
@@ -93,6 +96,15 @@ impl CollapsedTabsView {
         let viewport_height = f32::from(viewport.height);
         let panel_width =
             PANEL_WIDTH.min((viewport_width - PANEL_MARGIN * 2.0).max(PANEL_MIN_WIDTH));
+        let (left, top) = match self.trigger_bounds.get() {
+            Some(trigger) => {
+                let max_left = (viewport_width - PANEL_MARGIN - panel_width).max(PANEL_MARGIN);
+                let left = f32::from(trigger.left()).clamp(PANEL_MARGIN, max_left);
+                let top = f32::from(trigger.bottom()) + PANEL_GAP;
+                (left, top)
+            }
+            None => (viewport_width - PANEL_MARGIN - panel_width, PANEL_TOP),
+        };
         let backdrop = div()
             .id(COLLAPSED_TABS_BACKDROP_ID)
             .debug_selector(|| COLLAPSED_TABS_BACKDROP_ID.to_string())
@@ -102,8 +114,8 @@ impl CollapsedTabsView {
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
         let anchor = div()
             .absolute()
-            .top(px(PANEL_TOP))
-            .right(px(PANEL_MARGIN))
+            .top(px(top))
+            .left(px(left))
             .w(px(panel_width))
             .child(self.panel_card(viewport_height, window, cx));
         Some(

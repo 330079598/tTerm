@@ -60,6 +60,69 @@ pub(crate) fn action_button(
         )
 }
 
+/// The visual state of a title-bar action.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ActionButtonState {
+    /// Whether the surface the action controls is currently showing.
+    pub(crate) active: bool,
+    /// Whether the action cannot run in the current state.
+    pub(crate) disabled: bool,
+}
+
+/// Builds one title-bar action in an active or disabled state.
+///
+/// An active button keeps a tinted background and the foreground icon colour.
+/// A disabled button dims its icon and draws no hover background or pointer
+/// cursor; the caller attaches no click handler.
+pub(crate) fn action_button_with_state(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    icon_data: &'static [u8],
+    theme: Theme,
+    state: ActionButtonState,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    let tooltip_label = label.clone();
+    let muted: Hsla = hsla(theme.colors.muted_foreground, 1.0);
+    let foreground: Hsla = hsla(theme.colors.foreground, 1.0);
+    let icon_color = if state.active && !state.disabled {
+        foreground
+    } else {
+        muted
+    };
+    let group = SharedString::from(id);
+    let mut button = div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .group(group.clone())
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .size(px(ACTION_SIZE))
+        .rounded(px(ACTION_RADIUS))
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .aria_description(label)
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx));
+    let glyph = svg()
+        .data(icon_data)
+        .size(px(ACTION_ICON_SIZE))
+        .text_color(icon_color);
+    if state.disabled {
+        button = button.opacity(0.4).child(glyph);
+        return button;
+    }
+    if state.active {
+        button = button.bg(hsla(theme.colors.muted, 1.0));
+    } else {
+        button = button.hover(move |style| style.bg(hsla(theme.colors.muted, 1.0)));
+    }
+    button
+        .cursor_pointer()
+        .child(glyph.group_hover(group, move |style| style.text_color(foreground)))
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::test::TestWindowExt as _;

@@ -58,14 +58,13 @@ fn config_with_saved_layout() -> AppConfig {
 }
 
 /// A harness tall enough to show every Appearance group, so no click is
-/// clipped by the scroll area. The Tab icons and AI agent badge groups are the
-/// tallest of them, which is why the page needs more room than the other
-/// routes.
+/// clipped by the scroll area. The Tab icons, AI agent badge and title-bar
+/// buttons groups make this the tallest settings page.
 fn tall_harness<'a>(cx: &'a mut TestAppContext, config: AppConfig) -> Harness<'a> {
     let harness = harness(cx, config);
     harness
         .visual
-        .simulate_resize(gpui_kit::size(gpui_kit::px(900.0), gpui_kit::px(4200.0)));
+        .simulate_resize(gpui_kit::size(gpui_kit::px(900.0), gpui_kit::px(5600.0)));
     harness
 }
 

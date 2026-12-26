@@ -20,6 +20,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, KeyDownEvent, Window};
 use tterm_core::config::tab_icons::TabIconConfig;
 use tterm_core::i18n::keys;
+use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::services::AppServices;
 use tterm_core::workspace::collapsed_tabs::CollapsedSet;
 use tterm_core::workspace::tab::{Tab, is_session_tab};
@@ -100,10 +101,20 @@ impl Prototype {
         &self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let label = self
+            .ui
+            .locale
+            .read(cx)
+            .text(keys::collapsed_tabs::TITLE)
+            .unwrap_or_else(|error| {
+                eprintln!("tterm-gpui: failed to translate a collapsed-tabs label: {error}");
+                keys::collapsed_tabs::TITLE.as_str().to_owned()
+            });
+        let hint = self.shortcut_hint(&label, KeymapActionId::CollapsedTabsToggle);
         self.ui
             .collapsed_tabs
             .view
-            .update(cx, |view, cx| view.trigger_element(cx))
+            .update(cx, |view, cx| view.trigger_element_with_label(hint, cx))
     }
 
     /// The floating panel, while it is open.

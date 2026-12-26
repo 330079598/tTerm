@@ -67,6 +67,11 @@ pub enum KeymapActionId {
     ZmodemReceiveFiles,
     EditorSave,
     SettingsOpen,
+    SavedConnectionsOpen,
+    TunnelsOpen,
+    LogLibraryOpen,
+    CollapsedTabsToggle,
+    TabPickerOpen,
 }
 
 /// Ordered action registry: `(id, group, allow_in_editable)`.
@@ -288,6 +293,27 @@ pub const KEYMAP_ACTIONS: &[(KeymapActionId, KeymapActionGroup, bool)] = &[
         KeymapActionGroup::Workspace,
         true,
     ),
+    (
+        KeymapActionId::SavedConnectionsOpen,
+        KeymapActionGroup::Workspace,
+        true,
+    ),
+    (
+        KeymapActionId::TunnelsOpen,
+        KeymapActionGroup::Workspace,
+        true,
+    ),
+    (
+        KeymapActionId::LogLibraryOpen,
+        KeymapActionGroup::Workspace,
+        true,
+    ),
+    (
+        KeymapActionId::CollapsedTabsToggle,
+        KeymapActionGroup::Tabs,
+        true,
+    ),
+    (KeymapActionId::TabPickerOpen, KeymapActionGroup::Tabs, true),
 ];
 
 /// Stable ordered action groups used by the settings UI.
@@ -372,6 +398,11 @@ impl KeymapActionId {
         Self::ZmodemReceiveFiles,
         Self::EditorSave,
         Self::SettingsOpen,
+        Self::SavedConnectionsOpen,
+        Self::TunnelsOpen,
+        Self::LogLibraryOpen,
+        Self::CollapsedTabsToggle,
+        Self::TabPickerOpen,
     ];
     pub fn as_str(self) -> &'static str {
         ACTION_NAMES[self as usize]
@@ -381,7 +412,7 @@ impl KeymapActionId {
         (g, a)
     }
 }
-const ACTION_NAMES: [&str; 49] = [
+const ACTION_NAMES: [&str; 54] = [
     "workspace.newTab",
     "workspace.splitRight",
     "workspace.splitBelow",
@@ -431,6 +462,11 @@ const ACTION_NAMES: [&str; 49] = [
     "zmodem.receiveFiles",
     "editor.save",
     "settings.open",
+    "workspace.openSavedConnections",
+    "workspace.openTunnels",
+    "workspace.openLogLibrary",
+    "tabs.toggleCollapsed",
+    "tabs.openPicker",
 ];
 impl fmt::Display for KeymapActionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

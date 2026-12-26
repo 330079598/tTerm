@@ -35,8 +35,9 @@ struct Edges {
 }
 
 impl Edges {
-    fn measured(max: Pixels, offset: Pixels, showing: bool) -> Self {
-        let reserved = if showing { 3. * ARROW_WIDTH } else { 0. };
+    fn measured(max: Pixels, offset: Pixels, showing: bool, show_all: bool) -> Self {
+        let arrows = if show_all { 3. } else { 2. };
+        let reserved = if showing { arrows * ARROW_WIDTH } else { 0. };
         Self {
             overflow: max > px(reserved + 0.5),
             left: offset < px(-0.5),
@@ -52,16 +53,30 @@ pub(in crate::app::window) struct TabViewport {
     last: Rc<Cell<Option<(usize, usize, Pixels)>>>,
 }
 
+/// The palette, language and overflow controls one tab viewport draws with.
+pub(in crate::app::window) struct ViewportOptions<'a> {
+    /// The palette the arrows draw with.
+    pub(in crate::app::window) theme: Theme,
+    /// The language every arrow label is read in.
+    pub(in crate::app::window) locale: &'a Entity<Locale>,
+    /// Whether the overflow row shows the Show all picker button.
+    pub(in crate::app::window) show_all_button: bool,
+}
+
 impl TabViewport {
     pub(in crate::app::window) fn wrap(
         &self,
         strip: Div,
         active: usize,
         index: usize,
-        theme: Theme,
-        locale: &Entity<Locale>,
+        options: ViewportOptions<'_>,
         cx: &mut Context<Prototype>,
     ) -> Div {
+        let ViewportOptions {
+            theme,
+            locale,
+            show_all_button,
+        } = options;
         let showing = self.edges.get();
         let handle = self.handle.clone();
         let edges = self.edges.clone();
@@ -75,8 +90,12 @@ impl TabViewport {
                 if changed {
                     handle.scroll_to_item(index);
                 }
-                let next =
-                    Edges::measured(handle.max_offset().x, handle.offset().x, showing.overflow);
+                let next = Edges::measured(
+                    handle.max_offset().x,
+                    handle.offset().x,
+                    showing.overflow,
+                    show_all_button,
+                );
                 if edges.replace(next) != next || changed {
                     window.request_animation_frame();
                 }
@@ -90,11 +109,11 @@ impl TabViewport {
         }
         bar = bar.child(list);
         if showing.overflow {
-            let label = localized_label(keys::TAB_SHOW_ALL, locale, cx);
-            let tooltip_label = label.clone();
-            bar = bar
-                .child(self.arrow(true, showing.right, theme, locale, cx))
-                .child(
+            bar = bar.child(self.arrow(true, showing.right, theme, locale, cx));
+            if show_all_button {
+                let label = localized_label(keys::TAB_SHOW_ALL, locale, cx);
+                let tooltip_label = label.clone();
+                bar = bar.child(
                     div()
                         .id("tabs-show-all")
                         .debug_selector(|| "tabs-show-all".to_string())
@@ -118,6 +137,7 @@ impl TabViewport {
                         ))
                         .on_click(cx.listener(|this, _, window, cx| this.open_picker(window, cx))),
                 );
+            }
         }
         bar
     }
@@ -186,14 +206,16 @@ mod tests {
 
     #[test]
     fn controls_do_not_create_their_own_overflow() {
-        assert!(!Edges::measured(px(78.), px(-20.), true).overflow);
-        assert!(Edges::measured(px(80.), px(-20.), true).overflow);
-        assert!(!Edges::measured(px(0.), px(0.), false).overflow);
+        assert!(!Edges::measured(px(78.), px(-20.), true, true).overflow);
+        assert!(Edges::measured(px(80.), px(-20.), true, true).overflow);
+        assert!(!Edges::measured(px(52.), px(-20.), true, false).overflow);
+        assert!(Edges::measured(px(54.), px(-20.), true, false).overflow);
+        assert!(!Edges::measured(px(0.), px(0.), false, true).overflow);
     }
 
     #[test]
     fn arrows_follow_both_scroll_limits() {
-        let edges = |position| Edges::measured(px(320.), px(position), true);
+        let edges = |position| Edges::measured(px(320.), px(position), true, true);
         assert!(!edges(0.).left && edges(0.).right);
         assert!(edges(-160.).left && edges(-160.).right);
         assert!(edges(-320.).left && !edges(-320.).right);

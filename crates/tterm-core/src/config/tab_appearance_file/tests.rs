@@ -7,6 +7,7 @@ use indexmap::IndexMap;
 use super::*;
 use crate::config::tab_agent_indicator::TabAgentIndicatorConfig;
 use crate::config::tab_icons::{TabIconConfig, TabIconStyle};
+use crate::config::titlebar_buttons::{TitleBarButtonEntry, TitleBarButtonId, TitleBarButtonZone};
 
 fn temp_path() -> PathBuf {
     std::env::temp_dir().join(format!("config-{}.json", uuid::Uuid::new_v4()))
@@ -670,6 +671,7 @@ fn a_saved_edit_reads_back_as_the_config_it_applies_to() {
             working_color: "#123456".to_string(),
             waiting_color: "#ABCDEF".to_string(),
         }),
+        titlebar_buttons: None,
     };
     let mut expected = AppConfig::default();
     expected
@@ -834,6 +836,7 @@ fn a_refused_width_mode_applies_no_other_field() {
                 working: "crab".to_string(),
                 ..TabAgentIndicatorConfig::default()
             }),
+            titlebar_buttons: None,
         }
         .apply_to_config(&mut config)
         .is_err()
@@ -843,4 +846,99 @@ fn a_refused_width_mode_applies_no_other_field() {
         serde_json::to_value(&config).expect("serialize config"),
         before
     );
+}
+
+#[test]
+fn saving_titlebar_buttons_normalizes_them_and_preserves_other_fields() {
+    let (path, _) = seeded(&AppConfig {
+        font_size: 23,
+        ..AppConfig::default()
+    });
+    let buttons = vec![
+        TitleBarButtonEntry {
+            id: " Tunnels ".to_string(),
+            zone: TitleBarButtonZone::Right,
+            visible: false,
+        },
+        TitleBarButtonEntry {
+            id: "tunnels".to_string(),
+            zone: TitleBarButtonZone::AfterTabs,
+            visible: true,
+        },
+        TitleBarButtonEntry {
+            id: "future_button".to_string(),
+            zone: TitleBarButtonZone::Right,
+            visible: true,
+        },
+        TitleBarButtonEntry {
+            id: "settings".to_string(),
+            zone: TitleBarButtonZone::Right,
+            visible: false,
+        },
+    ];
+
+    save_at(
+        &path,
+        &TabAppearanceEdit {
+            titlebar_buttons: Some(buttons.clone()),
+            ..TabAppearanceEdit::default()
+        },
+    )
+    .expect("save titlebar buttons");
+
+    let fields: Fields = serde_json::from_str(&fs::read_to_string(&path).expect("read config"))
+        .expect("parse config fields");
+    assert_eq!(fields["font_size"].get(), "23");
+    let raw: Vec<TitleBarButtonEntry> =
+        serde_json::from_str(fields["titlebar_buttons"].get()).expect("parse buttons");
+    assert_eq!(raw.len(), TitleBarButtonId::ALL.len());
+    assert_eq!(raw[0].id, "tunnels");
+    assert_eq!(raw[0].zone, TitleBarButtonZone::Right);
+    assert!(!raw[0].visible);
+    assert_eq!(raw.iter().filter(|entry| entry.id == "tunnels").count(), 1);
+    assert!(!raw.iter().any(|entry| entry.id == "future_button"));
+    let settings = raw
+        .iter()
+        .find(|entry| entry.id == "settings")
+        .expect("settings included");
+    assert!(settings.visible);
+
+    let reloaded = crate::config::load_config_at(&path).expect("reload config");
+    assert_eq!(reloaded.font_size, 23);
+    assert_eq!(reloaded.titlebar_buttons, raw);
+    let mut expected = AppConfig::default();
+    TabAppearanceEdit {
+        titlebar_buttons: Some(buttons),
+        ..TabAppearanceEdit::default()
+    }
+    .apply_to_config(&mut expected)
+    .expect("edit applies");
+    assert_eq!(reloaded.titlebar_buttons, expected.titlebar_buttons);
+    fs::remove_file(path).expect("remove config");
+}
+
+#[test]
+fn a_first_config_gets_normalized_titlebar_buttons() {
+    let path = temp_path();
+    let edit = TabAppearanceEdit {
+        titlebar_buttons: Some(vec![TitleBarButtonEntry {
+            id: "settings".to_string(),
+            zone: TitleBarButtonZone::Right,
+            visible: false,
+        }]),
+        ..TabAppearanceEdit::default()
+    };
+
+    save_at(&path, &edit).expect("first save");
+
+    let reloaded = crate::config::load_config_at(&path).expect("reload config");
+    assert_eq!(reloaded.titlebar_buttons.len(), TitleBarButtonId::ALL.len());
+    let settings = reloaded
+        .titlebar_buttons
+        .iter()
+        .find(|entry| entry.id == "settings")
+        .expect("settings included");
+    assert!(settings.visible);
+    assert_eq!(reloaded.theme, AppConfig::default().theme);
+    fs::remove_file(path).expect("remove config");
 }

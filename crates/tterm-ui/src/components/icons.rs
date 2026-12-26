@@ -155,3 +155,12 @@ pub const WRENCH: &[u8] = include_bytes!("../../assets/icons/wrench.svg");
 pub const GITHUB: &[u8] = include_bytes!("../../assets/icons/github.svg");
 /// OneTab-style funnel icon (`funnel` in lucide-react), used for collapsed tabs.
 pub const FUNNEL: &[u8] = include_bytes!("../../assets/icons/funnel.svg");
+/// The padlock used by the title bar button settings to mark required buttons.
+pub const LOCK: &[u8] = include_bytes!("../../assets/icons/lock.svg");
+/// The code brackets used by the command composer and code-related actions.
+pub const CODE: &[u8] = include_bytes!("../../assets/icons/code.svg");
+/// The rocket used by the title bar's update action.
+pub const ROCKET: &[u8] = include_bytes!("../../assets/icons/rocket.svg");
+/// The circular fading arrow used by the title bar's update action.
+pub const CIRCLE_FADING_ARROW_UP: &[u8] =
+    include_bytes!("../../assets/icons/circle-fading-arrow-up.svg");

@@ -4,6 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
+use tterm_core::keymap::actions::KeymapActionId;
 use tterm_ui::components::icons::WAYPOINTS;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -23,8 +24,9 @@ impl Prototype {
     ) -> Stateful<Div> {
         let running = self.ui.tunnel_page.running_count(cx);
         let label = tunnel_button_label(self.ui.locale.read(cx), running);
+        let hint = self.shortcut_hint(&label, KeymapActionId::TunnelsOpen);
         let theme = self.ui.theme;
-        action_button(OPEN_BUTTON_ID, label, WAYPOINTS, theme)
+        action_button(OPEN_BUTTON_ID, hint, WAYPOINTS, theme)
             .relative()
             .children(running_badge(running, theme))
             .on_click(cx.listener(|this, _, window, cx| {

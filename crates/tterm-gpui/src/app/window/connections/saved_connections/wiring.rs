@@ -3,6 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Stateful, Window};
 use tterm_core::i18n::keys;
+use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::profiles::types::SavedProfile;
 use tterm_core::workspace::tab::TabType;
 use tterm_ui::components::icons::BOOK_MARKED;
@@ -23,10 +24,6 @@ impl Prototype {
         self.ui
             .template_ui
             .update(cx, |template_ui, cx| template_ui.dismiss(cx));
-        self.deactivate_tunnel_page(window, cx);
-        if !self.deactivate_settings(window, cx) {
-            return;
-        }
         self.ui
             .saved_connections
             .update(cx, |saved_connections, cx| {
@@ -174,7 +171,8 @@ impl Prototype {
     ) -> Stateful<Div> {
         let saved_connections = self.ui.saved_connections.read(cx);
         let label = saved_connections.text(cx, keys::PROFILES_TITLE);
-        action_button(OPEN_BUTTON_ID, label, BOOK_MARKED, self.ui.theme)
+        let hint = self.shortcut_hint(&label, KeymapActionId::SavedConnectionsOpen);
+        action_button(OPEN_BUTTON_ID, hint, BOOK_MARKED, self.ui.theme)
             .on_click(cx.listener(|this, _, window, cx| this.open_saved_connections(window, cx)))
     }
 }

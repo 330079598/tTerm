@@ -371,20 +371,17 @@ impl SavedConnectionsUi {
         self.select_after_load = None;
         self.edit_after_load = None;
         self.generation = self.generation.wrapping_add(1);
-        let active_focus = active_focus.or_else(|| {
-            self.workspace.upgrade().map(|workspace| {
-                workspace
-                    .read(cx)
-                    .tabs
-                    .active()
-                    .view
-                    .read(cx)
-                    .focus_handle()
-            })
-        });
         let previous_focus = self.restore_focus.take();
         if let Some(focus) = active_focus.or(previous_focus) {
             focus.focus(window, cx);
+        } else if let Some(workspace) = self.workspace.upgrade() {
+            // A close triggered while the workspace is already updating cannot
+            // read it back synchronously, so the focus handoff waits a turn.
+            window.defer(cx, move |window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.focus_front_tab(window, cx);
+                });
+            });
         }
         cx.notify();
     }

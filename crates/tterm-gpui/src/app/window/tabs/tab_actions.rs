@@ -131,8 +131,10 @@ impl Prototype {
                 overlays.push(paste.into_any_element());
             }
             overlays.push(self.ui.template_ui.clone().into_any_element());
-            overlays.push(self.ui.saved_connections.clone().into_any_element());
         }
+        // Saved Connections floats above Settings and Port Forwarding as well as
+        // the workspace, matching the command library and collapsed-tabs panel.
+        overlays.push(self.ui.saved_connections.clone().into_any_element());
         overlays.extend(
             [
                 self.sftp_overlay(window, cx),

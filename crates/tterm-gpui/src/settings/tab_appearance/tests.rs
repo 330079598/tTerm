@@ -10,9 +10,17 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{IntoElement, Render, TestAppContext, VisualTestContext};
 use tterm_core::config::tab_appearance_file::TabAppearanceEdit;
+use tterm_core::config::titlebar_buttons::{
+    TitleBarButtonEntry, TitleBarButtonId, TitleBarButtonZone, buttons_in_zone,
+    default_titlebar_buttons, set_titlebar_button_zone, toggle_titlebar_button,
+};
 use tterm_core::i18n::language::Language;
 use tterm_ui::tokens::palette::{DARK, LIGHT};
 
+use super::toolbar_buttons::{
+    TITLEBAR_BUTTONS_RESET_ID, TITLEBAR_BUTTONS_SECTION_ID, titlebar_button_checkbox_id,
+    titlebar_button_down_id, titlebar_button_up_id, titlebar_button_zone_id,
+};
 use super::*;
 use crate::config_state::tab_appearance::TabAppearanceWriter;
 
@@ -72,7 +80,7 @@ fn show(cx: &mut TestAppContext, setting: Entity<TabAppearanceSetting>) -> &mut 
     let (_, visual) = cx.add_window_view(|_, _| Probe { setting });
     // The three groups stack taller than the default test window, and a click
     // must land inside the viewport rather than on a clipped row.
-    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(2400.0)));
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(4200.0)));
     visual
 }
 
@@ -906,6 +914,309 @@ fn search_results_focus_the_icon_and_badge_controls(cx: &mut TestAppContext) {
                     key.as_str()
                 );
             }
+        });
+    });
+}
+
+fn saved_titlebar_buttons(setting: &TabAppearanceSetting, cx: &App) -> Vec<TitleBarButtonEntry> {
+    setting.config.read(cx).config().titlebar_buttons.clone()
+}
+
+fn titlebar_entry(entries: &[TitleBarButtonEntry], id: TitleBarButtonId) -> &TitleBarButtonEntry {
+    entries
+        .iter()
+        .find(|entry| TitleBarButtonId::parse(&entry.id) == Some(id))
+        .expect("the title bar button entry exists")
+}
+
+fn titlebar_zone_order(
+    entries: &[TitleBarButtonEntry],
+    zone: TitleBarButtonZone,
+) -> Vec<TitleBarButtonId> {
+    buttons_in_zone(entries, zone)
+        .into_iter()
+        .filter_map(|entry| TitleBarButtonId::parse(&entry.id))
+        .collect()
+}
+
+#[gpui_kit::test]
+fn titlebar_buttons_section_toggles_visibility_and_persists(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+    assert!(
+        shown(visual, TITLEBAR_BUTTONS_SECTION_ID),
+        "the title bar buttons group is on the page"
+    );
+
+    let command_library = titlebar_button_checkbox_id(TitleBarButtonId::CommandLibrary);
+    click_generated_and_wait(visual, &setting, &command_library);
+    visual.update(|_, cx| {
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        assert!(
+            !titlebar_entry(&entries, TitleBarButtonId::CommandLibrary).visible,
+            "unchecking Command library hides it"
+        );
+        assert!(setting.read(cx).error().is_none());
+    });
+
+    let log_library = titlebar_button_checkbox_id(TitleBarButtonId::LogLibrary);
+    click_generated_and_wait(visual, &setting, &log_library);
+    visual.update(|_, cx| {
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        assert!(
+            titlebar_entry(&entries, TitleBarButtonId::LogLibrary).visible,
+            "checking Log library shows it"
+        );
+        assert!(setting.read(cx).can_close());
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 2);
+    let first = edits[0]
+        .titlebar_buttons
+        .clone()
+        .expect("the first edit holds the buttons");
+    assert!(!titlebar_entry(&first, TitleBarButtonId::CommandLibrary).visible);
+    let second = edits[1]
+        .titlebar_buttons
+        .clone()
+        .expect("the second edit holds the buttons");
+    assert!(titlebar_entry(&second, TitleBarButtonId::LogLibrary).visible);
+}
+
+#[gpui_kit::test]
+fn settings_button_checkbox_is_locked_visible(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+
+    let settings = titlebar_button_checkbox_id(TitleBarButtonId::Settings);
+    click_generated(visual, &settings);
+    render(visual);
+    visual.update(|_, cx| {
+        assert!(!setting.read(cx).is_saving());
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        assert!(
+            titlebar_entry(&entries, TitleBarButtonId::Settings).visible,
+            "Settings can never be hidden"
+        );
+    });
+    assert!(
+        writes.lock().expect("tab appearance writes").is_empty(),
+        "the locked Settings checkbox writes nothing"
+    );
+}
+
+#[gpui_kit::test]
+fn moving_a_button_between_zones_persists_and_updates_zone_order(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+
+    let command_library = TitleBarButtonId::CommandLibrary;
+    let zone = titlebar_button_zone_id(command_library);
+    click_generated_and_wait(visual, &setting, &zone);
+    visual.update(|_, cx| {
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        assert_eq!(
+            titlebar_entry(&entries, command_library).zone,
+            TitleBarButtonZone::Right
+        );
+        let right = titlebar_zone_order(&entries, TitleBarButtonZone::Right);
+        assert_eq!(right.last(), Some(&command_library));
+        let after_tabs = titlebar_zone_order(&entries, TitleBarButtonZone::AfterTabs);
+        assert!(!after_tabs.contains(&command_library));
+    });
+
+    click_generated_and_wait(visual, &setting, &zone);
+    visual.update(|_, cx| {
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        assert_eq!(
+            titlebar_entry(&entries, command_library).zone,
+            TitleBarButtonZone::AfterTabs
+        );
+        assert_eq!(
+            titlebar_zone_order(&entries, TitleBarButtonZone::AfterTabs).last(),
+            Some(&command_library),
+            "a button moved back lands at the end of its new zone"
+        );
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(
+        titlebar_entry(
+            edits[0].titlebar_buttons.as_ref().expect("buttons saved"),
+            command_library
+        )
+        .zone,
+        TitleBarButtonZone::Right
+    );
+    assert_eq!(
+        titlebar_entry(
+            edits[1].titlebar_buttons.as_ref().expect("buttons saved"),
+            command_library
+        )
+        .zone,
+        TitleBarButtonZone::AfterTabs
+    );
+}
+
+#[gpui_kit::test]
+fn moving_buttons_up_and_down_reorders_within_the_zone_and_respects_edges(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+
+    let broadcast = TitleBarButtonId::Broadcast;
+    let broadcast_up = titlebar_button_up_id(broadcast);
+    click_generated_and_wait(visual, &setting, &broadcast_up);
+    visual.update(|_, cx| {
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        let order = titlebar_zone_order(&entries, TitleBarButtonZone::AfterTabs);
+        assert_eq!(
+            &order[..5],
+            &[
+                TitleBarButtonId::SavedConnections,
+                TitleBarButtonId::CommandLibrary,
+                TitleBarButtonId::Tunnels,
+                TitleBarButtonId::Broadcast,
+                TitleBarButtonId::Transfers,
+            ]
+        );
+    });
+    click_generated_and_wait(visual, &setting, &broadcast_up);
+    visual.update(|_, cx| {
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        let order = titlebar_zone_order(&entries, TitleBarButtonZone::AfterTabs);
+        assert_eq!(
+            &order[..5],
+            &[
+                TitleBarButtonId::SavedConnections,
+                TitleBarButtonId::CommandLibrary,
+                TitleBarButtonId::Broadcast,
+                TitleBarButtonId::Tunnels,
+                TitleBarButtonId::Transfers,
+            ]
+        );
+    });
+
+    // The first item cannot move up and the last cannot move down.
+    let first_up = titlebar_button_up_id(TitleBarButtonId::SavedConnections);
+    click_generated(visual, &first_up);
+    render(visual);
+    visual.update(|_, cx| assert!(!setting.read(cx).is_saving()));
+    let last_down = titlebar_button_down_id(TitleBarButtonId::ReopenClosedTab);
+    click_generated(visual, &last_down);
+    render(visual);
+    visual.update(|_, cx| {
+        assert!(!setting.read(cx).is_saving());
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        let order = titlebar_zone_order(&entries, TitleBarButtonZone::AfterTabs);
+        assert_eq!(
+            &order[..5],
+            &[
+                TitleBarButtonId::SavedConnections,
+                TitleBarButtonId::CommandLibrary,
+                TitleBarButtonId::Broadcast,
+                TitleBarButtonId::Tunnels,
+                TitleBarButtonId::Transfers,
+            ],
+            "edge controls leave the order alone"
+        );
+        assert_eq!(order.last(), Some(&TitleBarButtonId::ReopenClosedTab));
+    });
+
+    let first_down = titlebar_button_down_id(TitleBarButtonId::SavedConnections);
+    click_generated_and_wait(visual, &setting, &first_down);
+    visual.update(|_, cx| {
+        let entries = saved_titlebar_buttons(setting.read(cx), cx);
+        let order = titlebar_zone_order(&entries, TitleBarButtonZone::AfterTabs);
+        assert_eq!(
+            &order[..5],
+            &[
+                TitleBarButtonId::CommandLibrary,
+                TitleBarButtonId::SavedConnections,
+                TitleBarButtonId::Broadcast,
+                TitleBarButtonId::Tunnels,
+                TitleBarButtonId::Transfers,
+            ]
+        );
+    });
+
+    let edits = writes.lock().expect("tab appearance writes");
+    assert_eq!(edits.len(), 3, "the edge clicks write nothing");
+}
+
+#[gpui_kit::test]
+fn restore_defaults_resets_the_customized_titlebar_layout(cx: &mut TestAppContext) {
+    let defaults = default_titlebar_buttons();
+    let hidden = toggle_titlebar_button(&defaults, TitleBarButtonId::CommandLibrary);
+    let custom = set_titlebar_button_zone(
+        &hidden,
+        TitleBarButtonId::CollapsedTabs,
+        TitleBarButtonZone::AfterTabs,
+    );
+    let config = AppConfig {
+        language: "en".to_string(),
+        titlebar_buttons: custom,
+        ..AppConfig::default()
+    };
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, config, recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+    click_and_wait(visual, &setting, TITLEBAR_BUTTONS_RESET_ID);
+    visual.update(|_, cx| {
+        assert_eq!(
+            saved_titlebar_buttons(setting.read(cx), cx),
+            default_titlebar_buttons(),
+            "Restore defaults brings back the starting layout"
+        );
+    });
+
+    {
+        let edits = writes.lock().expect("tab appearance writes");
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].titlebar_buttons, Some(default_titlebar_buttons()));
+    }
+
+    // Once the layout is the default the reset control is disabled and inert.
+    click(visual, TITLEBAR_BUTTONS_RESET_ID);
+    render(visual);
+    visual.update(|_, cx| assert!(!setting.read(cx).is_saving()));
+    assert_eq!(writes.lock().expect("tab appearance writes").len(), 1);
+}
+
+#[gpui_kit::test]
+fn search_results_focus_the_titlebar_buttons_group(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    render(visual);
+
+    visual.update(|window, cx| {
+        setting.update(cx, |setting, cx| {
+            let title = setting.text(cx, keys::tab_appearance::TITLEBAR_BUTTONS);
+            assert!(setting.focus_search_result(&title, window, cx));
+            assert_eq!(
+                window.focused(cx),
+                Some(setting.titlebar_buttons_focus.clone())
+            );
         });
     });
 }

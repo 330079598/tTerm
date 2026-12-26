@@ -512,6 +512,39 @@
     "tabActiveIndicatorDesc": "控制活动标签页顶部的装饰横杠。",
     "tabActiveIndicatorShow": "显示顶部横杠",
     "tabActiveIndicatorShowDesc": "在当前活动标签页顶部显示主题色横向指示条。",
+    "titlebarButtons": "标题栏按钮",
+    "titlebarButtonsDesc": "选择标题栏中显示哪些按钮、它们所在的区域和顺序。",
+    "titlebarZoneAfterTabs": "紧跟标签",
+    "titlebarZoneRight": "固定最右侧",
+    "titlebarMoveToAfterTabs": "移到标签后",
+    "titlebarMoveToRight": "移到最右侧",
+    "titlebarMoveUp": "上移",
+    "titlebarMoveDown": "下移",
+    "titlebarNewTabPinnedNote": "新建标签页（+）按钮固定保留在标签页末尾。",
+    "titlebarRequiredBadge": "始终显示",
+    "titlebarTransfersDynamicHint": "有传输任务时自动显示",
+    "titlebarRestoreDefaults": "恢复默认",
+    "titlebarUpdatesCheck": "检查更新",
+    "titlebarUpdatesAvailable": "有可用更新",
+    "titlebarUpdatesDownloaded": "更新已下载，重启后安装",
+    "titlebarButton": {
+      "savedConnections": "已保存连接",
+      "commandLibrary": "命令库",
+      "tunnels": "端口转发",
+      "transfers": "传输",
+      "broadcast": "广播",
+      "logLibrary": "日志库",
+      "layoutTemplates": "布局模板",
+      "commandComposer": "命令撰写栏",
+      "terminalFind": "在终端中查找",
+      "splitRight": "向右分屏",
+      "splitDown": "向下分屏",
+      "reopenClosedTab": "重新打开关闭的标签页",
+      "collapsedTabs": "已收起的标签页",
+      "tabPicker": "标签页选择器",
+      "updates": "更新",
+      "settings": "设置"
+    },
     "panes": "分屏",
     "panesDesc": "分屏标签页里各个分屏的显示方式。当前输入的分屏四周有一圈细边框。",
     "paneHeaders": "显示分屏抓手",
@@ -588,7 +621,10 @@
         "restoreSingleGroup": "取消分屏，每个分屏成为独立标签页",
         "togglePaneZoom": "最大化或还原当前分屏",
         "movePaneToNewTab": "将当前分屏移到新标签页",
-        "chooseLayout": "为当前标签页选择分屏布局"
+        "chooseLayout": "为当前标签页选择分屏布局",
+        "openSavedConnections": "打开已保存连接",
+        "openTunnels": "打开端口转发",
+        "openLogLibrary": "打开日志库"
       },
       "commandLibrary": {
         "open": "打开命令库"
@@ -604,7 +640,9 @@
         "duplicateActive": "复制当前标签页",
         "closeActive": "关闭当前分屏，只有一个时关闭标签页",
         "reopenClosed": "重新打开最近关闭的标签页",
-        "saveConnection": "把当前标签页保存为连接，或修改它的连接配置"
+        "saveConnection": "把当前标签页保存为连接，或修改它的连接配置",
+        "toggleCollapsed": "切换已收起的标签页",
+        "openPicker": "打开标签页选择器"
       },
       "terminal": {
         "find": "在终端中查找",

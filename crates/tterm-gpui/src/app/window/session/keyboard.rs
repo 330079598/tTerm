@@ -8,6 +8,7 @@ use super::super::super::binding::scoped::ConnectionState;
 use super::super::Prototype;
 use super::split_state::{Edge, FOCUS_ACTIONS};
 use super::terminal_font::FONT_ZOOM_STEP;
+use crate::app::window::remote::remote_editor_tabs::FrontTab;
 use crate::app::window::remote::zmodem::ZmodemManualDirection;
 use crate::app::window::tabs::tab_close_guard::CloseKind;
 
@@ -151,9 +152,27 @@ impl Prototype {
             cx.stop_propagation();
             return;
         }
-        // An SFTP overlay, the saved-connections picker and a paste
-        // confirmation paint above the pages and the workspace, so every key
-        // reaches them before it can fall through to the workspace.
+        // The saved-connections picker floats above the pages and the
+        // workspace, so every key reaches it before either page sees it.
+        if self.ui.saved_connections.read(cx).is_open() {
+            if event.keystroke.key == "escape" {
+                let page_open = self.settings_is_open() || self.tunnel_page_is_open();
+                let active_focus =
+                    (!page_open).then(|| self.tabs.active().view.read(cx).focus_handle());
+                self.ui
+                    .saved_connections
+                    .update(cx, |ui, cx| ui.dismiss_escape(active_focus, window, cx));
+                if !self.ui.saved_connections.read(cx).is_open() && page_open {
+                    self.focus_front_tab(window, cx);
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        // An SFTP overlay and a paste confirmation paint above the pages and
+        // the workspace, so every key reaches them before it can fall through
+        // to the workspace.
         if !self.settings_is_open() && !self.tunnel_page_is_open() {
             if event.keystroke.key == "escape"
                 && self.ui.sftp_drawer.clone().is_some_and(|drawer| {
@@ -162,17 +181,6 @@ impl Prototype {
             {
                 window.prevent_default();
                 cx.stop_propagation();
-                return;
-            }
-            if self.ui.saved_connections.read(cx).is_open() {
-                if event.keystroke.key == "escape" {
-                    let active_focus = Some(self.tabs.active().view.read(cx).focus_handle());
-                    self.ui
-                        .saved_connections
-                        .update(cx, |ui, cx| ui.dismiss_escape(active_focus, window, cx));
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
                 return;
             }
             let paste = self.tabs.active().paste_controller.clone();
@@ -391,7 +399,7 @@ impl Prototype {
     }
 
     /// Whether the active tab's search box is on screen.
-    fn active_search_is_open(&self, cx: &App) -> bool {
+    pub(in crate::app::window) fn active_search_is_open(&self, cx: &App) -> bool {
         self.tabs
             .active()
             .search_bar
@@ -642,6 +650,21 @@ impl Prototype {
             KeymapActionId::WorkspaceRestoreSingleGroup => self.restore_single_group(window, cx),
             KeymapActionId::WorkspaceChooseLayout => self.open_layout_templates(window, cx),
             KeymapActionId::SettingsOpen => self.activate_settings(window, cx),
+            KeymapActionId::SavedConnectionsOpen => {
+                self.open_saved_connections(window, cx);
+            }
+            KeymapActionId::TunnelsOpen => {
+                self.activate_front_tab(FrontTab::Tunnels, window, cx);
+            }
+            KeymapActionId::LogLibraryOpen => self.open_log_library(None, cx),
+            KeymapActionId::CollapsedTabsToggle => {
+                self.sync_collapsed_tabs(cx);
+                self.ui
+                    .collapsed_tabs
+                    .view
+                    .update(cx, |view, cx| view.toggle(window, cx));
+            }
+            KeymapActionId::TabPickerOpen => self.toggle_tab_picker(window, cx),
             KeymapActionId::CommandLibraryOpen => self.toggle_command_library(window, cx),
             KeymapActionId::BroadcastTogglePanel => {
                 self.toggle_broadcast_panel(window, cx);

@@ -7,7 +7,9 @@ use super::limits::{
     DEFAULT_SFTP_DELETE_COMMAND_THRESHOLD, DEFAULT_TERMINAL_FONT_SIZE, DEFAULT_TERMINAL_RENDERER,
 };
 use super::terminal_font::detected_font_family;
-use super::{AppConfig, keyword_highlight, panes, tab_agent_indicator, tab_icons};
+use super::{
+    AppConfig, keyword_highlight, panes, tab_agent_indicator, tab_icons, titlebar_buttons,
+};
 use crate::config::update_channel::default_update_channel;
 use crate::i18n::language::Language;
 
@@ -276,6 +278,11 @@ pub(super) fn default_profile_sort() -> String {
     "default".to_string()
 }
 
+/// The title bar layout a config file saved before the setting gets.
+pub(super) fn default_titlebar_buttons() -> Vec<titlebar_buttons::TitleBarButtonEntry> {
+    titlebar_buttons::default_titlebar_buttons()
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -388,6 +395,7 @@ impl Default for AppConfig {
             bell_style: default_bell_style(),
             tab_icons: tab_icons::TabIconConfig::default(),
             tab_agent_indicator: tab_agent_indicator::TabAgentIndicatorConfig::default(),
+            titlebar_buttons: default_titlebar_buttons(),
             keyword_highlight: keyword_highlight::KeywordHighlightConfig::default(),
             panes: panes::PaneConfig::default(),
             default_proxy_id: String::new(),

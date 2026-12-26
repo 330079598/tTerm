@@ -134,8 +134,7 @@ impl UpdateManager {
     }
 
     /// The state the updater last reported.
-    #[cfg(test)]
-    pub(super) fn state(&self) -> &UpdateState {
+    pub(in crate::app::window) fn state(&self) -> &UpdateState {
         &self.state
     }
 

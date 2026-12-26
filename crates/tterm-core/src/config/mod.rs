@@ -43,6 +43,7 @@ pub mod tab_icons;
 pub mod terminal_font;
 pub mod terminal_font_file;
 pub mod theme_file;
+pub mod titlebar_buttons;
 pub mod update_channel;
 pub mod updates_file;
 pub mod window_appearance_file;
@@ -443,6 +444,12 @@ pub struct AppConfig {
     /// How a tab shows an AI agent at work or waiting for the user.
     #[serde(default)]
     pub tab_agent_indicator: tab_agent_indicator::TabAgentIndicatorConfig,
+    /// Which title bar buttons show, their zone and their order.
+    #[serde(
+        default = "defaults::default_titlebar_buttons",
+        deserialize_with = "deserialize::deserialize_titlebar_buttons"
+    )]
+    pub titlebar_buttons: Vec<titlebar_buttons::TitleBarButtonEntry>,
     /// Words and patterns colored in terminal output, in named sets.
     #[serde(default)]
     pub keyword_highlight: keyword_highlight::KeywordHighlightConfig,

@@ -21,6 +21,7 @@ use super::limits::TAB_STANDARD_WIDTH_RANGE;
 use super::paths::ensure_config_dir;
 use super::tab_agent_indicator::TabAgentIndicatorConfig;
 use super::tab_icons::TabIconStyle;
+use super::titlebar_buttons::{TitleBarButtonEntry, normalize_titlebar_buttons};
 
 mod tab_agent_indicator;
 mod tab_icons;
@@ -68,6 +69,8 @@ pub struct TabAppearanceEdit {
     pub tab_icons_shells: Option<BTreeMap<String, Option<TabIconStyle>>>,
     /// How a tab shows an AI agent at work in it or waiting for the user.
     pub tab_agent_indicator: Option<TabAgentIndicatorConfig>,
+    /// Which title bar buttons show, their zone and their order.
+    pub titlebar_buttons: Option<Vec<TitleBarButtonEntry>>,
 }
 
 impl TabAppearanceEdit {
@@ -116,6 +119,9 @@ impl TabAppearanceEdit {
         if let Some(indicator) = indicator {
             config.tab_agent_indicator = tab_agent_indicator::stored(&indicator)?;
         }
+        if let Some(buttons) = &self.titlebar_buttons {
+            config.titlebar_buttons = normalize_titlebar_buttons(Some(buttons));
+        }
         Ok(())
     }
 
@@ -156,6 +162,10 @@ impl TabAppearanceEdit {
         if let Some(indicator) = &self.tab_agent_indicator {
             let indicator = tab_agent_indicator::normalized(indicator)?;
             tab_agent_indicator::write_fields(fields, &indicator)?;
+        }
+        if let Some(buttons) = &self.titlebar_buttons {
+            let normalized = normalize_titlebar_buttons(Some(buttons));
+            insert(fields, "titlebar_buttons", &normalized)?;
         }
         Ok(())
     }

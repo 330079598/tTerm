@@ -32,6 +32,7 @@ use tterm_core::config::limits::TAB_STANDARD_WIDTH_RANGE;
 use tterm_core::config::tab_agent_indicator::TabAgentIndicatorConfig;
 use tterm_core::config::tab_appearance_file::TabAppearanceEdit;
 use tterm_core::config::tab_icons::TabIconConfig;
+use tterm_core::config::titlebar_buttons::TitleBarButtonEntry;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::workspace::tab_icons::TabIconStyle;
@@ -43,6 +44,8 @@ mod agent_view;
 mod icons_view;
 mod shells;
 mod switch_row;
+mod toolbar_buttons;
+mod toolbar_buttons_view;
 mod view;
 
 #[cfg(test)]
@@ -126,6 +129,8 @@ struct TabAppearanceValues {
     icons: TabIconConfig,
     /// How a tab shows an agent at work in it or waiting for the user.
     agent: TabAgentIndicatorConfig,
+    /// The title bar buttons, their zones and their order.
+    titlebar_buttons: Vec<TitleBarButtonEntry>,
 }
 
 impl From<&AppConfig> for TabAppearanceValues {
@@ -138,6 +143,7 @@ impl From<&AppConfig> for TabAppearanceValues {
             tab_style: config.tab_style.clone(),
             icons: config.tab_icons.clone(),
             agent: config.tab_agent_indicator.clone(),
+            titlebar_buttons: config.titlebar_buttons.clone(),
         }
     }
 }
@@ -199,6 +205,7 @@ pub(crate) struct TabAppearanceSetting {
     icons_shells_focus: FocusHandle,
     agent_working_focus: FocusHandle,
     agent_waiting_focus: FocusHandle,
+    titlebar_buttons_focus: FocusHandle,
     /// The shells this machine runs, which the icon list adds to its
     /// platform's own.
     shell_names: Vec<String>,
@@ -252,6 +259,7 @@ impl TabAppearanceSetting {
             icons_shells_focus: cx.focus_handle(),
             agent_working_focus: cx.focus_handle(),
             agent_waiting_focus: cx.focus_handle(),
+            titlebar_buttons_focus: cx.focus_handle(),
             shell_names,
             icons: ShellIcons::default(),
             agent,
@@ -413,6 +421,10 @@ impl TabAppearanceSetting {
             (
                 keys::tab_appearance::AGENT_INDICATOR_WAITING,
                 &self.agent_waiting_focus,
+            ),
+            (
+                keys::tab_appearance::TITLEBAR_BUTTONS,
+                &self.titlebar_buttons_focus,
             ),
         ];
         for (key, focus) in targets {

@@ -182,6 +182,10 @@ pub(super) const APPEARANCE: &[SettingsSearchEntry] = &[
         description: Some("settings.tabActiveIndicatorShowDesc"),
     },
     SettingsSearchEntry {
+        title: "settings.titlebarButtons",
+        description: Some("settings.titlebarButtonsDesc"),
+    },
+    SettingsSearchEntry {
         title: "tabIcons.title",
         description: Some("tabIcons.description"),
     },

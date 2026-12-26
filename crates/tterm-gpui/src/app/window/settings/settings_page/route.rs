@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, MouseButton, MouseDownEvent, Stateful, Window};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_core::keymap::actions::KeymapActionId;
 use tterm_ui::components::icons::SETTINGS;
 
 use super::tabs::SettingsTab;
@@ -146,7 +147,8 @@ impl Prototype {
     /// The title-bar entry that opens or focuses the settings tab.
     pub(in crate::app::window) fn settings_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let label = self.settings_text(cx, keys::SETTINGS_OPEN);
-        action_button(SETTINGS_OPEN_BUTTON_ID, label, SETTINGS, self.ui.theme)
+        let hint = self.shortcut_hint(&label, KeymapActionId::SettingsOpen);
+        action_button(SETTINGS_OPEN_BUTTON_ID, hint, SETTINGS, self.ui.theme)
             .on_click(cx.listener(|this, _, window, cx| this.activate_settings(window, cx)))
     }
 

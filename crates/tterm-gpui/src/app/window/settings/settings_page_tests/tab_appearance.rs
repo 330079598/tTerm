@@ -30,7 +30,7 @@ fn tall_harness<'a>(cx: &'a mut TestAppContext) -> Harness<'a> {
     let harness = harness(cx, english_config());
     harness
         .visual
-        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(4200.0)));
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(5600.0)));
     harness
 }
 

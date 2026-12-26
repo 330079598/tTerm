@@ -591,3 +591,62 @@ async fn refuses_an_overlapping_save_without_changing_the_choices(cx: &mut TestA
 
     drop(release_on_drop);
 }
+
+#[gpui_kit::test]
+async fn saving_titlebar_buttons_updates_the_snapshot_and_skips_no_ops(cx: &mut TestAppContext) {
+    use tterm_core::config::titlebar_buttons::{
+        TitleBarButtonId, default_titlebar_buttons, toggle_titlebar_button,
+    };
+
+    let runtime = runtime();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let writer = recording_writer(Arc::clone(&writes));
+    let state = cx.update(|cx| {
+        cx.new(|_| {
+            ConfigState::with_tab_appearance_writer(AppConfig::default(), runtime.handle(), writer)
+        })
+    });
+    cx.executor().allow_parking();
+
+    let stored = cx.read(|app| state.read(app).config().titlebar_buttons.clone());
+    assert_eq!(stored, default_titlebar_buttons());
+
+    let no_op = TabAppearanceEdit {
+        titlebar_buttons: Some(default_titlebar_buttons()),
+        ..TabAppearanceEdit::default()
+    };
+    let result = save(cx, &state, no_op).await;
+    assert_eq!(result, Ok(()));
+    assert!(
+        writes.lock().expect("tab appearance writes").is_empty(),
+        "an unchanged title bar button list must not write"
+    );
+
+    let changed = toggle_titlebar_button(&stored, TitleBarButtonId::CommandLibrary);
+    let edit = TabAppearanceEdit {
+        titlebar_buttons: Some(changed.clone()),
+        ..TabAppearanceEdit::default()
+    };
+    let result = save(cx, &state, edit.clone()).await;
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        cx.read(|app| state.read(app).config().titlebar_buttons.clone()),
+        changed,
+        "the saved title bar buttons apply to the snapshot"
+    );
+    {
+        let writes = writes.lock().expect("tab appearance writes");
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].titlebar_buttons, Some(changed.clone()));
+    }
+    assert!(!save_pending(cx, &state));
+
+    let result = save(cx, &state, edit).await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        writes.lock().expect("tab appearance writes").len(),
+        1,
+        "saving the stored title bar buttons must not write"
+    );
+}

@@ -72,6 +72,17 @@ impl UpdateManager {
         announces && self.dismissed_modal_key.as_deref() != Some(self.status_key().as_str())
     }
 
+    /// Forgets the dismissal of the current release and reopens the modal when
+    /// the updater still waits for an answer. Returns whether it is now shown.
+    pub(in crate::app::window) fn reopen_modal(&mut self, cx: &mut Context<Self>) -> bool {
+        self.dismissed_modal_key = None;
+        if !self.modal_visible() {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
     /// Handles one key while the modal is open.
     ///
     /// Escape closes it; every other key stays with whatever the window shows

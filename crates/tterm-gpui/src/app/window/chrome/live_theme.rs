@@ -12,6 +12,7 @@ use gpui_kit::{
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use tterm_core::config::titlebar_buttons::TitleBarButtonZone;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::services::AppServices;
 use tterm_terminal::palette::{Rgba as TerminalRgba, TerminalPalette};
@@ -301,6 +302,7 @@ impl WindowUi {
                 cx,
             )
         });
+        cx.observe(&update_manager, |_, _, cx| cx.notify()).detach();
         Self {
             locale,
             geometry,
@@ -741,20 +743,14 @@ impl Prototype {
             }
         });
         // Tauri's `AppTitleBar` keeps the drag space between the tab tools and
-        // the window tools; the strip carries New Tab, Profiles, the command
-        // library, Port Forwarding, the transfer trigger and the broadcast
-        // trigger, so only the collapsed-tabs trigger and Settings stay on the
-        // right. The funnel sits directly above the right-anchored panel it
-        // opens. A tab's View Logs row or Settings opens the log library, so
-        // that library has no entry here.
-        let settings_button = self.settings_button(cx);
-        let collapsed_tabs_button = self.collapsed_tabs_trigger(cx);
+        // the window tools; the strip carries New Tab and the buttons the user
+        // placed after the tabs, while the far-right zone sits beside the
+        // window controls.
         let tools = div()
             .flex()
             .items_center()
             .gap(px(4.0))
-            .child(collapsed_tabs_button)
-            .child(settings_button);
+            .children(self.titlebar_zone_buttons(TitleBarButtonZone::Right, cx));
         let control_labels = ControlLabels::from_locale(self.ui.locale.read(cx));
         TitleBar::new(self.current_title.clone(), self.ui.theme)
             .background_alpha(surface.titlebar.a)

@@ -84,6 +84,11 @@ translation_keys! {
     ACTION_ZMODEM_RECEIVE_FILES => "keymap.actions.zmodem.receiveFiles",
     ACTION_EDITOR_SAVE => "keymap.actions.editor.save",
     ACTION_SETTINGS_OPEN => "keymap.actions.settings.open",
+    ACTION_WORKSPACE_OPEN_SAVED_CONNECTIONS => "keymap.actions.workspace.openSavedConnections",
+    ACTION_WORKSPACE_OPEN_TUNNELS => "keymap.actions.workspace.openTunnels",
+    ACTION_WORKSPACE_OPEN_LOG_LIBRARY => "keymap.actions.workspace.openLogLibrary",
+    ACTION_TABS_TOGGLE_COLLAPSED => "keymap.actions.tabs.toggleCollapsed",
+    ACTION_TABS_OPEN_PICKER => "keymap.actions.tabs.openPicker",
     // The advisory hints `get_cli_conflict_hint` returns.
     CLI_HINT_XOFF => "keymap.cliHints.xoff",
     CLI_HINT_XON => "keymap.cliHints.xon",
@@ -198,6 +203,11 @@ pub fn action_key(action: KeymapActionId) -> TranslationKey {
         KeymapActionId::ZmodemReceiveFiles => ACTION_ZMODEM_RECEIVE_FILES,
         KeymapActionId::EditorSave => ACTION_EDITOR_SAVE,
         KeymapActionId::SettingsOpen => ACTION_SETTINGS_OPEN,
+        KeymapActionId::SavedConnectionsOpen => ACTION_WORKSPACE_OPEN_SAVED_CONNECTIONS,
+        KeymapActionId::TunnelsOpen => ACTION_WORKSPACE_OPEN_TUNNELS,
+        KeymapActionId::LogLibraryOpen => ACTION_WORKSPACE_OPEN_LOG_LIBRARY,
+        KeymapActionId::CollapsedTabsToggle => ACTION_TABS_TOGGLE_COLLAPSED,
+        KeymapActionId::TabPickerOpen => ACTION_TABS_OPEN_PICKER,
     }
 }
 

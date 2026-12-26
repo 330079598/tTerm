@@ -2,6 +2,7 @@
 
 use crate::config::AppConfig;
 use crate::config::monitor_metrics::normalize_monitor_visible_metrics;
+use crate::config::titlebar_buttons::{TitleBarButtonEntry, normalize_titlebar_buttons};
 use crate::keymap::config::normalize_keymap;
 use crate::keyword_highlight::normalize_keyword_highlight_config;
 use indexmap::IndexSet;
@@ -67,6 +68,13 @@ pub(super) fn collections(config: &mut AppConfig, input: &Value) -> serde_json::
         .into_iter()
         .map(|id| id.as_str().to_owned())
         .collect();
+    let buttons: Vec<TitleBarButtonEntry> = input["titlebar_buttons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| serde_json::from_value(item.clone()).ok())
+        .collect();
+    config.titlebar_buttons = normalize_titlebar_buttons(Some(&buttons));
     config.sudo_prompt_patterns = strings(&input["sudo_prompt_patterns"])
         .filter(|pattern| !js_trim(pattern).is_empty())
         .map(str::to_owned)
