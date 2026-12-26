@@ -82,13 +82,15 @@ fn group_card(
 
 fn card_shell(theme: Theme) -> Div {
     let colors = theme.colors;
+    let alpha = theme.card_alpha();
     div()
         .flex()
         .flex_col()
         .rounded(px(6.0))
         .border(px(1.0))
-        .border_color(hsla(colors.border, 0.7))
-        .bg(hsla(colors.card, 1.0))
+        .border_color(hsla(colors.border, if alpha < 1.0 { 0.55 } else { 0.7 }))
+        .bg(hsla(colors.card, alpha))
+        .text_color(hsla(colors.card_foreground, 1.0))
 }
 
 #[allow(clippy::too_many_arguments)]

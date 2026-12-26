@@ -30,6 +30,7 @@ pub(super) fn toolbar(
         .and_then(ProfileGroupsDrag::group_id)
         .and_then(|id| page.state.tree().nodes.get(id).map(|node| node.depth))
         .is_some_and(|depth| depth > 0);
+    let alpha = page.theme.card_alpha();
     let bar = div()
         .flex()
         .flex_wrap()
@@ -38,8 +39,9 @@ pub(super) fn toolbar(
         .p(px(16.0))
         .rounded(px(6.0))
         .border(px(1.0))
-        .border_color(hsla(colors.border, 1.0))
-        .bg(hsla(colors.card, 1.0))
+        .border_color(hsla(colors.border, if alpha < 1.0 { 0.55 } else { 1.0 }))
+        .bg(hsla(colors.card, alpha))
+        .text_color(hsla(colors.card_foreground, 1.0))
         .child(add_group_field(page, cx))
         .child(search_row(page, cx));
     div()
@@ -246,7 +248,7 @@ fn root_drop_zone(
         .rounded(px(6.0))
         .border(px(1.0))
         .border_color(hsla(theme.colors.ring, 0.7))
-        .bg(hsla(theme.colors.card, 1.0))
+        .bg(hsla(theme.colors.card, theme.card_alpha()))
         .text_size(px(12.0))
         .line_height(px(16.0))
         .text_color(hsla(theme.colors.muted_foreground, 1.0))

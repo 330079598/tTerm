@@ -242,18 +242,24 @@ impl ThemeSetting {
 
     /// Replaces the interface palette without reloading the saved draft.
     ///
-    /// While the library is open it owns the palette, because the entry under
-    /// the pointer is a transient preview rather than the saved theme.
+    /// While the library is open it owns the palette colours, because the entry
+    /// under the pointer is a transient preview rather than the saved theme,
+    /// while window-blur opacity still updates in place.
     pub(crate) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        if self.library.open || self.theme == theme {
+        let next = if self.library.open {
+            self.theme.with_card_alpha(theme.card_alpha())
+        } else {
+            theme
+        };
+        if self.theme == next {
             return;
         }
-        self.theme = theme;
+        self.theme = next;
         if let Some(editor) = &self.editor {
-            editor.update(cx, |editor, cx| editor.set_theme(theme, cx));
+            editor.update(cx, |editor, cx| editor.set_theme(next, cx));
         }
         if let Some(import) = &self.import {
-            import.update(cx, |import, cx| import.set_theme(theme, cx));
+            import.update(cx, |import, cx| import.set_theme(next, cx));
         }
         self.sync_slot_selects(cx);
         cx.notify();

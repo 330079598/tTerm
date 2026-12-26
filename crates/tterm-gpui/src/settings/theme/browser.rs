@@ -218,7 +218,7 @@ impl ThemeSetting {
         let Some(resolved) = resolved else {
             return;
         };
-        self.theme = resolved.ui;
+        self.theme = resolved.ui.with_card_alpha(self.theme.card_alpha());
         cx.emit(ThemePreviewRequested { resolved });
         cx.notify();
     }
@@ -226,7 +226,7 @@ impl ThemeSetting {
     /// Restores the palette the saved configuration selects.
     pub(super) fn restore_effective_theme(&mut self, cx: &mut Context<Self>) {
         let resolved = self.effective_theme(cx);
-        self.theme = resolved.ui;
+        self.theme = resolved.ui.with_card_alpha(self.theme.card_alpha());
         cx.emit(ThemePreviewRequested { resolved });
         cx.notify();
     }

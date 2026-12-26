@@ -37,6 +37,7 @@ impl NotificationSetting {
     /// One card: the surface, border and padding the reference page uses.
     pub(super) fn card(&self, id: &'static str) -> Stateful<Div> {
         let colors = self.theme.colors;
+        let alpha = self.theme.card_alpha();
         div()
             .id(id)
             .debug_selector(move || id.to_string())
@@ -45,8 +46,9 @@ impl NotificationSetting {
             .gap(px(16.0))
             .rounded(px(8.0))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.card, 1.0))
+            .border_color(hsla(colors.border, if alpha < 1.0 { 0.55 } else { 1.0 }))
+            .bg(hsla(colors.card, alpha))
+            .text_color(hsla(colors.card_foreground, 1.0))
             .p(px(16.0))
     }
 

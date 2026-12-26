@@ -274,7 +274,8 @@ impl KeymapSetting {
             .gap(px(12.0))
             .px(px(12.0))
             .py(px(10.0))
-            .bg(hsla(colors.card, 1.0))
+            .bg(hsla(colors.card, self.theme.card_alpha()))
+            .text_color(hsla(colors.card_foreground, 1.0))
             .when(!last, |this| {
                 this.border_b(px(1.0))
                     .border_color(hsla(colors.border, 1.0))

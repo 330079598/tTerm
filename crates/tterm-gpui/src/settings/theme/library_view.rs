@@ -32,6 +32,7 @@ impl ThemeSetting {
     pub(crate) fn library_panel(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = self.theme.colors;
         let title = self.text(cx, keys::THEME_GALLERY_TITLE);
+        let alpha = self.theme.card_alpha();
         let mut panel = div()
             .id(LIBRARY_ID)
             .debug_selector(|| LIBRARY_ID.to_string())
@@ -43,8 +44,9 @@ impl ThemeSetting {
             .overflow_hidden()
             .rounded(px(8.0))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.card, 1.0))
+            .border_color(hsla(colors.border, if alpha < 1.0 { 0.55 } else { 1.0 }))
+            .bg(hsla(colors.card, alpha))
+            .text_color(hsla(colors.card_foreground, 1.0))
             .track_focus(&self.library.focus)
             .capture_key_down(cx.listener(Self::library_key))
             .child(

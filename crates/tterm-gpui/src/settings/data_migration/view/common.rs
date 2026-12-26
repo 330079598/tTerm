@@ -10,12 +10,14 @@ mod tests;
 
 pub(super) fn card(theme: Theme) -> Div {
     let colors = theme.colors;
+    let alpha = theme.card_alpha();
     div()
         .p(px(14.0))
         .rounded(px(8.0))
         .border(px(1.0))
-        .border_color(hsla(colors.border, 1.0))
-        .bg(hsla(colors.card, 1.0))
+        .border_color(hsla(colors.border, if alpha < 1.0 { 0.55 } else { 1.0 }))
+        .bg(hsla(colors.card, alpha))
+        .text_color(hsla(colors.card_foreground, 1.0))
 }
 
 pub(super) fn card_heading(theme: Theme, title: String, description: String) -> Div {
