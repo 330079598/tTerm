@@ -46,75 +46,182 @@ pub fn caret_color(theme: Theme) -> gpui_kit::Hsla {
     }
 }
 
+/// Projected `gpui-component` palette derived from one tTerm interface theme.
+struct ToolkitColors {
+    mode: ThemeMode,
+    background: gpui_kit::Hsla,
+    foreground: gpui_kit::Hsla,
+    popover: gpui_kit::Hsla,
+    popover_foreground: gpui_kit::Hsla,
+    primary: gpui_kit::Hsla,
+    primary_foreground: gpui_kit::Hsla,
+    secondary: gpui_kit::Hsla,
+    secondary_foreground: gpui_kit::Hsla,
+    muted: gpui_kit::Hsla,
+    muted_foreground: gpui_kit::Hsla,
+    accent: gpui_kit::Hsla,
+    accent_foreground: gpui_kit::Hsla,
+    danger: gpui_kit::Hsla,
+    danger_foreground: gpui_kit::Hsla,
+    success: gpui_kit::Hsla,
+    success_foreground: gpui_kit::Hsla,
+    warning: gpui_kit::Hsla,
+    warning_foreground: gpui_kit::Hsla,
+    border: gpui_kit::Hsla,
+    input: gpui_kit::Hsla,
+    ring: gpui_kit::Hsla,
+    list: gpui_kit::Hsla,
+    list_hover: gpui_kit::Hsla,
+    list_active: gpui_kit::Hsla,
+    list_active_border: gpui_kit::Hsla,
+    caret: gpui_kit::Hsla,
+    selection: gpui_kit::Hsla,
+    scrollbar: gpui_kit::Hsla,
+    scrollbar_thumb: gpui_kit::Hsla,
+    scrollbar_thumb_hover: gpui_kit::Hsla,
+    scrollbar_mode: gpui_kit::component::scroll::ScrollbarMode,
+}
+
+impl ToolkitColors {
+    fn from_theme(theme: Theme) -> Self {
+        let mode = if theme.uses_dark_variant() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        let colors = theme.colors;
+        let background = hsla(colors.background, 1.0);
+        let popover = hsla(colors.popover, 1.0);
+        let primary = hsla(colors.primary, 1.0);
+        Self {
+            mode,
+            background,
+            foreground: hsla(colors.foreground, 1.0),
+            popover,
+            popover_foreground: hsla(colors.popover_foreground, 1.0),
+            primary,
+            primary_foreground: hsla(colors.primary_foreground, 1.0),
+            secondary: hsla(colors.secondary, 1.0),
+            secondary_foreground: hsla(colors.secondary_foreground, 1.0),
+            muted: hsla(colors.muted, 1.0),
+            muted_foreground: hsla(colors.muted_foreground, 1.0),
+            accent: hsla(colors.accent, 1.0),
+            accent_foreground: hsla(colors.accent_foreground, 1.0),
+            danger: hsla(colors.destructive, 1.0),
+            danger_foreground: hsla(colors.destructive_foreground, 1.0),
+            success: hsla(colors.success, 1.0),
+            success_foreground: hsla(colors.success_foreground, 1.0),
+            warning: hsla(colors.warning, 1.0),
+            warning_foreground: hsla(colors.warning_foreground, 1.0),
+            border: hsla(colors.border, 1.0),
+            input: hsla(colors.input, 1.0),
+            ring: hsla(colors.ring, 1.0),
+            list: popover,
+            list_hover: hsla(colors.accent, 0.6),
+            list_active: background.blend(primary.opacity(0.1)),
+            list_active_border: background.blend(primary.opacity(0.6)),
+            caret: caret_color(theme),
+            selection: hsla(colors.primary, 0.3),
+            // The track stays transparent so the thumb overlays content without a
+            // painted rail cutting through borders or nested surfaces.
+            scrollbar: gpui_kit::transparent_black(),
+            scrollbar_thumb: hsla(colors.muted_foreground, 0.38),
+            scrollbar_thumb_hover: hsla(colors.muted_foreground, 0.65),
+            scrollbar_mode: gpui_kit::component::scroll::ScrollbarMode::Always,
+        }
+    }
+
+    fn matches(&self, current: &ToolkitTheme) -> bool {
+        let colors = &current.colors;
+        current.mode == self.mode
+            && colors.background == self.background
+            && colors.foreground == self.foreground
+            && colors.popover == self.popover
+            && colors.popover_foreground == self.popover_foreground
+            && colors.primary == self.primary
+            && colors.primary_foreground == self.primary_foreground
+            && colors.secondary == self.secondary
+            && colors.secondary_foreground == self.secondary_foreground
+            && colors.muted == self.muted
+            && colors.muted_foreground == self.muted_foreground
+            && colors.accent == self.accent
+            && colors.accent_foreground == self.accent_foreground
+            && colors.danger == self.danger
+            && colors.danger_foreground == self.danger_foreground
+            && colors.success == self.success
+            && colors.success_foreground == self.success_foreground
+            && colors.warning == self.warning
+            && colors.warning_foreground == self.warning_foreground
+            && colors.border == self.border
+            && colors.input == self.input
+            && colors.ring == self.ring
+            && colors.list == self.list
+            && colors.list_even == self.list
+            && colors.list_head == self.list
+            && colors.list_hover == self.list_hover
+            && colors.list_active == self.list_active
+            && colors.list_active_border == self.list_active_border
+            && colors.caret == self.caret
+            && colors.selection == self.selection
+            && colors.scrollbar == self.scrollbar
+            && colors.scrollbar_thumb == self.scrollbar_thumb
+            && colors.scrollbar_thumb_hover == self.scrollbar_thumb_hover
+            && current.scrollbar_mode == self.scrollbar_mode
+    }
+
+    fn apply(&self, toolkit: &mut ToolkitTheme) {
+        toolkit.colors.background = self.background;
+        toolkit.colors.foreground = self.foreground;
+        toolkit.colors.popover = self.popover;
+        toolkit.colors.popover_foreground = self.popover_foreground;
+        toolkit.colors.primary = self.primary;
+        toolkit.colors.primary_foreground = self.primary_foreground;
+        toolkit.colors.secondary = self.secondary;
+        toolkit.colors.secondary_foreground = self.secondary_foreground;
+        toolkit.colors.muted = self.muted;
+        toolkit.colors.muted_foreground = self.muted_foreground;
+        toolkit.colors.accent = self.accent;
+        toolkit.colors.accent_foreground = self.accent_foreground;
+        toolkit.colors.danger = self.danger;
+        toolkit.colors.danger_foreground = self.danger_foreground;
+        toolkit.colors.success = self.success;
+        toolkit.colors.success_foreground = self.success_foreground;
+        toolkit.colors.warning = self.warning;
+        toolkit.colors.warning_foreground = self.warning_foreground;
+        toolkit.colors.border = self.border;
+        toolkit.colors.input = self.input;
+        toolkit.colors.ring = self.ring;
+        toolkit.colors.list = self.list;
+        toolkit.colors.list_even = self.list;
+        toolkit.colors.list_head = self.list;
+        toolkit.colors.list_hover = self.list_hover;
+        toolkit.colors.list_active = self.list_active;
+        toolkit.colors.list_active_border = self.list_active_border;
+        toolkit.colors.caret = self.caret;
+        toolkit.colors.selection = self.selection;
+        toolkit.colors.scrollbar = self.scrollbar;
+        toolkit.colors.scrollbar_thumb = self.scrollbar_thumb;
+        toolkit.colors.scrollbar_thumb_hover = self.scrollbar_thumb_hover;
+        toolkit.scrollbar_mode = self.scrollbar_mode;
+    }
+}
+
 /// Projects the active tTerm interface theme onto `gpui-component`'s global
-/// theme so toolkit-owned input elements (caret, selection, placeholders,
-/// scrollbars) match the window's palette instead of staying on the default
-/// light theme installed by `gpui_kit::init`.
+/// theme so toolkit-owned elements (dropdown menus, popovers, tooltips,
+/// inputs, scrollbars) match the window's palette instead of staying on the
+/// built-in light or dark defaults installed by `gpui_kit::init`.
 pub fn sync_toolkit_theme(theme: Theme, cx: &mut gpui_kit::App) {
     if !cx.has_global::<ToolkitTheme>() {
         return;
     }
-    let mode = if theme.uses_dark_variant() {
-        ThemeMode::Dark
-    } else {
-        ThemeMode::Light
-    };
-    let colors = theme.colors;
-    let background = hsla(colors.background, 1.0);
-    let foreground = hsla(colors.foreground, 1.0);
-    let muted_foreground = hsla(colors.muted_foreground, 1.0);
-    let border = hsla(colors.border, 1.0);
-    let input = hsla(colors.input, 1.0);
-    let ring = hsla(colors.ring, 1.0);
-    let primary = hsla(colors.primary, 1.0);
-    let caret = caret_color(theme);
-    let selection = hsla(colors.primary, 0.3);
-    // The track stays transparent so the thumb overlays content without a
-    // painted rail cutting through borders or nested surfaces.
-    let scrollbar = gpui_kit::transparent_black();
-    let scrollbar_thumb = hsla(colors.muted_foreground, 0.38);
-    let scrollbar_thumb_hover = hsla(colors.muted_foreground, 0.65);
-    let scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
-
-    {
-        let current = ToolkitTheme::global(cx);
-        if current.mode == mode
-            && current.colors.background == background
-            && current.colors.foreground == foreground
-            && current.colors.muted_foreground == muted_foreground
-            && current.colors.border == border
-            && current.colors.input == input
-            && current.colors.ring == ring
-            && current.colors.primary == primary
-            && current.colors.caret == caret
-            && current.colors.selection == selection
-            && current.colors.scrollbar == scrollbar
-            && current.colors.scrollbar_thumb == scrollbar_thumb
-            && current.colors.scrollbar_thumb_hover == scrollbar_thumb_hover
-            && current.scrollbar_mode == scrollbar_mode
-        {
-            return;
-        }
+    let target = ToolkitColors::from_theme(theme);
+    if target.matches(ToolkitTheme::global(cx)) {
+        return;
     }
-
-    if ToolkitTheme::global(cx).mode != mode {
-        ToolkitTheme::change(mode, None, cx);
+    if ToolkitTheme::global(cx).mode != target.mode {
+        ToolkitTheme::change(target.mode, None, cx);
     }
-    ToolkitTheme::update(cx, |toolkit| {
-        toolkit.colors.background = background;
-        toolkit.colors.foreground = foreground;
-        toolkit.colors.muted_foreground = muted_foreground;
-        toolkit.colors.border = border;
-        toolkit.colors.input = input;
-        toolkit.colors.ring = ring;
-        toolkit.colors.primary = primary;
-        toolkit.colors.caret = caret;
-        toolkit.colors.selection = selection;
-        toolkit.colors.scrollbar = scrollbar;
-        toolkit.colors.scrollbar_thumb = scrollbar_thumb;
-        toolkit.colors.scrollbar_thumb_hover = scrollbar_thumb_hover;
-        toolkit.scrollbar_mode = scrollbar_mode;
-    });
+    ToolkitTheme::update(cx, |toolkit| target.apply(toolkit));
 }
 
 #[cfg(test)]
@@ -168,7 +275,18 @@ mod tests {
         cx.update(|cx| sync_toolkit_theme(OCEAN, cx));
         let ocean = cx.read(|cx| {
             let theme = ToolkitTheme::global(cx);
-            (theme.mode, theme.colors.caret, theme.colors.selection)
+            (
+                theme.mode,
+                theme.colors.caret,
+                theme.colors.selection,
+                theme.colors.popover,
+                theme.colors.popover_foreground,
+                theme.colors.accent,
+                theme.colors.accent_foreground,
+                theme.colors.list,
+                theme.tokens.popover.color,
+                theme.tokens.accent.color,
+            )
         });
         assert_eq!(ocean.0, ThemeMode::Dark);
         assert!(
@@ -177,6 +295,13 @@ mod tests {
             ocean.1
         );
         assert_eq!(ocean.2, hsla(OCEAN.colors.primary, 0.3));
+        assert_eq!(ocean.3, hsla(OCEAN.colors.popover, 1.0));
+        assert_eq!(ocean.4, hsla(OCEAN.colors.popover_foreground, 1.0));
+        assert_eq!(ocean.5, hsla(OCEAN.colors.accent, 1.0));
+        assert_eq!(ocean.6, hsla(OCEAN.colors.accent_foreground, 1.0));
+        assert_eq!(ocean.7, hsla(OCEAN.colors.popover, 1.0));
+        assert_eq!(ocean.8, hsla(OCEAN.colors.popover, 1.0));
+        assert_eq!(ocean.9, hsla(OCEAN.colors.accent, 1.0));
 
         cx.update(|cx| sync_toolkit_theme(LIGHT, cx));
         let light = cx.read(|cx| {
