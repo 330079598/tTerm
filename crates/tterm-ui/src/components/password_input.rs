@@ -99,7 +99,7 @@ pub fn password_input(
         state,
         InputOptions {
             disabled: options.disabled,
-            focused: options.focused,
+            focused,
             theme: Some(theme),
             padding_right: resolved.padding_right,
             ..InputOptions::default()

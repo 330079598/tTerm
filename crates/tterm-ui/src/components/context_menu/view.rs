@@ -15,7 +15,7 @@ impl ContextMenu {
         PartStyle {
             background: gpui_kit::transparent_black(),
             border: css_color(self.theme.colors.border, 1.0),
-            foreground: css_color(self.theme.colors.card_foreground, 1.0),
+            foreground: css_color(self.theme.colors.popover_foreground, 1.0),
             border_width: 0.0,
             radius: 0.0,
             ring_spread: 0.0,
@@ -84,7 +84,7 @@ impl ContextMenu {
                 if hovered {
                     self.theme.colors.accent_foreground
                 } else {
-                    self.theme.colors.card_foreground
+                    self.theme.colors.popover_foreground
                 },
                 1.0,
             ),

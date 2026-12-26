@@ -31,5 +31,6 @@ pub fn card_row_surface(theme: Theme) -> Div {
         .border(px(1.0))
         .border_color(hsla(colors.border, 0.5))
         .bg(hsla(colors.card, theme.card_alpha()))
+        .text_color(hsla(colors.card_foreground, 1.0))
         .p(px(16.0))
 }

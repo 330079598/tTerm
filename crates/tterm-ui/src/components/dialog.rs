@@ -108,7 +108,7 @@ impl Dialog {
     ) -> Self {
         Self {
             options,
-            theme,
+            theme: theme.with_card_alpha(1.0),
             open: true,
             focus: cx.focus_handle().tab_stop(false),
             controls: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -148,6 +148,7 @@ impl Dialog {
     }
     /// Replaces the dialog's palette while it is mounted.
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        let theme = theme.with_card_alpha(1.0);
         if self.theme == theme {
             return;
         }
