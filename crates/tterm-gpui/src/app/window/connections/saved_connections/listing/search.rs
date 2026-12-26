@@ -133,6 +133,20 @@ impl SavedConnectionsUi {
         });
     }
 
+    /// Clears the search, its listing query and returns focus to the field.
+    pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(search) = &self.search {
+            search.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.focus(window, cx);
+            });
+        }
+        if self.listing.set_query(String::new()) {
+            self.reset_selection(cx);
+        }
+        cx.notify();
+    }
+
     fn sync_search_value(&mut self, query: String, cx: &mut Context<Self>) {
         if !self.open || self.editor.is_some() {
             return;

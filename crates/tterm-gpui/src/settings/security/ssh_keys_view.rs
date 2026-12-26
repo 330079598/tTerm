@@ -14,14 +14,14 @@ use tterm_ui::tokens::gpui::hsla;
 
 use super::file_picker::short_fingerprint;
 use super::view_common::{
-    CheckboxProps, action_button, badge, card, card_heading, checkbox, hint, text_input,
+    CheckboxProps, action_button, badge, card, card_heading, checkbox, hint, search_field,
 };
 use super::{
     SSH_KEY_CERT_PREFIX, SSH_KEY_COPY_PUBLIC_PREFIX, SSH_KEY_DELETE_PREFIX, SSH_KEY_EXPORT_PREFIX,
     SSH_KEY_REMOVE_CERT_PREFIX, SSH_KEY_RENAME_PREFIX, SSH_KEY_ROW_PREFIX, SSH_KEY_TOGGLE_PREFIX,
     SSH_KEYS_CARD_ID, SSH_KEYS_COUNT_ID, SSH_KEYS_DELETE_SELECTED_ID, SSH_KEYS_EMPTY_ID,
     SSH_KEYS_ERROR_ID, SSH_KEYS_IMPORT_ID, SSH_KEYS_NO_MATCHES_ID, SSH_KEYS_NOTICE_ID,
-    SSH_KEYS_SEARCH_ID, SSH_KEYS_SELECT_ALL_ID, SecuritySetting,
+    SSH_KEYS_SEARCH_CLEAR_ID, SSH_KEYS_SEARCH_ID, SSH_KEYS_SELECT_ALL_ID, SecuritySetting,
 };
 
 /// The private keys kept in the vault.
@@ -192,11 +192,12 @@ fn search_toolbar(
         .flex()
         .items_center()
         .gap(px(6.0))
-        .child(div().flex().min_w(px(0.0)).flex_1().child(text_input(
-            theme,
+        .child(div().flex().min_w(px(0.0)).flex_1().child(search_field(
+            page,
             SSH_KEYS_SEARCH_ID,
+            SSH_KEYS_SEARCH_CLEAR_ID,
             search,
-            false,
+            cx,
         )))
         .child(action_button(
             theme,

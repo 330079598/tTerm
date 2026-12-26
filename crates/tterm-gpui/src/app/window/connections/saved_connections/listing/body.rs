@@ -1,21 +1,19 @@
 //! The picker's search field, order toggle and group tree.
 
-use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, FontWeight, Role, Stateful, div, px};
+use gpui_kit::{ClickEvent, Context, Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::connections::profile_groups::GroupNode;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_ui::components::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, SEARCH, icon};
-use tterm_ui::components::input::caret::caret_overlay;
-use tterm_ui::components::input::field_fill;
+use tterm_ui::components::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, icon};
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::view::status_line;
 use super::super::{EMPTY_ID, EMPTY_NEW_BUTTON_ID, SavedConnectionsUi};
 use super::{
-    GROUP_ID_PREFIX, ProfileSort, SEARCH_EMPTY_ID, SEARCH_INPUT_ID, SORT_GROUP_ID, SORT_RECENT_ID,
-    UNGROUPED_ID, UNGROUPED_KEY,
+    GROUP_ID_PREFIX, ProfileSort, SEARCH_CLEAR_ID, SEARCH_EMPTY_ID, SEARCH_INPUT_ID, SORT_GROUP_ID,
+    SORT_RECENT_ID, UNGROUPED_ID, UNGROUPED_KEY,
 };
 
 impl SavedConnectionsUi {
@@ -33,37 +31,28 @@ impl SavedConnectionsUi {
         let Some(state) = &self.search else {
             return div().id(SEARCH_INPUT_ID);
         };
-        let colors = self.theme.colors;
         let label = self.text(cx, keys::CONNECTION_SEARCH);
-        div()
-            .id(SEARCH_INPUT_ID)
-            .debug_selector(|| SEARCH_INPUT_ID.to_string())
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .h(px(36.0))
-            .px(px(12.0))
-            .rounded(px(6.0))
-            .border(px(1.0))
-            .border_color(hsla(colors.input, 1.0))
-            .bg(field_fill(self.theme))
-            .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 16.0))
-            .child(
-                div()
-                    .relative()
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        Input::new(state)
-                            .w_full()
-                            .aria_label(label)
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false)
-                            .text_color(hsla(colors.foreground, 1.0)),
-                    )
-                    .child(caret_overlay(state, self.theme, false)),
-            )
+        let clear = (!state.read(cx).value().is_empty()).then(|| SearchClearButton {
+            id: SEARCH_CLEAR_ID,
+            aria_label: self.text(cx, keys::TAB_CLEAR),
+            on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.clear_search(window, cx);
+            })),
+        });
+        search_input(
+            state,
+            SearchInputOptions {
+                size: gpui_kit::component::Size::Medium,
+                height: 36.0,
+                icon_size: 16.0,
+                padding_x: 12.0,
+                aria_label: Some(label),
+                ..SearchInputOptions::new(self.theme)
+            },
+            clear,
+        )
+        .id(SEARCH_INPUT_ID)
+        .debug_selector(|| SEARCH_INPUT_ID.to_string())
     }
 
     fn sort_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {

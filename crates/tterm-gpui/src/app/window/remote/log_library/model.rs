@@ -203,6 +203,18 @@ impl LogLibrary {
         self.load(cx);
     }
 
+    /// Clears the list filter and returns focus to its field.
+    pub(super) fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.clear();
+        if let Some(input) = &self.filter_input {
+            input.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.focus(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
     /// Refreshes the list when live logging status changes while the overlay is open.
     pub(in crate::app::window) fn on_status_changed(&mut self, cx: &mut Context<Self>) {
         if self.open {

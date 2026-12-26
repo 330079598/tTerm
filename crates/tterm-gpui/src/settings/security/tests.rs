@@ -913,16 +913,18 @@ use super::state::{PendingVerifiedAction, SecurityConfirmKind, VerificationPromp
 use super::{
     CHOOSE_PASSWORD_CARD_ID, CHOOSE_PASSWORD_SUBMIT_ID, CONFIRM_CANCEL_ID, CONFIRM_DIALOG_ID,
     IMPORT_DIALOG_ID, IMPORT_NAME_ID, IMPORT_PATH_ID, KEYRING_ALERT_ID, KNOWN_HOST_TOGGLE_PREFIX,
-    KNOWN_HOSTS_CARD_ID, LOCK_CARD_ID, MASTER_PASSWORD_CARD_ID, MODE_MEMORY_ID, MODE_PASSWORD_ID,
-    MODE_SYSTEM_ID, PAGE_ID, RENAME_DIALOG_ID, RENAME_NAME_ID, SAVED_SECRET_COPY_PREFIX,
-    SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRET_TOGGLE_PREFIX,
-    SAVED_SECRETS_CARD_ID, SAVED_SECRETS_DELETE_SELECTED_ID, SAVED_SECRETS_NO_MATCHES_ID,
-    SAVED_SECRETS_SEARCH_ID, SECURITY_NOTICE_DISMISS_ID, SECURITY_NOTICE_ID, SSH_KEY_ROW_PREFIX,
-    SSH_KEY_TOGGLE_PREFIX, SSH_KEYS_CARD_ID, SSH_KEYS_DELETE_SELECTED_ID, SSH_KEYS_NO_MATCHES_ID,
-    SSH_KEYS_SEARCH_ID, SSH_KEYS_SELECT_ALL_ID, STARTUP_PROMPT_CARD_ID, STORAGE_SECTION_ID,
-    SYSTEM_UNLOCK_CARD_ID, SYSTEM_UNLOCK_RESET_ID, SYSTEM_UNLOCK_RETRY_ID, UNLOCK_CARD_ID,
-    UNLOCK_CONFIRM_PASSWORD_ID, UNLOCK_NEW_PASSWORD_ID, UNLOCK_PASSWORD_ID, UNLOCK_SUBMIT_ID,
-    VERIFY_DIALOG_ID, VERIFY_PASSWORD_ID,
+    KNOWN_HOSTS_CARD_ID, KNOWN_HOSTS_SEARCH_CLEAR_ID, KNOWN_HOSTS_SEARCH_ID,
+    KNOWN_HOSTS_SELECT_ALL_ID, LOCK_CARD_ID, MASTER_PASSWORD_CARD_ID, MODE_MEMORY_ID,
+    MODE_PASSWORD_ID, MODE_SYSTEM_ID, PAGE_ID, RENAME_DIALOG_ID, RENAME_NAME_ID,
+    SAVED_SECRET_COPY_PREFIX, SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX,
+    SAVED_SECRET_TOGGLE_PREFIX, SAVED_SECRETS_CARD_ID, SAVED_SECRETS_DELETE_SELECTED_ID,
+    SAVED_SECRETS_NO_MATCHES_ID, SAVED_SECRETS_SEARCH_CLEAR_ID, SAVED_SECRETS_SEARCH_ID,
+    SECURITY_NOTICE_DISMISS_ID, SECURITY_NOTICE_ID, SSH_KEY_ROW_PREFIX, SSH_KEY_TOGGLE_PREFIX,
+    SSH_KEYS_CARD_ID, SSH_KEYS_DELETE_SELECTED_ID, SSH_KEYS_NO_MATCHES_ID,
+    SSH_KEYS_SEARCH_CLEAR_ID, SSH_KEYS_SEARCH_ID, SSH_KEYS_SELECT_ALL_ID, STARTUP_PROMPT_CARD_ID,
+    STORAGE_SECTION_ID, SYSTEM_UNLOCK_CARD_ID, SYSTEM_UNLOCK_RESET_ID, SYSTEM_UNLOCK_RETRY_ID,
+    UNLOCK_CARD_ID, UNLOCK_CONFIRM_PASSWORD_ID, UNLOCK_NEW_PASSWORD_ID, UNLOCK_PASSWORD_ID,
+    UNLOCK_SUBMIT_ID, VERIFY_DIALOG_ID, VERIFY_PASSWORD_ID,
 };
 
 /// A page drawn from `state`, then checked for the selectors it should show.
@@ -1250,6 +1252,113 @@ fn escape_dismisses_an_open_dialog_once_and_reports_it_was_used(cx: &mut TestApp
     let again =
         visual.update(|window, cx| page.update(cx, |page, cx| page.dismiss_dialog(window, cx)));
     assert!(!again, "Escape is reported only while a dialog is open");
+}
+
+#[gpui_kit::test]
+fn the_search_field_matches_the_action_button_height(cx: &mut TestAppContext) {
+    let state = SecuritySettingState {
+        known_hosts: vec![host(
+            1,
+            "example.com",
+            22,
+            "ssh-ed25519",
+            "SHA256:one",
+            Some("Work"),
+        )],
+        ..state_with(status("password", true, true, false))
+    };
+    let (_fixture, _page, visual) = drawn(cx, state);
+
+    let field_selector = format!("{KNOWN_HOSTS_SEARCH_ID}-field");
+    let field_selector: &'static str = Box::leak(field_selector.into_boxed_str());
+    let field = visual
+        .debug_bounds(field_selector)
+        .expect("the known hosts search field");
+    let button = visual
+        .debug_bounds(KNOWN_HOSTS_SELECT_ALL_ID)
+        .expect("the select all action button");
+    let field_height = f32::from(field.size.height);
+    let button_height = f32::from(button.size.height);
+    assert!(
+        (field_height - 32.0).abs() <= 0.5,
+        "the search field is 32 px tall, found {field_height}"
+    );
+    assert!(
+        (field_height - button_height).abs() <= 0.5,
+        "the search field height {field_height} matches the action button {button_height}"
+    );
+}
+
+#[gpui_kit::test]
+fn each_search_clear_button_empties_its_query(cx: &mut TestAppContext) {
+    let mut work = saved_secret("profile-1", "Work password", "ssh");
+    work.profile_name = "Prod SSH".to_string();
+    let mut work_key = vault_key("key-1", "work-key");
+    work_key.used_by = vec!["Work".to_string()];
+    let state = SecuritySettingState {
+        known_hosts: vec![
+            host(
+                1,
+                "example.com",
+                22,
+                "ssh-ed25519",
+                "SHA256:one",
+                Some("Work"),
+            ),
+            host(2, "10.0.0.4", 2222, "rsa-sha2-512", "SHA256:two", None),
+        ],
+        saved_secrets: vec![work],
+        vault_keys: vec![work_key],
+        ..state_with(status("password", true, true, false))
+    };
+    let (_fixture, page, visual) = drawn(cx, state);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(4000.0)));
+    visual.update(|window, cx| window.render_frame(cx));
+
+    type SearchPicker =
+        fn(&super::inputs::SecurityInputs) -> &Entity<gpui_kit::component::input::InputState>;
+    let cases: [(&str, &str, &str, SearchPicker); 3] = [
+        (
+            super::KNOWN_HOSTS_SEARCH_ID,
+            KNOWN_HOSTS_SEARCH_CLEAR_ID,
+            "2222",
+            |inputs| &inputs.known_hosts_query,
+        ),
+        (
+            SAVED_SECRETS_SEARCH_ID,
+            SAVED_SECRETS_SEARCH_CLEAR_ID,
+            "work",
+            |inputs| &inputs.saved_secrets_query,
+        ),
+        (
+            SSH_KEYS_SEARCH_ID,
+            SSH_KEYS_SEARCH_CLEAR_ID,
+            "work",
+            |inputs| &inputs.vault_keys_query,
+        ),
+    ];
+    for (id, clear_id, query, pick) in cases {
+        support::click(visual, id);
+        visual.update(|window, cx| {
+            let input = page.read(cx).input(pick).expect("the search field exists");
+            input.update(cx, |input, cx| input.focus(window, cx));
+        });
+        visual.simulate_input(query);
+        visual.update(|window, cx| window.render_frame(cx));
+        assert_drawn(visual, &[clear_id]);
+        support::click(visual, clear_id);
+        visual.update(|window, cx| window.render_frame(cx));
+        let value = visual.update(|_, cx| page.read(cx).input_text(cx, pick));
+        assert!(value.is_empty(), "{id} clear empties the input");
+        assert!(
+            !is_drawn(visual, clear_id),
+            "{clear_id} hides after clearing"
+        );
+    }
+    let state = visual.update(|_, cx| page.read(cx).state.clone());
+    assert_eq!(state.known_hosts_query, "");
+    assert_eq!(state.saved_secrets_query, "");
+    assert_eq!(state.vault_keys_query, "");
 }
 
 #[gpui_kit::test]

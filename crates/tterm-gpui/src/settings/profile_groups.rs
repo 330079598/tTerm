@@ -46,6 +46,7 @@ pub(crate) const SECTION_ID: &str = "settings-profile-groups";
 pub(crate) const NEW_GROUP_INPUT_ID: &str = "settings-profile-groups-new-name";
 pub(crate) const ADD_GROUP_ID: &str = "settings-profile-groups-add";
 pub(crate) const SEARCH_FIELD_ID: &str = "settings-profile-groups-search";
+pub(crate) const SEARCH_CLEAR_ID: &str = "profile-groups-search-clear";
 pub(crate) const SELECT_MATCHES_ID: &str = "settings-profile-groups-select-matches";
 pub(crate) const ROOT_DROP_ID: &str = "settings-profile-groups-root-drop";
 pub(crate) const SELECTION_BAR_ID: &str = "settings-profile-groups-selection";
@@ -274,6 +275,18 @@ impl ProfileGroupsSetting {
 
     pub(crate) fn render(&mut self, cx: &mut Context<Self>) -> AnyElement {
         view::render(self, cx)
+    }
+
+    /// Empties the search field, clears its filter and puts the caret back.
+    pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(field) = &self.search_input {
+            field.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.focus(window, cx);
+            });
+        }
+        self.set_query(String::new(), cx);
+        cx.notify();
     }
 
     /// The modal layer the settings page mounts above its content.

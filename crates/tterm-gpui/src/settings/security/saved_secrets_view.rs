@@ -14,15 +14,15 @@ use tterm_ui::tokens::gpui::hsla;
 
 use super::view_common::{
     CheckboxProps, action_button, badge, card, card_heading, checkbox, hint, icon_button,
-    text_input,
+    search_field,
 };
 use super::{
     SAVED_SECRET_COPY_PREFIX, SAVED_SECRET_DELETE_PREFIX, SAVED_SECRET_REVEAL_ERROR_ID,
     SAVED_SECRET_REVEAL_PREFIX, SAVED_SECRET_ROW_PREFIX, SAVED_SECRET_TOGGLE_PREFIX,
     SAVED_SECRET_VALUE_PREFIX, SAVED_SECRETS_CARD_ID, SAVED_SECRETS_COUNT_ID,
     SAVED_SECRETS_DELETE_SELECTED_ID, SAVED_SECRETS_EMPTY_ID, SAVED_SECRETS_NO_MATCHES_ID,
-    SAVED_SECRETS_SEARCH_ID, SAVED_SECRETS_SELECT_ALL_ID, SAVED_SECRETS_VERIFICATION_METHOD_ID,
-    SecuritySetting,
+    SAVED_SECRETS_SEARCH_CLEAR_ID, SAVED_SECRETS_SEARCH_ID, SAVED_SECRETS_SELECT_ALL_ID,
+    SAVED_SECRETS_VERIFICATION_METHOD_ID, SecuritySetting,
 };
 
 /// The catalogue key explaining how showing or exporting a saved password is
@@ -178,11 +178,12 @@ fn search_toolbar(
         .flex()
         .items_center()
         .gap(px(6.0))
-        .child(div().flex().min_w(px(0.0)).flex_1().child(text_input(
-            theme,
+        .child(div().flex().min_w(px(0.0)).flex_1().child(search_field(
+            page,
             SAVED_SECRETS_SEARCH_ID,
+            SAVED_SECRETS_SEARCH_CLEAR_ID,
             search,
-            false,
+            cx,
         )))
         .child(action_button(
             theme,

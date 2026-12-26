@@ -1,7 +1,8 @@
 //! Rendering for the Terminal font editor: inputs, picker and preview.
 
-use gpui_kit::{ScrollEvent, canvas, uniform_list};
+use gpui_kit::{ClickEvent, ScrollEvent, canvas, uniform_list};
 use tterm_ui::components::scrollbar::vertical_scrollbar;
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 
 use super::spaced_preview;
 use super::*;
@@ -395,65 +396,23 @@ impl FontSetting {
         if let Some(state) = &self.font_search_input {
             let filled = !state.read(cx).value().is_empty();
             let clear_label = self.text(cx, keys::TAB_CLEAR);
-            let mut search = div()
-                .h(px(30.0))
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .pl(px(10.0))
-                .pr(px(10.0))
-                .rounded(px(6.0))
-                .border(px(1.0))
-                .border_color(hsla(colors.input, 1.0))
-                .bg(field_fill(theme))
-                .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 14.0))
-                .child(
-                    div()
-                        .id(SEARCH_INPUT_ID)
-                        .debug_selector(|| SEARCH_INPUT_ID.to_string())
-                        .relative()
-                        .h_full()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .child(
-                            Input::new(state)
-                                .with_size(Size::Small)
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                .size_full()
-                                .min_w_0()
-                                .p_0()
-                                .text_color(hsla(colors.foreground, 1.0)),
-                        )
-                        .child(caret_overlay(state, theme, false)),
-                );
-            if filled {
-                search = search.child(
-                    div()
-                        .id(SEARCH_CLEAR_ID)
-                        .debug_selector(|| SEARCH_CLEAR_ID.to_string())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .cursor_pointer()
-                        .role(Role::Button)
-                        .aria_label(clear_label)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.clear_font_search(window, cx);
-                        }))
-                        .rounded_full()
-                        .bg(hsla(colors.input, 1.0))
-                        .child(icon(X, hsla(colors.muted_foreground, 1.0), 10.0)),
-                );
-            }
-            picker = picker.child(search);
+            let clear = filled.then(|| SearchClearButton {
+                id: SEARCH_CLEAR_ID,
+                aria_label: clear_label,
+                on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.clear_font_search(window, cx);
+                })),
+            });
+            picker = picker.child(search_input(
+                state,
+                SearchInputOptions {
+                    theme,
+                    height: 30.0,
+                    input_id: Some(SEARCH_INPUT_ID),
+                    ..SearchInputOptions::new(theme)
+                },
+                clear,
+            ));
         }
         let nerd_count = fonts.iter().filter(|font| is_nerd_font(font)).count();
         let visible = self.visible_fonts(cx);

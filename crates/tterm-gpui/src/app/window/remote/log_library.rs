@@ -56,6 +56,8 @@ pub(in crate::app::window) const CLOSE_ID: &str = "log-library-close";
 /// The scrolling list of sessions and its filter input.
 pub(in crate::app::window) const LIST_ID: &str = "log-library-list";
 pub(in crate::app::window) const FILTER_ID: &str = "log-library-filter";
+/// The filter field's clear button.
+pub(in crate::app::window) const FILTER_CLEAR_ID: &str = "log-library-filter-clear";
 /// The list's loading line.
 pub(in crate::app::window) const LIST_LOADING_ID: &str = "log-library-loading";
 /// The list's failure and its Retry button.

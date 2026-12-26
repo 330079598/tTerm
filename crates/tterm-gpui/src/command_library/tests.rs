@@ -549,6 +549,32 @@ fn loading_search_tag_filter_and_modes_narrow_the_list(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn the_search_clear_button_clears_the_query(cx: &mut TestAppContext) {
+    let backend = Rc::new(MemoryBackend::with_commands(
+        vec![
+            saved_command("deploy", "Deploy API", "kubectl apply -f k8s.yaml"),
+            saved_command("uptime", "Uptime", "uptime"),
+        ],
+        Vec::new(),
+    ));
+    let mut harness = Harness::new(cx, backend, true, Vec::new());
+    harness.open();
+
+    harness.type_into(COMMAND_LIBRARY_SEARCH_ID, "deploy");
+    assert_eq!(
+        harness.read(|library| library.search_text().to_owned()),
+        "deploy"
+    );
+    assert!(harness.find(row_id("deploy")));
+    assert!(!harness.find(row_id("uptime")));
+
+    harness.click_or_panic(COMMAND_LIBRARY_SEARCH_CLEAR_ID);
+    assert_eq!(harness.read(|library| library.search_text().to_owned()), "");
+    assert!(harness.find(row_id("deploy")));
+    assert!(harness.find(row_id("uptime")));
+}
+
+#[gpui_kit::test]
 fn a_command_is_created_and_edited_from_the_editor(cx: &mut TestAppContext) {
     let backend = Rc::new(MemoryBackend::default());
     let mut harness = Harness::new(cx, backend.clone(), true, Vec::new());

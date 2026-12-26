@@ -6,20 +6,18 @@
 //! list is read on the background executor, so a large font directory cannot
 //! hold the settings frame.
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable, Size};
+use gpui_kit::component::Size;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, MouseButton, Role,
-    ScrollStrategy, Stateful, Subscription, Task, UniformListScrollHandle, Window, div, px,
+    App, Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Role, ScrollStrategy,
+    Stateful, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use tterm_core::config::terminal_font::first_installed_font;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{EYE, SEARCH, SQUARE_TERMINAL, X, icon};
-use tterm_ui::components::input::caret::caret_overlay;
-use tterm_ui::components::input::field_fill;
+use tterm_ui::components::icons::{EYE, SQUARE_TERMINAL, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;

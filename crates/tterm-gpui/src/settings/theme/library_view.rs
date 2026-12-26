@@ -1,17 +1,14 @@
 //! Rendering for the named, filtered theme-library browser.
 
 use gpui_kit::base::InteractiveElementExt;
-use gpui_kit::component::input::Input;
-use gpui_kit::component::{Sizable, Size};
-use gpui_kit::{Div, FontWeight, MouseButton, Role, Stateful, div, px};
+use gpui_kit::{ClickEvent, Div, FontWeight, MouseButton, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::theme::types::CatalogTheme;
 use tterm_terminal::theme::PaletteText;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{COPY, ROTATE_CCW, SEARCH, STAR, X, icon};
-use tterm_ui::components::input::caret::caret_overlay;
-use tterm_ui::components::input::field_fill;
+use tterm_ui::components::icons::{COPY, ROTATE_CCW, STAR, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -96,68 +93,33 @@ impl ThemeSetting {
     }
 
     fn library_search(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let colors = self.theme.colors;
         let field = self.library.search.clone();
         let label = self.text(cx, keys::THEME_GALLERY_SEARCH);
         let clear_label = self.text(cx, keys::TAB_CLEAR);
-        let border = colors.input;
-        let filled = !self.library.query.is_empty();
-        let mut row = div()
-            .id(LIBRARY_SEARCH_ID)
+        let row = if let Some(field) = field {
+            let clear = (!self.library.query.is_empty()).then(|| SearchClearButton {
+                id: LIBRARY_SEARCH_CLEAR_ID,
+                aria_label: clear_label,
+                on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.clear_library_search(window, cx);
+                })),
+            });
+            search_input(
+                &field,
+                SearchInputOptions {
+                    theme: self.theme,
+                    height: 30.0,
+                    ..SearchInputOptions::new(self.theme)
+                },
+                clear,
+            )
+        } else {
+            div().h(px(30.0)).w_full().flex().items_center()
+        };
+        row.id(LIBRARY_SEARCH_ID)
             .debug_selector(|| LIBRARY_SEARCH_ID.to_string())
-            .h(px(30.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .pl(px(10.0))
-            .pr(px(10.0))
-            .rounded(px(6.0))
-            .border(px(1.0))
-            .border_color(hsla(border, 1.0))
-            .bg(field_fill(self.theme))
             .role(Role::ComboBox)
             .aria_label(label)
-            .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 14.0))
-            .when_some(field.as_ref(), |row, field| {
-                row.child(
-                    div()
-                        .relative()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .child(
-                            Input::new(field)
-                                .with_size(Size::Small)
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                .text_color(hsla(colors.foreground, 1.0)),
-                        )
-                        .child(caret_overlay(field, self.theme, false)),
-                )
-            });
-        if filled {
-            row = row.child(
-                div()
-                    .id(LIBRARY_SEARCH_CLEAR_ID)
-                    .debug_selector(|| LIBRARY_SEARCH_CLEAR_ID.to_string())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(16.0))
-                    .h(px(16.0))
-                    .cursor_pointer()
-                    .role(Role::Button)
-                    .aria_label(clear_label)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.clear_library_search(window, cx);
-                    }))
-                    .rounded_full()
-                    .bg(hsla(colors.input, 1.0))
-                    .child(icon(X, hsla(colors.muted_foreground, 1.0), 10.0)),
-            );
-        }
-        row
     }
 
     /// The tone filters, with a star and a count on the Favorites tab.

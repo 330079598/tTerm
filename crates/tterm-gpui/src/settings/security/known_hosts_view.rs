@@ -13,13 +13,13 @@ use tterm_ui::tokens::gpui::hsla;
 use super::SecuritySetting;
 use super::state::known_host_details;
 use super::view_common::{
-    CheckboxProps, action_button, badge, card, card_heading, checkbox, hint, text_input,
+    CheckboxProps, action_button, badge, card, card_heading, checkbox, hint, search_field,
 };
 use super::{
     KNOWN_HOST_DELETE_PREFIX, KNOWN_HOST_ROW_PREFIX, KNOWN_HOST_TOGGLE_PREFIX, KNOWN_HOSTS_CARD_ID,
     KNOWN_HOSTS_COUNT_ID, KNOWN_HOSTS_DELETE_SELECTED_ID, KNOWN_HOSTS_EMPTY_ID,
-    KNOWN_HOSTS_ERROR_ID, KNOWN_HOSTS_NO_MATCHES_ID, KNOWN_HOSTS_SEARCH_ID,
-    KNOWN_HOSTS_SELECT_ALL_ID,
+    KNOWN_HOSTS_ERROR_ID, KNOWN_HOSTS_NO_MATCHES_ID, KNOWN_HOSTS_SEARCH_CLEAR_ID,
+    KNOWN_HOSTS_SEARCH_ID, KNOWN_HOSTS_SELECT_ALL_ID,
 };
 
 /// The trusted host keys, filtered by the search field.
@@ -69,11 +69,12 @@ pub(super) fn render(
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(div().flex().min_w(px(0.0)).flex_1().child(text_input(
-                    theme,
+                .child(div().flex().min_w(px(0.0)).flex_1().child(search_field(
+                    page,
                     KNOWN_HOSTS_SEARCH_ID,
+                    KNOWN_HOSTS_SEARCH_CLEAR_ID,
                     &search,
-                    false,
+                    cx,
                 )))
                 .child(action_button(
                     theme,
@@ -141,7 +142,7 @@ pub(super) fn render(
             .collect();
         let last = entries.len().saturating_sub(1);
         let mut rows = div()
-            .id(KNOWN_HOSTS_CARD_ID)
+            .id("known-hosts-rows")
             .flex()
             .flex_col()
             .max_h(px(320.0))

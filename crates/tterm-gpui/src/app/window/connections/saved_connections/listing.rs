@@ -37,6 +37,8 @@ mod tests;
 pub(super) const UNGROUPED_KEY: &str = "__ungrouped__";
 /// The search field and its accessible name.
 pub(super) const SEARCH_INPUT_ID: &str = "saved-connections-search";
+/// The search field's clear button.
+pub(super) const SEARCH_CLEAR_ID: &str = "saved-connections-search-clear";
 /// The empty state shown when a search has no matches.
 pub(super) const SEARCH_EMPTY_ID: &str = "saved-connections-search-empty";
 /// The two order choices in the sort toggle.

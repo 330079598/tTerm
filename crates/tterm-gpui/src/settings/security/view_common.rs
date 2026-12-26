@@ -8,12 +8,15 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Role, Stateful, Toggled, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, Role, Stateful, Toggled, Window,
+    div, px,
 };
+use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::icon;
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::password_input::{PasswordOptions, password_input};
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -106,6 +109,47 @@ pub(crate) fn text_input(
                 disabled,
                 ..InputOptions::default()
             },
+        ))
+}
+
+/// A compact search field matching the height of the action buttons beside it.
+pub(crate) fn search_field(
+    page: &SecuritySetting,
+    id: &'static str,
+    clear_id: &'static str,
+    state: &Entity<InputState>,
+    cx: &mut Context<SecuritySetting>,
+) -> Stateful<Div> {
+    let theme = page.theme;
+    let clear = (!state.read(cx).value().is_empty()).then(|| {
+        let field = state.clone();
+        SearchClearButton {
+            id: clear_id,
+            aria_label: page.text(cx, keys::TAB_CLEAR),
+            on_click: Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                field.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                    state.focus(window, cx);
+                });
+                this.sync_search_queries(cx);
+                cx.notify();
+            })),
+        }
+    });
+    let field_id = format!("{id}-field");
+    div()
+        .id(field_id.clone())
+        .debug_selector(move || field_id.clone())
+        .w_full()
+        .child(search_input(
+            state,
+            SearchInputOptions {
+                theme,
+                height: 32.0,
+                input_id: Some(id),
+                ..SearchInputOptions::new(theme)
+            },
+            clear,
         ))
 }
 

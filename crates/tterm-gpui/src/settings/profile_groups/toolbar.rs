@@ -3,16 +3,17 @@
 
 use gpui_kit::component::Size;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, Role, Stateful, div, px};
+use gpui_kit::{AnyElement, ClickEvent, Context, Div, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{CHECK_CHECK, PLUS, SEARCH, icon};
+use tterm_ui::components::icons::{CHECK_CHECK, PLUS, icon};
 use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{
     ADD_GROUP_ID, NEW_GROUP_INPUT_ID, ProfileGroupsDrag, ProfileGroupsDropTarget,
-    ProfileGroupsSetting, ROOT_DROP_ID, SEARCH_FIELD_ID, SELECT_MATCHES_ID,
+    ProfileGroupsSetting, ROOT_DROP_ID, SEARCH_CLEAR_ID, SEARCH_FIELD_ID, SELECT_MATCHES_ID,
 };
 
 const CONTROL_HEIGHT: f32 = 32.0;
@@ -89,6 +90,7 @@ fn add_group_field(page: &ProfileGroupsSetting, cx: &mut Context<ProfileGroupsSe
         .flex()
         .flex_1()
         .min_w(px(240.0))
+        .items_center()
         .gap(px(8.0))
         .child(field)
         .child(add_button(page, add_label, state, cx))
@@ -136,26 +138,24 @@ fn add_button(
 /// The search field and the button that ticks every match it found.
 fn search_row(page: &ProfileGroupsSetting, cx: &mut Context<ProfileGroupsSetting>) -> Div {
     let theme = page.theme;
-    let colors = theme.colors;
     let label = page.text(cx, keys::profile_groups::SEARCH);
-    let mut field = div()
-        .min_w(px(0.0))
-        .flex_1()
-        .flex()
-        .items_center()
-        .gap(px(8.0));
+    let mut field = div().min_w(px(0.0)).flex_1();
     if let Some(input_state) = &page.search_input {
-        field = field
-            .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 14.0))
-            .child(div().min_w(px(0.0)).flex_1().child(input(
-                input_state,
-                InputOptions {
-                    size: Size::Small,
-                    theme: Some(theme),
-                    height: CONTROL_HEIGHT,
-                    ..InputOptions::default()
-                },
-            )));
+        let clear = (!input_state.read(cx).value().is_empty()).then(|| SearchClearButton {
+            id: SEARCH_CLEAR_ID,
+            aria_label: page.text(cx, keys::TAB_CLEAR),
+            on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.clear_search(window, cx);
+            })),
+        });
+        field = field.child(search_input(
+            input_state,
+            SearchInputOptions {
+                height: CONTROL_HEIGHT,
+                ..SearchInputOptions::new(theme)
+            },
+            clear,
+        ));
     }
     let field = field
         .id(SEARCH_FIELD_ID)

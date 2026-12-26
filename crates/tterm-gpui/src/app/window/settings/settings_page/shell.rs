@@ -5,21 +5,19 @@
 //! page keeps those values instead of scaling them from the window so the
 //! sidebar and header stay aligned when a split or a dialog shrinks the area.
 
-use gpui_kit::component::input::Input;
-use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, Focusable, FontWeight, MouseButton, Role, Stateful, Window, div, px,
+    AnyElement, ClickEvent, Context, Div, Focusable, FontWeight, Role, Stateful, Window, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_core::settings::search::SettingsSearchResult;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
-    CHEVRON_RIGHT, SEARCH, SEARCH_X, SETTINGS, SQUARE_TERMINAL, X, icon,
+    CHEVRON_RIGHT, SEARCH, SEARCH_X, SETTINGS, SQUARE_TERMINAL, icon,
 };
-use tterm_ui::components::input::caret::caret_overlay;
 use tterm_ui::components::input::field_fill;
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -160,67 +158,49 @@ fn search_field(
     let focused = field
         .as_ref()
         .is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(window));
-    let border = if focused { colors.ring } else { colors.input };
     let filled = !page.query.is_empty();
-    let mut row = div()
-        .id(SETTINGS_SEARCH_FIELD_ID)
+    let row = if let Some(field) = field {
+        let clear = filled.then(|| SearchClearButton {
+            id: SETTINGS_SEARCH_CLEAR_ID,
+            aria_label: clear_label,
+            on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.clear_search(window, cx);
+            })),
+        });
+        search_input(
+            &field,
+            SearchInputOptions {
+                theme: page.theme,
+                height: SEARCH_HEIGHT,
+                padding_x: 10.0,
+                focused,
+                ..SearchInputOptions::new(page.theme)
+            },
+            clear,
+        )
+    } else {
+        let border = if focused { colors.ring } else { colors.input };
+        div()
+            .h(px(SEARCH_HEIGHT))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .pl(px(10.0))
+            .pr(px(12.0))
+            .rounded(px(6.0))
+            .border(px(1.0))
+            .border_color(hsla(border, 1.0))
+            .bg(field_fill(page.theme))
+            .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 14.0))
+    };
+    row.id(SETTINGS_SEARCH_FIELD_ID)
         .debug_selector(|| SETTINGS_SEARCH_FIELD_ID.to_string())
         .w(px(SEARCH_WIDTH))
-        .h(px(SEARCH_HEIGHT))
-        .flex()
         .flex_none()
-        .items_center()
-        .gap(px(8.0))
-        .pl(px(10.0))
-        .pr(px(12.0))
-        .rounded(px(6.0))
-        .border(px(1.0))
-        .border_color(hsla(border, 1.0))
-        .bg(field_fill(page.theme))
         .role(Role::ComboBox)
         .aria_label(label)
         .capture_key_down(cx.listener(SettingsPage::search_key))
-        .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 14.0))
-        .when_some(field.as_ref(), |row, field| {
-            row.child(
-                div()
-                    .relative()
-                    .min_w(px(0.0))
-                    .flex_1()
-                    .child(
-                        Input::new(field)
-                            .with_size(Size::Small)
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false)
-                            .text_color(hsla(colors.foreground, 1.0)),
-                    )
-                    .child(caret_overlay(field, page.theme, false)),
-            )
-        });
-    if filled {
-        row = row.child(
-            div()
-                .id(SETTINGS_SEARCH_CLEAR_ID)
-                .debug_selector(|| SETTINGS_SEARCH_CLEAR_ID.to_string())
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(16.0))
-                .h(px(16.0))
-                .cursor_pointer()
-                .role(Role::Button)
-                .aria_label(clear_label)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.clear_search(window, cx);
-                }))
-                .rounded_full()
-                .bg(hsla(colors.input, 1.0))
-                .child(icon(X, hsla(colors.muted_foreground, 1.0), 10.0)),
-        );
-    }
-    row
 }
 
 fn content(

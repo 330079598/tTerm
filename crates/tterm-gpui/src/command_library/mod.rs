@@ -54,6 +54,8 @@ pub const COMMAND_LIBRARY_NEW_ID: &str = "command-library-new";
 pub const COMMAND_LIBRARY_CLOSE_ID: &str = "command-library-close";
 /// The search field.
 pub const COMMAND_LIBRARY_SEARCH_ID: &str = "command-library-search";
+/// The search field's clear button.
+pub(crate) const COMMAND_LIBRARY_SEARCH_CLEAR_ID: &str = "command-library-search-clear";
 /// The scrolling list of saved or recent commands.
 pub const COMMAND_LIBRARY_LIST_ID: &str = "command-library-list";
 /// The loading, empty and failure states under the filters.
@@ -539,6 +541,19 @@ impl CommandLibraryView {
         !self.search.trim().is_empty()
             || self.mode == CommandLibraryMode::Favorites
             || self.tag_filter.is_some()
+    }
+
+    /// Clears the search field and returns focus to it.
+    pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.clear();
+        if let Some(input) = &self.search_input {
+            input.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.focus(window, cx);
+            });
+        }
+        self.clamp_selection();
+        cx.notify();
     }
 
     /// Focuses the search field.

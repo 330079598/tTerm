@@ -1,22 +1,21 @@
 //! The left column of the log library: filter input and logged sessions, newest first.
 
-use gpui_kit::component::Size;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, Entity, Role, Stateful, Window, div, px};
+use gpui_kit::{AnyElement, ClickEvent, Context, Div, Entity, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::data::{LogEntry, format_size};
 use super::model::LoadState;
 use super::{
-    FILTER_ID, LIST_EMPTY_ID, LIST_ERROR_ID, LIST_ID, LIST_LOADING_ID, LIST_NO_MATCH_ID,
-    LIST_RETRY_ID, LogLibrary, row_id,
+    FILTER_CLEAR_ID, FILTER_ID, LIST_EMPTY_ID, LIST_ERROR_ID, LIST_ID, LIST_LOADING_ID,
+    LIST_NO_MATCH_ID, LIST_RETRY_ID, LogLibrary, row_id,
 };
 
 /// Lazily builds the list filter input on the first frame that needs a window.
@@ -52,19 +51,26 @@ pub(super) fn render(
     let theme = library.theme;
     let colors = theme.colors;
     let filter_state = ensure_filter_input(library, window, cx);
-    let filter_box = div().px(px(8.0)).pt(px(8.0)).pb(px(4.0)).child(
-        input(
+    let clear = (!filter_state.read(cx).value().is_empty()).then(|| SearchClearButton {
+        id: FILTER_CLEAR_ID,
+        aria_label: library.text(cx, keys::TAB_CLEAR),
+        on_click: Box::new(cx.listener(|library, _: &ClickEvent, window, cx| {
+            library.clear_filter(window, cx);
+        })),
+    });
+    let filter_box = div()
+        .px(px(8.0))
+        .pt(px(8.0))
+        .pb(px(4.0))
+        .child(search_input(
             &filter_state,
-            InputOptions {
-                theme: Some(theme),
-                size: Size::Small,
+            SearchInputOptions {
                 height: 30.0,
-                ..InputOptions::default()
+                input_id: Some(FILTER_ID),
+                ..SearchInputOptions::new(theme)
             },
-        )
-        .id(FILTER_ID)
-        .debug_selector(|| FILTER_ID.to_string()),
-    );
+            clear,
+        ));
     let local = library.text(cx, keys::log_library::LOCAL);
     let unknown = library.text(cx, keys::log_library::UNKNOWN_TIME);
     let recording = library.text(cx, keys::log_library::RECORDING);

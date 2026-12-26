@@ -7,23 +7,23 @@
 //! nothing found and nothing saved — each replace the rows.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{BoxShadow, Context, Div, MouseButton, Role, Stateful, div, px};
+use gpui_kit::{BoxShadow, ClickEvent, Context, Div, MouseButton, Role, Stateful, div, px};
 use tterm_core::command_library::models::SavedCommand;
 use tterm_core::command_library::recent::RecentCommand;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{CLOCK, FILE_CODE_2, PLUS, SEARCH, STAR, icon};
-use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::icons::{CLOCK, FILE_CODE_2, PLUS, STAR, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{
     COMMAND_LIBRARY_EMPTY_NEW_ID, COMMAND_LIBRARY_ERROR_ID, COMMAND_LIBRARY_LIST_ID,
-    COMMAND_LIBRARY_RETRY_ID, COMMAND_LIBRARY_SEARCH_ID, COMMAND_LIBRARY_STATUS_ID,
-    CommandLibraryMode, CommandLibraryView, data, favorite_id, mode_id, row_id, tag_filter_id,
-    typography,
+    COMMAND_LIBRARY_RETRY_ID, COMMAND_LIBRARY_SEARCH_CLEAR_ID, COMMAND_LIBRARY_SEARCH_ID,
+    COMMAND_LIBRARY_STATUS_ID, CommandLibraryMode, CommandLibraryView, data, favorite_id, mode_id,
+    row_id, tag_filter_id, typography,
 };
 
 /// The search field's height.
@@ -133,32 +133,27 @@ pub(super) fn render(view: &mut CommandLibraryView, cx: &mut Context<CommandLibr
 /// The search icon and its field.
 fn search_row(view: &mut CommandLibraryView, cx: &mut Context<CommandLibraryView>) -> Div {
     let theme = view.theme;
-    let colors = theme.colors;
     let Some(search) = view.search_input.clone() else {
         return div();
     };
     let label = view.text(cx, keys::command_library::SEARCH_PLACEHOLDER);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 14.0))
-        .child(
-            div()
-                .id(COMMAND_LIBRARY_SEARCH_ID)
-                .debug_selector(|| COMMAND_LIBRARY_SEARCH_ID.to_string())
-                .flex_1()
-                .min_w(px(0.0))
-                .aria_label(label)
-                .child(input(
-                    &search,
-                    InputOptions {
-                        theme: Some(theme),
-                        height: FILTER_HEIGHT,
-                        ..InputOptions::default()
-                    },
-                )),
-        )
+    let clear = (!search.read(cx).value().is_empty()).then(|| SearchClearButton {
+        id: COMMAND_LIBRARY_SEARCH_CLEAR_ID,
+        aria_label: view.text(cx, keys::TAB_CLEAR),
+        on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.clear_search(window, cx);
+        })),
+    });
+    search_input(
+        &search,
+        SearchInputOptions {
+            height: FILTER_HEIGHT,
+            input_id: Some(COMMAND_LIBRARY_SEARCH_ID),
+            aria_label: Some(label),
+            ..SearchInputOptions::new(theme)
+        },
+        clear,
+    )
 }
 
 /// The three segments that pick the list.

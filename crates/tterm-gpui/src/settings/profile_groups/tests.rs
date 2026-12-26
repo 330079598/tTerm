@@ -960,6 +960,34 @@ fn search_folds_empty_groups_and_restores_the_saved_folds(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn the_search_clear_button_empties_the_query(cx: &mut TestAppContext) {
+    let mut harness = harness(
+        cx,
+        seeded(
+            &[group("p", "prod", None)],
+            &[profile("1", "alpha", Some("p"))],
+        ),
+    );
+    harness.wait_loaded();
+
+    type_into(&mut harness, SEARCH_FIELD_ID, "alp");
+    harness.settle();
+    assert_eq!(harness.state().query, "alp");
+    assert!(harness.visual.debug_bounds(SEARCH_CLEAR_ID).is_some());
+
+    harness.click(SEARCH_CLEAR_ID);
+    harness.settle();
+    assert!(harness.state().query.is_empty());
+    assert!(harness.read(|setting, cx| {
+        setting
+            .search_input
+            .as_ref()
+            .is_some_and(|field| field.read(cx).value().is_empty())
+    }));
+    assert!(harness.visual.debug_bounds(SEARCH_CLEAR_ID).is_none());
+}
+
+#[gpui_kit::test]
 fn selects_every_match_and_prunes_the_selection_on_filter_change(cx: &mut TestAppContext) {
     let mut harness = harness(
         cx,
