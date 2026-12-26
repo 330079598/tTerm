@@ -87,8 +87,8 @@ impl Harness {
         let bytes = Rc::new(RefCell::new(Vec::new()));
         let output = bytes.clone();
         let model = terminal.clone();
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::open_window(Default::default(), cx, |_, cx| {
+        let (window, view) =
+            super::tests::open_test_window(cx, Default::default(), move |_, cx| {
                 cx.new(|cx| {
                     TerminalView::new(
                         cx,
@@ -101,9 +101,7 @@ impl Harness {
                         },
                     )
                 })
-            })
-            .expect("open terminal test window")
-        });
+            });
         let harness = Self {
             window,
             view,

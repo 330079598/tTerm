@@ -21,14 +21,16 @@ const KAPPA: f32 = 0.552_284_8;
 /// Paths carry no alpha of their own, so a partial opacity is the shape's
 /// colour rather than a layer around it.
 pub(super) struct Shape {
-    pub(super) path: Path<Pixels>,
+    pub(super) path: Option<Path>,
     pub(super) color: Hsla,
 }
 
 /// Paints every shape in order, so a later one covers the ones before it.
 pub(super) fn paint_all(shapes: Vec<Shape>, window: &mut Window) {
     for shape in shapes {
-        window.paint_path(shape.path, shape.color);
+        if let Some(path) = shape.path {
+            window.paint_path(path, shape.color);
+        }
     }
 }
 
@@ -104,15 +106,15 @@ pub(super) fn on_circle(centre: Point<Pixels>, radius: Pixels, degrees: f32) -> 
     )
 }
 
-/// Tessellates `builder` into a paintable shape.
+/// Converts `builder` into a paintable shape.
 ///
-/// A builder that cannot be tessellated falls back to an empty path, so a
-/// degenerate shape paints nothing instead of failing the frame.
+/// A builder that cannot be outlined falls back to `None`, so a degenerate
+/// shape paints nothing instead of failing the frame.
 pub(super) fn shape_of(builder: PathBuilder, color: Hsla) -> Shape {
-    let path = builder
-        .build()
-        .unwrap_or_else(|_| Path::new(point(px(0.0), px(0.0))));
-    Shape { path, color }
+    Shape {
+        path: builder.build().ok(),
+        color,
+    }
 }
 
 /// A filled circle.
@@ -261,14 +263,73 @@ pub(super) fn round_polyline(points: &[Point<Pixels>], width: Pixels, color: Hsl
 }
 
 #[cfg(test)]
+impl Shape {
+    /// Bounding box of the outlined path's xy-monotone curves.
+    ///
+    /// GPUI 0.3 keeps `Path`'s curves private; each `PathCurve` is split at its
+    /// x/y extrema, so the extrema of `p0` and `p1` across every curve give the
+    /// exact axis-aligned bounds.
+    pub(super) fn bounds(&self) -> Bounds<Pixels> {
+        let Some(path) = &self.path else {
+            return Bounds::default();
+        };
+        let points = curve_endpoints(path);
+        let Some(&(first_x, first_y)) = points.first() else {
+            return Bounds::default();
+        };
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (first_x, first_y, first_x, first_y);
+        for &(x, y) in &points[1..] {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        Bounds::new(
+            point(px(min_x), px(min_y)),
+            gpui_kit::size(px(max_x - min_x), px(max_y - min_y)),
+        )
+    }
+
+    pub(super) fn curve_count(&self) -> usize {
+        self.path
+            .as_ref()
+            .map_or(0, |path| curve_endpoints(path).len() / 2)
+    }
+}
+
+#[cfg(test)]
+fn curve_endpoints(path: &Path) -> Vec<(f32, f32)> {
+    let debug = format!("{path:?}");
+    let mut points = Vec::new();
+    for field in ["p0: Point { x: ", "p1: Point { x: "] {
+        let mut rest = debug.as_str();
+        while let Some(index) = rest.find(field) {
+            rest = &rest[index + field.len()..];
+            let Some(comma) = rest.find(", y: ") else {
+                break;
+            };
+            let x: f32 = rest[..comma].parse().expect("finite x coordinate");
+            rest = &rest[comma + ", y: ".len()..];
+            let Some(end) = rest.find(" }") else {
+                break;
+            };
+            let y: f32 = rest[..end].parse().expect("finite y coordinate");
+            points.push((x, y));
+            rest = &rest[end + " }".len()..];
+        }
+    }
+    points
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use gpui_kit::px;
 
     fn drawn() -> usize {
-        // A tessellated shape has vertices; an empty fallback has none.
+        // An outlined shape has monotone curves; an empty fallback has none.
         fn count(shape: &Shape) -> usize {
-            shape.path.vertices.len()
+            shape.curve_count()
         }
         let centre = point(px(10.0), px(10.0));
         count(&disc(centre, px(4.0), gpui_kit::black()))

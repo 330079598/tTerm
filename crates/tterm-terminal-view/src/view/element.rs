@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     App, Bounds, ContentMask, Element, ElementId, ElementInputHandler, Entity, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Length, Pixels, Style, Window, relative, size,
+    InspectorElementId, LayoutId, Length, Pixels, Style, Window, relative, size,
 };
 
 use super::{TerminalView, frame::PreparedFrame, input_handler::TerminalInputHandler};
@@ -16,14 +16,6 @@ impl TerminalElement {
     /// Wraps a view in an element.
     pub fn new(view: Entity<TerminalView>) -> Self {
         Self { view }
-    }
-}
-
-impl IntoElement for TerminalElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

@@ -64,34 +64,28 @@ impl Harness {
         let model = model();
         let resizes = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&resizes);
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds(
-                        WINDOW_WIDTH,
-                        WINDOW_HEIGHT,
-                    ))),
-                    ..WindowOptions::default()
-                },
-                cx,
-                |_, cx| {
-                    let model = Arc::clone(&model);
-                    cx.new(|cx| {
-                        TerminalView::new(
-                            cx,
-                            model,
-                            TerminalViewConfig {
-                                resize: Some(Rc::new(move |grid, cell| {
-                                    sink.borrow_mut().push((grid, cell));
-                                })),
-                                ..TerminalViewConfig::default()
-                            },
-                        )
-                    })
-                },
-            )
-            .expect("open the terminal self-check window")
-        });
+        let window_model = Arc::clone(&model);
+        let (window, view) = super::tests::open_test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds(WINDOW_WIDTH, WINDOW_HEIGHT))),
+                ..WindowOptions::default()
+            },
+            move |_, cx| {
+                cx.new(|cx| {
+                    TerminalView::new(
+                        cx,
+                        window_model,
+                        TerminalViewConfig {
+                            resize: Some(Rc::new(move |grid, cell| {
+                                sink.borrow_mut().push((grid, cell));
+                            })),
+                            ..TerminalViewConfig::default()
+                        },
+                    )
+                })
+            },
+        );
         Self {
             window,
             view,

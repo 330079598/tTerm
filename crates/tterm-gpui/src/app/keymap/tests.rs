@@ -60,12 +60,15 @@ impl Harness {
         ));
         let bytes = Rc::new(RefCell::new(Vec::new()));
         let output = Rc::clone(&bytes);
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::open_window(Default::default(), cx, |_, cx| {
+        let window_model = Arc::clone(&model);
+        let opened = Rc::new(RefCell::new(None));
+        let slot = Rc::clone(&opened);
+        cx.update(|cx| {
+            let task = gpui_kit::open_window(Default::default(), cx, move |_, cx| {
                 cx.new(|cx| {
                     TerminalView::new(
                         cx,
-                        Arc::clone(&model),
+                        window_model,
                         TerminalViewConfig {
                             input: Some(Rc::new(move |input| {
                                 output.borrow_mut().extend_from_slice(input)
@@ -76,9 +79,18 @@ impl Harness {
                         },
                     )
                 })
+            });
+            cx.spawn(async move |_| {
+                *slot.borrow_mut() = Some(task.await);
             })
-            .expect("open terminal test window")
+            .detach();
         });
+        cx.run_until_parked();
+        let (window, view) = opened
+            .borrow_mut()
+            .take()
+            .expect("terminal window open task resolved")
+            .expect("open terminal test window");
         let harness = Self {
             window,
             view,

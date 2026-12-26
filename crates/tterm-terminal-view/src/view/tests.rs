@@ -29,23 +29,42 @@ fn terminal() -> Arc<Terminal> {
     ))
 }
 
+pub(super) fn open_test_window<V: gpui_kit::Render>(
+    cx: &mut TestAppContext,
+    options: WindowOptions,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> Entity<V> + 'static,
+) -> (gpui_kit::AnyWindowHandle, Entity<V>) {
+    let opened = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&opened);
+    cx.update(|cx| {
+        let task = gpui_kit::open_window(options, cx, build);
+        cx.spawn(async move |_| {
+            *slot.borrow_mut() = Some(task.await);
+        })
+        .detach();
+    });
+    cx.run_until_parked();
+    opened
+        .borrow_mut()
+        .take()
+        .expect("open_window task resolved")
+        .expect("open the terminal test window")
+}
+
 fn open_window(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<TerminalView>) {
     cx.update(gpui_kit::init);
-    cx.update(|cx| {
-        let bounds = Bounds {
-            origin: point(px(0.0), px(0.0)),
-            size: size(px(800.0), px(600.0)),
-        };
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..WindowOptions::default()
-            },
-            cx,
-            |_, cx| cx.new(|cx| TerminalView::new(cx, terminal(), TerminalViewConfig::default())),
-        )
-        .expect("open the terminal test window")
-    })
+    let bounds = Bounds {
+        origin: point(px(0.0), px(0.0)),
+        size: size(px(800.0), px(600.0)),
+    };
+    open_test_window(
+        cx,
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..WindowOptions::default()
+        },
+        |_, cx| cx.new(|cx| TerminalView::new(cx, terminal(), TerminalViewConfig::default())),
+    )
 }
 
 fn visible_rows(view: &TerminalView) -> Vec<String> {
@@ -331,35 +350,32 @@ fn activating_a_view_focuses_it_and_reports_its_grid_again(cx: &mut TestAppConte
     cx.update(gpui_kit::init);
     let resizes = Rc::new(RefCell::new(Vec::new()));
     let resize_sink = Rc::clone(&resizes);
-    let (handle, view) = cx.update(|cx| {
-        let bounds = Bounds {
-            origin: point(px(0.0), px(0.0)),
-            size: size(px(800.0), px(600.0)),
-        };
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..WindowOptions::default()
-            },
-            cx,
-            |_, cx| {
-                let sink = Rc::clone(&resize_sink);
-                cx.new(|cx| {
-                    TerminalView::new(
-                        cx,
-                        terminal(),
-                        TerminalViewConfig {
-                            resize: Some(Rc::new(move |grid, cell| {
-                                sink.borrow_mut().push((grid, cell));
-                            })),
-                            ..TerminalViewConfig::default()
-                        },
-                    )
-                })
-            },
-        )
-        .expect("open the terminal test window")
-    });
+    let bounds = Bounds {
+        origin: point(px(0.0), px(0.0)),
+        size: size(px(800.0), px(600.0)),
+    };
+    let (handle, view) = open_test_window(
+        cx,
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..WindowOptions::default()
+        },
+        move |_, cx| {
+            let sink = Rc::clone(&resize_sink);
+            cx.new(|cx| {
+                TerminalView::new(
+                    cx,
+                    terminal(),
+                    TerminalViewConfig {
+                        resize: Some(Rc::new(move |grid, cell| {
+                            sink.borrow_mut().push((grid, cell));
+                        })),
+                        ..TerminalViewConfig::default()
+                    },
+                )
+            })
+        },
+    );
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))
         .expect("render the first frame");
     let before = resizes.borrow().len();

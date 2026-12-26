@@ -202,7 +202,7 @@ fn first_with_color(
 
 /// The bounds of a shape, as `(x, y, width, height)` in points.
 fn frame(shape: &crate::components::paint::Shape) -> (f32, f32, f32, f32) {
-    let frame = shape.path.bounds;
+    let frame = shape.bounds();
     (
         value(frame.origin.x),
         value(frame.origin.y),
@@ -245,7 +245,7 @@ fn the_shell_and_the_eyes_land_where_the_svgs_put_them() {
 fn every_shape_is_inside_the_element_box() {
     let boxed = bounds(8.0);
     for shape in shapes_of(8.0, CrabMotion::Pinch, Phases::rest()) {
-        let frame = shape.path.bounds;
+        let frame = shape.bounds();
         assert!(
             value(frame.origin.x) >= -1.0 && value(frame.origin.y) >= -1.0,
             "shape starts outside the box: {frame:?}"
@@ -307,8 +307,8 @@ fn the_bob_moves_the_drawn_shapes_down() {
         },
     );
     assert!(moving.bob > muted.bob);
-    let before = value(still[0].path.bounds.origin.y);
-    let after = value(bobbing[0].path.bounds.origin.y);
+    let before = value(still[0].bounds().origin.y);
+    let after = value(bobbing[0].bounds().origin.y);
     assert!(
         after > before,
         "the figure did not bob: {after} vs {before}"

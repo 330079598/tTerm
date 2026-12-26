@@ -54,31 +54,29 @@ impl Harness {
             origin: point(px(0.0), px(0.0)),
             size: size(px(800.0), px(600.0)),
         };
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..WindowOptions::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        TerminalView::new(
-                            cx,
-                            Arc::clone(&model),
-                            TerminalViewConfig {
-                                font,
-                                resize: Some(Rc::new(move |grid, cell| {
-                                    sink.borrow_mut().push((grid, cell));
-                                })),
-                                ..TerminalViewConfig::default()
-                            },
-                        )
-                    })
-                },
-            )
-            .expect("open the terminal test window")
-        });
+        let window_model = Arc::clone(&model);
+        let (window, view) = super::tests::open_test_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..WindowOptions::default()
+            },
+            move |_, cx| {
+                cx.new(|cx| {
+                    TerminalView::new(
+                        cx,
+                        window_model,
+                        TerminalViewConfig {
+                            font,
+                            resize: Some(Rc::new(move |grid, cell| {
+                                sink.borrow_mut().push((grid, cell));
+                            })),
+                            ..TerminalViewConfig::default()
+                        },
+                    )
+                })
+            },
+        );
         let harness = Self {
             window,
             view,

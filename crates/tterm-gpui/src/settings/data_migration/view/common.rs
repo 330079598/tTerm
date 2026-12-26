@@ -211,14 +211,6 @@ impl<E: Styled> Styled for DisabledSemantics<E> {
     }
 }
 
-impl<E: Element> IntoElement for DisabledSemantics<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl<E: Element> Element for DisabledSemantics<E> {
     type RequestLayoutState = E::RequestLayoutState;
     type PrepaintState = E::PrepaintState;

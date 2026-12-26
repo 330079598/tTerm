@@ -488,14 +488,6 @@ impl<E> FocusOnMount<E> {
     }
 }
 
-impl<E: Element> IntoElement for FocusOnMount<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl<E: Element> Element for FocusOnMount<E> {
     type RequestLayoutState = E::RequestLayoutState;
     type PrepaintState = E::PrepaintState;

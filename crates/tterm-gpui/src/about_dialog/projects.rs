@@ -27,7 +27,7 @@ pub(super) const PROJECTS: [Project; 10] = [
     Project {
         name: "GPUI",
         description: keys::about::PROJECT_GPUI,
-        url: "https://github.com/zed-industries/zed/tree/main/crates/gpui",
+        url: "https://github.com/zed-industries/gpui",
     },
     Project {
         name: "gpui-kit",

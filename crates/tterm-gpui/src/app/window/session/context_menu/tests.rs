@@ -159,8 +159,10 @@ fn harness_with_model(
     let gate_for_view = Rc::clone(&gate);
     let opened: Opened = Rc::new(RefCell::new(Vec::new()));
     let opener = recording_opener(&opened);
-    let (window, root) = cx.update(|cx| {
-        gpui_kit::open_window(Default::default(), cx, |window, cx| {
+    let opened_window = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&opened_window);
+    cx.update(|cx| {
+        let task = gpui_kit::open_window(Default::default(), cx, move |window, cx| {
             let locale = cx.new(|_| Locale::new(Language::En));
             LocaleGlobal::set(cx, locale);
             let menu = cx.new(|_| PaneContextMenu::new(DARK, opener));
@@ -180,9 +182,18 @@ fn harness_with_model(
                 gate,
                 opened,
             })
+        });
+        cx.spawn(async move |_| {
+            *slot.borrow_mut() = Some(task.await);
         })
-        .expect("open the context-menu test window")
+        .detach();
     });
+    cx.run_until_parked();
+    let (window, root) = opened_window
+        .borrow_mut()
+        .take()
+        .expect("context-menu window open task resolved")
+        .expect("open the context-menu test window");
     (root, VisualTestContext::from_window(window, cx))
 }
 
@@ -366,17 +377,28 @@ fn keyboard_paste_activation_still_waits_for_the_gate(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_menu_targets_the_clicked_pane(cx: &mut TestAppContext) {
     init(cx);
-    let (window, pair) = cx.update(|cx| {
-        gpui_kit::open_window(Default::default(), cx, |window, cx| {
+    let opened_window = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&opened_window);
+    cx.update(|cx| {
+        let task = gpui_kit::open_window(Default::default(), cx, |window, cx| {
             let locale = cx.new(|_| Locale::new(Language::En));
             LocaleGlobal::set(cx, locale);
             let left = pair_pane(cx, "left");
             let right = pair_pane(cx, "right");
             window.focus(&left.view.read(cx).focus_handle(), cx);
             cx.new(|_| PairHarness { left, right })
+        });
+        cx.spawn(async move |_| {
+            *slot.borrow_mut() = Some(task.await);
         })
-        .expect("open the two-pane window")
+        .detach();
     });
+    cx.run_until_parked();
+    let (window, pair) = opened_window
+        .borrow_mut()
+        .take()
+        .expect("two-pane window open task resolved")
+        .expect("open the two-pane window");
     let mut visual = VisualTestContext::from_window(window, cx);
     redraw(&mut visual);
     let position = visual

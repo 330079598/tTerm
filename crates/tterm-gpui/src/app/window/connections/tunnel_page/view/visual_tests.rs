@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, Render, Window, WindowBounds, WindowOptions, div, point, px, size,
+    AsyncApp, Bounds, Context, Entity, Render, Window, WindowBounds, WindowOptions, div, point, px,
+    size,
 };
 use image::imageops;
 use tterm_core::events::tunnel::{TunnelFailure, TunnelState, TunnelStatus, TunnelTraffic};
@@ -265,21 +266,24 @@ fn renders_parity_fixtures() {
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         tterm_ui::init(cx);
-        for (fixture, name) in [
-            ("tunnels.empty.json", "tunnels.empty"),
-            ("tunnels.list.running.json", "tunnels.list.running"),
-        ] {
-            let path = fixture_path(fixture);
-            let json = fs::read_to_string(&path)
-                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-            let model = model_from_fixture(&json);
-            capture(cx, model, &output.join(format!("gpui-{name}.png")));
-        }
-        cx.quit();
+        cx.spawn(async move |cx| {
+            for (fixture, name) in [
+                ("tunnels.empty.json", "tunnels.empty"),
+                ("tunnels.list.running.json", "tunnels.list.running"),
+            ] {
+                let path = fixture_path(fixture);
+                let json = fs::read_to_string(&path)
+                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+                let model = model_from_fixture(&json);
+                capture(cx, model, &output.join(format!("gpui-{name}.png"))).await;
+            }
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
     });
 }
 
-fn capture(cx: &mut App, model: TunnelPageModel, image_path: &Path) {
+async fn capture(cx: &mut AsyncApp, model: TunnelPageModel, image_path: &Path) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: point(px(-10_000.0), px(-10_000.0)),
@@ -289,62 +293,66 @@ fn capture(cx: &mut App, model: TunnelPageModel, image_path: &Path) {
         show: true,
         ..WindowOptions::default()
     };
-    let (handle, _) = gpui_kit::open_window(options, cx, |_, cx| {
-        let locale = cx.new(|_| Locale::new(Language::En));
-        let view = cx.new(|cx| TunnelPageView::new(locale, DARK, cx));
-        cx.new(|_| Page { view, model })
-    })
-    .expect("the tunnel page window opens");
-    handle
-        .update(cx, |_, window, _| {
-            window.set_scale_factor(1.0);
+    let open_task = cx.update(|cx| {
+        gpui_kit::open_window(options, cx, move |_, cx| {
+            let locale = cx.new(|_| Locale::new(Language::En));
+            let view = cx.new(|cx| TunnelPageView::new(locale, DARK, cx));
+            cx.new(|_| Page { view, model })
         })
-        .expect("the tunnel page uses the reference viewport");
-    for _ in 0..2 {
+    });
+    let (handle, _) = open_task.await.expect("the tunnel page window opens");
+    cx.update(|cx| {
         handle
-            .update(cx, |_, window, cx| {
-                let _ = window.draw(cx);
+            .update(cx, |_, window, _| {
+                window.set_scale_factor(1.0);
             })
-            .expect("the tunnel page draws");
-    }
-    let image = handle
-        .update(cx, |_, window, _| window.render_to_image())
-        .expect("the tunnel page window updates")
-        .expect("the tunnel page renders to an image");
-    let viewport = handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("the tunnel page reports its viewport");
-    let scale = image.width() as f32 / viewport.width.as_f32();
-    let crop_width = (VIEWPORT_WIDTH * scale).round() as u32;
-    let crop_height = (VIEWPORT_HEIGHT * scale).round() as u32;
-    assert!(
-        crop_width <= image.width() && crop_height <= image.height(),
-        "the window is too small for the fixed page: image {}x{}, crop {crop_width}x{crop_height}",
-        image.width(),
-        image.height()
-    );
-    let page_image = imageops::crop_imm(&image, 0, 0, crop_width, crop_height).to_image();
-    let page_image = if page_image.width() == VIEWPORT_WIDTH as u32
-        && page_image.height() == VIEWPORT_HEIGHT as u32
-    {
+            .expect("the tunnel page uses the reference viewport");
+        for _ in 0..2 {
+            handle
+                .update(cx, |_, window, cx| {
+                    let _ = window.draw(cx);
+                })
+                .expect("the tunnel page draws");
+        }
+        let image = handle
+            .update(cx, |_, window, _| window.render_to_image())
+            .expect("the tunnel page window updates")
+            .expect("the tunnel page renders to an image");
+        let viewport = handle
+            .update(cx, |_, window, _| window.viewport_size())
+            .expect("the tunnel page reports its viewport");
+        let scale = image.width() as f32 / viewport.width.as_f32();
+        let crop_width = (VIEWPORT_WIDTH * scale).round() as u32;
+        let crop_height = (VIEWPORT_HEIGHT * scale).round() as u32;
+        assert!(
+            crop_width <= image.width() && crop_height <= image.height(),
+            "the window is too small for the fixed page: image {}x{}, crop {crop_width}x{crop_height}",
+            image.width(),
+            image.height()
+        );
+        let page_image = imageops::crop_imm(&image, 0, 0, crop_width, crop_height).to_image();
+        let page_image = if page_image.width() == VIEWPORT_WIDTH as u32
+            && page_image.height() == VIEWPORT_HEIGHT as u32
+        {
+            page_image
+        } else {
+            imageops::thumbnail(&page_image, VIEWPORT_WIDTH as u32, VIEWPORT_HEIGHT as u32)
+        };
+        println!(
+            "tunnel page {}: image {}x{}, viewport {}x{}, scale {scale}, output {}x{}",
+            image_path.display(),
+            image.width(),
+            image.height(),
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            page_image.width(),
+            page_image.height()
+        );
         page_image
-    } else {
-        imageops::thumbnail(&page_image, VIEWPORT_WIDTH as u32, VIEWPORT_HEIGHT as u32)
-    };
-    println!(
-        "tunnel page {}: image {}x{}, viewport {}x{}, scale {scale}, output {}x{}",
-        image_path.display(),
-        image.width(),
-        image.height(),
-        viewport.width.as_f32(),
-        viewport.height.as_f32(),
-        page_image.width(),
-        page_image.height()
-    );
-    page_image
-        .save(image_path)
-        .unwrap_or_else(|error| panic!("write {}: {error}", image_path.display()));
-    let _ = handle.update(cx, |_, window, _| window.remove_window());
+            .save(image_path)
+            .unwrap_or_else(|error| panic!("write {}: {error}", image_path.display()));
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    });
 }
 
 #[cfg(windows)]

@@ -1,8 +1,8 @@
 //! Inline CSS line boxes without GPUI's whole-pixel line-height rounding.
 use super::{PartObserver, PartStyle};
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, SharedString, Window, WrappedLine, px, size,
+    App, AvailableSpace, Bounds, Element, GlobalElementId, InspectorElementId, LayoutId, Pixels,
+    SharedString, Window, WrappedLine, px, size,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -18,12 +18,6 @@ impl MenuText {
             observer,
             lines: Rc::new(RefCell::new(Vec::new())),
         }
-    }
-}
-impl IntoElement for MenuText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 impl Element for MenuText {

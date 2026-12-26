@@ -659,10 +659,7 @@ fn the_dialog_starts_closed_and_the_offline_opener_reports_why(cx: &mut TestAppC
 
 /// The names and links the acknowledgements must show, in the dialog's order.
 const EXPECTED_PROJECTS: [(&str, &str); 10] = [
-    (
-        "GPUI",
-        "https://github.com/zed-industries/zed/tree/main/crates/gpui",
-    ),
+    ("GPUI", "https://github.com/zed-industries/gpui"),
     ("gpui-kit", "https://github.com/longbridge/gpui-kit"),
     ("Alacritty", "https://github.com/alacritty/alacritty"),
     ("russh", "https://github.com/Eugeny/russh"),

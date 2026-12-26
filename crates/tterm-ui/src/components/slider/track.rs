@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use gpui_kit::{
     App, BorderStyle, Bounds, CursorStyle, DispatchPhase, Element, ElementId, GlobalElementId,
-    Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
+    Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Refineable as _, Style, StyleRefinement, Styled, Window,
     point, px, quad, size,
 };
@@ -92,14 +92,6 @@ impl SliderTrack {
             on_change: spec.on_change,
             style: StyleRefinement::default(),
         }
-    }
-}
-
-impl IntoElement for SliderTrack {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

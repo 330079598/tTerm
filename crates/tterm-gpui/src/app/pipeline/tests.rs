@@ -648,21 +648,32 @@ fn thirty_background_parsers_keep_the_foreground_within_its_frame_budget(cx: &mu
         size: size(px(1200.0), px(800.0)),
     };
     let foreground_for_view = Arc::clone(&foreground);
-    let (handle, view): (gpui_kit::AnyWindowHandle, Entity<TerminalView>) = cx.update(|cx| {
-        gpui_kit::open_window(
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = std::rc::Rc::clone(&opened);
+    cx.update(|cx| {
+        let open_task = gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..WindowOptions::default()
             },
             cx,
-            |_, cx| {
+            move |_, cx| {
                 cx.new(|cx| {
                     TerminalView::new(cx, foreground_for_view, TerminalViewConfig::default())
                 })
             },
-        )
-        .expect("open the foreground terminal")
+        );
+        cx.spawn(async move |_| {
+            *slot.borrow_mut() = Some(open_task.await);
+        })
+        .detach();
     });
+    cx.run_until_parked();
+    let (handle, view): (gpui_kit::AnyWindowHandle, Entity<TerminalView>) = opened
+        .borrow_mut()
+        .take()
+        .expect("foreground terminal open task resolved")
+        .expect("open the foreground terminal");
 
     // Warm the text system and prove the measurement path produces real frames.
     let _ = measure_frames(cx, handle, &foreground, 12);

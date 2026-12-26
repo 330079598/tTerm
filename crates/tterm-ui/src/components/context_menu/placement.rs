@@ -1,7 +1,7 @@
 //! Measure before prepaint, then translate into window coordinates.
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
-    Pixels, Point, Size, Style, Window, point, px,
+    AnyElement, App, Bounds, Element, GlobalElementId, InspectorElementId, LayoutId, Pixels, Point,
+    Size, Style, Window, point, px,
 };
 
 use std::{cell::Cell, rc::Rc};
@@ -29,12 +29,6 @@ pub(super) struct PlacedMenu {
     pub child: AnyElement,
     pub origin: Point<Pixels>,
     pub position: Rc<Cell<Option<Point<Pixels>>>>,
-}
-impl IntoElement for PlacedMenu {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 impl Element for PlacedMenu {
     type RequestLayoutState = LayoutId;

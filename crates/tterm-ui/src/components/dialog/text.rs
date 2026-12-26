@@ -1,8 +1,8 @@
 //! Shaped inline text whose observer reports each painted row independently.
 use super::presentation::TextObserver;
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, SharedString, TextAlign, Window, WrappedLine, point, px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    Pixels, SharedString, TextAlign, Window, WrappedLine, point, px, size,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -27,12 +27,6 @@ impl DialogText {
             center_multiline,
             lines: Rc::new(RefCell::new(Vec::new())),
         }
-    }
-}
-impl IntoElement for DialogText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 impl Element for DialogText {

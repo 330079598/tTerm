@@ -76,7 +76,7 @@ pub(crate) fn run_startup_error_window(failure: StartupFailure) {
         gpui_kit::init(cx);
         tterm_ui::init(cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(640.0), px(560.0)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, size(px(640.0), px(560.0)), cx)),
             titlebar: Some(TitlebarOptions {
                 title: Some(text.title.clone().into()),
                 appears_transparent: false,
@@ -84,20 +84,22 @@ pub(crate) fn run_startup_error_window(failure: StartupFailure) {
             }),
             ..WindowOptions::default()
         };
-        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        let open_task = gpui_kit::open_window(options, cx, move |window, cx| {
             let theme =
                 theme::resolve(&app_config, &[], is_dark_appearance(window.appearance())).ui;
             tterm_ui::sync_toolkit_theme(theme, cx);
             cx.new(|_| StartupErrorView::new(failure, text, theme, open_targets))
         });
-        if let Err(error) = opened {
-            eprintln!("tterm-gpui: failed to open the startup error window: {error}");
-            cx.quit();
-            return;
-        }
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
+            }
+        })
+        .detach();
+        cx.spawn(async move |cx| {
+            if let Err(error) = open_task.await {
+                eprintln!("tterm-gpui: failed to open the startup error window: {error}");
+                cx.update(|cx| cx.quit());
             }
         })
         .detach();

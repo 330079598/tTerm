@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Entity, Render, Window, WindowBackgroundAppearance,
+    AnyWindowHandle, App, AppContext, Entity, Render, Task, Window, WindowBackgroundAppearance,
 };
 
 use super::Platform;
@@ -27,7 +27,7 @@ pub fn open<V: Render + 'static>(
     queue: SaveQueue,
     app_id: &str,
     build: impl FnOnce(&mut App, Entity<WindowGeometry>, &Window) -> Entity<V> + 'static,
-) -> Result<Opened<V>, String> {
+) -> Task<Result<Opened<V>, String>> {
     open_with_background(
         cx,
         initial,
@@ -50,28 +50,31 @@ pub fn open_with_background<V: Render + 'static>(
     app_id: &str,
     window_background: WindowBackgroundAppearance,
     build: impl FnOnce(&mut App, Entity<WindowGeometry>, &Window) -> Entity<V> + 'static,
-) -> Result<Opened<V>, String> {
+) -> Task<Result<Opened<V>, String>> {
     let plan = config::plan_for(cx, &initial, app_id, Platform::current())
         .with_window_background(window_background);
     let geometry = cx.new(|_| WindowGeometry::new(plan.saved, shared_geometry, queue));
     let geometry_for_build = geometry.clone();
-    let (handle, root) = gpui_kit::open_window(plan.options, cx, move |window, cx| {
+    let open_task = gpui_kit::open_window(plan.options, cx, move |window, cx| {
         build(cx, geometry_for_build, window)
-    })
-    .map_err(|error| error.to_string())?;
-    handle
-        .update(cx, |_, window, cx| {
-            super::root_surface::sync(
-                window,
-                cx,
-                window_background != WindowBackgroundAppearance::Opaque,
-            );
-            geometry.update(cx, |geometry, cx| geometry.observe(window, cx));
+    });
+    cx.spawn(async move |cx| {
+        let (handle, root) = open_task.await.map_err(|error| error.to_string())?;
+        cx.update(|cx| {
+            handle.update(cx, |_, window, cx| {
+                super::root_surface::sync(
+                    window,
+                    cx,
+                    window_background != WindowBackgroundAppearance::Opaque,
+                );
+                geometry.update(cx, |geometry, cx| geometry.observe(window, cx));
+            })
         })
         .map_err(|error| error.to_string())?;
-    Ok(Opened {
-        handle,
-        root,
-        geometry,
+        Ok(Opened {
+            handle,
+            root,
+            geometry,
+        })
     })
 }

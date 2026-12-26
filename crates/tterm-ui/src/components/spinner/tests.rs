@@ -87,7 +87,7 @@ fn the_ring_draws_a_faint_track_and_one_lit_quarter() {
     assert!(shapes[0].color.a < 0.25);
     assert_eq!(shapes[1].color.a, 1.0);
     // The track is the element's own border, so it stays inside the box.
-    let track = shapes[0].path.bounds;
+    let track = shapes[0].bounds();
     assert!(
         f32::from(track.origin.x) >= -0.5,
         "the track starts at {}",
@@ -99,7 +99,7 @@ fn the_ring_draws_a_faint_track_and_one_lit_quarter() {
         f32::from(track.size.width)
     );
     // The lit arc rides the track rather than a ring of its own.
-    let arc = shapes[1].path.bounds;
+    let arc = shapes[1].bounds();
     assert!(within(track, arc), "the arc leaves the track");
     // At rest the lit quarter is the top border, above the centre: the whole
     // sweep stays in the top half rather than only its centre.
@@ -115,7 +115,7 @@ fn the_ring_draws_a_faint_track_and_one_lit_quarter() {
     // A quarter turn later the lit arc has moved, so the shapes still cover
     // the same area but not the same place.
     let turned = mark_shapes(boxed(16.0), WorkingStyle::Ring, 0.25, tint());
-    assert_ne!(arc.origin, turned[1].path.bounds.origin);
+    assert_ne!(arc.origin, turned[1].bounds().origin);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn the_comet_fills_the_band_its_mask_leaves() {
     // sweep spans the whole 16 point box.
     let bounds = shapes
         .iter()
-        .map(|shape| shape.path.bounds)
+        .map(|shape| shape.bounds())
         .reduce(|all, bounds| all.union(&bounds))
         .expect("the comet has segments");
     let left = f32::from(bounds.origin.x);
@@ -163,8 +163,8 @@ fn the_orbit_draws_a_faint_centre_and_a_satellite_on_the_rim() {
     assert_eq!(shapes.len(), 2);
     assert!(shapes[0].color.a < 0.25);
     // At phase 0 the satellite sits at twelve o'clock, above the centre.
-    let centre = shapes[0].path.bounds.center();
-    let satellite = shapes[1].path.bounds.center();
+    let centre = shapes[0].bounds().center();
+    let satellite = shapes[1].bounds().center();
     assert!(f32::from(satellite.y) < f32::from(centre.y));
     assert!((f32::from(satellite.x) - f32::from(centre.x)).abs() < 0.5);
 }
@@ -177,7 +177,7 @@ fn the_pulse_breaths_between_its_two_ends() {
     assert_eq!(large.len(), 1);
     assert!(small[0].color.a < 0.5);
     assert!((large[0].color.a - 1.0).abs() < 1e-4);
-    assert!(large[0].path.bounds.size.width > small[0].path.bounds.size.width);
+    assert!(large[0].bounds().size.width > small[0].bounds().size.width);
 }
 
 #[test]
@@ -188,14 +188,14 @@ fn the_dots_bounce_in_turn() {
     // so their heights differ.
     let heights: Vec<f32> = shapes
         .iter()
-        .map(|shape| f32::from(shape.path.bounds.origin.y))
+        .map(|shape| f32::from(shape.bounds().origin.y))
         .collect();
     assert!(heights[0] < heights[1], "{heights:?}");
     assert!(heights[1] < heights[2], "{heights:?}");
     // Each dot is drawn a third of the row apart.
     let lefts: Vec<f32> = shapes
         .iter()
-        .map(|shape| f32::from(shape.path.bounds.origin.x))
+        .map(|shape| f32::from(shape.bounds().origin.x))
         .collect();
     assert!(lefts[0] < lefts[1] && lefts[1] < lefts[2], "{lefts:?}");
 }

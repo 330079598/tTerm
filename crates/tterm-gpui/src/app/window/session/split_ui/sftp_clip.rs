@@ -47,14 +47,6 @@ struct TrackTopEdge {
     slot: TopEdgeSlot,
 }
 
-impl IntoElement for TrackTopEdge {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TrackTopEdge {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -107,14 +99,6 @@ impl Element for TrackTopEdge {
 struct ClipBelowEdge {
     child: AnyElement,
     slot: TopEdgeSlot,
-}
-
-impl IntoElement for ClipBelowEdge {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for ClipBelowEdge {

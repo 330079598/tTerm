@@ -13,8 +13,8 @@ P0-08 的最小 GPUI 程序。它只证明固定版本的 `gpui-kit` 能在三�
 
 ## 依赖与工具链
 
-- 工具链由仓库根的 `rust-toolchain.toml` 固定为 `1.99.1`。
-- `gpui-kit` 由仓库根的 `[workspace.dependencies]` 固定为 `=0.9.0`，本 crate 不另写版本号。GPUI 与平台层都经它的再导出使用，不直接依赖任何 `gpui-pre-*` crate。
+- 工具链由仓库根的 `rust-toolchain.toml` 固定为 `1.101.0`。
+- `gpui-kit` 由仓库根的 `[workspace.dependencies]` 固定为 `=1.1.0`，本 crate 不另写版本号。GPUI 与平台层（官方独立版 `gpui 0.3.0` / `gpui_platform 0.3.0`）都经它的再导出使用。
 - 不启用 `gpui-kit` 的 `gpui-fast` 特性：它是非官方的 GPUI 变体，决策 007 只允许官方来源。`test-support` 只在开发依赖里启用，用来跑无界面测试。
 - 不引入 git 依赖。`Cargo.lock` 里 `source = "git+` 的行数为 0。
 

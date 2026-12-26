@@ -329,11 +329,17 @@ fn test_window_with_savers_production_root(
         gpui_kit::init(cx);
         tterm_terminal_view::view::bind_keys(cx);
     });
-    let (window, root) = cx.update(|cx| {
-        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+    let runtime_slot = std::rc::Rc::new(std::cell::RefCell::new(Some(runtime)));
+    let runtime_for_build = std::rc::Rc::clone(&runtime_slot);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = std::rc::Rc::clone(&opened);
+    cx.update(|cx| {
+        let task = gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
+            let runtime = runtime_for_build.borrow();
+            let runtime = runtime.as_ref().expect("runtime lives during build");
             cx.new(|cx| {
                 make_startup_window(
-                    &runtime,
+                    runtime,
                     events,
                     StartupWorkspace {
                         load: WorkspaceLoad::Empty,
@@ -347,9 +353,22 @@ fn test_window_with_savers_production_root(
                     cx,
                 )
             })
+        });
+        cx.spawn(async move |_| {
+            *slot.borrow_mut() = Some(task.await);
         })
-        .expect("open the production-root test window")
+        .detach();
     });
+    cx.run_until_parked();
+    let (window, root) = opened
+        .borrow_mut()
+        .take()
+        .expect("production-root test window open task resolved")
+        .expect("open the production-root test window");
+    let runtime = runtime_slot
+        .borrow_mut()
+        .take()
+        .expect("runtime survives window build");
     let visual = VisualTestContext::from_window(window, cx);
     (runtime, root, visual)
 }

@@ -93,8 +93,8 @@ tray-icon = { version = "=0.25.1", default-features = false, features = ["ksni"]
 tray-icon = { version = "=0.25.1", default-features = false }
 # GPUI's Window implements HasWindowHandle, so hide and restore use the live
 # Win32 HWND instead of searching for the window by its title. The lockfile
-# already resolves this version for gpui-pre (see pins.md).
+# already resolves this version for GPUI.
 raw-window-handle = "=0.6.2"
-# Loads the bundled conpty.dll by full path; the version is the one pins.md
-# fixes for tTerm and gpui-pre.
+# Loads the bundled conpty.dll by full path; the version matches GPUI's
+# pinned `windows` dependency.
 windows = { workspace = true, features = ["Win32_System_LibraryLoader", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Ole", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }

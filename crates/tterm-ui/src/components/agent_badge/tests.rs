@@ -81,8 +81,8 @@ fn same_rgb(seen: Hsla, hex: u32) -> bool {
 fn the_bars_are_two_pauses_with_a_gap_between_them() {
     let shapes = waiting_shapes(boxed(), WaitingStyle::Bars, None, warning());
     assert_eq!(shapes.len(), 2);
-    let left = shapes[0].path.bounds;
-    let right = shapes[1].path.bounds;
+    let left = shapes[0].bounds();
+    let right = shapes[1].bounds();
     assert!((f32::from(left.size.width) - BAR).abs() < 0.01);
     assert!((f32::from(left.size.height) - MARK).abs() < 0.01);
     let gap = f32::from(right.origin.x) - f32::from(left.origin.x) - BAR;
@@ -102,7 +102,7 @@ fn the_ring_is_hollow_and_ripples_in_the_middle() {
         warning(),
     );
     assert!(faded[1].color.a < shapes[1].color.a);
-    assert!(faded[1].path.bounds.size.width > shapes[1].path.bounds.size.width);
+    assert!(faded[1].bounds().size.width > shapes[1].bounds().size.width);
 }
 
 #[test]

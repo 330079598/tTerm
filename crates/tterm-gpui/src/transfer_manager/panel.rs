@@ -78,8 +78,8 @@ impl TransferManagerView {
         }
         let viewport_width = f32::from(window.viewport_size().width);
         let panel_width = PANEL_WIDTH.min((viewport_width - PANEL_MARGIN * 2.0).max(280.0));
-        let (left, top) = self.trigger_bounds.get().map_or_else(
-            || (viewport_width - PANEL_MARGIN - panel_width, PANEL_TOP),
+        let (left, top) = self.trigger_bounds.get().map_or(
+            (viewport_width - PANEL_MARGIN - panel_width, PANEL_TOP),
             |trigger| panel_origin(trigger, viewport_width, panel_width),
         );
         // While an external drag (such as dropping another file onto the SFTP

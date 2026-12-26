@@ -397,8 +397,10 @@ fn view_harness(cx: &mut TestAppContext) -> ViewHarness {
         TerminalCellSize::new(8, 16),
     ));
     let view_model = Arc::clone(&model);
-    let (window, probe) = cx.update(|cx| {
-        gpui_kit::open_window(Default::default(), cx, |_, cx| {
+    let opened = Rc::new(std::cell::RefCell::new(None));
+    let slot = Rc::clone(&opened);
+    cx.update(|cx| {
+        let task = gpui_kit::open_window(Default::default(), cx, move |_, cx| {
             let locale = cx.new(|_| Locale::new(Language::En));
             let controller = cx.new(|cx| PasteController::for_test(cx, locale, DARK, true));
             let gate_controller = controller.downgrade();
@@ -440,9 +442,18 @@ fn view_harness(cx: &mut TestAppContext) -> ViewHarness {
                 )
             });
             cx.new(|_| ViewProbe { controller, view })
+        });
+        cx.spawn(async move |_| {
+            *slot.borrow_mut() = Some(task.await);
         })
-        .expect("open clipboard view")
+        .detach();
     });
+    cx.run_until_parked();
+    let (window, probe) = opened
+        .borrow_mut()
+        .take()
+        .expect("clipboard view open task resolved")
+        .expect("open clipboard view");
     cx.update_window(window, |_, window, cx| {
         let view = probe.read(cx).view.clone();
         let focus = view.read(cx).focus_handle();

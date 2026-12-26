@@ -238,7 +238,7 @@ fn run_application(cx: &mut App, launch: WindowLaunch) {
         }
     })
     .detach();
-    let opened = match startup::open_with_background(
+    let open_task = startup::open_with_background(
         cx,
         lifecycle.initial,
         Arc::clone(&lifecycle.geometry),
@@ -263,43 +263,49 @@ fn run_application(cx: &mut App, launch: WindowLaunch) {
             };
             cx.new(|cx| Prototype::new(cx, startup, geometry))
         },
-    ) {
-        Ok(opened) => opened,
-        Err(error) => {
-            eprintln!("tterm-gpui: {error}");
-            cx.quit();
-            return;
-        }
-    };
-    let handle = opened.handle;
-    let prototype = opened.root;
-    session_workspace::install_quit_flush(quit_persistence, prototype.downgrade(), cx);
-    let initial_title = prototype.read(cx).default_window_title(cx);
-    let close_root = prototype.clone();
-    if let Err(error) = handle.update(cx, |_, window, cx| {
-        window.set_window_title(&initial_title);
-        prototype.update(cx, |prototype, cx| {
-            prototype.initialize_workspace(window, cx);
-            prototype.set_startup_warnings(startup_warnings, cx);
-            // The vault check runs after the first frame, so a slow credential
-            // store never delays the window; restored SSH tabs and the auto
-            // tunnels wait for its answer.
-            prototype.begin_startup_vault_check(window, cx);
+    );
+    cx.spawn(async move |cx| {
+        let opened = match open_task.await {
+            Ok(opened) => opened,
+            Err(error) => {
+                eprintln!("tterm-gpui: {error}");
+                cx.update(|cx| cx.quit());
+                return;
+            }
+        };
+        let handle = opened.handle;
+        let prototype = opened.root;
+        cx.update(|cx| {
+            session_workspace::install_quit_flush(quit_persistence, prototype.downgrade(), cx);
+            let initial_title = prototype.read(cx).default_window_title(cx);
+            let close_root = prototype.clone();
+            if let Err(error) = handle.update(cx, |_, window, cx| {
+                window.set_window_title(&initial_title);
+                prototype.update(cx, |prototype, cx| {
+                    prototype.initialize_workspace(window, cx);
+                    prototype.set_startup_warnings(startup_warnings, cx);
+                    // The vault check runs after the first frame, so a slow credential
+                    // store never delays the window; restored SSH tabs and the auto
+                    // tunnels wait for its answer.
+                    prototype.begin_startup_vault_check(window, cx);
+                });
+                background::install_close_handler(window, cx, close_root);
+                window.activate_window();
+            }) {
+                eprintln!("tterm-gpui: {error}");
+                cx.quit();
+            } else {
+                if let Some(bridge) = bridge.take() {
+                    native_bridge::install(cx, handle, prototype.clone(), bridge);
+                }
+                #[cfg(target_os = "macos")]
+                macos_menu::install(cx, prototype.clone(), menu_app_name);
+                #[cfg(all(feature = "automation", debug_assertions))]
+                crate::app::automation::start(handle, prototype, cx);
+            }
         });
-        background::install_close_handler(window, cx, close_root);
-        window.activate_window();
-    }) {
-        eprintln!("tterm-gpui: {error}");
-        cx.quit();
-    } else {
-        if let Some(bridge) = bridge.take() {
-            native_bridge::install(cx, handle, prototype.clone(), bridge);
-        }
-        #[cfg(target_os = "macos")]
-        macos_menu::install(cx, prototype.clone(), menu_app_name);
-        #[cfg(all(feature = "automation", debug_assertions))]
-        crate::app::automation::start(handle, prototype, cx);
-    }
+    })
+    .detach();
 }
 
 /// The native macOS menu bar and Dock reopen handling.

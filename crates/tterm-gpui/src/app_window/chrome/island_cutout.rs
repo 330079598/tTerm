@@ -49,14 +49,6 @@ struct IslandHoleRecorder {
     holes: IslandHoles,
 }
 
-impl IntoElement for IslandHoleRecorder {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for IslandHoleRecorder {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -110,14 +102,6 @@ struct IslandCutoutBackdrop {
     color: Hsla,
     radius: f32,
     holes: IslandHoles,
-}
-
-impl IntoElement for IslandCutoutBackdrop {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for IslandCutoutBackdrop {
@@ -177,14 +161,10 @@ impl Element for IslandCutoutBackdrop {
     }
 }
 
-fn cutout_path(
-    bounds: Bounds<Pixels>,
-    radius: f32,
-    holes: &[Bounds<Pixels>],
-) -> Option<Path<Pixels>> {
-    let mut builder = PathBuilder::fill().with_style(PathStyle::Fill(
-        FillOptions::default().with_fill_rule(FillRule::EvenOdd),
-    ));
+fn cutout_path(bounds: Bounds<Pixels>, radius: f32, holes: &[Bounds<Pixels>]) -> Option<Path> {
+    let mut builder = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+        fill_rule: FillRule::EvenOdd,
+    }));
     append_rect(&mut builder, bounds);
     let mut emitted = Vec::with_capacity(holes.len());
     for hole in holes {
@@ -384,6 +364,45 @@ mod tests {
         assert!((f32::from(second.origin.x) - 120.0).abs() < 0.5);
     }
 
+    fn path_endpoints(path: &super::Path) -> Vec<(f32, f32)> {
+        let debug = format!("{path:?}");
+        let mut points = Vec::new();
+        for field in ["p0: Point { x: ", "p1: Point { x: "] {
+            let mut rest = debug.as_str();
+            while let Some(index) = rest.find(field) {
+                rest = &rest[index + field.len()..];
+                let Some(comma) = rest.find(", y: ") else {
+                    break;
+                };
+                let x: f32 = rest[..comma].parse().expect("finite x coordinate");
+                rest = &rest[comma + ", y: ".len()..];
+                let Some(end) = rest.find(" }") else {
+                    break;
+                };
+                let y: f32 = rest[..end].parse().expect("finite y coordinate");
+                points.push((x, y));
+                rest = &rest[end + " }".len()..];
+            }
+        }
+        points
+    }
+
+    fn path_bounds(path: &super::Path) -> Bounds<super::Pixels> {
+        let points = path_endpoints(path);
+        let &(first_x, first_y) = points.first().expect("path has at least one curve");
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (first_x, first_y, first_x, first_y);
+        for &(x, y) in &points[1..] {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        Bounds::new(
+            point(px(min_x), px(min_y)),
+            size(px(max_x - min_x), px(max_y - min_y)),
+        )
+    }
+
     #[test]
     fn the_even_odd_cutout_path_builds_for_one_and_two_cards() {
         let frame = Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(300.0)));
@@ -399,15 +418,17 @@ mod tests {
         let single = cutout_path(frame, 8.0, &one).expect("one card hole builds");
         let split = cutout_path(frame, 8.0, &two).expect("two card holes build");
         for path in [&solid, &single, &split] {
-            assert!(!path.vertices.is_empty());
-            assert!((f32::from(path.bounds.origin.x) - 0.0).abs() < 0.5);
-            assert!((f32::from(path.bounds.origin.y) - 0.0).abs() < 0.5);
-            assert!((f32::from(path.bounds.size.width) - 400.0).abs() < 0.5);
-            assert!((f32::from(path.bounds.size.height) - 300.0).abs() < 0.5);
+            let endpoints = path_endpoints(path);
+            assert!(!endpoints.is_empty());
+            let bounds = path_bounds(path);
+            assert!((f32::from(bounds.origin.x) - 0.0).abs() < 0.5);
+            assert!((f32::from(bounds.origin.y) - 0.0).abs() < 0.5);
+            assert!((f32::from(bounds.size.width) - 400.0).abs() < 0.5);
+            assert!((f32::from(bounds.size.height) - 300.0).abs() < 0.5);
         }
         assert_ne!(
-            single.vertices.len(),
-            solid.vertices.len(),
+            path_endpoints(&single).len(),
+            path_endpoints(&solid).len(),
             "the hole cuts the even-odd fill"
         );
         let zero = Bounds::new(point(px(100.0), px(100.0)), size(px(0.0), px(0.0)));
