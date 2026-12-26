@@ -22,7 +22,7 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequ
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal_view::view::scrollbar::SCROLLBAR_WIDTH;
-use tterm_ui::components::icons::{ACTIVITY, GLOBE, PIN, PIN_OFF, ROTATE_CCW, ROUTE, icon};
+use tterm_ui::components::icons::{ACTIVITY, GLOBE, PIN, PIN_OFF, ROTATE_CCW, icon};
 use tterm_ui::components::spinner::{WorkingStyle, spinner};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
@@ -309,6 +309,7 @@ impl Prototype {
                 // itself, which occludes the terminal below it: it closes an
                 // open drawer and gives the keyboard back to the terminal,
                 // as `useSftpDrawerToggle` does.
+                this.close_jump_route_popover(cx);
                 this.focus_pane(tab_id, window, cx);
                 this.close_active_sftp(window, cx);
             }))
@@ -531,29 +532,7 @@ impl Prototype {
         let jumps = connection.jump_hosts.len();
         let mut actions = div().flex_none().flex().items_center().gap(px(2.0));
         if jumps > 0 {
-            let route_label: SharedString = self
-                .header_text_with(cx, keys::sftp::SESSION_JUMP_ROUTE, Some(jumps), &[])
-                .into();
-            let route_tooltip = route_label.clone();
-            actions = actions.child(
-                div()
-                    .id(ROUTE_ID)
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .h(px(ACTION_HEIGHT))
-                    .px(px(5.0))
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight(600.0))
-                    .text_color(palette.muted)
-                    .aria_label(route_label)
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(route_tooltip.clone()).build(window, cx)
-                    })
-                    .child(icon(ROUTE, palette.muted, 13.0))
-                    .child(format!("{jumps}"))
-                    .test_support(),
-            );
+            actions = actions.child(self.jump_route_header_button(tab_id, connection, palette, cx));
         }
         let reconnect_label = self.header_text(cx, keys::sftp::SESSION_RECONNECT);
         actions = actions.child(
@@ -567,6 +546,7 @@ impl Prototype {
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
+                this.close_jump_route_popover(cx);
                 this.reconnect_tab(tab_id, Some(window), cx);
             })),
         );
@@ -585,6 +565,7 @@ impl Prototype {
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
+                this.close_jump_route_popover(cx);
                 this.focus_pane(tab_id, window, cx);
                 this.toggle_active_sftp(window, cx);
             })),
@@ -618,6 +599,7 @@ impl Prototype {
             self.connection_action(UNPIN_ID, &unpin_label, None, PIN_OFF, false, palette)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
+                    this.close_jump_route_popover(cx);
                     set_connection_header_pinned(this, tab_id, false);
                     cx.notify();
                 })),

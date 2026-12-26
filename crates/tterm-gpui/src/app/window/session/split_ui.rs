@@ -460,6 +460,7 @@ impl Prototype {
                 .child(self.sftp_peek_backdrop(tab_id, cx))
                 .child(self.sftp_drawer_overlay(drawer, clip_slot.clone(), cx));
         }
+        surface = surface.children(self.jump_route_popover_overlay(tab_id, cx));
         // The terminal keeps the whole stage, while the strip and the overlays
         // float above it.
         let stage = pane_stage(tab.view.clone(), header, surface, show_grip, clip_slot);

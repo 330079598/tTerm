@@ -3,6 +3,7 @@
 pub(in crate::app::window) mod connection_header;
 pub(in crate::app::window) mod connection_notices;
 pub(in crate::app::window) mod connection_progress;
+pub(in crate::app::window) mod jump_route_popover;
 pub(in crate::app::window) mod password_prompt;
 pub(in crate::app::window) mod remote_agent_dialog;
 pub(in crate::app::window) mod saved_connections;

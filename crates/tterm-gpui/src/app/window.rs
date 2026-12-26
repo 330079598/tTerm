@@ -128,6 +128,8 @@ pub(super) struct Prototype {
     ssh_prompts: SshPromptState,
     /// The connection notices each tab's generation already announced.
     connection_notices: connections::connection_notices::ConnectionNotices,
+    /// The tab whose jump-host route popover is open, if any.
+    jump_route_popover_tab: Option<usize>,
     pending_profile_opens: std::collections::HashSet<String>,
     factory: TabFactory,
     current_title: String,
@@ -321,6 +323,7 @@ impl Prototype {
             background: background::BackgroundState::new(cx),
             ssh_prompts: SshPromptState::new(Arc::clone(&services.shared.prompts), cx),
             connection_notices: Default::default(),
+            jump_route_popover_tab: None,
             pending_profile_opens: Default::default(),
             picker: None,
             tab_picker_trigger_bounds: Rc::new(Cell::new(None)),
@@ -340,24 +343,37 @@ impl Prototype {
             running_commands: Default::default(),
             zmodem: Default::default(),
         };
+        prototype.finish_startup(&missing_folders, events, services, cx);
+        prototype
+    }
+
+    /// Completes window startup after `Prototype` is constructed: reports
+    /// missing launch folders, subscribes to live settings and starts
+    /// background event loops.
+    fn finish_startup(
+        &mut self,
+        missing_folders: &[String],
+        events: UnboundedReceiver<AppEvent>,
+        services: Arc<AppServices>,
+        cx: &mut Context<Self>,
+    ) {
         // A folder the command line named but that is gone is reported once
         // the toast stack exists, as the platform's later launch folders are.
-        for path in &missing_folders {
-            prototype.report_missing_launch_directory(path, cx);
+        for path in missing_folders {
+            self.report_missing_launch_directory(path, cx);
         }
         // A restored shell may already know its directory, which names its tab.
-        prototype.refresh_local_titles(cx);
-        prototype.publish_workspace(cx);
-        prototype.subscribe_shared_font(cx).detach();
-        for subscription in prototype.subscribe_live_settings(cx) {
+        self.refresh_local_titles(cx);
+        self.publish_workspace(cx);
+        self.subscribe_shared_font(cx).detach();
+        for subscription in self.subscribe_live_settings(cx) {
             subscription.detach();
         }
         #[cfg(not(test))]
         tools::command_tools::load_recent_commands(&services, cx);
-        prototype.spawn_event_loop(events, services, cx);
-        prototype.start_collapsed_load(cx);
-        prototype.refresh_tab_log_status(cx);
-        prototype
+        self.spawn_event_loop(events, services, cx);
+        self.start_collapsed_load(cx);
+        self.refresh_tab_log_status(cx);
     }
 
     /// Dispatches the application events the window owns.

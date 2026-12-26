@@ -155,6 +155,9 @@ pub(super) enum LaunchSource {
     },
     SavedProfile(Box<SavedProfileLaunch>),
     QuickConnection(Box<QuickConnection>),
+    /// An ad-hoc SSH session built from prepared options, such as opening one
+    /// hop of a jump-host route.
+    SshOptions(Box<PtyConnectionOptions>),
     /// A serial tab reopens the connection its workspace entry resolved to.
     Serial(Box<PtyConnectionOptions>),
     Unsupported {
@@ -248,6 +251,28 @@ impl TabLaunch {
         }
     }
 
+    /// An ad-hoc SSH connection built from prepared options, such as opening
+    /// one hop of a jump-host route in its own tab.
+    pub(super) fn ssh_options(saved_id: impl Into<String>, options: PtyConnectionOptions) -> Self {
+        let saved_id = saved_id.into();
+        let title = options
+            .profile_name
+            .clone()
+            .or_else(|| options.host.clone())
+            .unwrap_or_default();
+        let mut saved = Tab::new(&saved_id, title, TabType::Ssh);
+        saved.set_connection(Some(connection_from_options(&options)));
+        Self {
+            saved_id,
+            saved,
+            source: LaunchSource::SshOptions(Box::new(options)),
+            may_resume_agent: true,
+            restored: false,
+            restored_history: None,
+            startup_notice: None,
+        }
+    }
+
     /// A saved serial tab restored from the workspace or reopened after a
     /// close, with the connection its saved settings resolved to.
     pub(super) fn serial(saved: Tab, connection: PtyConnectionOptions) -> Self {
@@ -330,7 +355,8 @@ impl TabLaunch {
         match &self.source {
             LaunchSource::Command(CommandSpec::SshProfile { .. })
             | LaunchSource::SshProfile { .. }
-            | LaunchSource::QuickConnection(_) => true,
+            | LaunchSource::QuickConnection(_)
+            | LaunchSource::SshOptions(_) => true,
             LaunchSource::SavedProfile(launch) => launch.summary.connection_type == "ssh",
             LaunchSource::Serial(_)
             | LaunchSource::Command(_)
@@ -429,6 +455,7 @@ impl TabLaunch {
             LaunchSource::QuickConnection(connection) => {
                 Ok(connection_options_for_quick(connection))
             }
+            LaunchSource::SshOptions(options) => Ok(options.as_ref().clone()),
             LaunchSource::Unsupported { reason } => Err(reason.clone()),
         }
     }

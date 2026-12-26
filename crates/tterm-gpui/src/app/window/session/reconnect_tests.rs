@@ -35,6 +35,7 @@ use crate::locale::Locale;
 
 mod connection_header;
 mod failed_tab;
+mod jump_route_popover;
 mod local_shell_exited_bar;
 mod local_shell_failed_bar;
 mod notices;

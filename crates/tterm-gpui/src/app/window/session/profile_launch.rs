@@ -3,6 +3,7 @@
 
 use gpui_kit::{Context, Task, Window};
 use tterm_core::connections::quick_connect::QuickConnection;
+use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::profiles::launch::{
     SavedProfileLaunch, SavedProfileLaunchError, SavedProfileSummary, load_saved_profile_launch,
     load_saved_profile_summaries,
@@ -115,6 +116,36 @@ impl Prototype {
         self.splits.open(new_id);
         self.refresh_panes(previous, window, cx);
         self.mark_workspace_dirty(cx);
+        Some(new_id)
+    }
+
+    /// Opens an ad-hoc SSH session from prepared options (such as a jump-host
+    /// hop) in a new tab, optionally opening its SFTP drawer immediately.
+    pub(in crate::app::window) fn open_ssh_connection(
+        &mut self,
+        options: PtyConnectionOptions,
+        open_sftp: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        self.tabs.next_id()?;
+        let previous = self.leave_overlay_pages(cx);
+        let saved_id = self.next_saved_id();
+        self.tabs.push(|id| {
+            self.factory.open_launch(
+                id,
+                TabLaunch::ssh_options(saved_id, options),
+                &self.ui.locale,
+                cx,
+            )
+        });
+        let new_id = self.tabs.active_id();
+        self.splits.open(new_id);
+        self.refresh_panes(previous, window, cx);
+        self.mark_workspace_dirty(cx);
+        if open_sftp && !self.sftp_drawer_open(cx) {
+            self.toggle_active_sftp(window, cx);
+        }
         Some(new_id)
     }
 }

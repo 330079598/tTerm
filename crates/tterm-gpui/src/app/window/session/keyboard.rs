@@ -144,6 +144,13 @@ impl Prototype {
             cx.stop_propagation();
             return;
         }
+        // An open jump-host route popover closes on Escape before the terminal
+        // sees the key.
+        if event.keystroke.key == "escape" && self.dismiss_jump_route_popover(window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         // An Escape that closed neither overlay falls through to the pane,
         // which keeps it while an IME composition is live.
         if is_system_quit(event) {
