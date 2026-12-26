@@ -29,9 +29,9 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{Escape, InputState};
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Entity, EntityInputHandler as _, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, Render, Size,
-    Styled, Subscription, Task, WeakEntity, Window, div, px,
+    App, AppContext as _, Bounds, ClickEvent, Context, Entity, EntityInputHandler as _,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement, Pixels,
+    Point, Render, Size, Styled, Subscription, Task, WeakEntity, Window, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
@@ -39,7 +39,7 @@ use tterm_terminal::search::{SearchCancellation, SearchOptions, SearchPosition, 
 use tterm_terminal::terminal::Terminal;
 use tterm_terminal_view::view::TerminalView;
 use tterm_terminal_view::view::search::SearchStaleListener;
-use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::input::{InputClearButton, InputOptions, input_with_clear};
 use tterm_ui::tokens::theme::Theme;
 
 use super::super::Prototype;
@@ -55,6 +55,7 @@ const COMPACT_BAR_WIDTH: f32 = 360.0;
 /// The debug selector of the bar and its controls.
 pub(in crate::app::window) const BAR_SELECTOR: &str = "terminal-search-bar";
 pub(in crate::app::window) const INPUT_SELECTOR: &str = "terminal-search-input";
+pub(in crate::app::window) const SEARCH_CLEAR_SELECTOR: &str = "terminal-search-clear";
 pub(in crate::app::window) const COUNT_SELECTOR: &str = "terminal-search-count";
 pub(in crate::app::window) const CASE_OPTION_SELECTOR: &str = "terminal-search-case";
 pub(in crate::app::window) const WORD_OPTION_SELECTOR: &str = "terminal-search-word";
@@ -264,6 +265,20 @@ impl SearchBar {
                 view.focus_handle().focus(window, cx);
             }
         });
+        cx.notify();
+    }
+
+    /// Empties the search field and drops the result and overlay, keeping focus.
+    fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.clone();
+        input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        self.cancel_scan();
+        self.query.clear();
+        self.clear_result(cx);
+        self.status = SearchStatus::Idle;
         cx.notify();
     }
 
@@ -489,6 +504,16 @@ impl Render for SearchBar {
                 .top(px(drag::BAR_DEFAULT_TOP))
                 .right(px(drag::BAR_DEFAULT_RIGHT)),
         };
+        let clear = (!self.input.read(cx).value().is_empty()).then(|| {
+            let aria_label = text(self.locale.read(cx), keys::TAB_CLEAR);
+            InputClearButton {
+                id: SEARCH_CLEAR_SELECTOR,
+                aria_label,
+                on_click: Box::new(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.clear_query(window, cx)),
+                ),
+            }
+        });
         let content = div()
             .flex()
             .items_center()
@@ -503,7 +528,7 @@ impl Render for SearchBar {
                     .w(px(if compact { 160.0 } else { 220.0 }))
                     .min_w(px(if compact { 120.0 } else { 180.0 }))
                     .flex_1()
-                    .child(input(
+                    .child(input_with_clear(
                         &self.input,
                         InputOptions {
                             theme: Some(self.theme),
@@ -512,6 +537,7 @@ impl Render for SearchBar {
                             size: gpui_kit::component::Size::Small,
                             ..InputOptions::default()
                         },
+                        clear,
                     )),
             );
         let mut content = self.render_controls(window, cx, content, compact);

@@ -11,7 +11,8 @@ use gpui_kit::component::input::Position;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, KeyDownEvent, MouseButton, Subscription, WeakEntity, Window, div, px,
+    App, ClickEvent, Context, Entity, KeyDownEvent, MouseButton, Subscription, WeakEntity, Window,
+    div, px,
 };
 use tterm_core::connections::launcher_query::{LauncherProfile, query_saved_connection_profiles};
 use tterm_core::connections::profile_recents::RecentProfile;
@@ -27,8 +28,8 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::profiles::launch::SavedProfileSummary;
 use tterm_core::profiles::types::SavedProfile;
 use tterm_core::workspace::local_shells::types::LocalShellChoice;
-use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{Prototype, ShellChoiceRow, ordered_shell_rows, recent};
@@ -492,6 +493,19 @@ impl Render for LauncherSearch {
                     })),
             );
         }
+        let clear = (!self.field.read(cx).value().is_empty()).then(|| {
+            let aria_label = recent::text(&locale, keys::TAB_CLEAR, cx);
+            SearchClearButton {
+                id: "launcher-search-clear",
+                aria_label,
+                on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.field.update(cx, |state, cx| {
+                        state.set_value("", window, cx);
+                        state.focus(window, cx);
+                    });
+                })),
+            }
+        });
         div()
             .absolute()
             .inset_0()
@@ -517,12 +531,13 @@ impl Render for LauncherSearch {
                     .bg(hsla(theme.colors.popover, 1.))
                     .text_color(hsla(theme.colors.popover_foreground, 1.))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(input(
+                    .child(search_input(
                         &self.field,
-                        InputOptions {
-                            theme: Some(theme),
-                            ..Default::default()
+                        SearchInputOptions {
+                            height: 34.0,
+                            ..SearchInputOptions::new(theme)
                         },
+                        clear,
                     ))
                     .child(ScrollContainer::with_vertical_scrollbar(
                         "launcher-search-results",

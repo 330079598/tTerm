@@ -1,10 +1,10 @@
 //! Searchable overflow menu for sessions already owned by the workspace.
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Subscription, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Hsla, MouseButton, Subscription, Window,
+    div, px,
 };
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::keys;
@@ -12,9 +12,9 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::workspace::remote_file_editor::connection_label;
 use tterm_core::workspace::tab::TabConnection;
 use tterm_core::workspace::tab_icons::ResolvedTabIcon;
-use tterm_ui::components::icons::{FILE_PEN, SETTINGS, WAYPOINTS, X, icon};
-use tterm_ui::components::input::{InputOptions, input};
+use tterm_ui::components::icons::{FILE_PEN, SETTINGS, WAYPOINTS, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::Colors;
@@ -458,42 +458,26 @@ impl Prototype {
                     })),
             );
         }
-        let clear = text(locale, keys::TAB_CLEAR);
-        let search = div()
-            .flex()
-            .items_center()
-            .child(div().flex_1().min_w_0().child(input(
-                &field,
-                InputOptions {
-                    theme: Some(theme),
-                    ..Default::default()
-                },
-            )))
-            .when(!query.is_empty(), |header| {
-                let tooltip_label = clear.clone();
-                header.child(
-                    div()
-                        .id("tab-picker-clear")
-                        .aria_label(clear.clone())
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(3.))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(hsla(colors.muted, 1.)))
-                        .tooltip(move |window, cx| {
-                            Tooltip::new(tooltip_label.clone()).build(window, cx)
-                        })
-                        .child(icon(X, hsla(colors.muted_foreground, 1.), 12.))
-                        .on_click(cx.listener(move |_, _, window, cx| {
-                            field.update(cx, |state, cx| {
-                                state.set_value("", window, cx);
-                                state.focus(window, cx);
-                            });
-                        })),
-                )
-            });
+        let clear_label = text(locale, keys::TAB_CLEAR);
+        let target = field.clone();
+        let clear = (!query.is_empty()).then(|| SearchClearButton {
+            id: "tab-picker-clear",
+            aria_label: clear_label,
+            on_click: Box::new(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                target.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                    state.focus(window, cx);
+                });
+            })),
+        });
+        let search = search_input(
+            &field,
+            SearchInputOptions {
+                height: 32.0,
+                ..SearchInputOptions::new(theme)
+            },
+            clear,
+        );
         let viewport = window.viewport_size().width;
         let width = (viewport * 0.7).min(px(320.));
         let left = (self.overflow.trigger_right() - width)
