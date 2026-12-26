@@ -7,16 +7,18 @@ use std::rc::Rc;
 use chrono::{Local, TimeZone};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, KeyDownEvent, Keystroke, MouseButton, TestAppContext,
-    VisualTestContext, Window, px,
+    AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, Keystroke, MouseButton,
+    TestAppContext, VisualTestContext, Window, px,
 };
 use serde_json::{Value, json};
 
 use super::panel::{
     COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLEAR_ALL_ID, COLLAPSED_TABS_CLEAR_CANCEL_ID,
     COLLAPSED_TABS_CLOSE_ID, COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_EMPTY_ID,
-    COLLAPSED_TABS_EMPTY_PINNED_ID, COLLAPSED_TABS_FILTER_ALL_ID, COLLAPSED_TABS_FILTER_PINNED_ID,
-    COLLAPSED_TABS_LIST_ID, COLLAPSED_TABS_PANEL_ID,
+    COLLAPSED_TABS_EMPTY_PINNED_ID, COLLAPSED_TABS_EMPTY_SEARCH_ID, COLLAPSED_TABS_FILTER_ALL_ID,
+    COLLAPSED_TABS_FILTER_PINNED_ID, COLLAPSED_TABS_LIST_ID, COLLAPSED_TABS_PANEL_ID,
+    COLLAPSED_TABS_SEARCH_CLEAR_ID, COLLAPSED_TABS_SEARCH_INPUT_ID,
+    COLLAPSED_TABS_SEARCH_TOGGLE_ID,
 };
 use super::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_PANES_PREFIX, COLLAPSED_GROUP_PIN_PREFIX,
@@ -355,6 +357,38 @@ impl<'a> Harness<'a> {
             prefer_character_input: false,
         };
         self.update(|view, window, cx| view.handle_key_down(&event, window, cx))
+    }
+
+    fn is_searching(&mut self) -> bool {
+        self.visual
+            .update(|_, cx| self.view.read(cx).is_searching())
+    }
+
+    fn search_query(&mut self) -> String {
+        self.visual
+            .update(|_, cx| self.view.read(cx).search_query().to_owned())
+    }
+
+    fn search_focused(&mut self) -> bool {
+        let view = self.view.clone();
+        self.visual.update(|window, cx| {
+            let view = view.read(cx);
+            let search = view.search.as_ref().expect("a search field is open");
+            search.input.read(cx).focus_handle(cx).is_focused(window)
+        })
+    }
+
+    fn set_search_value(&mut self, value: &str) {
+        let value = value.to_owned();
+        self.update(|view, window, cx| {
+            let input = view
+                .search
+                .as_ref()
+                .map(|search| search.input.clone())
+                .expect("a search field is open");
+            input.update(cx, |state, cx| state.replace_all(value, window, cx));
+        });
+        self.render();
     }
 
     fn set_rename_value(&mut self, value: &str) {
@@ -930,4 +964,293 @@ fn pinned_filter_shows_its_empty_state_when_nothing_is_pinned(cx: &mut TestAppCo
         harness.label(COLLAPSED_TABS_FILTER_ALL_ID).as_deref(),
         Some("All (1)")
     );
+}
+
+#[gpui_kit::test]
+fn the_search_toggle_opens_and_focuses_the_field_and_closes_it_again(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![single_set()]);
+    harness.open();
+    assert!(harness.shown(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    assert!(!harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+    assert!(!harness.is_searching());
+
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    assert!(harness.is_searching());
+    assert!(harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+    assert!(harness.search_focused(), "opening search focuses its field");
+    assert_eq!(harness.search_query(), "");
+
+    harness.set_search_value("work");
+    assert_eq!(harness.search_query(), "work");
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    assert!(!harness.is_searching());
+    assert!(!harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+    assert_eq!(harness.search_query(), "");
+
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    assert_eq!(
+        harness.search_query(),
+        "",
+        "reopening starts with an empty query"
+    );
+    assert!(harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+}
+
+#[gpui_kit::test]
+fn a_query_filters_sets_by_title_host_cwd_and_name_case_insensitively(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    let local = set(
+        "set-local",
+        3,
+        vec![group(
+            "group-local",
+            vec![local_tab("Alpha Editor", "/work/project")],
+            pane_shape(),
+        )],
+    );
+    let ssh = set(
+        "set-ssh",
+        2,
+        vec![group(
+            "group-ssh",
+            vec![ssh_tab("server", "deploy", "prod.example.com", 2222)],
+            pane_shape(),
+        )],
+    );
+    let mut named = set(
+        "set-named",
+        1,
+        vec![group(
+            "group-named",
+            vec![local_tab("misc", "/tmp")],
+            pane_shape(),
+        )],
+    );
+    named.name = Some("Ops Cluster".to_owned());
+    harness.sets(vec![local, ssh, named]);
+    harness.open();
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+
+    let local_row = format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-local");
+    let ssh_row = format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-ssh");
+    let named_row = format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-named");
+
+    harness.set_search_value("ALPHA");
+    assert!(harness.shown(&local_row));
+    assert!(!harness.shown(&ssh_row));
+    assert!(!harness.shown(&named_row));
+
+    harness.set_search_value("DePlOy");
+    assert!(!harness.shown(&local_row));
+    assert!(harness.shown(&ssh_row));
+    assert!(!harness.shown(&named_row));
+
+    harness.set_search_value("PROD.EXAMPLE.COM");
+    assert!(!harness.shown(&local_row));
+    assert!(harness.shown(&ssh_row));
+
+    harness.set_search_value("/WORK/PROJECT");
+    assert!(harness.shown(&local_row));
+    assert!(!harness.shown(&ssh_row));
+    assert!(!harness.shown(&named_row));
+
+    harness.set_search_value("ops cluster");
+    assert!(!harness.shown(&local_row));
+    assert!(!harness.shown(&ssh_row));
+    assert!(harness.shown(&named_row));
+}
+
+#[gpui_kit::test]
+fn clear_search_restores_every_set_and_keeps_search_open(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![
+        single_set(),
+        set(
+            "set-2",
+            2,
+            vec![group(
+                "group-2",
+                vec![local_tab("other", "/tmp")],
+                pane_shape(),
+            )],
+        ),
+    ]);
+    harness.open();
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    harness.set_search_value("work");
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-1")));
+    assert!(!harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-2")));
+    assert!(harness.shown(COLLAPSED_TABS_SEARCH_CLEAR_ID));
+
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_CLEAR_ID));
+    assert!(harness.is_searching(), "clearing keeps the search bar open");
+    assert!(harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+    assert_eq!(harness.search_query(), "");
+    assert!(!harness.shown(COLLAPSED_TABS_SEARCH_CLEAR_ID));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-1")));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-2")));
+}
+
+#[gpui_kit::test]
+fn searching_within_the_pinned_filter_only_shows_matching_pinned_sets(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![
+        pinned_set(set(
+            "set-pinned",
+            2,
+            vec![group(
+                "group-pinned",
+                vec![local_tab("alpha", "/work/alpha")],
+                pane_shape(),
+            )],
+        )),
+        set(
+            "set-plain",
+            1,
+            vec![group(
+                "group-plain",
+                vec![local_tab("alpha", "/work/plain")],
+                pane_shape(),
+            )],
+        ),
+    ]);
+    harness.open();
+    assert!(harness.click(COLLAPSED_TABS_FILTER_PINNED_ID));
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    harness.set_search_value("alpha");
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-pinned")));
+    assert!(
+        !harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-plain")),
+        "the pinned filter still excludes unpinned sets"
+    );
+
+    harness.set_search_value("plain");
+    assert!(
+        harness.shown(COLLAPSED_TABS_EMPTY_SEARCH_ID),
+        "an unpinned-only match is empty under the pinned filter"
+    );
+    assert!(!harness.shown(COLLAPSED_TABS_LIST_ID));
+}
+
+#[gpui_kit::test]
+fn an_unmatched_query_shows_the_empty_search_state(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![single_set()]);
+    harness.open();
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    harness.set_search_value("no-such-tab");
+    assert!(harness.shown(COLLAPSED_TABS_EMPTY_SEARCH_ID));
+    assert!(!harness.shown(COLLAPSED_TABS_LIST_ID));
+    assert!(!harness.shown(COLLAPSED_TABS_EMPTY_ID));
+
+    harness.set_search_value("");
+    assert!(!harness.shown(COLLAPSED_TABS_EMPTY_SEARCH_ID));
+    assert!(harness.shown(COLLAPSED_TABS_LIST_ID));
+}
+
+#[gpui_kit::test]
+fn partial_search_matches_hide_set_deletion_while_full_matches_keep_it(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    let partial = set(
+        "set-partial",
+        3,
+        vec![
+            group(
+                "group-alpha",
+                vec![local_tab("Alpha", "/work/alpha")],
+                pane_shape(),
+            ),
+            group(
+                "group-beta",
+                vec![local_tab("Beta", "/work/beta")],
+                pane_shape(),
+            ),
+        ],
+    );
+    let mut named = set(
+        "set-named",
+        2,
+        vec![
+            group(
+                "group-one",
+                vec![local_tab("one", "/work/one")],
+                pane_shape(),
+            ),
+            group(
+                "group-two",
+                vec![local_tab("two", "/work/two")],
+                pane_shape(),
+            ),
+        ],
+    );
+    named.name = Some("Whole Set".to_owned());
+    harness.sets(vec![partial, named]);
+    harness.open();
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    assert!(harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-partial")));
+    assert!(harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-named")));
+
+    harness.set_search_value("alpha");
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-alpha")));
+    assert!(
+        !harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-beta")),
+        "only the matching group is listed"
+    );
+    assert!(
+        !harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-partial")),
+        "a partially matching set cannot be deleted from the filtered list"
+    );
+    assert!(!harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-named")));
+
+    harness.set_search_value("whole");
+    assert!(harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-named")));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-one")));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-two")));
+    assert!(!harness.shown(&format!("{COLLAPSED_SET_DELETE_PREFIX}set-partial")));
+}
+
+#[gpui_kit::test]
+fn escape_closes_search_first_and_then_closes_the_panel(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![single_set()]);
+    harness.open();
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    harness.set_search_value("work");
+    assert!(harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+
+    assert!(harness.escape());
+    assert!(harness.is_open(), "the panel stays open");
+    assert!(
+        !harness.is_searching(),
+        "Escape closes the search bar first"
+    );
+    assert!(!harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+    assert_eq!(harness.search_query(), "");
+    assert_eq!(harness.log.closes.get(), 0);
+
+    assert!(harness.escape());
+    assert!(!harness.is_open(), "the second Escape closes the panel");
+    assert_eq!(harness.log.closes.get(), 1);
+}
+
+#[gpui_kit::test]
+fn closing_the_panel_clears_and_closes_search_for_the_next_open(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness.sets(vec![single_set()]);
+    harness.open();
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    harness.set_search_value("work");
+    assert!(harness.is_searching());
+
+    assert!(harness.click(COLLAPSED_TABS_CLOSE_ID));
+    assert!(!harness.is_open());
+    assert!(!harness.is_searching());
+    assert_eq!(harness.search_query(), "");
+
+    harness.open();
+    assert!(!harness.is_searching());
+    assert_eq!(harness.search_query(), "");
+    assert!(!harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+    assert!(harness.shown(&format!("{COLLAPSED_GROUP_RESTORE_PREFIX}group-1")));
 }

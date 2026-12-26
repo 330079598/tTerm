@@ -38,7 +38,9 @@ use crate::app::window::tabs::tab_context_menu::{TabMenuState, TabMenuTarget, ac
 use crate::app::window::tools::command_tools::COMMAND_LIBRARY_BUTTON_ID;
 use crate::collapsed_tabs::panel::{
     COLLAPSED_TABS_BACKDROP_ID, COLLAPSED_TABS_CLEAR_ALL_ID, COLLAPSED_TABS_CLEAR_CANCEL_ID,
-    COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_FILTER_PINNED_ID, COLLAPSED_TABS_PANEL_ID,
+    COLLAPSED_TABS_COLLAPSE_ALL_ID, COLLAPSED_TABS_EMPTY_SEARCH_ID,
+    COLLAPSED_TABS_FILTER_PINNED_ID, COLLAPSED_TABS_PANEL_ID, COLLAPSED_TABS_SEARCH_CLEAR_ID,
+    COLLAPSED_TABS_SEARCH_INPUT_ID, COLLAPSED_TABS_SEARCH_TOGGLE_ID,
 };
 use crate::collapsed_tabs::set_item::{
     COLLAPSED_GROUP_DELETE_PREFIX, COLLAPSED_GROUP_PIN_PREFIX, COLLAPSED_GROUP_RESTORE_PREFIX,
@@ -1605,4 +1607,89 @@ fn unpinning_one_tab_of_a_pinned_set_leaves_the_other_tabs_pinned(cx: &mut TestA
     let sets = harness.sets();
     assert_eq!(sets[0].groups.len(), 2);
     assert_eq!(harness.stored_sets(), sets);
+}
+
+#[gpui_kit::test]
+fn collapsed_tabs_search_filters_rows_blocks_shortcuts_and_escape_closes_it_first(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = harness(cx);
+    let active = harness.restorable_tab();
+    harness.write(active, "search-marker\r\n");
+    harness.update(|workspace, window, cx| workspace.collapse_tab(active, window, cx));
+    let set = harness.sets()[0].clone();
+    let group = set.groups[0].id.clone();
+    let row = format!("{COLLAPSED_GROUP_RESTORE_PREFIX}{group}");
+    let tabs_before = harness.tab_count();
+
+    assert!(harness.click(COLLAPSED_TABS_TRIGGER_ID));
+    assert!(harness.shown(COLLAPSED_TABS_PANEL_ID));
+    assert!(harness.shown(&row));
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_TOGGLE_ID));
+    assert!(harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+    assert!(harness.shown(&row));
+
+    // A workspace shortcut must not fire while the search field owns keys.
+    let new_tab = if cfg!(target_os = "macos") {
+        "cmd-t"
+    } else {
+        "ctrl-shift-t"
+    };
+    harness.visual.simulate_keystrokes(new_tab);
+    harness.visual.run_until_parked();
+    harness.render();
+    assert_eq!(
+        harness.tab_count(),
+        tabs_before,
+        "the new-tab chord must not fire behind the search field"
+    );
+
+    // Typing a query that matches nothing hides the rows and shows the empty
+    // search state.
+    harness.visual.simulate_keystrokes("z z z");
+    harness.visual.run_until_parked();
+    harness.render();
+    assert!(harness.shown(COLLAPSED_TABS_EMPTY_SEARCH_ID));
+    assert!(!harness.shown(&row));
+    assert_eq!(
+        harness.read(|workspace, cx| workspace
+            .ui
+            .collapsed_tabs
+            .view
+            .read(cx)
+            .search_query()
+            .to_owned()),
+        "zzz"
+    );
+
+    // Clearing restores every row while keeping the search bar open.
+    assert!(harness.click(COLLAPSED_TABS_SEARCH_CLEAR_ID));
+    assert!(harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+    assert!(harness.shown(&row));
+    assert!(!harness.shown(COLLAPSED_TABS_EMPTY_SEARCH_ID));
+    assert_eq!(
+        harness.read(|workspace, cx| workspace
+            .ui
+            .collapsed_tabs
+            .view
+            .read(cx)
+            .search_query()
+            .to_owned()),
+        ""
+    );
+
+    // Escape closes the search bar first and the panel on the next press.
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.run_until_parked();
+    harness.render();
+    assert!(harness.shown(COLLAPSED_TABS_PANEL_ID));
+    assert!(!harness.shown(COLLAPSED_TABS_SEARCH_INPUT_ID));
+
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.run_until_parked();
+    harness.render();
+    assert!(
+        !harness.shown(COLLAPSED_TABS_PANEL_ID),
+        "the second Escape closes the panel"
+    );
 }

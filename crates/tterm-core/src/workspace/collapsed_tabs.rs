@@ -361,6 +361,47 @@ pub fn filter_pinned_collapsed_sets(sets: &[CollapsedSet]) -> Vec<CollapsedSet> 
         .collect()
 }
 
+/// The sets filtered to items matching `query` (case-insensitive substring).
+///
+/// Matching a set's own name keeps the whole set; otherwise only the groups
+/// whose tab titles or destinations contain the query are kept. A blank
+/// query returns every set unchanged.
+pub fn filter_collapsed_sets_by_query(sets: &[CollapsedSet], query: &str) -> Vec<CollapsedSet> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return sets.to_vec();
+    }
+    sets.iter()
+        .filter_map(|set| {
+            if set
+                .name
+                .as_deref()
+                .is_some_and(|name| name.to_lowercase().contains(&needle))
+            {
+                return Some(set.clone());
+            }
+            let groups = set
+                .groups
+                .iter()
+                .filter(|group| {
+                    group.tabs.iter().any(|tab| {
+                        tab.title().to_lowercase().contains(&needle)
+                            || tab_detail(tab)
+                                .is_some_and(|detail| detail.to_lowercase().contains(&needle))
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if groups.is_empty() {
+                return None;
+            }
+            let mut next = set.clone();
+            next.groups = groups;
+            Some(next)
+        })
+        .collect()
+}
+
 /// When a set changed last, falling back to when it was collapsed.
 pub fn effective_updated_at(set: &CollapsedSet) -> i64 {
     set.updated_at.unwrap_or(set.collapsed_at)

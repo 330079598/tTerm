@@ -110,6 +110,17 @@ impl Prototype {
             }
             return;
         }
+        // The collapsed-tabs search field owns every key while it is open:
+        // Escape closes the search bar, and no other key may trigger a
+        // workspace shortcut behind the panel.
+        if self.collapsed_tabs_searching(cx) {
+            if event.keystroke.key == "escape" {
+                self.handle_collapsed_tabs_key(event, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         // The collapsed-tabs panel occludes the window while it is open, so
         // Escape disarms Clear All or closes it before any surface it covers
         // sees the key.

@@ -71,7 +71,7 @@ impl CollapsedTabsView {
         set: &CollapsedSet,
         last: bool,
         now: i64,
-        pinned_only_view: bool,
+        allow_delete: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let colors = self.theme.colors;
@@ -85,7 +85,7 @@ impl CollapsedTabsView {
                 this.border_b(px(1.0))
                     .border_color(hsla(colors.border, 1.0))
             })
-            .child(self.set_header(set, now, pinned_only_view, cx));
+            .child(self.set_header(set, now, allow_delete, cx));
         for group in &set.groups {
             section = section.child(self.group_row(set, group, &icons, cx));
         }
@@ -98,7 +98,7 @@ impl CollapsedTabsView {
         &self,
         set: &CollapsedSet,
         now: i64,
-        pinned_only_view: bool,
+        allow_delete: bool,
         cx: &Context<Self>,
     ) -> Div {
         if self
@@ -109,7 +109,6 @@ impl CollapsedTabsView {
             return self.rename_header(cx);
         }
         let colors = self.theme.colors;
-        let show_delete = !pinned_only_view || set.pinned;
         div()
             .flex()
             .items_center()
@@ -129,7 +128,7 @@ impl CollapsedTabsView {
             .child(self.pin_set_button(set, cx))
             .child(self.rename_set_button(set, cx))
             .child(self.restore_all_button(set, cx))
-            .when(show_delete, |header| {
+            .when(allow_delete, |header| {
                 header.child(self.delete_set_button(set, cx))
             })
     }

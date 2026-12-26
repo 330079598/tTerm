@@ -139,6 +139,11 @@ impl Prototype {
         self.ui.collapsed_tabs.view.read(cx).is_renaming()
     }
 
+    /// Whether the panel has its inline search field open.
+    pub(in crate::app::window) fn collapsed_tabs_searching(&self, cx: &App) -> bool {
+        self.ui.collapsed_tabs.view.read(cx).is_searching()
+    }
+
     /// Offers one key to the open collapsed-tabs panel.
     pub(in crate::app::window) fn handle_collapsed_tabs_key(
         &mut self,

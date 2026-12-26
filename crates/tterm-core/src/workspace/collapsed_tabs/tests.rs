@@ -822,3 +822,156 @@ fn parsing_reads_an_optional_group_pin_flag_and_keeps_the_legacy_shape() {
     assert!(serialized[0]["groups"][0].get("pinned").is_none());
     assert_eq!(serialized[0]["groups"][1]["pinned"], true);
 }
+
+fn closed_tab(value: Value) -> ClosedTab {
+    ClosedTab::from_map(
+        value
+            .as_object()
+            .cloned()
+            .expect("the fixture is an object"),
+    )
+}
+
+fn group_of_tabs(
+    id: &str,
+    tabs: Vec<ClosedTab>,
+    shape: LayoutShape,
+    active: usize,
+) -> CollapsedGroup {
+    let len = tabs.len();
+    CollapsedGroup {
+        id: id.to_owned(),
+        tabs,
+        content_keys: vec![None; len],
+        shape,
+        active_index: active,
+        pinned: false,
+    }
+}
+
+fn named(mut value: CollapsedSet, name: &str) -> CollapsedSet {
+    value.name = Some(name.to_owned());
+    value
+}
+
+#[test]
+fn filtering_by_query_returns_sets_unchanged_for_a_blank_query() {
+    let sets = vec![
+        named(set("a", &["alpha", "beta"]), "Release"),
+        set("b", &["gamma"]),
+    ];
+    assert_eq!(filter_collapsed_sets_by_query(&sets, ""), sets);
+    assert_eq!(filter_collapsed_sets_by_query(&sets, "   \t\n"), sets);
+}
+
+#[test]
+fn filtering_by_query_matches_tab_titles_case_insensitively() {
+    let sets = vec![set("a", &["Alpha", "Beta"]), set("b", &["Gamma"])];
+    let filtered = filter_collapsed_sets_by_query(&sets, "aLpHa");
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].id, "a");
+    assert_eq!(
+        filtered[0]
+            .groups
+            .iter()
+            .map(|group| group.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Alpha"]
+    );
+}
+
+#[test]
+fn filtering_by_query_keeps_every_group_when_a_set_name_matches() {
+    let sets = vec![
+        named(set("a", &["alpha", "beta"]), "Production Cluster"),
+        set("b", &["release"]),
+    ];
+    let filtered = filter_collapsed_sets_by_query(&sets, "CLUSTER");
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].id, "a");
+    assert_eq!(filtered[0].groups.len(), 2);
+    assert_eq!(filtered[0].groups, sets[0].groups);
+}
+
+#[test]
+fn filtering_by_query_matches_ssh_and_local_destinations() {
+    let ssh = closed_tab(json!({
+        "title": "prod",
+        "type": "ssh",
+        "connection": { "host": "example.com", "username": "deploy", "port": 2222 }
+    }));
+    let local = closed_tab(json!({
+        "title": "shell",
+        "type": "terminal",
+        "connection": { "cwd": "/work/project" }
+    }));
+    let sets = vec![CollapsedSet {
+        id: "s".to_owned(),
+        collapsed_at: 1,
+        groups: vec![
+            group_of_tabs("remote", vec![ssh], LayoutShape::Pane, 0),
+            group_of_tabs("local", vec![local], LayoutShape::Pane, 0),
+        ],
+        pinned: false,
+        name: None,
+        updated_at: None,
+    }];
+
+    let by_user_host = filter_collapsed_sets_by_query(&sets, "DEPLOY@example.com");
+    assert_eq!(by_user_host.len(), 1);
+    assert_eq!(
+        by_user_host[0]
+            .groups
+            .iter()
+            .map(|group| group.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["remote"]
+    );
+
+    let by_port = filter_collapsed_sets_by_query(&sets, "2222");
+    assert_eq!(by_port.len(), 1);
+    assert_eq!(by_port[0].groups.len(), 1);
+    assert_eq!(by_port[0].groups[0].id, "remote");
+
+    let by_cwd = filter_collapsed_sets_by_query(&sets, "WORK/PROJECT");
+    assert_eq!(by_cwd.len(), 1);
+    assert_eq!(by_cwd[0].groups.len(), 1);
+    assert_eq!(by_cwd[0].groups[0].id, "local");
+}
+
+#[test]
+fn filtering_by_query_matches_a_non_active_pane_of_a_split_group() {
+    let first = closed_tab(json!({
+        "title": "build",
+        "type": "terminal",
+        "connection": { "cwd": "/tmp" }
+    }));
+    let second = closed_tab(json!({
+        "title": "logs",
+        "type": "terminal",
+        "connection": { "cwd": "/var/log" }
+    }));
+    let split_shape = LayoutShape::Split {
+        orientation: SplitOrientation::Horizontal,
+        children: vec![LayoutShape::Pane, LayoutShape::Pane],
+        sizes: vec![0.5, 0.5],
+    };
+    let sets = vec![CollapsedSet {
+        id: "s".to_owned(),
+        collapsed_at: 1,
+        groups: vec![group_of_tabs("split", vec![first, second], split_shape, 0)],
+        pinned: false,
+        name: None,
+        updated_at: None,
+    }];
+    let filtered = filter_collapsed_sets_by_query(&sets, "LOG");
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].groups.len(), 1);
+    assert_eq!(filtered[0].groups[0].active_index, 0);
+}
+
+#[test]
+fn filtering_by_query_returns_nothing_when_no_item_matches() {
+    let sets = vec![named(set("a", &["alpha"]), "Release"), set("b", &["beta"])];
+    assert!(filter_collapsed_sets_by_query(&sets, "missing").is_empty());
+}

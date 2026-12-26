@@ -8,18 +8,20 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, MouseButton, Role, Stateful, StatefulInteractiveElement,
-    TestSupportExt as _, Window, div, px,
+    AnyElement, ClickEvent, Context, Div, Focusable as _, FontWeight, MouseButton, Role, Stateful,
+    StatefulInteractiveElement, TestSupportExt as _, Window, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::workspace::collapsed_tabs::{
     CollapsedSet, count_collapsed_groups, count_pinned_collapsed_groups,
-    filter_pinned_collapsed_sets, has_pinned_collapsed_items, has_unpinned_collapsed_sets,
+    filter_collapsed_sets_by_query, filter_pinned_collapsed_sets, has_pinned_collapsed_items,
+    has_unpinned_collapsed_sets,
 };
 use tterm_ui::components::card::card;
-use tterm_ui::components::icons::{STAR, X, icon};
+use tterm_ui::components::icons::{SEARCH, STAR, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::{COLLAPSED_TABS_ICON, CollapsedTabsFilter, CollapsedTabsView};
@@ -48,6 +50,14 @@ pub const COLLAPSED_TABS_FILTER_PINNED_ID: &str = "collapsed-tabs-filter-pinned"
 pub const COLLAPSED_TABS_EMPTY_ID: &str = "collapsed-tabs-empty";
 /// The empty state shown while no pinned item exists.
 pub const COLLAPSED_TABS_EMPTY_PINNED_ID: &str = "collapsed-tabs-empty-pinned";
+/// The button that opens and closes the inline search bar.
+pub const COLLAPSED_TABS_SEARCH_TOGGLE_ID: &str = "collapsed-tabs-search-toggle";
+/// The inline search input, for the selector tests.
+pub const COLLAPSED_TABS_SEARCH_INPUT_ID: &str = "collapsed-tabs-search-input";
+/// The clear button inside the inline search bar.
+pub const COLLAPSED_TABS_SEARCH_CLEAR_ID: &str = "collapsed-tabs-search-clear";
+/// The empty state shown while a search query matches nothing.
+pub const COLLAPSED_TABS_EMPTY_SEARCH_ID: &str = "collapsed-tabs-empty-search";
 
 /// The widest the panel may be, matching the WebView's `PANEL_WIDTH`.
 const PANEL_WIDTH: f32 = 380.0;
@@ -95,7 +105,7 @@ impl CollapsedTabsView {
             .top(px(PANEL_TOP))
             .right(px(PANEL_MARGIN))
             .w(px(panel_width))
-            .child(self.panel_card(viewport_height, cx));
+            .child(self.panel_card(viewport_height, window, cx));
         Some(
             div()
                 .id(COLLAPSED_TABS_OVERLAY_ID)
@@ -110,7 +120,7 @@ impl CollapsedTabsView {
     }
 
     /// The panel card: its header and the scrolling set list.
-    fn panel_card(&self, viewport_height: f32, cx: &Context<Self>) -> AnyElement {
+    fn panel_card(&self, viewport_height: f32, window: &Window, cx: &Context<Self>) -> AnyElement {
         let max_height = (viewport_height * PANEL_MAX_HEIGHT_SHARE).min(PANEL_MAX_HEIGHT_CAP);
         card(self.theme)
             .id(COLLAPSED_TABS_PANEL_ID)
@@ -123,7 +133,7 @@ impl CollapsedTabsView {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.panel_header(cx))
-            .child(self.panel_body(viewport_height, cx))
+            .child(self.panel_body(viewport_height, window, cx))
             .into_any_element()
     }
 
@@ -323,9 +333,9 @@ impl CollapsedTabsView {
             .child(icon(X, hsla(colors.foreground, 1.0), 12.0))
     }
 
-    /// The body under the header: the filter tabs and the empty state or
-    /// scrolling sets.
-    fn panel_body(&self, viewport_height: f32, cx: &Context<Self>) -> Div {
+    /// The body under the header: the filter tabs, the inline search bar and
+    /// the empty state or scrolling sets.
+    fn panel_body(&self, viewport_height: f32, window: &Window, cx: &Context<Self>) -> Div {
         let colors = self.theme.colors;
         let body = div()
             .flex()
@@ -333,23 +343,72 @@ impl CollapsedTabsView {
             .min_h(px(0.0))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .child(self.filter_bar(cx));
-        let max_height =
+            .child(self.filter_bar(cx))
+            .children(self.search_row(window, cx));
+        let mut max_height =
             (viewport_height * PANEL_MAX_HEIGHT_SHARE).clamp(LIST_MIN_HEIGHT, LIST_MAX_HEIGHT_CAP);
-        if self.filter == CollapsedTabsFilter::Pinned {
+        if self.search.is_some() {
+            max_height = (max_height - 41.0).max(140.0);
+        }
+        let (base, pinned_only) = if self.filter == CollapsedTabsFilter::Pinned {
             let pinned = filter_pinned_collapsed_sets(&self.sets);
             if pinned.is_empty() {
                 return body.child(self.empty_pinned_state(cx));
             }
-            return body.child(self.set_list(&pinned, true, max_height, cx));
+            (pinned, true)
+        } else {
+            if self.sets.is_empty() {
+                return body.child(self.empty_state(cx));
+            }
+            (self.sets.clone(), false)
+        };
+        if !self.search_query().trim().is_empty() {
+            let filtered = filter_collapsed_sets_by_query(&base, self.search_query());
+            if filtered.is_empty() {
+                return body.child(self.empty_search_state(cx));
+            }
+            return body.child(self.set_list(&filtered, pinned_only, max_height, cx));
         }
-        if self.sets.is_empty() {
-            return body.child(self.empty_state(cx));
-        }
-        body.child(self.set_list(&self.sets, false, max_height, cx))
+        body.child(self.set_list(&base, pinned_only, max_height, cx))
     }
 
-    /// The compact All / Pinned segmented filter bar at the top of the body.
+    /// The inline search bar shown under the filter tabs while searching.
+    fn search_row(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
+        let search = self.search.as_ref()?;
+        let colors = self.theme.colors;
+        let focused = search.input.read(cx).focus_handle(cx).is_focused(window);
+        let clear = (!search.query.is_empty()).then(|| SearchClearButton {
+            id: COLLAPSED_TABS_SEARCH_CLEAR_ID,
+            aria_label: self.text(cx, keys::TAB_CLEAR),
+            on_click: Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.clear_search(window, cx);
+            })),
+        });
+        let field = search_input(
+            &search.input,
+            SearchInputOptions {
+                height: 28.0,
+                icon_size: 12.0,
+                padding_x: 8.0,
+                focused,
+                input_id: Some(COLLAPSED_TABS_SEARCH_INPUT_ID),
+                aria_label: Some(self.text(cx, keys::collapsed_tabs::SEARCH)),
+                ..SearchInputOptions::new(self.theme)
+            },
+            clear,
+        );
+        Some(
+            div()
+                .px(px(12.0))
+                .py(px(6.0))
+                .border_b(px(1.0))
+                .border_color(hsla(colors.border, 1.0))
+                .child(field),
+        )
+    }
+
+    /// The compact All / Pinned segmented filter bar at the top of the body,
+    /// with the search toggle at its right edge.
     fn filter_bar(&self, cx: &Context<Self>) -> Div {
         let colors = self.theme.colors;
         let all_count = count_collapsed_groups(&self.sets);
@@ -365,27 +424,66 @@ impl CollapsedTabsView {
         div()
             .flex()
             .items_center()
+            .justify_between()
             .gap(px(4.0))
             .px(px(12.0))
             .py(px(6.0))
             .border_b(px(1.0))
             .border_color(hsla(colors.border, 1.0))
-            .child(self.filter_button(
-                COLLAPSED_TABS_FILTER_ALL_ID,
-                all_label,
-                self.filter == CollapsedTabsFilter::All,
-                false,
-                CollapsedTabsFilter::All,
-                cx,
-            ))
-            .child(self.filter_button(
-                COLLAPSED_TABS_FILTER_PINNED_ID,
-                pinned_label,
-                self.filter == CollapsedTabsFilter::Pinned,
-                true,
-                CollapsedTabsFilter::Pinned,
-                cx,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(self.filter_button(
+                        COLLAPSED_TABS_FILTER_ALL_ID,
+                        all_label,
+                        self.filter == CollapsedTabsFilter::All,
+                        false,
+                        CollapsedTabsFilter::All,
+                        cx,
+                    ))
+                    .child(self.filter_button(
+                        COLLAPSED_TABS_FILTER_PINNED_ID,
+                        pinned_label,
+                        self.filter == CollapsedTabsFilter::Pinned,
+                        true,
+                        CollapsedTabsFilter::Pinned,
+                        cx,
+                    )),
+            )
+            .child(self.search_toggle_button(cx))
+    }
+
+    /// The icon button that shows or hides the inline search bar.
+    fn search_toggle_button(&self, cx: &Context<Self>) -> impl IntoElement {
+        let colors = self.theme.colors;
+        let label = self.text(cx, keys::collapsed_tabs::SEARCH);
+        let tooltip = label.clone();
+        let active = self.search.is_some();
+        let icon_color = if active {
+            colors.foreground
+        } else {
+            colors.muted_foreground
+        };
+        div()
+            .id(COLLAPSED_TABS_SEARCH_TOGGLE_ID)
+            .debug_selector(|| COLLAPSED_TABS_SEARCH_TOGGLE_ID.to_string())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(ICON_BUTTON_SIZE))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label)
+            .when(active, |button| button.bg(hsla(colors.muted, 1.0)))
+            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
+            .child(icon(SEARCH, hsla(icon_color, 1.0), 12.0))
+            .test_support()
     }
 
     /// One segmented filter tab.
@@ -449,7 +547,14 @@ impl CollapsedTabsView {
         let now = chrono::Utc::now().timestamp_millis();
         let last = sets.len().saturating_sub(1);
         for (index, set) in sets.iter().enumerate() {
-            list = list.child(self.set_item_element(set, index == last, now, pinned_only_view, cx));
+            let original_group_count = self
+                .sets
+                .iter()
+                .find(|original| original.id == set.id)
+                .map(|original| original.groups.len());
+            let is_partial = original_group_count.is_some_and(|count| set.groups.len() < count);
+            let allow_delete = (!pinned_only_view || set.pinned) && !is_partial;
+            list = list.child(self.set_item_element(set, index == last, now, allow_delete, cx));
         }
         ScrollContainer::with_tracked_vertical_scrollbar(
             "collapsed-tabs-list-scroll",
@@ -474,6 +579,16 @@ impl CollapsedTabsView {
             COLLAPSED_TABS_EMPTY_PINNED_ID,
             keys::collapsed_tabs::EMPTY_PINNED,
             keys::collapsed_tabs::EMPTY_PINNED_DESCRIPTION,
+            cx,
+        )
+    }
+
+    /// The muted note shown while a search query matches no set.
+    fn empty_search_state(&self, cx: &Context<Self>) -> Stateful<Div> {
+        self.empty_state_with(
+            COLLAPSED_TABS_EMPTY_SEARCH_ID,
+            keys::collapsed_tabs::EMPTY_SEARCH,
+            keys::collapsed_tabs::EMPTY_SEARCH_DESCRIPTION,
             cx,
         )
     }

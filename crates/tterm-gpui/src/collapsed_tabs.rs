@@ -10,9 +10,11 @@
 use std::rc::Rc;
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FocusHandle, Render, ScrollHandle, Window, div};
+use gpui_kit::{
+    App, Context, Entity, FocusHandle, Render, ScrollHandle, Subscription, Window, div,
+};
 use tterm_core::config::tab_icons::TabIconConfig;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
@@ -99,6 +101,14 @@ pub(super) struct RenamingSet {
     restore_focus: Option<FocusHandle>,
 }
 
+/// The inline search field at the top of the panel and its last query.
+pub(super) struct SearchState {
+    pub(super) input: Entity<InputState>,
+    pub(super) query: String,
+    restore_focus: Option<FocusHandle>,
+    _subscription: Subscription,
+}
+
 /// The title-bar collapsed-tabs button and its floating panel.
 pub struct CollapsedTabsView {
     /// The sets of tabs put away, newest first as the core lists them.
@@ -123,6 +133,8 @@ pub struct CollapsedTabsView {
     pub(super) confirm_clear: bool,
     /// The set being renamed inline, if any.
     pub(super) renaming: Option<RenamingSet>,
+    /// The inline search field while the search bar is open.
+    pub(super) search: Option<SearchState>,
 }
 
 impl CollapsedTabsView {
@@ -146,6 +158,7 @@ impl CollapsedTabsView {
             filter: CollapsedTabsFilter::default(),
             confirm_clear: false,
             renaming: None,
+            search: None,
         }
     }
 
@@ -215,6 +228,18 @@ impl CollapsedTabsView {
         self.open
     }
 
+    /// Whether the panel's inline search bar is open.
+    pub fn is_searching(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// The query currently typed into the inline search bar.
+    pub fn search_query(&self) -> &str {
+        self.search
+            .as_ref()
+            .map_or("", |search| search.query.as_str())
+    }
+
     /// Opens or closes the panel.
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open {
@@ -233,6 +258,7 @@ impl CollapsedTabsView {
         self.open = false;
         self.confirm_clear = false;
         self.renaming = None;
+        self.search = None;
         cx.notify();
         if let Some(hook) = self.hooks.on_close.clone() {
             hook(window, cx);
@@ -242,6 +268,76 @@ impl CollapsedTabsView {
     /// Whether one set has its inline rename field open.
     pub fn is_renaming(&self) -> bool {
         self.renaming.is_some()
+    }
+
+    /// Opens the inline search bar, or closes it when it is already open.
+    pub fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.is_some() {
+            self.close_search(window, cx);
+            return;
+        }
+        self.open_search(window, cx);
+    }
+
+    /// Opens the inline search bar and focuses its field.
+    pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(search) = self.search.as_ref() {
+            let input = search.input.clone();
+            input.update(cx, |state, cx| state.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        self.renaming = None;
+        self.confirm_clear = false;
+        let restore_focus = window.focused(cx);
+        let placeholder = self.text(cx, keys::collapsed_tabs::SEARCH_PLACEHOLDER);
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let subscription =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, field, event, _window, cx| match event {
+                    InputEvent::Change => {
+                        if let Some(search) = this.search.as_mut() {
+                            search.query = field.read(cx).value().to_string();
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                    _ => {}
+                },
+            );
+        input.update(cx, |state, cx| state.focus(window, cx));
+        self.search = Some(SearchState {
+            input,
+            query: String::new(),
+            restore_focus,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    /// Clears the inline search query while keeping the search bar open.
+    pub fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        search.input.update(cx, |state, cx| {
+            state.set_value("", window, cx);
+            state.focus(window, cx);
+        });
+        search.query.clear();
+        cx.notify();
+    }
+
+    /// Closes the inline search bar and restores the focus it took.
+    pub fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(search) = self.search.take() {
+            if let Some(focus) = search.restore_focus {
+                focus.focus(window, cx);
+            }
+            cx.notify();
+        }
     }
 
     /// Whether Clear All is waiting for its second confirmation click.
@@ -289,8 +385,8 @@ impl CollapsedTabsView {
         }
     }
 
-    /// Handles Escape: it cancels a rename, disarms Clear All, or closes the
-    /// panel in that order.
+    /// Handles Escape: it cancels a rename, disarms Clear All, closes the
+    /// search bar, or closes the panel in that order.
     pub fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.open {
             return false;
@@ -301,6 +397,10 @@ impl CollapsedTabsView {
         }
         if self.confirm_clear {
             self.disarm_clear(cx);
+            return true;
+        }
+        if self.search.is_some() {
+            self.close_search(window, cx);
             return true;
         }
         self.close(window, cx);
