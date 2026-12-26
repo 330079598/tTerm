@@ -426,7 +426,7 @@ impl LocalShellsSetting {
                                     BROWSE_ID,
                                     browse.clone(),
                                     Variant::Outline,
-                                    ButtonSize::Sm,
+                                    ButtonSize::Default,
                                     browse_state,
                                     theme,
                                 )

@@ -357,6 +357,8 @@ impl TabAppearanceSetting {
                 InputOptions {
                     disabled: self.saving,
                     theme: Some(self.theme),
+                    size: gpui_kit::component::Size::Small,
+                    height: 32.0,
                     ..InputOptions::default()
                 },
             )

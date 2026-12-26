@@ -20,6 +20,7 @@ use tterm_core::serial::hex::{ParsedHex, line_ending_bytes, parse_hex_bytes};
 use tterm_core::serial::history::SerialSendMode;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::LIST_CHECKS;
+use tterm_ui::components::input::caret::caret_overlay;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::actions::SerialRequest;
@@ -547,14 +548,20 @@ impl SerialTabBar {
             .bg(hsla(colors.background, 0.8))
             .on_click(cx.listener(|bar, _, window, cx| bar.focus_send_input(window, cx)))
             .child(
-                div().min_w_0().flex_1().font_family("monospace").child(
-                    Input::new(input)
-                        .appearance(false)
-                        .bordered(false)
-                        .focus_bordered(false)
-                        .text_size(px(11.0))
-                        .text_color(hsla(colors.foreground, 1.0)),
-                ),
+                div()
+                    .relative()
+                    .min_w_0()
+                    .flex_1()
+                    .font_family("monospace")
+                    .child(
+                        Input::new(input)
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false)
+                            .text_size(px(11.0))
+                            .text_color(hsla(colors.foreground, 1.0)),
+                    )
+                    .child(caret_overlay(input, self.theme, false)),
             )
             .into_any_element()
     }
@@ -635,14 +642,19 @@ impl SerialTabBar {
                     .bg(hsla(colors.background, 0.8))
                     .when(!self.state.repeat, |field| field.opacity(0.5))
                     .child(
-                        div().min_w_0().flex_1().child(
-                            Input::new(input)
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                .text_size(px(11.0))
-                                .text_color(hsla(colors.foreground, 1.0)),
-                        ),
+                        div()
+                            .relative()
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                Input::new(input)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .focus_bordered(false)
+                                    .text_size(px(11.0))
+                                    .text_color(hsla(colors.foreground, 1.0)),
+                            )
+                            .child(caret_overlay(input, self.theme, false)),
                     ),
             )
             .child(

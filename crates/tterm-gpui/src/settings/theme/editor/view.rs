@@ -145,6 +145,7 @@ impl ThemeEditor {
             .justify_center()
             .rounded(px(PANEL_RADIUS))
             .cursor_pointer()
+            .hover(move |style| style.bg(hsla(colors.accent, 0.7)))
             .role(Role::Button)
             .aria_label(label)
             .child(icon(X, hsla(colors.muted_foreground, 1.0), CLOSE_GLYPH))
