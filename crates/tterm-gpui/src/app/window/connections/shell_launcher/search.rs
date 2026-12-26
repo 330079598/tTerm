@@ -527,6 +527,8 @@ impl Render for LauncherSearch {
                     .max_h(px(460.))
                     .p_2()
                     .rounded_md()
+                    .border_1()
+                    .border_color(hsla(theme.colors.border, 1.))
                     .shadow_lg()
                     .bg(hsla(theme.colors.popover, 1.))
                     .text_color(hsla(theme.colors.popover_foreground, 1.))

@@ -133,7 +133,11 @@ fn notice_banner(
         .border(px(1.0))
         .border_color(hsla(colors.success, 0.5))
         .bg(hsla(colors.success, 0.1))
-        .text_color(hsla(colors.success_foreground, 1.0))
+        .text_color(tterm_ui::tinted_status_foreground(
+            theme,
+            colors.success,
+            colors.success_foreground,
+        ))
         .child(details)
         .child(action_button(
             theme,

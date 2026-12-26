@@ -128,7 +128,11 @@ fn selection_bar(
             .flex()
             .items_center()
             .gap(px(6.0))
-            .child(icon(TRASH_2, hsla(colors.primary_foreground, 1.0), 14.0))
+            .child(icon(
+                TRASH_2,
+                hsla(colors.destructive_foreground, 1.0),
+                14.0,
+            ))
             .child(delete_label),
     );
     if !busy {

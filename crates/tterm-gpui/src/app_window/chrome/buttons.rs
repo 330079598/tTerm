@@ -150,6 +150,7 @@ fn button(
         .flex()
         .items_center()
         .justify_center()
+        .group("window-control")
         .hover(move |style| style.bg(hover))
         .aria_label(label.clone())
         .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx));
@@ -163,12 +164,17 @@ fn button(
         element = element.on_click(move |_, window, cx| handler(action, window, cx));
     }
 
-    element.child(
-        svg()
-            .data(icon(control, maximized))
-            .size(px(16.0))
-            .text_color(icon_color(theme, close)),
-    )
+    let glyph = svg()
+        .data(icon(control, maximized))
+        .size(px(16.0))
+        .text_color(icon_color(theme, close));
+    element.child(if close {
+        glyph.group_hover("window-control", |style| {
+            style.text_color(gpui_kit::white())
+        })
+    } else {
+        glyph
+    })
 }
 
 fn icon_color(theme: Theme, close: bool) -> Hsla {

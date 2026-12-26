@@ -157,7 +157,11 @@ impl DataMigrationSetting {
                     .border_color(hsla(colors.success, 0.5))
                     .bg(hsla(colors.success, 0.1))
                     .text_size(px(12.0))
-                    .text_color(hsla(colors.success_foreground, 1.0))
+                    .text_color(tterm_ui::tinted_status_foreground(
+                        self.theme,
+                        colors.success,
+                        colors.success_foreground,
+                    ))
                     .child(notice.clone()),
             );
         }

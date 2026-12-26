@@ -56,7 +56,8 @@ impl Render for CommandComposerView {
             .bg(hsla(
                 colors.titlebar,
                 titlebar_alpha(self.window_blur, self.window_opacity_percent),
-            ));
+            ))
+            .text_color(hsla(colors.foreground, 1.0));
         if let Some(run) = run_progress::render(self, cx) {
             bar = bar.child(run);
         }
@@ -340,6 +341,7 @@ impl CommandComposerView {
             .border(px(1.0))
             .border_color(hsla(colors.border, 1.0))
             .bg(hsla(colors.muted, 0.4))
+            .text_color(hsla(colors.foreground, 1.0))
             .child(
                 div()
                     .text_size(px(12.0))

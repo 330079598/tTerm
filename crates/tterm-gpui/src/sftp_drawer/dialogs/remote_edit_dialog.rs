@@ -414,7 +414,11 @@ fn close_guard(view: &SftpDrawerView, cx: &mut Context<SftpDrawerView>) -> State
                     div()
                         .text_size(px(12.0))
                         .font_weight(FontWeight(600.0))
-                        .text_color(hsla(colors.warning_foreground, 1.0))
+                        .text_color(tterm_ui::tinted_status_foreground(
+                            theme,
+                            colors.warning,
+                            colors.warning_foreground,
+                        ))
                         .child(title),
                 )
                 .child(

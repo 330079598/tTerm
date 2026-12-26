@@ -141,6 +141,7 @@ impl CommandLibraryView {
             .border(px(1.0))
             .border_color(hsla(theme.colors.border, 1.0))
             .bg(hsla(theme.colors.background, 1.0))
+            .text_color(hsla(theme.colors.foreground, 1.0))
             .child(header)
             .child(body);
         dialog::modal_with_card(
