@@ -15,6 +15,7 @@ mod keyframes;
 mod paint;
 pub mod password_input;
 pub mod scrollbar;
+pub mod search_input;
 pub mod select;
 pub mod settings_layout;
 pub mod slider;
