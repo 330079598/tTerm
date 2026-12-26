@@ -660,6 +660,7 @@ impl Render for Prototype {
         self.sync_caps_lock_notice(window, cx);
         self.sync_window_appearance(window, cx);
         self.observe_theme(window, cx);
+        self.install_drag_guard(window, cx);
         self.subscribe_settings_page(window, cx);
         self.sync_layout_template_target(cx);
         self.sync_broadcast_tabs(cx);
@@ -703,6 +704,7 @@ impl Render for Prototype {
             .on_modifiers_changed(cx.listener(Self::password_prompt_modifiers_changed))
             .size_full()
             .relative()
+            .child(self.drag_pointer_guard(cx))
             .child(self.styled_frame(titlebar, content, surface))
             .children(self.workspace_overlays(window, cx))
             .children(self.log_library_overlay())

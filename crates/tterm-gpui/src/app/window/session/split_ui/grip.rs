@@ -18,7 +18,7 @@ use tterm_ui::tokens::theme::Theme;
 
 use super::super::super::Prototype;
 use super::super::split_state::Edge;
-use crate::app::window::tabs::drag::PaneDrag;
+use crate::app::window::tabs::drag::{PaneDrag, cancel_stale_drag_start};
 use crate::app::window::tabs::tab_close_guard::CloseKind;
 
 /// The band a split card's grip reserves above the pane content.
@@ -56,10 +56,14 @@ const BAR_HOVER_ALPHA: f32 = 0.82;
 /// A small view that follows the pointer while a pane is being dragged.
 struct GripDragPreview {
     theme: Theme,
+    hidden: bool,
 }
 
 impl Render for GripDragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if self.hidden {
+            return div();
+        }
         div()
             .w(px(BAR_WIDTH))
             .h(px(BAR_HEIGHT))
@@ -200,6 +204,9 @@ impl Prototype {
         let owner = cx.entity_id();
         let pane_gesture = self.drag_layout.pane_gesture.clone();
         let tab_gesture = self.drag_layout.gesture.clone();
+        let left_pressed = self.drag_layout.left_button_pressed.clone();
+        let press_generation = self.drag_layout.press_generation.clone();
+        let armed_press = self.drag_layout.armed_press.clone();
 
         let mut root = div()
             .id(("workspace-pane-grip-root", tab_id))
@@ -234,6 +241,7 @@ impl Prototype {
                 cx.listener(move |this, _, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
+                    this.drag_layout.arm_current_press();
                     this.focus_pane_from_grip(tab_id, window, cx);
                 }),
             )
@@ -242,12 +250,25 @@ impl Prototype {
                 this.drag_layout.grip_pinned.set(Some(tab_id));
                 cx.notify();
             }))
-            .on_drag(PaneDrag { owner, id: tab_id }, move |drag, _, _, cx| {
-                pane_gesture.set(Some(drag.id));
-                tab_gesture.set(None);
-                cx.notify(owner);
-                cx.new(|_| GripDragPreview { theme })
-            });
+            .on_drag(
+                PaneDrag { owner, id: tab_id },
+                move |drag, _, window, cx| {
+                    if !left_pressed.get() || armed_press.get() != Some(press_generation.get()) {
+                        cancel_stale_drag_start(window, cx);
+                        return cx.new(|_| GripDragPreview {
+                            theme,
+                            hidden: true,
+                        });
+                    }
+                    pane_gesture.set(Some(drag.id));
+                    tab_gesture.set(None);
+                    cx.notify(owner);
+                    cx.new(|_| GripDragPreview {
+                        theme,
+                        hidden: false,
+                    })
+                },
+            );
         root = root.child(band);
         if active {
             root = root.child(self.pane_grip_actions(tab_id, theme, cx));
