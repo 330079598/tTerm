@@ -5,11 +5,12 @@
 //! needs: play and pause, a playback rate, a playhead that seeks, a font size,
 //! and the screen the recording had drawn at the playhead.
 //!
-//! The screen is an ordinary [`Terminal`] model that only ever reads the
-//! recording. It has no PTY, no session and no writer behind it, and the
-//! player never drains its intents, so a recorded program's bells, clipboard
-//! stores and query replies have nobody to reach. Replay can show a recording;
-//! it can never act on one.
+//! The screen is an ordinary [`Terminal`] model configured for replay only,
+//! with no scrollback, no clipboard access and no command marks. It has no PTY,
+//! no session and no writer behind it, and the player drains and discards
+//! terminal intents after applying frames, so recorded title updates, bells,
+//! query replies and clipboard stores cannot act on a session or leak memory.
+//! Replay can show a recording; it can never act on one.
 //!
 //! Timing follows `src/hooks/useReplayPlayer.ts`: the timeline comes from
 //! core's [`session_log::replay`](tterm_core::session_log::replay), so a
@@ -24,7 +25,7 @@ use tterm_terminal::cell::{Cell, Underline};
 use tterm_terminal::grid::{CellSize, GridSize};
 use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal::snapshot::Row;
-use tterm_terminal::terminal::{Config, Terminal};
+use tterm_terminal::terminal::{ClipboardPolicy, Config, Terminal};
 
 /// The slowest playback rate the player accepts.
 pub const MIN_REPLAY_SPEED: f64 = 0.25;
@@ -89,6 +90,13 @@ pub struct ReplayRow {
     pub runs: Vec<ReplayRun>,
 }
 
+/// Styled rows computed for one screen generation and one palette.
+struct StyledRowsCache {
+    generation: u64,
+    palette: TerminalPalette,
+    rows: Vec<ReplayRow>,
+}
+
 /// The playback state of one recorded log.
 ///
 /// The player owns the parsed frames, the timeline they play on and the model
@@ -107,6 +115,8 @@ pub struct ReplayPlayer {
     terminal: Terminal,
     size: ReplaySize,
     applied: usize,
+    screen_generation: u64,
+    styled_cache: Option<StyledRowsCache>,
 }
 
 impl ReplayPlayer {
@@ -139,6 +149,8 @@ impl ReplayPlayer {
             terminal: model(size),
             size,
             applied: 0,
+            screen_generation: 0,
+            styled_cache: None,
         }
     }
 
@@ -334,17 +346,32 @@ impl ReplayPlayer {
     /// and trailing blanks on the default background are dropped, exactly as
     /// [`ReplayPlayer::screen_rows`] drops them.
     pub fn styled_rows(&mut self, palette: &TerminalPalette) -> Vec<ReplayRow> {
+        self.styled_rows_cached(palette).to_vec()
+    }
+
+    /// The visible styled rows at the playhead, reusing the previous result.
+    ///
+    /// The cache is keyed by the screen generation and the palette, so repeated
+    /// renders without new applied frames skip snapshotting the model and
+    /// merging cell runs, while any new frame, reset or palette change
+    /// recomputes the rows.
+    pub fn styled_rows_cached(&mut self, palette: &TerminalPalette) -> &[ReplayRow] {
         self.sync_to_playhead();
-        let snapshot = self.terminal.snapshot();
-        let mut rows: Vec<ReplayRow> = snapshot
-            .rows()
-            .iter()
-            .map(|row| styled_row(row, palette))
-            .collect();
-        while rows.last().is_some_and(|row| row.runs.is_empty()) {
-            rows.pop();
+        let fresh = self.styled_cache.as_ref().is_some_and(|cache| {
+            cache.generation == self.screen_generation && cache.palette == *palette
+        });
+        if !fresh {
+            let rows = styled_rows(&self.terminal, palette);
+            self.styled_cache = Some(StyledRowsCache {
+                generation: self.screen_generation,
+                palette: palette.clone(),
+                rows,
+            });
         }
-        rows
+        match &self.styled_cache {
+            Some(cache) => &cache.rows,
+            None => &[],
+        }
     }
 
     /// Brings the model up to the playhead.
@@ -355,10 +382,12 @@ impl ReplayPlayer {
     /// later frame rewrote or cleared.
     fn sync_to_playhead(&mut self) {
         let target = frames_played_by(&self.timeline, self.position_ms);
+        let mut changed = false;
         if target < self.applied {
             self.size = initial_size(&self.frames);
             self.terminal = model(self.size);
             self.applied = 0;
+            changed = true;
         }
         let Self {
             frames,
@@ -379,6 +408,11 @@ impl ReplayPlayer {
                 }
             }
             *applied += 1;
+            changed = true;
+        }
+        if changed {
+            let _ = terminal.drain_intents();
+            self.screen_generation = self.screen_generation.wrapping_add(1);
         }
     }
 }
@@ -402,9 +436,32 @@ fn initial_size(frames: &[ReplayFrame]) -> ReplaySize {
     clamp_replay_size(initial_replay_size(frames))
 }
 
-/// A model for a replay, with no writer and no session behind it.
+/// A replay-only model with no scrollback, clipboard or command marks.
 fn model(size: ReplaySize) -> Terminal {
-    Terminal::new(Config::default(), grid(size), REPLAY_CELL)
+    Terminal::new(
+        Config {
+            scrollback: 0,
+            clipboard: ClipboardPolicy::Disabled,
+            command_marks: false,
+            ..Config::default()
+        },
+        grid(size),
+        REPLAY_CELL,
+    )
+}
+
+/// Builds the visible styled rows from the model's current snapshot.
+fn styled_rows(terminal: &Terminal, palette: &TerminalPalette) -> Vec<ReplayRow> {
+    let snapshot = terminal.snapshot();
+    let mut rows: Vec<ReplayRow> = snapshot
+        .rows()
+        .iter()
+        .map(|row| styled_row(row, palette))
+        .collect();
+    while rows.last().is_some_and(|row| row.runs.is_empty()) {
+        rows.pop();
+    }
+    rows
 }
 
 /// The model's grid from a recording size.

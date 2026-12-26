@@ -7,7 +7,7 @@ use tterm_terminal::palette::Rgba;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{PAUSE, PLAY, ROTATE_CCW, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
-use tterm_ui::components::slider::{SliderSpec, slider};
+use tterm_ui::components::slider::{SliderSpec, immediate_slider};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -26,7 +26,7 @@ pub(super) fn render(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> 
     let snapshot_kind = match library.replay_snapshot() {
         None | Some((_, ReplayState::Loading)) => Err(None),
         Some((_, ReplayState::Failed(error))) => Err(Some(error.clone())),
-        Some((_, ReplayState::Ready(bytes))) => Ok(bytes.is_empty()),
+        Some((_, ReplayState::Ready { byte_len })) => Ok(*byte_len == 0),
     };
     match snapshot_kind {
         Err(None) => status_box(
@@ -64,7 +64,7 @@ pub(super) fn render(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> 
 fn render_player(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stateful<Div> {
     let theme = library.theme;
     let palette = library.palette.clone();
-    let (playing, progress, position_label, duration_label, speed, font_size, skip_idle, rows) = {
+    let control_state = {
         let Some(player) = library.replay.player_mut() else {
             return status_box(
                 REPLAY_ID,
@@ -72,39 +72,19 @@ fn render_player(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stat
                 theme.colors.muted_foreground,
             );
         };
-        let playing = player.is_playing();
-        let progress = player.progress();
-        let position_label = player.position_label();
-        let duration_label = player.duration_label();
-        let speed = player.speed();
-        let font_size = player.font_size();
-        let skip_idle = player.skip_idle();
-        let rows = player.styled_rows(&palette);
-        (
-            playing,
-            progress,
-            position_label,
-            duration_label,
-            speed,
-            font_size,
-            skip_idle,
-            rows,
-        )
-    };
-    let line_px = (font_size * 1.35).round() as f32;
-    let controls = replay_controls(
-        library,
         ReplayControlState {
-            playing,
-            progress,
-            position_label,
-            duration_label,
-            speed,
-            font_size,
-            skip_idle,
-        },
-        cx,
-    );
+            playing: player.is_playing(),
+            progress: player.progress(),
+            position_label: player.position_label(),
+            duration_label: player.duration_label(),
+            speed: player.speed(),
+            font_size: player.font_size(),
+            skip_idle: player.skip_idle(),
+        }
+    };
+    let font_size = control_state.font_size;
+    let line_px = (font_size * 1.35).round() as f32;
+    let controls = replay_controls(library, control_state, cx);
     let mut screen = div()
         .id("log-library-replay-screen")
         .flex_1()
@@ -120,8 +100,10 @@ fn render_player(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stat
         .line_height(px(line_px))
         .flex()
         .flex_col();
-    for row in rows {
-        screen = screen.child(render_row(row, line_px));
+    if let Some(player) = library.replay.player_mut() {
+        for row in player.styled_rows_cached(&palette) {
+            screen = screen.child(render_row(row, line_px));
+        }
     }
     let screen = ScrollContainer::with_both_scrollbars("log-library-replay-screen", screen);
     div()
@@ -286,6 +268,7 @@ fn replay_controls(
         ));
     div()
         .flex()
+        .flex_none()
         .flex_col()
         .gap(px(6.0))
         .child(transport)
@@ -299,7 +282,7 @@ fn replay_scrubber(
     cx: &mut Context<LogLibrary>,
 ) -> Stateful<Div> {
     let scrubber_entity = cx.entity().downgrade();
-    slider(
+    immediate_slider(
         SliderSpec {
             id: REPLAY_SCRUBBER_ID,
             label: library.text(cx, keys::log_library::POSITION),
@@ -314,15 +297,14 @@ fn replay_scrubber(
         },
         move |value, _, app| {
             let _ = scrubber_entity.update(app, |library, cx| {
-                library.replay_seek_fraction(f64::from(value) / 1000.0);
-                cx.notify();
+                library.replay_scrub_fraction(f64::from(value) / 1000.0, cx);
             });
         },
     )
 }
 
 /// Renders one terminal row from its styled character runs.
-fn render_row(row: ReplayRow, line_px: f32) -> Div {
+fn render_row(row: &ReplayRow, line_px: f32) -> Div {
     let mut line = div()
         .flex()
         .items_center()
@@ -331,14 +313,14 @@ fn render_row(row: ReplayRow, line_px: f32) -> Div {
     if row.runs.is_empty() {
         return line.child(" ");
     }
-    for run in row.runs {
+    for run in &row.runs {
         line = line.child(render_run(run));
     }
     line
 }
 
 /// Renders one styled run within a terminal row.
-fn render_run(run: ReplayRun) -> Div {
+fn render_run(run: &ReplayRun) -> Div {
     let mut span = div()
         .whitespace_nowrap()
         .text_color(terminal_hsla(run.foreground));
@@ -357,7 +339,7 @@ fn render_run(run: ReplayRun) -> Div {
     if run.strikeout {
         span = span.line_through();
     }
-    span.child(run.text)
+    span.child(run.text.clone())
 }
 
 fn icon_labeled_button(

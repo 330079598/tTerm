@@ -404,3 +404,71 @@ fn an_empty_player_has_nothing_to_show() {
     assert!(!player.advance(16.0));
     assert!(!player.is_playing());
 }
+
+#[test]
+fn a_replay_player_can_move_between_threads() {
+    fn assert_send<T: Send>() {}
+    assert_send::<ReplayPlayer>();
+}
+
+#[test]
+fn replay_discards_intents_and_ignores_scrollback_and_clipboard() {
+    let bytes = recording(&[
+        resize(0.0, 10, 2),
+        output(
+            0.0,
+            "\x1b]0;title\x07\x07\x1b]52;c;aGVsbG8=\x07one\r\ntwo\r\nthree\r\nfour",
+        ),
+    ]);
+    let mut player = ReplayPlayer::from_recording(&bytes, None);
+
+    player.seek(player.duration_ms());
+    assert_eq!(
+        player.screen_rows(),
+        vec!["three".to_string(), "four".to_string()]
+    );
+    assert!(player.terminal.drain_intents().is_empty());
+    assert!(
+        player
+            .styled_rows(&TerminalPalette::default())
+            .iter()
+            .all(|row| !row.runs.is_empty())
+    );
+    assert!(player.terminal.drain_intents().is_empty());
+}
+
+#[test]
+fn styled_rows_cached_reuses_rows_until_the_screen_or_palette_changes() {
+    let palette = TerminalPalette::default();
+    let bytes = recording(&[
+        resize(0.0, 10, 3),
+        output(0.0, "\x1b[31mred\x1b[0m"),
+        output(1000.0, " more"),
+    ]);
+    let mut player = ReplayPlayer::from_recording(&bytes, None);
+
+    let first = player.styled_rows_cached(&palette).to_vec();
+    let second = player.styled_rows_cached(&palette);
+    assert_eq!(first.as_slice(), second);
+    assert_eq!(first[0].runs[0].foreground, palette.red);
+
+    player.seek(1000.0);
+    let advanced = player.styled_rows_cached(&palette).to_vec();
+    assert_ne!(advanced, first);
+    let advanced_text: String = advanced[0]
+        .runs
+        .iter()
+        .map(|run| run.text.as_str())
+        .collect();
+    assert_eq!(advanced_text, "red more");
+
+    player.seek(0.0);
+    let rewound = player.styled_rows_cached(&palette).to_vec();
+    assert_eq!(rewound, first);
+
+    let mut changed = palette.clone();
+    changed.red = Rgba::rgb(1, 2, 3);
+    let recolored = player.styled_rows_cached(&changed).to_vec();
+    assert_eq!(recolored[0].runs[0].foreground, changed.red);
+    assert_ne!(recolored, rewound);
+}

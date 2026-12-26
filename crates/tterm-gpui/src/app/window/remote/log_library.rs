@@ -206,6 +206,11 @@ impl LogLibrary {
         self.replay_view = preferences;
     }
 
+    /// Whether the overlay is currently shown.
+    pub(super) fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// Updates the theme and terminal palette while the library is open.
     pub(in crate::app::window) fn set_theme(
         &mut self,
@@ -270,7 +275,6 @@ impl Render for LogLibrary {
             .items_center()
             .justify_center()
             .bg(modal_scrim(self.theme))
-            .track_focus(&self.focus)
             .capture_action(cx.listener(|library, _: &InputEscape, window, cx| {
                 if library.confirm.is_some() {
                     library.cancel_delete(cx);
@@ -314,11 +318,16 @@ impl Prototype {
         let palette = self.factory.theme.terminal_palette();
         let root = cx.weak_entity();
         let close: LogCloseCallback = Rc::new(move |window, cx| {
-            let Some(root) = root.upgrade() else {
-                return;
-            };
-            root.update(cx, |prototype, cx| {
-                prototype.close_log_library(window, cx);
+            let root = root.clone();
+            // Deferring the update keeps the close from re-entrantly leasing
+            // the prototype while the library is still inside its own update.
+            window.defer(cx, move |window, cx| {
+                let Some(root) = root.upgrade() else {
+                    return;
+                };
+                root.update(cx, |prototype, cx| {
+                    prototype.close_log_library(window, cx);
+                });
             });
         });
         let library = cx.new(|cx| LogLibrary::new(backend, locale, theme, palette, close, cx));
@@ -357,7 +366,13 @@ impl Prototype {
             return;
         };
         if event.keystroke.key == "escape" {
-            let consumed = library.update(cx, |library, cx| library.handle_key(event, window, cx));
+            let (consumed, closed) = library.update(cx, |library, cx| {
+                let consumed = library.handle_key(event, window, cx);
+                (consumed, !library.is_open())
+            });
+            if closed {
+                self.close_log_library(window, cx);
+            }
             if consumed {
                 window.prevent_default();
                 cx.stop_propagation();

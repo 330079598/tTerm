@@ -32,22 +32,23 @@ pub(super) struct TrackSpec {
     pub(super) high: i32,
     pub(super) step: i32,
     pub(super) disabled: bool,
+    pub(super) animate_value: bool,
     pub(super) theme: Theme,
     pub(super) on_change: ChangeCallback,
 }
 
 /// Interaction and animation state kept across frames in keyed window state.
-struct TrackState {
+pub(super) struct TrackState {
     dragging: bool,
     hovered: bool,
-    visual_ratio: f32,
+    pub(super) visual_ratio: f32,
     emphasis: f32,
     last_frame: Instant,
     last_emitted: Option<i32>,
 }
 
 impl TrackState {
-    fn new(ratio: f32) -> Self {
+    pub(super) fn new(ratio: f32) -> Self {
         Self {
             dragging: false,
             hovered: false,
@@ -74,6 +75,7 @@ pub(super) struct SliderTrack {
     high: i32,
     step: i32,
     disabled: bool,
+    animate_value: bool,
     theme: Theme,
     on_change: ChangeCallback,
     style: StyleRefinement,
@@ -88,6 +90,7 @@ impl SliderTrack {
             high: spec.high,
             step: spec.step,
             disabled: spec.disabled,
+            animate_value: spec.animate_value,
             theme: spec.theme,
             on_change: spec.on_change,
             style: StyleRefinement::default(),
@@ -179,8 +182,14 @@ impl Element for SliderTrack {
                 .as_secs_f32()
                 .clamp(0.0, 0.05);
             state.last_frame = now;
-            let animating =
-                advance_state(&mut state, target_ratio, self.disabled, dt, reduced_motion);
+            let animating = advance_state(
+                &mut state,
+                target_ratio,
+                self.disabled,
+                dt,
+                reduced_motion,
+                self.animate_value,
+            );
             (
                 state.visual_ratio,
                 state.emphasis,
@@ -218,14 +227,16 @@ impl Element for SliderTrack {
     }
 }
 
-/// Advances the damped position and emphasis animation, returning whether the
-/// next frame still needs to be scheduled.
-fn advance_state(
+/// Advances the value position and emphasis animation, snapping the value
+/// when `animate_value` is false, and returns whether the next frame still
+/// needs to be scheduled.
+pub(super) fn advance_state(
     state: &mut TrackState,
     target_ratio: f32,
     disabled: bool,
     dt: f32,
     reduced_motion: bool,
+    animate_value: bool,
 ) -> bool {
     let target_emphasis = if disabled {
         0.0
@@ -239,7 +250,7 @@ fn advance_state(
     let mut animating = false;
     if !state.dragging {
         let diff = target_ratio - state.visual_ratio;
-        if reduced_motion || diff.abs() < 0.002 {
+        if !animate_value || reduced_motion || diff.abs() < 0.002 {
             state.visual_ratio = target_ratio;
         } else {
             let blend = 1.0 - (-dt * 22.0).exp();

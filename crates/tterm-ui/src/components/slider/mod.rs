@@ -104,6 +104,27 @@ pub fn slider(
     spec: SliderSpec,
     on_change: impl Fn(i32, &mut Window, &mut App) + Clone + 'static,
 ) -> Stateful<Div> {
+    render_slider(spec, true, on_change)
+}
+
+/// A stepped slider that snaps value changes instead of damping them.
+///
+/// Use this for sliders that change continuously, such as a log replay
+/// scrubber driven by a playback timer. The thumb still animates hover and
+/// drag emphasis, but each value update paints at its exact position without
+/// requesting another animation frame for the value itself.
+pub fn immediate_slider(
+    spec: SliderSpec,
+    on_change: impl Fn(i32, &mut Window, &mut App) + Clone + 'static,
+) -> Stateful<Div> {
+    render_slider(spec, false, on_change)
+}
+
+fn render_slider(
+    spec: SliderSpec,
+    animate_value: bool,
+    on_change: impl Fn(i32, &mut Window, &mut App) + Clone + 'static,
+) -> Stateful<Div> {
     let SliderSpec {
         id,
         label,
@@ -175,6 +196,7 @@ pub fn slider(
             high,
             step,
             disabled,
+            animate_value,
             theme,
             on_change: track_change,
         }))
@@ -191,7 +213,8 @@ pub fn slider(
                 .id(format!("{id}-value"))
                 .debug_selector(move || value_selector.clone())
                 .flex_none()
-                .w(px(VALUE_WIDTH))
+                .min_w(px(VALUE_WIDTH))
+                .whitespace_nowrap()
                 .text_right()
                 .font_weight(FontWeight(500.0))
                 .child(value_text),

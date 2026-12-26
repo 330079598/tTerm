@@ -602,6 +602,30 @@ fn enabling_log_library_shows_its_button_and_opens_the_overlay(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn pressing_escape_closes_the_log_library_overlay_without_panicking(cx: &mut TestAppContext) {
+    let mut harness = harness(cx, enable_buttons(&[TitleBarButtonId::LogLibrary]));
+    harness.visual.simulate_resize(size(px(1400.0), px(1000.0)));
+    assert!(
+        harness.wait_shown(LOG_LIBRARY_BUTTON_ID),
+        "the enabled log-library button is laid out"
+    );
+    assert!(harness.click(LOG_LIBRARY_BUTTON_ID));
+    assert!(
+        harness.shown(log_library::OVERLAY_ID),
+        "clicking log-library-open opens the log library overlay"
+    );
+    harness.render();
+    harness.visual.simulate_keystrokes("escape");
+    harness.render();
+    harness.visual.run_until_parked();
+    assert!(
+        !harness.shown(log_library::OVERLAY_ID),
+        "pressing escape closes the log library overlay"
+    );
+    assert!(harness.read(|workspace, _| workspace.log_library_overlay().is_none()));
+}
+
+#[gpui_kit::test]
 fn enabling_updates_opens_settings_on_the_updates_tab_when_idle(cx: &mut TestAppContext) {
     let mut harness = harness(cx, enable_buttons(&[TitleBarButtonId::Updates]));
     harness.visual.simulate_resize(size(px(1400.0), px(1000.0)));

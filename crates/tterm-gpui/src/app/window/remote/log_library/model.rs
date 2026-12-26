@@ -50,8 +50,8 @@ pub(super) enum TextState {
 pub(super) enum ReplayState {
     /// The recording is being read.
     Loading,
-    /// The frames read from the session's raw log.
-    Ready(Vec<u8>),
+    /// The size of the recording read from the session's raw log.
+    Ready { byte_len: usize },
     /// Why the recording could not be read.
     Failed(String),
 }
@@ -70,6 +70,20 @@ pub(super) struct ReplayTicket {
 /// A recording left open overnight collapses its idle gaps, as the logs panel
 /// does, so a session with a long pause stays watchable.
 const REPLAY_IDLE_LIMIT_MS: f64 = 2_000.0;
+
+/// Builds a replay player from the frames of one raw recording.
+///
+/// Idle gaps are collapsed at [`REPLAY_IDLE_LIMIT_MS`], the restored font
+/// size applies when present, and the playhead starts at the recording's end.
+fn build_replay_player(bytes: &[u8], font_size: Option<f64>) -> ReplayPlayer {
+    let mut player = ReplayPlayer::from_recording(bytes, Some(REPLAY_IDLE_LIMIT_MS));
+    if let Some(font_size) = font_size {
+        player.set_font_size(font_size);
+    }
+    let end = player.duration_ms();
+    player.seek(end);
+    player
+}
 
 /// The one recording read the library keeps, tied to the log that asked.
 ///
@@ -102,34 +116,53 @@ impl ReplayLoads {
         }
     }
 
-    /// Applies one answer, dropping it when another read replaced its target.
+    /// Applies one answer that already carries a built player.
     ///
-    /// `font_size` is the restored replay size, applied as soon as the player
-    /// exists so the first frame already draws at it. Returns whether the
-    /// answer was used.
-    pub(super) fn apply(
+    /// `font_size` is the restored replay size, re-applied when present so a
+    /// preference changed while the read was in flight still wins. Returns
+    /// whether the answer was used.
+    pub(super) fn apply_ready(
         &mut self,
         ticket: &ReplayTicket,
-        result: Result<Vec<u8>, String>,
+        result: Result<(usize, ReplayPlayer), String>,
         font_size: Option<f64>,
     ) -> bool {
         if ticket.generation != self.generation || self.id.as_deref() != Some(ticket.id.as_str()) {
             return false;
         }
         self.state = Some(match result {
-            Ok(bytes) => {
-                let mut player = ReplayPlayer::from_recording(&bytes, Some(REPLAY_IDLE_LIMIT_MS));
+            Ok((byte_len, mut player)) => {
                 if let Some(font_size) = font_size {
                     player.set_font_size(font_size);
                 }
-                let end = player.duration_ms();
-                player.seek(end);
                 self.player = Some(player);
-                ReplayState::Ready(bytes)
+                ReplayState::Ready { byte_len }
             }
             Err(error) => ReplayState::Failed(error),
         });
         true
+    }
+
+    /// Applies one recording answer, building its player here.
+    ///
+    /// `font_size` is the restored replay size, applied as soon as the player
+    /// exists so the first frame already draws at it. Returns whether the
+    /// answer was used.
+    #[cfg(test)]
+    pub(super) fn apply(
+        &mut self,
+        ticket: &ReplayTicket,
+        result: Result<Vec<u8>, String>,
+        font_size: Option<f64>,
+    ) -> bool {
+        match result {
+            Ok(bytes) => {
+                let byte_len = bytes.len();
+                let player = build_replay_player(&bytes, font_size);
+                self.apply_ready(ticket, Ok((byte_len, player)), font_size)
+            }
+            Err(error) => self.apply_ready(ticket, Err(error), font_size),
+        }
     }
 
     /// The log the current state describes, if a read has started.
@@ -368,11 +401,25 @@ impl LogLibrary {
     /// for a log the user has already left be dropped instead of taking over.
     fn start_replay(&mut self, id: String, cx: &mut Context<Self>) {
         self.replay_tick_task = None;
+        let font_size = self.replay_view.font_size;
         let ticket = self.replay.begin(id.clone());
         let backend = Arc::clone(&self.backend);
         self.replay_task = Some(cx.spawn(async move |library, cx| {
             let result = backend.load_recording(id).await;
-            let _ = library.update(cx, |library, cx| library.apply_replay(&ticket, result, cx));
+            let built = match result {
+                Ok(bytes) => {
+                    let byte_len = bytes.len();
+                    // Parsing stays off the UI thread, and the raw bytes are
+                    // dropped there once the player owns the frames.
+                    let player = cx
+                        .background_executor()
+                        .spawn(async move { build_replay_player(&bytes, font_size) })
+                        .await;
+                    Ok((byte_len, player))
+                }
+                Err(error) => Err(error),
+            };
+            let _ = library.update(cx, |library, cx| library.apply_replay(&ticket, built, cx));
         }));
         cx.notify();
     }
@@ -388,12 +435,12 @@ impl LogLibrary {
     fn apply_replay(
         &mut self,
         ticket: &ReplayTicket,
-        result: Result<Vec<u8>, String>,
+        result: Result<(usize, ReplayPlayer), String>,
         cx: &mut Context<Self>,
     ) {
         if self
             .replay
-            .apply(ticket, result, self.replay_view.font_size)
+            .apply_ready(ticket, result, self.replay_view.font_size)
         {
             cx.notify();
         }
@@ -412,6 +459,21 @@ impl LogLibrary {
     /// nothing to replay.
     pub(super) fn replay_snapshot(&self) -> Option<(&str, &ReplayState)> {
         Some((self.replay.id()?, self.replay.state()?))
+    }
+
+    /// Pauses the replay and stops its playback tick.
+    pub(super) fn replay_pause(&mut self) {
+        if let Some(player) = self.replay.player.as_mut() {
+            player.pause();
+        }
+        self.replay_tick_task = None;
+    }
+
+    /// Pauses the replay and moves its playhead to a fraction of the recording.
+    pub(super) fn replay_scrub_fraction(&mut self, fraction: f64, cx: &mut Context<Self>) {
+        self.replay_pause();
+        self.replay_seek_fraction(fraction);
+        cx.notify();
     }
 
     /// Starts or stops the replay at its playhead.
@@ -507,6 +569,14 @@ impl LogLibrary {
         (!text.is_empty()).then_some(text)
     }
 
+    /// Whether a playback tick task is still waiting on its next frame.
+    #[cfg(test)]
+    pub(super) fn has_active_replay_tick(&self) -> bool {
+        self.replay_tick_task
+            .as_ref()
+            .is_some_and(|task| !task.is_ready())
+    }
+
     fn start_replay_tick(&mut self, cx: &mut Context<Self>) {
         if self
             .replay_tick_task
@@ -531,9 +601,12 @@ impl LogLibrary {
                         if !player.is_playing() {
                             return false;
                         }
-                        player.advance(elapsed_ms);
-                        cx.notify();
-                        player.is_playing()
+                        let advanced = player.advance(elapsed_ms);
+                        let still_playing = player.is_playing();
+                        if advanced || !still_playing {
+                            cx.notify();
+                        }
+                        still_playing
                     })
                     .unwrap_or(false);
                 if !keep_running {

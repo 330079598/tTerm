@@ -1,3 +1,4 @@
+use super::track::{TrackState, advance_state};
 use super::*;
 use crate::tokens::palette::DARK;
 use gpui_kit::{
@@ -46,6 +47,26 @@ struct Probe {
     disabled: bool,
 }
 
+struct ImmediateProbe {
+    changes: Rc<RefCell<Vec<i32>>>,
+    value_text: String,
+}
+
+impl Render for ImmediateProbe {
+    fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+        let changes = self.changes.clone();
+        let slider_spec = SliderSpec {
+            value_text: self.value_text.clone(),
+            ..spec()
+        };
+        div()
+            .p(px(20.0))
+            .child(immediate_slider(slider_spec, move |value, _, _| {
+                changes.borrow_mut().push(value)
+            }))
+    }
+}
+
 impl Render for Probe {
     fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
         let changes = self.changes.clone();
@@ -75,6 +96,64 @@ fn track_point(bounds: Bounds<Pixels>, ratio: f32, y_offset: f32) -> Point<Pixel
     let x = rail_left + rail_width * ratio;
     let y = f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0 + y_offset;
     point(px(x), px(y))
+}
+
+#[test]
+fn immediate_value_updates_skip_the_damping_animation() {
+    let dt = 1.0 / 60.0;
+    let mut state = TrackState::new(0.0);
+    let animating = advance_state(&mut state, 1.0, false, dt, false, false);
+    assert!(!animating, "an immediate update should not request a frame");
+    assert_eq!(state.visual_ratio, 1.0);
+
+    let mut damped = TrackState::new(0.0);
+    let animating = advance_state(&mut damped, 1.0, false, dt, false, true);
+    assert!(animating, "a damped update should request the next frame");
+    assert!(damped.visual_ratio > 0.0 && damped.visual_ratio < 1.0);
+}
+
+#[gpui_kit::test]
+fn immediate_slider_renders_and_reports_changes(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let recorded = changes.clone();
+    let (_, visual) = cx.add_window_view(move |_, _| ImmediateProbe {
+        changes: recorded,
+        value_text: "100%".into(),
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("test-slider").is_some());
+
+    // The decrement button also focuses the control for keyboard input.
+    visual.simulate_click(point(px(32.0), px(32.0)), Modifiers::default());
+    assert_eq!(changes.borrow().as_slice(), &[90]);
+    press(visual, "right");
+    assert_eq!(changes.borrow().as_slice(), &[90, 110]);
+
+    let track = track_bounds(visual);
+    visual.simulate_click(track_point(track, 0.5, 0.0), Modifiers::default());
+    draw(visual);
+    assert_eq!(changes.borrow().as_slice(), &[90, 110, 140]);
+}
+
+#[gpui_kit::test]
+fn a_long_value_text_expands_past_the_value_column(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let recorded = changes.clone();
+    let (_, visual) = cx.add_window_view(move |_, _| ImmediateProbe {
+        changes: recorded,
+        value_text: "1:05:12 / 2:10:00".into(),
+    });
+    draw(visual);
+    let label = visual
+        .debug_bounds("test-slider-value")
+        .expect("the value label should be laid out");
+    let width = f32::from(label.size.width);
+    assert!(
+        width > VALUE_WIDTH,
+        "long value text should expand past {VALUE_WIDTH}px, got {width}px"
+    );
 }
 
 #[test]

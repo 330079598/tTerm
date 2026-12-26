@@ -154,6 +154,8 @@ impl LogLibrary {
         self.view_mode = mode;
         if mode == LogViewMode::Replay {
             self.leave_text_view(window, cx);
+        } else {
+            self.replay_pause();
         }
         cx.notify();
     }
@@ -216,24 +218,44 @@ impl LogLibrary {
     }
 
     /// Escape closes the delete confirmation, then body search, then the
-    /// library. Returns whether the key was consumed.
+    /// library. Space toggles replay playback while the replay view is shown
+    /// and the filter or a text field does not own the keyboard. Returns
+    /// whether the key was consumed.
     pub(super) fn handle_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if event.keystroke.key != "escape" {
-            return false;
-        }
-        if self.confirm.is_some() {
-            self.cancel_delete(cx);
+        if event.keystroke.key == "escape" {
+            if self.confirm.is_some() {
+                self.cancel_delete(cx);
+                return true;
+            }
+            if self.close_text_search(window, cx) {
+                return true;
+            }
+            self.close(window, cx);
             return true;
         }
-        if self.close_text_search(window, cx) {
+        if event.keystroke.key == "space"
+            && !event.keystroke.modifiers.modified()
+            && self.confirm.is_none()
+            && !self
+                .filter_input
+                .as_ref()
+                .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            && self
+                .selected_entry()
+                .and_then(|entry| self.shown_view(entry))
+                == Some(LogViewMode::Replay)
+            && self.replay.player_mut().is_some()
+        {
+            self.replay_toggle_playing();
+            self.replay_sync_timer(cx);
+            cx.notify();
             return true;
         }
-        self.close(window, cx);
-        true
+        false
     }
 }

@@ -485,7 +485,7 @@ fn a_tab_log_is_the_newest_one_with_its_id() {
 }
 
 #[test]
-fn a_finished_replay_read_keeps_the_bytes_it_loaded() {
+fn a_finished_replay_read_keeps_only_its_byte_length() {
     let mut replay = ReplayLoads::default();
     let ticket = replay.begin("one".to_string());
 
@@ -495,7 +495,7 @@ fn a_finished_replay_read_keeps_the_bytes_it_loaded() {
     assert!(replay.apply(&ticket, Ok(vec![1, 2, 3]), None));
     assert!(matches!(
         replay.state(),
-        Some(ReplayState::Ready(bytes)) if bytes.as_slice() == [1, 2, 3]
+        Some(ReplayState::Ready { byte_len }) if *byte_len == 3
     ));
 }
 
@@ -528,7 +528,7 @@ fn another_log_makes_an_older_read_stale() {
     assert!(replay.apply(&newer, Ok(vec![2]), None));
     assert!(matches!(
         replay.state(),
-        Some(ReplayState::Ready(bytes)) if bytes.as_slice() == [2]
+        Some(ReplayState::Ready { byte_len }) if *byte_len == 1
     ));
 }
 
@@ -619,7 +619,7 @@ fn picking_another_log_reads_its_recording(cx: &mut TestAppContext) {
         let read = library.read(cx);
         let (id, state) = read.replay_snapshot().expect("the recording was read");
         assert_eq!(id, "one");
-        assert!(matches!(state, ReplayState::Ready(bytes) if bytes.as_slice() == [1, 2]));
+        assert!(matches!(state, ReplayState::Ready { byte_len } if *byte_len == 2));
     });
 
     click(visual, &row_id("two"));
@@ -629,7 +629,7 @@ fn picking_another_log_reads_its_recording(cx: &mut TestAppContext) {
         let read = library.read(cx);
         let (id, state) = read.replay_snapshot().expect("the recording was read");
         assert_eq!(id, "two");
-        assert!(matches!(state, ReplayState::Ready(bytes) if bytes.as_slice() == [3]));
+        assert!(matches!(state, ReplayState::Ready { byte_len } if *byte_len == 1));
     });
     assert_eq!(
         backend.recording_reads(),
@@ -663,7 +663,7 @@ fn a_recording_read_for_a_log_the_user_left_does_not_land(cx: &mut TestAppContex
         let read = library.read(cx);
         let (id, state) = read.replay_snapshot().expect("the recording was read");
         assert_eq!(id, "two");
-        assert!(matches!(state, ReplayState::Ready(bytes) if bytes.as_slice() == [2, 2]));
+        assert!(matches!(state, ReplayState::Ready { byte_len } if *byte_len == 2));
     });
 }
 
@@ -803,6 +803,207 @@ fn the_replay_controls_drive_the_player(cx: &mut TestAppContext) {
             assert!(player.is_playing());
             assert_eq!(player.position_ms(), 0.0);
         });
+    });
+}
+
+#[gpui_kit::test]
+fn the_pause_button_stops_playback_and_its_tick(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    click(visual, REPLAY_RESTART_ID);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let player = read.replay.player().expect("a player");
+        assert!(player.is_playing());
+        assert!(read.has_active_replay_tick());
+    });
+
+    click(visual, REPLAY_PLAY_ID);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let player = read.replay.player().expect("a player");
+        assert!(!player.is_playing(), "the pause button stops playback");
+        assert!(
+            !read.has_active_replay_tick(),
+            "pausing cancels the playback tick without waiting for skip-to-end"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn space_toggles_replay_playback(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    press(visual, "space");
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let player = read.replay.player().expect("a player");
+        assert!(player.is_playing(), "space starts a paused replay");
+        assert!(read.has_active_replay_tick());
+    });
+
+    press(visual, "space");
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let player = read.replay.player().expect("a player");
+        assert!(!player.is_playing(), "space pauses a playing replay");
+        assert!(!read.has_active_replay_tick());
+    });
+}
+
+#[gpui_kit::test]
+fn space_in_the_filter_does_not_toggle_playback(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    click(visual, FILTER_ID);
+    press(visual, "space");
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let player = read.replay.player().expect("a player");
+        assert!(!player.is_playing());
+        assert!(!read.has_active_replay_tick());
+        let filter = read.filter_input.as_ref().expect("the filter input");
+        assert_eq!(filter.read(cx).value(), " ", "space types into the filter");
+    });
+}
+
+#[gpui_kit::test]
+fn space_does_not_toggle_playback_while_delete_confirm_is_open(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    click(visual, DELETE_ID);
+    assert!(visual.debug_bounds(CONFIRM_ID).is_some());
+    press(visual, "space");
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let player = read.replay.player().expect("a player");
+        assert!(!player.is_playing());
+        assert!(!read.has_active_replay_tick());
+    });
+}
+
+#[gpui_kit::test]
+fn space_does_not_toggle_playback_in_text_view(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_text("one", "plain log");
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    click(visual, VIEW_TEXT_ID);
+    assert!(visual.debug_bounds(TEXT_ID).is_some());
+    press(visual, "space");
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let player = read.replay.player().expect("a player");
+        assert!(!player.is_playing());
+        assert!(!read.has_active_replay_tick());
+    });
+}
+
+#[gpui_kit::test]
+fn scrubbing_while_playing_pauses_playback(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    click(visual, REPLAY_RESTART_ID);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(read.replay.player().expect("a player").is_playing());
+        assert!(read.has_active_replay_tick());
+    });
+
+    visual.update(|_, cx| {
+        library.update(cx, |library, cx| {
+            library.replay_scrub_fraction(0.5, cx);
+        });
+    });
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let player = read.replay.player().expect("a player");
+        assert!(!player.is_playing());
+        assert!(!read.has_active_replay_tick());
+        assert_eq!(player.position_ms(), 500.0);
+    });
+}
+
+#[gpui_kit::test]
+fn switching_to_text_view_pauses_playback(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_text("one", "plain log");
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    click(visual, REPLAY_RESTART_ID);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(read.replay.player().expect("a player").is_playing());
+        assert!(read.has_active_replay_tick());
+    });
+
+    click(visual, VIEW_TEXT_ID);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let player = read.replay.player().expect("a player");
+        assert!(!player.is_playing());
+        assert!(!read.has_active_replay_tick());
     });
 }
 
