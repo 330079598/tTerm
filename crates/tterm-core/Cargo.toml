@@ -42,12 +42,29 @@ ring = "=0.17.14"
 # 0.23.48+ deprecates the `ring` crypto provider in favor of `aws-lc-rs`; keep
 # 0.23.47 until a dedicated crypto-provider migration is evaluated.
 rustls = { version = "=0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
-# `rsa` lets russh verify RSA host keys. It brings in the RustCrypto `rsa`
+# `key-rsa` lets russh verify RSA host keys. It brings in the RustCrypto `rsa`
 # crate, whose RUSTSEC-2023-0071 leaks a private key through the timing of
 # private-key operations; verifying a server's signature uses only its public
 # key, and tTerm still signs with RSA keys through ring (ssh/rsa_signer.rs).
-russh = { workspace = true, features = ["ring", "rsa"] }
-russh-sftp = "=3.0.1"
+# russh 0.66+ gates standard ciphers, key exchanges, key types and encrypted
+# key loading behind features; enable the full ring-backed set matching
+# russh's defaults without pulling in aws-lc-rs.
+russh = { workspace = true, features = [
+    "ring",
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "kex-mlkem-nistp",
+    "key-ecdsa",
+    "key-mldsa",
+    "key-rsa",
+    "key-encryption",
+    "hash-sha1",
+] }
+russh-sftp = "=4.0.0"
 # The pure-Rust updater compares release versions with semver and unpacks a
 # downloaded macOS bundle with `tar`.
 semver = "=1.0.28"

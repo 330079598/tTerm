@@ -331,7 +331,11 @@ where
                 exchange(
                     target,
                     "certificate authentication",
-                    session.authenticate_openssh_cert(target.username, key.clone(), certificate),
+                    session.authenticate_openssh_cert(
+                        target.username,
+                        PrivateKeyWithHashAlg::new(key.clone(), None),
+                        certificate,
+                    ),
                 )
                 .await?
             }

@@ -114,7 +114,7 @@ impl russh::server::Handler for Server {
     async fn auth_publickey(
         &mut self,
         _user: &str,
-        _public_key: &russh::keys::ssh_key::PublicKey,
+        _public_key: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         self.log.lock().unwrap().push("publickey".to_string());
         Ok((self.script.publickey)())
@@ -189,20 +189,19 @@ impl Harness {
             .as_deref()
             .map(MethodSet::from)
             .unwrap_or_else(MethodSet::server_supported);
-        let server_config = Arc::new(russh::server::Config {
-            methods,
-            keys: vec![
-                russh::keys::PrivateKey::random(
-                    &mut rand::rng(),
-                    russh::keys::ssh_key::Algorithm::Ed25519,
-                )
-                .expect("host key"),
-            ],
-            // Rejections are delayed to a constant time; keep the tests fast.
-            auth_rejection_time: Duration::from_millis(1),
-            auth_rejection_time_initial: Some(Duration::from_millis(1)),
-            ..Default::default()
-        });
+        let mut server_config = russh::server::Config::default();
+        server_config.methods = methods;
+        server_config.keys = vec![
+            russh::keys::PrivateKey::random(
+                &mut rand::rng(),
+                russh::keys::ssh_key::Algorithm::Ed25519,
+            )
+            .expect("host key"),
+        ];
+        // Rejections are delayed to a constant time; keep the tests fast.
+        server_config.auth_rejection_time = Duration::from_millis(1);
+        server_config.auth_rejection_time_initial = Some(Duration::from_millis(1));
+        let server_config = Arc::new(server_config);
         let server = Server {
             script,
             round: 0,

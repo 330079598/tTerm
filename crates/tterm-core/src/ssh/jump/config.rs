@@ -1,4 +1,5 @@
 use crate::ssh::types::SshConnectError;
+use russh::keys::{Algorithm, EcdsaCurve, HashAlg};
 use russh::{AlgorithmKind, Preferred, cipher, client, kex, mac};
 use std::time::Duration;
 
@@ -42,6 +43,30 @@ fn compatibility_preferred_algorithms() -> Preferred {
             kex::EXTENSION_SUPPORT_AS_CLIENT,
             kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
         ]),
+        // Keep Ed25519 and ECDSA ahead of ML-DSA so already-trusted hosts do
+        // not switch key types on upgrade, and keep SHA-1 `ssh-rsa` strictly
+        // last so it is only negotiated when the server offers nothing better.
+        key: std::borrow::Cow::Owned(vec![
+            Algorithm::Ed25519,
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP256,
+            },
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP384,
+            },
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP521,
+            },
+            Algorithm::MlDsa44Ed25519,
+            Algorithm::MlDsa87P384,
+            Algorithm::Rsa {
+                hash: Some(HashAlg::Sha512),
+            },
+            Algorithm::Rsa {
+                hash: Some(HashAlg::Sha256),
+            },
+            Algorithm::Rsa { hash: None },
+        ]),
         cipher: std::borrow::Cow::Owned(vec![
             cipher::CHACHA20_POLY1305,
             cipher::AES_256_GCM,
@@ -69,14 +94,13 @@ pub fn compatibility_client_config(
     keepalive_interval_secs: u64,
     keepalive_max: usize,
 ) -> client::Config {
-    client::Config {
-        client_id: russh::SshId::Standard(std::borrow::Cow::Borrowed("SSH-2.0-OpenSSH_9.6")),
-        keepalive_interval: Some(Duration::from_secs(keepalive_interval_secs)),
-        keepalive_max,
-        preferred: compatibility_preferred_algorithms(),
-        nodelay: true,
-        ..Default::default()
-    }
+    let mut config = client::Config::default();
+    config.client_id = russh::SshId::Standard(std::borrow::Cow::Borrowed("SSH-2.0-OpenSSH_9.6"));
+    config.keepalive_interval = Some(Duration::from_secs(keepalive_interval_secs));
+    config.keepalive_max = keepalive_max;
+    config.preferred = compatibility_preferred_algorithms();
+    config.nodelay = true;
+    config
 }
 
 #[cfg(test)]

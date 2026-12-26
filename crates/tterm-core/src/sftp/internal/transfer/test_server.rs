@@ -16,8 +16,8 @@ use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
 use russh::{Channel, ChannelId};
 use russh_sftp::extensions::LimitsExtension;
 use russh_sftp::protocol::{
-    Attrs, Data, ExtendedReply, File, FileAttributes, Handle, Name, OpenFlags, Packet, Status,
-    StatusCode, Version,
+    Attrs, Data, ExtendedReply, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle,
+    Status, StatusCode, Version,
 };
 
 use super::RemoteChannels;
@@ -143,7 +143,7 @@ struct SftpHandler {
     root: PathBuf,
     options: Arc<ServerOptions>,
     next_handle: u64,
-    handles: HashMap<String, HandleEntry>,
+    handles: HashMap<SftpHandle, HandleEntry>,
     written_bytes: u64,
 }
 
@@ -172,7 +172,7 @@ impl SftpHandler {
 
     fn next_handle(&mut self, id: u32, entry: HandleEntry) -> Handle {
         self.next_handle += 1;
-        let handle = format!("h{}", self.next_handle);
+        let handle = SftpHandle::from(format!("h{}", self.next_handle));
         self.handles.insert(handle.clone(), entry);
         Handle { id, handle }
     }
@@ -239,7 +239,7 @@ impl russh_sftp::server::Handler for SftpHandler {
         Ok(self.next_handle(id, HandleEntry::File(file)))
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
         self.handles.remove(&handle);
         Ok(self.ok(id))
     }
@@ -247,7 +247,7 @@ impl russh_sftp::server::Handler for SftpHandler {
     async fn read(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         len: u32,
     ) -> Result<Data, Self::Error> {
@@ -272,7 +272,7 @@ impl russh_sftp::server::Handler for SftpHandler {
     async fn write(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, Self::Error> {
@@ -311,7 +311,7 @@ impl russh_sftp::server::Handler for SftpHandler {
         self.stat(id, path).await
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, Self::Error> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
         let entry = self.handles.get(&handle).ok_or(StatusCode::Failure)?;
         match entry {
             HandleEntry::File(file) => {
@@ -349,7 +349,7 @@ impl russh_sftp::server::Handler for SftpHandler {
     async fn fsetstat(
         &mut self,
         id: u32,
-        _handle: String,
+        _handle: SftpHandle,
         _attrs: FileAttributes,
     ) -> Result<Status, Self::Error> {
         Ok(self.ok(id))
@@ -420,7 +420,7 @@ impl russh_sftp::server::Handler for SftpHandler {
         Ok(self.next_handle(id, HandleEntry::Dir(files)))
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
         let entry = self.handles.get_mut(&handle).ok_or(StatusCode::Failure)?;
         let HandleEntry::Dir(files) = entry else {
             return Err(StatusCode::Failure);
@@ -452,16 +452,15 @@ impl TestServer {
 
         let (client_io, server_io) = tokio::io::duplex(8 * 1024 * 1024);
 
-        let server_config = Arc::new(russh::server::Config {
-            keys: vec![
-                russh::keys::PrivateKey::random(
-                    &mut rand::rng(),
-                    russh::keys::ssh_key::Algorithm::Ed25519,
-                )
-                .expect("host key"),
-            ],
-            ..Default::default()
-        });
+        let mut server_config = russh::server::Config::default();
+        server_config.keys = vec![
+            russh::keys::PrivateKey::random(
+                &mut rand::rng(),
+                russh::keys::ssh_key::Algorithm::Ed25519,
+            )
+            .expect("host key"),
+        ];
+        let server_config = Arc::new(server_config);
 
         let ssh_session = SshSession {
             root: root.clone(),

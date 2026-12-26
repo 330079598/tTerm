@@ -75,12 +75,11 @@ async fn connect(known: OpenSshKnownHosts, authority: &PrivateKey) -> Seen {
     builder.valid_principal(HOST).expect("principal");
     let certificate = builder.sign(authority).expect("sign certificate");
 
-    let server_config = Arc::new(russh::server::Config {
-        keys: vec![host_key],
-        certificates: vec![certificate],
-        auth_rejection_time: Duration::from_millis(1),
-        ..Default::default()
-    });
+    let mut server_config = russh::server::Config::default();
+    server_config.keys = vec![host_key];
+    server_config.certificates = vec![certificate];
+    server_config.auth_rejection_time = Duration::from_millis(1);
+    let server_config = Arc::new(server_config);
     let (client_io, server_io) = tokio::io::duplex(1024 * 1024);
     tokio::spawn(async move { russh::server::run_stream(server_config, server_io, Server).await });
 

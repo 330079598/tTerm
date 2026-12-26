@@ -431,7 +431,7 @@ async fn ensure_part_exists(
                     ))
                 })?
                 .handle;
-            let _ = control.close(handle.as_str()).await;
+            let _ = control.close(&handle).await;
         }
         TransferDirection::Download => {
             tokio::fs::OpenOptions::new()
@@ -480,7 +480,7 @@ async fn discard_partial(
                     )
                     .await
             {
-                let _ = control.close(opened.handle.as_str()).await;
+                let _ = control.close(&opened.handle).await;
             }
         }
         TransferDirection::Download => {

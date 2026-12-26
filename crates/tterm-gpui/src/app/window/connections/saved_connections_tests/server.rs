@@ -93,10 +93,9 @@ impl ShellServer {
             .public_key()
             .fingerprint(HashAlg::Sha256)
             .to_string();
-        let config = Arc::new(russh::server::Config {
-            keys: vec![host_key],
-            ..Default::default()
-        });
+        let mut config = russh::server::Config::default();
+        config.keys = vec![host_key];
+        let config = Arc::new(config);
         let listener = runtime
             .block_on(TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)))
             .unwrap();

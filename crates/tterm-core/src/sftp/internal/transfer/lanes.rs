@@ -12,7 +12,7 @@ use super::{
     TransferOptions, TransferProgress, chunk_len_for, failed, rate_limit,
 };
 use russh_sftp::client::RawSftpSession;
-use russh_sftp::protocol::{FileAttributes, OpenFlags};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, SftpHandle};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -238,7 +238,7 @@ async fn lane_worker(
     // failure path the lane is stopping precisely because the session stopped
     // answering: waiting a full request timeout for that CLOSE would add
     // another ten seconds before the user sees the error.
-    let close = session.close(handle.as_str());
+    let close = session.close(&handle);
     if result.is_err() {
         let _ = tokio::time::timeout(LANE_CLOSE_TIMEOUT, close).await;
     } else {
@@ -337,7 +337,7 @@ async fn record_chunk_completion(shared: &LaneShared, index: usize) {
 async fn transfer_chunk(
     session: Arc<RawSftpSession>,
     shared: Arc<LaneShared>,
-    handle: String,
+    handle: SftpHandle,
     local_file: LocalLaneFile,
     index: usize,
 ) -> (usize, Result<(), TransferError>) {
@@ -376,7 +376,7 @@ async fn throttle(shared: &LaneShared, bytes: u64) -> Result<(), TransferError> 
 async fn upload_chunk(
     shared: &LaneShared,
     session: &RawSftpSession,
-    handle: &str,
+    handle: &SftpHandle,
     local_file: &LocalLaneFile,
     offset: u64,
     len: u64,
@@ -428,7 +428,7 @@ async fn upload_chunk(
 async fn download_chunk(
     shared: &LaneShared,
     session: &RawSftpSession,
-    handle: &str,
+    handle: &SftpHandle,
     local_file: &LocalLaneFile,
     offset: u64,
     len: u64,
@@ -475,7 +475,10 @@ async fn download_chunk(
     Ok(())
 }
 
-async fn open_upload_part(session: &RawSftpSession, path: &str) -> Result<String, TransferError> {
+async fn open_upload_part(
+    session: &RawSftpSession,
+    path: &str,
+) -> Result<SftpHandle, TransferError> {
     session
         .open(
             path,
@@ -490,7 +493,7 @@ async fn open_upload_part(session: &RawSftpSession, path: &str) -> Result<String
 async fn open_download_source(
     session: &RawSftpSession,
     path: &str,
-) -> Result<String, TransferError> {
+) -> Result<SftpHandle, TransferError> {
     session
         .open(path, OpenFlags::READ, FileAttributes::empty())
         .await

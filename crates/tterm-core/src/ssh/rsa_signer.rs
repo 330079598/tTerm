@@ -54,9 +54,14 @@ pub struct RingRsaSigner {
 }
 
 fn positive_bytes<'a>(value: &'a Mpint, name: &str) -> Result<&'a [u8], String> {
-    value
-        .as_positive_bytes()
-        .ok_or_else(|| format!("RSA key component {name} is not a positive integer"))
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
+        Err(format!(
+            "RSA key component {name} is not a positive integer"
+        ))
+    } else {
+        Ok(bytes)
+    }
 }
 
 impl RingRsaSigner {
@@ -136,11 +141,12 @@ impl RingRsaSigner {
 
         Some(key_pair.and_then(|key_pair| {
             let public = PublicKeyComponents::<Vec<u8>>::from(key_pair.public());
-            let public = RsaPublicKey::new(
-                Mpint::from_positive_bytes(&public.e),
-                Mpint::from_positive_bytes(&public.n),
-            )
-            .map_err(|error| format!("the RSA public key is invalid ({error})"))?;
+            let e = Mpint::from_bytes(&public.e)
+                .map_err(|error| format!("the RSA public key exponent is invalid ({error})"))?;
+            let n = Mpint::from_bytes(&public.n)
+                .map_err(|error| format!("the RSA public key modulus is invalid ({error})"))?;
+            let public = RsaPublicKey::new(e, n)
+                .map_err(|error| format!("the RSA public key is invalid ({error})"))?;
             Ok((Self { key_pair }, PublicKey::from(KeyData::Rsa(public))))
         }))
     }

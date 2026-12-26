@@ -37,10 +37,7 @@ pub(super) async fn remote_read_all(
     while (buffer.len() as u64) < size {
         let remaining = size - buffer.len() as u64;
         let request = remaining.min(step) as u32;
-        match session
-            .read(handle.as_str(), buffer.len() as u64, request)
-            .await
-        {
+        match session.read(&handle, buffer.len() as u64, request).await {
             Ok(data) => {
                 if data.data.is_empty() {
                     break;
@@ -48,13 +45,13 @@ pub(super) async fn remote_read_all(
                 buffer.extend_from_slice(&data.data);
             }
             Err(err) => {
-                let _ = session.close(handle.as_str()).await;
+                let _ = session.close(&handle).await;
                 return Err(failed(format!("Failed to read '{path}': {err}")));
             }
         }
     }
 
-    let _ = session.close(handle.as_str()).await;
+    let _ = session.close(&handle).await;
     Ok(Some(buffer))
 }
 
@@ -79,16 +76,16 @@ pub(super) async fn remote_write_all(
     while offset < data.len() {
         let end = (offset + step).min(data.len());
         if let Err(err) = session
-            .write(handle.as_str(), offset as u64, data[offset..end].to_vec())
+            .write(&handle, offset as u64, data[offset..end].to_vec())
             .await
         {
-            let _ = session.close(handle.as_str()).await;
+            let _ = session.close(&handle).await;
             return Err(failed(format!("Failed to write '{path}': {err}")));
         }
         offset = end;
     }
 
-    let _ = session.close(handle.as_str()).await;
+    let _ = session.close(&handle).await;
     Ok(())
 }
 
