@@ -18,7 +18,7 @@ use tterm_core::agents::integration::{
     AgentIntegrationStatus, ConfigSource, IntegrationKind, IntegrationState,
 };
 use tterm_core::i18n::language::Language;
-use tterm_ui::tokens::palette::DARK;
+use tterm_ui::tokens::palette::{DARK, LIGHT};
 
 use super::{
     CLOSE_ID, CloseCallback, DIALOG_ID, FAILED_ID, LOADING_ID, RETRY_ID, RemoteAgentBackend,
@@ -451,6 +451,25 @@ fn a_custom_agent_renders_with_its_badge_and_protocol_preview(cx: &mut TestAppCo
     assert_eq!(
         visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
         Some(custom_status("my-agent", &custom).preview)
+    );
+    visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn set_theme_updates_the_open_dialog_palette(cx: &mut TestAppContext) {
+    let backend = MockBackend::with_responses(vec![Ok(statuses())]);
+    let (harness, _, visual) = open_dialog(cx, Arc::new(backend));
+    assert_eq!(
+        visual.update(|_, cx| harness.read(cx).dialog.read(cx).theme()),
+        DARK
+    );
+    visual.update(|_, cx| {
+        let dialog = harness.read(cx).dialog.clone();
+        dialog.update(cx, |dialog, cx| dialog.set_theme(LIGHT, cx));
+    });
+    assert_eq!(
+        visual.update(|_, cx| harness.read(cx).dialog.read(cx).theme()),
+        LIGHT
     );
     visual.update(|window, _| window.remove_window());
 }

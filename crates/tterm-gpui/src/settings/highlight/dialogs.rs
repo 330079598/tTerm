@@ -61,7 +61,7 @@ pub(super) fn render(
     cx: &mut Context<HighlightSetting>,
 ) -> Option<AnyElement> {
     let dialog = page.dialog?;
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let (title, description) = titles(page, dialog, cx);
     let close_label = page.text(cx, keys::COMMON_CLOSE);
     let body = if dialog.is_name_prompt() {

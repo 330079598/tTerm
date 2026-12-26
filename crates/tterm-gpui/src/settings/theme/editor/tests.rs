@@ -13,7 +13,7 @@ use tterm_core::i18n::language::Language;
 use tterm_core::theme::derivation::derive_theme_colors;
 use tterm_core::theme::utils::create_custom_theme_from_preset;
 use tterm_terminal::theme::{PaletteText, TERMINAL_PALETTE_KEYS, THEME_COLOR_KEYS, ThemeColors};
-use tterm_ui::tokens::palette::DARK;
+use tterm_ui::tokens::palette::{DARK, LIGHT};
 
 use super::draft::EditorDraft;
 use super::fields::{
@@ -473,5 +473,24 @@ fn the_editor_opens_on_the_requested_tab_and_mode(cx: &mut TestAppContext) {
     assert_eq!(
         visual.update(|_, cx| editor.read(cx).tab()),
         EditorTab::Components
+    );
+}
+
+#[gpui_kit::test]
+fn set_theme_keeps_the_modal_palette_opaque_under_window_blur(cx: &mut TestAppContext) {
+    let Fixture { editor, visual, .. } = open_editor(
+        cx,
+        ThemeEditorMode::Create {
+            base_theme_id: None,
+        },
+    );
+    visual.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_theme(LIGHT.with_card_alpha(0.35), cx);
+        });
+    });
+    assert_eq!(
+        visual.update(|_, cx| editor.read(cx).page_theme),
+        LIGHT.with_card_alpha(1.0)
     );
 }

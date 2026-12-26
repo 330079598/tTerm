@@ -11,7 +11,7 @@ use super::dialog::{ConfirmParts, confirm_modal};
 use super::{DELETE_CANCEL_ID, DELETE_CONFIRM_ID, DELETE_DIALOG_ID, DELETE_TRAP_ID};
 
 pub(super) fn render(page: &mut ProxySetting, cx: &mut Context<ProxySetting>) -> AnyElement {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let title = page.text(cx, keys::proxies::DELETE_TITLE);
     let description = page.delete_message(cx).unwrap_or_default();
     let close_label = page.text(cx, keys::COMMON_CLOSE);

@@ -153,6 +153,7 @@ impl ThemeEditor {
             },
         ));
 
+        let page_theme = start.theme.with_card_alpha(1.0);
         let labels = EditorLabels::build(start.locale.read(cx));
         let typography = typography_of(start.config.read(cx));
         let mut ui_pickers = Vec::with_capacity(ALL_UI_FIELDS.len());
@@ -162,7 +163,7 @@ impl ThemeEditor {
                 &labels.ui[ui_pickers.len()],
                 field,
                 &FieldContext {
-                    theme: start.theme,
+                    theme: page_theme,
                     typography,
                     colors: &draft.colors,
                     terminal: &draft.terminal,
@@ -188,7 +189,7 @@ impl ThemeEditor {
                 &labels.terminal[terminal_pickers.len()],
                 field,
                 &FieldContext {
-                    theme: start.theme,
+                    theme: page_theme,
                     typography,
                     colors: &draft.colors,
                     terminal: &draft.terminal,
@@ -212,7 +213,7 @@ impl ThemeEditor {
             mode: start.mode,
             config: start.config,
             locale: start.locale,
-            page_theme: start.theme,
+            page_theme,
             return_focus: start.return_focus,
             name_input: name_input.clone(),
             description_input,
@@ -270,6 +271,7 @@ impl ThemeEditor {
 
     /// Replaces the page palette the dialog paints with.
     pub(crate) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        let theme = theme.with_card_alpha(1.0);
         if self.page_theme == theme {
             return;
         }

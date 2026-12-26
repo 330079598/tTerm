@@ -413,6 +413,7 @@ impl ThemeSetting {
         focus: &FocusHandle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = theme.with_card_alpha(1.0);
         let title = self.text(cx, keys::theme_editor::THEME_EDITOR_DUPLICATE);
         let description = self.text(cx, keys::theme_editor::THEME_EDITOR_DUPLICATE_NAME);
         let close_label = self.text(cx, keys::COMMON_CLOSE);
@@ -453,6 +454,7 @@ impl ThemeSetting {
         focus: &FocusHandle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = theme.with_card_alpha(1.0);
         let title = self.text(cx, keys::theme_editor::THEME_EDITOR_DELETE);
         let description = self.text(cx, keys::theme_editor::THEME_EDITOR_CONFIRM_DELETE);
         let close_label = self.text(cx, keys::COMMON_CLOSE);

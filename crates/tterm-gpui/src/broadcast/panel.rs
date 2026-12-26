@@ -15,12 +15,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, BoxShadow, Context, MouseButton, Window, div, px};
+use tterm_ui::components::dialog::presentation::OVERLAY_OPACITY;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::BroadcastManagerView;
 use super::layout::{
-    BACKDROP_ALPHA, PANEL_BORDER_WIDTH, PANEL_RADIUS, PANEL_SHADOW_ALPHA, PANEL_SHADOW_BLUR,
-    PANEL_SHADOW_Y, PanelLayout, panel_layout,
+    PANEL_BORDER_WIDTH, PANEL_RADIUS, PANEL_SHADOW_ALPHA, PANEL_SHADOW_BLUR, PANEL_SHADOW_Y,
+    PanelLayout, panel_layout,
 };
 use super::store::BroadcastMode;
 
@@ -97,13 +98,14 @@ impl BroadcastManagerView {
             .items_center()
             .justify_center();
         if self.open {
+            let colors = self.theme.colors;
             let backdrop = div()
                 .id(BROADCAST_BACKDROP_ID)
                 .debug_selector(|| BROADCAST_BACKDROP_ID.to_string())
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(gpui_kit::black().opacity(BACKDROP_ALPHA))
+                .bg(hsla(colors.background, 1.0).opacity(OVERLAY_OPACITY))
                 .on_click(cx.listener(|this, _, window, cx| this.close_panel(window, cx)));
             overlay = overlay
                 .child(backdrop)

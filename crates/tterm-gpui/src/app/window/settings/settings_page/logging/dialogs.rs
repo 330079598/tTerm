@@ -26,7 +26,8 @@ pub(super) fn confirm_card(
     typography: UiTypography,
     cx: &mut Context<LoggingSetting>,
 ) -> impl IntoElement {
-    let colors = setting.theme.colors;
+    let theme = setting.theme.with_card_alpha(1.0);
+    let colors = theme.colors;
     let (title_size, title_line) = typography.sm();
     let (body_size, body_line) = typography.xs();
     let title = setting.text(cx, keys::logging_settings::RECORD_INPUT_CONFIRM_TITLE);
@@ -93,7 +94,7 @@ pub(super) fn confirm_card(
                             disabled,
                             ..ButtonState::default()
                         },
-                        setting.theme,
+                        theme,
                     )
                     .debug_selector(|| CANCEL_BUTTON_ID.to_string())
                     .role(Role::Button)
@@ -111,7 +112,7 @@ pub(super) fn confirm_card(
                             disabled,
                             ..ButtonState::default()
                         },
-                        setting.theme,
+                        theme,
                     )
                     .debug_selector(|| CONFIRM_BUTTON_ID.to_string())
                     .role(Role::Button)

@@ -37,7 +37,7 @@ pub(super) fn render(
     window: &Window,
     cx: &mut Context<ProxySetting>,
 ) -> AnyElement {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let editing = page
         .editor
         .as_ref()
@@ -124,7 +124,7 @@ fn editor_inputs(page: &ProxySetting) -> Option<EditorInputs> {
 }
 
 fn editor_body(page: &mut ProxySetting, window: &Window, cx: &mut Context<ProxySetting>) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let Some(inputs) = editor_inputs(page) else {
         return div();
     };
@@ -168,7 +168,7 @@ fn command_field(
     error: Option<ProxyDraftError>,
     cx: &App,
 ) -> Stateful<Div> {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let shows_error = matches!(
         error,
         Some(ProxyDraftError::Command | ProxyDraftError::CommandToken)
@@ -207,7 +207,7 @@ fn network_fields(
     window: &Window,
     cx: &mut Context<ProxySetting>,
 ) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let host_error = error == Some(ProxyDraftError::Host);
     let port_error = error == Some(ProxyDraftError::Port);
     let address = div()
@@ -254,7 +254,7 @@ fn sign_in_fields(
     window: &Window,
     cx: &mut Context<ProxySetting>,
 ) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let username = field(
         theme,
         USERNAME_FIELD_ID,
@@ -304,7 +304,7 @@ fn sign_in_fields(
 }
 
 fn clear_password_button(page: &ProxySetting, cx: &mut Context<ProxySetting>) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let clear = page.text(cx, keys::proxies::FORM_CLEAR_PASSWORD);
     let state = ButtonState {
         disabled: page
@@ -334,7 +334,7 @@ fn clear_password_button(page: &ProxySetting, cx: &mut Context<ProxySetting>) ->
 }
 
 fn kind_choices(page: &ProxySetting, cx: &mut Context<ProxySetting>) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let selected = page
         .editor
         .as_ref()
@@ -381,7 +381,7 @@ fn kind_label(kind: ProxyKind) -> TranslationKey {
 }
 
 fn editor_footer(page: &ProxySetting, cx: &mut Context<ProxySetting>) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let saving = page.state.saving;
     let cancel = page.text(cx, keys::COMMON_CANCEL);
     let save = page.text(cx, keys::COMMON_SAVE);

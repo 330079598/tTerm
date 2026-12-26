@@ -259,6 +259,7 @@ pub(super) fn confirm(
         .border(px(1.0))
         .border_color(hsla(colors.border, 1.0))
         .bg(hsla(colors.background, 1.0))
+        .text_color(hsla(colors.foreground, 1.0))
         .shadow(shadow_lg())
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

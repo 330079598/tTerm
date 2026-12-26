@@ -388,6 +388,9 @@ impl CommandLibraryView {
             return;
         }
         self.theme = theme;
+        if let Some(variables) = &self.variables {
+            variables.set_theme(theme, cx);
+        }
         cx.notify();
     }
 

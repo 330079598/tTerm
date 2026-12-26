@@ -75,6 +75,7 @@ impl Prototype {
             PasteController::new(
                 cx,
                 self.ui.locale.clone(),
+                self.ui.theme,
                 &initial,
                 Rc::clone(&binding),
                 session_nonce,

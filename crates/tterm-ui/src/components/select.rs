@@ -117,6 +117,15 @@ impl Select {
         self
     }
 
+    /// Replaces the select control's palette while it is mounted.
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        cx.notify();
+    }
+
     pub fn force_focused(mut self, focused: bool) -> Self {
         self.force_focused = focused;
         self

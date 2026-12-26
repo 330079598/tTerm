@@ -26,7 +26,7 @@ pub(super) fn render(
     window: &Window,
     cx: &mut Context<SecuritySetting>,
 ) -> AnyElement {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let Some(draft) = page.state.import_key.clone() else {
         return div().into_any_element();
     };
@@ -86,7 +86,7 @@ fn import_body(
     window: &Window,
     cx: &mut Context<SecuritySetting>,
 ) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let pasting = draft.source == ImportKeySource::Paste;
     let file_label = page.text(cx, keys::security::IMPORT_KEY_FILE);
     let paste_chip = page.text(cx, keys::security::IMPORT_KEY_PASTE);
@@ -249,7 +249,7 @@ fn remember_row(
     label: String,
     cx: &mut Context<SecuritySetting>,
 ) -> Stateful<Div> {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let colors = theme.colors;
     let checked = page
         .state
@@ -295,7 +295,7 @@ fn import_footer(
     submitting: bool,
     cx: &mut Context<SecuritySetting>,
 ) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let cancel = page.text(cx, keys::COMMON_CANCEL);
     let submit = page.text(cx, keys::security::IMPORT_KEY_SUBMIT);
     let cancel_button = dialog_button(

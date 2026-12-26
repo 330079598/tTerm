@@ -76,6 +76,7 @@ use tterm_terminal::terminal::{Config as TerminalConfig, Terminal as TerminalMod
 use tterm_terminal_view::view::paste::{PasteGate, PasteRequest};
 use tterm_terminal_view::view::{TerminalView, TerminalViewConfig};
 use tterm_ui::components::dialog::DialogAction;
+use tterm_ui::tokens::palette::{DARK, LIGHT, OCEAN};
 
 use super::{PasteController, PasteTarget};
 use crate::locale::Locale;
@@ -106,7 +107,7 @@ fn harness_with_confirmation(
     let (_, visual) = cx.add_window_view(|window, cx| {
         let locale = cx.new(|_| Locale::new(Language::En));
         let controller =
-            cx.new(|cx| PasteController::for_test(cx, locale.clone(), confirm_multiline));
+            cx.new(|cx| PasteController::for_test(cx, locale.clone(), DARK, confirm_multiline));
         let probe = cx.new(|_| Probe {
             controller,
             locale,
@@ -313,7 +314,9 @@ fn revoking_in_flight_writes_keeps_the_clipboard_until_a_fresh_store(cx: &mut Te
     let _controller = cx.update(|cx| {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("original".into()));
         let locale = cx.new(|_| Locale::new(Language::En));
-        cx.new(|cx| PasteController::for_test_with_clipboard(cx, locale, true, Arc::clone(&writes)))
+        cx.new(|cx| {
+            PasteController::for_test_with_clipboard(cx, locale, DARK, true, Arc::clone(&writes))
+        })
     });
     assert!(!writes.store("disabled".into()));
     writes.set_enabled(true);
@@ -342,7 +345,9 @@ fn dropping_the_controller_cancels_the_clipboard_watcher(cx: &mut TestAppContext
     let writes = Arc::new(ClipboardWrites::new(true));
     let controller = cx.update(|cx| {
         let locale = cx.new(|_| Locale::new(Language::En));
-        cx.new(|cx| PasteController::for_test_with_clipboard(cx, locale, true, Arc::clone(&writes)))
+        cx.new(|cx| {
+            PasteController::for_test_with_clipboard(cx, locale, DARK, true, Arc::clone(&writes))
+        })
     });
     assert!(writes.store("before drop".to_string()));
     cx.run_until_parked();
@@ -395,7 +400,7 @@ fn view_harness(cx: &mut TestAppContext) -> ViewHarness {
     let (window, probe) = cx.update(|cx| {
         gpui_kit::open_window(Default::default(), cx, |_, cx| {
             let locale = cx.new(|_| Locale::new(Language::En));
-            let controller = cx.new(|cx| PasteController::for_test(cx, locale, true));
+            let controller = cx.new(|cx| PasteController::for_test(cx, locale, DARK, true));
             let gate_controller = controller.downgrade();
             let gate: PasteGate = Rc::new(move |request, window, cx| {
                 let Some(controller) = gate_controller.upgrade() else {
@@ -662,6 +667,49 @@ fn changing_confirmation_keeps_a_pending_decision_and_plain_confirm_writes_once(
         harness
             .probe
             .read_with(cx, |probe, cx| probe.controller.read(cx).dialog.is_none())
+    );
+}
+
+#[gpui_kit::test]
+fn multiline_paste_dialog_uses_controller_theme_and_updates_live(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut built = None;
+    let (_, visual) = cx.add_window_view(|window, cx| {
+        let locale = cx.new(|_| Locale::new(Language::En));
+        let controller = cx.new(|cx| PasteController::for_test(cx, locale.clone(), LIGHT, true));
+        let probe = cx.new(|_| Probe {
+            controller,
+            locale,
+            delivered: Rc::new(Cell::new(false)),
+            live: Rc::new(Cell::new(true)),
+        });
+        built = Some(probe.clone());
+        gpui_kit::base::Root::new(probe, window, cx)
+    });
+    let probe = built.expect("probe");
+    let controller = visual.update(|_, cx| probe.read(cx).controller.clone());
+
+    visual.update(|window, cx| {
+        let target = target(probe.read(cx), "one\ntwo");
+        assert!(controller.update(cx, |controller, cx| {
+            controller.request("one\ntwo".to_string(), false, target, window, cx)
+        }));
+    });
+
+    assert_eq!(
+        visual.update(|_, cx| controller.read(cx).dialog_theme(cx)),
+        Some(LIGHT),
+        "opening the paste dialog should inherit the controller's active theme"
+    );
+
+    visual.update(|_, cx| {
+        controller.update(cx, |controller, cx| controller.set_theme(OCEAN, cx));
+    });
+
+    assert_eq!(
+        visual.update(|_, cx| controller.read(cx).dialog_theme(cx)),
+        Some(OCEAN),
+        "changing the theme should repaint an already-open paste dialog in place"
     );
 }
 

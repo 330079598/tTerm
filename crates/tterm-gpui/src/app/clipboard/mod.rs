@@ -27,7 +27,7 @@ use tterm_core::paste_guard::{paste_needs_confirmation, summarize_paste};
 use tterm_core::terminal::pty::{LocalTerminalShellNameInput, local_terminal_shell_name_service};
 use tterm_terminal_view::view::paste::DropText;
 use tterm_ui::components::dialog::{Dialog, DialogAction, DialogOptions};
-use tterm_ui::tokens::palette::DARK;
+use tterm_ui::tokens::theme::Theme;
 
 use super::binding::TabBinding;
 use crate::locale::Locale;
@@ -54,6 +54,7 @@ struct PendingPaste {
 pub(super) struct PasteController {
     locale: Entity<Locale>,
     _locale_subscription: Subscription,
+    theme: Theme,
     confirm_multiline: bool,
     pending: Option<PendingPaste>,
     dialog: Option<Entity<Dialog>>,
@@ -66,11 +67,12 @@ impl PasteController {
     pub(super) fn new(
         cx: &mut Context<Self>,
         locale: Entity<Locale>,
+        theme: Theme,
         config: &AppConfig,
         binding: Rc<TabBinding>,
         session_nonce: u32,
     ) -> Self {
-        let mut controller = Self::empty(cx, locale, config.confirm_multiline_paste);
+        let mut controller = Self::empty(cx, locale, theme, config.confirm_multiline_paste);
         if let Some(session) = binding.session() {
             let binding = Rc::clone(&binding);
             let is_current = Rc::new(move || is_current_session(&binding, session_nonce));
@@ -84,19 +86,21 @@ impl PasteController {
     pub(super) fn for_test(
         cx: &mut Context<Self>,
         locale: Entity<Locale>,
+        theme: Theme,
         confirm_multiline: bool,
     ) -> Self {
-        Self::empty(cx, locale, confirm_multiline)
+        Self::empty(cx, locale, theme, confirm_multiline)
     }
 
     #[cfg(test)]
     pub(super) fn for_test_with_clipboard(
         cx: &mut Context<Self>,
         locale: Entity<Locale>,
+        theme: Theme,
         confirm_multiline: bool,
         writes: Arc<ClipboardWrites>,
     ) -> Self {
-        let mut controller = Self::empty(cx, locale, confirm_multiline);
+        let mut controller = Self::empty(cx, locale, theme, confirm_multiline);
         controller.clipboard_task =
             spawn_clipboard_writes(cx, Rc::new(|| true), Arc::clone(&writes));
         controller
@@ -107,6 +111,24 @@ impl PasteController {
         self.dialog
             .as_ref()
             .is_some_and(|dialog| dialog.read(cx).is_open())
+    }
+
+    /// Replaces the palette for future and currently open paste dialogs.
+    pub(super) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        if let Some(dialog) = &self.dialog {
+            dialog.update(cx, |dialog, cx| dialog.set_theme(theme, cx));
+        }
+        cx.notify();
+    }
+
+    /// The palette currently applied to an open confirmation dialog.
+    #[cfg(test)]
+    pub(super) fn dialog_theme(&self, cx: &gpui_kit::App) -> Option<Theme> {
+        self.dialog.as_ref().map(|dialog| dialog.read(cx).theme)
     }
 
     /// Closes the confirmation dialog without pasting, returning whether one
@@ -134,11 +156,17 @@ impl PasteController {
         self.confirm_multiline
     }
 
-    fn empty(cx: &mut Context<Self>, locale: Entity<Locale>, confirm_multiline: bool) -> Self {
+    fn empty(
+        cx: &mut Context<Self>,
+        locale: Entity<Locale>,
+        theme: Theme,
+        confirm_multiline: bool,
+    ) -> Self {
         let locale_subscription = cx.observe(&locale, |this, _, cx| this.locale_changed(cx));
         Self {
             locale,
             _locale_subscription: locale_subscription,
+            theme,
             confirm_multiline,
             pending: None,
             dialog: None,
@@ -176,7 +204,8 @@ impl PasteController {
         options.default_action = Some(DialogAction::Confirm);
         options.cancel_text = cancel;
         options.confirm_text = confirm;
-        let dialog = cx.new(|cx| Dialog::new(options, DARK, window, cx));
+        let theme = self.theme;
+        let dialog = cx.new(|cx| Dialog::new(options, theme, window, cx));
         self.dialog_subscription = Some(cx.observe(&dialog, |this, dialog, cx| {
             this.dialog_changed(dialog, cx);
         }));

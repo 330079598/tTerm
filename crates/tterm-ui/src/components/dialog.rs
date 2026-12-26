@@ -146,6 +146,14 @@ impl Dialog {
     pub fn is_open(&self) -> bool {
         self.open
     }
+    /// Replaces the dialog's palette while it is mounted.
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        cx.notify();
+    }
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
     }

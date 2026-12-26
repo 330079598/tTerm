@@ -233,6 +233,21 @@ impl RemoteAgentIntegrationDialog {
         self.focus.clone()
     }
 
+    /// Replaces the dialog's palette while it is open.
+    pub(in crate::app::window) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        cx.notify();
+    }
+
+    /// The palette the dialog currently paints with.
+    #[cfg(test)]
+    pub(in crate::app::window) fn theme(&self) -> Theme {
+        self.theme
+    }
+
     /// Whether the dialog is still reading the host.
     #[cfg(test)]
     pub(in crate::app::window) fn is_loading(&self) -> bool {

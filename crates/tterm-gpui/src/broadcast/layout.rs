@@ -28,8 +28,6 @@ pub(super) const PANEL_RADIUS: f32 = 10.0;
 pub(super) const PANEL_SHADOW_Y: f32 = 18.0;
 pub(super) const PANEL_SHADOW_BLUR: f32 = 25.0;
 pub(super) const PANEL_SHADOW_ALPHA: f32 = 0.38;
-/// The black scrim over the rest of the window.
-pub(super) const BACKDROP_ALPHA: f32 = 0.45;
 /// The stylesheet's `--radius` at the default root size.
 pub(super) const CONTROL_RADIUS: f32 = 4.0;
 /// The mode tabs' radius, one step inside `--radius`.

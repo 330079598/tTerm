@@ -589,6 +589,7 @@ impl TabFactory {
             PasteController::new(
                 cx,
                 locale.clone(),
+                self.theme.ui,
                 &initial,
                 Rc::clone(&binding),
                 session_nonce,

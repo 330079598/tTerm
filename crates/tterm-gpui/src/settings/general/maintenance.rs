@@ -401,7 +401,8 @@ impl GeneralSetting {
 
     /// The scrim, the card and its two buttons.
     fn clear_session_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = self.theme.colors;
+        let theme = self.theme.with_card_alpha(1.0);
+        let colors = theme.colors;
         let title = self.text(cx, keys::about::SETTINGS_CLEAR_SESSION);
         let description = self.text(cx, keys::about::SETTINGS_CLEAR_SESSION_CONFIRM);
         let cancel_label = self.text(cx, keys::COMMON_CANCEL);
@@ -411,7 +412,7 @@ impl GeneralSetting {
             Variant::Outline,
             ButtonSize::Sm,
             ButtonState::default(),
-            self.theme,
+            theme,
         )
         .debug_selector(|| CONFIRM_CANCEL_ID.to_string())
         .role(Role::Button)
@@ -429,7 +430,7 @@ impl GeneralSetting {
                 disabled: self.maintenance.clearing,
                 ..ButtonState::default()
             },
-            self.theme,
+            theme,
         )
         .debug_selector(|| CONFIRM_ACCEPT_ID.to_string())
         .role(Role::Button)

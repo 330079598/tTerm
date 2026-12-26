@@ -142,7 +142,7 @@ pub(super) fn modal(
 
 /// The destructive change waiting for confirmation.
 fn confirm_dialog(page: &mut SecuritySetting, cx: &mut Context<SecuritySetting>) -> AnyElement {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let colors = theme.colors;
     let (title, description) = confirm_text(page, cx);
     let close_label = page.text(cx, keys::COMMON_CLOSE);
@@ -296,7 +296,7 @@ impl SecuritySetting {
 }
 
 fn confirm_footer(page: &SecuritySetting, cx: &mut Context<SecuritySetting>) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let cancel = page.text(cx, keys::COMMON_CANCEL);
     let accept = confirm_action_label(page, cx);
     let cancel_button = button(

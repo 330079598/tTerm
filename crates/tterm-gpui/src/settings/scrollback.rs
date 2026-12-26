@@ -501,7 +501,7 @@ impl ScrollbackSetting {
     }
 
     fn dialog(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = self.theme;
+        let theme = self.theme.with_card_alpha(1.0);
         let title = self.text(cx, keys::SCROLLBACK_SETTING_TITLE);
         let description = self.text(cx, keys::SCROLLBACK_SETTING_DESCRIPTION);
         let cancel = self.text(cx, keys::COMMON_CANCEL);

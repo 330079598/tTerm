@@ -240,7 +240,7 @@ use self::common::*;
 impl DataMigrationSetting {
     fn confirmation_modal(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pending = self.confirmation.as_ref()?;
-        let theme = self.theme;
+        let theme = self.theme.with_card_alpha(1.0);
         let colors = theme.colors;
         let title = self.text(cx, confirmation_title_key(pending));
         let description = self.confirmation_text(cx)?;

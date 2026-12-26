@@ -28,7 +28,7 @@ pub(super) fn render(
     page: &mut ProfileGroupsSetting,
     cx: &mut Context<ProfileGroupsSetting>,
 ) -> AnyElement {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let colors = theme.colors;
     let title = title(page, cx);
     let description = description(page, cx);
@@ -282,7 +282,7 @@ fn tunnel_note(page: &ProfileGroupsSetting, pending: &PendingProfileDelete, cx: 
 }
 
 fn footer(page: &mut ProfileGroupsSetting, cx: &mut Context<ProfileGroupsSetting>) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let cancel = page.text(cx, keys::COMMON_CANCEL);
     let confirm = confirm_label(page, cx);
     let mut footer = div().flex().gap(px(8.0)).child(

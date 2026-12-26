@@ -32,7 +32,7 @@ pub(super) fn render(
     window: &Window,
     cx: &mut Context<SecuritySetting>,
 ) -> AnyElement {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let Some(prompt) = page.state.verification.clone() else {
         return div().into_any_element();
     };
@@ -115,7 +115,7 @@ fn verification_footer(
     submitting: bool,
     cx: &mut Context<SecuritySetting>,
 ) -> Div {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let cancel = page.text(cx, keys::COMMON_CANCEL);
     let verify = page.text(cx, keys::USER_VERIFICATION_VERIFY);
     let cancel_button = button(

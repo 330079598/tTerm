@@ -120,6 +120,15 @@ impl VariablesState {
         state
     }
 
+    /// Replaces the palette on every mounted choice select control.
+    pub(super) fn set_theme(&self, theme: Theme, cx: &mut Context<CommandLibraryView>) {
+        for choice in self.choices.values() {
+            choice
+                .select
+                .update(cx, |select, cx| select.set_theme(theme, cx));
+        }
+    }
+
     /// Creates the field entities each variable renders with.
     fn build_controls(
         &mut self,

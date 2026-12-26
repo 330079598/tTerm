@@ -151,7 +151,7 @@ impl ThemeImportDialog {
         let dialog = Self {
             config: start.config,
             locale: start.locale,
-            theme: start.theme,
+            theme: start.theme.with_card_alpha(1.0),
             source_input: source_input.clone(),
             file_name: None,
             name_input,
@@ -189,6 +189,7 @@ impl ThemeImportDialog {
 
     /// Replaces the page palette the dialog paints with.
     pub(crate) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        let theme = theme.with_card_alpha(1.0);
         if self.theme == theme {
             return;
         }

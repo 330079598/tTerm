@@ -18,7 +18,7 @@ pub(super) fn render(
     _window: &Window,
     cx: &mut Context<SecuritySetting>,
 ) -> AnyElement {
-    let theme = page.theme;
+    let theme = page.theme.with_card_alpha(1.0);
     let Some(draft) = page.state.rename_key.clone() else {
         return div().into_any_element();
     };

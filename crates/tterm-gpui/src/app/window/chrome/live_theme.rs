@@ -363,9 +363,13 @@ impl Prototype {
         self.ui.theme = resolved.ui;
         self.ui.background = resolved.background();
         let ui_theme = resolved.ui;
-        let saved = self.factory.config.read(cx).config();
-        let settings_theme =
-            blurred_settings_theme(ui_theme, saved.window_blur, saved.window_opacity_percent);
+        let (settings_theme, ui_scale_percent) = {
+            let saved = self.factory.config.read(cx).config();
+            (
+                blurred_settings_theme(ui_theme, saved.window_blur, saved.window_opacity_percent),
+                saved.ui_scale_percent,
+            )
+        };
         tterm_ui::sync_toolkit_theme(ui_theme, cx);
         self.ui.settings_page.update(cx, |page, cx| {
             page.set_theme(settings_theme, cx);
@@ -418,6 +422,19 @@ impl Prototype {
             library.update(cx, |library, cx| {
                 library.set_theme(ui_theme, terminal_palette, cx);
             });
+        }
+        if let Some(dialog) = self.remote_agent_dialog.clone() {
+            dialog.update(cx, |dialog, cx| dialog.set_theme(ui_theme, cx));
+        }
+        if let Some(picker) = self
+            .ui
+            .lifecycle
+            .rename
+            .as_ref()
+            .and_then(|dialog| dialog.icon.clone())
+        {
+            let typography = UiTypography::for_scale(ui_scale_percent);
+            picker.update(cx, |picker, cx| picker.set_theme(ui_theme, typography, cx));
         }
         // Remote editor tabs keep their own text and code editor, so they
         // repaint in place like every other surface.
@@ -472,6 +489,9 @@ impl Prototype {
             }
             if let Some(serial_bar) = &tab.serial_bar {
                 serial_bar.update(cx, |bar, cx| bar.set_theme(ui_theme, cx));
+            }
+            if let Some(paste) = &tab.paste_controller {
+                paste.update(cx, |controller, cx| controller.set_theme(ui_theme, cx));
             }
         }
     }
