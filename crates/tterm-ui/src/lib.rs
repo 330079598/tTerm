@@ -7,6 +7,9 @@
 pub mod components;
 pub mod tokens;
 
+use std::sync::Arc;
+
+use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::theme::{Theme as ToolkitTheme, ThemeMode};
 use tokens::color::Hsl;
 use tokens::gpui::hsla;
@@ -46,6 +49,21 @@ pub fn caret_color(theme: Theme) -> gpui_kit::Hsla {
     }
 }
 
+/// Readable text colour for a low-opacity status banner tinted with `accent`.
+///
+/// Solid status badges pair `accent` with `foreground`, which may itself be
+/// dark on dark presets (for example `FOREST` `success_foreground` or
+/// `SUNSET` `warning_foreground`). On a translucent tint over a dark surface,
+/// falling back to `accent` preserves contrast instead of drawing dark-on-dark.
+pub fn tinted_status_foreground(theme: Theme, accent: Hsl, foreground: Hsl) -> gpui_kit::Hsla {
+    let chosen = if theme.uses_dark_variant() && foreground.lightness < 55.0 {
+        accent
+    } else {
+        foreground
+    };
+    hsla(chosen, 1.0)
+}
+
 /// Projected `gpui-component` palette derived from one tTerm interface theme.
 struct ToolkitColors {
     mode: ThemeMode,
@@ -54,19 +72,29 @@ struct ToolkitColors {
     popover: gpui_kit::Hsla,
     popover_foreground: gpui_kit::Hsla,
     primary: gpui_kit::Hsla,
+    primary_hover: gpui_kit::Hsla,
+    primary_active: gpui_kit::Hsla,
     primary_foreground: gpui_kit::Hsla,
     secondary: gpui_kit::Hsla,
+    secondary_hover: gpui_kit::Hsla,
+    secondary_active: gpui_kit::Hsla,
     secondary_foreground: gpui_kit::Hsla,
     muted: gpui_kit::Hsla,
     muted_foreground: gpui_kit::Hsla,
     accent: gpui_kit::Hsla,
     accent_foreground: gpui_kit::Hsla,
     danger: gpui_kit::Hsla,
+    danger_hover: gpui_kit::Hsla,
+    danger_active: gpui_kit::Hsla,
     danger_foreground: gpui_kit::Hsla,
     success: gpui_kit::Hsla,
     success_foreground: gpui_kit::Hsla,
     warning: gpui_kit::Hsla,
     warning_foreground: gpui_kit::Hsla,
+    button: gpui_kit::Hsla,
+    button_foreground: gpui_kit::Hsla,
+    button_hover: gpui_kit::Hsla,
+    button_active: gpui_kit::Hsla,
     border: gpui_kit::Hsla,
     input: gpui_kit::Hsla,
     ring: gpui_kit::Hsla,
@@ -74,6 +102,7 @@ struct ToolkitColors {
     list_hover: gpui_kit::Hsla,
     list_active: gpui_kit::Hsla,
     list_active_border: gpui_kit::Hsla,
+    editor_active_line: gpui_kit::Hsla,
     caret: gpui_kit::Hsla,
     selection: gpui_kit::Hsla,
     scrollbar: gpui_kit::Hsla,
@@ -84,7 +113,8 @@ struct ToolkitColors {
 
 impl ToolkitColors {
     fn from_theme(theme: Theme) -> Self {
-        let mode = if theme.uses_dark_variant() {
+        let dark = theme.uses_dark_variant();
+        let mode = if dark {
             ThemeMode::Dark
         } else {
             ThemeMode::Light
@@ -93,6 +123,25 @@ impl ToolkitColors {
         let background = hsla(colors.background, 1.0);
         let popover = hsla(colors.popover, 1.0);
         let primary = hsla(colors.primary, 1.0);
+        let secondary = hsla(colors.secondary, 1.0);
+        let danger = hsla(colors.destructive, 1.0);
+        let input = hsla(colors.input, 1.0);
+        let accent = hsla(colors.accent, 1.0);
+        let button = if dark {
+            hsla(colors.input, 0.3)
+        } else {
+            background
+        };
+        let button_hover = if dark {
+            hsla(colors.input, 0.5)
+        } else {
+            accent
+        };
+        let button_active = if dark {
+            hsla(colors.input, 0.7)
+        } else {
+            hsla(colors.accent, 0.85)
+        };
         Self {
             mode,
             background,
@@ -100,26 +149,37 @@ impl ToolkitColors {
             popover,
             popover_foreground: hsla(colors.popover_foreground, 1.0),
             primary,
+            primary_hover: primary.opacity(0.9),
+            primary_active: primary.opacity(0.8),
             primary_foreground: hsla(colors.primary_foreground, 1.0),
-            secondary: hsla(colors.secondary, 1.0),
+            secondary,
+            secondary_hover: secondary.opacity(0.85),
+            secondary_active: secondary.opacity(0.7),
             secondary_foreground: hsla(colors.secondary_foreground, 1.0),
             muted: hsla(colors.muted, 1.0),
             muted_foreground: hsla(colors.muted_foreground, 1.0),
-            accent: hsla(colors.accent, 1.0),
+            accent,
             accent_foreground: hsla(colors.accent_foreground, 1.0),
-            danger: hsla(colors.destructive, 1.0),
+            danger,
+            danger_hover: danger.opacity(0.9),
+            danger_active: danger.opacity(0.8),
             danger_foreground: hsla(colors.destructive_foreground, 1.0),
             success: hsla(colors.success, 1.0),
             success_foreground: hsla(colors.success_foreground, 1.0),
             warning: hsla(colors.warning, 1.0),
             warning_foreground: hsla(colors.warning_foreground, 1.0),
+            button,
+            button_foreground: hsla(colors.foreground, 1.0),
+            button_hover,
+            button_active,
             border: hsla(colors.border, 1.0),
-            input: hsla(colors.input, 1.0),
+            input,
             ring: hsla(colors.ring, 1.0),
             list: popover,
             list_hover: hsla(colors.accent, 0.6),
             list_active: background.blend(primary.opacity(0.1)),
             list_active_border: background.blend(primary.opacity(0.6)),
+            editor_active_line: hsla(colors.muted, 0.35),
             caret: caret_color(theme),
             selection: hsla(colors.primary, 0.3),
             // The track stays transparent so the thumb overlays content without a
@@ -133,25 +193,36 @@ impl ToolkitColors {
 
     fn matches(&self, current: &ToolkitTheme) -> bool {
         let colors = &current.colors;
+        let editor = &current.highlight_theme.style;
         current.mode == self.mode
             && colors.background == self.background
             && colors.foreground == self.foreground
             && colors.popover == self.popover
             && colors.popover_foreground == self.popover_foreground
             && colors.primary == self.primary
+            && colors.primary_hover == self.primary_hover
+            && colors.primary_active == self.primary_active
             && colors.primary_foreground == self.primary_foreground
             && colors.secondary == self.secondary
+            && colors.secondary_hover == self.secondary_hover
+            && colors.secondary_active == self.secondary_active
             && colors.secondary_foreground == self.secondary_foreground
             && colors.muted == self.muted
             && colors.muted_foreground == self.muted_foreground
             && colors.accent == self.accent
             && colors.accent_foreground == self.accent_foreground
             && colors.danger == self.danger
+            && colors.danger_hover == self.danger_hover
+            && colors.danger_active == self.danger_active
             && colors.danger_foreground == self.danger_foreground
             && colors.success == self.success
             && colors.success_foreground == self.success_foreground
             && colors.warning == self.warning
             && colors.warning_foreground == self.warning_foreground
+            && colors.button == self.button
+            && colors.button_foreground == self.button_foreground
+            && colors.button_hover == self.button_hover
+            && colors.button_active == self.button_active
             && colors.border == self.border
             && colors.input == self.input
             && colors.ring == self.ring
@@ -167,6 +238,12 @@ impl ToolkitColors {
             && colors.scrollbar_thumb == self.scrollbar_thumb
             && colors.scrollbar_thumb_hover == self.scrollbar_thumb_hover
             && current.scrollbar_mode == self.scrollbar_mode
+            && editor.editor_background == Some(self.background)
+            && editor.editor_foreground == Some(self.foreground)
+            && editor.editor_gutter_background == Some(self.background)
+            && editor.editor_active_line == Some(self.editor_active_line)
+            && editor.editor_line_number == Some(self.muted_foreground)
+            && editor.editor_active_line_number == Some(self.foreground)
     }
 
     fn apply(&self, toolkit: &mut ToolkitTheme) {
@@ -175,19 +252,41 @@ impl ToolkitColors {
         toolkit.colors.popover = self.popover;
         toolkit.colors.popover_foreground = self.popover_foreground;
         toolkit.colors.primary = self.primary;
+        toolkit.colors.primary_hover = self.primary_hover;
+        toolkit.colors.primary_active = self.primary_active;
         toolkit.colors.primary_foreground = self.primary_foreground;
         toolkit.colors.secondary = self.secondary;
+        toolkit.colors.secondary_hover = self.secondary_hover;
+        toolkit.colors.secondary_active = self.secondary_active;
         toolkit.colors.secondary_foreground = self.secondary_foreground;
         toolkit.colors.muted = self.muted;
         toolkit.colors.muted_foreground = self.muted_foreground;
         toolkit.colors.accent = self.accent;
         toolkit.colors.accent_foreground = self.accent_foreground;
         toolkit.colors.danger = self.danger;
+        toolkit.colors.danger_hover = self.danger_hover;
+        toolkit.colors.danger_active = self.danger_active;
         toolkit.colors.danger_foreground = self.danger_foreground;
         toolkit.colors.success = self.success;
         toolkit.colors.success_foreground = self.success_foreground;
         toolkit.colors.warning = self.warning;
         toolkit.colors.warning_foreground = self.warning_foreground;
+        toolkit.colors.button = self.button;
+        toolkit.colors.button_foreground = self.button_foreground;
+        toolkit.colors.button_hover = self.button_hover;
+        toolkit.colors.button_active = self.button_active;
+        toolkit.colors.button_primary = self.primary;
+        toolkit.colors.button_primary_hover = self.primary_hover;
+        toolkit.colors.button_primary_active = self.primary_active;
+        toolkit.colors.button_primary_foreground = self.primary_foreground;
+        toolkit.colors.button_secondary = self.secondary;
+        toolkit.colors.button_secondary_hover = self.secondary_hover;
+        toolkit.colors.button_secondary_active = self.secondary_active;
+        toolkit.colors.button_secondary_foreground = self.secondary_foreground;
+        toolkit.colors.button_danger = self.danger;
+        toolkit.colors.button_danger_hover = self.danger_hover;
+        toolkit.colors.button_danger_active = self.danger_active;
+        toolkit.colors.button_danger_foreground = self.danger_foreground;
         toolkit.colors.border = self.border;
         toolkit.colors.input = self.input;
         toolkit.colors.ring = self.ring;
@@ -203,6 +302,23 @@ impl ToolkitColors {
         toolkit.colors.scrollbar_thumb = self.scrollbar_thumb;
         toolkit.colors.scrollbar_thumb_hover = self.scrollbar_thumb_hover;
         toolkit.scrollbar_mode = self.scrollbar_mode;
+        toolkit.highlight_theme = self.highlight_theme();
+    }
+
+    fn highlight_theme(&self) -> Arc<HighlightTheme> {
+        let base = if self.mode.is_dark() {
+            HighlightTheme::default_dark()
+        } else {
+            HighlightTheme::default_light()
+        };
+        let mut highlight = (*base).clone();
+        highlight.style.editor_background = Some(self.background);
+        highlight.style.editor_foreground = Some(self.foreground);
+        highlight.style.editor_gutter_background = Some(self.background);
+        highlight.style.editor_active_line = Some(self.editor_active_line);
+        highlight.style.editor_line_number = Some(self.muted_foreground);
+        highlight.style.editor_active_line_number = Some(self.foreground);
+        Arc::new(highlight)
     }
 }
 
@@ -227,9 +343,45 @@ pub fn sync_toolkit_theme(theme: Theme, cx: &mut gpui_kit::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tokens::palette::{DARK, LIGHT, OCEAN};
+    use crate::tokens::palette::{DARK, FOREST, LIGHT, OCEAN, SUNSET, UBUNTU};
     use gpui_kit::TestAppContext;
     use gpui_kit::component::scroll::ScrollbarMode;
+
+    #[test]
+    fn tinted_status_foreground_avoids_dark_on_dark_presets() {
+        assert_eq!(
+            tinted_status_foreground(
+                FOREST,
+                FOREST.colors.success,
+                FOREST.colors.success_foreground
+            ),
+            hsla(FOREST.colors.success, 1.0)
+        );
+        assert_eq!(
+            tinted_status_foreground(
+                SUNSET,
+                SUNSET.colors.warning,
+                SUNSET.colors.warning_foreground
+            ),
+            hsla(SUNSET.colors.warning, 1.0)
+        );
+        assert_eq!(
+            tinted_status_foreground(
+                UBUNTU,
+                UBUNTU.colors.warning,
+                UBUNTU.colors.warning_foreground
+            ),
+            hsla(UBUNTU.colors.warning, 1.0)
+        );
+        assert_eq!(
+            tinted_status_foreground(DARK, DARK.colors.warning, DARK.colors.warning_foreground),
+            hsla(DARK.colors.warning_foreground, 1.0)
+        );
+        assert_eq!(
+            tinted_status_foreground(LIGHT, LIGHT.colors.warning, LIGHT.colors.warning_foreground),
+            hsla(LIGHT.colors.warning_foreground, 1.0)
+        );
+    }
 
     #[gpui_kit::test]
     fn sync_toolkit_theme_updates_mode_and_high_contrast_caret(cx: &mut TestAppContext) {
@@ -302,6 +454,26 @@ mod tests {
         assert_eq!(ocean.7, hsla(OCEAN.colors.popover, 1.0));
         assert_eq!(ocean.8, hsla(OCEAN.colors.popover, 1.0));
         assert_eq!(ocean.9, hsla(OCEAN.colors.accent, 1.0));
+        let ocean_extra = cx.read(|cx| {
+            let theme = ToolkitTheme::global(cx);
+            (
+                theme.colors.button_foreground,
+                theme.colors.button_hover,
+                theme.highlight_theme.style.editor_background,
+                theme.highlight_theme.style.editor_gutter_background,
+                theme.highlight_theme.style.editor_active_line,
+                theme.highlight_theme.style.editor_line_number,
+            )
+        });
+        assert_eq!(ocean_extra.0, hsla(OCEAN.colors.foreground, 1.0));
+        assert_eq!(ocean_extra.1, hsla(OCEAN.colors.input, 0.5));
+        assert_eq!(ocean_extra.2, Some(hsla(OCEAN.colors.background, 1.0)));
+        assert_eq!(ocean_extra.3, Some(hsla(OCEAN.colors.background, 1.0)));
+        assert_eq!(ocean_extra.4, Some(hsla(OCEAN.colors.muted, 0.35)));
+        assert_eq!(
+            ocean_extra.5,
+            Some(hsla(OCEAN.colors.muted_foreground, 1.0))
+        );
 
         cx.update(|cx| sync_toolkit_theme(LIGHT, cx));
         let light = cx.read(|cx| {
