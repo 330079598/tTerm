@@ -523,11 +523,11 @@ impl Prototype {
             .read(cx)
             .has_focus(window, cx);
         let Some(action) = self.factory.keymap.dispatch(event, composing) else {
-            // No shortcut owns the key, so a waiting SSH tab takes it as the
-            // press that reconnects it. A pure modifier and a clipboard chord
-            // are not a press.
+            // No shortcut owns the key, so a waiting SSH tab takes any press to
+            // reconnect and an ended local tab takes a plain Enter to restart.
             if self.can_reconnect_active_tab(pane_focused, composer_focused, window, cx)
-                && self.reconnect_waiting_tab(&event.keystroke, window, cx)
+                && (self.reconnect_waiting_tab(&event.keystroke, window, cx)
+                    || self.restart_waiting_local_tab(event, window, cx))
             {
                 window.prevent_default();
                 cx.stop_propagation();

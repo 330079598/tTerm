@@ -3,14 +3,19 @@
 //! Unlike a shell that could not start, this tab had a working shell and
 //! scrollback the user may still need. The pane floats a bar that keeps the
 //! tab and its split slot in place, names the shell or WSL session that ended,
-//! says where a restart will open, and offers an explicit Restart or Close.
-//! Nothing reconnects on a key press, because an accidental restart would lose
-//! the scrollback the user was reading.
+//! says where a restart will open, and offers Restart or Close with their
+//! keyboard hints. An unmodified Enter press restarts the focused pane, while
+//! Escape and other stray keys stay harmless so reading or searching
+//! scrollback never loses the pane.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, Window, div, px};
+use gpui_kit::{
+    App, Context, Div, FontWeight, Hsla, KeyDownEvent, Role, Stateful, Window, div, px,
+};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_core::keymap::actions::KeymapActionId;
+use tterm_core::keymap::chord::format_chord;
 use tterm_core::workspace::tab::{TabConnection, TerminalShellType};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{TRIANGLE_ALERT, icon};
@@ -23,13 +28,30 @@ use crate::locale::Locale;
 pub(in crate::app::window) const EXITED_BAR_ID: &str = "local-shell-exited-bar";
 /// The action that restarts the same shell in its last directory.
 pub(in crate::app::window) const EXITED_RESTART_ID: &str = "local-shell-exited-restart";
+/// The keycap hint inside the Restart button.
+pub(in crate::app::window) const EXITED_RESTART_HINT_ID: &str = "local-shell-exited-restart-hint";
 /// The action that closes the ended tab.
 pub(in crate::app::window) const EXITED_CLOSE_ID: &str = "local-shell-exited-close";
+/// The keycap hint inside the Close button.
+pub(in crate::app::window) const EXITED_CLOSE_HINT_ID: &str = "local-shell-exited-close-hint";
 
+/// The label painted inside the Restart button's keycap hint.
+const RESTART_SHORTCUT_LABEL: &str = "Enter";
 /// The widest the bar grows before its text truncates.
-const BAR_MAX_WIDTH: f32 = 560.0;
+const BAR_MAX_WIDTH: f32 = 600.0;
 /// The widest the detail text grows before it truncates.
 const DETAIL_MAX_WIDTH: f32 = 360.0;
+
+/// Whether a keydown asks to restart an ended local shell pane.
+///
+/// Only a fresh, unmodified Enter press counts so key repeat, modifier chords,
+/// Escape, and stray typing never wipe the scrollback the user may still read.
+pub(in crate::app::window) fn restarts_exited_local_on_key(event: &KeyDownEvent) -> bool {
+    !event.is_held
+        && !event.prefer_character_input
+        && !event.keystroke.modifiers.modified()
+        && matches!(event.keystroke.key.as_str(), "enter" | "return")
+}
 
 /// The title and supporting line the ended shell bar shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,10 +88,9 @@ impl Prototype {
         } else {
             hsla(colors.warning, 0.4)
         };
-        let restart_label = self.bar_text(cx, keys::connection::LOCAL_SHELL_EXITED_RESTART);
-        let close_label = self.bar_text(cx, keys::connection::LOCAL_SHELL_EXITED_CLOSE);
         let title = content.title;
         let detail = content.detail;
+        let actions = self.exited_action_buttons(tab_id, cx);
         Some(
             div()
                 .id(EXITED_BAR_ID)
@@ -131,53 +152,106 @@ impl Prototype {
                                         ),
                                 ),
                         )
-                        .child(
-                            div()
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    button(
-                                        EXITED_RESTART_ID,
-                                        restart_label.clone(),
-                                        Variant::Default,
-                                        ButtonSize::Xs,
-                                        ButtonState::default(),
-                                        theme,
-                                    )
-                                    .debug_selector(|| EXITED_RESTART_ID.to_string())
-                                    .role(Role::Button)
-                                    .aria_label(restart_label)
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.restart_exited_local_tab(tab_id, window, cx);
-                                        },
-                                    )),
-                                )
-                                .child(
-                                    button(
-                                        EXITED_CLOSE_ID,
-                                        close_label.clone(),
-                                        Variant::Outline,
-                                        ButtonSize::Xs,
-                                        ButtonState::default(),
-                                        theme,
-                                    )
-                                    .debug_selector(|| EXITED_CLOSE_ID.to_string())
-                                    .role(Role::Button)
-                                    .aria_label(close_label)
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.close_tab(tab_id, window, cx);
-                                        },
-                                    )),
-                                ),
-                        ),
+                        .child(actions),
                 ),
         )
+    }
+
+    /// Renders the Restart and Close buttons with their keyboard hints.
+    fn exited_action_buttons(&self, tab_id: usize, cx: &mut Context<Self>) -> Div {
+        let theme = self.ui.theme;
+        let colors = theme.colors;
+        let restart_label = self.bar_text(cx, keys::connection::LOCAL_SHELL_EXITED_RESTART);
+        let close_label = self.bar_text(cx, keys::connection::LOCAL_SHELL_EXITED_CLOSE);
+        let restart_button = button(
+            EXITED_RESTART_ID,
+            restart_label.clone(),
+            Variant::Default,
+            ButtonSize::Xs,
+            ButtonState::default(),
+            theme,
+        )
+        .gap(px(6.0))
+        .debug_selector(|| EXITED_RESTART_ID.to_string())
+        .role(Role::Button)
+        .aria_label(restart_label)
+        .child(shortcut_badge(
+            EXITED_RESTART_HINT_ID,
+            tab_id,
+            RESTART_SHORTCUT_LABEL,
+            hsla(colors.primary_foreground, 0.16),
+            hsla(colors.primary_foreground, 0.9),
+        ))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.restart_exited_local_tab(tab_id, window, cx);
+        }));
+        let mut close_button = button(
+            EXITED_CLOSE_ID,
+            close_label.clone(),
+            Variant::Outline,
+            ButtonSize::Xs,
+            ButtonState::default(),
+            theme,
+        )
+        .gap(px(6.0))
+        .debug_selector(|| EXITED_CLOSE_ID.to_string())
+        .role(Role::Button)
+        .aria_label(close_label)
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.close_tab(tab_id, window, cx);
+        }));
+        if let Some(shortcut) = self.exited_close_shortcut() {
+            close_button = close_button.child(shortcut_badge(
+                EXITED_CLOSE_HINT_ID,
+                tab_id,
+                &shortcut,
+                hsla(colors.foreground, 0.08),
+                hsla(colors.muted_foreground, 1.0),
+            ));
+        }
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(restart_button)
+            .child(close_button)
+    }
+
+    /// The close-tab chord formatted for this platform, when one is bound.
+    pub(in crate::app::window) fn exited_close_shortcut(&self) -> Option<String> {
+        let chord = self
+            .factory
+            .keymap
+            .chord_for(KeymapActionId::TabsCloseActive)?;
+        Some(format_chord(&chord, cfg!(target_os = "macos")))
+    }
+
+    /// Restarts the focused local tab when Enter is pressed after its shell
+    /// ended.
+    ///
+    /// Returns whether the key was consumed so non-local panes, running panes,
+    /// Escape, and stray keystrokes keep flowing through the normal key path.
+    pub(in crate::app::window) fn restart_waiting_local_tab(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !restarts_exited_local_on_key(event) {
+            return false;
+        }
+        let tab_id = self.tabs.active_id();
+        let Some(binding) = self.tabs.active().binding.as_ref() else {
+            return false;
+        };
+        if binding.is_ssh() || binding.is_serial() || !binding.local_has_exited() {
+            return false;
+        }
+        self.restart_exited_local_tab(tab_id, window, cx);
+        true
     }
 
     /// The copy the ended shell bar shows for a tab, when it shows the bar.
@@ -231,6 +305,28 @@ impl Prototype {
             key.as_str().to_string()
         })
     }
+}
+
+/// Compact keycap pill rendered beside an action button's label.
+fn shortcut_badge(
+    id: &'static str,
+    tab_id: usize,
+    label: &str,
+    background: Hsla,
+    foreground: Hsla,
+) -> Stateful<Div> {
+    div()
+        .id((id, tab_id))
+        .debug_selector(move || id.to_string())
+        .aria_label(label.to_string())
+        .px(px(4.0))
+        .py(px(1.0))
+        .rounded(px(3.0))
+        .bg(background)
+        .text_color(foreground)
+        .text_size(px(10.0))
+        .line_height(px(12.0))
+        .child(label.to_string())
 }
 
 /// Builds the title and detail for a local shell that ended.

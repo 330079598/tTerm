@@ -5,22 +5,52 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, MouseButton, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+};
 use tterm_core::config::AppConfig;
+use tterm_core::config::keymap::KeymapConfig;
 use tterm_core::config::local_shells::LocalShell;
 use tterm_core::events::AppEvent;
 use tterm_core::events::terminal::{CwdPayload, TerminalEvent};
 use tterm_core::i18n::language::Language;
+use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::workspace::tab::{TabConnection, TerminalShellType};
 
 use super::{binding, broken_shell, dispatch, exit, mark_ssh, scoped, ssh_options, with_workspace};
 use crate::app::window::Prototype;
 use crate::app::window::session::local_shell_failed_bar::FAILED_BAR_ID;
 use crate::app::window::session::local_shell_failed_bar::local_shell_exited_bar::{
-    EXITED_BAR_ID, EXITED_CLOSE_ID, EXITED_RESTART_ID, local_shell_exited_copy,
+    EXITED_BAR_ID, EXITED_CLOSE_HINT_ID, EXITED_CLOSE_ID, EXITED_RESTART_HINT_ID,
+    EXITED_RESTART_ID, local_shell_exited_copy,
 };
 use crate::app::window::session::reconnect::RECONNECT_HINT_ID;
 use crate::locale::Locale;
+
+/// Delivers one keydown through the window's production key handler.
+fn deliver_key(
+    visual: &mut VisualTestContext,
+    root: &Entity<Prototype>,
+    key: &str,
+    modifiers: Modifiers,
+    is_held: bool,
+) {
+    let event = KeyDownEvent {
+        keystroke: Keystroke {
+            key: key.to_string(),
+            key_char: None,
+            modifiers,
+        },
+        is_held,
+        prefer_character_input: false,
+    };
+    visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace.workspace_key(&event, window, cx);
+        });
+    });
+    visual.update(|window, cx| window.render_frame(cx));
+}
 
 /// Renders a frame and reports whether the element was drawn.
 fn drawn(visual: &mut VisualTestContext, selector: &'static str) -> bool {
@@ -553,4 +583,148 @@ fn wsl_exit_copy_names_the_distro_and_uses_the_distro_home_without_a_cwd() {
         None,
     );
     assert_eq!(chinese.title, "WSL 已断开");
+}
+
+#[gpui_kit::test]
+fn enter_restarts_an_ended_local_shell_while_escape_and_other_keys_leave_it_open(
+    cx: &mut TestAppContext,
+) {
+    with_workspace(
+        cx,
+        super::quiet_child(),
+        AppConfig::default(),
+        |root, visual, services| {
+            edit_connection(visual, &root, 1, |connection| {
+                connection.set_terminal_shell(Some(TerminalShellType::Auto));
+            });
+            let old_nonce = scoped(visual, &root, 1).session_nonce();
+            dispatch(visual, &root, &services, 1, exit(None));
+            assert!(drawn(visual, EXITED_BAR_ID));
+            assert!(
+                drawn(visual, EXITED_RESTART_HINT_ID),
+                "Restart displays its Enter keycap hint"
+            );
+            assert!(
+                drawn(visual, EXITED_CLOSE_HINT_ID),
+                "Close displays the active close-tab shortcut hint"
+            );
+            let close_hint = visual.update(|_, cx| root.read(cx).exited_close_shortcut());
+            let expected_close = if cfg!(target_os = "macos") {
+                "⌘⇧W"
+            } else {
+                "Ctrl+Shift+W"
+            };
+            assert_eq!(close_hint.as_deref(), Some(expected_close));
+
+            // Escape, stray typing, modified Enter, and held Enter must not
+            // restart or close the pane so scrollback stays intact.
+            deliver_key(visual, &root, "escape", Modifiers::default(), false);
+            deliver_key(visual, &root, "a", Modifiers::default(), false);
+            deliver_key(
+                visual,
+                &root,
+                "enter",
+                Modifiers {
+                    control: true,
+                    ..Modifiers::default()
+                },
+                false,
+            );
+            deliver_key(
+                visual,
+                &root,
+                "enter",
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                },
+                false,
+            );
+            deliver_key(visual, &root, "enter", Modifiers::default(), true);
+            assert!(
+                drawn(visual, EXITED_BAR_ID),
+                "non-Enter keys and held Enter leave the ended bar open"
+            );
+            assert_eq!(scoped(visual, &root, 1).session_nonce(), old_nonce);
+
+            // A fresh unmodified Enter restarts the shell in place.
+            deliver_key(visual, &root, "enter", Modifiers::default(), false);
+            wait_for_new_session(visual, &root, 1, old_nonce);
+            assert!(!drawn(visual, EXITED_BAR_ID));
+            assert!(text_input_enabled(visual, &root, 1));
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn enter_does_not_restart_while_search_is_focused_and_escape_only_closes_search(
+    cx: &mut TestAppContext,
+) {
+    with_workspace(
+        cx,
+        super::quiet_child(),
+        AppConfig::default(),
+        |root, visual, services| {
+            edit_connection(visual, &root, 1, |connection| {
+                connection.set_terminal_shell(Some(TerminalShellType::Auto));
+            });
+            let old_nonce = scoped(visual, &root, 1).session_nonce();
+            dispatch(visual, &root, &services, 1, exit(None));
+            assert!(drawn(visual, EXITED_BAR_ID));
+
+            visual.update(|window, cx| {
+                root.update(cx, |workspace, cx| workspace.open_search(window, cx));
+                window.render_frame(cx);
+            });
+            assert!(visual.update(|_, cx| root.read(cx).active_search_is_open(cx)));
+
+            deliver_key(visual, &root, "enter", Modifiers::default(), false);
+            assert!(
+                drawn(visual, EXITED_BAR_ID),
+                "Enter while searching scrollback never restarts the exited pane"
+            );
+            assert_eq!(scoped(visual, &root, 1).session_nonce(), old_nonce);
+
+            // First Escape closes search; a second Escape leaves the ended pane open.
+            deliver_key(visual, &root, "escape", Modifiers::default(), false);
+            assert!(!visual.update(|_, cx| root.read(cx).active_search_is_open(cx)));
+            deliver_key(visual, &root, "escape", Modifiers::default(), false);
+            assert!(drawn(visual, EXITED_BAR_ID));
+
+            // With focus back on the exited pane, Enter restarts it.
+            deliver_key(visual, &root, "enter", Modifiers::default(), false);
+            wait_for_new_session(visual, &root, 1, old_nonce);
+            assert!(!drawn(visual, EXITED_BAR_ID));
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn unbinding_close_shortcut_hides_the_close_button_hint(cx: &mut TestAppContext) {
+    let mut keymap = KeymapConfig::default();
+    keymap
+        .bindings
+        .insert(KeymapActionId::TabsCloseActive.as_str().to_string(), None);
+    let config = AppConfig {
+        keymap,
+        ..AppConfig::default()
+    };
+    with_workspace(
+        cx,
+        super::quiet_child(),
+        config,
+        |root, visual, services| {
+            dispatch(visual, &root, &services, 1, exit(None));
+            assert!(drawn(visual, EXITED_BAR_ID));
+            assert!(drawn(visual, EXITED_RESTART_HINT_ID));
+            assert!(
+                !drawn(visual, EXITED_CLOSE_HINT_ID),
+                "an unbound close-tab shortcut omits the Close keycap hint"
+            );
+            assert_eq!(
+                visual.update(|_, cx| root.read(cx).exited_close_shortcut()),
+                None
+            );
+        },
+    );
 }
