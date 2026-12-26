@@ -109,13 +109,13 @@ fn assert_static_layout(visual: &mut VisualTestContext) {
         216.0,
         133.0,
         536.0,
-        626.0,
+        608.0,
     );
     assert_page_box(
         visual,
         crate::settings::font::LINE_HEIGHT_INPUT_ID,
         216.0,
-        289.0,
+        277.0,
         262.0,
         36.0,
     );
@@ -123,7 +123,7 @@ fn assert_static_layout(visual: &mut VisualTestContext) {
         visual,
         crate::settings::font::LETTER_SPACING_INPUT_ID,
         490.0,
-        289.0,
+        277.0,
         262.0,
         36.0,
     );

@@ -63,6 +63,26 @@ fn open(visual: &mut gpui_kit::VisualTestContext, setting: &Entity<FontSetting>)
     });
 }
 
+/// Activates the test window so GPUI dispatches focus events to the inputs.
+fn activate(visual: &mut gpui_kit::VisualTestContext) {
+    visual.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+    });
+    visual.run_until_parked();
+}
+
+fn click(visual: &mut gpui_kit::VisualTestContext, id: &'static str) {
+    visual.update(|window, cx| window.render_frame(cx));
+    let bounds = visual
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} should be laid out"));
+    let center = bounds.center();
+    visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
 fn save_echo(attempts: Arc<Mutex<Vec<(String, u16)>>>) -> TerminalFontWriter {
     Arc::new(move |family, size| {
         attempts
@@ -236,6 +256,94 @@ fn system_fonts_are_filtered_by_search_and_nerd_fonts_can_be_isolated(cx: &mut T
             vec!["JetBrains Mono Nerd Font", "Fira Code Nerd Font"]
         );
     });
+}
+
+#[gpui_kit::test]
+fn the_custom_size_input_matches_the_preset_height_and_alignment(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        AppConfig::default(),
+        save_echo(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    visual.simulate_resize(gpui_kit::size(px(900.0), px(1200.0)));
+    open(visual, &setting);
+    visual.update(|window, cx| window.render_frame(cx));
+
+    let input = visual
+        .debug_bounds(SIZE_INPUT_ID)
+        .expect("the custom size input is laid out");
+    let preset = visual
+        .debug_bounds("settings-font-size-14")
+        .expect("the 14 px preset is laid out");
+    assert_eq!(input.size.height.as_f32(), 24.0);
+    assert_eq!(preset.size.height.as_f32(), 24.0);
+    let input_center = input.origin.y.as_f32() + input.size.height.as_f32() / 2.0;
+    let preset_center = preset.origin.y.as_f32() + preset.size.height.as_f32() / 2.0;
+    assert!(
+        (input_center - preset_center).abs() < 0.5,
+        "the custom size input should vertically align with the presets"
+    );
+}
+
+#[gpui_kit::test]
+fn the_search_clear_button_clears_the_query_and_restores_the_font_list(cx: &mut TestAppContext) {
+    let (_runtime, setting) = editor(
+        cx,
+        AppConfig::default(),
+        save_echo(Arc::new(Mutex::new(Vec::new()))),
+    );
+    setting.update(cx, |setting, cx| {
+        setting.set_system_fonts(vec![
+            "Menlo".to_string(),
+            "Fira Code".to_string(),
+            "JetBrains Mono".to_string(),
+        ]);
+        cx.notify();
+    });
+    let visual = show(cx, setting.clone());
+    visual.simulate_resize(gpui_kit::size(px(900.0), px(1200.0)));
+    open(visual, &setting);
+    activate(visual);
+    visual.update(|window, cx| window.render_frame(cx));
+
+    assert!(visual.debug_bounds(SEARCH_INPUT_ID).is_some());
+    assert!(
+        visual.debug_bounds(SEARCH_CLEAR_ID).is_none(),
+        "an empty search should not show a clear button"
+    );
+    assert!(visual.debug_bounds("settings-font-row-2").is_some());
+
+    click(visual, SEARCH_INPUT_ID);
+    visual.simulate_input("fira");
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.update(|_, cx| {
+        assert_eq!(setting.read(cx).search_value(cx), "fira");
+        assert_eq!(
+            setting.read(cx).visible_fonts(cx),
+            vec!["Fira Code".to_string()]
+        );
+    });
+    assert!(
+        visual.debug_bounds(SEARCH_CLEAR_ID).is_some(),
+        "typing a query should show the clear button"
+    );
+    assert!(visual.debug_bounds("settings-font-row-1").is_none());
+
+    click(visual, SEARCH_CLEAR_ID);
+    visual.update(|_, cx| {
+        assert_eq!(setting.read(cx).search_value(cx), "");
+        assert_eq!(
+            setting.read(cx).visible_fonts(cx),
+            vec![
+                "Menlo".to_string(),
+                "Fira Code".to_string(),
+                "JetBrains Mono".to_string()
+            ]
+        );
+    });
+    assert!(visual.debug_bounds(SEARCH_CLEAR_ID).is_none());
+    assert!(visual.debug_bounds("settings-font-row-2").is_some());
 }
 
 #[test]

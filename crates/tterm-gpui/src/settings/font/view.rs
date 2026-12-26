@@ -1,10 +1,9 @@
 //! Rendering for the Terminal font editor: inputs, picker and preview.
 
-use gpui_kit::{
-    Bounds, FontFeatures, Hsla, Pixels, ScrollEvent, TextRun, canvas, font, point, uniform_list,
-};
+use gpui_kit::{ScrollEvent, canvas, uniform_list};
 use tterm_ui::components::scrollbar::vertical_scrollbar;
 
+use super::spaced_preview;
 use super::*;
 
 /// The React page keeps the prompt preview at this fixed line height so Nerd
@@ -103,7 +102,12 @@ impl FontSetting {
     fn size_controls(&mut self, cx: &mut Context<Self>) -> Div {
         let theme = self.theme;
         let current = parse_size(&self.size_value(cx)).ok();
-        let mut presets = div().mt(px(8.0)).flex().flex_wrap().gap(px(6.0));
+        let mut presets = div()
+            .mt(px(8.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0));
         for size in FONT_SIZE_OPTIONS {
             presets = presets.child(preset_button(
                 theme,
@@ -119,6 +123,8 @@ impl FontSetting {
                         state,
                         InputOptions {
                             theme: Some(theme),
+                            size: Size::Small,
+                            height: 24.0,
                             ..InputOptions::default()
                         },
                     )
@@ -387,26 +393,67 @@ impl FontSetting {
             ));
         }
         if let Some(state) = &self.font_search_input {
-            picker = picker.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 14.0))
-                    .child(
-                        div().min_w(px(0.0)).flex_1().child(
-                            input(
-                                state,
-                                InputOptions {
-                                    theme: Some(theme),
-                                    ..InputOptions::default()
-                                },
-                            )
-                            .id(SEARCH_INPUT_ID)
-                            .debug_selector(|| SEARCH_INPUT_ID.to_string()),
-                        ),
-                    ),
-            );
+            let filled = !state.read(cx).value().is_empty();
+            let clear_label = self.text(cx, keys::TAB_CLEAR);
+            let mut search = div()
+                .h(px(30.0))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .pl(px(10.0))
+                .pr(px(10.0))
+                .rounded(px(6.0))
+                .border(px(1.0))
+                .border_color(hsla(colors.input, 1.0))
+                .bg(field_fill(theme))
+                .child(icon(SEARCH, hsla(colors.muted_foreground, 1.0), 14.0))
+                .child(
+                    div()
+                        .id(SEARCH_INPUT_ID)
+                        .debug_selector(|| SEARCH_INPUT_ID.to_string())
+                        .relative()
+                        .h_full()
+                        .min_w(px(0.0))
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .child(
+                            Input::new(state)
+                                .with_size(Size::Small)
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false)
+                                .size_full()
+                                .min_w_0()
+                                .p_0()
+                                .text_color(hsla(colors.foreground, 1.0)),
+                        )
+                        .child(caret_overlay(state, theme, false)),
+                );
+            if filled {
+                search = search.child(
+                    div()
+                        .id(SEARCH_CLEAR_ID)
+                        .debug_selector(|| SEARCH_CLEAR_ID.to_string())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .cursor_pointer()
+                        .role(Role::Button)
+                        .aria_label(clear_label)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.clear_font_search(window, cx);
+                        }))
+                        .rounded_full()
+                        .bg(hsla(colors.input, 1.0))
+                        .child(icon(X, hsla(colors.muted_foreground, 1.0), 10.0)),
+                );
+            }
+            picker = picker.child(search);
         }
         let nerd_count = fonts.iter().filter(|font| is_nerd_font(font)).count();
         let visible = self.visible_fonts(cx);
@@ -638,7 +685,7 @@ impl FontSetting {
                         canvas(
                             |_, _, _| (),
                             move |bounds, _, window, _| {
-                                SpacedPreview {
+                                spaced_preview::SpacedPreview {
                                     lines: &canvas_lines,
                                     family: &family,
                                     font_size: size as f32,
@@ -666,75 +713,6 @@ impl FontSetting {
         }
         let resolved = first_installed_font(family, fonts);
         !is_nerd_font(&resolved)
-    }
-}
-
-/// Paints shaped lines with an extra gap after every character.
-///
-/// GPUI has no letter-spacing style. Shaping the whole line once preserves the
-/// font's kerning, then each decoded glyph is painted at its shaped position
-/// plus `letter_spacing` times the number of characters before it. Counting
-/// characters, not just painted glyphs, keeps word spaces in the gap and lets a
-/// negative value pull the glyphs back together.
-struct SpacedPreview<'a> {
-    lines: &'a [String],
-    family: &'a str,
-    font_size: f32,
-    line_height: f32,
-    letter_spacing: f32,
-    color: Hsla,
-}
-
-impl SpacedPreview<'_> {
-    /// Paints every line inside `bounds`, one line box per input line.
-    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
-        let mut face = font(self.family.to_string());
-        // Letter spacing applies between characters; a ligature would collapse
-        // several of them into one glyph and receive only one gap.
-        face.features = FontFeatures::disable_ligatures();
-        let font_size = px(self.font_size);
-        for (index, text) in self.lines.iter().enumerate() {
-            let run = TextRun {
-                len: text.len(),
-                font: face.clone(),
-                color: self.color,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line =
-                window
-                    .text_system()
-                    .shape_line(text.clone().into(), font_size, &[run], None);
-            let top = bounds.origin.y + px(self.line_height * index as f32);
-            let padding_top = (px(self.line_height) - line.ascent - line.descent) / 2.0;
-            let baseline = top + padding_top + line.ascent;
-            for run in &line.runs {
-                for glyph in &run.glyphs {
-                    let characters_before = text
-                        .get(..glyph.index)
-                        .map(|prefix| prefix.chars().count() as f32)
-                        .unwrap_or(0.0);
-                    let origin = point(
-                        bounds.origin.x
-                            + glyph.position.x
-                            + px(self.letter_spacing * characters_before),
-                        baseline + glyph.position.y,
-                    );
-                    let _ = if glyph.is_emoji {
-                        window.paint_emoji(origin, run.font_id, glyph.id, line.font_size)
-                    } else {
-                        window.paint_glyph(
-                            origin,
-                            run.font_id,
-                            glyph.id,
-                            line.font_size,
-                            self.color,
-                        )
-                    };
-                }
-            }
-        }
     }
 }
 

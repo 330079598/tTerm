@@ -6,17 +6,20 @@
 //! list is read on the background executor, so a large font directory cannot
 //! hold the settings frame.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Role, ScrollStrategy,
-    Stateful, Subscription, Task, UniformListScrollHandle, Window, div, px,
+    App, Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, MouseButton, Role,
+    ScrollStrategy, Stateful, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use tterm_core::config::terminal_font::first_installed_font;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{EYE, SEARCH, SQUARE_TERMINAL, icon};
+use tterm_ui::components::icons::{EYE, SEARCH, SQUARE_TERMINAL, X, icon};
+use tterm_ui::components::input::caret::caret_overlay;
+use tterm_ui::components::input::field_fill;
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -28,6 +31,7 @@ use crate::locale::Locale;
 use gpui_kit::FocusHandle;
 
 mod parsers;
+mod spaced_preview;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -43,6 +47,7 @@ pub(crate) const LINE_HEIGHT_INPUT_ID: &str = "settings-font-line-height-input";
 pub(crate) const LETTER_SPACING_INPUT_ID: &str = "settings-font-letter-spacing-input";
 pub(crate) const SIZE_PRESET_PREFIX: &str = "settings-font-size-";
 pub(crate) const SEARCH_INPUT_ID: &str = "settings-font-search-input";
+pub(crate) const SEARCH_CLEAR_ID: &str = "settings-font-search-clear";
 pub(crate) const NERD_TOGGLE_ID: &str = "settings-font-nerd-toggle";
 pub(crate) const FONT_LIST_ID: &str = "settings-font-list";
 pub(crate) const FONT_ROW_PREFIX: &str = "settings-font-row-";
@@ -594,6 +599,17 @@ impl FontSetting {
             .as_ref()
             .map(|input| input.read(cx).value().to_string())
             .unwrap_or_default()
+    }
+
+    fn clear_font_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = &self.font_search_input {
+            input.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.focus(window, cx);
+            });
+        }
+        self.font_list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
     }
 
     fn set_size(&mut self, size: u16, window: &mut Window, cx: &mut Context<Self>) {
