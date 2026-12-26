@@ -19,12 +19,12 @@ async-trait.workspace = true
 dirs = "=7.0.0"
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
-indexmap = { version = "=2.14.2", features = ["serde"] }
+indexmap = { version = "=2.15.0", features = ["serde"] }
 base64 = "=0.23.1"
 chrono = { workspace = true, features = ["clock"] }
-crc32fast = "=1.5.2"
-encoding_rs = "=0.8.42"
-flate2 = "=1.1.10"
+crc32fast = "=1.5.6"
+encoding_rs = "=0.8.44"
+flate2 = "=1.1.11"
 # RSA key files are signed with ring instead of the `rsa` crate; russh and
 # rustls already link both.
 hmac = "=0.13.0"
@@ -39,7 +39,9 @@ quick-xml = "=0.42.0"
 rand.workspace = true
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider"] }
 ring = "=0.17.14"
-rustls = { version = "=0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
+# 0.23.48+ deprecates the `ring` crypto provider in favor of `aws-lc-rs`; keep
+# 0.23.47 until a dedicated crypto-provider migration is evaluated.
+rustls = { version = "=0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
 # `rsa` lets russh verify RSA host keys. It brings in the RustCrypto `rsa`
 # crate, whose RUSTSEC-2023-0071 leaks a private key through the timing of
 # private-key operations; verifying a server's signature uses only its public
@@ -49,11 +51,11 @@ russh-sftp = "=3.0.1"
 # The pure-Rust updater compares release versions with semver and unpacks a
 # downloaded macOS bundle with `tar`.
 semver = "=1.0.28"
-tar = "=0.4.46"
+tar = "=0.4.47"
 sha1 = "=0.11.0"
 serialport = "=4.10.1"
 sha2.workspace = true
-unicode-width = "=0.2.2"
+unicode-width = "=0.2.3"
 vte = "=0.15.0"
 zeroize.workspace = true
 rusqlite.workspace = true
