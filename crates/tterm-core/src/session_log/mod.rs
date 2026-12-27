@@ -343,21 +343,58 @@ pub async fn load_terminal_log_text_service(
     .await
 }
 
+#[derive(Default)]
 pub struct ExportTerminalLogAsciicastInput {
     pub id: String,
     pub path: String,
+    pub options: crate::session_log::library::export::AsciicastExportOptions,
 }
 
 pub async fn export_terminal_log_asciicast_service(
     app: crate::session_log::LogContext,
     arguments: ExportTerminalLogAsciicastInput,
 ) -> Result<(), String> {
-    let ExportTerminalLogAsciicastInput { id, path } = arguments;
+    let ExportTerminalLogAsciicastInput { id, path, options } = arguments;
 
     let (directory, _, _) = app.state.directory_state()?;
     run_blocking(move || {
         app.state.flush_log(&id);
-        crate::session_log::library::export_asciicast(&directory, &id, Path::new(&path))
+        crate::session_log::library::export::export_asciicast_with_options(
+            &directory,
+            &id,
+            Path::new(&path),
+            &options,
+        )
+    })
+    .await
+}
+
+pub struct ExportTerminalLogTextInput {
+    pub id: String,
+    pub path: String,
+}
+
+pub async fn export_terminal_log_text_service(
+    app: crate::session_log::LogContext,
+    arguments: ExportTerminalLogTextInput,
+) -> Result<(), String> {
+    let ExportTerminalLogTextInput { id, path } = arguments;
+    let (directory, _, _) = app.state.directory_state()?;
+    run_blocking(move || {
+        app.state.flush_log(&id);
+        crate::session_log::library::export::export_text(&directory, &id, Path::new(&path))
+    })
+    .await
+}
+
+pub async fn load_terminal_log_text_preview_service(
+    app: crate::session_log::LogContext,
+    id: String,
+) -> Result<crate::session_log::library::export::TextPreview, String> {
+    let (directory, _, _) = app.state.directory_state()?;
+    run_blocking(move || {
+        app.state.flush_log(&id);
+        crate::session_log::library::export::load_text_preview(&directory, &id)
     })
     .await
 }
@@ -371,6 +408,31 @@ pub async fn delete_terminal_log_service(
     run_blocking(move || crate::session_log::library::delete(&directory, &id, &in_use)).await?;
     state.schedule_maintenance(&app, false);
     Ok(())
+}
+
+pub async fn delete_terminal_logs_service(
+    app: crate::session_log::LogContext,
+    ids: Vec<String>,
+) -> Result<crate::session_log::library::DeleteReport, String> {
+    let state = &app.state;
+    let (directory, _, in_use) = state.directory_state()?;
+    let report = run_blocking(move || {
+        Ok(crate::session_log::library::delete_many(
+            &directory, &ids, &in_use,
+        ))
+    })
+    .await?;
+    state.schedule_maintenance(&app, false);
+    Ok(report)
+}
+
+pub async fn search_terminal_logs_service(
+    app: crate::session_log::LogContext,
+    query: String,
+) -> Result<Vec<String>, String> {
+    let (directory, _, _) = app.state.directory_state()?;
+    run_blocking(move || crate::session_log::library::export::search_content(&directory, &query))
+        .await
 }
 
 pub async fn reveal_terminal_log_service(

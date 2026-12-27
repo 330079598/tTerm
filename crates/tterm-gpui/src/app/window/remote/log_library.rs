@@ -11,13 +11,15 @@
 //! directory never blocks a frame. Tests hand the library an in-memory backend
 //! instead.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::{Escape as InputEscape, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Task, Window, div,
+    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription, Task,
+    Window, div,
 };
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_terminal::palette::TerminalPalette;
@@ -30,6 +32,7 @@ use crate::app::window::Prototype;
 use crate::frontend_state::{self, ReplayViewPreferences};
 use crate::locale::Locale;
 
+mod actions;
 mod backend;
 mod data;
 mod list_pane;
@@ -57,6 +60,11 @@ pub(in crate::app::window) const LIST_ID: &str = "log-library-list";
 pub(in crate::app::window) const FILTER_ID: &str = "log-library-filter";
 /// The filter field's clear button.
 pub(in crate::app::window) const FILTER_CLEAR_ID: &str = "log-library-filter-clear";
+/// Toggles searching the plain-text content of every session.
+pub(in crate::app::window) const FILTER_CONTENT_ID: &str = "log-library-filter-content";
+/// The list's batch selection controls.
+pub(in crate::app::window) const SELECT_ALL_ID: &str = "log-library-select-all";
+pub(in crate::app::window) const DELETE_SELECTED_ID: &str = "log-library-delete-selected";
 /// The list's loading line.
 pub(in crate::app::window) const LIST_LOADING_ID: &str = "log-library-loading";
 /// The list's failure and its Retry button.
@@ -65,6 +73,8 @@ pub(in crate::app::window) const LIST_RETRY_ID: &str = "log-library-retry";
 /// The list's empty and no-match states.
 pub(in crate::app::window) const LIST_EMPTY_ID: &str = "log-library-empty";
 pub(in crate::app::window) const LIST_NO_MATCH_ID: &str = "log-library-no-match";
+/// The list's content-search progress line.
+pub(in crate::app::window) const LIST_SEARCHING_ID: &str = "log-library-searching";
 /// The note that says why a tab has no log or what an action did.
 pub(in crate::app::window) const NOTICE_ID: &str = "log-library-notice";
 /// A failed load, delete, export or reveal.
@@ -86,14 +96,19 @@ pub(in crate::app::window) const REPLAY_FASTER_ID: &str = "log-library-replay-fa
 pub(in crate::app::window) const REPLAY_FONT_SMALLER_ID: &str = "log-library-replay-font-smaller";
 pub(in crate::app::window) const REPLAY_FONT_LARGER_ID: &str = "log-library-replay-font-larger";
 pub(in crate::app::window) const REPLAY_SKIP_IDLE_ID: &str = "log-library-replay-skip-idle";
+pub(in crate::app::window) const REPLAY_COPY_ID: &str = "log-library-replay-copy";
+pub(in crate::app::window) const REPLAY_FIT_ID: &str = "log-library-replay-fit";
 /// The selected session's text, or why there is none.
 pub(in crate::app::window) const TEXT_ID: &str = "log-library-text";
 pub(in crate::app::window) const TEXT_LOADING_ID: &str = "log-library-text-loading";
 pub(in crate::app::window) const TEXT_ERROR_ID: &str = "log-library-text-error";
 pub(in crate::app::window) const TEXT_RETRY_ID: &str = "log-library-text-retry";
 pub(in crate::app::window) const TEXT_MISSING_ID: &str = "log-library-text-missing";
+pub(in crate::app::window) const TEXT_TRUNCATED_ID: &str = "log-library-text-truncated";
 /// The detail header's actions.
 pub(in crate::app::window) const EXPORT_ID: &str = "log-library-export";
+pub(in crate::app::window) const EXPORT_TEXT_ID: &str = "log-library-export-text";
+pub(in crate::app::window) const EXPORT_REDACT_ID: &str = "log-library-export-redact";
 pub(in crate::app::window) const REVEAL_ID: &str = "log-library-reveal";
 pub(in crate::app::window) const DELETE_ID: &str = "log-library-delete";
 /// The delete confirmation, its card and its two buttons.
@@ -107,6 +122,11 @@ pub(in crate::app::window) fn row_id(id: &str) -> String {
     format!("log-library-row-{id}")
 }
 
+/// One row's selection checkbox selector, which includes the session id.
+pub(in crate::app::window) fn row_check_id(id: &str) -> String {
+    format!("log-library-row-check-{id}")
+}
+
 /// Closes the window-level overlay after the library gives the focus back.
 pub(in crate::app::window) type LogCloseCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -116,6 +136,10 @@ pub(in crate::app::window) struct LogLibrary {
     locale: Entity<Locale>,
     theme: Theme,
     palette: TerminalPalette,
+    /// The resolved family the replay and plain-text views draw in.
+    font_family: SharedString,
+    /// The terminal line-height multiplier for the replay rows.
+    line_height: f32,
     close: LogCloseCallback,
     open: bool,
     /// The tab the menu opened on, applied once by the next list answer.
@@ -145,6 +169,21 @@ pub(in crate::app::window) struct LogLibrary {
     action_error: Option<String>,
     confirm: Option<LogConfirm>,
     deleting: bool,
+    /// An asciicast or plain-text export is in flight.
+    exporting: bool,
+    /// Whether asciicast export replaces credentials with `[REDACTED]`.
+    redact_export: bool,
+    /// Non-recording sessions selected for batch deletion.
+    checked: HashSet<String>,
+    /// Whether the filter searches log bodies instead of metadata.
+    content_search: bool,
+    /// Session ids whose content matched the current query.
+    content_matches: Option<HashSet<String>>,
+    /// A content search is still waiting for its answer.
+    content_searching: bool,
+    /// Bumped per content search, so an older answer cannot land.
+    search_generation: u64,
+    search_task: Option<Task<()>>,
     focus: FocusHandle,
     /// Whether the first frame still has to take the keyboard.
     focus_pending: bool,
@@ -168,6 +207,8 @@ impl LogLibrary {
             locale,
             theme,
             palette,
+            font_family: "monospace".into(),
+            line_height: 1.35,
             close,
             open: false,
             requested_tab: None,
@@ -190,6 +231,14 @@ impl LogLibrary {
             action_error: None,
             confirm: None,
             deleting: false,
+            exporting: false,
+            redact_export: false,
+            checked: HashSet::new(),
+            content_search: false,
+            content_matches: None,
+            content_searching: false,
+            search_generation: 0,
+            search_task: None,
             focus: cx.focus_handle(),
             focus_pending: false,
             return_focus: None,
@@ -209,6 +258,28 @@ impl LogLibrary {
     /// Whether the overlay is currently shown.
     pub(super) fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Updates the terminal font family and line-height multiplier used by
+    /// the replay and plain-text views.
+    pub(in crate::app::window) fn set_font(
+        &mut self,
+        font_family: impl Into<SharedString>,
+        line_height: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let font_family = font_family.into();
+        let line_height = if line_height.is_finite() {
+            line_height.clamp(1.0, 2.5)
+        } else {
+            1.35
+        };
+        if self.font_family == font_family && self.line_height == line_height {
+            return;
+        }
+        self.font_family = font_family;
+        self.line_height = line_height;
+        cx.notify();
     }
 
     /// Updates the theme and terminal palette while the library is open.
@@ -246,6 +317,27 @@ impl LogLibrary {
             .translate(TranslationRequest::new(key).arguments(arguments))
             .unwrap_or_else(|error| {
                 eprintln!("tterm-gpui: failed to translate a log library template: {error}");
+                key.as_str().to_owned()
+            })
+    }
+
+    /// One catalogue label with a plural count and interpolation arguments.
+    pub(in crate::app::window) fn text_count(
+        &self,
+        cx: &App,
+        key: TranslationKey,
+        count: usize,
+        arguments: &[(&str, ArgumentValue<'_>)],
+    ) -> String {
+        self.locale
+            .read(cx)
+            .translate(
+                TranslationRequest::new(key)
+                    .count(count as f64)
+                    .arguments(arguments),
+            )
+            .unwrap_or_else(|error| {
+                eprintln!("tterm-gpui: failed to translate a log library plural label: {error}");
                 key.as_str().to_owned()
             })
     }
@@ -305,8 +397,13 @@ impl Prototype {
         tab_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let family = self.factory.resolved_font_family(cx);
+        let line_height = self.factory.shared_font(cx).line_height;
         if let Some(existing) = self.log_library.clone() {
-            existing.update(cx, |library, cx| library.open(tab_id, cx));
+            existing.update(cx, |library, cx| {
+                library.set_font(family, line_height, cx);
+                library.open(tab_id, cx);
+            });
             cx.notify();
             return;
         }
@@ -332,7 +429,10 @@ impl Prototype {
         });
         let library = cx.new(|cx| LogLibrary::new(backend, locale, theme, palette, close, cx));
         self.log_library = Some(library.clone());
-        library.update(cx, |library, cx| library.open(tab_id, cx));
+        library.update(cx, |library, cx| {
+            library.set_font(family, line_height, cx);
+            library.open(tab_id, cx);
+        });
         cx.notify();
     }
 

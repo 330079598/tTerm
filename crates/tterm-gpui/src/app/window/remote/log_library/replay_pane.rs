@@ -1,27 +1,51 @@
 //! The replay tab of the log library: playback controls and styled terminal output.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, FontWeight, Hsla, Role, Stateful, div, px};
+use gpui_kit::{Context, Div, FontWeight, Hsla, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
+use tterm_core::session_log::replay::ReplayBox;
 use tterm_terminal::palette::Rgba;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{PAUSE, PLAY, ROTATE_CCW, icon};
+use tterm_ui::components::icons::{COPY, PAUSE, PLAY, ROTATE_CCW, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::slider::{SliderSpec, immediate_slider};
+use tterm_ui::components::surface::modal_panel_size;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
+use super::modal::list_width;
 use super::model::ReplayState;
 use super::{
-    LogLibrary, REPLAY_END_ID, REPLAY_ERROR_ID, REPLAY_FASTER_ID, REPLAY_FONT_LARGER_ID,
-    REPLAY_FONT_SMALLER_ID, REPLAY_ID, REPLAY_LOADING_ID, REPLAY_PLAY_ID, REPLAY_RESTART_ID,
-    REPLAY_RETRY_ID, REPLAY_SCRUBBER_ID, REPLAY_SKIP_IDLE_ID, REPLAY_SLOWER_ID,
+    LogLibrary, REPLAY_COPY_ID, REPLAY_END_ID, REPLAY_ERROR_ID, REPLAY_FASTER_ID, REPLAY_FIT_ID,
+    REPLAY_FONT_LARGER_ID, REPLAY_FONT_SMALLER_ID, REPLAY_ID, REPLAY_LOADING_ID, REPLAY_PLAY_ID,
+    REPLAY_RESTART_ID, REPLAY_RETRY_ID, REPLAY_SCRUBBER_ID, REPLAY_SKIP_IDLE_ID, REPLAY_SLOWER_ID,
 };
 use crate::logs_panel::{ReplayRow, ReplayRun};
 
+/// Vertical space the detail header and the replay toolbar take above the screen.
+const REPLAY_HEADER_AND_TOOLBAR: f32 = 196.0;
+/// Horizontal padding of the replay pane on both sides.
+const REPLAY_HORIZONTAL_PADDING: f32 = 32.0;
+
+/// The replay screen's available box inside the modal panel.
+pub(super) fn replay_available(window: &Window) -> ReplayBox {
+    let (width, height) = modal_panel_size(window.viewport_size(), 1240.0, 860.0, 24.0);
+    let available_width =
+        (f32::from(width) - list_width(width) - REPLAY_HORIZONTAL_PADDING).max(0.0);
+    let available_height = (f32::from(height) - REPLAY_HEADER_AND_TOOLBAR).max(0.0);
+    ReplayBox {
+        width: f64::from(available_width),
+        height: f64::from(available_height),
+    }
+}
+
 /// Renders the replay pane for the currently selected session's raw recording.
-pub(super) fn render(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stateful<Div> {
+pub(super) fn render(
+    library: &mut LogLibrary,
+    window: &mut Window,
+    cx: &mut Context<LogLibrary>,
+) -> Stateful<Div> {
     let colors = library.theme.colors;
     let snapshot_kind = match library.replay_snapshot() {
         None | Some((_, ReplayState::Loading)) => Err(None),
@@ -56,14 +80,22 @@ pub(super) fn render(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> 
             library.text(cx, keys::log_library::REPLAY_MISSING),
             colors.muted_foreground,
         ),
-        Ok(false) => render_player(library, cx),
+        Ok(false) => render_player(library, window, cx),
     }
 }
 
 /// Renders the playback toolbar, timeline scrubber, and ANSI-styled terminal rows.
-fn render_player(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stateful<Div> {
+fn render_player(
+    library: &mut LogLibrary,
+    window: &mut Window,
+    cx: &mut Context<LogLibrary>,
+) -> Stateful<Div> {
     let theme = library.theme;
     let palette = library.palette.clone();
+    let fit_panel = library.replay_view.fit_panel;
+    let font_family = library.font_family.clone();
+    let line_height = library.line_height;
+    let available = replay_available(window);
     let control_state = {
         let Some(player) = library.replay.player_mut() else {
             return status_box(
@@ -72,6 +104,13 @@ fn render_player(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stat
                 theme.colors.muted_foreground,
             );
         };
+        let display_font_size = if fit_panel {
+            player
+                .effective_font_size_with_line_height(true, available, f64::from(line_height))
+                .font_size
+        } else {
+            player.font_size()
+        };
         ReplayControlState {
             playing: player.is_playing(),
             progress: player.progress(),
@@ -79,11 +118,13 @@ fn render_player(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stat
             duration_label: player.duration_label(),
             speed: player.speed(),
             font_size: player.font_size(),
+            display_font_size,
             skip_idle: player.skip_idle(),
+            fit_panel,
         }
     };
-    let font_size = control_state.font_size;
-    let line_px = (font_size * 1.35).round() as f32;
+    let font_size = control_state.display_font_size;
+    let line_px = (font_size * f64::from(line_height)).round() as f32;
     let controls = replay_controls(library, control_state, cx);
     let mut screen = div()
         .id("log-library-replay-screen")
@@ -95,7 +136,7 @@ fn render_player(library: &mut LogLibrary, cx: &mut Context<LogLibrary>) -> Stat
         .border_color(hsla(theme.colors.border, 0.8))
         .bg(terminal_hsla(palette.background))
         .text_color(terminal_hsla(palette.foreground))
-        .font_family("monospace")
+        .font_family(font_family)
         .text_size(px(font_size as f32))
         .line_height(px(line_px))
         .flex()
@@ -128,13 +169,37 @@ struct ReplayControlState {
     duration_label: String,
     speed: f64,
     font_size: f64,
+    display_font_size: f64,
     skip_idle: bool,
+    fit_panel: bool,
 }
 
 /// Builds the localized transport, scrubber, speed, font-size, and skip-idle controls.
 fn replay_controls(
     library: &LogLibrary,
     state: ReplayControlState,
+    cx: &mut Context<LogLibrary>,
+) -> Div {
+    let transport = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .child(playback_controls(library, &state, cx))
+        .child(display_controls(library, &state, cx));
+    div()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .gap(px(6.0))
+        .child(transport)
+        .child(replay_scrubber(library, &state, cx))
+}
+
+/// Builds the play, restart, end and speed controls.
+fn playback_controls(
+    library: &LogLibrary,
+    state: &ReplayControlState,
     cx: &mut Context<LogLibrary>,
 ) -> Div {
     let theme = library.theme;
@@ -150,12 +215,8 @@ fn replay_controls(
     let restart_label = library.text(cx, keys::log_library::RESTART);
     let end_label = library.text(cx, keys::log_library::SKIP_TO_END);
     let speed_title = library.text(cx, keys::log_library::SPEED);
-    let font_smaller = library.text(cx, keys::log_library::FONT_SMALLER);
-    let font_larger = library.text(cx, keys::log_library::FONT_LARGER);
-    let skip_idle_label = library.text(cx, keys::log_library::SKIP_IDLE);
     let speed = state.speed;
-    let font_size = state.font_size;
-    let transport = div()
+    div()
         .flex()
         .flex_wrap()
         .items_center()
@@ -222,6 +283,32 @@ fn replay_controls(
                 cx.notify();
             },
         ))
+}
+
+/// Builds the font size, fit to panel, copy screen and skip idle controls.
+fn display_controls(
+    library: &LogLibrary,
+    state: &ReplayControlState,
+    cx: &mut Context<LogLibrary>,
+) -> Div {
+    let theme = library.theme;
+    let colors = theme.colors;
+    let font_smaller = library.text(cx, keys::log_library::FONT_SMALLER);
+    let font_larger = library.text(cx, keys::log_library::FONT_LARGER);
+    let skip_idle_label = library.text(cx, keys::log_library::SKIP_IDLE);
+    let copy_screen_label = library.text(cx, keys::log_library::COPY_SCREEN);
+    let fit_panel_label = library.text(cx, keys::log_library::FIT_PANEL);
+    let display_font_size = state.display_font_size;
+    let step_base = if state.fit_panel {
+        display_font_size.round()
+    } else {
+        state.font_size
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
         .child(plain_button(
             REPLAY_FONT_SMALLER_ID,
             "A-".to_string(),
@@ -230,16 +317,18 @@ fn replay_controls(
             theme,
             cx,
             move |library, cx| {
-                library.replay_set_font_size(font_size - 1.0);
+                library.replay_set_font_size(step_base - 1.0);
                 cx.notify();
             },
         ))
         .child(
             div()
+                .id("log-library-replay-font-size")
+                .debug_selector(|| "log-library-replay-font-size".to_string())
                 .text_size(px(11.0))
                 .text_color(hsla(colors.muted_foreground, 1.0))
                 .px(px(2.0))
-                .child(format!("{font_size:.0}px")),
+                .child(format!("{display_font_size:.0}px")),
         )
         .child(plain_button(
             REPLAY_FONT_LARGER_ID,
@@ -249,9 +338,31 @@ fn replay_controls(
             theme,
             cx,
             move |library, cx| {
-                library.replay_set_font_size(font_size + 1.0);
+                library.replay_set_font_size(step_base + 1.0);
                 cx.notify();
             },
+        ))
+        .child(plain_button(
+            REPLAY_FIT_ID,
+            fit_panel_label.clone(),
+            fit_panel_label,
+            if state.fit_panel {
+                Variant::Secondary
+            } else {
+                Variant::Outline
+            },
+            theme,
+            cx,
+            |library, cx| library.replay_toggle_fit_panel(cx),
+        ))
+        .child(icon_labeled_button(
+            REPLAY_COPY_ID,
+            copy_screen_label,
+            COPY,
+            Variant::Outline,
+            theme,
+            cx,
+            |library, cx| library.copy_replay_screen(cx),
         ))
         .child(plain_button(
             REPLAY_SKIP_IDLE_ID,
@@ -265,14 +376,7 @@ fn replay_controls(
             theme,
             cx,
             |library, cx| library.replay_toggle_skip_idle(cx),
-        ));
-    div()
-        .flex()
-        .flex_none()
-        .flex_col()
-        .gap(px(6.0))
-        .child(transport)
-        .child(replay_scrubber(library, &state, cx))
+        ))
 }
 
 /// Builds the timeline scrubber slider with localized position/duration readout.

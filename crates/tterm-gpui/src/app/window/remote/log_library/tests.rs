@@ -3,7 +3,7 @@
 //! selection starts, the player built from those bytes, and the replay state
 //! that needs no window at all.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -15,19 +15,23 @@ use gpui_kit::{
     Window, div, px,
 };
 use tterm_core::i18n::language::Language;
+use tterm_core::session_log::library::export::AsciicastExportOptions;
+use tterm_core::session_log::library::{DeleteFailure, DeleteReport};
 use tterm_terminal::palette::TerminalPalette;
 use tterm_ui::tokens::palette::DARK;
 
-use super::backend::{LogFuture, LogLibraryBackend};
+use super::backend::{LogFuture, LogLibraryBackend, TextLoad};
 use super::data::{LogEntry, find_tab_log, format_size};
 use super::model::{LogViewMode, ReplayLoads, ReplayState};
 use super::{
-    ACTION_ERROR_ID, CONFIRM_ACCEPT_ID, CONFIRM_CANCEL_ID, CONFIRM_ID, DELETE_ID, EXPORT_ID,
-    FILTER_ID, LIST_ERROR_ID, LIST_NO_MATCH_ID, LIST_RETRY_ID, LogCloseCallback, LogLibrary,
-    REFRESH_ID, REPLAY_END_ID, REPLAY_ERROR_ID, REPLAY_FASTER_ID, REPLAY_FONT_LARGER_ID,
-    REPLAY_FONT_SMALLER_ID, REPLAY_ID, REPLAY_PLAY_ID, REPLAY_RESTART_ID, REPLAY_RETRY_ID,
-    REPLAY_SKIP_IDLE_ID, REPLAY_SLOWER_ID, REVEAL_ID, TEXT_ERROR_ID, TEXT_ID, TEXT_RETRY_ID,
-    VIEW_REPLAY_ID, VIEW_TEXT_ID, row_id,
+    ACTION_ERROR_ID, CONFIRM_ACCEPT_ID, CONFIRM_CANCEL_ID, CONFIRM_ID, DELETE_ID,
+    DELETE_SELECTED_ID, EXPORT_ID, EXPORT_REDACT_ID, EXPORT_TEXT_ID, FILTER_CONTENT_ID, FILTER_ID,
+    LIST_ERROR_ID, LIST_NO_MATCH_ID, LIST_RETRY_ID, LIST_SEARCHING_ID, LogCloseCallback,
+    LogLibrary, REFRESH_ID, REPLAY_COPY_ID, REPLAY_END_ID, REPLAY_ERROR_ID, REPLAY_FASTER_ID,
+    REPLAY_FIT_ID, REPLAY_FONT_LARGER_ID, REPLAY_FONT_SMALLER_ID, REPLAY_ID, REPLAY_PLAY_ID,
+    REPLAY_RESTART_ID, REPLAY_RETRY_ID, REPLAY_SKIP_IDLE_ID, REPLAY_SLOWER_ID, REVEAL_ID,
+    SELECT_ALL_ID, TEXT_ERROR_ID, TEXT_ID, TEXT_RETRY_ID, TEXT_TRUNCATED_ID, VIEW_REPLAY_ID,
+    VIEW_TEXT_ID, row_check_id, row_id,
 };
 use crate::frontend_state::ReplayViewPreferences;
 use crate::locale::Locale;
@@ -36,7 +40,10 @@ use crate::locale::Locale;
 type HeldRecording = tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>;
 
 /// The sender that answers one text read the test holds open.
-type HeldText = tokio::sync::oneshot::Sender<Result<String, String>>;
+type HeldText = tokio::sync::oneshot::Sender<Result<TextLoad, String>>;
+
+/// The sender that answers one content search the test holds open.
+type HeldSearch = tokio::sync::oneshot::Sender<Result<Vec<String>, String>>;
 
 /// What the backend has read or changed so far.
 #[derive(Default)]
@@ -44,13 +51,19 @@ struct MemoryState {
     entries: Vec<LogEntry>,
     tab_log_ids: HashMap<String, Vec<String>>,
     texts: HashMap<String, String>,
+    truncated_texts: HashSet<String>,
     recordings: HashMap<String, Vec<u8>>,
     list_error: Option<String>,
     text_errors: HashMap<String, String>,
     recording_errors: HashMap<String, String>,
     deleted: Vec<String>,
+    delete_failures: HashSet<String>,
     exports: Vec<(String, String)>,
+    export_options: Vec<AsciicastExportOptions>,
+    text_exports: Vec<(String, String)>,
     revealed: Vec<String>,
+    search_results: HashMap<String, Vec<String>>,
+    search_queries: Vec<String>,
     /// The recording reads the library started, in the order it asked.
     recording_reads: Vec<String>,
     /// Whether a recording read waits for the test instead of answering.
@@ -61,6 +74,10 @@ struct MemoryState {
     holding_texts: bool,
     /// The held text reads and the sender that answers one.
     held_texts: Vec<(String, HeldText)>,
+    /// Whether a content search waits for the test instead of answering.
+    holding_searches: bool,
+    /// The held content searches and the sender that answers one.
+    held_searches: Vec<(String, HeldSearch)>,
 }
 
 /// The isolated backend every test injects in place of the log directory.
@@ -90,6 +107,63 @@ impl MemoryBackend {
             .expect("the state lock")
             .texts
             .insert(id.to_string(), text.to_string());
+    }
+
+    fn set_text_truncated(&self, id: &str, text: &str) {
+        let mut state = self.state.lock().expect("the state lock");
+        state.texts.insert(id.to_string(), text.to_string());
+        state.truncated_texts.insert(id.to_string());
+    }
+
+    fn fail_delete(&self, id: &str) {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .delete_failures
+            .insert(id.to_string());
+    }
+
+    fn set_search_results(&self, query: &str, ids: &[&str]) {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .search_results
+            .insert(
+                query.to_string(),
+                ids.iter().map(|id| (*id).to_string()).collect(),
+            );
+    }
+
+    /// Keeps every content search open, so an older answer can arrive late.
+    fn hold_searches(&self) {
+        self.state.lock().expect("the state lock").holding_searches = true;
+    }
+
+    /// Answers held searches newest first, so a stale older answer lands last.
+    fn release_searches(&self) {
+        let mut held =
+            std::mem::take(&mut self.state.lock().expect("the state lock").held_searches);
+        held.reverse();
+        for (query, sender) in held {
+            let result = self
+                .state
+                .lock()
+                .expect("the state lock")
+                .search_results
+                .get(&query)
+                .cloned()
+                .map(Ok)
+                .unwrap_or_else(|| Ok(Vec::new()));
+            let _ = sender.send(result);
+        }
+    }
+
+    fn search_queries(&self) -> Vec<String> {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .search_queries
+            .clone()
     }
 
     fn fail_list(&self, error: &str) {
@@ -164,11 +238,14 @@ impl MemoryBackend {
     }
 
     /// One session's text as the backend holds it, or why it has none.
-    fn text(&self, id: &str) -> Result<String, String> {
+    fn text(&self, id: &str) -> Result<TextLoad, String> {
         let state = self.state.lock().expect("the state lock");
         match state.text_errors.get(id) {
             Some(error) => Err(error.clone()),
-            None => Ok(state.texts.get(id).cloned().unwrap_or_default()),
+            None => Ok(TextLoad {
+                text: state.texts.get(id).cloned().unwrap_or_default(),
+                truncated: state.truncated_texts.contains(id),
+            }),
         }
     }
 
@@ -195,6 +272,22 @@ impl MemoryBackend {
 
     fn exports(&self) -> Vec<(String, String)> {
         self.state.lock().expect("the state lock").exports.clone()
+    }
+
+    fn export_options(&self) -> Vec<AsciicastExportOptions> {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .export_options
+            .clone()
+    }
+
+    fn text_exports(&self) -> Vec<(String, String)> {
+        self.state
+            .lock()
+            .expect("the state lock")
+            .text_exports
+            .clone()
     }
 
     fn revealed(&self) -> Vec<String> {
@@ -237,7 +330,7 @@ impl LogLibraryBackend for MemoryBackend {
         Box::pin(async move { Ok(ids) })
     }
 
-    fn load_text(&self, id: String) -> LogFuture<'_, String> {
+    fn load_text(&self, id: String) -> LogFuture<'_, TextLoad> {
         let held = {
             let mut state = self.state.lock().expect("the state lock");
             if state.holding_texts {
@@ -282,11 +375,23 @@ impl LogLibraryBackend for MemoryBackend {
         Box::pin(async move { result })
     }
 
-    fn export_asciicast(&self, id: String, path: String) -> LogFuture<'_, ()> {
+    fn export_asciicast(
+        &self,
+        id: String,
+        path: String,
+        options: AsciicastExportOptions,
+    ) -> LogFuture<'_, ()> {
+        let mut state = self.state.lock().expect("the state lock");
+        state.exports.push((id, path));
+        state.export_options.push(options);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn export_text(&self, id: String, path: String) -> LogFuture<'_, ()> {
         self.state
             .lock()
             .expect("the state lock")
-            .exports
+            .text_exports
             .push((id, path));
         Box::pin(async { Ok(()) })
     }
@@ -298,6 +403,56 @@ impl LogLibraryBackend for MemoryBackend {
             state.deleted.push(id);
         }
         Box::pin(async { Ok(()) })
+    }
+
+    fn delete_many(&self, ids: Vec<String>) -> LogFuture<'_, DeleteReport> {
+        let mut report = DeleteReport::default();
+        {
+            let mut state = self.state.lock().expect("the state lock");
+            for id in ids {
+                if state.delete_failures.contains(&id) {
+                    report.failed.push(DeleteFailure {
+                        id,
+                        message: "cannot delete".to_string(),
+                    });
+                } else {
+                    state.entries.retain(|entry| entry.id != id);
+                    state.deleted.push(id.clone());
+                    report.deleted.push(id);
+                }
+            }
+        }
+        Box::pin(async move { Ok(report) })
+    }
+
+    fn search_content(&self, query: String) -> LogFuture<'_, Vec<String>> {
+        let held = {
+            let mut state = self.state.lock().expect("the state lock");
+            state.search_queries.push(query.clone());
+            if state.holding_searches {
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                state.held_searches.push((query.clone(), sender));
+                Some(receiver)
+            } else {
+                None
+            }
+        };
+        if let Some(receiver) = held {
+            return Box::pin(async move {
+                receiver
+                    .await
+                    .map_err(|error| format!("the held search was dropped: {error}"))?
+            });
+        }
+        let matches = self
+            .state
+            .lock()
+            .expect("the state lock")
+            .search_results
+            .get(&query)
+            .cloned()
+            .unwrap_or_default();
+        Box::pin(async move { Ok(matches) })
     }
 
     fn reveal(&self, id: String) -> LogFuture<'_, ()> {
@@ -1416,8 +1571,8 @@ fn a_restored_replay_view_sets_the_font_and_keeps_fit_panel(cx: &mut TestAppCont
         assert_eq!(player.font_size(), 24.0);
         assert_eq!(library.replay_view.font_size, Some(24.0));
         assert!(
-            library.replay_view.fit_panel,
-            "changing the font keeps a Tauri-set fitPanel"
+            !library.replay_view.fit_panel,
+            "changing the font turns fit to panel off"
         );
     });
 }
@@ -1806,5 +1961,497 @@ fn closing_while_text_loads_drops_the_answer(cx: &mut TestAppContext) {
         assert!(!read.open);
         assert!(read.loaded_text_pane().is_none());
         assert!(read.loaded_text_value(cx).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn asciicast_export_passes_idle_limit_theme_and_redact_toggle(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    assert!(visual.debug_bounds(EXPORT_TEXT_ID).is_some());
+    assert!(visual.debug_bounds(EXPORT_REDACT_ID).is_some());
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        library.update(cx, |library, cx| {
+            library.export_to("one".to_string(), "/tmp/one.cast".to_string(), cx);
+        });
+    });
+    pump(visual);
+
+    let options = backend.export_options();
+    assert_eq!(options.len(), 1);
+    assert_eq!(options[0].idle_time_limit, Some(2.0));
+    let theme = options[0].theme.as_ref().expect("the palette is exported");
+    assert_eq!(theme.fg, "#d7dde8");
+    assert_eq!(theme.bg, "#1b1d23");
+    assert_eq!(theme.palette.len(), 16);
+    assert_eq!(theme.palette[0], "#161b22");
+    assert!(!options[0].redact_secrets);
+    assert_eq!(options[0].start_us, None);
+    assert_eq!(options[0].end_us, None);
+
+    click(visual, REPLAY_SKIP_IDLE_ID);
+    click(visual, EXPORT_REDACT_ID);
+    visual.update(|_, cx| {
+        library.update(cx, |library, cx| {
+            library.export_to("one".to_string(), "/tmp/two.cast".to_string(), cx);
+        });
+    });
+    pump(visual);
+
+    let options = backend.export_options();
+    assert_eq!(options.len(), 2);
+    assert_eq!(options[1].idle_time_limit, None);
+    assert!(options[1].redact_secrets);
+}
+
+#[gpui_kit::test]
+fn plain_text_export_works_and_exporting_blocks_duplicates(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_text("one", "plain text");
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        library.update(cx, |library, cx| {
+            library.export_text_to("one".to_string(), "/tmp/one.log".to_string(), cx);
+            library.export_text_to("one".to_string(), "/tmp/dup.log".to_string(), cx);
+            assert!(library.exporting);
+        });
+    });
+    pump(visual);
+    assert_eq!(
+        backend.text_exports(),
+        vec![("one".to_string(), "/tmp/one.log".to_string())]
+    );
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(!read.exporting);
+        assert!(
+            read.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("/tmp/one.log"))
+        );
+    });
+
+    visual.update(|_, cx| {
+        library.update(cx, |library, cx| {
+            library.export_to("one".to_string(), "/tmp/one.cast".to_string(), cx);
+            library.export_to("one".to_string(), "/tmp/dup.cast".to_string(), cx);
+            assert!(library.exporting);
+        });
+    });
+    pump(visual);
+    assert_eq!(
+        backend.exports(),
+        vec![("one".to_string(), "/tmp/one.cast".to_string())]
+    );
+}
+
+#[gpui_kit::test]
+fn truncated_text_preview_shows_banner(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("one", "gpui-1", 10),
+        entry("two", "gpui-1", 20),
+    ]));
+    backend.set_text_truncated("one", "the tail of a large log");
+    backend.set_text("two", "a small log");
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    click(visual, VIEW_TEXT_ID);
+    pump(visual);
+    assert!(visual.debug_bounds(TEXT_TRUNCATED_ID).is_some());
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let super::model::TextState::Loaded(loaded) = &read.text else {
+            panic!("the text loaded");
+        };
+        assert!(loaded.is_truncated());
+    });
+
+    click(visual, &row_id("two"));
+    pump(visual);
+    assert!(visual.debug_bounds(TEXT_TRUNCATED_ID).is_none());
+}
+
+#[gpui_kit::test]
+fn copy_replay_screen_writes_clipboard_and_sets_notice(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    visual.update(|_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("sentinel".to_string()));
+    });
+
+    click(visual, REPLAY_COPY_ID);
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("first\nsecond")
+        );
+        let read = library.read(cx);
+        assert_eq!(
+            read.notice.as_deref(),
+            Some("Copied current screen to clipboard")
+        );
+        assert!(read.action_error.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn fit_panel_toggle_and_manual_font_size(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    backend.set_recording("one", &two_line_recording());
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    let library = library(&harness, visual);
+
+    click(visual, REPLAY_FIT_ID);
+    let fitted = visual.update(|window, cx| {
+        let read = library.read(cx);
+        assert!(read.replay_view.fit_panel);
+        let player = read.replay.player().expect("a player");
+        assert_eq!(player.font_size(), 14.0);
+        let available = super::replay_pane::replay_available(window);
+        player.effective_font_size(true, available).font_size
+    });
+
+    click(visual, REPLAY_FONT_LARGER_ID);
+    let stepped = (fitted.round() + 1.0).clamp(6.0, 48.0);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(!read.replay_view.fit_panel);
+        assert_eq!(read.replay.player().expect("a player").font_size(), stepped);
+    });
+    click(visual, REPLAY_FONT_SMALLER_ID);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(!read.replay_view.fit_panel);
+        assert_eq!(
+            read.replay.player().expect("a player").font_size(),
+            (stepped - 1.0).clamp(6.0, 48.0)
+        );
+    });
+    assert!(visual.debug_bounds(REPLAY_FIT_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn replay_keyboard_shortcuts_seek_the_playhead(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "one", "gpui-1", 10,
+    )]));
+    let recording = [
+        output_frame(0.0, "first"),
+        output_frame(20_000.0, "\r\nsecond"),
+    ]
+    .concat();
+    backend.set_recording("one", &recording);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("one"));
+    pump(visual);
+    // The recording's 20-second gap is collapsed unless idle skipping is off.
+    click(visual, REPLAY_SKIP_IDLE_ID);
+    let library = library(&harness, visual);
+    let position = |library: &Entity<LogLibrary>, visual: &mut VisualTestContext| {
+        visual.update(|_, cx| {
+            library
+                .read(cx)
+                .replay
+                .player()
+                .expect("a player")
+                .position_ms()
+        })
+    };
+
+    assert_eq!(position(&library, visual), 20_000.0);
+    press(visual, "home");
+    assert_eq!(position(&library, visual), 0.0);
+    press(visual, "right");
+    assert_eq!(position(&library, visual), 5_000.0);
+    press(visual, "left");
+    assert_eq!(position(&library, visual), 0.0);
+    press(visual, "right");
+    press(visual, "end");
+    assert_eq!(position(&library, visual), 20_000.0);
+    press(visual, "left");
+    assert_eq!(position(&library, visual), 15_000.0);
+}
+
+#[gpui_kit::test]
+fn batch_select_and_delete_many_removes_rows(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("one", "gpui-1", 10),
+        entry("two", "gpui-1", 20),
+    ]));
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    assert!(visual.debug_bounds(selector(row_check_id("one"))).is_some());
+    click(visual, &row_check_id("one"));
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(read.checked.contains("one"));
+        assert!(
+            read.selected.is_none(),
+            "the checkbox does not select the row"
+        );
+    });
+    click(visual, &row_check_id("two"));
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert_eq!(read.checked.len(), 2);
+    });
+
+    click(visual, DELETE_SELECTED_ID);
+    assert!(visual.debug_bounds(CONFIRM_ID).is_some());
+    visual.update(|_, cx| {
+        assert!(matches!(
+            library.read(cx).confirm,
+            Some(super::model::LogConfirm::DeleteMany(ref entries)) if entries.len() == 2
+        ));
+    });
+    click(visual, CONFIRM_ACCEPT_ID);
+    pump(visual);
+
+    assert_eq!(
+        backend.deleted(),
+        vec!["one".to_string(), "two".to_string()]
+    );
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(read.entries.is_empty());
+        assert!(read.checked.is_empty());
+        assert_eq!(
+            read.notice.as_deref(),
+            Some("Deleted the logs of 2 sessions")
+        );
+    });
+    assert!(visual.debug_bounds(selector(row_id("one"))).is_none());
+}
+
+#[gpui_kit::test]
+fn batch_delete_reports_partial_failure_and_skips_recording_rows(cx: &mut TestAppContext) {
+    let mut recording = entry("rec", "gpui-1", 30);
+    recording.recording = true;
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("a", "gpui-1", 10),
+        entry("b", "gpui-1", 20),
+        recording,
+    ]));
+    backend.fail_delete("b");
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    assert!(visual.debug_bounds(selector(row_check_id("rec"))).is_none());
+    click(visual, SELECT_ALL_ID);
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(read.checked.contains("a"));
+        assert!(read.checked.contains("b"));
+        assert!(!read.checked.contains("rec"));
+    });
+    click(visual, DELETE_SELECTED_ID);
+    click(visual, CONFIRM_ACCEPT_ID);
+    pump(visual);
+
+    assert_eq!(backend.deleted(), vec!["a".to_string()]);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        let ids: Vec<&str> = read.entries.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, vec!["b", "rec"]);
+        assert!(read.checked.contains("b"));
+        assert!(!read.checked.contains("a"));
+        assert_eq!(
+            read.notice.as_deref(),
+            Some("Deleted the logs of 1 session")
+        );
+        assert_eq!(
+            read.action_error.as_deref(),
+            Some("1 session was not deleted")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn content_search_filters_to_matching_ids(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("alpha", "gpui-1", 10),
+        entry("beta", "gpui-1", 20),
+    ]));
+    backend.set_search_results("needle", &["beta"]);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    assert!(visual.debug_bounds(FILTER_CONTENT_ID).is_some());
+    click(visual, FILTER_CONTENT_ID);
+    let library = library(&harness, visual);
+    visual.update(|_, cx| assert!(library.read(cx).content_search));
+
+    click(visual, FILTER_ID);
+    visual.simulate_input("needle");
+    pump(visual);
+
+    assert_eq!(backend.search_queries(), vec!["needle".to_string()]);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(!read.content_searching);
+        assert!(
+            read.content_matches
+                .as_ref()
+                .is_some_and(|ids| { ids.contains("beta") && !ids.contains("alpha") })
+        );
+    });
+    assert!(visual.debug_bounds(selector(row_id("beta"))).is_some());
+    assert!(visual.debug_bounds(selector(row_id("alpha"))).is_none());
+}
+
+#[gpui_kit::test]
+fn stale_content_search_answer_is_ignored(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![
+        entry("alpha", "gpui-1", 10),
+        entry("beta", "gpui-1", 20),
+    ]));
+    backend.set_search_results("first", &["alpha"]);
+    backend.set_search_results("second", &["beta"]);
+    backend.hold_searches();
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        library.update(cx, |library, cx| {
+            library.toggle_content_search(cx);
+            library.search_content_now("first", cx);
+        });
+    });
+    pump(visual);
+    assert!(visual.debug_bounds(LIST_SEARCHING_ID).is_some());
+
+    visual.update(|_, cx| {
+        library.update(cx, |library, cx| library.search_content_now("second", cx));
+    });
+    pump(visual);
+    backend.release_searches();
+    pump(visual);
+
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(!read.content_searching);
+        assert!(read.content_matches.as_ref().is_some_and(|ids| {
+            ids.contains("beta") && !ids.contains("alpha") && ids.len() == 1
+        }));
+    });
+    assert!(visual.debug_bounds(selector(row_id("beta"))).is_some());
+    assert!(visual.debug_bounds(selector(row_id("alpha"))).is_none());
+}
+
+#[gpui_kit::test]
+fn manual_replay_font_size_is_not_capped_by_panel_and_steps_from_fitted_size(
+    cx: &mut TestAppContext,
+) {
+    let backend = Arc::new(MemoryBackend::with_entries(vec![entry(
+        "wide", "gpui-1", 10,
+    )]));
+    let recording = [resize_frame(0.0, 160, 50), output_frame(1.0, "wide line\n")].concat();
+    backend.set_recording("wide", &recording);
+    let (harness, visual) = setup(cx, Arc::clone(&backend));
+
+    open(&harness, visual, None);
+    click(visual, &row_id("wide"));
+    pump(visual);
+
+    let library = library(&harness, visual);
+    assert!(visual.debug_bounds(REPLAY_ID).is_some());
+
+    // In manual mode (fit_panel == false), A+ must raise the rendered font size
+    // beyond what fit_panel would compute for a 160x50 recording.
+    click(visual, REPLAY_FONT_LARGER_ID);
+    click(visual, REPLAY_FONT_LARGER_ID);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(!read.replay_view.fit_panel);
+        let player = read.replay.player().expect("a player");
+        assert_eq!(player.font_size(), 16.0);
+    });
+
+    // Toggling fit-to-panel shrinks the displayed size; clicking A+ then exits
+    // fit mode and steps +1px from that displayed fitted size instead of 16px.
+    click(visual, REPLAY_FIT_ID);
+    let fitted = visual.update(|window, cx| {
+        let read = library.read(cx);
+        assert!(read.replay_view.fit_panel);
+        let player = read.replay.player().expect("a player");
+        let available = super::replay_pane::replay_available(window);
+        player.effective_font_size(true, available).font_size
+    });
+    assert!(fitted < 14.0, "expected 160x50 fit size < 14, got {fitted}");
+
+    click(visual, REPLAY_FONT_LARGER_ID);
+    visual.update(|_, cx| {
+        let read = library.read(cx);
+        assert!(!read.replay_view.fit_panel);
+        let player = read.replay.player().expect("a player");
+        assert_eq!(player.font_size(), (fitted.round() + 1.0).clamp(6.0, 48.0));
+    });
+}
+
+#[gpui_kit::test]
+fn set_font_updates_and_clamps_the_log_font(cx: &mut TestAppContext) {
+    let backend = Arc::new(MemoryBackend::default());
+    let (harness, visual) = setup(cx, backend);
+    let library = library(&harness, visual);
+    visual.update(|_, cx| {
+        library.update(cx, |library, cx| {
+            assert_eq!(library.font_family.as_ref(), "monospace");
+            assert_eq!(library.line_height, 1.35);
+            library.set_font("Fira Code", 1.8, cx);
+            assert_eq!(library.font_family.as_ref(), "Fira Code");
+            assert_eq!(library.line_height, 1.8);
+            library.set_font("Fira Code", 99.0, cx);
+            assert_eq!(library.line_height, 2.5);
+            library.set_font("Fira Code", 0.1, cx);
+            assert_eq!(library.line_height, 1.0);
+            library.set_font("Fira Code", f32::NAN, cx);
+            assert_eq!(library.line_height, 1.35);
+            library.set_font("Fira Code", f32::INFINITY, cx);
+            assert_eq!(library.line_height, 1.35);
+        });
     });
 }

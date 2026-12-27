@@ -20,6 +20,7 @@ use tterm_ui::components::surface::{
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
+use super::data::format_size;
 use super::model::LogConfirm;
 use super::{
     CLOSE_ID, CONFIRM_ACCEPT_ID, CONFIRM_CANCEL_ID, CONFIRM_CARD_ID, CONFIRM_ID, DIALOG_ID,
@@ -29,6 +30,13 @@ use super::{
 /// The list column's width, as the WebView's `w-80` resolves to.
 const LIST_WIDTH: f32 = 320.0;
 
+/// The list column's width inside a card of `width`.
+pub(super) fn list_width(width: gpui_kit::Pixels) -> f32 {
+    (f32::from(width) * 0.30)
+        .clamp(200.0, LIST_WIDTH)
+        .min(f32::from(width) * 0.45)
+}
+
 /// The library card: header, list and text pane.
 pub(super) fn card(
     library: &mut LogLibrary,
@@ -37,9 +45,7 @@ pub(super) fn card(
 ) -> AnyElement {
     let theme = library.theme;
     let (width, height) = modal_panel_size(window.viewport_size(), 1240.0, 860.0, 24.0);
-    let list_width = (f32::from(width) * 0.30)
-        .clamp(200.0, LIST_WIDTH)
-        .min(f32::from(width) * 0.45);
+    let list_width = list_width(width);
     let list = list_pane::render(library, window, cx);
     let text = text_pane::render(library, window, cx);
     let body = div()
@@ -228,18 +234,36 @@ pub(super) fn confirm(
     library: &mut LogLibrary,
     cx: &mut Context<LogLibrary>,
 ) -> Option<AnyElement> {
-    let Some(LogConfirm::Delete(entry)) = library.confirm.clone() else {
-        return None;
-    };
+    let confirm = library.confirm.clone()?;
     let theme = library.theme;
     let local = library.text(cx, keys::log_library::LOCAL);
-    let name = entry.title(&local);
-    let title = library.text(cx, keys::log_library::DELETE_TITLE);
-    let description = library.text_args(
-        cx,
-        keys::log_library::DELETE_DESCRIPTION,
-        &[("name", ArgumentValue::Text(&name))],
-    );
+    let (title, description) = match confirm {
+        LogConfirm::Delete(entry) => {
+            let name = entry.title(&local);
+            let title = library.text(cx, keys::log_library::DELETE_TITLE);
+            let description = library.text_args(
+                cx,
+                keys::log_library::DELETE_DESCRIPTION,
+                &[("name", ArgumentValue::Text(&name))],
+            );
+            (title, description)
+        }
+        LogConfirm::DeleteMany(entries) => {
+            let count = entries.len();
+            let total: u64 = entries
+                .iter()
+                .map(|entry| entry.size_bytes())
+                .fold(0, u64::saturating_add);
+            let size = format_size(total);
+            let title = library.text_count(cx, keys::log_library::DELETE_MANY_TITLE, count, &[]);
+            let description = library.text_args(
+                cx,
+                keys::log_library::DELETE_MANY_DESCRIPTION,
+                &[("size", ArgumentValue::Text(&size))],
+            );
+            (title, description)
+        }
+    };
     let cancel = library.text(cx, keys::log_library::CANCEL);
     let delete = library.text(cx, keys::log_library::DELETE);
     let close_label = library.text(cx, keys::COMMON_CLOSE);

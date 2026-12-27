@@ -1147,7 +1147,15 @@
     "fitPanelDesc": "Draw the recording at the largest size that fits the panel",
     "search": "Search",
     "findPrevious": "Previous",
-    "findNext": "Next"
+    "findNext": "Next",
+    "exportText": "Export text",
+    "exporting": "Exporting…",
+    "redactSecrets": "Redact secrets",
+    "copyScreen": "Copy screen",
+    "screenCopied": "Copied current screen to clipboard",
+    "searchContent": "Search content",
+    "searchingContent": "Searching log content…",
+    "textTruncated": "Showing the end of a large log; export text for the full file."
   },
   "closeRequest": {
     "title": "Close the tTerm window?",

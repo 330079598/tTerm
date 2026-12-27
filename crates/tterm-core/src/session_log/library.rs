@@ -10,18 +10,20 @@ use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, Read};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
+
+pub mod export;
 
 pub const PLAIN_HEADER: &str = "# tTerm session log";
 const MAX_HEADER_BYTES: u64 = 64 * 1024;
 /// Output a replay may load at once; longer recordings are left to export.
 const MAX_REPLAY_BYTES: usize = 256 * 1024 * 1024;
 /// Plain text the viewer may load at once.
-const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
-const DEFAULT_SIZE: (u16, u16) = (80, 24);
+pub(super) const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
+pub(super) const DEFAULT_SIZE: (u16, u16) = (80, 24);
 /// How many folders deep below the log directory logs are looked for; the
 /// name template may not go deeper.
 pub const MAX_FOLDER_DEPTH: usize = 5;
@@ -30,7 +32,7 @@ const FRAME_OUTPUT: u8 = 0;
 const FRAME_RESIZE: u8 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
+pub(super) enum Kind {
     Raw,
     Plain,
 }
@@ -66,7 +68,7 @@ fn parse_file_name(name: &str) -> Option<LogFileName> {
     })
 }
 
-fn open_log(path: &Path) -> Result<Box<dyn Read>, String> {
+pub(super) fn open_log(path: &Path) -> Result<Box<dyn Read>, String> {
     let file = File::open(path)
         .map_err(|err| format!("Failed to open terminal log '{}': {err}", path.display()))?;
     let compressed = path
@@ -181,7 +183,7 @@ pub struct LogSession {
     recording: bool,
 }
 
-struct LogFile {
+pub(super) struct LogFile {
     path: PathBuf,
     kind: Kind,
     part: u32,
@@ -285,7 +287,7 @@ fn session_id(folder: &str, base: &str) -> String {
 
 /// Groups log files into sessions by folder and base name, each session's
 /// files ordered by kind then part.
-fn group_sessions(found: Vec<FoundFile>) -> BTreeMap<String, Vec<LogFile>> {
+pub(super) fn group_sessions(found: Vec<FoundFile>) -> BTreeMap<String, Vec<LogFile>> {
     let mut sessions: BTreeMap<String, Vec<LogFile>> = BTreeMap::new();
     for file in found {
         let Some(parsed) = parse_file_name(&file.name) else {
@@ -379,7 +381,7 @@ fn parse_id(id: &str) -> Option<(&str, &str)> {
 }
 
 /// The files of one session, after checking `id` names one.
-fn files_of(directory: &Path, id: &str) -> Result<Vec<LogFile>, String> {
+pub(super) fn files_of(directory: &Path, id: &str) -> Result<Vec<LogFile>, String> {
     let (folder, base) = parse_id(id).ok_or("Invalid terminal log")?;
     let path = if folder.is_empty() {
         directory.to_path_buf()
@@ -399,7 +401,7 @@ fn files_of(directory: &Path, id: &str) -> Result<Vec<LogFile>, String> {
 /// The parts of one kind to read, in order. A part left both plain and
 /// compressed by an interrupted compression is read from the plain file,
 /// which is always complete.
-fn files_of_kind(files: Vec<LogFile>, kind: Kind) -> Vec<LogFile> {
+pub(super) fn files_of_kind(files: Vec<LogFile>, kind: Kind) -> Vec<LogFile> {
     let mut files: Vec<LogFile> = files.into_iter().filter(|file| file.kind == kind).collect();
     files.dedup_by_key(|file| file.part);
     files
@@ -434,7 +436,7 @@ fn size_of(detail: &serde_json::Value) -> Option<(u16, u16)> {
 
 /// Output and size changes of a session's raw log, in order, until `each`
 /// breaks. Lines that do not parse (a log cut off mid-line) are skipped.
-fn read_frames(
+pub(super) fn read_frames(
     files: &[LogFile],
     mut each: impl FnMut(Frame) -> Result<ControlFlow<()>, String>,
 ) -> Result<(), String> {
@@ -559,138 +561,14 @@ pub fn load_text(directory: &Path, id: &str) -> Result<Vec<u8>, String> {
     Ok(text)
 }
 
-/// Turns output bytes into text as they arrive, keeping a character split
-/// between two chunks whole.
-#[derive(Default)]
-struct Utf8Stream {
-    pending: Vec<u8>,
-}
-
-impl Utf8Stream {
-    fn push(&mut self, data: &[u8]) -> String {
-        self.pending.extend_from_slice(data);
-        let mut text = String::new();
-        let mut start = 0;
-        loop {
-            match std::str::from_utf8(&self.pending[start..]) {
-                Ok(valid) => {
-                    text.push_str(valid);
-                    start = self.pending.len();
-                    break;
-                }
-                Err(error) => {
-                    let valid_end = start + error.valid_up_to();
-                    text.push_str(
-                        std::str::from_utf8(&self.pending[start..valid_end]).expect("valid prefix"),
-                    );
-                    match error.error_len() {
-                        Some(len) => {
-                            text.push(char::REPLACEMENT_CHARACTER);
-                            start = valid_end + len;
-                        }
-                        None => {
-                            start = valid_end;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        self.pending.drain(..start);
-        text
-    }
-
-    fn finish(&mut self) -> String {
-        let text = String::from_utf8_lossy(&self.pending).into_owned();
-        self.pending.clear();
-        text
-    }
-}
-
 /// Writes a session's raw log as an asciicast v2 recording (asciinema).
 pub fn export_asciicast(directory: &Path, id: &str, target: &Path) -> Result<(), String> {
-    let files = files_of(directory, id)?;
-    let metadata = files
-        .iter()
-        .find_map(|file| read_metadata(&file.path))
-        .unwrap_or_default();
-    let files = files_of_kind(files, Kind::Raw);
-    if files.is_empty() {
-        return Err("This session has no raw log to export".to_string());
-    }
-
-    // The first known size is the recording's size.
-    let mut size = None;
-    read_frames(&files, |frame| {
-        Ok(match frame {
-            Frame::Resize { cols, rows, .. } => {
-                size = Some((cols, rows));
-                ControlFlow::Break(())
-            }
-            Frame::Output { .. } => ControlFlow::Continue(()),
-        })
-    })?;
-    let (width, height) = size.unwrap_or(DEFAULT_SIZE);
-
-    let title = match (metadata.profile.as_str(), metadata.host.as_str()) {
-        _ if metadata.session_type != "ssh" => String::new(),
-        ("", host) => host.to_string(),
-        (profile, host) if host.is_empty() || profile == host => profile.to_string(),
-        (profile, host) => format!("{profile} ({host})"),
-    };
-    let mut header = serde_json::json!({
-        "version": 2,
-        "width": width,
-        "height": height,
-        "env": { "TERM": "xterm-256color" },
-    });
-    if metadata.started_at_ms > 0 {
-        header["timestamp"] = (metadata.started_at_ms / 1000).into();
-    }
-    if !title.is_empty() {
-        header["title"] = title.into();
-    }
-
-    let file = File::create(target)
-        .map_err(|err| format!("Failed to create '{}': {err}", target.display()))?;
-    let mut out = BufWriter::new(file);
-    let write_err = |err: std::io::Error| format!("Failed to write '{}': {err}", target.display());
-    writeln!(out, "{header}").map_err(write_err)?;
-
-    let mut text = Utf8Stream::default();
-    let mut last_at = 0u64;
-    let mut seen_size = false;
-    read_frames(&files, |frame| {
-        let event = match frame {
-            Frame::Output { at_us, data } => {
-                last_at = at_us;
-                let chunk = text.push(&data);
-                if chunk.is_empty() {
-                    return Ok(ControlFlow::Continue(()));
-                }
-                serde_json::json!([seconds(at_us), "o", chunk])
-            }
-            Frame::Resize { at_us, cols, rows } => {
-                // The header already has the first size.
-                if !seen_size {
-                    seen_size = true;
-                    return Ok(ControlFlow::Continue(()));
-                }
-                serde_json::json!([seconds(at_us), "r", format!("{cols}x{rows}")])
-            }
-        };
-        writeln!(out, "{event}").map_err(write_err)?;
-        Ok(ControlFlow::Continue(()))
-    })?;
-    let rest = text.finish();
-    if !rest.is_empty() {
-        writeln!(out, "{}", serde_json::json!([seconds(last_at), "o", rest])).map_err(write_err)?;
-    }
-    out.flush().map_err(write_err)
-}
-
-fn seconds(at_us: u64) -> f64 {
-    at_us as f64 / 1_000_000.0
+    export::export_asciicast_with_options(
+        directory,
+        id,
+        target,
+        &export::AsciicastExportOptions::default(),
+    )
 }
 
 /// Deletes every file of a session that is not being written, and the
@@ -721,14 +599,14 @@ pub fn delete(directory: &Path, id: &str, in_use: &HashSet<PathBuf>) -> Result<(
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteReport {
-    deleted: Vec<String>,
-    failed: Vec<DeleteFailure>,
+    pub deleted: Vec<String>,
+    pub failed: Vec<DeleteFailure>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct DeleteFailure {
-    id: String,
-    message: String,
+    pub id: String,
+    pub message: String,
 }
 
 /// Deletes each session as `delete` does; one that cannot be deleted does not

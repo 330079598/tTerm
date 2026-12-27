@@ -3,7 +3,6 @@
 //! The view files only paint this state; every read, selection, delete and
 //! export starts here so a test can drive it without a window.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Context, Window};
@@ -69,7 +68,7 @@ pub(super) struct ReplayTicket {
 ///
 /// A recording left open overnight collapses its idle gaps, as the logs panel
 /// does, so a session with a long pause stays watchable.
-const REPLAY_IDLE_LIMIT_MS: f64 = 2_000.0;
+pub(super) const REPLAY_IDLE_LIMIT_MS: f64 = 2_000.0;
 
 /// Builds a replay player from the frames of one raw recording.
 ///
@@ -206,6 +205,8 @@ impl ReplayLoads {
 pub(super) enum LogConfirm {
     /// Delete every file of this session.
     Delete(LogEntry),
+    /// Delete every file of the selected non-recording sessions.
+    DeleteMany(Vec<LogEntry>),
 }
 
 impl LogLibrary {
@@ -225,6 +226,9 @@ impl LogLibrary {
         self.action_error = None;
         self.confirm = None;
         self.deleting = false;
+        self.exporting = false;
+        self.checked.clear();
+        self.cancel_content_search();
         if !was_open {
             self.focus_pending = true;
             self.filter.clear();
@@ -245,7 +249,7 @@ impl LogLibrary {
                 state.focus(window, cx);
             });
         }
-        cx.notify();
+        self.on_filter_changed(cx);
     }
 
     /// Refreshes the list when live logging status changes while the overlay is open.
@@ -275,6 +279,7 @@ impl LogLibrary {
         }
         self.open = false;
         self.confirm = None;
+        self.cancel_content_search();
         self.reset_text();
         // Dropping the task stops a read the overlay no longer shows.
         self.drop_replay();
@@ -332,6 +337,7 @@ impl LogLibrary {
             Ok(entries) => {
                 self.entries = entries;
                 self.load_state = LoadState::Ready;
+                self.prune_checked();
                 if self.request_pending {
                     self.request_pending = false;
                     if let Some(tab_id) = self.requested_tab.take() {
@@ -447,7 +453,7 @@ impl LogLibrary {
     }
 
     /// Stops waiting for a recording and forgets the one already read.
-    fn drop_replay(&mut self) {
+    pub(super) fn drop_replay(&mut self) {
         self.replay_task = None;
         self.replay_tick_task = None;
         self.replay.clear();
@@ -518,14 +524,15 @@ impl LogLibrary {
 
     /// Changes the size the replay draws at, inside the range it accepts.
     ///
-    /// The clamped size is remembered for the next replay, and the restored
-    /// fit choice stays as Tauri left it.
+    /// A manual size choice turns off fit-to-panel, and both the clamped size
+    /// and the choice are remembered for the next replay.
     pub(super) fn replay_set_font_size(&mut self, font_size: f64) {
         let Some(player) = self.replay.player.as_mut() else {
             return;
         };
         player.set_font_size(font_size);
         self.replay_view.font_size = Some(player.font_size());
+        self.replay_view.fit_panel = false;
         frontend_state::persist_replay_view(self.replay_view);
     }
 
@@ -616,158 +623,6 @@ impl LogLibrary {
         }));
     }
 
-    /// Asks before deleting one session.
-    pub(super) fn request_delete(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(entry) = self.entry(id).cloned() else {
-            return;
-        };
-        // The backend refuses a log that is still being written; the button is
-        // already disabled for one, and this keeps a stale row from trying.
-        if entry.recording {
-            self.action_error = Some(self.text(cx, keys::log_library::DELETE_RECORDING));
-            cx.notify();
-            return;
-        }
-        self.confirm = Some(LogConfirm::Delete(entry));
-        cx.notify();
-    }
-
-    /// Deletes the session the confirmation names.
-    pub(super) fn confirm_delete(&mut self, cx: &mut Context<Self>) {
-        let Some(LogConfirm::Delete(entry)) = self.confirm.clone() else {
-            return;
-        };
-        if self.deleting {
-            return;
-        }
-        self.deleting = true;
-        let id = entry.id;
-        let backend = Arc::clone(&self.backend);
-        cx.spawn(async move |library, cx| {
-            let result = backend.delete(id.clone()).await;
-            let _ = library.update(cx, |library, cx| library.finish_delete(&id, result, cx));
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// Drops the confirmation without deleting anything.
-    pub(super) fn cancel_delete(&mut self, cx: &mut Context<Self>) {
-        if self.deleting {
-            return;
-        }
-        self.confirm = None;
-        cx.notify();
-    }
-
-    /// Applies one delete answer: the row leaves, or the reason stays visible.
-    fn finish_delete(&mut self, id: &str, result: Result<(), String>, cx: &mut Context<Self>) {
-        self.deleting = false;
-        self.confirm = None;
-        match result {
-            Ok(()) => {
-                self.entries.retain(|entry| entry.id != id);
-                if self.selected.as_deref() == Some(id) {
-                    self.selected = None;
-                    self.reset_text();
-                    self.drop_replay();
-                }
-                self.action_error = None;
-            }
-            Err(error) => {
-                self.action_error = Some(format!(
-                    "{}: {error}",
-                    self.text(cx, keys::log_library::DELETE_FAILED)
-                ));
-                // The row may have started recording since the list was read,
-                // so read it again and let its disabled button speak.
-                self.load(cx);
-            }
-        }
-        cx.notify();
-    }
-
-    /// Asks for a destination, then writes the selected session's asciicast.
-    pub(super) fn export(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(has_raw) = self.entry(&id).map(|entry| entry.has_raw) else {
-            return;
-        };
-        if !has_raw {
-            return;
-        }
-        let directory = save_directory();
-        let suggested = self
-            .entry(&id)
-            .map(|entry| format!("{}.cast", entry.base_name()))
-            .unwrap_or_else(|| "session.cast".to_string());
-        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
-        let backend = Arc::clone(&self.backend);
-        cx.spawn(async move |library, cx| {
-            let Ok(Ok(Some(path))) = receiver.await else {
-                return;
-            };
-            let path = path.to_string_lossy().into_owned();
-            let result = backend.export_asciicast(id, path.clone()).await;
-            let _ = library.update(cx, |library, cx| library.finish_export(result, path, cx));
-        })
-        .detach();
-    }
-
-    /// Writes one session's asciicast to `path`, as the save dialog does.
-    #[cfg(test)]
-    pub(super) fn export_to(&mut self, id: String, path: String, cx: &mut Context<Self>) {
-        let backend = Arc::clone(&self.backend);
-        cx.spawn(async move |library, cx| {
-            let result = backend.export_asciicast(id, path.clone()).await;
-            let _ = library.update(cx, |library, cx| library.finish_export(result, path, cx));
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// Shows where the exported file went, or why it did not.
-    fn finish_export(&mut self, result: Result<(), String>, path: String, cx: &mut Context<Self>) {
-        match result {
-            Ok(()) => {
-                self.action_error = None;
-                self.notice = Some(format!(
-                    "{}: {path}",
-                    self.text(cx, keys::log_library::EXPORTED)
-                ));
-            }
-            Err(error) => {
-                self.notice = None;
-                self.action_error = Some(format!(
-                    "{}: {error}",
-                    self.text(cx, keys::log_library::EXPORT_FAILED)
-                ));
-            }
-        }
-        cx.notify();
-    }
-
-    /// Shows one session's file in the system file manager.
-    pub(super) fn reveal(&mut self, id: String, cx: &mut Context<Self>) {
-        let backend = Arc::clone(&self.backend);
-        cx.spawn(async move |library, cx| {
-            let result = backend.reveal(id).await;
-            let _ = library.update(cx, |library, cx| {
-                match result {
-                    Ok(()) => library.action_error = None,
-                    Err(error) => {
-                        library.action_error = Some(format!(
-                            "{}: {error}",
-                            library.text(cx, keys::log_library::REVEAL_FAILED)
-                        ));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
     /// One row by id.
     pub(super) fn entry(&self, id: &str) -> Option<&LogEntry> {
         self.entries.iter().find(|entry| entry.id == id)
@@ -777,11 +632,4 @@ impl LogLibrary {
     pub(super) fn selected_entry(&self) -> Option<&LogEntry> {
         self.selected.as_deref().and_then(|id| self.entry(id))
     }
-}
-
-/// The folder the save dialog starts in: the home folder, or the working one.
-fn save_directory() -> PathBuf {
-    tterm_core::profiles::parser::paths::home_dir()
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_default()
 }

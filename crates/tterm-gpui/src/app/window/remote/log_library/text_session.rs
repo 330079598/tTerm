@@ -16,7 +16,13 @@ use super::LogLibrary;
 use super::model::{LogViewMode, TextState};
 
 /// One session's loaded text and the entity that displays it.
-pub(super) enum LoadedText {
+pub(super) struct LoadedText {
+    state: LoadedTextState,
+    truncated: bool,
+}
+
+/// The text entity's lifecycle inside [`LoadedText`].
+enum LoadedTextState {
     /// Freshly loaded text that the first text frame turns into its entity.
     Pending(String),
     /// The entity showing this load.
@@ -25,15 +31,23 @@ pub(super) enum LoadedText {
 
 impl LoadedText {
     /// Wraps freshly loaded text until the first frame creates its entity.
-    pub(super) fn new(text: String) -> Self {
-        Self::Pending(text)
+    pub(super) fn new(text: String, truncated: bool) -> Self {
+        Self {
+            state: LoadedTextState::Pending(text),
+            truncated,
+        }
+    }
+
+    /// Whether older bytes of an oversized log were left out of the preview.
+    pub(super) fn is_truncated(&self) -> bool {
+        self.truncated
     }
 
     /// The entity showing this load, once a text frame created it.
     pub(super) fn pane(&self) -> Option<&Entity<TextareaState>> {
-        match self {
-            Self::Pending(_) => None,
-            Self::Ready(pane) => Some(pane),
+        match &self.state {
+            LoadedTextState::Pending(_) => None,
+            LoadedTextState::Ready(pane) => Some(pane),
         }
     }
 
@@ -43,16 +57,16 @@ impl LoadedText {
         window: &mut Window,
         cx: &mut Context<LogLibrary>,
     ) -> Entity<TextareaState> {
-        match self {
-            Self::Ready(pane) => pane.clone(),
-            Self::Pending(text) => {
-                let source = std::mem::take(text);
+        match &self.state {
+            LoadedTextState::Ready(pane) => pane.clone(),
+            LoadedTextState::Pending(text) => {
+                let source = text.clone();
                 let pane = cx.new(move |cx| {
                     TextareaState::new(window, cx)
                         .searchable(true)
                         .default_value(source)
                 });
-                *self = Self::Ready(pane.clone());
+                self.state = LoadedTextState::Ready(pane.clone());
                 pane
             }
         }
@@ -75,7 +89,7 @@ impl LogLibrary {
                     return;
                 }
                 library.text = match result {
-                    Ok(text) => TextState::Loaded(LoadedText::new(text)),
+                    Ok(load) => TextState::Loaded(LoadedText::new(load.text, load.truncated)),
                     Err(error) => TextState::Failed(error),
                 };
                 cx.notify();
@@ -175,8 +189,14 @@ impl LogLibrary {
             return None;
         };
         Some(match loaded {
-            LoadedText::Pending(text) => text.clone(),
-            LoadedText::Ready(pane) => pane.read(cx).value().to_string(),
+            LoadedText {
+                state: LoadedTextState::Pending(text),
+                ..
+            } => text.clone(),
+            LoadedText {
+                state: LoadedTextState::Ready(pane),
+                ..
+            } => pane.read(cx).value().to_string(),
         })
     }
 
@@ -218,9 +238,9 @@ impl LogLibrary {
     }
 
     /// Escape closes the delete confirmation, then body search, then the
-    /// library. Space toggles replay playback while the replay view is shown
-    /// and the filter or a text field does not own the keyboard. Returns
-    /// whether the key was consumed.
+    /// library. Replay shortcuts move the playhead while the replay view is
+    /// shown and the filter or a text field does not own the keyboard.
+    /// Returns whether the key was consumed.
     pub(super) fn handle_key(
         &mut self,
         event: &KeyDownEvent,
@@ -238,24 +258,55 @@ impl LogLibrary {
             self.close(window, cx);
             return true;
         }
-        if event.keystroke.key == "space"
-            && !event.keystroke.modifiers.modified()
-            && self.confirm.is_none()
-            && !self
+        if event.keystroke.modifiers.modified()
+            || self.confirm.is_some()
+            || self
                 .filter_input
                 .as_ref()
                 .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
-            && self
+            || self
                 .selected_entry()
                 .and_then(|entry| self.shown_view(entry))
-                == Some(LogViewMode::Replay)
-            && self.replay.player_mut().is_some()
+                != Some(LogViewMode::Replay)
+            || self.replay.player_mut().is_none()
         {
-            self.replay_toggle_playing();
-            self.replay_sync_timer(cx);
-            cx.notify();
-            return true;
+            return false;
         }
-        false
+        match event.keystroke.key.as_str() {
+            "space" => {
+                self.replay_toggle_playing();
+                self.replay_sync_timer(cx);
+                cx.notify();
+                true
+            }
+            "left" => self.replay_seek_relative(-5_000.0, cx),
+            "right" => self.replay_seek_relative(5_000.0, cx),
+            "home" => self.replay_seek_to(0.0, cx),
+            "end" => {
+                self.replay_skip_to_end(cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves the replay playhead by `delta_ms` while keeping the playback state.
+    fn replay_seek_relative(&mut self, delta_ms: f64, cx: &mut Context<Self>) -> bool {
+        let Some(player) = self.replay.player_mut() else {
+            return false;
+        };
+        player.seek_relative(delta_ms);
+        cx.notify();
+        true
+    }
+
+    /// Moves the replay playhead to `position_ms` while keeping playback.
+    fn replay_seek_to(&mut self, position_ms: f64, cx: &mut Context<Self>) -> bool {
+        let Some(player) = self.replay.player_mut() else {
+            return false;
+        };
+        player.seek(position_ms);
+        cx.notify();
+        true
     }
 }

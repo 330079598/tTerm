@@ -1,6 +1,8 @@
+use super::export::{AsciicastExportOptions, AsciicastTheme};
 use super::*;
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use std::io::Write;
 
 struct TempDir(PathBuf);
 
@@ -236,6 +238,157 @@ fn exports_asciicast_v2() {
     assert_eq!(lines[2], serde_json::json!([1.25, "o", "中b"]));
     assert_eq!(lines[3], serde_json::json!([2.0, "r", "100x30"]));
     assert_eq!(lines.len(), 4);
+}
+
+#[test]
+fn exports_asciicast_with_options_and_time_window() {
+    let dir = TempDir::new();
+    dir.write(
+        "s.tlog",
+        &raw_log(&[
+            event("session_start", 0, r#"{"rows":24,"cols":80}"#),
+            data(100_000, b"before "),
+            event("resize", 150_000, r#"{"rows":30,"cols":100}"#),
+            data(200_000, b"inside"),
+            event("resize", 400_000, r#"{"rows":40,"cols":120}"#),
+            data(500_000, b" after"),
+        ]),
+    );
+    let target = dir.0.join("clip.cast");
+    let options = AsciicastExportOptions {
+        idle_time_limit: Some(2.5),
+        theme: Some(AsciicastTheme {
+            fg: "#eeeeee".into(),
+            bg: "#111111".into(),
+            palette: vec!["#000000".into(), "#ff0000".into()],
+        }),
+        start_us: Some(150_000),
+        end_us: Some(450_000),
+        redact_secrets: false,
+    };
+    export::export_asciicast_with_options(&dir.0, "s", &target, &options).unwrap();
+    let cast = fs::read_to_string(&target).unwrap();
+    let lines: Vec<serde_json::Value> = cast
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines[0]["width"], 100);
+    assert_eq!(lines[0]["height"], 30);
+    assert_eq!(lines[0]["idle_time_limit"], 2.5);
+    assert_eq!(lines[0]["theme"]["fg"], "#eeeeee");
+    assert_eq!(lines[0]["theme"]["bg"], "#111111");
+    assert_eq!(lines[0]["theme"]["palette"], "#000000:#ff0000");
+    assert_eq!(lines[1], serde_json::json!([0.05, "o", "inside"]));
+    assert_eq!(lines[2], serde_json::json!([0.25, "r", "120x40"]));
+    assert_eq!(lines.len(), 3);
+}
+
+#[test]
+fn rejects_an_invalid_export_time_range() {
+    let dir = TempDir::new();
+    dir.write("s.tlog", &raw_log(&[data(1, b"hi")]));
+    let target = dir.0.join("bad.cast");
+    let options = AsciicastExportOptions {
+        start_us: Some(10),
+        end_us: Some(5),
+        ..Default::default()
+    };
+    assert_eq!(
+        export::export_asciicast_with_options(&dir.0, "s", &target, &options).unwrap_err(),
+        "Invalid export time range"
+    );
+}
+
+#[test]
+fn redacts_secrets_and_keeps_other_text() {
+    let begin = ["-----", "BEGIN ", "RSA ", "PRIVATE", " KEY-----"].concat();
+    let end = ["-----", "END ", "RSA ", "PRIVATE", " KEY-----"].concat();
+    let body = ["MIIB", "IjAN", "BgkqhkiG"].concat();
+    let bearer = ["tok_", "abcdefghijklmnop1234"].concat();
+    let github = ["ghp_", "abcdefghijklmnopqrst"].concat();
+    let input = format!(
+        "Authorization: Bearer {bearer}\n{github}\npassword=hunter2\n{begin}\n{body}\n{end}\nhello world\n"
+    );
+    let output = export::redact_secrets(&input);
+    assert!(output.contains("Authorization: Bearer [REDACTED]"));
+    assert!(!output.contains(&bearer));
+    assert!(!output.contains(&github));
+    assert!(output.contains("password=[REDACTED]"));
+    assert!(!output.contains("hunter2"));
+    assert!(!output.contains(&begin));
+    assert!(!output.contains(&end));
+    assert!(!output.contains(&body));
+    assert!(output.contains("hello world"));
+}
+
+#[test]
+fn exports_plain_text_parts_without_repeated_headers() {
+    let dir = TempDir::new();
+    dir.write("s.log", &format!("{PLAIN_HEAD}first\n"));
+    dir.write_gz("s.001.log.gz", &format!("{PLAIN_HEAD}second\n"));
+    dir.write("s.002.log", &format!("{PLAIN_HEAD}third\n"));
+    let target = dir.0.join("out.log");
+    export::export_text(&dir.0, "s", &target).unwrap();
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        format!("{PLAIN_HEAD}first\nsecond\nthird\n")
+    );
+    dir.write("r.tlog", &raw_log(&[]));
+    assert_eq!(
+        export::export_text(&dir.0, "r", &target).unwrap_err(),
+        "This session has no plain-text log"
+    );
+}
+
+#[test]
+fn loads_small_text_preview_and_tails_large_logs() {
+    let dir = TempDir::new();
+    dir.write("s.log", &format!("{PLAIN_HEAD}hello\nworld\n"));
+    let preview = export::load_text_preview(&dir.0, "s").unwrap();
+    assert!(!preview.truncated);
+    assert_eq!(
+        preview.text,
+        format!("{PLAIN_HEAD}hello\nworld\n").into_bytes()
+    );
+    assert_eq!(preview.total_bytes, preview.text.len() as u64);
+
+    let mut body = String::new();
+    for index in 0..20 {
+        body.push_str(&format!("line-{index}\n"));
+    }
+    dir.write("big.log", &format!("{PLAIN_HEAD}{body}"));
+    let preview = export::load_text_preview_with_limits(&dir.0, "big", 10, 24).unwrap();
+    assert!(preview.truncated);
+    assert_eq!(preview.total_bytes, (PLAIN_HEAD.len() + body.len()) as u64);
+    let text = String::from_utf8(preview.text).unwrap();
+    assert!(body.ends_with(&text));
+    assert!(text.starts_with("line-"));
+    assert!(text.len() < body.len());
+}
+
+#[test]
+fn searches_plain_text_parts_case_insensitively() {
+    let dir = TempDir::new();
+    dir.write("a.log", &format!("{PLAIN_HEAD}alpha\nNeEdLe one\n"));
+    dir.write_gz("a.001.log.gz", &format!("{PLAIN_HEAD}other\n"));
+    dir.write("b.log", &format!("{PLAIN_HEAD}beta\nneedle two\n"));
+    dir.write("c.log", &format!("{PLAIN_HEAD}gamma\n"));
+    assert!(export::search_content(&dir.0, "").unwrap().is_empty());
+    assert!(export::search_content(&dir.0, "   ").unwrap().is_empty());
+    let mut found = export::search_content(&dir.0, "needle").unwrap();
+    found.sort();
+    assert_eq!(found, vec!["a".to_string(), "b".to_string()]);
+    // The connection header is skipped, so its profile does not match.
+    assert!(
+        export::search_content(&dir.0, "prod api")
+            .unwrap()
+            .is_empty()
+    );
+    dir.write_gz("a.002.log.gz", &format!("{PLAIN_HEAD}hidden needle\n"));
+    assert_eq!(
+        export::search_content(&dir.0, "HIDDEN").unwrap(),
+        vec!["a".to_string()]
+    );
 }
 
 #[test]

@@ -194,6 +194,11 @@ impl Prototype {
                 // term, so a committed change reaches them too. They need the
                 // resolved family, not the CSS chain, because GPUI names one
                 // family at a time.
+                if let Some(library) = prototype.log_library.clone() {
+                    library.update(cx, |library, cx| {
+                        library.set_font(family.clone(), font.line_height, cx);
+                    });
+                }
                 prototype
                     .ui
                     .command_tools

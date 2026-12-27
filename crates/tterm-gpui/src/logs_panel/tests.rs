@@ -472,3 +472,182 @@ fn styled_rows_cached_reuses_rows_until_the_screen_or_palette_changes() {
     assert_eq!(recolored[0].runs[0].foreground, changed.red);
     assert_ne!(recolored, rewound);
 }
+
+/// Plays every frame up to `count` with one write per frame, as a reference
+/// for the player's batched replay.
+fn single_frame_screen(
+    frames: &[ReplayFrame],
+    count: usize,
+    palette: &TerminalPalette,
+) -> (String, Vec<ReplayRow>) {
+    let mut size = initial_size(frames);
+    let terminal = model(size);
+    for frame in &frames[..count] {
+        match frame {
+            ReplayFrame::Output { data, .. } => terminal.write(data),
+            ReplayFrame::Resize { cols, rows, .. } => {
+                size = clamp_replay_size(ReplaySize {
+                    cols: *cols,
+                    rows: *rows,
+                });
+                terminal.resize(grid(size), REPLAY_CELL);
+            }
+        }
+    }
+    let _ = terminal.drain_intents();
+    let snapshot = terminal.snapshot();
+    let mut rows: Vec<String> = snapshot.rows().iter().map(row_text).collect();
+    while rows.last().is_some_and(|row| row.is_empty()) {
+        rows.pop();
+    }
+    (rows.join("\n"), styled_rows(&terminal, palette))
+}
+
+#[test]
+fn seek_relative_moves_the_playhead_and_clamps_to_the_recording() {
+    let bytes = recording(&[output(0.0, "a"), output(1000.0, "b"), output(2000.0, "c")]);
+    let mut player = ReplayPlayer::from_recording(&bytes, None);
+    assert_eq!(player.duration_ms(), 2000.0);
+
+    player.seek_relative(600.0);
+    assert_eq!(player.position_ms(), 600.0);
+    assert_eq!(player.screen_text(), "a");
+
+    player.seek_relative(600.0);
+    assert_eq!(player.position_ms(), 1200.0);
+    assert_eq!(player.screen_text(), "ab");
+
+    player.seek_relative(-500.0);
+    assert_eq!(player.position_ms(), 700.0);
+    assert_eq!(player.screen_text(), "a");
+
+    player.seek_relative(10_000.0);
+    assert_eq!(player.position_ms(), 2000.0);
+    assert_eq!(player.screen_text(), "abc");
+
+    player.seek_relative(-10_000.0);
+    assert_eq!(player.position_ms(), 0.0);
+    assert_eq!(player.screen_text(), "a");
+}
+
+#[test]
+fn seek_relative_ignores_non_finite_deltas() {
+    let bytes = recording(&[output(0.0, "a"), output(1000.0, "b")]);
+    let mut player = ReplayPlayer::from_recording(&bytes, None);
+    player.seek(400.0);
+
+    player.seek_relative(f64::NAN);
+    player.seek_relative(f64::INFINITY);
+    player.seek_relative(f64::NEG_INFINITY);
+    assert_eq!(player.position_ms(), 400.0);
+    assert_eq!(player.screen_text(), "a");
+}
+
+#[test]
+fn batched_output_replay_matches_single_frame_stepping() {
+    let palette = TerminalPalette::default();
+    let frames = parse_replay_frames(&recording(&[
+        resize(0.0, 12, 3),
+        output(0.0, "one "),
+        output(100.0, "\x1b[31mtwo\x1b[0m"),
+        output(200.0, "\r\nthree"),
+        resize(300.0, 10, 2),
+        output(400.0, "ab"),
+        output(500.0, "cd"),
+        output(600.0, "!"),
+    ]));
+    let timeline = build_replay_timeline(&frames, None);
+    let mut player = ReplayPlayer::new(frames.clone(), None);
+
+    // Forward playback, backward seeks across resize boundaries, and the end.
+    for position in [
+        0.0, 100.0, 200.0, 250.0, 300.0, 400.0, 600.0, 150.0, 0.0, 600.0,
+    ] {
+        player.seek(position);
+        let count = frames_played_by(&timeline, position);
+        let (text, rows) = single_frame_screen(&frames, count, &palette);
+        assert_eq!(player.screen_text(), text, "text at {position}");
+        assert_eq!(player.styled_rows(&palette), rows, "styles at {position}");
+        assert!(player.terminal.drain_intents().is_empty());
+    }
+}
+
+#[test]
+fn effective_font_size_fits_the_panel_when_fit_is_enabled() {
+    let player = ReplayPlayer::default();
+    let doubled_box = ReplayBox {
+        width: 24.0 + 2.0 * 80.0 * 14.0 * 0.62,
+        height: 24.0 + 2.0 * 24.0 * 14.0 * 1.35,
+    };
+
+    let doubled = player.effective_font_size(true, doubled_box);
+    assert!(!doubled.capped);
+    assert!((doubled.font_size - 28.0).abs() <= 0.25);
+
+    let huge = ReplayBox {
+        width: 10_000.0,
+        height: 10_000.0,
+    };
+    let capped = player.effective_font_size(true, huge);
+    assert_eq!(capped.font_size, 48.0);
+    assert!(!capped.capped);
+}
+
+#[test]
+fn effective_font_size_keeps_the_preferred_size_unless_the_panel_is_smaller() {
+    let mut player = ReplayPlayer::default();
+    let roomy = ReplayBox {
+        width: 4000.0,
+        height: 4000.0,
+    };
+
+    let preferred = player.effective_font_size(false, roomy);
+    assert_eq!(preferred.font_size, 14.0);
+    assert!(!preferred.capped);
+
+    player.set_font_size(30.0);
+    let larger = player.effective_font_size(false, roomy);
+    assert_eq!(larger.font_size, 30.0);
+    assert!(!larger.capped);
+
+    let small = ReplayBox {
+        width: 24.0 + 80.0 * 10.0 * 0.62,
+        height: 24.0 + 24.0 * 10.0 * 1.35,
+    };
+    let held_back = player.effective_font_size(false, small);
+    assert!(held_back.capped);
+    assert!(held_back.font_size < 30.0);
+    assert!(held_back.font_size > 0.0);
+}
+
+#[test]
+fn effective_font_size_falls_back_safely_until_the_panel_has_room() {
+    let mut player = ReplayPlayer::default();
+    player.set_font_size(20.0);
+
+    let boxes = [
+        ReplayBox {
+            width: 0.0,
+            height: 0.0,
+        },
+        ReplayBox {
+            width: 1.0,
+            height: 1.0,
+        },
+        ReplayBox {
+            width: 24.0,
+            height: 500.0,
+        },
+        ReplayBox {
+            width: 500.0,
+            height: 24.0,
+        },
+    ];
+    for available in boxes {
+        for fit in [true, false] {
+            let result = player.effective_font_size(fit, available);
+            assert_eq!(result.font_size, 20.0);
+            assert!(!result.capped);
+        }
+    }
+}

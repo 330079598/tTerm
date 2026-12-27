@@ -1131,7 +1131,15 @@
     "fitPanelDesc": "用面板放得下的最大字号显示录制内容",
     "search": "搜索",
     "findPrevious": "上一个",
-    "findNext": "下一个"
+    "findNext": "下一个",
+    "exportText": "导出纯文本",
+    "exporting": "正在导出…",
+    "redactSecrets": "脱敏导出",
+    "copyScreen": "复制当前画面",
+    "screenCopied": "已复制当前画面到剪贴板",
+    "searchContent": "搜索正文",
+    "searchingContent": "正在搜索日志正文…",
+    "textTruncated": "日志较大，当前仅显示末尾内容；如需完整内容请导出纯文本。"
   },
   "closeRequest": {
     "title": "关闭 tTerm 窗口？",

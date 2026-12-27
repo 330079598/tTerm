@@ -18,8 +18,9 @@
 //! overnight to watch.
 
 use tterm_core::session_log::replay::{
-    ReplayFrame, ReplaySize, build_replay_timeline, clamp_replay_font_size, format_replay_time,
-    frames_played_by, initial_replay_size, parse_replay_frames, replay_duration,
+    ReplayBox, ReplayFontSize, ReplayFrame, ReplaySize, build_replay_timeline,
+    clamp_replay_font_size, format_replay_time, frames_played_by, initial_replay_size,
+    parse_replay_frames, replay_duration, replay_font_size,
 };
 use tterm_terminal::cell::{Cell, Underline};
 use tterm_terminal::grid::{CellSize, GridSize};
@@ -63,6 +64,15 @@ const MAX_REPLAY_ROWS: u16 = 256;
 /// The panel draws text itself, so the size only has to satisfy the model's
 /// window-size queries; it is never used to lay out the panel.
 const REPLAY_CELL: CellSize = CellSize::new(8, 16);
+
+/// The panel padding around a replay's text, in pixels on each axis.
+const REPLAY_CHROME_PADDING: f64 = 24.0;
+
+/// The width of one monospace cell as a fraction of the font size.
+const REPLAY_CELL_WIDTH_RATIO: f64 = 0.62;
+
+/// The height of one replay text line as a fraction of the font size.
+const REPLAY_LINE_HEIGHT_RATIO: f64 = 1.35;
 
 /// One contiguous span of styled characters on a replayed terminal row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,6 +259,53 @@ impl ReplayPlayer {
         }
     }
 
+    /// The font size the panel should draw the replay at for the box it has.
+    ///
+    /// `fit_panel` asks for the largest size that fills `available`; otherwise
+    /// the player's preferred size is kept unless the panel is too small for
+    /// it. A box that cannot hold the panel chrome falls back to the preferred
+    /// size instead of collapsing to the minimum during initial layout.
+    pub fn effective_font_size(&self, fit_panel: bool, available: ReplayBox) -> ReplayFontSize {
+        self.effective_font_size_with_line_height(fit_panel, available, REPLAY_LINE_HEIGHT_RATIO)
+    }
+
+    /// The font size the panel should draw the replay at for the box it has,
+    /// using `line_height` as the line-height multiplier for the text block.
+    pub fn effective_font_size_with_line_height(
+        &self,
+        fit_panel: bool,
+        available: ReplayBox,
+        line_height: f64,
+    ) -> ReplayFontSize {
+        let line_height = if line_height.is_finite() {
+            line_height
+        } else {
+            REPLAY_LINE_HEIGHT_RATIO
+        };
+        let chrome = ReplayBox {
+            width: REPLAY_CHROME_PADDING,
+            height: REPLAY_CHROME_PADDING,
+        };
+        if available.width <= chrome.width || available.height <= chrome.height {
+            return ReplayFontSize {
+                font_size: self.font_size,
+                capped: false,
+            };
+        }
+        let text = ReplayBox {
+            width: f64::from(self.size.cols) * self.font_size * REPLAY_CELL_WIDTH_RATIO,
+            height: f64::from(self.size.rows) * (self.font_size * line_height),
+        };
+        replay_font_size(
+            self.font_size,
+            self.font_size,
+            fit_panel,
+            text,
+            chrome,
+            available,
+        )
+    }
+
     /// The grid the recorded terminal had at the playhead.
     ///
     /// It is always the grid the model is drawing on: a recorded size outside
@@ -291,6 +348,16 @@ impl ReplayPlayer {
         }
         self.position_ms = position_ms;
         self.sync_to_playhead();
+    }
+
+    /// Moves the playhead by `delta_ms` relative to where it is.
+    ///
+    /// A delta that is not finite is ignored, and the result is clamped to
+    /// the recording.
+    pub fn seek_relative(&mut self, delta_ms: f64) {
+        if delta_ms.is_finite() {
+            self.seek(self.position_ms + delta_ms);
+        }
     }
 
     /// Moves the playhead by a fraction of the recording.
@@ -396,18 +463,39 @@ impl ReplayPlayer {
             applied,
             ..
         } = self;
+        // Consecutive output frames are coalesced into one write so a busy
+        // recording does not lock the model's parser once per tiny frame.
+        let mut batch: Vec<u8> = Vec::new();
         while *applied < target {
             match &frames[*applied] {
-                ReplayFrame::Output { data, .. } => terminal.write(data),
+                ReplayFrame::Output { data, .. } => {
+                    let start = *applied;
+                    let mut end = start + 1;
+                    while end < target && matches!(&frames[end], ReplayFrame::Output { .. }) {
+                        end += 1;
+                    }
+                    if end == start + 1 {
+                        terminal.write(data);
+                    } else {
+                        batch.clear();
+                        for frame in &frames[start..end] {
+                            if let ReplayFrame::Output { data, .. } = frame {
+                                batch.extend_from_slice(data);
+                            }
+                        }
+                        terminal.write(&batch);
+                    }
+                    *applied = end;
+                }
                 ReplayFrame::Resize { cols, rows, .. } => {
                     *size = clamp_replay_size(ReplaySize {
                         cols: *cols,
                         rows: *rows,
                     });
                     terminal.resize(grid(*size), REPLAY_CELL);
+                    *applied += 1;
                 }
             }
-            *applied += 1;
             changed = true;
         }
         if changed {

@@ -5,16 +5,16 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{FILE_DOWN, FOLDER_OPEN, TRASH_2, icon};
+use tterm_ui::components::icons::{DOWNLOAD, FILE_DOWN, FOLDER_OPEN, TRASH_2, icon};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::data::format_size;
 use super::model::{LogViewMode, TextState};
 use super::{
-    ACTION_ERROR_ID, DELETE_ID, EXPORT_ID, LogLibrary, NOTICE_ID, REVEAL_ID, TEXT_ERROR_ID,
-    TEXT_ID, TEXT_LOADING_ID, TEXT_MISSING_ID, TEXT_RETRY_ID, VIEW_REPLAY_ID, VIEW_TEXT_ID,
-    replay_pane,
+    ACTION_ERROR_ID, DELETE_ID, EXPORT_ID, EXPORT_REDACT_ID, EXPORT_TEXT_ID, LogLibrary, NOTICE_ID,
+    REVEAL_ID, TEXT_ERROR_ID, TEXT_ID, TEXT_LOADING_ID, TEXT_MISSING_ID, TEXT_RETRY_ID,
+    TEXT_TRUNCATED_ID, VIEW_REPLAY_ID, VIEW_TEXT_ID, replay_pane,
 };
 
 /// The selected session's header and text, or the empty-state message.
@@ -69,10 +69,6 @@ fn detail_header(library: &LogLibrary, cx: &mut Context<LogLibrary>) -> Div {
         return div();
     };
     let title = entry.title(&local);
-    let export_id = entry.id.clone();
-    let reveal_id = entry.id.clone();
-    let has_raw = entry.has_raw;
-    let recording = entry.recording;
     let mut facts: Vec<String> = Vec::new();
     if let Some(target) = entry.target() {
         facts.push(target);
@@ -82,61 +78,7 @@ fn detail_header(library: &LogLibrary, cx: &mut Context<LogLibrary>) -> Div {
     }
     facts.push(entry.started_label(&unknown));
     facts.push(format_size(entry.size_bytes()));
-    let switcher = view_switcher(library, entry, cx);
-    let export = library.text(cx, keys::log_library::EXPORT_CAST);
-    let reveal = library.text(cx, keys::log_library::REVEAL);
-    let delete = library.text(cx, keys::log_library::DELETE);
-    let delete_recording = library.text(cx, keys::log_library::DELETE_RECORDING);
-    let mut actions = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(6.0))
-        .child(switcher);
-    actions = actions.child(detail_button(
-        theme,
-        DetailAction {
-            id: EXPORT_ID,
-            label: export,
-            leading: FILE_DOWN,
-            variant: Variant::Outline,
-            disabled: !has_raw,
-        },
-        cx,
-        move |library, _, cx| library.export(export_id.clone(), cx),
-    ));
-    actions = actions.child(detail_button(
-        theme,
-        DetailAction {
-            id: REVEAL_ID,
-            label: reveal,
-            leading: FOLDER_OPEN,
-            variant: Variant::Outline,
-            disabled: false,
-        },
-        cx,
-        move |library, _, cx| library.reveal(reveal_id.clone(), cx),
-    ));
-    let delete_id = entry.id.clone();
-    let delete_button = detail_button(
-        theme,
-        DetailAction {
-            id: DELETE_ID,
-            label: delete,
-            leading: TRASH_2,
-            variant: Variant::Outline,
-            disabled: recording,
-        },
-        cx,
-        move |library, _, cx| library.request_delete(&delete_id, cx),
-    );
-    // A session that is still being written cannot be deleted; the reason is
-    // its accessible description as well as the backend's own refusal.
-    actions = actions.child(if recording {
-        delete_button.aria_description(delete_recording)
-    } else {
-        delete_button
-    });
+    let actions = detail_actions(library, entry, cx);
     div()
         .flex()
         .flex_col()
@@ -176,6 +118,126 @@ fn detail_header(library: &LogLibrary, cx: &mut Context<LogLibrary>) -> Div {
                 )
                 .child(actions),
         )
+}
+
+/// The view switcher, exports, redaction toggle, reveal and delete buttons.
+fn detail_actions(
+    library: &LogLibrary,
+    entry: &super::data::LogEntry,
+    cx: &mut Context<LogLibrary>,
+) -> Div {
+    let theme = library.theme;
+    let export_id = entry.id.clone();
+    let export_text_id = entry.id.clone();
+    let reveal_id = entry.id.clone();
+    let delete_id = entry.id.clone();
+    let has_raw = entry.has_raw;
+    let has_plain = entry.has_plain;
+    let recording = entry.recording;
+    let exporting = library.exporting;
+    let redact_export = library.redact_export;
+    let switcher = view_switcher(library, entry, cx);
+    let export = library.text(
+        cx,
+        if exporting {
+            keys::log_library::EXPORTING
+        } else {
+            keys::log_library::EXPORT_CAST
+        },
+    );
+    let export_text = library.text(
+        cx,
+        if exporting {
+            keys::log_library::EXPORTING
+        } else {
+            keys::log_library::EXPORT_TEXT
+        },
+    );
+    let redact = library.text(cx, keys::log_library::REDACT_SECRETS);
+    let reveal = library.text(cx, keys::log_library::REVEAL);
+    let delete = library.text(cx, keys::log_library::DELETE);
+    let delete_recording = library.text(cx, keys::log_library::DELETE_RECORDING);
+    let mut actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .child(switcher);
+    actions = actions.child(detail_button(
+        theme,
+        DetailAction {
+            id: EXPORT_ID,
+            label: export,
+            leading: FILE_DOWN,
+            variant: Variant::Outline,
+            disabled: !has_raw || exporting,
+        },
+        cx,
+        move |library, _, cx| library.export(export_id.clone(), cx),
+    ));
+    actions = actions.child(detail_button(
+        theme,
+        DetailAction {
+            id: EXPORT_TEXT_ID,
+            label: export_text,
+            leading: DOWNLOAD,
+            variant: Variant::Outline,
+            disabled: !has_plain || exporting,
+        },
+        cx,
+        move |library, _, cx| library.export_text(export_text_id.clone(), cx),
+    ));
+    actions = actions.child(detail_button(
+        theme,
+        DetailAction {
+            id: EXPORT_REDACT_ID,
+            label: redact,
+            leading: FILE_DOWN,
+            variant: if redact_export {
+                Variant::Secondary
+            } else {
+                Variant::Outline
+            },
+            disabled: !has_raw || exporting,
+        },
+        cx,
+        move |library, _, cx| {
+            if library.selected_entry().is_some_and(|entry| entry.has_raw) {
+                library.toggle_redact_export(cx);
+            }
+        },
+    ));
+    actions = actions.child(detail_button(
+        theme,
+        DetailAction {
+            id: REVEAL_ID,
+            label: reveal,
+            leading: FOLDER_OPEN,
+            variant: Variant::Outline,
+            disabled: false,
+        },
+        cx,
+        move |library, _, cx| library.reveal(reveal_id.clone(), cx),
+    ));
+    let delete_button = detail_button(
+        theme,
+        DetailAction {
+            id: DELETE_ID,
+            label: delete,
+            leading: TRASH_2,
+            variant: Variant::Outline,
+            disabled: recording,
+        },
+        cx,
+        move |library, _, cx| library.request_delete(&delete_id, cx),
+    );
+    // A session that is still being written cannot be deleted; the reason is
+    // its accessible description as well as the backend's own refusal.
+    actions.child(if recording {
+        delete_button.aria_description(delete_recording)
+    } else {
+        delete_button
+    })
 }
 
 /// Segmented Replay / Text switcher for the selected session.
@@ -358,7 +420,9 @@ fn content(
         .selected_entry()
         .and_then(|entry| library.shown_view(entry));
     match shown {
-        Some(LogViewMode::Replay) => return replay_pane::render(library, cx).into_any_element(),
+        Some(LogViewMode::Replay) => {
+            return replay_pane::render(library, window, cx).into_any_element();
+        }
         Some(LogViewMode::Text) => {}
         None => {
             return message(
@@ -372,27 +436,49 @@ fn content(
     let loading = library.text(cx, keys::log_library::LOADING);
     let missing = library.text(cx, keys::log_library::TEXT_MISSING);
     let retry = library.text(cx, keys::log_library::RETRY);
+    let truncated_label = library.text(cx, keys::log_library::TEXT_TRUNCATED);
     match &mut library.text {
         TextState::Loaded(loaded) => {
+            let truncated = loaded.is_truncated();
             let pane = loaded.ensure_pane(window, cx);
-            div()
+            let mut column = div()
                 .id(TEXT_ID)
                 .debug_selector(|| TEXT_ID.to_string())
                 .flex()
                 .flex_col()
+                .gap(px(6.0))
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
                 .overflow_hidden()
                 .px(px(16.0))
-                .py(px(10.0))
+                .py(px(10.0));
+            if truncated {
+                column = column.child(
+                    div()
+                        .id(TEXT_TRUNCATED_ID)
+                        .debug_selector(|| TEXT_TRUNCATED_ID.to_string())
+                        .role(Role::Status)
+                        .flex_none()
+                        .p(px(6.0))
+                        .rounded(px(6.0))
+                        .border(px(1.0))
+                        .border_color(hsla(colors.border, 0.8))
+                        .bg(hsla(colors.muted, 0.5))
+                        .text_size(px(11.0))
+                        .line_height(px(16.0))
+                        .text_color(hsla(colors.muted_foreground, 1.0))
+                        .child(truncated_label),
+                );
+            }
+            column
                 .child(
                     Textarea::new(&pane)
                         .readonly(true)
                         .appearance(false)
                         .bordered(false)
                         .size_full()
-                        .font_family("monospace")
+                        .font_family(library.font_family.clone())
                         .text_size(px(12.0))
                         .line_height(px(18.0))
                         .text_color(hsla(colors.foreground, 1.0)),
