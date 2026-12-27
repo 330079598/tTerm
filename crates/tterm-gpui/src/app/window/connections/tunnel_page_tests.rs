@@ -807,12 +807,12 @@ fn the_titlebar_badge_follows_running_tunnels_and_keeps_saved_connections(cx: &m
 }
 
 #[gpui_kit::test]
-fn the_titlebar_shows_the_page_buttons_and_no_log_library_entry(cx: &mut TestAppContext) {
+fn the_titlebar_shows_the_page_buttons_and_log_library_entry(cx: &mut TestAppContext) {
     let harness = harness(cx, AppConfig::default());
 
     render_frame(harness.visual);
-    // Tauri's `TitleBarActions` holds Port Forwarding and Settings only; the
-    // log library opens from a tab's View Logs row or from Settings.
+    // The default title bar shows Port Forwarding, the log library and
+    // Settings.
     assert!(
         harness.visual.debug_bounds(OPEN_BUTTON_ID).is_some(),
         "the title bar shows the Port Forwarding entry"
@@ -825,11 +825,11 @@ fn the_titlebar_shows_the_page_buttons_and_no_log_library_entry(cx: &mut TestApp
         "the title bar shows the Settings entry"
     );
     assert!(
-        harness.visual.debug_bounds("log-library-open").is_none(),
-        "the title bar has no log library entry"
+        harness.visual.debug_bounds("log-library-open").is_some(),
+        "the title bar shows the log library entry"
     );
 
-    // Opening the page route leaves the same two entries on the title bar.
+    // Opening the page route keeps the same entries on the title bar.
     click(harness.visual, OPEN_BUTTON_ID);
     assert_eq!(page_count(harness.visual), 1);
     assert!(
@@ -844,8 +844,8 @@ fn the_titlebar_shows_the_page_buttons_and_no_log_library_entry(cx: &mut TestApp
         "the page route keeps the Settings entry"
     );
     assert!(
-        harness.visual.debug_bounds("log-library-open").is_none(),
-        "the page route adds no log library entry"
+        harness.visual.debug_bounds("log-library-open").is_some(),
+        "the page route keeps the log library entry"
     );
 
     harness.visual.update(|window, _| window.remove_window());

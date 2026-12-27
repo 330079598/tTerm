@@ -72,6 +72,7 @@ fn defaults_match_the_feature_table() {
             "tunnels",
             "transfers",
             "broadcast",
+            "log_library",
             "collapsed_tabs",
             "settings",
         ]

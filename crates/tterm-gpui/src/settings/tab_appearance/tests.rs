@@ -985,8 +985,8 @@ fn titlebar_buttons_section_toggles_visibility_and_persists(cx: &mut TestAppCont
     visual.update(|_, cx| {
         let entries = saved_titlebar_buttons(setting.read(cx), cx);
         assert!(
-            titlebar_entry(&entries, TitleBarButtonId::LogLibrary).visible,
-            "checking Log library shows it"
+            !titlebar_entry(&entries, TitleBarButtonId::LogLibrary).visible,
+            "unchecking Log library hides it"
         );
         assert!(setting.read(cx).can_close());
     });
@@ -1002,7 +1002,7 @@ fn titlebar_buttons_section_toggles_visibility_and_persists(cx: &mut TestAppCont
         .titlebar_buttons
         .clone()
         .expect("the second edit holds the buttons");
-    assert!(titlebar_entry(&second, TitleBarButtonId::LogLibrary).visible);
+    assert!(!titlebar_entry(&second, TitleBarButtonId::LogLibrary).visible);
 }
 
 #[gpui_kit::test]

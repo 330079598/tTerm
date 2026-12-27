@@ -108,6 +108,7 @@ impl TitleBarButtonId {
                 | Self::Tunnels
                 | Self::Transfers
                 | Self::Broadcast
+                | Self::LogLibrary
                 | Self::CollapsedTabs
                 | Self::Settings
         )
