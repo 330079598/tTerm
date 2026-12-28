@@ -24,9 +24,9 @@ use tterm_ui::tokens::palette::DARK;
 
 use super::backend::{AgentIntegrationBackend, BackendFuture, OfflineNotificationBackend};
 use super::custom_agent_editor::{
-    CUSTOM_AGENT_ADD_ID, CUSTOM_AGENT_EDITOR_ID, CUSTOM_AGENT_ERROR_ID, CUSTOM_AGENT_ID_BADGE_ID,
-    CUSTOM_AGENT_MODE_HOOKS_ID, CUSTOM_AGENT_MODE_PLUGIN_ID, CUSTOM_AGENT_SCHEMA_FLAT_ID,
-    CUSTOM_AGENT_TRANSPORT_TTY_JSON_ID, custom_agent_icon_id,
+    CUSTOM_AGENT_ADD_ID, CUSTOM_AGENT_COLOR_ID, CUSTOM_AGENT_EDITOR_ID, CUSTOM_AGENT_ERROR_ID,
+    CUSTOM_AGENT_ID_BADGE_ID, CUSTOM_AGENT_MODE_HOOKS_ID, CUSTOM_AGENT_MODE_PLUGIN_ID,
+    CUSTOM_AGENT_SCHEMA_FLAT_ID, CUSTOM_AGENT_TRANSPORT_TTY_JSON_ID, custom_agent_icon_id,
 };
 use super::*;
 use crate::config_state::ConfigState;
@@ -722,4 +722,58 @@ fn editing_preserves_unshown_fields_and_deleting_removes_the_custom_agent(cx: &m
     });
     assert!(!saved_agents(h.visual, &h.config).contains_key("my-agent"));
     assert!(!laid_out(h.visual, &agent_row::agent_row_id("my-agent")));
+}
+
+fn color_picker_open(
+    visual: &mut VisualTestContext,
+    setting: &Entity<NotificationSetting>,
+) -> bool {
+    let setting = setting.clone();
+    visual.update(|_, cx| {
+        setting
+            .read(cx)
+            .custom_agent_editor()
+            .is_some_and(|editor| editor.color_row.read(cx).picker_open())
+    })
+}
+
+#[gpui_kit::test]
+fn a_custom_colour_typed_into_the_picker_is_saved_with_the_agent(cx: &mut TestAppContext) {
+    // The picker's Enter and Escape bindings come from the shared widgets.
+    cx.update(tterm_ui::init);
+    let mut h = harness(cx, AppConfig::default());
+    open_add(h.visual);
+    let fields = inputs(h.visual, &h.setting);
+    set_value(h.visual, &fields.id, "tinted");
+    set_value(h.visual, &fields.name, "Tinted");
+    set_value(h.visual, &fields.executables, "tinted");
+
+    let custom = format!("{CUSTOM_AGENT_COLOR_ID}-custom");
+    click(h.visual, &custom);
+    assert!(color_picker_open(h.visual, &h.setting));
+    h.visual.simulate_keystrokes("secondary-a");
+    h.visual.simulate_input("#ff6600");
+    h.visual.simulate_keystrokes("enter");
+    h.visual.run_until_parked();
+    assert!(!color_picker_open(h.visual, &h.setting));
+    assert!(
+        editor_open(h.visual, &h.setting),
+        "Enter closes only the picker"
+    );
+
+    // Escape with the picker open closes the picker and keeps the draft.
+    click(h.visual, &custom);
+    let setting = h.setting.clone();
+    let consumed = h.visual.update(|window, cx| {
+        setting.update(cx, |setting, cx| {
+            setting.dismiss_custom_agent_editor(window, cx)
+        })
+    });
+    assert!(consumed);
+    assert!(editor_open(h.visual, &h.setting));
+    assert!(!color_picker_open(h.visual, &h.setting));
+
+    save(h.visual, &h.setting);
+    wait_saved(&mut h, 1);
+    assert_eq!(saved_agents(h.visual, &h.config)["tinted"].color, "#ff6600");
 }

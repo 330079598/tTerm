@@ -5,10 +5,22 @@
 //! strict config file accepts it. A failed save keeps the draft open with the
 //! writer's message so the user can fix it and retry.
 
-use gpui_kit::{Context, Window};
+use std::rc::Rc;
+
+use gpui_kit::{
+    AnyElement, AppContext as _, Context, Entity, IntoElement as _, SharedString, Window,
+};
+use tterm_core::i18n::keys;
+use tterm_ui::components::color_swatches::{
+    ColorChangeHandler, ColorSwatches, ColorSwatchesProps, TAB_ICON_COLORS,
+};
+use tterm_ui::components::icons::{BAN, icon};
+use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::NotificationSetting;
-use super::custom_agent_editor::CustomAgentEditorState;
+use super::custom_agent_editor::{CUSTOM_AGENT_COLOR_ID, CustomAgentEditorState};
+use crate::tab_icon_picker::color_picker_labels;
 
 impl NotificationSetting {
     /// Opens a blank editor for a new custom agent.
@@ -16,7 +28,8 @@ impl NotificationSetting {
         if self.saving {
             return;
         }
-        self.custom_agent_editor = Some(CustomAgentEditorState::new_blank(window, cx));
+        let color_row = self.custom_agent_color_row("", cx);
+        self.custom_agent_editor = Some(CustomAgentEditorState::new_blank(color_row, window, cx));
         self.error = None;
         cx.notify();
     }
@@ -42,7 +55,10 @@ impl NotificationSetting {
         let Some(agent) = agent else {
             return;
         };
-        self.custom_agent_editor = Some(CustomAgentEditorState::from_agent(&agent, window, cx));
+        let color_row = self.custom_agent_color_row(&agent.color, cx);
+        self.custom_agent_editor = Some(CustomAgentEditorState::from_agent(
+            &agent, color_row, window, cx,
+        ));
         self.error = None;
         cx.notify();
     }
@@ -58,10 +74,20 @@ impl NotificationSetting {
 
     /// Dismisses the inline editor on Escape. Returns whether an editor was
     /// open, and keeps it open while a save is in flight so Settings does not
-    /// close mid-save.
-    pub(crate) fn dismiss_custom_agent_editor(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.custom_agent_editor.is_none() {
+    /// close mid-save. An open color picker closes first, so Escape never
+    /// throws away the rest of the draft along with it.
+    pub(crate) fn dismiss_custom_agent_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(editor) = self.custom_agent_editor.as_ref() else {
             return false;
+        };
+        let row = editor.color_row.clone();
+        if row.read(cx).picker_open() {
+            row.update(cx, |row, cx| row.close_picker(window, cx));
+            return true;
         }
         if !self.saving {
             self.close_custom_agent_editor(cx);
@@ -161,5 +187,44 @@ impl NotificationSetting {
         if let Some(editor) = self.custom_agent_editor.as_mut() {
             editor.error = Some(message);
         }
+    }
+}
+
+impl NotificationSetting {
+    /// Builds the editor's color swatches over `value`, in the page's theme.
+    ///
+    /// The row keeps the chosen color itself; a pick only repaints the page,
+    /// so the icon choices preview the new color.
+    pub(super) fn custom_agent_color_row(
+        &self,
+        value: &str,
+        cx: &mut Context<Self>,
+    ) -> Entity<ColorSwatches> {
+        let owner = cx.entity().downgrade();
+        let on_change: ColorChangeHandler = Rc::new(move |_, cx| {
+            // A pick whose page is already gone has nothing to repaint.
+            let _ = owner.update(cx, |_, cx| cx.notify());
+        });
+        let muted = hsla(self.theme.colors.muted_foreground, 1.0);
+        let empty_preview: Rc<dyn Fn() -> AnyElement> =
+            Rc::new(move || icon(BAN, muted, 12.0).into_any_element());
+        let text = |key| SharedString::from(self.text(cx, key));
+        let props = ColorSwatchesProps {
+            id: SharedString::from(CUSTOM_AGENT_COLOR_ID),
+            value: SharedString::from(value),
+            colors: TAB_ICON_COLORS
+                .iter()
+                .map(|color| SharedString::from(*color))
+                .collect(),
+            label: text(keys::tab_appearance::TAB_ICONS_COLOR),
+            empty_label: text(keys::tab_appearance::TAB_ICONS_NO_COLOR),
+            empty_preview: Some(empty_preview),
+            custom_label: text(keys::tab_appearance::TAB_ICONS_CUSTOM_COLOR),
+            picker_labels: color_picker_labels(&self.locale, cx),
+            on_change,
+            theme: self.theme,
+            typography: UiTypography::for_scale(self.config.read(cx).config().ui_scale_percent),
+        };
+        cx.new(|cx| ColorSwatches::new(props, cx))
     }
 }

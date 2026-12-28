@@ -12,6 +12,7 @@ use tterm_core::agents::custom::{
     CustomAgent, CustomAgentIntegration, HookEventMapping, HookTransport, JsonHookSchema,
     validate_custom_agent,
 };
+use tterm_ui::components::color_swatches::ColorSwatches;
 
 /// The debug selector of the "Add custom agent" button.
 pub(crate) const CUSTOM_AGENT_ADD_ID: &str = "settings-notifications-custom-agent-add";
@@ -87,8 +88,8 @@ pub(crate) const CUSTOM_AGENT_ICONS: [&str; 10] = [
 
 /// The debug selector prefix of an icon choice.
 pub(crate) const CUSTOM_AGENT_ICON_PREFIX: &str = "settings-notifications-custom-agent-icon-";
-/// The debug selector prefix of a color choice.
-pub(crate) const CUSTOM_AGENT_COLOR_PREFIX: &str = "settings-notifications-custom-agent-color-";
+/// The id of the color row, which prefixes each of its swatches.
+pub(crate) const CUSTOM_AGENT_COLOR_ID: &str = "settings-notifications-custom-agent-color";
 
 /// The selector of one integration-mode button.
 pub(crate) fn custom_agent_mode_id(mode: CustomAgentMode) -> &'static str {
@@ -102,16 +103,6 @@ pub(crate) fn custom_agent_mode_id(mode: CustomAgentMode) -> &'static str {
 /// The selector of one icon choice.
 pub(crate) fn custom_agent_icon_id(icon: &str) -> String {
     format!("{CUSTOM_AGENT_ICON_PREFIX}{icon}")
-}
-
-/// The selector of one color choice; the empty choice is named `none`.
-pub(crate) fn custom_agent_color_id(color: &str) -> String {
-    let name = color.trim().trim_start_matches('#');
-    if name.is_empty() {
-        format!("{CUSTOM_AGENT_COLOR_PREFIX}none")
-    } else {
-        format!("{CUSTOM_AGENT_COLOR_PREFIX}{}", name.to_ascii_lowercase())
-    }
 }
 
 /// The selector of one hook-schema button.
@@ -150,7 +141,8 @@ pub(crate) struct CustomAgentEditorState {
     pub(crate) editing_key: Option<String>,
     pub(crate) mode: CustomAgentMode,
     pub(crate) icon: String,
-    pub(crate) color: String,
+    /// The color swatches, which hold the chosen color themselves.
+    pub(crate) color_row: Entity<ColorSwatches>,
     pub(crate) reports_stops: bool,
     pub(crate) schema: JsonHookSchema,
     pub(crate) transport: HookTransport,
@@ -174,7 +166,6 @@ struct SeedValues {
     id: String,
     name: String,
     icon: String,
-    color: String,
     executables: String,
     resume: String,
     env: String,
@@ -195,7 +186,6 @@ impl SeedValues {
             id: String::new(),
             name: String::new(),
             icon: "bot".to_string(),
-            color: String::new(),
             executables: String::new(),
             resume: String::new(),
             env: String::new(),
@@ -218,7 +208,6 @@ impl SeedValues {
         if !agent.icon.trim().is_empty() {
             seed.icon = agent.icon.clone();
         }
-        seed.color = agent.color.clone();
         seed.executables = agent.executables.join(", ");
         seed.resume = format_resume_argv(&agent.resume_argv);
         seed.reports_stops = agent.reports_stops;
@@ -265,19 +254,26 @@ impl SeedValues {
 
 impl CustomAgentEditorState {
     /// Creates a blank draft in the default manual mode.
-    pub(crate) fn new_blank<O: 'static>(window: &mut Window, cx: &mut Context<O>) -> Self {
-        Self::with_seed(SeedValues::blank(), None, window, cx)
+    pub(crate) fn new_blank<O: 'static>(
+        color_row: Entity<ColorSwatches>,
+        window: &mut Window,
+        cx: &mut Context<O>,
+    ) -> Self {
+        Self::with_seed(SeedValues::blank(), None, color_row, window, cx)
     }
 
     /// Creates a draft loaded from `agent`, keeping its key as the edit target.
+    /// `color_row` already shows the agent's color.
     pub(crate) fn from_agent<O: 'static>(
         agent: &CustomAgent,
+        color_row: Entity<ColorSwatches>,
         window: &mut Window,
         cx: &mut Context<O>,
     ) -> Self {
         Self::with_seed(
             SeedValues::from_agent(agent),
             Some(agent.clone()),
+            color_row,
             window,
             cx,
         )
@@ -286,6 +282,7 @@ impl CustomAgentEditorState {
     fn with_seed<O: 'static>(
         seed: SeedValues,
         original: Option<CustomAgent>,
+        color_row: Entity<ColorSwatches>,
         window: &mut Window,
         cx: &mut Context<O>,
     ) -> Self {
@@ -293,7 +290,7 @@ impl CustomAgentEditorState {
             editing_key: original.as_ref().map(|agent| agent.id.clone()),
             mode: seed.mode,
             icon: seed.icon,
-            color: seed.color,
+            color_row,
             reports_stops: seed.reports_stops,
             schema: seed.schema,
             transport: seed.transport,
@@ -310,6 +307,11 @@ impl CustomAgentEditorState {
             plugin_content_input: textarea_with_value(&seed.plugin_content, window, cx),
             original,
         }
+    }
+
+    /// The chosen color as `#rrggbb`, or `""` for none.
+    pub(crate) fn color(&self, cx: &App) -> String {
+        self.color_row.read(cx).value().trim().to_string()
     }
 
     /// Builds and validates the agent the draft describes.
@@ -338,7 +340,7 @@ impl CustomAgentEditorState {
             id,
             display_name: self.name_input.read(cx).value().to_string(),
             icon: self.icon.trim().to_string(),
-            color: self.color.trim().to_string(),
+            color: self.color(cx),
             executables: split_commas(self.executables_input.read(cx).value().as_ref()),
             packages: original.map_or_else(Vec::new, |agent| agent.packages.clone()),
             headless_subcommands: original

@@ -8,28 +8,28 @@
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::input::{InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Entity, FontWeight, Role, Stateful, div, px};
+use gpui_kit::{App, Context, Div, Entity, FontWeight, Role, Stateful, div, px};
 use tterm_core::agents::custom::{HookTransport, JsonHookSchema};
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::color_swatches::TAB_ICON_COLORS;
-use tterm_ui::components::icons::{BAN, TRIANGLE_ALERT, icon};
+use tterm_ui::components::color_swatches::ColorSwatches;
+use tterm_ui::components::icons::{TRIANGLE_ALERT, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::switch::{SwitchState, switch};
-use tterm_ui::components::tab_icons::{TabIconGlyphProps, parse_hex_color, tab_icon_glyph};
+use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::NotificationSetting;
 use super::custom_agent_editor::{
-    CUSTOM_AGENT_CANCEL_ID, CUSTOM_AGENT_COLOR_PREFIX, CUSTOM_AGENT_DIR_INPUT_ID,
-    CUSTOM_AGENT_EDITOR_ID, CUSTOM_AGENT_ENV_INPUT_ID, CUSTOM_AGENT_ERROR_ID,
-    CUSTOM_AGENT_EVENTS_INPUT_ID, CUSTOM_AGENT_EXECUTABLES_INPUT_ID, CUSTOM_AGENT_FILE_INPUT_ID,
-    CUSTOM_AGENT_ICON_PREFIX, CUSTOM_AGENT_ICONS, CUSTOM_AGENT_ID_BADGE_ID,
-    CUSTOM_AGENT_ID_INPUT_ID, CUSTOM_AGENT_NAME_INPUT_ID, CUSTOM_AGENT_PLUGIN_CONTENT_INPUT_ID,
+    CUSTOM_AGENT_CANCEL_ID, CUSTOM_AGENT_DIR_INPUT_ID, CUSTOM_AGENT_EDITOR_ID,
+    CUSTOM_AGENT_ENV_INPUT_ID, CUSTOM_AGENT_ERROR_ID, CUSTOM_AGENT_EVENTS_INPUT_ID,
+    CUSTOM_AGENT_EXECUTABLES_INPUT_ID, CUSTOM_AGENT_FILE_INPUT_ID, CUSTOM_AGENT_ICON_PREFIX,
+    CUSTOM_AGENT_ICONS, CUSTOM_AGENT_ID_BADGE_ID, CUSTOM_AGENT_ID_INPUT_ID,
+    CUSTOM_AGENT_NAME_INPUT_ID, CUSTOM_AGENT_PLUGIN_CONTENT_INPUT_ID,
     CUSTOM_AGENT_PLUGIN_PATH_INPUT_ID, CUSTOM_AGENT_REPORTS_STOPS_ID, CUSTOM_AGENT_RESUME_INPUT_ID,
-    CUSTOM_AGENT_SAVE_ID, CustomAgentEditorState, CustomAgentMode, custom_agent_color_id,
-    custom_agent_icon_id, custom_agent_mode_id, custom_agent_schema_id, custom_agent_transport_id,
+    CUSTOM_AGENT_SAVE_ID, CustomAgentEditorState, CustomAgentMode, custom_agent_icon_id,
+    custom_agent_mode_id, custom_agent_schema_id, custom_agent_transport_id,
 };
 use super::layout::choice_button;
 
@@ -40,6 +40,7 @@ struct EditorDraft {
     mode: CustomAgentMode,
     icon: String,
     color: String,
+    color_row: Entity<ColorSwatches>,
     reports_stops: bool,
     schema: JsonHookSchema,
     transport: HookTransport,
@@ -57,12 +58,13 @@ struct EditorDraft {
 }
 
 impl EditorDraft {
-    fn from_state(state: &CustomAgentEditorState) -> Self {
+    fn from_state(state: &CustomAgentEditorState, cx: &App) -> Self {
         Self {
             editing_key: state.editing_key.clone(),
             mode: state.mode,
             icon: state.icon.clone(),
-            color: state.color.clone(),
+            color: state.color(cx),
+            color_row: state.color_row.clone(),
             reports_stops: state.reports_stops,
             schema: state.schema.clone(),
             transport: state.transport.clone(),
@@ -87,7 +89,7 @@ impl NotificationSetting {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let draft = EditorDraft::from_state(self.custom_agent_editor.as_ref()?);
+        let draft = EditorDraft::from_state(self.custom_agent_editor.as_ref()?, cx);
         let theme = self.theme;
         let title_key = if draft.editing_key.is_some() {
             keys::notifications::AGENTS_CUSTOM_EDITOR_EDIT_TITLE
@@ -231,67 +233,13 @@ impl NotificationSetting {
                     .test_support(),
             );
         }
-        let mut colors = div().flex().flex_wrap().items_center().gap(px(6.0));
-        let choices = std::iter::once("").chain(TAB_ICON_COLORS.iter().copied());
-        for choice in choices {
-            let selector = custom_agent_color_id(choice);
-            let checked = draft.color.eq_ignore_ascii_case(choice);
-            let fill = parse_hex_color(choice).unwrap_or_else(gpui_kit::transparent_black);
-            let swatch = if choice.is_empty() {
-                icon(BAN, hsla(theme.colors.muted_foreground, 1.0), 12.0).into_any_element()
-            } else {
-                div()
-                    .size(px(14.0))
-                    .rounded(px(7.0))
-                    .bg(fill)
-                    .into_any_element()
-            };
-            let picked = choice.to_string();
-            let click_id = selector.clone();
-            let aria = if choice.is_empty() {
-                format!("{CUSTOM_AGENT_COLOR_PREFIX}none")
-            } else {
-                format!(
-                    "{CUSTOM_AGENT_COLOR_PREFIX}{}",
-                    choice.trim_start_matches('#')
-                )
-            };
-            colors = colors.child(
-                div()
-                    .id(selector)
-                    .debug_selector(move || click_id.clone())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(24.0))
-                    .rounded(px(12.0))
-                    .border(px(2.0))
-                    .border_color(if checked {
-                        hsla(theme.colors.primary, 1.0)
-                    } else {
-                        hsla(theme.colors.border, 1.0)
-                    })
-                    .cursor_pointer()
-                    .role(Role::RadioButton)
-                    .aria_selected(checked)
-                    .aria_label(aria)
-                    .child(swatch)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(editor) = this.custom_agent_editor.as_mut() {
-                            editor.color = picked.clone();
-                        }
-                        cx.notify();
-                    }))
-                    .test_support(),
-            );
-        }
         div()
             .flex()
             .flex_col()
             .gap(px(6.0))
             .child(editor_label(theme, label))
             .child(icons)
-            .child(colors)
+            .child(draft.color_row.clone())
     }
 
     fn editor_behavior_fields(&self, draft: &EditorDraft, cx: &mut Context<Self>) -> Div {

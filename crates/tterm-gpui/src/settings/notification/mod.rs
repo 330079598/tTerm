@@ -217,6 +217,17 @@ impl NotificationSetting {
             return;
         }
         self.theme = theme;
+        // The open editor's color row was built in the old palette.
+        if let Some(color) = self
+            .custom_agent_editor
+            .as_ref()
+            .map(|editor| editor.color(cx))
+        {
+            let row = self.custom_agent_color_row(&color, cx);
+            if let Some(editor) = self.custom_agent_editor.as_mut() {
+                editor.color_row = row;
+            }
+        }
         cx.notify();
     }
 

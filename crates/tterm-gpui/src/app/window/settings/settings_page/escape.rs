@@ -75,9 +75,9 @@ impl SettingsPage {
             return true;
         }
         if self.active_tab == SettingsTab::Notifications
-            && self
-                .notification
-                .update(cx, |setting, cx| setting.dismiss_custom_agent_editor(cx))
+            && self.notification.update(cx, |setting, cx| {
+                setting.dismiss_custom_agent_editor(window, cx)
+            })
         {
             if self.notification.read(cx).custom_agent_editor().is_none() {
                 self.tab_focus(SettingsTab::Notifications).focus(window, cx);
