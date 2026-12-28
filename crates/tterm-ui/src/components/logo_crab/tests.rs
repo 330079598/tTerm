@@ -6,9 +6,12 @@ use gpui_kit::{
 
 use super::motion::{
     BLINK_SECONDS, CURSOR_SECONDS, Phases, Slot, TYPE_SECONDS, WAVE_ROUNDS, WAVE_SECONDS, clocks,
-    pose,
+    phases_at, pose,
 };
-use super::{LogoCrabMotion, PUPILS_FROM, figure, logo_crab, logo_crab_width};
+use super::{
+    LOGO_CRAB_RATIO, LogoCrabMotion, LogoCrabStill, PUPILS_FROM, figure, logo_crab,
+    logo_crab_duration, logo_crab_rest, logo_crab_still, logo_crab_width,
+};
 use crate::components::paint::Shape;
 
 /// The box a crab of `height` fills, placed at the origin.
@@ -168,6 +171,67 @@ fn each_slot_writes_only_its_own_phase() {
     assert_eq!(written, phases(0.25, 0.0));
     written.set(Slot::Blink, 0.75);
     assert_eq!(written, phases(0.25, 0.75));
+}
+
+#[test]
+fn only_the_wave_has_an_end() {
+    assert_eq!(logo_crab_duration(LogoCrabMotion::Type), None);
+    let wave = logo_crab_duration(LogoCrabMotion::Wave).expect("a wave ends");
+    assert!((wave - WAVE_SECONDS * WAVE_ROUNDS).abs() < 1e-5);
+}
+
+#[test]
+fn a_still_samples_looping_and_one_shot_clocks() {
+    let looped = phases_at(LogoCrabMotion::Type, TYPE_SECONDS * 2.25);
+    assert!((looped.main - 0.25).abs() < 1e-4, "{looped:?}");
+    let held = phases_at(LogoCrabMotion::Wave, 60.0);
+    assert_eq!(held, phases(1.0, 1.0));
+    assert_eq!(phases_at(LogoCrabMotion::Type, -1.0), Phases::rest());
+}
+
+#[test]
+fn a_still_fills_a_box_one_high_and_ratio_wide() {
+    let rest = logo_crab_rest(false);
+    let points: Vec<[f32; 2]> = rest.parts.iter().flatten().flatten().copied().collect();
+    assert!(!points.is_empty());
+    for [x, y] in &points {
+        assert!((-0.01..=LOGO_CRAB_RATIO + 0.01).contains(x), "x {x}");
+        assert!((-0.01..=1.01).contains(y), "y {y}");
+    }
+    // The crab is symmetric about the middle of the box.
+    let (left, right) = points.iter().fold((f32::MAX, f32::MIN), |(l, r), [x, _]| {
+        (l.min(*x), r.max(*x))
+    });
+    assert!(((left + right) / 2.0 - LOGO_CRAB_RATIO / 2.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_finished_wave_and_the_rest_pose_are_the_same_still() {
+    let wave = logo_crab_duration(LogoCrabMotion::Wave).unwrap_or_default();
+    assert_eq!(
+        logo_crab_still(LogoCrabMotion::Wave, wave + 10.0, true),
+        logo_crab_rest(true)
+    );
+    // Mid-wave the crab has hopped above its resting place.
+    let top = |still: &LogoCrabStill| {
+        still
+            .parts
+            .iter()
+            .flatten()
+            .flatten()
+            .fold(f32::MAX, |top, [_, y]| top.min(*y))
+    };
+    let hop = logo_crab_still(LogoCrabMotion::Wave, 0.08 * WAVE_SECONDS, true);
+    assert!(top(&hop) < top(&logo_crab_rest(true)));
+}
+
+#[test]
+fn a_still_has_the_same_parts_the_window_paints() {
+    let rest = logo_crab_rest(true);
+    assert_eq!(
+        rest.parts.len(),
+        shapes_at(40.0, LogoCrabMotion::Wave, phases(1.0, 1.0)).len()
+    );
 }
 
 /// A window that draws one logo crab, for the render tests.

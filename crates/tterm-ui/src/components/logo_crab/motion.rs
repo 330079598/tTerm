@@ -129,6 +129,33 @@ pub(super) fn clocks(motion: LogoCrabMotion) -> [Clock; 2] {
     ]
 }
 
+/// How long `motion` plays before it settles, or `None` when it loops.
+pub(super) fn duration(motion: LogoCrabMotion) -> Option<f32> {
+    clocks(motion)
+        .into_iter()
+        .try_fold(0.0_f32, |longest, clock| {
+            (!clock.repeats).then_some(longest.max(clock.seconds))
+        })
+}
+
+/// The progress of every clock `seconds` after `motion` started: a looping
+/// clock starts over and a one-shot clock holds its last frame.
+pub(super) fn phases_at(motion: LogoCrabMotion, seconds: f32) -> Phases {
+    let mut phases = Phases::rest();
+    for (slot, clock) in Slot::ALL.into_iter().zip(clocks(motion)) {
+        let progress = seconds.max(0.0) / clock.seconds;
+        phases.set(
+            slot,
+            if clock.repeats {
+                wrap(progress)
+            } else {
+                progress.min(1.0)
+            },
+        );
+    }
+    phases
+}
+
 /// Which of the crab's clocks a progress value belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Slot {

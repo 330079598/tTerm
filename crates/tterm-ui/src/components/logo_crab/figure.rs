@@ -78,18 +78,21 @@ impl Side {
     }
 }
 
+/// One filled part of the crab: its contours, in which a contour inside
+/// another is a hole.
+pub(super) type Part = Vec<Vec<Pt>>;
+
 /// Where the drawing lands in the window.
 struct Frame {
     /// The window position of the drawing box's centre.
     centre: (f32, f32),
     scale: f32,
-    bob: f32,
 }
 
 impl Frame {
     /// The drawing fitted inside `bounds` and centred in it, because the box
     /// width is rounded to whole pixels and so never has the exact ratio.
-    fn new(bounds: Bounds<Pixels>, bob: f32) -> Self {
+    fn new(bounds: Bounds<Pixels>) -> Self {
         let width = f32::from(bounds.size.width);
         let height = f32::from(bounds.size.height);
         Self {
@@ -98,15 +101,14 @@ impl Frame {
                 f32::from(bounds.origin.y) + height / 2.0,
             ),
             scale: (width / WIDTH).min(height / HEIGHT),
-            bob,
         }
     }
 
-    /// A drawing point in window pixels, with the whole figure's bob.
+    /// A drawing point in window pixels.
     fn point(&self, at: Pt) -> Point<Pixels> {
         point(
             px(self.centre.0 + (at.0 - LEFT - WIDTH / 2.0) * self.scale),
-            px(self.centre.1 + (at.1 + self.bob - TOP - HEIGHT / 2.0) * self.scale),
+            px(self.centre.1 + (at.1 - TOP - HEIGHT / 2.0) * self.scale),
         )
     }
 
@@ -129,20 +131,40 @@ impl Frame {
 
 /// Every shape of the crab in `pose`, in paint order, filling `bounds`.
 pub(super) fn shapes(bounds: Bounds<Pixels>, pose: &Pose, pupils: bool, color: Hsla) -> Vec<Shape> {
-    let frame = Frame::new(bounds, pose.bob);
-    let mut shapes = Vec::new();
+    let frame = Frame::new(bounds);
+    parts(pose, pupils)
+        .iter()
+        .map(|part| frame.fill(part, color))
+        .collect()
+}
+
+/// Every part of the crab in `pose`, in paint order, in drawing units with the
+/// whole figure's bob applied.
+pub(super) fn parts(pose: &Pose, pupils: bool) -> Vec<Part> {
+    let mut parts = Vec::new();
     for side in Side::BOTH {
-        shapes.extend(eye(&frame, pose, side, pupils, color));
+        parts.extend(eye(pose, side, pupils));
     }
     for side in Side::BOTH {
-        shapes.extend(arm(&frame, pose, side, color));
+        parts.extend(arm(pose, side));
     }
-    shapes.push(body(&frame, pose.cursor, color));
-    shapes
+    parts.push(body(pose.cursor));
+    for contour in parts.iter_mut().flatten() {
+        for at in contour {
+            at.1 += pose.bob;
+        }
+    }
+    parts
+}
+
+/// A drawing point in units of the drawing box's height, measured from its
+/// top-left corner, so x runs from 0 to [`RATIO`] and y from 0 to 1.
+pub(super) fn normalized(at: Pt) -> [f32; 2] {
+    [(at.0 - LEFT) / HEIGHT, (at.1 - TOP) / HEIGHT]
 }
 
 /// One eye stalk and the eye on it, with its pupil cut out when `pupils`.
-fn eye(frame: &Frame, pose: &Pose, side: Side, pupils: bool, color: Hsla) -> [Shape; 2] {
+fn eye(pose: &Pose, side: Side, pupils: bool) -> [Part; 2] {
     let sway = Affine::rotate(STALK_BASE, pose.sway[side.index()]);
     let blink = Affine::scale_y(EYE_PIVOT, pose.blink).then(sway);
     let stalk = placed(capsule(STALK_BASE, STALK_TOP, STALK_HALF), sway, side);
@@ -157,14 +179,14 @@ fn eye(frame: &Frame, pose: &Pose, side: Side, pupils: bool, color: Hsla) -> [Sh
         let pupil = (EYE.0 + dx, EYE.1 + PUPIL_OFFSET.1);
         eye.push(placed(circle(pupil, PUPIL_RADIUS), blink, side));
     }
-    [frame.fill(&[stalk], color), frame.fill(&eye, color)]
+    [vec![stalk], eye]
 }
 
 /// One arm and the two jaws of its claw.
 ///
 /// The outer jaw overlaps the inner one at the back of the claw, so no gap
 /// opens there while it swings shut.
-fn arm(frame: &Frame, pose: &Pose, side: Side, color: Hsla) -> [Shape; 3] {
+fn arm(pose: &Pose, side: Side) -> [Part; 3] {
     let index = side.index();
     let swing = Affine::rotate(SHOULDER, pose.arm[index]);
     let hinge = Affine::rotate(CLAW, pose.jaw[index]).then(swing);
@@ -182,14 +204,14 @@ fn arm(frame: &Frame, pose: &Pose, side: Side, color: Hsla) -> [Shape; 3] {
         CLAW_MOUTH + 360.0 - CLAW_OPENING,
     );
     [
-        frame.fill(&[limb], color),
-        frame.fill(&[placed(inner, swing, side)], color),
-        frame.fill(&[placed(outer, hinge, side)], color),
+        vec![limb],
+        vec![placed(inner, swing, side)],
+        vec![placed(outer, hinge, side)],
     ]
 }
 
 /// The body with the prompt cut out of it, the cursor only while it is lit.
-fn body(frame: &Frame, cursor: bool, color: Hsla) -> Shape {
+fn body(cursor: bool) -> Part {
     let mut contours = vec![
         rounded_rect(BODY_MIN, BODY_SIZE, BODY_RADIUS),
         chevron_outline(CHEVRON, PROMPT_HALF),
@@ -197,7 +219,7 @@ fn body(frame: &Frame, cursor: bool, color: Hsla) -> Shape {
     if cursor {
         contours.push(capsule(CURSOR[0], CURSOR[1], PROMPT_HALF));
     }
-    frame.fill(&contours, color)
+    contours
 }
 
 /// `points` through `transform`, and mirrored when they belong to the right.
