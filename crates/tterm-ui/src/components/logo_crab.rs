@@ -27,8 +27,10 @@ use gpui_kit::{
 use self::motion::{Phases, Slot};
 use crate::components::paint::paint_all;
 
-/// From this height up the eyes have pupils; below it they are solid.
-pub const PUPILS_FROM: f32 = 24.0;
+/// From this height up the eyes have pupils; below it they are solid. The
+/// 18 pt crab on a tab sits above it, so it looks at the user like the tray
+/// crab does.
+pub const PUPILS_FROM: f32 = 16.0;
 
 /// What the logo crab does: type while something works, wave while the user
 /// is asked for something.
