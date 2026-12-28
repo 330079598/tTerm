@@ -275,7 +275,6 @@ fn default_layout_shows_the_default_buttons_and_hides_the_optional_ones(cx: &mut
         "command-library-open",
         "tunnel-page-open",
         BROADCAST_TRIGGER_ID,
-        LOG_LIBRARY_BUTTON_ID,
         COLLAPSED_TABS_TRIGGER_ID,
         SETTINGS_OPEN_BUTTON_ID,
     ] {
@@ -315,14 +314,14 @@ fn default_layout_shows_the_default_buttons_and_hides_the_optional_ones(cx: &mut
             TitleBarButtonId::Tunnels,
             TitleBarButtonId::Transfers,
             TitleBarButtonId::Broadcast,
-            TitleBarButtonId::LogLibrary,
             TitleBarButtonId::CollapsedTabs,
             TitleBarButtonId::Settings,
         ],
-        "the saved default layout keeps eight buttons visible"
+        "the saved default layout keeps seven buttons visible"
     );
 
     for selector in [
+        LOG_LIBRARY_BUTTON_ID,
         LAYOUT_TEMPLATES_BUTTON_ID,
         COMMAND_COMPOSER_BUTTON_ID,
         TERMINAL_FIND_BUTTON_ID,

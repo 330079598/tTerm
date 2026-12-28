@@ -9,6 +9,7 @@ use gpui_kit::{
     VisualTestContext,
 };
 use tterm_core::config::AppConfig;
+use tterm_core::config::titlebar_buttons::{TitleBarButtonId, toggle_titlebar_button};
 use tterm_core::events::tunnel::{TunnelEvent, TunnelState, TunnelStatus, TunnelTraffic};
 use tterm_core::workspace::tab_groups::{PaneNode, SplitOrientation};
 
@@ -808,10 +809,18 @@ fn the_titlebar_badge_follows_running_tunnels_and_keeps_saved_connections(cx: &m
 
 #[gpui_kit::test]
 fn the_titlebar_shows_the_page_buttons_and_log_library_entry(cx: &mut TestAppContext) {
-    let harness = harness(cx, AppConfig::default());
+    let config = AppConfig::default();
+    let config = AppConfig {
+        titlebar_buttons: toggle_titlebar_button(
+            &config.titlebar_buttons,
+            TitleBarButtonId::LogLibrary,
+        ),
+        ..config
+    };
+    let harness = harness(cx, config);
 
     render_frame(harness.visual);
-    // The default title bar shows Port Forwarding, the log library and
+    // The title bar shows Port Forwarding, the enabled log library and
     // Settings.
     assert!(
         harness.visual.debug_bounds(OPEN_BUTTON_ID).is_some(),
