@@ -46,7 +46,13 @@ set_key CFBundleExecutable string "$executable"
 set_key CFBundlePackageType string APPL
 set_key CFBundleIconFile string icon
 set_key NSHighResolutionCapable bool YES
-cp "$resources/icons/icon.icns" "$contents/Resources/icon.icns"
+# Icon Services caches a bundle's icon until the bundle itself changes, and
+# copying into Contents leaves the bundle's own date alone, so a new icon only
+# reaches the Dock and Finder once the bundle is touched.
+if ! cmp -s "$resources/icons/icon.icns" "$contents/Resources/icon.icns"; then
+  cp "$resources/icons/icon.icns" "$contents/Resources/icon.icns"
+  touch "$app"
+fi
 
 # A clone, so the copy costs nothing. Signing it ad hoc names the signature
 # after the bundle identifier: the linker's signature is named after the
