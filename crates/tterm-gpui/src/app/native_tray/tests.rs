@@ -345,6 +345,53 @@ fn the_attention_dot_sits_in_the_top_right_corner_apart_from_the_icon() {
     assert_eq!(pixel(4, 28), blue);
 }
 
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn the_tray_artwork_is_the_crab_on_a_clear_background() {
+    let image = image::load_from_memory_with_format(icon::artwork(), image::ImageFormat::Png)
+        .expect("the embedded artwork decodes")
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    // The menu bar template is 18 pt tall at 2x and as wide as the crab; the
+    // Windows crab is the square 32 px icon Windows scales down from.
+    #[cfg(target_os = "macos")]
+    assert_eq!((width, height), (52, 36));
+    #[cfg(windows)]
+    assert_eq!((width, height), (32, 32));
+    for (x, y) in [
+        (0, 0),
+        (width - 1, 0),
+        (0, height - 1),
+        (width - 1, height - 1),
+    ] {
+        assert_eq!(
+            image.get_pixel(x, y)[3],
+            0,
+            "corner ({x}, {y}) is not clear"
+        );
+    }
+    let solid = image.pixels().filter(|pixel| pixel[3] == 255).count();
+    assert!(
+        solid > (width * height / 4) as usize,
+        "only {solid} solid pixels"
+    );
+    assert!(icon::icon(true).is_ok() && icon::icon(false).is_ok());
+}
+
+#[test]
+fn refresh_icon_queues_a_redraw_that_keeps_the_attention_state() {
+    let (handle, mut host) = channel(actions());
+    handle.set_attention(true).expect("the host is running");
+    let command = block_on(host.recv()).expect("a queued command");
+    host.apply(command);
+    handle.refresh_icon().expect("the host is running");
+    let command = block_on(host.recv()).expect("a queued command");
+    assert!(matches!(command, HostCommand::RefreshIcon));
+    host.apply(command);
+    assert!(host.attention, "a redraw does not clear the dot");
+    assert!(handle.take_error().is_none());
+}
+
 #[test]
 fn set_attention_toggles_the_installed_icon_state_without_recreating_the_tray() {
     let (handle, mut host) = channel(actions());

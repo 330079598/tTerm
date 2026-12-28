@@ -1,5 +1,10 @@
-//! The tray artwork: the application icon, and the red dot that marks unseen
-//! notifications in its top right corner.
+//! The tray artwork: the logo's crab with no tile behind it, and the red dot
+//! that marks unseen notifications in its top right corner.
+//!
+//! macOS shows the artwork as a template image, which the menu bar tints to
+//! suit itself, light or dark; the dot then takes the crab's tint instead of
+//! red. Windows shows it as it is, so it gets the crab that stands out on the
+//! taskbar's colour mode, read again whenever the icon is redrawn.
 //!
 //! Linux never installs a tray icon (`present` there is a no-op), so none of
 //! this artwork is compiled for that target.
@@ -8,15 +13,47 @@
 #[cfg(not(target_os = "linux"))]
 const DOT_RGB: [u8; 3] = [0xE8, 0x11, 0x23];
 
-/// The application icon, embedded so a moved install directory cannot leave
-/// the tray icon without art.
-#[cfg(not(target_os = "linux"))]
-const ICON_PNG: &[u8] = include_bytes!("../../../resources/icons/32x32.png");
+/// The template for the menu bar, embedded, as every artwork here is, so a
+/// moved install directory cannot leave the tray icon without art.
+#[cfg(target_os = "macos")]
+const MENU_BAR_PNG: &[u8] = include_bytes!("../../../resources/icons/tray-macos.png");
 
-/// Decodes the embedded icon into the RGBA form tray-icon accepts.
+/// The dark crab, for a light taskbar.
+#[cfg(windows)]
+const LIGHT_TASKBAR_PNG: &[u8] = include_bytes!("../../../resources/icons/tray-windows-light.png");
+
+/// The white crab, for a dark taskbar.
+#[cfg(windows)]
+const DARK_TASKBAR_PNG: &[u8] = include_bytes!("../../../resources/icons/tray-windows-dark.png");
+
+/// The artwork's pixels per point. The menu bar template is drawn for Retina
+/// screens, 36 px for an 18 pt tall icon; Windows ignores the scale.
+#[cfg(target_os = "macos")]
+const SCALE: f64 = 2.0;
+#[cfg(windows)]
+const SCALE: f64 = 1.0;
+
+/// The encoded artwork the tray shows now.
+#[cfg(target_os = "macos")]
+pub(super) fn artwork() -> &'static [u8] {
+    MENU_BAR_PNG
+}
+
+/// The encoded artwork the tray shows now: the crab that contrasts with the
+/// taskbar's current colour mode.
+#[cfg(windows)]
+pub(super) fn artwork() -> &'static [u8] {
+    if tterm_platform::native::taskbar::uses_light_theme() {
+        LIGHT_TASKBAR_PNG
+    } else {
+        DARK_TASKBAR_PNG
+    }
+}
+
+/// Decodes the current artwork into the RGBA form tray-icon accepts.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn icon(attention: bool) -> Result<tray_icon::Icon, String> {
-    let image = image::load_from_memory_with_format(ICON_PNG, image::ImageFormat::Png)
+    let image = image::load_from_memory_with_format(artwork(), image::ImageFormat::Png)
         .map_err(|error| format!("Failed to decode the tray icon: {error}"))?
         .into_rgba8();
     let (width, height) = image.dimensions();
@@ -25,7 +62,7 @@ pub(super) fn icon(attention: bool) -> Result<tray_icon::Icon, String> {
     } else {
         image.into_raw()
     };
-    tray_icon::Icon::from_rgba(rgba, width, height)
+    tray_icon::Icon::from_rgba_with_scale(rgba, width, height, SCALE)
         .map_err(|error| format!("Failed to build the tray icon: {error}"))
 }
 

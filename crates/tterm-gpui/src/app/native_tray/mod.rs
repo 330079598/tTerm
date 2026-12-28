@@ -48,6 +48,9 @@ pub enum HostCommand {
     /// Switches between the base icon and the red-dot icon without recreating
     /// the installed tray.
     SetAttention(bool),
+    /// Redraws the installed icon, because the colour of the taskbar behind it
+    /// may have changed.
+    RefreshIcon,
     /// Runs a closure on the application thread.
     Dispatch(Box<dyn FnOnce() + Send>),
 }
@@ -145,6 +148,12 @@ impl TrayHandle {
         Ok(())
     }
 
+    /// Queues a redraw of the installed icon, for a system appearance change
+    /// that may have turned the taskbar from light to dark or back.
+    pub fn refresh_icon(&self) -> Result<(), String> {
+        self.send(HostCommand::RefreshIcon)
+    }
+
     /// Whether the next applied icon shows the red attention dot.
     pub fn attention(&self) -> bool {
         self.shared.attention.load(Ordering::SeqCst)
@@ -236,6 +245,7 @@ impl TrayHost {
             HostCommand::Remove => self.remove(),
             HostCommand::SetTooltip(text) => self.set_tooltip(text),
             HostCommand::SetAttention(attention) => self.set_attention(attention),
+            HostCommand::RefreshIcon => self.refresh_icon(),
             HostCommand::Dispatch(task) => task(),
         }
     }
@@ -272,8 +282,13 @@ impl TrayHost {
 
     #[cfg(not(target_os = "linux"))]
     fn create(&self, menu: tray_icon::menu::Menu) -> Result<TrayIcon, String> {
-        let mut builder = TrayIconBuilder::new()
-            .with_icon(icon::icon(self.attention)?)
+        let artwork = icon::icon(self.attention)?;
+        // The menu bar tints a template to suit itself, light or dark.
+        #[cfg(target_os = "macos")]
+        let builder = TrayIconBuilder::new().with_icon_templated(artwork);
+        #[cfg(windows)]
+        let builder = TrayIconBuilder::new().with_icon(artwork);
+        let mut builder = builder
             .with_menu(Box::new(menu))
             // macOS menu bar items open their menu with the left click. On the
             // other platforms the left click asks the application for the
@@ -308,6 +323,12 @@ impl TrayHost {
     fn set_attention(&mut self, attention: bool) {
         self.attention = attention;
         self.shared.attention.store(attention, Ordering::SeqCst);
+        self.refresh_icon();
+    }
+
+    /// Draws the installed icon again from the current artwork and attention
+    /// state, keeping the tray and its place.
+    fn refresh_icon(&self) {
         // Linux never installs an icon (see `present`), so it has no artwork
         // to swap and the artwork module is not compiled there either.
         #[cfg(not(target_os = "linux"))]
@@ -315,9 +336,13 @@ impl TrayHost {
             let Some(icon) = self.icon.as_ref() else {
                 return;
             };
-            match icon::icon(attention).and_then(|artwork| {
-                icon.set_icon(Some(artwork))
-                    .map_err(|error| format!("Failed to update the tray icon: {error}"))
+            match icon::icon(self.attention).and_then(|artwork| {
+                // A plain `set_icon` would drop the template flag on macOS.
+                #[cfg(target_os = "macos")]
+                let shown = icon.set_icon_templated(Some(artwork));
+                #[cfg(windows)]
+                let shown = icon.set_icon(Some(artwork));
+                shown.map_err(|error| format!("Failed to update the tray icon: {error}"))
             }) {
                 Ok(()) => {}
                 Err(error) => self.shared.record_error(error),

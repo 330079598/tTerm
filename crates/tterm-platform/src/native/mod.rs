@@ -8,6 +8,8 @@ pub mod notification;
 pub mod open;
 pub mod single_instance;
 pub mod sound;
+#[cfg(windows)]
+pub mod taskbar;
 pub mod verification;
 
 /// Runs blocking native operations without holding up a client UI thread.
