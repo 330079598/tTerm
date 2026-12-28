@@ -194,6 +194,13 @@ jobs:
         if: matrix.platform == 'macos'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
+      # The runner's default Xcode 16 links against the macOS 15 SDK, and
+      # AppKit then draws the older, smaller window controls on macOS 26 and
+      # later. build-macos.sh refuses to package with an older SDK.
+      - name: Select Xcode 26.3
+        if: matrix.platform == 'macos'
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:

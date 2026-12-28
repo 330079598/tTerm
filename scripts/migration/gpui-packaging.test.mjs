@@ -1880,6 +1880,21 @@ test("build-macos requires macOS SDK 26 before building and in the staged binary
   assert.ok(staged > cargo && staged < packager, "the staged binary is checked before packaging")
 })
 
+test("every release workflow selects Xcode 26.3 before preflighting the macOS package", () => {
+  for (const name of ["release-gpui.yml", "release-main.yml", "release-dev-beta.yml"]) {
+    const source = readFileSync(join(ROOT, ".github", "workflows", name), "utf8")
+    const select = source.indexOf("- name: Select Xcode 26.3")
+    assert.ok(select >= 0, `${name} selects Xcode 26.3`)
+    assert.match(
+      source.slice(select),
+      /^- name: Select Xcode 26\.3\n\s+if: matrix\.platform == 'macos'\n\s+run: sudo xcode-select -s \/Applications\/Xcode_26\.3\.app$/m,
+      name
+    )
+    const preflight = source.indexOf("Preflight the macOS package contract")
+    assert.ok(preflight > select, `${name} selects Xcode before the macOS preflight`)
+  }
+})
+
 test("release workflows and packaging scripts sign artifacts with Node instead of pnpm", () => {
   for (const name of ["release-gpui.yml", "release-main.yml", "release-dev-beta.yml"]) {
     const source = readFileSync(join(ROOT, ".github", "workflows", name), "utf8")
