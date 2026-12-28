@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Render, Role, Stateful, Window, div,
-    px, relative,
+    Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Render, Role, Stateful, Window,
+    deferred, div, px, relative,
 };
 use tterm_core::theme::editor_colors::readable_text_hex;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
@@ -48,7 +48,11 @@ impl Render for ColorPicker {
         let row_id = self.row_id();
         let selector = row_id.clone();
         let invalid = self.invalid;
-        let panel = self.is_open().then(|| self.panel(cx));
+        // The panel hangs over the rows below it, which paint later, so it is
+        // deferred to paint on top and occludes them from the pointer.
+        let panel = self
+            .is_open()
+            .then(|| deferred(self.panel(cx).occlude()).with_priority(1));
         div()
             .id(row_id)
             .debug_selector(move || selector.clone())

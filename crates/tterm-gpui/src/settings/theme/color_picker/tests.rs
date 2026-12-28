@@ -2,8 +2,8 @@
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    Context, IntoElement, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext,
-    VisualTestContext, Window, div,
+    Context, Focusable as _, IntoElement, MouseButton, ParentElement as _, Render, Styled as _,
+    TestAppContext, VisualTestContext, Window, div,
 };
 use tterm_core::theme::editor_colors::{create_terminal_suggestions, create_theme_suggestions};
 use tterm_terminal::theme::{PaletteText, ThemeColors};
@@ -340,4 +340,69 @@ fn the_done_button_closes_the_panel_and_keeps_the_value(cx: &mut TestAppContext)
     assert!(bounds(visual, &format!("{ID}-picker")).is_none());
     let value = visual.update(|_, cx| picker.read(cx).value().to_string());
     assert_eq!(value, "#79d8ff");
+}
+
+/// Two rows stacked the way the editor lays them out.
+struct Stack {
+    first: Entity<ColorPicker>,
+    second: Entity<ColorPicker>,
+}
+
+impl Render for Stack {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.first.clone())
+            .child(self.second.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn the_open_panel_takes_clicks_above_the_rows_below(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut built = None;
+    let (_root, visual) = cx.add_window_view(|window, cx| {
+        let first =
+            cx.new(|cx| ColorPicker::new(props(ColorValueMode::TininalHex), "#ff0000", window, cx));
+        let mut below = props(ColorValueMode::TininalHex);
+        below.id = "theme-color-foreground".to_string();
+        let second = cx.new(|cx| ColorPicker::new(below, "#00ff00", window, cx));
+        built = Some((first.clone(), second.clone()));
+        Stack { first, second }
+    });
+    let (first, second) = built.expect("both rows are built with the window");
+    visual.update(|window, cx| window.render_frame(cx));
+
+    assert!(click(visual, &format!("{ID}-swatch")));
+    let plane = bounds(visual, &format!("{ID}-plane")).expect("the plane is laid out");
+    let field_below = bounds(visual, "theme-color-foreground-token-input")
+        .expect("the next row's field is laid out");
+    let overlap = plane.intersect(&field_below);
+    assert!(
+        overlap.size.width > gpui_kit::px(4.0) && overlap.size.height > gpui_kit::px(4.0),
+        "the next row's field sits under the plane, which is what this test covers: \
+         plane {plane:?}, field {field_below:?}"
+    );
+    let target = overlap.center();
+
+    visual.simulate_mouse_down(target, MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(target, MouseButton::Left, Default::default());
+    visual.run_until_parked();
+    visual.update(|window, cx| window.render_frame(cx));
+    let (value, below, below_focused) = visual.update(|window, cx| {
+        let field = second.read(cx).token_input.read(cx).focus_handle(cx);
+        (
+            first.read(cx).value().to_string(),
+            second.read(cx).value().to_string(),
+            field.is_focused(window),
+        )
+    });
+    assert_ne!(value, "#ff0000", "the click moves the plane's handle");
+    assert_eq!(below, "#00ff00");
+    assert!(
+        !below_focused,
+        "the field under the panel never sees the click"
+    );
 }
