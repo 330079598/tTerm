@@ -7,7 +7,9 @@ use tterm_core::connections::quick_connect::QuickConnection;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::ssh::{SshConnectionProgressPayload, SshHostKeyPromptPayload};
 use tterm_core::theme::definitions::get_preset_theme;
-use tterm_core::workspace::tab_attention::{TabAttentionLevel, TabAttentionStore};
+use tterm_core::workspace::tab_attention::{
+    AgentActivity, AgentStatus, TabAttentionLevel, TabAttentionStore,
+};
 use tterm_terminal::grid::{CellSize, GridSize};
 use tterm_terminal::terminal::{Config, Scroll, Terminal};
 use tterm_terminal_view::view::TerminalViewConfig;
@@ -489,6 +491,40 @@ fn a_hidden_tab_marks_only_its_own_bell_until_entered() {
     manager
         .close_tab("bell-quiet")
         .expect("close the quiet tab");
+}
+
+#[test]
+fn closing_a_tab_forgets_what_its_agent_was_doing() {
+    let runtime = test_runtime();
+    let manager = manager(&runtime);
+    manager.open("agent-waiting", local_connection(), GRID, CELL);
+    manager.open("agent-working", local_connection(), GRID, CELL);
+    let status = |activity| {
+        Some(AgentStatus {
+            agent: "claude".to_string(),
+            activity,
+        })
+    };
+    let attention = manager.attention();
+    let has_status = |tab_id: &str| {
+        attention
+            .borrow()
+            .tab_agent_status(&[tab_id.to_string()])
+            .is_some()
+    };
+    {
+        let mut store = attention.borrow_mut();
+        store.set_tab_agent_status("agent-waiting", status(AgentActivity::Waiting));
+        store.set_tab_agent_status("agent-working", status(AgentActivity::Processing));
+    }
+
+    manager
+        .close_tab("agent-waiting")
+        .expect("close the waiting tab");
+    assert!(!has_status("agent-waiting"));
+    assert!(has_status("agent-working"));
+    manager.close_all();
+    assert!(!has_status("agent-working"));
 }
 
 #[test]
