@@ -1865,6 +1865,21 @@ test("every release workflow installs libudev-dev and pins cargo-packager 0.11.8
   }
 })
 
+test("build-macos requires macOS SDK 26 before building and in the staged binary", () => {
+  const source = readFileSync(join(PACKAGING_DIR, "build-macos.sh"), "utf8")
+  assert.match(source, /^MIN_MACOS_SDK_MAJOR=26$/m)
+  assert.match(source, /xcrun --sdk macosx --show-sdk-version/)
+  assert.match(source, /xcrun vtool -show-build/)
+  assert.match(source, /if \(\( PREFLIGHT \)\); then\n\s+require_selected_sdk/)
+
+  const cargo = source.indexOf("cargo build --locked --workspace --profile dist")
+  const selected = source.lastIndexOf("require_selected_sdk", cargo)
+  const staged = source.indexOf('require_binary_sdk "$STAGED_BINARY"')
+  const packager = source.indexOf('"$PACKAGER_BIN" --config')
+  assert.ok(selected >= 0 && selected < cargo, "the SDK is checked before cargo build")
+  assert.ok(staged > cargo && staged < packager, "the staged binary is checked before packaging")
+})
+
 test("release workflows and packaging scripts sign artifacts with Node instead of pnpm", () => {
   for (const name of ["release-gpui.yml", "release-main.yml", "release-dev-beta.yml"]) {
     const source = readFileSync(join(ROOT, ".github", "workflows", name), "utf8")

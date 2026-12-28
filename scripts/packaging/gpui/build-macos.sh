@@ -14,9 +14,35 @@ cd "$REPOSITORY_ROOT"
 
 PLATFORM="macos"
 
+# AppKit keeps the older, smaller window controls and window corners for a
+# binary linked against an SDK before macOS 26, so a release must link against
+# SDK 26 or later even though it still runs on older systems.
+MIN_MACOS_SDK_MAJOR=26
+
 fail() {
   printf '[build-macos] %s\n' "$*" >&2
   exit 1
+}
+
+# Fails unless the selected Xcode links against a new enough macOS SDK.
+require_selected_sdk() {
+  local sdk
+  sdk="$(xcrun --sdk macosx --show-sdk-version 2>/dev/null)" ||
+    fail 'Could not read the macOS SDK version with xcrun. Install Xcode 26 or later and select it with xcode-select.'
+  if (( ${sdk%%.*} < MIN_MACOS_SDK_MAJOR )); then
+    fail "The selected macOS SDK is $sdk, but releases need SDK $MIN_MACOS_SDK_MAJOR or later. Select Xcode 26 or later with xcode-select or DEVELOPER_DIR."
+  fi
+  printf '[build-macos] Using macOS SDK %s.\n' "$sdk"
+}
+
+# Fails unless the binary at $1 was linked against a new enough macOS SDK.
+require_binary_sdk() {
+  local sdk
+  sdk="$(xcrun vtool -show-build "$1" 2>/dev/null | awk '$1 == "sdk" { print $2; exit }')"
+  [[ -n "$sdk" ]] || fail "Could not read the macOS SDK version linked into $1."
+  if (( ${sdk%%.*} < MIN_MACOS_SDK_MAJOR )); then
+    fail "$1 was linked against macOS SDK $sdk, but releases need SDK $MIN_MACOS_SDK_MAJOR or later. Rebuild it with Xcode 26 or later."
+  fi
 }
 
 usage() {
@@ -223,6 +249,9 @@ if (( DRY_RUN || PREFLIGHT )); then
   if (( PREFLIGHT )) && ! command -v "$PACKAGER_BIN" >/dev/null 2>&1; then
     fail "cargo-packager was not found at $PACKAGER_BIN."
   fi
+  if (( PREFLIGHT )); then
+    require_selected_sdk
+  fi
   if (( DRY_RUN )); then
     printf '[build-macos] Dry run complete; no build, packaging or signing was performed.\n'
   else
@@ -236,6 +265,7 @@ write_config
 if (( SKIP_BUILD )); then
   printf '[build-macos] Skipping cargo build (--skip-build).\n'
 else
+  require_selected_sdk
   printf '[build-macos] Building tterm-gpui.\n'
   TTERM_APP_VERSION="$VERSION" TTERM_APP_CHANNEL="$CHANNEL" \
     cargo build --locked --workspace --profile dist --target "$TARGET_TRIPLE" --bin tterm-gpui
@@ -249,6 +279,7 @@ else
   fail "No built binary at $BUILT_BINARY. Build it first or stage one for --skip-build."
 fi
 chmod +x "$STAGED_BINARY"
+require_binary_sdk "$STAGED_BINARY"
 
 printf '[build-macos] Writing THIRD-PARTY-NOTICES.txt.\n'
 node scripts/packaging/gpui/gen-third-party-notices.mjs --out "$STAGE_DIR/THIRD-PARTY-NOTICES.txt"
