@@ -1,9 +1,9 @@
 //! Serialized pane trees and layouts, compared with the bytes the frontend
 //! writes for a saved session.
 //!
-//! The sample strings come from `scripts/migration/P1-11d1-oracle.mjs`, which
-//! runs the real TypeScript modules. `tabGroupsPersistence.ts` itself belongs
-//! to the second P1-11d1 group; only the container it writes is mirrored here.
+//! The sample strings were recorded from the former TypeScript frontend, so a
+//! session it saved still loads. Only the container `tabGroupsPersistence.ts`
+//! wrote is mirrored here.
 
 use serde::Serialize;
 

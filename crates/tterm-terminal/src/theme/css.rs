@@ -140,8 +140,8 @@ fn named_color(value: &str) -> Option<[u8; 3]> {
         })
 }
 
-/// The CSS Color 4 named colors. The values are the browser's sRGB triples,
-/// checked by `scripts/migration/P1-11f-css-oracle.mjs`.
+/// The CSS Color 4 named colors. The values are the sRGB triples a browser
+/// resolves each name to.
 const CSS_NAMED_COLORS: [(&str, u32); 148] = [
     ("aliceblue", 0xf0f8ff),
     ("antiquewhite", 0xfaebd7),
