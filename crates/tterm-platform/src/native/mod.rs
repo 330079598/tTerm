@@ -6,6 +6,7 @@ pub mod drag;
 pub mod integration;
 pub mod notification;
 pub mod open;
+pub mod reduced_motion;
 pub mod single_instance;
 pub mod sound;
 #[cfg(all(unix, not(target_os = "macos")))]

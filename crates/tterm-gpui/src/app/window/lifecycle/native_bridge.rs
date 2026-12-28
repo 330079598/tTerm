@@ -11,6 +11,7 @@
 //! the icon is still installed when it runs, and Windows reaches the native
 //! window through GPUI's own handle instead of looking it up by title.
 
+mod system_motion;
 mod tray_motion;
 
 use std::sync::Arc;
@@ -165,7 +166,8 @@ pub(in crate::app::window) fn install(
     install_window_commands(cx, handle, root.clone(), Arc::clone(&tray), window_commands);
     #[cfg(windows)]
     redraw_tray_on_appearance_change(cx, handle, Arc::clone(&tray));
-    tray_motion::feed_agent_activity(cx, &root, &tray);
+    let recheck_tray_motion = tray_motion::feed_agent_activity(cx, &root, &tray);
+    system_motion::follow_system_motion(cx, recheck_tray_motion);
     tray_motion::drive_tray_host(cx, tray_host, tray);
 
     let services = root.read(cx).factory.sessions.services();
