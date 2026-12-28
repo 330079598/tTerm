@@ -65,6 +65,7 @@ pub(crate) const RESTORE_ALL_SWITCH_ID: &str = "settings-general-restore-all-swi
 pub(crate) const RESTORE_CONTENT_SWITCH_ID: &str = "settings-general-restore-content-switch";
 pub(crate) const RESUME_AGENTS_SWITCH_ID: &str = "settings-general-resume-agents-switch";
 pub(crate) const BACKGROUND_SECTION_ID: &str = "settings-general-background";
+pub(crate) const TRAY_ANIMATION_SWITCH_ID: &str = "settings-general-tray-animation-switch";
 pub(crate) const CLOSE_ASK_ID: &str = "settings-general-close-ask";
 pub(crate) const CLOSE_TRAY_ID: &str = "settings-general-close-tray";
 pub(crate) const CLOSE_QUIT_ID: &str = "settings-general-close-quit";
@@ -123,6 +124,8 @@ pub(crate) struct GeneralValues {
     pub(crate) resume_agent_sessions: bool,
     /// What closing the main window does.
     pub(crate) close_behavior: CloseBehavior,
+    /// Whether the tray icon animates while an agent works or waits.
+    pub(crate) tray_agent_animation: bool,
 }
 
 impl From<&AppConfig> for GeneralValues {
@@ -149,6 +152,7 @@ impl From<&AppConfig> for GeneralValues {
             restore_terminal_content: config.restore_terminal_content,
             resume_agent_sessions: config.resume_agent_sessions,
             close_behavior: CloseBehavior::parse(&config.close_behavior),
+            tray_agent_animation: config.tray_agent_animation,
         }
     }
 }
@@ -173,6 +177,7 @@ pub(crate) struct GeneralSetting {
     resume_agents_focus: FocusHandle,
     close_behavior_focus: FocusHandle,
     background_throttling_focus: FocusHandle,
+    tray_animation_focus: FocusHandle,
     /// The background throttling the page opened with. The window applies the
     /// saved policy only when it is built, so a saved value that differs asks
     /// for a restart.
@@ -300,6 +305,7 @@ impl GeneralSetting {
             resume_agents_focus: cx.focus_handle(),
             close_behavior_focus: cx.focus_handle(),
             background_throttling_focus: cx.focus_handle(),
+            tray_animation_focus: cx.focus_handle(),
             initial_background_throttling,
             background_restart_error: None,
             picker: path_rows::PathPicker::default(),
@@ -456,6 +462,10 @@ impl GeneralSetting {
             (
                 keys::general::BACKGROUND_THROTTLING,
                 &self.background_throttling_focus,
+            ),
+            (
+                keys::general::TRAY_AGENT_ANIMATION,
+                &self.tray_animation_focus,
             ),
             (
                 keys::about::SETTINGS_MAINTENANCE,

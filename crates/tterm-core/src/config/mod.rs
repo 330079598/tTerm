@@ -343,6 +343,10 @@ pub struct AppConfig {
     /// created, so a change applies after restart.
     #[serde(default = "defaults::default_background_throttling")]
     pub background_throttling: String,
+    /// Whether the tray icon plays the logo crab's animation while an agent
+    /// works or waits on the user.
+    #[serde(default = "defaults::default_true")]
+    pub tray_agent_animation: bool,
     /// Blur whatever is behind the window (macOS, Windows) and tint it with
     /// the theme background instead of painting that background solid.
     #[serde(default)]

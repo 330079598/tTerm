@@ -371,6 +371,7 @@ impl Default for AppConfig {
             terminal_letter_spacing: 0,
             keymap: KeymapConfig::default(),
             background_throttling: default_background_throttling(),
+            tray_agent_animation: true,
             window_blur: false,
             window_blur_radius: default_window_blur_radius(),
             window_opacity_percent: default_window_opacity_percent(),

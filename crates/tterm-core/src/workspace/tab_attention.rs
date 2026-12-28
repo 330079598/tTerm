@@ -76,6 +76,7 @@ struct AgentHint {
 }
 
 type NotificationListener = Box<dyn FnMut(u64)>;
+type ActivityListener = Box<dyn FnMut(Option<AgentActivity>)>;
 
 /// Marks, notifications and agent state kept for the whole workspace.
 #[derive(Default)]
@@ -90,6 +91,7 @@ pub struct TabAttentionStore {
     password_prompts: IndexMap<String, ()>,
     listeners: Vec<(u64, NotificationListener)>,
     next_listener_id: u64,
+    activity_listeners: Vec<ActivityListener>,
 }
 
 impl TabAttentionStore {
@@ -102,6 +104,10 @@ impl TabAttentionStore {
         let total = self.unseen_notification_total();
         for (_, listener) in &mut self.listeners {
             listener(total);
+        }
+        let activity = self.agent_activity_summary();
+        for listener in &mut self.activity_listeners {
+            listener(activity);
         }
     }
 
@@ -169,6 +175,33 @@ impl TabAttentionStore {
     /// Stops a notification-total listener.
     pub fn stop_watching_unseen_notification_total(&mut self, id: u64) {
         self.listeners.retain(|(listener_id, _)| *listener_id != id);
+    }
+
+    /// What the agents across every tab are doing, the most urgent first: an
+    /// agent waiting on the user outranks any number of agents at work, and
+    /// `None` means no tab has a busy or asking agent.
+    pub fn agent_activity_summary(&self) -> Option<AgentActivity> {
+        let mut summary = None;
+        for status in self.agent_statuses.values() {
+            match status.activity {
+                AgentActivity::Waiting => return Some(AgentActivity::Waiting),
+                AgentActivity::Processing => summary = Some(AgentActivity::Processing),
+            }
+        }
+        summary
+    }
+
+    /// Hears [`Self::agent_activity_summary`] now and whenever it changes,
+    /// for an indicator outside any one tab, such as the tray icon.
+    pub fn watch_agent_activity(&mut self, listener: impl Fn(Option<AgentActivity>) + 'static) {
+        let mut last = self.agent_activity_summary();
+        listener(last);
+        self.activity_listeners.push(Box::new(move |activity| {
+            if activity != last {
+                last = activity;
+                listener(activity);
+            }
+        }));
     }
 
     /// The mark on a tab, if any.
@@ -453,7 +486,62 @@ impl TabAttentionStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{TabAttentionLevel, TabAttentionStore};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::{AgentActivity, AgentStatus, TabAttentionLevel, TabAttentionStore};
+
+    fn status(activity: AgentActivity) -> Option<AgentStatus> {
+        Some(AgentStatus {
+            agent: "claude".to_string(),
+            activity,
+        })
+    }
+
+    #[test]
+    fn a_waiting_agent_outranks_working_ones_in_the_summary() {
+        let mut store = TabAttentionStore::new();
+        assert_eq!(store.agent_activity_summary(), None);
+        store.set_tab_agent_status("one", status(AgentActivity::Processing));
+        assert_eq!(
+            store.agent_activity_summary(),
+            Some(AgentActivity::Processing)
+        );
+        store.set_tab_agent_status("two", status(AgentActivity::Waiting));
+        store.set_tab_agent_status("three", status(AgentActivity::Processing));
+        assert_eq!(store.agent_activity_summary(), Some(AgentActivity::Waiting));
+        store.set_tab_agent_status("two", None);
+        assert_eq!(
+            store.agent_activity_summary(),
+            Some(AgentActivity::Processing)
+        );
+    }
+
+    #[test]
+    fn an_activity_watcher_hears_the_summary_only_when_it_changes() {
+        let mut store = TabAttentionStore::new();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&heard);
+        store.watch_agent_activity(move |activity| sink.borrow_mut().push(activity));
+
+        store.set_tab_agent_status("one", status(AgentActivity::Processing));
+        store.set_tab_agent_status("two", status(AgentActivity::Processing));
+        store.mark_tab_attention("one", TabAttentionLevel::Bell);
+        store.set_tab_agent_status("two", status(AgentActivity::Waiting));
+        store.set_tab_agent_status("two", None);
+        store.set_tab_agent_status("one", None);
+
+        assert_eq!(
+            *heard.borrow(),
+            [
+                None,
+                Some(AgentActivity::Processing),
+                Some(AgentActivity::Waiting),
+                Some(AgentActivity::Processing),
+                None,
+            ]
+        );
+    }
 
     #[test]
     fn a_bell_mark_survives_a_weaker_activity_mark() {

@@ -8,6 +8,8 @@ pub mod notification;
 pub mod open;
 pub mod single_instance;
 pub mod sound;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub mod status_notifier;
 #[cfg(windows)]
 pub mod taskbar;
 pub mod verification;

@@ -83,6 +83,7 @@ pub(super) enum Toggle {
     RestoreTerminalContent,
     ResumeAgentSessions,
     ZmodemAutoDetect,
+    TrayAgentAnimation,
 }
 
 impl Toggle {
@@ -111,6 +112,10 @@ impl Toggle {
             },
             Self::ZmodemAutoDetect => GeneralSettingsEdit {
                 zmodem_auto_detect_enabled: Some(checked),
+                ..GeneralSettingsEdit::default()
+            },
+            Self::TrayAgentAnimation => GeneralSettingsEdit {
+                tray_agent_animation: Some(checked),
                 ..GeneralSettingsEdit::default()
             },
         }
@@ -412,6 +417,18 @@ impl GeneralSetting {
                 },
                 cx,
             ));
+        section = section.child(self.switch_row(
+            SwitchRow {
+                switch_id: TRAY_ANIMATION_SWITCH_ID,
+                label: self.text(cx, keys::general::TRAY_AGENT_ANIMATION),
+                description: self.text(cx, keys::general::TRAY_AGENT_ANIMATION_DESC),
+                checked: values.tray_agent_animation,
+                disabled: self.saving,
+                focus: &self.tray_animation_focus,
+                toggle: Toggle::TrayAgentAnimation,
+            },
+            cx,
+        ));
         // The throttling policy is applied when the window is built, so it is
         // only offered, and only needs its restart row, on macOS.
         if cfg!(target_os = "macos") {

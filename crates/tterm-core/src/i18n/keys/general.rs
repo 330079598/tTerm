@@ -78,6 +78,9 @@ translation_keys! {
     CLOSE_BEHAVIOR => "settings.closeBehavior",
     CLOSE_BEHAVIOR_DESC => "settings.closeBehaviorDesc",
     CLOSE_BEHAVIOR_LINUX_NOTE => "settings.closeBehaviorLinuxNote",
+    // Whether the tray icon animates while an agent works or waits.
+    TRAY_AGENT_ANIMATION => "settings.trayAgentAnimation",
+    TRAY_AGENT_ANIMATION_DESC => "settings.trayAgentAnimationDesc",
     CLOSE_BEHAVIOR_ASK => "settings.closeBehaviorAsk",
     CLOSE_BEHAVIOR_TRAY => "settings.closeBehaviorTray",
     CLOSE_BEHAVIOR_QUIT => "settings.closeBehaviorQuit",

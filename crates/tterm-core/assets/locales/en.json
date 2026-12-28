@@ -480,6 +480,8 @@
     "closeBehavior": "When closing the main window",
     "closeBehaviorDesc": "In the background, SSH sessions and port forwarding keep running. Bring the window back from the tray icon (the menu bar on macOS) or by launching tTerm again.",
     "closeBehaviorLinuxNote": "Some Linux desktops, such as GNOME without an AppIndicator extension, do not show tray icons.",
+    "trayAgentAnimation": "Show agent animation in the tray icon",
+    "trayAgentAnimationDesc": "The tray crab types while an AI agent works and waves when one is waiting for you.",
     "closeBehaviorAsk": "Ask every time",
     "closeBehaviorTray": "Run in background",
     "closeBehaviorQuit": "Quit tTerm",

@@ -9575,6 +9575,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
+ "tiny-skia",
  "tokio",
  "tray-icon",
  "tree-sitter-containerfile",

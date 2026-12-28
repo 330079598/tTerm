@@ -2,8 +2,9 @@
 // crab whose body is a terminal window with its `>_` prompt cut out, on a pale
 // tile, is the app icon. It comes in three drawings, picked by the size it is
 // rendered at, because the details of the full one turn to noise in a tray or
-// a taskbar. The tray icons are the small drawing alone, with no tile, so the
-// menu bar or taskbar shows through around and inside it. The mascot, a hermit crab whose shell is a terminal window, is
+// a taskbar. The tray icon is not drawn here: the app rasterises the logo crab
+// in tterm-ui at runtime, frame by frame, so it can animate. The mascot, a
+// hermit crab whose shell is a terminal window, is
 // the large picture in the README, where its detail has room. The mascot is
 // wrapped in a sticker filter that roughens the ink lines and adds the white
 // border and drop shadow. The filter needs a Chromium-class renderer: resvg,
@@ -208,44 +209,6 @@ function fitTile(drawing, fill) {
   const [left, top, right, bottom] = box
   const scale = (fill / (right - left)).toFixed(4)
   return `translate(512 512) scale(${scale}) translate(${-(left + right) / 2} ${-(top + bottom) / 2})`
-}
-
-/**
- * The tray icons: the small crab alone on a transparent canvas, keyed by the
- * file each is written to.
- *
- * macOS draws a menu bar extra as a template, from its alpha alone, tinting it
- * to suit a light or dark menu bar, so its ink does not matter. The canvas is
- * 36 px tall, 18 pt on the 2x scale the app loads it at, and as wide as the
- * crab. Windows paints the icon as it is, so it has a dark crab for a light
- * taskbar and a white one for a dark taskbar, each at the 32 px Windows scales
- * down from.
- */
-export const TRAY_ICONS = {
-  "tray-macos.png": { ink: "#000000", width: 52, height: 36 },
-  "tray-windows-light.png": { ink: LOGO_INK, width: 32, height: 32 },
-  "tray-windows-dark.png": { ink: "#ffffff", width: 32, height: 32 },
-}
-
-/** The clear margin, in px, a tray icon keeps around the crab for its antialiased edge. */
-const TRAY_MARGIN = 1
-
-/** The tray icon written to `file`, at its own pixel size, as large as its canvas allows. */
-export function trayIcon(file) {
-  const { ink, width, height } = TRAY_ICONS[file]
-  const [left, top, right, bottom] = DRAWINGS.small.box
-  const scale = Math.min(
-    (width - 2 * TRAY_MARGIN) / (right - left),
-    (height - 2 * TRAY_MARGIN) / (bottom - top)
-  )
-  const viewWidth = width / scale
-  const viewHeight = height / scale
-  const x = (left + right - viewWidth) / 2
-  const y = (top + bottom - viewHeight) / 2
-  const viewBox = [x, y, viewWidth, viewHeight].map((value) => value.toFixed(2)).join(" ")
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${width}" height="${height}">${crab("small", ink)}
-</svg>
-`
 }
 
 /** Which logo drawing an icon rendered at `size` px uses. */

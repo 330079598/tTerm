@@ -3,8 +3,7 @@
 // app-icon.svg and app-icon.png, the mascot as mascot.svg and mascot.png (the
 // README), and the bundle icons in crates/tterm-gpui/resources/icons. Each
 // bundle size is rendered from the logo drawing art.mjs picks for it, so the
-// small sizes get the simplified crab rather than a scaled-down full one. The
-// tray icons, the crab with no tile, go to the same folder.
+// small sizes get the simplified crab rather than a scaled-down full one.
 //
 //   node scripts/app-icon/build.mjs
 //
@@ -26,7 +25,7 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { appIcon, logoDrawing, macIcon, mascotIcon, TRAY_ICONS, trayIcon } from "./art.mjs"
+import { appIcon, logoDrawing, macIcon, mascotIcon } from "./art.mjs"
 import { packIcns } from "./icns.mjs"
 import { packIco } from "./ico.mjs"
 import { cropTopLeft } from "./png.mjs"
@@ -122,7 +121,7 @@ function fitSvg(svg, size) {
   return svg.replace(viewport, `width="${size}" height="${size}"`)
 }
 
-function renderPng(browser, svgPath, pngPath, workDir, width = 1024, height = width) {
+function renderPng(browser, svgPath, pngPath, workDir, size = 1024) {
   execFileSync(
     browser,
     [
@@ -147,7 +146,7 @@ function renderPng(browser, svgPath, pngPath, workDir, width = 1024, height = wi
   ) {
     throw new Error(`${browser} did not render ${pngPath} at ${WINDOW.width}x${WINDOW.height}.`)
   }
-  return cropTopLeft(shot, width, height)
+  return cropTopLeft(shot, size, size)
 }
 
 function writeSvg(workDir, name, svg, size) {
@@ -195,14 +194,6 @@ function build(workDir) {
     join(ICONS_DIR, MAC_FILE),
     packIcns(MAC_ICNS_BLOCKS.map(({ type, size }) => ({ type, data: macRendered.get(size) })))
   )
-
-  // The tray icons are drawn at their own pixel size already.
-  for (const [file, { width, height }] of Object.entries(TRAY_ICONS)) {
-    const svgPath = join(workDir, file.replace(/\.png$/, ".svg"))
-    writeFileSync(svgPath, trayIcon(file))
-    const png = renderPng(browser, svgPath, join(workDir, file), workDir, width, height)
-    writeFileSync(join(ICONS_DIR, file), png)
-  }
 
   writeFileSync(join(ROOT, "app-icon.svg"), appIcon(logoDrawing(ROOT_ICON_SIZE)))
   writeFileSync(join(ROOT, "app-icon.png"), appRendered.get(ROOT_ICON_SIZE))

@@ -15,6 +15,7 @@ pub(super) fn flags(config: &mut AppConfig, input: &Value) {
         theme_follow_system,
         restore_terminal_content,
         resume_agent_sessions,
+        tray_agent_animation,
         show_jump_host_connection_info,
         sftp_paste_upload_enabled,
         prompt_unlock_vault_on_startup,

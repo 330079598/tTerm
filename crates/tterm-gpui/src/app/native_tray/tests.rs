@@ -69,13 +69,7 @@ fn a_queued_removal_clears_presence_before_the_host_applies_it() {
     // The state a successful `Present` apply leaves behind. Applying one
     // here would create an `NSStatusItem`, which needs the running event
     // loop a unit test does not have.
-    host.shared.present.store(true, Ordering::SeqCst);
-    #[cfg(target_os = "linux")]
-    assert!(
-        !handle.is_present(),
-        "Linux cannot prove a StatusNotifier watcher exists"
-    );
-    #[cfg(not(target_os = "linux"))]
+    host.shared.presence.set(true);
     assert!(handle.is_present());
     handle.remove().expect("the host is running");
     assert!(!handle.is_present());
@@ -85,7 +79,7 @@ fn a_queued_removal_clears_presence_before_the_host_applies_it() {
 #[test]
 fn a_present_after_a_removal_is_queued_again() {
     let (handle, mut host) = channel(actions());
-    host.shared.present.store(true, Ordering::SeqCst);
+    host.shared.presence.set(true);
     handle.remove().expect("the host is running");
     handle
         .present(TrayModel {
@@ -329,7 +323,6 @@ fn the_native_menu_builds_every_row_and_keeps_tunnel_checks() {
     ));
 }
 
-#[cfg(not(target_os = "linux"))]
 #[test]
 fn the_attention_dot_sits_in_the_top_right_corner_apart_from_the_icon() {
     let blue = [0, 0, 255, 255];
@@ -345,37 +338,59 @@ fn the_attention_dot_sits_in_the_top_right_corner_apart_from_the_icon() {
     assert_eq!(pixel(4, 28), blue);
 }
 
-#[cfg(not(target_os = "linux"))]
 #[test]
 fn the_tray_artwork_is_the_crab_on_a_clear_background() {
-    let image = image::load_from_memory_with_format(icon::artwork(), image::ImageFormat::Png)
-        .expect("the embedded artwork decodes")
-        .into_rgba8();
-    let (width, height) = image.dimensions();
+    use tterm_ui::components::logo_crab::logo_crab_rest;
+
+    let still = logo_crab_rest(animation::PUPILS);
+    let pixels = icon::rgba(&still, false).expect("the crab rasterises");
+    let (width, height, _) = icon::SIZE;
     // The menu bar template is 18 pt tall at 2x and as wide as the crab; the
-    // Windows crab is the square 32 px icon Windows scales down from.
+    // Windows and Linux crab is the square 32 px icon their trays scale down
+    // from.
     #[cfg(target_os = "macos")]
-    assert_eq!((width, height), (52, 36));
-    #[cfg(windows)]
+    assert_eq!((width, height), (54, 36));
+    #[cfg(not(target_os = "macos"))]
     assert_eq!((width, height), (32, 32));
+    assert_eq!(pixels.len(), (width * height * 4) as usize);
+    let alpha = |x: u32, y: u32| pixels[((y * width + x) * 4 + 3) as usize];
     for (x, y) in [
         (0, 0),
         (width - 1, 0),
         (0, height - 1),
         (width - 1, height - 1),
     ] {
-        assert_eq!(
-            image.get_pixel(x, y)[3],
-            0,
-            "corner ({x}, {y}) is not clear"
-        );
+        assert_eq!(alpha(x, y), 0, "corner ({x}, {y}) is not clear");
     }
-    let solid = image.pixels().filter(|pixel| pixel[3] == 255).count();
+    // The fully covered pixels are the crab and its outline, in their ink,
+    // unpremultiplied. Where the crab's soft edge lies over its outline the two
+    // blend, so a pixel may sit anywhere between the two inks.
+    let ink = icon::ink();
+    let outline = ink.outline.unwrap_or(ink.fill);
+    let solid: Vec<&[u8; 4]> = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| pixel[3] == 255)
+        .collect();
     assert!(
-        solid > (width * height / 4) as usize,
-        "only {solid} solid pixels"
+        solid.len() > (width * height / 5) as usize,
+        "only {} solid pixels",
+        solid.len()
     );
-    assert!(icon::icon(true).is_ok() && icon::icon(false).is_ok());
+    assert!(solid.iter().all(|pixel| {
+        (0..3).all(|channel| {
+            let (fill, edge) = (ink.fill[channel], outline[channel]);
+            (fill.min(edge)..=fill.max(edge)).contains(&pixel[channel])
+        })
+    }));
+    assert!(
+        solid
+            .iter()
+            .any(|pixel| [pixel[0], pixel[1], pixel[2]] == ink.fill),
+        "the crab's own colour is missing"
+    );
+    assert!(icon::icon(&still, true).is_ok() && icon::icon(&still, false).is_ok());
 }
 
 #[test]
@@ -416,6 +431,35 @@ fn set_attention_toggles_the_installed_icon_state_without_recreating_the_tray() 
 }
 
 #[test]
+fn the_host_wakes_for_agent_activity_and_draws_no_frames_without_an_icon() {
+    let (handle, mut host) = channel(actions());
+    handle
+        .set_agent_activity(Some(AgentActivity::Processing))
+        .expect("the host is running");
+    let Wake::Command(command) = block_on(host.wait(|_| std::future::ready(()))) else {
+        panic!("the queued activity did not wake the host");
+    };
+    assert!(matches!(
+        command,
+        HostCommand::SetAgentActivity(Some(AgentActivity::Processing))
+    ));
+    host.apply(command);
+    assert_eq!(host.frame_delay(), None, "no icon is installed to animate");
+    handle.set_animated(false).expect("the host is running");
+    let Wake::Command(command) = block_on(host.wait(|_| std::future::ready(()))) else {
+        panic!("the queued setting did not wake the host");
+    };
+    assert!(matches!(command, HostCommand::SetAnimated(false)));
+    host.apply(command);
+    assert!(handle.take_error().is_none());
+    drop(handle);
+    assert!(matches!(
+        block_on(host.wait(|_| std::future::ready(()))),
+        Wake::Closed
+    ));
+}
+
+#[test]
 fn set_attention_does_not_queue_the_same_state_twice() {
     let (handle, mut host) = channel(actions());
     handle.set_attention(true).expect("the host is running");
@@ -450,19 +494,15 @@ fn the_handle_injects_directly_as_the_platform_tray() {
     ));
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn linux_applies_present_without_creating_an_icon_or_reporting_presence() {
-    let (handle, mut host) = channel(actions());
-    handle
-        .present(TrayModel {
-            entries: tray_model(),
-        })
-        .expect("the host is running");
-    let command = block_on(host.recv()).expect("a queued command");
-    host.apply(command);
-    assert!(host.icon.is_none());
-    assert!(!handle.is_present());
-    host.shared.present.store(true, Ordering::SeqCst);
-    assert!(!handle.is_present());
+fn a_removal_queued_while_a_panel_check_runs_outlives_its_answer() {
+    // Linux confirms the icon from a worker thread after the host created it.
+    let (handle, host) = channel(actions());
+    let started = host.shared.presence.generation();
+    handle.remove().expect("the host is running");
+    host.shared.presence.confirm(started, true);
+    assert!(
+        !handle.is_present(),
+        "a late panel check must not bring back an icon that is being removed"
+    );
 }

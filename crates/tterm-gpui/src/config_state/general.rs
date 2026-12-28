@@ -187,6 +187,7 @@ fn general_fields_changed(before: &AppConfig, after: &AppConfig) -> bool {
         || before.zmodem_auto_detect_enabled != after.zmodem_auto_detect_enabled
         || before.zmodem_download_directory != after.zmodem_download_directory
         || before.background_throttling != after.background_throttling
+        || before.tray_agent_animation != after.tray_agent_animation
 }
 
 /// Saves the transfer direction preference the user picked, coalescing a

@@ -3,7 +3,10 @@
 //! The platform rules where an icon may live decide the shape of this module.
 //! macOS needs a running `NSApplication` on the main thread before an
 //! `NSStatusItem` exists, and Windows needs a running message loop; creating
-//! one earlier is what makes fullscreen apps misbehave. No caller therefore
+//! one earlier is what makes fullscreen apps misbehave. Linux registers a
+//! StatusNotifierItem over D-Bus, which only shows where a panel hosts such
+//! icons, so there the icon counts as present only once one does. No caller
+//! therefore
 //! touches the native icon directly. [`TrayHandle`] can be cloned into any
 //! thread and only queues [`HostCommand`] values, while the [`TrayHost`] that
 //! owns the icon stays on the application thread, where the caller drives it
@@ -14,18 +17,24 @@
 //! process, so the handlers installed by [`channel`] read the newest actions
 //! queue from a process-wide slot instead of capturing one.
 
+mod animation;
 mod icon;
 mod menu;
+mod presence;
+mod raster;
 #[cfg(test)]
 mod tests;
 
+use std::future::{Future, poll_fn};
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
+use std::task::Poll;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-#[cfg(not(target_os = "linux"))]
-use tray_icon::TrayIconBuilder;
 use tray_icon::menu::MenuEvent;
-use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
+use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tterm_core::workspace::tab_attention::AgentActivity;
 use tterm_platform::tray::{Tray, TrayModel};
 
 /// The action a left click sends; it is the id the client's tray policy
@@ -51,15 +60,31 @@ pub enum HostCommand {
     /// Redraws the installed icon, because the colour of the taskbar behind it
     /// may have changed.
     RefreshIcon,
+    /// Makes the crab type or wave for what the agents across every tab are
+    /// doing, or rest when none is busy.
+    SetAgentActivity(Option<AgentActivity>),
+    /// Turns the crab's agent animation on or off, as the user's setting asks.
+    SetAnimated(bool),
     /// Runs a closure on the application thread.
     Dispatch(Box<dyn FnOnce() + Send>),
+}
+
+/// What [`TrayHost::wait`] woke up for.
+pub enum Wake {
+    /// A command for [`TrayHost::apply`].
+    Command(HostCommand),
+    /// The animation's next frame is due; see [`TrayHost::advance`].
+    Frame,
+    /// Every handle is gone, so no command will arrive again.
+    Closed,
 }
 
 /// What the handle can report without waiting for the application thread.
 #[derive(Default)]
 struct Shared {
-    /// Whether the last applied `Present` succeeded and no removal is pending.
-    present: AtomicBool,
+    /// Whether the last applied `Present` put an icon where the user sees it
+    /// and no removal is pending.
+    presence: presence::Presence,
     /// Whether the icon should show the red attention dot.
     attention: AtomicBool,
     /// The last failure the application thread could not return to a caller.
@@ -106,6 +131,7 @@ pub fn channel(actions: UnboundedSender<String>) -> (TrayHandle, TrayHost) {
             icon: None,
             tooltip: None,
             attention: false,
+            animation: animation::TrayAnimation::new(Instant::now()),
         },
     )
 }
@@ -154,6 +180,17 @@ impl TrayHandle {
         self.send(HostCommand::RefreshIcon)
     }
 
+    /// Queues what the agents across every tab are doing, which the crab
+    /// types or waves for.
+    pub fn set_agent_activity(&self, activity: Option<AgentActivity>) -> Result<(), String> {
+        self.send(HostCommand::SetAgentActivity(activity))
+    }
+
+    /// Queues whether the crab may animate at all.
+    pub fn set_animated(&self, animated: bool) -> Result<(), String> {
+        self.send(HostCommand::SetAnimated(animated))
+    }
+
     /// Whether the next applied icon shows the red attention dot.
     pub fn attention(&self) -> bool {
         self.shared.attention.load(Ordering::SeqCst)
@@ -194,24 +231,12 @@ impl Tray for TrayHandle {
     fn remove(&self) -> Result<(), String> {
         // Clearing first makes the GUI minimize as soon as removal is queued,
         // even before the host applies it.
-        self.shared.present.swap(false, Ordering::SeqCst);
+        self.shared.presence.set(false);
         self.send(HostCommand::Remove)
     }
 
     fn is_present(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        {
-            // tray-icon's Linux backend only shows an icon when a
-            // StatusNotifier watcher owns the bus name. Nothing here can
-            // prove that watcher exists, so reporting an icon as present
-            // would let the window hide with no way back. Linux therefore
-            // always follows the minimize path.
-            false
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            self.shared.present.load(Ordering::SeqCst)
-        }
+        self.shared.presence.is_present()
     }
 
     fn set_tooltip(&self, text: String) -> Result<(), String> {
@@ -229,12 +254,53 @@ pub struct TrayHost {
     tooltip: Option<String>,
     /// Whether the installed icon shows the red attention dot.
     attention: bool,
+    /// Which frame of the crab the icon shows.
+    animation: animation::TrayAnimation,
 }
 
 impl TrayHost {
     /// Waits for the next command to apply.
     pub async fn recv(&mut self) -> Option<HostCommand> {
         self.commands.recv().await
+    }
+
+    /// Waits for the next command or, while the crab animates, for its next
+    /// frame, whichever comes first. `timer` returns a future that completes
+    /// after the delay it is given, on the executor that drives the host.
+    pub async fn wait<F>(&mut self, timer: impl FnOnce(Duration) -> F) -> Wake
+    where
+        F: Future<Output = ()>,
+    {
+        let mut frame = self.frame_delay().map(|delay| Box::pin(timer(delay)));
+        // Receiving is cancel safe, so a frame that wins the race loses no
+        // command.
+        let mut command = pin!(self.recv());
+        poll_fn(|context| {
+            if let Poll::Ready(command) = command.as_mut().poll(context) {
+                return Poll::Ready(command.map_or(Wake::Closed, Wake::Command));
+            }
+            let frame_due = frame
+                .as_mut()
+                .is_some_and(|frame| frame.as_mut().poll(context).is_ready());
+            if frame_due {
+                Poll::Ready(Wake::Frame)
+            } else {
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
+    /// How long until the animation's next frame, or `None` while the crab is
+    /// still or no icon is installed to show it.
+    pub fn frame_delay(&self) -> Option<Duration> {
+        self.icon.as_ref()?;
+        self.animation.next_frame(Instant::now())
+    }
+
+    /// Draws the frame the animation is on now.
+    pub fn advance(&self) {
+        self.refresh_icon();
     }
 
     /// Applies one command on the calling thread, which must be the
@@ -246,8 +312,27 @@ impl TrayHost {
             HostCommand::SetTooltip(text) => self.set_tooltip(text),
             HostCommand::SetAttention(attention) => self.set_attention(attention),
             HostCommand::RefreshIcon => self.refresh_icon(),
+            HostCommand::SetAgentActivity(activity) => self.set_agent_activity(activity),
+            HostCommand::SetAnimated(animated) => self.set_animated(animated),
             HostCommand::Dispatch(task) => task(),
         }
+    }
+
+    fn set_agent_activity(&mut self, activity: Option<AgentActivity>) {
+        if self.animation.set_activity(activity, Instant::now()) {
+            self.refresh_icon();
+        }
+    }
+
+    fn set_animated(&mut self, animated: bool) {
+        if self.animation.set_enabled(animated, Instant::now()) {
+            self.refresh_icon();
+        }
+    }
+
+    /// The artwork for the frame the animation is on now.
+    fn artwork(&self) -> Result<tray_icon::Icon, String> {
+        icon::icon(&self.animation.still(Instant::now()), self.attention)
     }
 
     fn present(&mut self, model: TrayModel) {
@@ -255,38 +340,55 @@ impl TrayHost {
             Ok(menu) => menu,
             Err(error) => return self.shared.record_error(error),
         };
-        #[cfg(target_os = "linux")]
-        {
-            // Build the same menu so menu policy stays identical everywhere,
-            // but never create the native icon: without a proven
-            // StatusNotifier watcher it would not appear, and presence would
-            // be a lie that hides the window unreachably.
-            let _ = menu;
-            self.shared.present.store(false, Ordering::SeqCst);
+        if let Some(icon) = self.icon.as_ref() {
+            // Replacing the menu keeps the installed icon, and with it the
+            // placement the user gave it.
+            icon.set_menu(Some(Box::new(menu)));
+        } else {
+            match self.create(menu) {
+                Ok(icon) => self.icon = Some(icon),
+                Err(error) => return self.shared.record_error(error),
+            }
         }
         #[cfg(not(target_os = "linux"))]
-        {
-            if let Some(icon) = self.icon.as_ref() {
-                // Replacing the menu keeps the installed icon, and with it the
-                // placement the user gave it.
-                icon.set_menu(Some(Box::new(menu)));
-            } else {
-                match self.create(menu) {
-                    Ok(icon) => self.icon = Some(icon),
-                    Err(error) => return self.shared.record_error(error),
-                }
-            }
-            self.shared.present.store(true, Ordering::SeqCst);
+        self.shared.presence.set(true);
+        #[cfg(target_os = "linux")]
+        self.confirm_panel();
+    }
+
+    /// Reports the icon as present once a panel is known to draw it.
+    ///
+    /// tray-icon's Linux backend registers the icon whether or not any panel
+    /// hosts StatusNotifier icons, and GNOME without an AppIndicator extension
+    /// has none. The check is a D-Bus round trip, so it runs on a worker
+    /// thread and answers for the presence it started from.
+    #[cfg(target_os = "linux")]
+    fn confirm_panel(&self) {
+        let shared = Arc::clone(&self.shared);
+        let started = shared.presence.generation();
+        let spawned = std::thread::Builder::new()
+            .name("tray-panel-check".to_string())
+            .spawn(
+                move || match tterm_platform::native::status_notifier::host_available_blocking() {
+                    Ok(shown) => shared.presence.confirm(started, shown),
+                    Err(error) => {
+                        shared.presence.confirm(started, false);
+                        shared.record_error(error);
+                    }
+                },
+            );
+        if let Err(error) = spawned {
+            self.shared
+                .record_error(format!("Failed to look for a tray panel: {error}"));
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
     fn create(&self, menu: tray_icon::menu::Menu) -> Result<TrayIcon, String> {
-        let artwork = icon::icon(self.attention)?;
+        let artwork = self.artwork()?;
         // The menu bar tints a template to suit itself, light or dark.
         #[cfg(target_os = "macos")]
         let builder = TrayIconBuilder::new().with_icon_templated(artwork);
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         let builder = TrayIconBuilder::new().with_icon(artwork);
         let mut builder = builder
             .with_menu(Box::new(menu))
@@ -305,7 +407,7 @@ impl TrayHost {
     fn remove(&mut self) {
         // Dropping the icon is what removes it from the system tray.
         self.icon = None;
-        self.shared.present.swap(false, Ordering::SeqCst);
+        self.shared.presence.set(false);
     }
 
     fn set_tooltip(&mut self, text: String) {
@@ -326,27 +428,22 @@ impl TrayHost {
         self.refresh_icon();
     }
 
-    /// Draws the installed icon again from the current artwork and attention
-    /// state, keeping the tray and its place.
+    /// Draws the installed icon again from the current frame, ink and
+    /// attention state, keeping the tray and its place.
     fn refresh_icon(&self) {
-        // Linux never installs an icon (see `present`), so it has no artwork
-        // to swap and the artwork module is not compiled there either.
-        #[cfg(not(target_os = "linux"))]
-        {
-            let Some(icon) = self.icon.as_ref() else {
-                return;
-            };
-            match icon::icon(self.attention).and_then(|artwork| {
-                // A plain `set_icon` would drop the template flag on macOS.
-                #[cfg(target_os = "macos")]
-                let shown = icon.set_icon_templated(Some(artwork));
-                #[cfg(windows)]
-                let shown = icon.set_icon(Some(artwork));
-                shown.map_err(|error| format!("Failed to update the tray icon: {error}"))
-            }) {
-                Ok(()) => {}
-                Err(error) => self.shared.record_error(error),
-            }
+        let Some(icon) = self.icon.as_ref() else {
+            return;
+        };
+        let shown = self.artwork().and_then(|artwork| {
+            // A plain `set_icon` would drop the template flag on macOS.
+            #[cfg(target_os = "macos")]
+            let shown = icon.set_icon_templated(Some(artwork));
+            #[cfg(not(target_os = "macos"))]
+            let shown = icon.set_icon(Some(artwork));
+            shown.map_err(|error| format!("Failed to update the tray icon: {error}"))
+        });
+        if let Err(error) = shown {
+            self.shared.record_error(error);
         }
     }
 }
@@ -356,7 +453,7 @@ impl Drop for TrayHost {
         // The icon lives exactly as long as the host that created it, so the
         // drop removes it from the system tray.
         self.icon = None;
-        self.shared.present.swap(false, Ordering::SeqCst);
+        self.shared.presence.set(false);
     }
 }
 

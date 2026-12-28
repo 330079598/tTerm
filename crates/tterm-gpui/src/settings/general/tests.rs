@@ -89,7 +89,7 @@ fn show(cx: &mut TestAppContext, setting: Entity<GeneralSetting>) -> &mut Visual
     let (_, visual) = cx.add_window_view(|_, _| Probe { setting });
     // The page gained rows since the first tests, so the window has to be tall
     // enough for a click on a lower control to land inside its bounds.
-    visual.simulate_resize(gpui_kit::size(gpui_kit::px(900.0), gpui_kit::px(1_600.0)));
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(900.0), gpui_kit::px(1_800.0)));
     visual
 }
 
@@ -326,6 +326,26 @@ fn the_sftp_and_startup_controls_each_write_their_own_field(cx: &mut TestAppCont
     );
     assert_eq!(edits[5].restore_terminal_content, Some(false));
     assert_eq!(edits[6].resume_agent_sessions, Some(false));
+}
+
+#[gpui_kit::test]
+fn the_tray_animation_switch_saves_its_own_field(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(
+        cx,
+        english_config(),
+        recording_general_writer(Arc::clone(&writes)),
+    );
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    visual.update(|_, cx| assert!(setting.read(cx).values(cx).tray_agent_animation));
+
+    click_and_wait(visual, &setting, TRAY_ANIMATION_SWITCH_ID);
+
+    visual.update(|_, cx| assert!(!setting.read(cx).values(cx).tray_agent_animation));
+    let edits = writes.lock().expect("general writes");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].tray_agent_animation, Some(false));
 }
 
 #[gpui_kit::test]

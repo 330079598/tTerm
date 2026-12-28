@@ -76,6 +76,8 @@ pub struct GeneralSettingsEdit {
     pub zmodem_download_directory: Option<String>,
     /// What a hidden window does: `"throttle"`, `"disabled"` or `"suspend"`.
     pub background_throttling: Option<String>,
+    /// Whether the tray icon animates while an agent works or waits.
+    pub tray_agent_animation: Option<bool>,
 }
 
 impl GeneralSettingsEdit {
@@ -142,6 +144,9 @@ impl GeneralSettingsEdit {
         }
         if let Some(throttling) = self.background_throttling.as_deref() {
             config.background_throttling = normalize_background_throttling(throttling).to_owned();
+        }
+        if let Some(animated) = self.tray_agent_animation {
+            config.tray_agent_animation = animated;
         }
         Ok(())
     }
@@ -240,6 +245,9 @@ impl GeneralSettingsEdit {
                 "background_throttling",
                 normalize_background_throttling(throttling),
             )?;
+        }
+        if let Some(animated) = self.tray_agent_animation {
+            insert(fields, "tray_agent_animation", &animated)?;
         }
         Ok(())
     }
@@ -438,6 +446,7 @@ mod tests {
                 zmodem_auto_detect_enabled: Some(false),
                 zmodem_download_directory: Some("  /tmp/zmodem  ".to_string()),
                 background_throttling: Some("suspend".to_string()),
+                tray_agent_animation: Some(false),
             },
         )
         .expect("general save");
@@ -446,6 +455,7 @@ mod tests {
         let fields: Fields = serde_json::from_str(&saved).expect("parse config fields");
         assert_eq!(fields["future"].get(), raw);
         let reloaded = crate::config::load_config_at(&path).expect("reload config");
+        assert!(!reloaded.tray_agent_animation);
         assert_eq!(reloaded.language, "en");
         assert_eq!(reloaded.startup_session_restore_mode, "active");
         assert!(!reloaded.restore_terminal_content);

@@ -11,6 +11,8 @@
 //! the icon is still installed when it runs, and Windows reaches the native
 //! window through GPUI's own handle instead of looking it up by title.
 
+mod tray_motion;
+
 use std::sync::Arc;
 
 use gpui_kit::{AnyWindowHandle, App, Entity, FocusHandle, WeakFocusHandle, Window};
@@ -156,23 +158,15 @@ pub(in crate::app::window) fn install(
 ) {
     let ProductionBridge {
         window_commands,
-        mut tray_host,
+        tray_host,
         mut tray_actions,
         tray,
     } = bridge;
     install_window_commands(cx, handle, root.clone(), Arc::clone(&tray), window_commands);
     #[cfg(windows)]
     redraw_tray_on_appearance_change(cx, handle, Arc::clone(&tray));
-
-    cx.spawn(async move |_| {
-        while let Some(command) = tray_host.recv().await {
-            tray_host.apply(command);
-            if let Some(error) = tray.take_error() {
-                eprintln!("tterm-gpui: failed to apply a tray command: {error}");
-            }
-        }
-    })
-    .detach();
+    tray_motion::feed_agent_activity(cx, &root, &tray);
+    tray_motion::drive_tray_host(cx, tray_host, tray);
 
     let services = root.read(cx).factory.sessions.services();
     cx.spawn(async move |_| {

@@ -471,6 +471,8 @@
     "closeBehavior": "关闭主窗口时",
     "closeBehaviorDesc": "在后台运行时，SSH 会话和端口转发会保持连接。可通过系统托盘图标（macOS 为菜单栏图标）或再次启动 tTerm 恢复窗口。",
     "closeBehaviorLinuxNote": "部分 Linux 桌面（如未安装 AppIndicator 扩展的 GNOME）不显示托盘图标。",
+    "trayAgentAnimation": "托盘图标显示 agent 动画",
+    "trayAgentAnimationDesc": "AI agent 工作时托盘中的小螃蟹会打字，等待你回复时会招手。",
     "closeBehaviorAsk": "每次询问",
     "closeBehaviorTray": "最小化到托盘",
     "closeBehaviorQuit": "退出 tTerm",

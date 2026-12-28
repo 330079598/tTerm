@@ -76,6 +76,11 @@ const NATIVE_ONLY: &[(&str, TranslationKey, Option<TranslationKey>)] = &[
         Some(keys::general::RESUME_AGENT_SESSIONS_DESC),
     ),
     (
+        GENERAL_PAGE_VALUE,
+        keys::general::TRAY_AGENT_ANIMATION,
+        Some(keys::general::TRAY_AGENT_ANIMATION_DESC),
+    ),
+    (
         DATA_MIGRATION_PAGE_VALUE,
         keys::DATA_MIGRATION_SYNC_CATEGORY_COLLAPSED_TABS,
         Some(keys::DATA_MIGRATION_SYNC_COLLAPSED_SCOPE),
@@ -354,6 +359,20 @@ mod tests {
                 .any(|item| item.title == title),
             "a platform without the row must not list it"
         );
+    }
+
+    #[test]
+    fn the_tray_animation_switch_is_searchable_on_every_platform() {
+        use tterm_core::i18n::language::Language;
+
+        let locale = Locale::new(Language::En);
+        let title = text(&locale, keys::general::TRAY_AGENT_ANIMATION);
+        let listed = |macos, windows| {
+            items_on_platform(&locale, macos, windows)
+                .iter()
+                .any(|item| item.title == title)
+        };
+        assert!(listed(true, false) && listed(false, true) && listed(false, false));
     }
 
     #[test]

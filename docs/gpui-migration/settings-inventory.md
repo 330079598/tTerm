@@ -304,7 +304,7 @@
 - **迁移卡**：P4-16；SFTP 部分 P4-17；系统集成为 P4-26。
 - **React**：`GeneralSettingsTab.tsx`、`SftpSettingsSection.tsx`、`BandwidthLimitInput.tsx`、`SystemIntegrationSection.tsx`、`useSystemIntegration.ts`。
 - **GPUI 交互**：局部（`8f310b72`、`8d95a94e`、`5b782cb5`、`dd998431`、`222cb2ad`）。`crates/tterm-gpui/src/general_setting/` 已接入语言卡片与即时切换、SFTP 起始目录、粘贴上传、外部编辑器选择/清除、外部上传 ask/auto、并行传输通道 1–16、上传/下载限速（KB/s、MB/s，0 为不限；Enter/失焦提交，单位切换只改显示）、ZMODEM 自动检测与下载目录选择/清除、启动恢复（恢复全部连接、恢复终端内容、续接 AI 会话）、关闭行为 ask/tray/quit、macOS 后台策略 throttle/disabled/suspend 与变更重启提示、系统集成（Shell 命令与文件夹右键菜单开关、状态加载、平台文案与错误重试）与维护区（清除会话数据确认+重启、打开窗口级 `AboutDialog`，第三方许可暂跳过）；每项即时保存或带明确确认，写入期间禁用控件并保持路由，全部控件均已进入设置搜索索引。
-- **双端存储**：`config.json`：`language`、`sftp_*`（含 `sftp_transfer_parallelism`、`sftp_upload_limit_kib`、`sftp_download_limit_kib`）、`zmodem_*`、`startup_session_restore_mode`、`restore_terminal_content`、`resume_agent_sessions`、`close_behavior`、`background_throttling`。GPUI 通过 `config/general_file.rs` 以单字段编辑写入已接入项，保留其他键与未知键；并行数夹取 1–16，限速夹取 0–`MAX_BANDWIDTH_LIMIT_KIB`，存储统一为 KiB/s。保存后由 `config_state/general.rs` 调用 `apply_bandwidth_limits`，启动时由 `window/production.rs` 应用同一组上限，运行中的传输立即采用新值。系统集成走后端命令：`shell_command_status` / `set_shell_command`（带管理员提示文案）、`folder_menu_status` / `set_folder_menu`；“关于”打开独立对话框；清除会话调用后端。
+- **双端存储**：`config.json`：`language`、`sftp_*`（含 `sftp_transfer_parallelism`、`sftp_upload_limit_kib`、`sftp_download_limit_kib`）、`zmodem_*`、`startup_session_restore_mode`、`restore_terminal_content`、`resume_agent_sessions`、`close_behavior`、`background_throttling`、`tray_agent_animation`。GPUI 通过 `config/general_file.rs` 以单字段编辑写入已接入项，保留其他键与未知键；并行数夹取 1–16，限速夹取 0–`MAX_BANDWIDTH_LIMIT_KIB`，存储统一为 KiB/s。保存后由 `config_state/general.rs` 调用 `apply_bandwidth_limits`，启动时由 `window/production.rs` 应用同一组上限，运行中的传输立即采用新值。系统集成走后端命令：`shell_command_status` / `set_shell_command`（带管理员提示文案）、`folder_menu_status` / `set_folder_menu`；“关于”打开独立对话框；清除会话调用后端。
 - **视觉/证据**：待补（React 有该页参照屏 `settings.layout.default`，GPUI 已实现该页但无同状态截图）。
 
 控件与动作：
@@ -313,7 +313,7 @@
 - SFTP：起始目录下拉；粘贴上传开关；并行传输通道 1–16；上传/下载限速（KB/s、MB/s + 数值，0 为不限，失焦/Enter 提交，保存后立即生效）；外部编辑器路径（选择/清除）；外部修改后回传 ask/auto。
 - ZMODEM：自动检测开关；下载目录（只读显示 + 选择）。
 - 启动：恢复全部会话连接；恢复终端内容；重启后续接 AI 会话。
-- 后台：关闭主窗口行为 ask/tray/quit；macOS 的隐藏时后台策略 throttle/disabled/suspend，改动后出现“重启以生效”。
+- 后台：关闭主窗口行为 ask/tray/quit；托盘图标显示 agent 动画开关（三端，GPUI 独有，`tray_agent_animation`，默认开，仅本机不参与同步）；macOS 的隐藏时后台策略 throttle/disabled/suspend，改动后出现“重启以生效”。
 - 系统集成：shell 命令与文件夹菜单两个开关（按后端支持与加载状态出现，失败可重试，文案分 macOS）。
 - 高级：打开开发者工具。
 - 维护：清除会话数据（危险按钮）、关于。
