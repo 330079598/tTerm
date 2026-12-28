@@ -6,7 +6,7 @@ import { join, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { buildUpdaterManifest } from "../../.github/scripts/build-updater-manifest.mjs"
+import { buildUpdaterManifest } from "../../../.github/scripts/build-updater-manifest.mjs"
 import {
   CHANNELS,
   LINUX_DEB_DEPENDS,
@@ -14,7 +14,7 @@ import {
   buildPackagerConfig,
   expectedUpdaterArtifactName,
   resolveTargetTriple,
-} from "../packaging/gpui/packager-config.mjs"
+} from "./packager-config.mjs"
 import {
   collectBundledNotices,
   createTextStore,
@@ -22,8 +22,8 @@ import {
   formatNoticesText,
   normalizeExpression,
   parseCliArgs,
-} from "../packaging/gpui/gen-third-party-notices.mjs"
-import { createRpmPlan, preflightRpm } from "../packaging/gpui/rpm.mjs"
+} from "./gen-third-party-notices.mjs"
+import { createRpmPlan, preflightRpm } from "./rpm.mjs"
 import {
   RELEASE_TARGETS,
   UPDATER_ARTIFACT_SPECS,
@@ -35,9 +35,9 @@ import {
   verifyPlatformArtifacts,
   verifyReleaseAssetNames,
   verifyReleaseArtifacts,
-} from "../packaging/gpui/preflight.mjs"
+} from "./preflight.mjs"
 
-const ROOT = fileURLToPath(new URL("../../", import.meta.url))
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url))
 const PACKAGING_DIR = join(ROOT, "scripts", "packaging", "gpui")
 const STAGE_DIR = join(ROOT, "target", "gpui-packaging-test", "stage")
 const OUT_DIR = join(ROOT, "target", "gpui-packaging-test", "out")

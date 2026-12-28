@@ -49,7 +49,7 @@ Every change must pass these. CI runs them in `.github/workflows/check.yml`,
 with clippy and the Rust tests on Linux, Windows and macOS.
 
 ```bash
-node scripts/tokens/generate.mjs --check && node scripts/check-file-size.mjs && node --test scripts/migration/*.test.mjs scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs
+node scripts/tokens/generate.mjs --check && node scripts/check-file-size.mjs && node --test scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
@@ -80,7 +80,7 @@ split a file that is already too big.
 ## Scripts
 
 ```bash
-node --test scripts/migration/*.test.mjs scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs  # Script, migration, performance and release tooling tests
+node --test scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs  # Script, performance, packaging and release tooling tests
 node scripts/check-file-size.mjs       # File size limits
 node scripts/tokens/generate.mjs --check  # tterm-ui constants match tokens.json
 node scripts/tokens/generate.mjs       # Regenerate them from crates/tterm-ui/tokens.json

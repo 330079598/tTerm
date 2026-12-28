@@ -21,7 +21,7 @@ concurrency:
 jobs:
   # The scripts need Node only: no frontend toolchain, no install step. They
   # generate the GPUI design tokens, enforce the file size limits and test the
-  # migration, performance and release tooling.
+  # performance, packaging, app icon and release tooling.
   scripts:
     runs-on: ubuntu-24.04
     steps:
@@ -42,9 +42,8 @@ jobs:
 
       - name: Test
         run: >-
-          node --test scripts/migration/*.test.mjs scripts/perf/*.test.mjs
-          scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs
-          .github/scripts/*.test.mjs
+          node --test scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs
+          scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs
 
   rust-fmt:
     runs-on: ubuntu-24.04
