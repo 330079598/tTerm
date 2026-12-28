@@ -12,7 +12,7 @@ workspace = true
 [dependencies]
 # The keyboard encoder turns GPUI's `Keystroke` into terminal bytes, so this
 # crate needs the same pinned GPUI facade the view uses. No other GPUI source
-# may be added (decision 007).
+# may be added (see AGENTS.md).
 gpui-kit.workspace = true
 # Terminal modes, grid points and selection kinds come from the model; this
 # crate never keeps terminal state of its own.

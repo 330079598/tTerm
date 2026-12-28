@@ -3,7 +3,7 @@
 ; This is the GPUI counterpart of src-tauri/windows/hooks.nsh. That file cannot
 ; be reused as it is: the identifier, the menu verb, the command name and the
 ; directories are baked into one candidate, while the GPUI packaging also
-; builds the isolated gpui-dev candidate (decision 004, items 4 to 6). Every
+; builds the isolated gpui-dev candidate. Every
 ; value below therefore comes from a define, and the installer template sets
 ; the ones that differ per channel before it includes this file.
 ;
@@ -58,8 +58,7 @@
 
   ; Recreate the single canonical shortcut and point it at the installed
   ; executable. The AppUserModelID must match the one Tauri set through
-  ; SetLnkAppUserModelId, otherwise a pinned taskbar entry stops working
-  ; (decision 004, item 4).
+  ; SetLnkAppUserModelId, otherwise a pinned taskbar entry stops working.
   CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\${MAIN_BINARY_NAME}.exe"
   ApplicationID::Set "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "${APP_IDENTIFIER}"
 

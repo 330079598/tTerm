@@ -11,8 +11,9 @@ workspace = true
 
 [dependencies]
 # The only external source of terminal state: parsing, the grid, scrollback,
-# selection and search all come from the official crate pinned in P0-06. No
-# patch, no fork and no git source may replace it (decision 007).
+# selection and search all come from the official crate pinned in the root
+# Cargo.toml. No patch, no fork and no git source may replace it (see
+# AGENTS.md).
 alacritty_terminal.workspace = true
 # Ground-state framing bulk-finds ESC instead of visiting every byte. The lock
 # file already carries memchr through regex, so this adds no new package.

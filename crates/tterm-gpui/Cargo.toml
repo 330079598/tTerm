@@ -18,7 +18,7 @@ workspace = true
 [dependencies]
 # The pinned facade; GPUI and its platform layer come through its re-exports.
 # Do not add a version here and do not select the `gpui-fast` feature: the
-# workspace pins the source and decision 007 keeps the official GPUI only.
+# workspace pins the source and AGENTS.md keeps the official GPUI only.
 # The remote editor enables the pinned facade's tree-sitter support and full
 # language pack; `tree-sitter` brings JSON with it. The server configuration
 # grammars the pack does not carry are pinned below.

@@ -9,12 +9,12 @@
 //     --stage-dir staging --out-dir packages --out packager.json
 //
 // The AppImage, deb, app, dmg and NSIS output targets cargo-packager 0.11.8
-// and the layout decision 004 pins. The Linux rpm block is metadata for
-// scripts/packaging/gpui/rpm.mjs, which builds the RPM with system rpmbuild
-// because cargo-packager 0.11.8 has no RPM backend. expectedUpdaterArtifactName
-// names the files the same way .github/scripts/build-updater-manifest.mjs
-// matches them, so a packaging job can assert it produced what the updater
-// manifest expects.
+// and the layout scripts/packaging/gpui/README.md describes. The Linux rpm
+// block is metadata for scripts/packaging/gpui/rpm.mjs, which builds the RPM
+// with system rpmbuild because cargo-packager 0.11.8 has no RPM backend.
+// expectedUpdaterArtifactName names the files the same way
+// .github/scripts/build-updater-manifest.mjs matches them, so a packaging job
+// can assert it produced what the updater manifest expects.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"

@@ -4,9 +4,7 @@ This builds an Inno Setup installer for the GPUI client so the app can be
 installed, launched from a shortcut and uninstalled like a shipped product.
 
 It is for local self-testing only. It is **not** the release installer: release
-packaging is [documented here](../gpui/README.md), with the
-packaging decisions recorded in
-[decision 004](../../../docs/decisions/004-packaging.md).
+packaging is [documented here](../gpui/README.md).
 
 ## Prerequisite
 

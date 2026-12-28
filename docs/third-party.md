@@ -3,9 +3,9 @@
 本文件登记从 Alacritty、nyaterm、gpui-kit 等仓库复制进 tTerm 的代码。登记规则如下：
 
 - 每个复制进来的文件在文件头注明来源仓库、来源提交、原路径、许可证与修改说明，并在本表登记。
-- 不得复制 Zed 中 GPL 许可的 crate（`terminal`、`terminal_view`、`editor`、`workspace`、`ui` 等）的代码。终端部分可以阅读 Zed 源码借鉴思路，但不复制，见[决策 008](decisions/008-zed-terminal-reading.md)。
-- 复制进来的代码同样受 AGENTS.md 的大小限制；超限文件在合回 `GPUI` 之前拆分，不加入基线。G1 之前的验证分支可以暂不拆分，见 P0-09。
-- tTerm 使用 MIT 许可，复制进来的 Apache-2.0 文件仍属 Apache-2.0：保留原许可声明，在文件头注明修改，发行包中附带 Apache-2.0 全文与第三方声明（P4-25、P5-02）。
+- 不得复制 Zed 中 GPL 许可的 crate（`terminal`、`terminal_view`、`editor`、`workspace`、`ui` 等）的代码。终端部分可以阅读 Zed 源码借鉴思路，但不复制，规则见 [AGENTS.md](../AGENTS.md) 的 “Dependencies and third-party code”。
+- 复制进来的代码同样受 AGENTS.md 的大小限制；超限文件在合入之前拆分，不加入基线。
+- tTerm 使用 MIT 许可，复制进来的 Apache-2.0 文件仍属 Apache-2.0：保留原许可声明，在文件头注明修改，发行包中附带 Apache-2.0 全文与第三方声明（由 `scripts/packaging/gpui/gen-third-party-notices.mjs` 生成）。
 - 来源仓库有 `NOTICE` 时一并保留其内容。nyaterm 在固定提交上没有 `NOTICE`。
 
 | 本仓库路径                                                  | 来源仓库                          | 来源提交                                   | 来源路径                                                                                                   | 许可证            | 改动说明                                                                                                                                                                                                                                                                                                                                    |

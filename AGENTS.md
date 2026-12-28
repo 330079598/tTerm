@@ -66,8 +66,8 @@ node scripts/perf/gpui-release-frame-budget.mjs
   zero or several tests, when the harness runs in the wrong mode, when one
   measurement is missing or its evidence line is absent or malformed, when the
   500 ms deadline is missed, or when an assertion fails.
-- That measurement is not desktop acceptance and not a G2 pass
-  ([decision 020](docs/decisions/020-independent-frame-and-throughput-measurements.md)).
+- A pass only says the terminal pipeline keeps up under that load; it does not
+  replace using the app on a real desktop.
   When running it, reach green by fixing the cause, not by touching the load,
   the pacing, the sampling window, the 16.667 ms p95 budget, the 500 ms
   deadline or the 30 MiB total. If the numbers miss, stop and report the
@@ -125,6 +125,22 @@ separate commit.
   tested without a window.
 - Each crate's `lib.rs` wires its modules together and must not hold domain
   logic.
+
+## Dependencies and third-party code
+
+- GPUI comes only through the `gpui-kit` version pinned in the root
+  `Cargo.toml`, and terminal state only from the official `alacritty_terminal`
+  crate. Both come from crates.io: no git dependency, no fork, no personal
+  branch, and no `gpui-fast` feature, which is an unofficial GPUI variant.
+  Individually maintained forks tend to go unmaintained, which is why.
+- If GPUI needs a fix, replace the same version's source through
+  `[patch.crates-io]` instead of forking Zed.
+- Zed's terminal crates are GPL-3.0-or-later and tTerm is MIT. You may read
+  them for ideas, but never copy their code, comments, tests or private
+  identifiers, and don't translate them function by function. Never add a GPL
+  dependency.
+- Code copied from Alacritty or another permissively licensed project keeps
+  its license header and is listed in `docs/third-party.md`.
 
 ## Rust conventions
 

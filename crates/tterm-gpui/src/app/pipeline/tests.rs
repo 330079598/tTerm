@@ -635,7 +635,7 @@ fn thirty_hidden_sessions_parse_without_waking_the_foreground() {
 // This test times wall-clock frames while 30 parsers saturate the machine, so
 // it needs the machine to itself. In the default parallel suite the remaining
 // tests compete for the cores those parsers occupy and the result describes
-// the scheduler rather than 30 background sessions (W0-05, decision 019).
+// the scheduler rather than 30 background sessions.
 // The release gate runs it alone on an otherwise idle machine; see
 // scripts/perf/gpui-release-frame-budget.mjs.
 #[ignore = "measures wall-clock frames under 30 background parsers; run it through the release gate"]
