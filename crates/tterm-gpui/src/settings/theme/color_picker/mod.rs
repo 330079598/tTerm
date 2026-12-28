@@ -1,11 +1,12 @@
 //! The theme editor's colour input: a compact row and its picker panel.
 //!
 //! The row shows a swatch, the localized label and token name, the hex
-//! readout and an editable token field. Opening the picker adds hue,
-//! saturation and lightness sliders, a `#rrggbb` field, the theme's own
-//! colours as suggestions and a readable-text badge. Every edit commits as it
-//! happens so the editor's live preview follows the draft; Done keeps the
-//! value, while Cancel or Escape puts back the value the picker opened on.
+//! readout and an editable token field. Opening the picker adds the shared
+//! saturation and lightness plane over its hue strip, a `#rrggbb` field, the
+//! theme's own colours as suggestions and a readable-text badge. Every edit
+//! commits as it happens so the editor's live preview follows the draft; Done
+//! keeps the value, while Cancel or Escape puts back the value the picker
+//! opened on.
 //!
 //! The panel is drawn inside the row, absolutely positioned, so the editor
 //! only has to lay the rows out and subscribe to [`ColorChanged`].
@@ -17,6 +18,7 @@ use tterm_core::theme::editor_colors::{
     hex_to_hsl_parts, hex_to_hsl_token, hsl_to_hex, is_hsl_value,
 };
 use tterm_terminal::theme::{PaletteText, ThemeColors};
+use tterm_ui::components::hsl_area::{Hsl, clamp};
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
@@ -90,59 +92,14 @@ pub(crate) fn is_hex_color(value: &str) -> bool {
     matches!(digits.len(), 3 | 6) && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Which slider of the picker reported a value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HslPart {
-    Hue,
-    Saturation,
-    Lightness,
-}
-
-impl HslPart {
-    /// The slider's selector. Only one panel is open at a time, so the shared
-    /// ids never collide.
-    pub(crate) fn slider_id(self) -> &'static str {
-        match self {
-            Self::Hue => "theme-editor-hue-slider",
-            Self::Saturation => "theme-editor-saturation-slider",
-            Self::Lightness => "theme-editor-lightness-slider",
-        }
-    }
-
-    /// The highest value the slider offers.
-    pub(crate) fn max(self) -> i32 {
-        if self == Self::Hue { 360 } else { 100 }
-    }
-
-    /// The position this part holds in `parts`, rounded for the slider.
-    pub(crate) fn of(self, parts: HslParts) -> i32 {
-        let value = match self {
-            Self::Hue => parts.h,
-            Self::Saturation => parts.s,
-            Self::Lightness => parts.l,
-        };
-        value.round() as i32
-    }
-
-    /// Stores `value` in `parts`, clamped to this part's range.
-    pub(crate) fn store(self, parts: &mut HslParts, value: i32) {
-        let value = f64::from(value.clamp(0, self.max()));
-        match self {
-            Self::Hue => parts.h = value,
-            Self::Saturation => parts.s = value,
-            Self::Lightness => parts.l = value,
-        }
-    }
-}
-
 /// The strings the row and panel show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ColorPickerLabels {
     /// Names the swatch that opens and closes the picker.
     pub(crate) open: String,
     pub(crate) hue: String,
-    pub(crate) saturation: String,
-    pub(crate) lightness: String,
+    /// Names the plane that picks saturation and lightness together.
+    pub(crate) saturation_lightness: String,
     pub(crate) theme_colors: String,
     pub(crate) text_on_color: String,
     pub(crate) done: String,
@@ -391,10 +348,18 @@ impl ColorPicker {
         cx.notify();
     }
 
-    /// Moves one slider and rebuilds the token from the new position.
-    pub(crate) fn set_hsl_part(&mut self, part: HslPart, value: i32, cx: &mut Context<Self>) {
-        let mut parts = self.hsl;
-        part.store(&mut parts, value);
+    /// Moves the plane's and the hue strip's handles and rebuilds the token
+    /// from the new position.
+    pub(crate) fn set_hsl(&mut self, position: Hsl, cx: &mut Context<Self>) {
+        let [h, s, l] = clamp(position);
+        let parts = HslParts {
+            h: f64::from(h),
+            s: f64::from(s),
+            l: f64::from(l),
+        };
+        if parts == self.hsl {
+            return;
+        }
         let token = self.props.mode.format_hsl(parts);
         self.hsl = parts;
         self.value = token.clone();

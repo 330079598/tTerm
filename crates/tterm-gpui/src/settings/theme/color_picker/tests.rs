@@ -19,8 +19,7 @@ fn labels() -> ColorPickerLabels {
     ColorPickerLabels {
         open: "Open Background color picker".to_string(),
         hue: "Hue".to_string(),
-        saturation: "Saturation".to_string(),
-        lightness: "Lightness".to_string(),
+        saturation_lightness: "Saturation and lightness".to_string(),
         theme_colors: "Theme colors".to_string(),
         text_on_color: "Text on this color:".to_string(),
         done: "Done".to_string(),
@@ -156,22 +155,56 @@ fn hex_values_need_three_or_six_digits() {
 }
 
 #[gpui_kit::test]
-fn sliders_rebuild_the_token_and_the_hex_side_by_side(cx: &mut TestAppContext) {
+fn the_area_rebuilds_the_token_and_the_hex_side_by_side(cx: &mut TestAppContext) {
     let (picker, _visual) = open_window(cx, ColorValueMode::TininalHex, "#ff0000");
 
     cx.update(|cx| {
         picker.update(cx, |picker, cx| {
-            picker.set_hsl_part(HslPart::Hue, 120, cx);
+            picker.set_hsl([120, 100, 50], cx);
             assert_eq!(picker.value(), "#00ff00");
             assert_eq!(picker.hsl().h, 120.0);
 
-            picker.set_hsl_part(HslPart::Saturation, 50, cx);
+            picker.set_hsl([120, 50, 50], cx);
             assert_eq!(picker.value(), "#40bf40");
 
-            picker.set_hsl_part(HslPart::Lightness, 0, cx);
-            assert_eq!(picker.value(), "#000000");
+            picker.set_hsl([120, 50, -10], cx);
+            assert_eq!(picker.value(), "#000000", "the position is clamped");
         });
     });
+}
+
+#[gpui_kit::test]
+fn dragging_the_plane_previews_live_and_cancel_restores(cx: &mut TestAppContext) {
+    let (picker, visual) = open_window(cx, ColorValueMode::UiHsl, "0 100% 50%");
+    visual.update(|window, cx| window.render_frame(cx));
+    let changes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = changes.clone();
+    visual.update(|_, cx| {
+        cx.subscribe(&picker, move |_, event: &ColorChanged, _| {
+            seen.borrow_mut().push(event.0.clone());
+        })
+        .detach();
+    });
+
+    assert!(click(visual, &format!("{ID}-swatch")));
+    let plane = bounds(visual, &format!("{ID}-plane")).expect("the plane is laid out");
+    let bottom_left = gpui_kit::point(plane.left(), plane.bottom());
+    visual.simulate_mouse_down(plane.center(), MouseButton::Left, Default::default());
+    visual.simulate_mouse_move(bottom_left, Some(MouseButton::Left), Default::default());
+    visual.simulate_mouse_up(bottom_left, MouseButton::Left, Default::default());
+    visual.run_until_parked();
+
+    let value = visual.update(|_, cx| picker.read(cx).value().to_string());
+    assert_eq!(value, "0 0% 0%", "the drag ends at the plane's bottom-left");
+    assert!(
+        changes.borrow().len() >= 2,
+        "every drag step previews: {:?}",
+        changes.borrow()
+    );
+
+    assert!(click(visual, &format!("{ID}-cancel")));
+    let value = visual.update(|_, cx| picker.read(cx).value().to_string());
+    assert_eq!(value, "0 100% 50%");
 }
 
 #[gpui_kit::test]
@@ -279,7 +312,8 @@ fn the_row_paints_and_the_swatch_opens_a_panel_that_escape_closes(cx: &mut TestA
     assert!(bounds(visual, &format!("{ID}-picker")).is_some());
     assert!(bounds(visual, &format!("{ID}-hex-input")).is_some());
     assert!(bounds(visual, &format!("{ID}-suggestion-79d8ff")).is_some());
-    assert!(bounds(visual, HslPart::Hue.slider_id()).is_some());
+    assert!(bounds(visual, &format!("{ID}-plane")).is_some());
+    assert!(bounds(visual, &format!("{ID}-hue")).is_some());
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();

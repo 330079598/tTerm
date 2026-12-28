@@ -1,5 +1,7 @@
 //! The row and panel the colour picker paints.
 
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Render, Role, Stateful, Window, div,
@@ -7,11 +9,11 @@ use gpui_kit::{
 };
 use tterm_core::theme::editor_colors::readable_text_hex;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::hsl_area::{HslAreaLabels, HslAreaSpec, hsl_area};
 use tterm_ui::components::input::{InputOptions, input as text_input};
-use tterm_ui::components::slider::{SliderSpec, slider};
 use tterm_ui::tokens::gpui::hsla;
 
-use super::{ColorPicker, HslPart, SUGGESTION_LIMIT};
+use super::{ColorPicker, SUGGESTION_LIMIT};
 
 /// `size-10` on the swatch, its radius and the `h-2` stripe along the bottom.
 const SWATCH_SIZE: f32 = 40.0;
@@ -27,6 +29,7 @@ const PANEL_WIDTH: f32 = 320.0;
 const PANEL_RADIUS: f32 = 12.0;
 const PANEL_PADDING: f32 = 12.0;
 const PANEL_GAP: f32 = 12.0;
+const PLANE_HEIGHT: f32 = 140.0;
 /// `top-full mt-2`.
 const PANEL_OFFSET: f32 = 8.0;
 /// `h-8` for both fields, and `size-5` for the suggestion swatches.
@@ -214,7 +217,7 @@ impl ColorPicker {
             .bg(hsla(colors.popover, 1.0))
             .text_color(hsla(colors.popover_foreground, 1.0))
             .shadow_lg()
-            .child(self.sliders(cx))
+            .child(self.area(cx))
             .child(self.hex_field())
             .child(self.footer(cx));
         if !self.props.suggestions.is_empty() {
@@ -223,46 +226,31 @@ impl ColorPicker {
         panel
     }
 
-    /// The hue, saturation and lightness sliders.
-    fn sliders(&self, cx: &mut Context<Self>) -> Div {
-        let mut column = div().flex().flex_col().gap(px(8.0));
-        for part in [HslPart::Hue, HslPart::Saturation, HslPart::Lightness] {
-            column = column.child(self.hsl_slider(part, cx));
-        }
-        column
-    }
-
-    /// One slider of the picker.
-    fn hsl_slider(&self, part: HslPart, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The saturation and lightness plane over the hue strip.
+    fn area(&self, cx: &mut Context<Self>) -> Div {
         let picker = cx.entity().downgrade();
-        let label = match part {
-            HslPart::Hue => &self.props.labels.hue,
-            HslPart::Saturation => &self.props.labels.saturation,
-            HslPart::Lightness => &self.props.labels.lightness,
-        }
-        .clone();
-        let value = part.of(self.hsl);
-        let value_text = if part == HslPart::Hue {
-            value.to_string()
-        } else {
-            format!("{value}%")
-        };
-        slider(
-            SliderSpec {
-                id: part.slider_id(),
-                label,
-                min: 0,
-                max: part.max(),
-                step: 1,
-                value,
-                disabled: self.props.disabled,
-                value_text,
+        let hsl = self.hsl();
+        let labels = &self.props.labels;
+        hsl_area(
+            HslAreaSpec {
+                id: self.props.id.clone().into(),
+                hsl: [
+                    hsl.h.round() as i32,
+                    hsl.s.round() as i32,
+                    hsl.l.round() as i32,
+                ],
+                labels: HslAreaLabels {
+                    hue: labels.hue.clone().into(),
+                    saturation_lightness: labels.saturation_lightness.clone().into(),
+                },
                 theme: self.props.theme,
-                typography: self.props.typography,
+                plane_height: PLANE_HEIGHT,
+                disabled: self.props.disabled,
             },
-            move |next, _window, cx| {
-                let _ = picker.update(cx, |picker, cx| picker.set_hsl_part(part, next, cx));
-            },
+            Rc::new(move |position, _window, cx| {
+                // A drag that outlives the row has nothing to update.
+                let _ = picker.update(cx, |picker, cx| picker.set_hsl(position, cx));
+            }),
         )
     }
 

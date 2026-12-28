@@ -222,13 +222,9 @@ fn picker_labels(locale: &Locale, label: &str) -> ColorPickerLabels {
                 .arguments(&[("label", ArgumentValue::Text(label))]),
         ),
         hue: text(locale, keys::theme_editor::THEME_EDITOR_COLOR_PICKER_HUE),
-        saturation: text(
+        saturation_lightness: text(
             locale,
-            keys::theme_editor::THEME_EDITOR_COLOR_PICKER_SATURATION,
-        ),
-        lightness: text(
-            locale,
-            keys::theme_editor::THEME_EDITOR_COLOR_PICKER_LIGHTNESS,
+            keys::theme_editor::THEME_EDITOR_COLOR_PICKER_SATURATION_LIGHTNESS,
         ),
         theme_colors: text(
             locale,
