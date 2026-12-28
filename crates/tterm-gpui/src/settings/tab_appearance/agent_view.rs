@@ -37,6 +37,7 @@ use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::*;
+use crate::tab_icon_picker::color_picker_labels;
 
 /// `gap-1.5` between the choices of a style group.
 const CHOICE_GAP: f32 = 6.0;
@@ -437,6 +438,7 @@ fn color_row(
             cx,
             keys::tab_appearance::AGENT_INDICATOR_CUSTOM_COLOR,
         )),
+        picker_labels: color_picker_labels(locale, cx),
         on_change,
         theme,
         typography,

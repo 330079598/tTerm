@@ -514,6 +514,34 @@ fn click_generated(harness: &mut Harness<'_>, id: &str) {
 }
 
 #[gpui_kit::test]
+fn a_colour_typed_into_the_badge_picker_is_saved(cx: &mut TestAppContext) {
+    cx.update(tterm_ui::init);
+    let mut harness = tall_harness(cx);
+    let root = harness.root.clone();
+    open_appearance_tab(&mut harness, &root);
+
+    click_generated(&mut harness, &format!("{AGENT_WORKING_COLOR_ID}-custom"));
+    assert!(
+        shown(&mut harness, &format!("{AGENT_WORKING_COLOR_ID}-picker")),
+        "the custom swatch opens the picker"
+    );
+    replace_focused_text(&mut harness, "#ff6600");
+    press(harness.visual, "enter");
+    wait_for_config(&mut harness, "the typed working colour", |config| {
+        config.tab_agent_indicator.working_color == "#ff6600"
+    });
+    assert!(
+        !shown(&mut harness, &format!("{AGENT_WORKING_COLOR_ID}-picker")),
+        "Enter closes the picker"
+    );
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(root.read(cx).settings_is_open());
+    });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
 fn escape_closes_a_focused_hex_popover_without_leaving_the_page(cx: &mut TestAppContext) {
     cx.update(tterm_ui::init);
     let mut harness = tall_harness(cx);

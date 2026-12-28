@@ -1,19 +1,18 @@
 //! A row of colour swatches, matching `src/components/ui/color-swatches.tsx`.
 //!
 //! The React row ends in an `<input type="color">`, which opens the system
-//! colour picker. GPUI has no such control, so the last swatch opens a compact
-//! `#rrggbb` field instead: the user types six hexadecimal digits and presses
-//! Enter, and the row reports the colour like any other swatch. That keeps
-//! every colour reachable without a platform dialog.
+//! colour picker. GPUI has no such control, so the last swatch opens the
+//! picker panel in [`picker`] instead: the shared
+//! [`hsl_area`](crate::components::hsl_area) and a `#rrggbb` text field. Done reports the colour like any other
+//! swatch, which keeps every colour reachable without a platform dialog.
 
 use std::rc::Rc;
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div, px,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    px,
 };
 
 use super::paint;
@@ -21,6 +20,8 @@ use super::tab_icons::parse_hex_color;
 use crate::tokens::gpui::hsla;
 use crate::tokens::theme::Theme;
 use crate::tokens::ui_scale::UiTypography;
+
+mod picker;
 
 /// The preset colours both colour pickers offer, from `src/lib/tabIcons.ts`.
 pub const TAB_ICON_COLORS: [&str; 10] = [
@@ -39,15 +40,14 @@ const SWATCH_BORDER: f32 = 2.0;
 const DOT: f32 = 16.0;
 /// `gap-1.5` between the swatches.
 const GAP: f32 = 6.0;
-/// The digits of a `#rrggbb` value after its hash.
-const HEX_DIGITS: usize = 6;
 
-/// The key context that keeps hex field bindings ahead of ancestor capture handlers.
+/// The key context that keeps the picker's bindings ahead of ancestor capture
+/// handlers.
 const HEX_CONTEXT: &str = "TTermColorSwatchesHex";
 
 gpui_kit::actions!(color_swatches, [CommitHex, CancelHex]);
 
-/// Registers the hex field bindings during application setup and after rebuilding the keymap.
+/// Registers the picker bindings during application setup and after rebuilding the keymap.
 pub(crate) fn init(cx: &mut gpui_kit::App) {
     cx.bind_keys([
         KeyBinding::new("enter", CommitHex, Some(HEX_CONTEXT)),
@@ -61,6 +61,16 @@ pub(crate) fn init(cx: &mut gpui_kit::App) {
 /// end of the effect cycle, so the owner may write this row's value back from
 /// the callback without re-entering it.
 pub type ColorChangeHandler = Rc<dyn Fn(&str, &mut App)>;
+
+/// The words the picker panel shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColorPickerLabels {
+    pub hue: SharedString,
+    /// Names the plane that picks saturation and lightness together.
+    pub saturation_lightness: SharedString,
+    pub cancel: SharedString,
+    pub done: SharedString,
+}
 
 /// Everything a [`ColorSwatches`] row needs.
 pub struct ColorSwatchesProps {
@@ -77,8 +87,9 @@ pub struct ColorSwatchesProps {
     /// What the empty swatch shows inside, such as a crossed-out mark or the
     /// theme's own colour dot.
     pub empty_preview: Option<Rc<dyn Fn() -> AnyElement>>,
-    /// Names the swatch that opens the hex field.
+    /// Names the swatch that opens the picker, and the picker's hex field.
     pub custom_label: SharedString,
+    pub picker_labels: ColorPickerLabels,
     /// Reports the colour the user picked.
     pub on_change: ColorChangeHandler,
     pub theme: Theme,
@@ -88,24 +99,21 @@ pub struct ColorSwatchesProps {
 /// A row of round swatches: no colour, the presets, and a custom colour.
 pub struct ColorSwatches {
     props: ColorSwatchesProps,
-    /// Whether the custom swatch's hex field is open.
-    hex_open: bool,
-    /// The digits typed into the hex field, without their hash.
-    hex: String,
+    /// The custom colour's picker, while it is open.
+    picker: Option<picker::Picker>,
+    /// The picker panel's focus, which holds its Enter and Escape bindings.
     focus: FocusHandle,
-    /// Where keyboard focus stood when the hex field opened, so closing it
+    /// Where keyboard focus stood when the picker opened, so closing it
     /// keeps focus inside the enclosing dialog or page.
     restore_focus: Option<FocusHandle>,
 }
 
 impl ColorSwatches {
-    /// A row for `props`, with the hex field closed.
+    /// A row for `props`, with the picker closed.
     pub fn new(props: ColorSwatchesProps, cx: &mut Context<Self>) -> Self {
-        let hex = hex_digits(&props.value);
         Self {
             props,
-            hex_open: false,
-            hex,
+            picker: None,
             focus: cx.focus_handle(),
             restore_focus: None,
         }
@@ -122,16 +130,6 @@ impl ColorSwatches {
         !value.is_empty() && !self.props.colors.iter().any(|color| color == value)
     }
 
-    /// Whether the hex field is open.
-    pub fn hex_open(&self) -> bool {
-        self.hex_open
-    }
-
-    /// The digits in the hex field, without their hash.
-    pub fn hex_text(&self) -> &str {
-        &self.hex
-    }
-
     /// Replaces the shown value, as an owner that resets the setting does.
     pub fn set_value(&mut self, value: impl AsRef<str>, cx: &mut Context<Self>) {
         let value = value.as_ref();
@@ -139,27 +137,6 @@ impl ColorSwatches {
             return;
         }
         self.props.value = SharedString::from(value);
-        self.hex = hex_digits(value);
-        cx.notify();
-    }
-
-    /// Opens the hex field on the current colour and focuses it.
-    pub fn open_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.restore_focus = window.focused(cx).filter(|focus| focus != &self.focus);
-        self.hex = hex_digits(self.value());
-        self.hex_open = true;
-        self.focus.focus(window, cx);
-        cx.notify();
-    }
-
-    /// Closes the hex field and returns focus to the enclosing surface.
-    pub fn close_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.hex_open = false;
-        if let Some(previous) = self.restore_focus.take() {
-            previous.focus(window, cx);
-        } else if self.focus.is_focused(window) {
-            window.blur(cx);
-        }
         cx.notify();
     }
 
@@ -169,83 +146,12 @@ impl ColorSwatches {
     /// rejected, and the handler runs after the row's borrow is released.
     pub fn choose(&mut self, value: &str, cx: &mut Context<Self>) {
         self.props.value = SharedString::from(value);
-        self.hex = hex_digits(value);
-        self.hex_open = false;
+        self.picker = None;
         let on_change = self.props.on_change.clone();
         let reported = value.to_string();
         cx.notify();
         cx.defer(move |cx| on_change(&reported, cx));
     }
-
-    /// Commits what the hex field says, if it is a complete colour.
-    fn commit_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(color) = complete_hex(&self.hex) else {
-            return;
-        };
-        self.choose(&color, cx);
-        self.close_hex(window, cx);
-    }
-
-    /// Applies one key press in the hex field.
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "backspace" => {
-                self.hex.pop();
-                cx.notify();
-            }
-            "enter" => {
-                window.prevent_default();
-                cx.stop_propagation();
-                self.commit_hex(window, cx);
-            }
-            "escape" => {
-                window.prevent_default();
-                cx.stop_propagation();
-                self.close_hex(window, cx);
-            }
-            _ => {
-                let Some(text) = event.keystroke.key_char.as_deref() else {
-                    return;
-                };
-                let mut changed = false;
-                for character in text.chars() {
-                    changed |= self.push_digit(character);
-                }
-                if changed {
-                    cx.notify();
-                }
-            }
-        }
-    }
-
-    /// Appends `character` when it is a hex digit the value still has room
-    /// for.
-    fn push_digit(&mut self, character: char) -> bool {
-        if !character.is_ascii_hexdigit() || self.hex.len() >= HEX_DIGITS {
-            return false;
-        }
-        self.hex.push(character.to_ascii_lowercase());
-        true
-    }
-}
-
-/// The digits of a `#rrggbb` value, or nothing for another string.
-fn hex_digits(value: &str) -> String {
-    value
-        .strip_prefix('#')
-        .filter(|digits| is_complete(digits))
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-}
-
-/// `#` and the digits, once all six of them are there.
-fn complete_hex(digits: &str) -> Option<String> {
-    is_complete(digits).then(|| format!("#{}", digits.to_ascii_lowercase()))
-}
-
-/// Whether `digits` is a complete `rrggbb` value.
-fn is_complete(digits: &str) -> bool {
-    digits.len() == HEX_DIGITS && digits.chars().all(|digit| digit.is_ascii_hexdigit())
 }
 
 /// The colour of `value`, or a transparent fill for a malformed one.
@@ -298,6 +204,7 @@ impl ColorSwatches {
             .rounded_full()
             .border(px(SWATCH_BORDER))
             .border_color(border)
+            .cursor_pointer()
             .child(swatch.content)
             .on_click(on_click)
             // Opts the button into headless observation, so a UI test can
@@ -339,58 +246,35 @@ impl ColorSwatches {
         )
     }
 
-    /// The hex field the custom swatch opens.
-    fn hex_field(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.props.theme.colors;
-        let (font_size, line_height) = self.props.typography.xs();
-        let focused = self.focus.is_focused(window);
-        let preview = complete_hex(&self.hex).map(|color| self.dot(color_of(&color)));
-        div()
-            .id(ElementId::Name(format!("{}-hex", self.props.id).into()))
-            .track_focus(&self.focus)
-            .key_context(HEX_CONTEXT)
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.0))
-            .h(px(SWATCH))
-            .px(px(6.0))
-            .rounded(px(6.0))
-            .border(px(1.0))
-            .border_color(hsla(if focused { colors.ring } else { colors.input }, 1.0))
-            .text_size(font_size)
-            .line_height(line_height)
-            .text_color(hsla(colors.foreground, 1.0))
-            .child(format!("#{}", self.hex))
-            .children(preview)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.focus.focus(window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &CommitHex, window, cx| this.commit_hex(window, cx)))
-            .on_action(cx.listener(|this, _: &CancelHex, window, cx| this.close_hex(window, cx)))
-            .on_key_down(cx.listener(|this, event, window, cx| this.key_down(event, window, cx)))
-            .test_support()
+    /// The custom swatch: the colour the open picker shows, the custom colour
+    /// once one is chosen, and the rainbow before that.
+    fn custom_swatch(&self) -> Swatch {
+        let content = match self.picker_draft() {
+            Some(draft) => self.dot(color_of(draft)).into_any_element(),
+            None if self.is_custom() => self.dot(color_of(self.value())).into_any_element(),
+            None => self.rainbow(),
+        };
+        Swatch {
+            id: SharedString::from(format!("{}-custom", self.props.id)),
+            label: self.props.custom_label.clone(),
+            selected: self.picker_open() || self.is_custom(),
+            bordered: true,
+            content,
+        }
     }
 }
 
 impl Render for ColorSwatches {
-    fn render(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl gpui_kit::IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let value = self.props.value.clone();
-        let empty_selected = value.is_empty();
-        let empty_preview = self.props.empty_preview.clone();
-        let empty_content = match &empty_preview {
+        let empty_content = match &self.props.empty_preview {
             Some(preview) => preview(),
             None => self.dot(gpui_kit::transparent_black()).into_any_element(),
         };
         let empty = Swatch {
             id: SharedString::from(format!("{}-empty", self.props.id)),
             label: self.props.empty_label.clone(),
-            selected: empty_selected,
+            selected: value.is_empty() && !self.picker_open(),
             bordered: true,
             content: empty_content,
         };
@@ -408,7 +292,7 @@ impl Render for ColorSwatches {
             let swatch = Swatch {
                 id: SharedString::from(format!("{}-{}", self.props.id, preset)),
                 label: preset.clone(),
-                selected: value == *preset,
+                selected: value == *preset && !self.picker_open(),
                 bordered: false,
                 content: self.dot(color_of(preset)).into_any_element(),
             };
@@ -417,29 +301,22 @@ impl Render for ColorSwatches {
                 cx.listener(move |this, _, _, cx| this.choose(&color, cx)),
             ));
         }
-        let custom = if self.is_custom() {
-            self.dot(color_of(self.value())).into_any_element()
-        } else {
-            self.rainbow()
-        };
-        let custom = Swatch {
-            id: SharedString::from(format!("{}-custom", self.props.id)),
-            label: self.props.custom_label.clone(),
-            selected: self.is_custom(),
-            bordered: true,
-            content: custom,
-        };
         row = row.child(self.button(
-            custom,
+            self.custom_swatch(),
             cx.listener(|this, _, window, cx| {
-                if this.hex_open {
-                    this.close_hex(window, cx);
+                if this.picker_open() {
+                    this.close_picker(window, cx);
                 } else {
-                    this.open_hex(window, cx);
+                    this.open_picker(window, cx);
                 }
             }),
         ));
-        row.when(self.hex_open, |row| row.child(self.hex_field(window, cx)))
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(row)
+            .children(self.picker_panel(cx))
     }
 }
 

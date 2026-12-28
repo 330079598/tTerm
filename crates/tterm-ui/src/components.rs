@@ -9,6 +9,7 @@ pub mod context_menu;
 pub mod crab;
 pub mod dialog;
 pub mod distro_icons;
+pub mod hsl_area;
 pub mod icons;
 pub mod input;
 mod keyframes;

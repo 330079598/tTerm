@@ -32,7 +32,9 @@ use tterm_core::workspace::tab_icons::{
     picked_logo_color,
 };
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::color_swatches::{ColorChangeHandler, ColorSwatches, ColorSwatchesProps};
+use tterm_ui::components::color_swatches::{
+    ColorChangeHandler, ColorPickerLabels, ColorSwatches, ColorSwatchesProps,
+};
 use tterm_ui::components::icons::{BAN, icon};
 use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
@@ -133,14 +135,14 @@ impl TabIconPicker {
         self.value.as_ref()
     }
 
-    /// Closes an open hex field on the color row, returning whether one was
-    /// open so an owning modal can keep Escape to itself.
+    /// Closes an open custom colour picker on the color row, returning whether
+    /// one was open so an owning modal can keep Escape to itself.
     pub(crate) fn dismiss_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.colors.read(cx).hex_open() {
+        if !self.colors.read(cx).picker_open() {
             return false;
         }
         self.colors
-            .update(cx, |colors, cx| colors.close_hex(window, cx));
+            .update(cx, |colors, cx| colors.close_picker(window, cx));
         true
     }
 
@@ -578,11 +580,26 @@ fn color_row(
             cx,
             keys::tab_appearance::TAB_ICONS_CUSTOM_COLOR,
         )),
+        picker_labels: color_picker_labels(&locale, cx),
         on_change,
         theme,
         typography,
     };
     cx.new(|cx| ColorSwatches::new(props, cx))
+}
+
+/// The words a swatch row's custom colour picker shows, shared with the
+/// theme editor's picker so both read the same.
+pub(crate) fn color_picker_labels(locale: &Entity<Locale>, cx: &App) -> ColorPickerLabels {
+    let text = |key| SharedString::from(text(locale, cx, key));
+    ColorPickerLabels {
+        hue: text(keys::theme_editor::THEME_EDITOR_COLOR_PICKER_HUE),
+        saturation_lightness: text(
+            keys::theme_editor::THEME_EDITOR_COLOR_PICKER_SATURATION_LIGHTNESS,
+        ),
+        cancel: text(keys::COMMON_CANCEL),
+        done: text(keys::theme_editor::THEME_EDITOR_COLOR_PICKER_DONE),
+    }
 }
 
 /// The catalogue's text for `key`, or the key itself when the catalogue cannot

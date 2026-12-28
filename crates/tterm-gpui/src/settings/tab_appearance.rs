@@ -329,20 +329,20 @@ impl TabAppearanceSetting {
         !self.saving
     }
 
-    /// Closes an open hex colour popover on Escape. Returns whether one was
+    /// Closes an open custom colour picker on Escape. Returns whether one was
     /// open, checking the badge rows before the shell picker because only the
     /// open shell mounts its picker.
     pub(crate) fn dismiss_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.agent.working.read(cx).hex_open() {
+        if self.agent.working.read(cx).picker_open() {
             self.agent
                 .working
-                .update(cx, |row, cx| row.close_hex(window, cx));
+                .update(cx, |row, cx| row.close_picker(window, cx));
             return true;
         }
-        if self.agent.waiting.read(cx).hex_open() {
+        if self.agent.waiting.read(cx).picker_open() {
             self.agent
                 .waiting
-                .update(cx, |row, cx| row.close_hex(window, cx));
+                .update(cx, |row, cx| row.close_picker(window, cx));
             return true;
         }
         let Some(picker) = self.icons.picker.clone() else {
