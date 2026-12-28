@@ -121,9 +121,10 @@ Running several agents at once? tTerm shows which one is busy and which one is w
 
 - **One-click setup** in Settings > Notifications: tTerm merges hooks into the Claude Code and Codex settings, or installs a small plugin for OpenCode and pi. Your other settings are left alone, the previous file is kept as `.tterm-bak`, and "Show what is added" previews the change first
 - **Tab badges**: an animation while the agent works, and a different mark when it stops to ask for permission or input
+- **Tray icon**: the crab in the menu bar or system tray types while any agent works and waves when one is waiting for you, on macOS, Windows and Linux. Turn it off in Settings > General
 - **Notifications** when an agent has been waiting for a few seconds, finishes its turn, or stops on an error. Requests that auto mode approves right away are not announced
 - **Works over SSH**: agents report through a terminal escape sequence (OSC 777), so an agent on a remote host works too once you copy the same hooks into its config there. Inside tmux, turn on `set -g allow-passthrough on`
-- Choose the badge style (seven working animations, three waiting marks) and its color in Settings > Appearance
+- Choose the badge style (nine working animations, five waiting marks) and its color in Settings > Appearance
 
 </details>
 
