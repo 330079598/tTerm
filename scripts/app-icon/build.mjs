@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Regenerates every icon from the drawings in art.mjs: the app icon as
-// app-icon.svg and app-icon.png, the mascot as mascot.svg (the About dialog)
-// and mascot.png (the README), and the bundle icons in
-// crates/tterm-gpui/resources/icons.
+// app-icon.svg and app-icon.png, the mascot as mascot.svg and mascot.png (the
+// README), and the bundle icons in crates/tterm-gpui/resources/icons. Each
+// bundle size is rendered from the logo drawing art.mjs picks for it, so the
+// small sizes get the simplified crab rather than a scaled-down full one. The
+// tray icons, the crab with no tile, go to the same folder.
 //
 //   node scripts/app-icon/build.mjs
 //
@@ -24,9 +26,10 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { appIcon, macIcon, mascotIcon } from "./art.mjs"
+import { appIcon, logoDrawing, macIcon, mascotIcon, TRAY_ICONS, trayIcon } from "./art.mjs"
 import { packIcns } from "./icns.mjs"
 import { packIco } from "./ico.mjs"
+import { cropTopLeft } from "./png.mjs"
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
 const ICONS_DIR = join(ROOT, "crates", "tterm-gpui", "resources", "icons")
@@ -105,15 +108,21 @@ function findBrowser() {
   return found
 }
 
-// The drawings are 1024 x 1024 SVG canvases. Letting the root element fill the
-// viewport makes Chrome scale the drawing to any window size.
-function fitSvg(svg) {
-  const fitted = svg.replace('width="1024" height="1024"', 'width="100%" height="100%"')
-  if (fitted === svg) throw new Error("Icon SVG has no 1024x1024 viewport to fit.")
-  return fitted
+// Headless Chrome screenshots windows of some sizes blank (on Chrome 159,
+// square ones from about 88 to 190 px and narrow ones), so every icon is shot
+// in this one large window, drawn at its own size in the top-left corner, and
+// the rest of the shot is cut off afterwards.
+const WINDOW = { width: 1280, height: 1408 }
+
+// The drawings are 1024 x 1024 SVG canvases; an icon sets the root element to
+// its own size, so Chrome scales the drawing into the top-left corner.
+function fitSvg(svg, size) {
+  const viewport = 'width="1024" height="1024"'
+  if (!svg.includes(viewport)) throw new Error("Icon SVG has no 1024x1024 viewport to fit.")
+  return svg.replace(viewport, `width="${size}" height="${size}"`)
 }
 
-function renderPng(browser, svgPath, pngPath, workDir, size = 1024) {
+function renderPng(browser, svgPath, pngPath, workDir, width = 1024, height = width) {
   execFileSync(
     browser,
     [
@@ -122,7 +131,7 @@ function renderPng(browser, svgPath, pngPath, workDir, size = 1024) {
       "--hide-scrollbars",
       "--default-background-color=00000000",
       "--force-device-scale-factor=1",
-      `--window-size=${size},${size}`,
+      `--window-size=${WINDOW.width},${WINDOW.height}`,
       `--user-data-dir=${join(workDir, "browser-profile")}`,
       `--screenshot=${pngPath}`,
       pathToFileURL(svgPath).href,
@@ -130,16 +139,29 @@ function renderPng(browser, svgPath, pngPath, workDir, size = 1024) {
     { stdio: "ignore" }
   )
   if (!existsSync(pngPath)) throw new Error(`${browser} did not write ${pngPath}.`)
-  const png = readFileSync(pngPath)
-  if (png.length < 24 || png.readUInt32BE(16) !== size || png.readUInt32BE(20) !== size) {
-    throw new Error(`${browser} did not render ${pngPath} at ${size}x${size}.`)
+  const shot = readFileSync(pngPath)
+  if (
+    shot.length < 24 ||
+    shot.readUInt32BE(16) !== WINDOW.width ||
+    shot.readUInt32BE(20) !== WINDOW.height
+  ) {
+    throw new Error(`${browser} did not render ${pngPath} at ${WINDOW.width}x${WINDOW.height}.`)
   }
-  return png
+  return cropTopLeft(shot, width, height)
 }
 
-function renderSizes(browser, svgPath, sizes, workDir, prefix) {
+function writeSvg(workDir, name, svg, size) {
+  const svgPath = join(workDir, `${name}.svg`)
+  writeFileSync(svgPath, fitSvg(svg, size))
+  return svgPath
+}
+
+// Renders every size from the logo drawing that size uses, `draw(drawing)`
+// giving the SVG of one drawing.
+function renderSizes(browser, draw, sizes, workDir, prefix) {
   const rendered = new Map()
   for (const size of [...new Set(sizes)].sort((a, b) => a - b)) {
+    const svgPath = writeSvg(workDir, `${prefix}-${size}`, draw(logoDrawing(size)), size)
     const pngPath = join(workDir, `${prefix}-${size}.png`)
     rendered.set(size, renderPng(browser, svgPath, pngPath, workDir, size))
   }
@@ -148,21 +170,15 @@ function renderSizes(browser, svgPath, sizes, workDir, prefix) {
 
 function build(workDir) {
   const browser = findBrowser()
-  const sets = { app: appIcon(), mac: macIcon(), mascot: mascotIcon() }
-  const svgPaths = {}
-  for (const [name, svg] of Object.entries(sets)) {
-    const svgPath = join(workDir, `${name}.svg`)
-    writeFileSync(svgPath, fitSvg(svg))
-    svgPaths[name] = svgPath
-  }
+  const mascot = mascotIcon()
 
   const appSizes = [...Object.values(APP_PNG_SIZES), ...ICO_SIZES, ROOT_ICON_SIZE]
   const macSizes = MAC_ICNS_BLOCKS.map((block) => block.size)
-  const appRendered = renderSizes(browser, svgPaths.app, appSizes, workDir, "app")
-  const macRendered = renderSizes(browser, svgPaths.mac, macSizes, workDir, "mac")
+  const appRendered = renderSizes(browser, appIcon, appSizes, workDir, "app")
+  const macRendered = renderSizes(browser, macIcon, macSizes, workDir, "mac")
   const mascotPng = renderPng(
     browser,
-    svgPaths.mascot,
+    writeSvg(workDir, "mascot", mascot, ROOT_ICON_SIZE),
     join(workDir, "mascot.png"),
     workDir,
     ROOT_ICON_SIZE
@@ -180,9 +196,17 @@ function build(workDir) {
     packIcns(MAC_ICNS_BLOCKS.map(({ type, size }) => ({ type, data: macRendered.get(size) })))
   )
 
-  writeFileSync(join(ROOT, "app-icon.svg"), sets.app)
+  // The tray icons are drawn at their own pixel size already.
+  for (const [file, { width, height }] of Object.entries(TRAY_ICONS)) {
+    const svgPath = join(workDir, file.replace(/\.png$/, ".svg"))
+    writeFileSync(svgPath, trayIcon(file))
+    const png = renderPng(browser, svgPath, join(workDir, file), workDir, width, height)
+    writeFileSync(join(ICONS_DIR, file), png)
+  }
+
+  writeFileSync(join(ROOT, "app-icon.svg"), appIcon(logoDrawing(ROOT_ICON_SIZE)))
   writeFileSync(join(ROOT, "app-icon.png"), appRendered.get(ROOT_ICON_SIZE))
-  writeFileSync(join(ROOT, "mascot.svg"), sets.mascot)
+  writeFileSync(join(ROOT, "mascot.svg"), mascot)
   writeFileSync(join(ROOT, "mascot.png"), mascotPng)
 }
 

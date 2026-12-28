@@ -1,11 +1,13 @@
-// Draws tTerm's logo and mascot as 1024 x 1024 SVG. The logo, a crab whose
-// body is a terminal window, on the night tile of tTerm's old key icon, is
-// the app icon at every size. The mascot, a hermit crab whose shell is a
-// terminal window, is the large picture in the README and in the About
-// dialog, where its detail has room. The mascot is wrapped in a sticker
-// filter that roughens the ink lines and adds the white border and drop
-// shadow. The filter needs a Chromium-class renderer: resvg, which
-// `tauri icon` uses for SVG input, smears the displacement into blobs.
+// Draws tTerm's logo and mascot as 1024 x 1024 SVG. The logo, a solid black
+// crab whose body is a terminal window with its `>_` prompt cut out, on a pale
+// tile, is the app icon. It comes in three drawings, picked by the size it is
+// rendered at, because the details of the full one turn to noise in a tray or
+// a taskbar. The tray icons are the small drawing alone, with no tile, so the
+// menu bar or taskbar shows through around and inside it. The mascot, a hermit crab whose shell is a terminal window, is
+// the large picture in the README, where its detail has room. The mascot is
+// wrapped in a sticker filter that roughens the ink lines and adds the white
+// border and drop shadow. The filter needs a Chromium-class renderer: resvg,
+// which `tauri icon` uses for SVG input, smears the displacement into blobs.
 
 const INK = "#1f1a33"
 const AMBER = "#ffc23d"
@@ -93,87 +95,188 @@ export function mascotIcon() {
   return sticker(shell + crab, "translate(40 -30)")
 }
 
-/** A crab claw: a disc with a wedge cut out, its mouth pointing `dir` degrees. */
-function claw(cx, cy, r, dir) {
+/** The logo's pale tile and its black crab, the only two colours it has. */
+const LOGO_TILE = "#f1f0ec"
+const LOGO_INK = "#17181c"
+
+/** The smallest size, in px, the full logo is drawn at; below it the small one is. */
+const FULL_FROM = 48
+/** The smallest size, in px, the small logo is drawn at; below it the tiny one is. */
+const SMALL_FROM = 20
+
+/** A pie slice from `from` to `to` degrees, clockwise from three o'clock. */
+function sector(cx, cy, r, from, to) {
   const point = (degrees) => {
     const angle = (degrees * Math.PI) / 180
     return `${(cx + r * Math.cos(angle)).toFixed(1)} ${(cy + r * Math.sin(angle)).toFixed(1)}`
   }
-  return `M${cx} ${cy} L${point(dir + 30)} A${r} ${r} 0 1 1 ${point(dir - 30)} Z`
+  const large = to - from > 180 ? 1 : 0
+  return `M${cx} ${cy} L${point(from)} A${r} ${r} 0 ${large} 1 ${point(to)} Z`
 }
 
-// The logo's colours are those of the key that was the app icon before the
-// crab, so the icon still looks like tTerm to people who know the old one.
-const NIGHT_TOP = "#1c2745"
-const NIGHT_BOTTOM = "#0a0f1e"
-const KEY_SCREEN = "#111a30"
-const KEY_PROMPT = "#ffc21a"
-
-/** Half the distance between the logo crab's eyes, wide enough that they do not touch. */
-const LOGO_EYE_SPREAD = 112
-
-/** One of the logo crab's eyes, on the left for `side` -1 and the right for 1. */
-function logoEye(side) {
-  const cx = 512 + side * LOGO_EYE_SPREAD
+/**
+ * The full logo, from 48 px up: eye stalks with pupils, claws whose mouths
+ * point up and out, two legs a side, and the prompt cut out of the body. The
+ * right half mirrors the left. Like every drawing it paints its solid parts
+ * in `ink` and the cut-outs over them in `hole`, for the mask in `crab`.
+ */
+function fullLogo(ink, hole) {
+  const arm = `
+    <path d="M372 604 L262 466" stroke-width="46"/>
+    <path d="${sector(262, 466, 80, -73, 223)}" stroke="none"/>`
+  const eye = (x, pupil) => `
+    <path d="M${x} 440 V338" stroke-width="30"/>
+    <circle cx="${x}" cy="318" r="44" stroke="none"/>
+    <circle cx="${x + pupil}" cy="321" r="17" fill="${hole}" stroke="none"/>`
   return `
-  <circle cx="${cx}" cy="262" r="84" fill="#ffffff" stroke="${CORAL}" stroke-width="20"/>
-  <circle cx="${cx + 14}" cy="276" r="35" fill="${INK}"/>`
+    <g fill="${ink}" stroke="${ink}" stroke-linecap="round">
+      <path d="M384 712 L340 776 M436 724 L416 790 M640 712 L684 776 M588 724 L608 790" stroke-width="26"/>${eye(448, 9)}${eye(576, 9)}
+      <g>${arm}</g>
+      <g transform="translate(1024 0) scale(-1 1)">${arm}</g>
+      <rect x="340" y="430" width="344" height="300" rx="88" stroke="none"/>
+      <path d="M420 530 L480 582 L420 634 M516 634 H610" fill="none" stroke="${hole}" stroke-width="44" stroke-linejoin="round"/>
+    </g>`
 }
 
 /**
- * The logo: the crab seen from the front, as on the splash screen, its body a
- * terminal window. The body is the old key's gold frame and `>_` screen on
- * the old key's night tile, with coral claws and eyes for the crab. The parts
- * are few and thick, because thinner ones turned to texture at 24 px. Each
- * claw is its own group, so a page can animate it.
+ * The small logo, from 20 px to 47 px: no legs or pupils, which turn to noise
+ * there, and thicker stalks, arms and prompt.
  */
-const LOGO = `
-  <g filter="url(#lift)" transform="translate(512 530) scale(1.08) translate(-512 -505)">
-  <path d="M${512 - LOGO_EYE_SPREAD} 440 V280 M${512 + LOGO_EYE_SPREAD} 440 V280" stroke="${CORAL}" stroke-width="46" stroke-linecap="round"/>
-  <g id="claw-left" fill="${CORAL}"><path d="M320 650 L220 590" stroke="${CORAL}" stroke-width="58" stroke-linecap="round"/><path d="${claw(176, 482, 112, -105)}"/></g>
-  <g id="claw-right" fill="${CORAL}"><path d="M704 650 L804 590" stroke="${CORAL}" stroke-width="58" stroke-linecap="round"/><path d="${claw(848, 482, 112, -75)}"/></g>
-  <rect x="300" y="410" width="424" height="400" rx="108" fill="url(#gold)"/>
-  <rect x="358" y="468" width="308" height="284" rx="54" fill="${KEY_SCREEN}"/>
-  <path d="M414 548 L476 610 L414 672 M514 672 H612" fill="none" stroke="${KEY_PROMPT}" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>${logoEye(-1)}${logoEye(1)}
-  </g>`
+function smallLogo(ink, hole) {
+  return `
+    <g fill="${ink}" stroke="${ink}" stroke-linecap="round">
+      <path d="M440 440 V320 M584 440 V320" stroke-width="48"/>
+      <circle cx="440" cy="300" r="60"/><circle cx="584" cy="300" r="60"/>
+      <path d="M360 600 L236 446 M664 600 L788 446" stroke-width="70"/>
+      <path d="${sector(236, 446, 104, -69, 219)}" stroke="none"/>
+      <path d="${sector(788, 446, 104, -39, 249)}" stroke="none"/>
+      <rect x="318" y="420" width="388" height="340" rx="100" stroke="none"/>
+      <path d="M410 530 L482 590 L410 650 M524 650 H624" fill="none" stroke="${hole}" stroke-width="64" stroke-linejoin="round"/>
+    </g>`
+}
 
 /**
- * The logo on the night tile, `inset` px in from each edge of the 1024 px
- * canvas.
+ * The tiny logo, for 16 px: the eyes sit straight on the body and every edge
+ * falls on the 16 px grid, 64 units a pixel, so nothing smears.
  */
-function tiled(inset) {
+function tinyLogo(ink, hole) {
+  return `
+    <g fill="${ink}">
+      <circle cx="384" cy="352" r="96"/><circle cx="640" cy="352" r="96"/>
+      <path d="${sector(240, 448, 128, -72, 212)}"/><path d="${sector(784, 448, 128, -32, 252)}"/>
+      <rect x="320" y="384" width="384" height="448" rx="96"/>
+      <path d="M384 576 L512 640 L384 704 Z M544 704 H672 V768 H544 Z" fill="${hole}"/>
+    </g>`
+}
+
+/**
+ * Every drawing with the box its ink covers, `[left, top, right, bottom]` in
+ * drawing units, which `crab` scales to fill the tile. The tiny drawing has no
+ * box: scaling would knock its edges off the 16 px grid it is drawn on.
+ */
+const DRAWINGS = {
+  full: { draw: fullLogo, box: [182, 274, 842, 803] },
+  small: { draw: smallLogo, box: [132, 240, 892, 760] },
+  tiny: { draw: tinyLogo, box: null },
+}
+
+/** How wide, in units of the 1024-unit tile, the crab spans on it. */
+const TILE_FILL = 840
+
+/**
+ * The crab of `drawing` in `ink`, placed by the SVG `transform` if one is
+ * given.
+ *
+ * The drawing is used as a mask over a block of ink, so its cut-outs are
+ * transparent rather than painted in the tile colour, and the crab works on
+ * a tile and on a menu bar alike.
+ */
+function crab(drawing, ink, transform = "") {
+  const placement = transform ? ` transform="${transform}"` : ""
+  return `
+  <mask id="crab" maskUnits="userSpaceOnUse" x="-1024" y="-1024" width="3072" height="3072">
+    <g${placement}>${DRAWINGS[drawing].draw("#ffffff", "#000000")}
+    </g>
+  </mask>
+  <rect x="-1024" y="-1024" width="3072" height="3072" fill="${ink}" mask="url(#crab)"/>`
+}
+
+/** The transform that centres `drawing` on the tile and scales it to span `fill` units. */
+function fitTile(drawing, fill) {
+  const box = DRAWINGS[drawing].box
+  if (!box) return ""
+  const [left, top, right, bottom] = box
+  const scale = (fill / (right - left)).toFixed(4)
+  return `translate(512 512) scale(${scale}) translate(${-(left + right) / 2} ${-(top + bottom) / 2})`
+}
+
+/**
+ * The tray icons: the small crab alone on a transparent canvas, keyed by the
+ * file each is written to.
+ *
+ * macOS draws a menu bar extra as a template, from its alpha alone, tinting it
+ * to suit a light or dark menu bar, so its ink does not matter. The canvas is
+ * 36 px tall, 18 pt on the 2x scale the app loads it at, and as wide as the
+ * crab. Windows paints the icon as it is, so it has a dark crab for a light
+ * taskbar and a white one for a dark taskbar, each at the 32 px Windows scales
+ * down from.
+ */
+export const TRAY_ICONS = {
+  "tray-macos.png": { ink: "#000000", width: 52, height: 36 },
+  "tray-windows-light.png": { ink: LOGO_INK, width: 32, height: 32 },
+  "tray-windows-dark.png": { ink: "#ffffff", width: 32, height: 32 },
+}
+
+/** The clear margin, in px, a tray icon keeps around the crab for its antialiased edge. */
+const TRAY_MARGIN = 1
+
+/** The tray icon written to `file`, at its own pixel size, as large as its canvas allows. */
+export function trayIcon(file) {
+  const { ink, width, height } = TRAY_ICONS[file]
+  const [left, top, right, bottom] = DRAWINGS.small.box
+  const scale = Math.min(
+    (width - 2 * TRAY_MARGIN) / (right - left),
+    (height - 2 * TRAY_MARGIN) / (bottom - top)
+  )
+  const viewWidth = width / scale
+  const viewHeight = height / scale
+  const x = (left + right - viewWidth) / 2
+  const y = (top + bottom - viewHeight) / 2
+  const viewBox = [x, y, viewWidth, viewHeight].map((value) => value.toFixed(2)).join(" ")
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${width}" height="${height}">${crab("small", ink)}
+</svg>
+`
+}
+
+/** Which logo drawing an icon rendered at `size` px uses. */
+export function logoDrawing(size) {
+  if (size >= FULL_FROM) return "full"
+  if (size >= SMALL_FROM) return "small"
+  return "tiny"
+}
+
+/**
+ * The logo `drawing` on its tile, `inset` px in from each edge of the 1024 px
+ * canvas. A faint rim keeps the pale tile apart from a white background.
+ */
+function tiled(drawing, inset) {
   const size = 1024 - 2 * inset
   const scale = (size / 1024).toFixed(4)
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="${NIGHT_TOP}"/><stop offset="1" stop-color="${NIGHT_BOTTOM}"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0" r="0.8">
-      <stop offset="0" stop-color="#5b7bd6" stop-opacity="0.35"/><stop offset="1" stop-color="#5b7bd6" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="0" y1="410" x2="0" y2="810">
-      <stop offset="0" stop-color="#ffe07a"/><stop offset="0.55" stop-color="#ffc21a"/><stop offset="1" stop-color="#f29a00"/>
-    </linearGradient>
-    <filter id="lift" x="-20%" y="-20%" width="140%" height="150%">
-      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000000" flood-opacity="0.45"/>
-    </filter>
-  </defs>
   <g transform="translate(512 512) scale(${scale}) translate(-512 -512)">
-    <rect width="1024" height="1024" rx="228" fill="url(#night)"/>
-    <rect width="1024" height="1024" rx="228" fill="url(#glow)"/>
-    <rect x="3" y="3" width="1018" height="1018" rx="225" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="6"/>${LOGO}
+    <rect width="1024" height="1024" rx="228" fill="${LOGO_TILE}"/>
+    <rect x="3" y="3" width="1018" height="1018" rx="225" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="6"/>${crab(drawing, LOGO_INK, fitTile(drawing, TILE_FILL))}
   </g>
 </svg>
 `
 }
 
 /** The app icon for Windows and Linux, its tile reaching the canvas edges the way Windows icons do. */
-export function appIcon() {
-  return tiled(0)
+export function appIcon(drawing = "full") {
+  return tiled(drawing, 0)
 }
 
 /** The app icon for macOS, whose template leaves a 100 px margin around the tile. */
-export function macIcon() {
-  return tiled(100)
+export function macIcon(drawing = "full") {
+  return tiled(drawing, 100)
 }

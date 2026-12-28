@@ -5,6 +5,8 @@ import { join } from "node:path"
 import test from "node:test"
 import { packIcns, sortIcns } from "./icns.mjs"
 import { packIco } from "./ico.mjs"
+import { cropTopLeft } from "./png.mjs"
+import { crc32, deflateSync, inflateSync } from "node:zlib"
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
@@ -94,6 +96,71 @@ test("packIcns is deterministic regardless of entry order", () => {
   const forward = packIcns(entries)
   const reversed = packIcns([...entries].reverse())
   assert.deepEqual(forward, reversed)
+})
+
+function pngChunk(type, data) {
+  const typed = Buffer.concat([Buffer.from(type, "latin1"), data])
+  const length = Buffer.alloc(4)
+  length.writeUInt32BE(data.length)
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(crc32(typed))
+  return Buffer.concat([length, typed, crc])
+}
+
+// A 2 px wide RGBA image whose row `y` is filled with the byte `y`, each row
+// filtered with "sub" so the crop has to keep filter bytes as they are.
+function stripedPng(width, height) {
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 6, 0, 0, 0], 8)
+  const rows = []
+  for (let y = 0; y < height; y += 1) {
+    rows.push(Buffer.from([1]), Buffer.alloc(width * 4, y))
+  }
+  const idat = deflateSync(Buffer.concat(rows))
+  // Two IDAT chunks, as a large screenshot would have.
+  const half = Math.floor(idat.length / 2)
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", idat.subarray(0, half)),
+    pngChunk("IDAT", idat.subarray(half)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ])
+}
+
+test("cropTopLeft keeps the top-left corner of a PNG with valid chunks", () => {
+  const cropped = cropTopLeft(stripedPng(5, 6), 2, 4)
+  assert.deepEqual(cropped.subarray(0, 8), PNG_SIGNATURE)
+  assert.equal(cropped.readUInt32BE(16), 2)
+  assert.equal(cropped.readUInt32BE(20), 4)
+  let offset = 8
+  const types = []
+  let pixels = Buffer.alloc(0)
+  while (offset < cropped.length) {
+    const length = cropped.readUInt32BE(offset)
+    const typed = cropped.subarray(offset + 4, offset + 8 + length)
+    assert.equal(cropped.readUInt32BE(offset + 8 + length), crc32(typed))
+    const type = typed.toString("latin1", 0, 4)
+    types.push(type)
+    if (type === "IDAT") pixels = inflateSync(typed.subarray(4))
+    offset += 12 + length
+  }
+  assert.deepEqual(types, ["IHDR", "IDAT", "IEND"])
+  const rowBytes = 1 + 2 * 4
+  assert.equal(pixels.length, 4 * rowBytes)
+  for (let y = 0; y < 4; y += 1) {
+    assert.equal(pixels[y * rowBytes], 1)
+    assert.equal(pixels[y * rowBytes + 1], y)
+  }
+})
+
+test("cropTopLeft rejects other images and impossible sizes", () => {
+  assert.throws(() => cropTopLeft(Buffer.from("not a png"), 1, 1), /expects a PNG/)
+  assert.throws(() => cropTopLeft(stripedPng(2, 3), 2, 4), /Cannot keep 4 rows/)
+  assert.throws(() => cropTopLeft(stripedPng(2, 3), 3, 1), /Cannot keep 3 columns/)
+  assert.throws(() => cropTopLeft(stripedPng(2, 3), 2, 0), /Cannot keep 0 rows/)
 })
 
 test("sortIcns keeps a packed .icns file byte-identical", () => {
