@@ -12,9 +12,10 @@ case $binary in
 esac
 
 # The GPUI app gets its own bundle and identity, separate from the Tauri dev
-# app at com.stone.tTerm.dev, which holds the user's real connections
-# (rule 7 of the migration README). tterm-gpui also ignores TAURI_CONFIG,
-# which belongs to `tauri dev`; its identifier and name are fixed here.
+# app at com.stone.tTerm.dev, because that data directory holds the user's
+# real connections and a development build must never touch it. tterm-gpui
+# also ignores TAURI_CONFIG, which belongs to `tauri dev`; its identifier and
+# name are fixed here.
 case $(basename "$binary") in
 tterm-gpui)
   shift
