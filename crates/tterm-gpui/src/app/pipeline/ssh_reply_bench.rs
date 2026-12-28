@@ -25,11 +25,11 @@
 //! cargo test -p tterm-gpui --lib --release --no-run
 //! /usr/bin/time -l <the libtest executable cargo reported> \
 //!   --exact --ignored --nocapture --test-threads=1 \
-//!   app::pipeline::p2_12_bench::plain_printable_64_mib
+//!   app::pipeline::ssh_reply_bench::plain_printable_64_mib
 //! ```
 //!
 //! Apply the same fixture to a clean `7991a62f` checkout by copying this file to
-//! the same path and adding `#[cfg(test)] mod p2_12_bench;` beside the existing
+//! the same path and adding `#[cfg(test)] mod ssh_reply_bench;` beside the existing
 //! test module declarations in `pipeline.rs`. Nothing else in that commit needs
 //! to change.
 
@@ -265,5 +265,5 @@ fn synchronized_fixed_replies_64_mib() {
     run(Case::Synchronized);
 }
 
-#[path = "p2_12_layers.rs"]
+#[path = "ssh_reply_layers.rs"]
 mod layers;

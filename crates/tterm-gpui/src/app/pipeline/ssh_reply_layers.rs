@@ -1,6 +1,6 @@
 //! Layer diagnostic for the P2-12 fourth-batch SSH reply path.
 //!
-//! `p2_12_bench` measures the whole pipeline: adapter, parser thread and
+//! `ssh_reply_bench` measures the whole pipeline: adapter, parser thread and
 //! bounded queue. This module replays the adapter's output tape straight into
 //! a fresh model, so the coordinator can compare the model's display cost with
 //! and without the optional ordered-reply layer while the queue and the parser

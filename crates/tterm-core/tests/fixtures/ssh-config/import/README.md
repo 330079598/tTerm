@@ -6,7 +6,7 @@ by both clients' import acceptance tests:
 - `src-tauri/src/profiles/p4_03_acceptance_tests.rs` invokes the real Tauri
   `preview_ssh_config_import`, `import_ssh_config_profiles`, `list_profiles`
   and `list_tunnels` commands through Tauri's mock IPC.
-- `crates/tterm-gpui/tests/p4_03_ssh_config_import.rs` calls the same
+- `crates/tterm-gpui/tests/ssh_config_import.rs` calls the same
   core preview and import services the GPUI dialog calls.
 
 Each test copies the templates to an isolated temporary directory and fills in

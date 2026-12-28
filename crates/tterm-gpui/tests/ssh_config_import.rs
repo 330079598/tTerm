@@ -19,9 +19,9 @@ use tterm_core::profiles::types::{SshConfigImportOptions, SshConfigImportResult}
 use tterm_core::tunnel::storage::load_tunnels;
 
 const CONFIG_TEMPLATE: &str =
-    include_str!("../../tterm-core/tests/fixtures/ssh-config/p4-03/config");
+    include_str!("../../tterm-core/tests/fixtures/ssh-config/import/config");
 const INCLUDED_TEMPLATE: &str =
-    include_str!("../../tterm-core/tests/fixtures/ssh-config/p4-03/included.conf");
+    include_str!("../../tterm-core/tests/fixtures/ssh-config/import/included.conf");
 const GROUP: &str = "P4-03 / Acceptance";
 const WILDCARD_SKIP_REASON: &str = "Wildcard Host patterns are not imported as saved profiles; their options apply to the hosts they match.";
 const TARGET_KEY_WARNING: &str = "ProxyJump entries without an IdentityFile of their own were imported with the target host private key; verify each jump host authentication setting.";

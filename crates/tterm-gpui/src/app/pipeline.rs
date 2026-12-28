@@ -678,7 +678,7 @@ impl Applier<'_> {
 }
 
 #[cfg(test)]
-mod p2_12_bench;
+mod ssh_reply_bench;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
