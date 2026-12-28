@@ -50,15 +50,17 @@ impl SettingsPage {
             .update(cx, |setting, cx| setting.section(window, cx))
     }
 
-    /// Closes an open set name or confirmation dialog. Returns whether it was
-    /// consumed, so Escape leaves the page only when no dialog is open.
+    /// Closes an open set name or confirmation dialog, or else an open custom
+    /// color panel. Returns whether Escape was consumed, so it leaves the page
+    /// only when neither is open.
     pub(in crate::app::window) fn dismiss_highlight_dialog(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.highlight
-            .update(cx, |setting, cx| setting.dismiss_dialog(window, cx))
+        self.highlight.update(cx, |setting, cx| {
+            setting.dismiss_dialog(window, cx) || setting.cancel_custom_picker(window, cx)
+        })
     }
 
     /// Focuses the control a settings search result names.

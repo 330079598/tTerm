@@ -371,6 +371,7 @@ impl HighlightSetting {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.custom_picker = None;
         let Some(rule) = self.selected_rule(cx) else {
             return;
         };

@@ -32,11 +32,13 @@ use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
 use self::color_picker::HighlightColorField;
+use self::custom_picker::CustomPicker;
 use self::dialogs::HighlightDialog;
 use crate::config_state::ConfigState;
 use crate::locale::Locale;
 
 mod color_picker;
+mod custom_picker;
 mod dialogs;
 mod preview;
 mod rule_editor;
@@ -80,6 +82,8 @@ pub(crate) struct HighlightSetting {
     pattern_input: Option<Entity<InputState>>,
     custom_fg_input: Option<Entity<InputState>>,
     custom_bg_input: Option<Entity<InputState>>,
+    /// The open custom color panel, at most one for both colors.
+    custom_picker: Option<CustomPicker>,
     preview_input: Option<Entity<InputState>>,
     dialog_input: Option<Entity<InputState>>,
     input_subscriptions: Vec<Subscription>,
@@ -134,6 +138,7 @@ impl HighlightSetting {
             pattern_input: None,
             custom_fg_input: None,
             custom_bg_input: None,
+            custom_picker: None,
             preview_input: None,
             dialog_input: None,
             input_subscriptions: Vec::new(),
@@ -520,6 +525,7 @@ impl HighlightSetting {
         }
         if self.selection_synced.as_deref() != self.selected_rule_id.as_deref() {
             self.selection_synced = self.selected_rule_id.clone();
+            self.custom_picker = None;
             let pattern = rule.pattern.clone();
             if let Some(input) = &self.pattern_input {
                 input.update(cx, |state, cx| state.set_value(pattern, window, cx));
@@ -533,6 +539,7 @@ impl HighlightSetting {
         self.pattern_input = None;
         self.custom_fg_input = None;
         self.custom_bg_input = None;
+        self.custom_picker = None;
         self.preview_input = None;
         self.dialog_input = None;
         self.input_subscriptions.clear();

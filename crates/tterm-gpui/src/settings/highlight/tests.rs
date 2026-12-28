@@ -18,6 +18,7 @@ use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_ui::tokens::palette::{DARK, LIGHT};
 
 use super::color_picker::{HIGHLIGHT_BG_NONE_ID, HIGHLIGHT_FG_CUSTOM_INPUT_ID, swatch_id};
+use super::custom_picker::{custom_area_id, custom_cancel_id, custom_done_id, custom_toggle_id};
 use super::dialogs::{
     HIGHLIGHT_DIALOG_ACCEPT_ID, HIGHLIGHT_DIALOG_CANCEL_ID, HIGHLIGHT_DIALOG_INPUT_ID,
 };
@@ -36,6 +37,7 @@ use super::*;
 use crate::config_state::ConfigState;
 use crate::config_state::keyword_highlight::KeywordHighlightWriter;
 use crate::locale::Locale;
+use tterm_ui::components::hsl_area::hex_of_hsl;
 
 /// A view that renders only the Highlighting page and its dialog layer, so a
 /// click finds its selector.
@@ -665,4 +667,125 @@ fn escape_closes_the_dialog_before_the_page_and_search_finds_the_sections(cx: &m
             assert!(!page.is_open());
         });
     });
+}
+
+/// Selects the built-in errors rule and saves `#ff0000` as its custom text
+/// color, so the picker opens on a known hue.
+fn select_red_errors(
+    visual: &mut VisualTestContext,
+    setting: &Entity<HighlightSetting>,
+) -> HighlightColorField {
+    open(visual, setting);
+    click(visual, rule_select_id("builtin-errors"));
+    click(visual, HIGHLIGHT_FG_CUSTOM_INPUT_ID);
+    replace_field(visual, "#ff0000");
+    press(visual, "enter");
+    wait_for_idle(visual, setting);
+    assert_eq!(
+        editing_rule(visual, setting, "builtin-errors")
+            .foreground
+            .as_deref(),
+        Some("#ff0000")
+    );
+    HighlightColorField::Foreground
+}
+
+fn custom_text(visual: &mut VisualTestContext, setting: &Entity<HighlightSetting>) -> String {
+    visual.update(|_, cx| {
+        let page = setting.read(cx);
+        page.custom_input(HighlightColorField::Foreground)
+            .map(|input| input.read(cx).value().to_string())
+            .unwrap_or_default()
+    })
+}
+
+#[gpui_kit::test]
+fn the_custom_picker_previews_in_the_field_and_done_saves_once(cx: &mut TestAppContext) {
+    let writes: Writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, config, setting) =
+        editor(cx, english_config(), recording_writer(writes.clone()));
+    let visual = show(cx, setting.clone());
+    let field = select_red_errors(visual, &setting);
+
+    click(visual, custom_toggle_id(field));
+    assert!(visual.update(|_, cx| setting.read(cx).custom_picker_open(field)));
+    let before = writes.lock().expect("highlight writes").len();
+    click(visual, format!("{}-plane", custom_area_id(field)));
+    let picked = hex_of_hsl([0, 50, 50]);
+    assert_eq!(custom_text(visual, &setting), picked);
+    assert_eq!(
+        writes.lock().expect("highlight writes").len(),
+        before,
+        "a drag step is not saved"
+    );
+
+    click_and_wait(visual, &setting, custom_done_id(field));
+    assert_eq!(writes.lock().expect("highlight writes").len(), before + 1);
+    assert_eq!(
+        editing_rule(visual, &setting, "builtin-errors")
+            .foreground
+            .as_deref(),
+        Some(picked.as_str())
+    );
+    assert_eq!(
+        saved(visual, &config).sets.expect("sets saved")[0].rules[0]
+            .foreground
+            .as_deref(),
+        Some(picked.as_str())
+    );
+    assert!(visual.update(|_, cx| !setting.read(cx).custom_picker_open(field)));
+}
+
+#[gpui_kit::test]
+fn cancel_restores_the_colour_even_after_the_field_saved_on_blur(cx: &mut TestAppContext) {
+    let (_runtime, _config, setting) = editor(
+        cx,
+        english_config(),
+        recording_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    let field = select_red_errors(visual, &setting);
+
+    click(visual, custom_toggle_id(field));
+    click(visual, format!("{}-plane", custom_area_id(field)));
+    // Focusing the field and leaving it saves what the picker wrote there.
+    click(visual, HIGHLIGHT_FG_CUSTOM_INPUT_ID);
+    click_and_wait(visual, &setting, custom_cancel_id(field));
+
+    assert_eq!(
+        editing_rule(visual, &setting, "builtin-errors")
+            .foreground
+            .as_deref(),
+        Some("#ff0000")
+    );
+    assert_eq!(custom_text(visual, &setting), "#ff0000");
+    assert!(visual.update(|_, cx| !setting.read(cx).custom_picker_open(field)));
+}
+
+#[gpui_kit::test]
+fn escape_and_a_palette_pick_close_the_custom_picker(cx: &mut TestAppContext) {
+    let (_runtime, _config, setting) = editor(
+        cx,
+        english_config(),
+        recording_writer(Arc::new(Mutex::new(Vec::new()))),
+    );
+    let visual = show(cx, setting.clone());
+    let field = select_red_errors(visual, &setting);
+
+    click(visual, custom_toggle_id(field));
+    click(visual, format!("{}-plane", custom_area_id(field)));
+    let consumed = visual
+        .update(|window, cx| setting.update(cx, |page, cx| page.cancel_custom_picker(window, cx)));
+    assert!(consumed, "Escape stops at the open panel");
+    assert_eq!(custom_text(visual, &setting), "#ff0000");
+
+    click(visual, custom_toggle_id(field));
+    click_and_wait(visual, &setting, swatch_id(field, "green"));
+    assert!(visual.update(|_, cx| !setting.read(cx).custom_picker_open(field)));
+    assert_eq!(
+        editing_rule(visual, &setting, "builtin-errors")
+            .foreground
+            .as_deref(),
+        Some("green")
+    );
 }

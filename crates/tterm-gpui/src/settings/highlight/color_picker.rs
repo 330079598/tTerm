@@ -10,11 +10,12 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::keyword_highlight::{HIGHLIGHT_PALETTE_COLORS, HighlightRuleChanges};
 use tterm_terminal::keyword_highlight::{HighlightPalette, HighlightRule, resolve_highlight_color};
 use tterm_terminal_view::view::highlight::palette_to_highlight_palette;
-use tterm_ui::components::icons::{BAN, icon};
+use tterm_ui::components::icons::{BAN, PALETTE, icon};
 use tterm_ui::components::input::{InputOptions, input as text_input};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::HighlightSetting;
+use super::custom_picker::custom_toggle_id;
 
 pub(crate) const HIGHLIGHT_FG_NONE_ID: &str = "highlight-fg-none";
 pub(crate) const HIGHLIGHT_BG_NONE_ID: &str = "highlight-bg-none";
@@ -63,7 +64,7 @@ fn custom_control_id(field: HighlightColorField) -> String {
 }
 
 /// The selector prefix of one field.
-fn field_prefix(field: HighlightColorField) -> &'static str {
+pub(super) fn field_prefix(field: HighlightColorField) -> &'static str {
     match field {
         HighlightColorField::Foreground => "fg",
         HighlightColorField::Background => "bg",
@@ -138,7 +139,13 @@ impl HighlightSetting {
                 },
             ));
         }
-        row.child(self.custom_control(field, rule, cx))
+        let row = row.child(self.custom_control(field, rule, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(row)
+            .children(self.custom_picker_panel(field, cx))
     }
 
     /// One swatch: the selected border, the handled click and an optional fill.
@@ -213,9 +220,7 @@ impl HighlightSetting {
                 1.0,
             ))
             .px(px(4.0));
-        if let Some(color) = custom {
-            control = control.child(div().size(px(DOT_SIZE)).rounded(px(2.0)).bg(color));
-        }
+        control = control.child(self.custom_toggle(field, custom, label.clone(), cx));
         if let Some(input) = self.custom_input(field) {
             control = control.child(
                 text_input(
@@ -233,6 +238,51 @@ impl HighlightSetting {
             );
         }
         control.aria_label(label)
+    }
+}
+
+impl HighlightSetting {
+    /// The button that opens the custom color's picker: the custom color
+    /// once there is one, a palette mark before that.
+    fn custom_toggle(
+        &self,
+        field: HighlightColorField,
+        custom: Option<Hsla>,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+        let colors = self.theme.colors;
+        let open = self.custom_picker_open(field);
+        let id = custom_toggle_id(field);
+        let selector = id.clone();
+        let content = match custom {
+            Some(color) => div()
+                .size(px(DOT_SIZE))
+                .rounded(px(2.0))
+                .bg(color)
+                .into_any_element(),
+            None => icon(PALETTE, hsla(colors.muted_foreground, 1.0), 14.0).into_any_element(),
+        };
+        div()
+            .id(ElementId::Name(id.into()))
+            .debug_selector(move || selector)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(SWATCH_SIZE))
+            .rounded(px(4.0))
+            .when(open, |this| this.bg(hsla(colors.muted, 1.0)))
+            .hover(|style| style.bg(hsla(colors.muted, 1.0)))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(label)
+            .aria_expanded(open)
+            .child(content)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.toggle_custom_picker(field, window, cx);
+            }))
+            .test_support()
     }
 }
 
