@@ -123,8 +123,8 @@ def main() -> int:
         print(windows, flush=True)
         before = request(port, token, "state", deadline).decode()
         print(f"state-before: {before}", flush=True)
-        expected = "tTerm P0-23 OSC title"
-        command = "$Host.UI.RawUI.WindowTitle = 'tTerm P0-23 OSC title'" if os.name == "nt" else "printf '\\033]0;tTerm P0-23 OSC title\\007'"
+        expected = "tTerm OSC title"
+        command = "$Host.UI.RawUI.WindowTitle = 'tTerm OSC title'" if os.name == "nt" else "printf '\\033]0;tTerm OSC title\\007'"
         request(port, token, f"text={command}", deadline)
         request(port, token, "key=enter", deadline)
         while time.monotonic() < deadline:

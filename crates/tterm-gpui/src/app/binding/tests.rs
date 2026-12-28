@@ -84,7 +84,7 @@ fn flood_connection() -> PtyConnectionOptions {
         args: vec![
             "/Q".to_string(),
             "/C".to_string(),
-            "for /L %i in (1,1,1000000000) do @echo P2-02-FLOOD-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".to_string(),
+            "for /L %i in (1,1,1000000000) do @echo INPUT-FLOOD-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".to_string(),
         ],
     };
     #[cfg(not(windows))]
@@ -92,7 +92,7 @@ fn flood_connection() -> PtyConnectionOptions {
         program: "/bin/sh".to_string(),
         args: vec![
             "-c".to_string(),
-            "while :; do printf 'P2-02-FLOOD-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n'; done".to_string(),
+            "while :; do printf 'INPUT-FLOOD-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n'; done".to_string(),
         ],
     };
     command
@@ -211,7 +211,7 @@ fn switching_local_tabs_keeps_background_output_and_closes_only_the_selected_ses
 fn dropping_a_view_attachment_leaves_the_core_session_running() {
     let runtime = test_runtime();
     let manager = manager(&runtime);
-    let tab_id = "p2-01-view-destruction";
+    let tab_id = "binding-view-destruction";
     let binding = manager.open(tab_id, local_connection(), GRID, CELL);
     let attachment = binding.attach().expect("attach the first view");
     let session = Arc::clone(&attachment.session);
@@ -219,16 +219,16 @@ fn dropping_a_view_attachment_leaves_the_core_session_running() {
     let model = attachment.model();
 
     let input = session.input();
-    input(&print_command("P2-01-BEFORE-DETACH"));
-    assert!(wait_for_text(&model, "P2-01-BEFORE-DETACH"));
+    input(&print_command("BINDING-BEFORE-DETACH"));
+    assert!(wait_for_text(&model, "BINDING-BEFORE-DETACH"));
 
     drop(attachment);
 
     let surviving = binding.session().expect("the binding keeps the session");
     let input = surviving.input();
-    input(&print_command("P2-01-AFTER-DETACH"));
+    input(&print_command("BINDING-AFTER-DETACH"));
     assert!(
-        wait_for_text(&model, "P2-01-AFTER-DETACH"),
+        wait_for_text(&model, "BINDING-AFTER-DETACH"),
         "output still reaches the model after the view is gone"
     );
     assert!(
@@ -248,19 +248,19 @@ fn dropping_a_view_attachment_leaves_the_core_session_running() {
 fn reattaching_a_view_keeps_content_parsed_while_it_was_gone() {
     let runtime = test_runtime();
     let manager = manager(&runtime);
-    let tab_id = "p2-01-reattach";
+    let tab_id = "binding-reattach";
     let binding = manager.open(tab_id, local_connection(), GRID, CELL);
     let first = binding.attach().expect("attach the first view");
     let first_model = first.model();
     let first_input = first.session().input();
-    first_input(&print_command("P2-01-CONTENT-BEFORE"));
-    assert!(wait_for_text(&first_model, "P2-01-CONTENT-BEFORE"));
+    first_input(&print_command("BINDING-CONTENT-BEFORE"));
+    assert!(wait_for_text(&first_model, "BINDING-CONTENT-BEFORE"));
     drop(first);
 
     let detached_session = binding.session().expect("session survives detach");
     let detached_input = detached_session.input();
-    detached_input(&print_command("P2-01-CONTENT-DURING"));
-    assert!(wait_for_text(&first_model, "P2-01-CONTENT-DURING"));
+    detached_input(&print_command("BINDING-CONTENT-DURING"));
+    assert!(wait_for_text(&first_model, "BINDING-CONTENT-DURING"));
 
     let second = binding.attach().expect("reattach the view");
     let second_model = second.model();
@@ -269,9 +269,9 @@ fn reattaching_a_view_keeps_content_parsed_while_it_was_gone() {
         "the replacement view draws the same model"
     );
     let content = text(&second_model);
-    assert!(content.contains("P2-01-CONTENT-BEFORE"));
+    assert!(content.contains("BINDING-CONTENT-BEFORE"));
     assert!(
-        content.contains("P2-01-CONTENT-DURING"),
+        content.contains("BINDING-CONTENT-DURING"),
         "content parsed while no view was attached is still there"
     );
 
@@ -282,7 +282,7 @@ fn reattaching_a_view_keeps_content_parsed_while_it_was_gone() {
 fn late_output_from_an_old_nonce_is_discarded() {
     let runtime = test_runtime();
     let manager = manager(&runtime);
-    let tab_id = "p2-01-stale-nonce";
+    let tab_id = "binding-stale-nonce";
     let binding = manager.open(tab_id, local_connection(), GRID, CELL);
     let old = binding.attach().expect("attach the old generation");
     let old_nonce = old.session_nonce();
@@ -295,7 +295,7 @@ fn late_output_from_an_old_nonce_is_discarded() {
     let new_model = new.model();
     assert_ne!(old_nonce, new_nonce, "a reconnect starts a new generation");
     let before = text(&new_model);
-    let stale = b"P2-01-STALE-OUTPUT\r\n";
+    let stale = b"BINDING-STALE-OUTPUT\r\n";
 
     assert!(
         !old_session.accept_output(old_nonce, stale),
@@ -307,7 +307,7 @@ fn late_output_from_an_old_nonce_is_discarded() {
     );
     let after = text(&new_model);
     assert_eq!(after, before, "the new model never saw the stale bytes");
-    assert!(!after.contains("P2-01-STALE-OUTPUT"));
+    assert!(!after.contains("BINDING-STALE-OUTPUT"));
 
     manager.close_tab(tab_id).expect("close the tab");
 }
@@ -317,7 +317,7 @@ fn closing_a_tab_forgets_typed_passwords_and_prompt_state() {
     let runtime = test_runtime();
     let attention = Rc::new(RefCell::new(TabAttentionStore::new()));
     let manager = SessionManager::new(Arc::clone(&runtime.services), Rc::clone(&attention));
-    let tab_id = "p2-01-close-tab";
+    let tab_id = "binding-close-tab";
     let binding = manager.open(tab_id, local_connection(), GRID, CELL);
     let key = binding.session().expect("local session").key().clone();
     let tasks = runtime.services.session.ptys.blocking_read()[&key.tab_id]
@@ -367,7 +367,7 @@ fn closing_a_tab_forgets_typed_passwords_and_prompt_state() {
 fn a_new_session_resets_scoped_state_and_ignores_old_updates() {
     let runtime = test_runtime();
     let manager = manager(&runtime);
-    let tab_id = "p2-01-scoped-reset";
+    let tab_id = "binding-scoped-reset";
     let binding = manager.open(tab_id, local_connection(), GRID, CELL);
     let old_nonce = binding.session().expect("first session").session_nonce();
     let host_key = SshHostKeyPromptPayload {
@@ -440,7 +440,7 @@ fn entering_a_tab_clears_its_attention_state() {
     let runtime = test_runtime();
     let attention = Rc::new(RefCell::new(TabAttentionStore::new()));
     let manager = SessionManager::new(Arc::clone(&runtime.services), Rc::clone(&attention));
-    let tab_id = "p2-01-attention";
+    let tab_id = "binding-attention";
     let binding = manager.open(tab_id, local_connection(), GRID, CELL);
     {
         let mut store = attention.borrow_mut();
@@ -531,7 +531,7 @@ fn closing_a_tab_forgets_what_its_agent_was_doing() {
 fn a_program_that_ends_by_itself_still_writes_its_exit_notice() {
     let runtime = test_runtime();
     let manager = manager(&runtime);
-    let tab_id = "p2-01-process-exit";
+    let tab_id = "binding-process-exit";
     let binding = manager.open(tab_id, local_connection(), GRID, CELL);
     let attachment = binding.attach().expect("attach the view");
     let model = attachment.model();
@@ -554,12 +554,12 @@ fn input_and_ctrl_c_bypass_a_saturated_output_parser() {
 
     let runtime = test_runtime();
     let manager = manager(&runtime);
-    let tab_id = "p2-02-input-under-output";
+    let tab_id = "binding-input-under-output";
     let binding = manager.open(tab_id, flood_connection(), GRID, CELL);
     let attachment = binding.attach().expect("attach the view");
     let model = attachment.model();
     assert!(
-        wait_for_text(&model, "P2-02-FLOOD"),
+        wait_for_text(&model, "INPUT-FLOOD"),
         "the output flood reaches the parser"
     );
     std::thread::sleep(Duration::from_millis(250));
@@ -601,7 +601,7 @@ fn input_and_ctrl_c_bypass_a_saturated_output_parser() {
         }
     );
     eprintln!(
-        "P2-02 input latency: input={input_latency:?}, ctrl_c_write={interrupt_write:?}, \
+        "input latency: input={input_latency:?}, ctrl_c_write={interrupt_write:?}, \
          ctrl_c_to_exit={:?}",
         interrupt_started.elapsed()
     );
@@ -616,13 +616,13 @@ fn recreating_the_gpui_view_keeps_the_sessions_content(cx: &mut gpui_kit::TestAp
 
     let runtime = test_runtime();
     let manager = manager(&runtime);
-    let tab_id = "p2-01-view-entity";
+    let tab_id = "binding-view-entity";
     let binding = manager.open(tab_id, local_connection(), GRID, CELL);
     let first = binding.attach().expect("attach the first view");
     let first_model = first.model();
     let input = first.session().input();
-    input(&print_command("P2-01-BEFORE-ENTITY-DROP"));
-    assert!(wait_for_text(&first_model, "P2-01-BEFORE-ENTITY-DROP"));
+    input(&print_command("BINDING-BEFORE-ENTITY-DROP"));
+    assert!(wait_for_text(&first_model, "BINDING-BEFORE-ENTITY-DROP"));
     let first_view = cx.update(|cx| {
         cx.new(|cx| TerminalView::new(cx, Arc::clone(&first_model), TerminalViewConfig::default()))
     });
@@ -635,7 +635,7 @@ fn recreating_the_gpui_view_keeps_the_sessions_content(cx: &mut gpui_kit::TestAp
         cx.new(|cx| TerminalView::new(cx, Arc::clone(&second_model), TerminalViewConfig::default()))
     });
     assert_ne!(first_id, second_view.entity_id());
-    assert!(text(&second_model).contains("P2-01-BEFORE-ENTITY-DROP"));
+    assert!(text(&second_model).contains("BINDING-BEFORE-ENTITY-DROP"));
     manager.close_tab(tab_id).expect("close the tab");
 }
 
@@ -650,8 +650,8 @@ fn changing_scrollback_capacity_updates_every_open_session_and_future_sessions()
         scrollback: 8,
         ..Config::default()
     });
-    let first_id = "p2-06-scrollback-first";
-    let second_id = "p2-06-scrollback-second";
+    let first_id = "binding-scrollback-first";
+    let second_id = "binding-scrollback-second";
     let first = manager.open(first_id, local_connection(), GRID, CELL);
     let second = manager.open(second_id, local_connection(), GRID, CELL);
     let first_attachment = first.attach().expect("attach the first view");
@@ -718,7 +718,7 @@ fn changing_scrollback_capacity_updates_every_open_session_and_future_sessions()
     assert_eq!(first_current.session_nonce(), first_nonce);
     assert_eq!(second_current.session_nonce(), second_nonce);
 
-    let later_id = "p2-06-scrollback-later";
+    let later_id = "binding-scrollback-later";
     let later = manager.open(later_id, local_connection(), GRID, CELL);
     let later_model = later.attach().expect("attach the later view").model();
     assert_eq!(
@@ -736,7 +736,7 @@ fn changing_scrollback_capacity_updates_every_open_session_and_future_sessions()
 fn a_capacity_change_wakes_an_attached_visible_view() {
     let runtime = test_runtime();
     let manager = manager(&runtime);
-    let tab_id = "p2-06-scrollback-wake";
+    let tab_id = "binding-scrollback-wake";
     let binding = manager.open(tab_id, quiet_connection(), GRID, CELL);
     assert!(binding.enter(), "the view is visible");
     let attachment = binding.attach().expect("attach the view");

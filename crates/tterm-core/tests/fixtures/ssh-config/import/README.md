@@ -1,16 +1,12 @@
-# P4-03 shared SSH config import fixture
+# SSH config import fixture
 
-`config` and `included.conf` are the one synthetic OpenSSH configuration used
-by both clients' import acceptance tests:
+`config` and `included.conf` are the synthetic OpenSSH configuration used by
+`crates/tterm-gpui/tests/ssh_config_import.rs`. That test calls the core
+preview and import services the GPUI import dialog calls, then rereads the
+saved profiles, their list summaries and the imported forwarding rules.
 
-- `src-tauri/src/profiles/p4_03_acceptance_tests.rs` invokes the real Tauri
-  `preview_ssh_config_import`, `import_ssh_config_profiles`, `list_profiles`
-  and `list_tunnels` commands through Tauri's mock IPC.
-- `crates/tterm-gpui/tests/ssh_config_import.rs` calls the same
-  core preview and import services the GPUI dialog calls.
-
-Each test copies the templates to an isolated temporary directory and fills in
-`__P4_03_INCLUDE__`, `__P4_03_KEY__` and `__P4_03_CERT__` with absolute paths
+The test copies the templates to an isolated temporary directory and fills in
+`__INCLUDE_PATH__`, `__KEY_PATH__` and `__CERT_PATH__` with absolute paths
 from that directory. The paths use `/` separators because the parser, like
 `ssh`, treats `\` as an escape. Nothing reads the user's `~/.ssh/config`,
 database or private keys.

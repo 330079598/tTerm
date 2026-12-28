@@ -116,7 +116,7 @@ test("production and gpui-dev never share a name or identifier", () => {
   assert.equal(CHANNELS["gpui-dev"].enableSystemIntegration, false)
 })
 
-test("channel identities keep the production and P0-26 development values", () => {
+test("channel identities keep the production and development values", () => {
   assert.equal(CHANNELS.production.name, "tterm")
   assert.ok(!existsSync(join(ROOT, "package.json")))
   assert.equal(CHANNELS.production.productName, "tTerm")

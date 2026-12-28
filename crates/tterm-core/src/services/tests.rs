@@ -89,13 +89,13 @@ fn app_services_arc_ptr_eq_matches_legacy_states() {
 fn added_platform_capabilities_keep_the_same_instances_and_error() {
     let notifications: Arc<dyn tterm_platform::notifications::Notifications> =
         Arc::new(tterm_platform::native::notification::NativeNotifications {
-            identifier: "test.p1-07d".into(),
+            identifier: "test.platform-capabilities".into(),
             activated: Arc::new(|_| {}),
         });
     let integration: Arc<dyn tterm_platform::integration::SystemIntegration> =
         Arc::new(tterm_platform::native::integration::IntegrationContext {
             local_data_dir: std::env::temp_dir(),
-            identifier: "test.p1-07d".into(),
+            identifier: "test.platform-capabilities".into(),
             home_dir: std::env::temp_dir(),
         });
     let mut platform = platform_with(notifications.clone(), Ok(integration.clone()));
@@ -110,9 +110,9 @@ fn added_platform_capabilities_keep_the_same_instances_and_error() {
 
 #[test]
 fn shared_paths_and_identity_keep_the_startup_instances() {
-    let paths = Arc::new(crate::paths::AppPaths::native("test.p1-07e").unwrap());
+    let paths = Arc::new(crate::paths::AppPaths::native("test.shared-paths").unwrap());
     let identity = Arc::new(crate::identity::AppIdentity {
-        identifier: "test.p1-07e".into(),
+        identifier: "test.shared-paths".into(),
         name: "tTerm".into(),
         version: "0.0.0".into(),
     });

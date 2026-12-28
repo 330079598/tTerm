@@ -1,4 +1,4 @@
-//! SFTP event payloads shared by the clients (P1-04).
+//! SFTP event payloads shared by the clients.
 pub mod delete;
 pub mod download;
 pub mod external;
@@ -19,7 +19,7 @@ use upload::UploadItemCompleteEvent;
 use upload::UploadItemProgressEvent;
 use upload::UploadItemStartEvent;
 
-/// SFTP notifications owned by P1-04.
+/// SFTP transfer, deletion and external-edit notifications.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SftpEvent {
     /// Announces the original inputs and conflict policy of an upload batch.
@@ -90,7 +90,7 @@ impl SftpEvent {
     pub fn target(&self) -> EventTarget {
         EventTarget::Default
     }
-    /// Returns the existing client event name (P1-04).
+    /// Returns the existing client event name.
     pub fn name(&self) -> EventName {
         let (prefix, tab_id) = match self {
             Self::UploadBatchStart { tab_id, .. } => ("sftp-upload-batch-start", tab_id),

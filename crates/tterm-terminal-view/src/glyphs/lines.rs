@@ -5,8 +5,7 @@
 // Changes: the pixel canvas becomes rectangles and polygons; the arm table,
 // stroke sizes, double lines, dashed lines and arc placement are Alacritty's.
 // The rounded corners use a smaller radius than Alacritty's rasterized arc so
-// they leave room for the arms at any cell size; this is recorded in the
-// P0-28 report.
+// they leave room for the arms at any cell size.
 
 //! Box drawing characters, U+2500 through U+257F.
 //!

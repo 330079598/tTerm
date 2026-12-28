@@ -164,8 +164,6 @@ pub(in crate::app::window) fn install(
         tray,
     } = bridge;
     install_window_commands(cx, handle, root.clone(), Arc::clone(&tray), window_commands);
-    #[cfg(windows)]
-    redraw_tray_on_appearance_change(cx, handle, Arc::clone(&tray));
     let recheck_tray_motion = tray_motion::feed_agent_activity(cx, &root, &tray);
     system_motion::follow_system_motion(cx, recheck_tray_motion);
     tray_motion::drive_tray_host(cx, tray_host, tray);
@@ -177,25 +175,6 @@ pub(in crate::app::window) fn install(
         }
     })
     .detach();
-}
-
-/// Redraws the tray icon whenever Windows switches between light and dark, so
-/// the crab keeps contrasting with the taskbar. The window lives as long as
-/// the application, and so does the observer.
-#[cfg(windows)]
-fn redraw_tray_on_appearance_change(cx: &mut App, handle: AnyWindowHandle, tray: Arc<TrayHandle>) {
-    let observed = handle.update(cx, |_, window, _| {
-        window
-            .observe_window_appearance(move |_, _| {
-                if let Err(error) = tray.refresh_icon() {
-                    eprintln!("tterm-gpui: failed to redraw the tray icon: {error}");
-                }
-            })
-            .detach();
-    });
-    if let Err(error) = observed {
-        eprintln!("tterm-gpui: failed to follow the system appearance for the tray: {error}");
-    }
 }
 
 /// Applies a tray action through the core's shared close, quit and tunnel

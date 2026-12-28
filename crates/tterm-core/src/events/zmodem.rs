@@ -75,7 +75,7 @@ pub type TransferEmitter = Box<dyn Fn(TransferEvent) + Send>;
 
 use super::{EventName, EventTarget};
 
-/// P1-03: typed zmodem notifications with the existing delivery contract.
+/// Typed ZMODEM notifications with the existing delivery contract.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ZmodemEvent {
     /// The remote receiver is ready for the user to choose files to send.

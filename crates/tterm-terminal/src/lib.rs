@@ -5,8 +5,8 @@
 //! It depends on no UI framework; the GPUI element that draws it lives
 //! in its own crate, `tterm-terminal-view`. Parsing, the grid, the scrollback
 //! buffer, the selection and the search matcher all come from the official
-//! `alacritty_terminal` 0.26.0 crate the workspace pins since P0-06. This crate
-//! owns the state behind one fair mutex and hands the rest of tTerm a view of
+//! `alacritty_terminal` 0.26.0 crate the workspace pins. This crate owns
+//! the state behind one fair mutex and hands the rest of tTerm a view of
 //! it that never mentions Alacritty's types.
 //!
 //! # Layers
@@ -41,7 +41,7 @@
 //!
 //! Fonts, layout, colors resolved against a theme, drawing, keyboard and mouse
 //! encoding, input methods, character-set conversion, PTY and SSH. Those live
-//! in the view crate, `tterm-platform`, `tterm-core` or P0-28's input module,
+//! in the view crate and its input module, `tterm-platform` or `tterm-core`,
 //! depending on which side of the session they belong to.
 //!
 //! # Tests

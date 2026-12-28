@@ -1,23 +1,23 @@
-# P4-03 shared acceptance fixture for the Tauri and GPUI import tests.
+# Acceptance fixture for the GPUI SSH config import test.
 #
-# Both tests materialize this file in an isolated temporary directory and
-# replace the placeholders below with absolute paths from that directory, using
+# The test materializes this file in an isolated temporary directory and
+# replaces the placeholders below with absolute paths from that directory, using
 # `/` separators because the parser, like ssh, treats `\` as an escape:
-#   __P4_03_INCLUDE__  the absolute path of included.conf
-#   __P4_03_KEY__      a synthetic private-key path, never read by the tests
-#   __P4_03_CERT__     a synthetic certificate path, never read by the tests
+#   __INCLUDE_PATH__  the absolute path of included.conf
+#   __KEY_PATH__      a synthetic private-key path, never read by the test
+#   __CERT_PATH__     a synthetic certificate path, never read by the test
 #
 # The Include must stay absolute: OpenSSH resolves a relative Include from
-# ~/.ssh, not from the file that names it, and the tests must never read the
+# ~/.ssh, not from the file that names it, and the test must never read the
 # user's real SSH configuration.
-Include "__P4_03_INCLUDE__"
+Include "__INCLUDE_PATH__"
 
 Host focus
   HostName focus.example.com
   User deploy
   Port 2222
-  IdentityFile "__P4_03_KEY__"
-  CertificateFile "__P4_03_CERT__"
+  IdentityFile "__KEY_PATH__"
+  CertificateFile "__CERT_PATH__"
   ServerAliveInterval 30
   ServerAliveCountMax 5
   ForwardAgent yes

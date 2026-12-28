@@ -2,7 +2,7 @@
 // 94e7c8874e526b1e67b349d9ba30ddf81669119e (v0.17.0), Apache-2.0.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Changes: the scan reads a P0-09 `Snapshot` instead of a `Term` and its grid
+// Changes: the scan reads a tTerm `Snapshot` instead of a `Term` and its grid
 // iterator, so the module holds no terminal lock. The URL pattern lives in
 // `url.rs`; the bare-path rule in `path.rs` is tTerm's own.
 
@@ -12,7 +12,7 @@
 //! regular expression in the viewport, join wrapped rows first, and shorten a
 //! match at unbalanced closing brackets and at punctuation that is unlikely to
 //! be part of the link. Alacritty has no bare-path matcher, so the path rule
-//! is tTerm's own and deliberately conservative; the report says so.
+//! is tTerm's own and deliberately conservative.
 //!
 //! The module only reads a [`Snapshot`], so it needs no lock and no GPUI. A
 //! hint carries grid coordinates, which the view can compare with the pointer

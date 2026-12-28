@@ -9,7 +9,7 @@ pub struct ActivatedPayload {
 
 use super::{EventName, EventTarget};
 
-/// P1-03: typed notification notifications with the existing delivery contract.
+/// Typed desktop notification events with the existing delivery contract.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NotificationEvent {
     /// A desktop notification was clicked, optionally requesting a specific tab.

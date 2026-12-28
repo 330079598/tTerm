@@ -407,7 +407,7 @@ fn choosing_a_file_prompts_updates_the_source_and_previews(cx: &mut TestAppConte
     let mut harness = harness(cx);
     let root = harness.root.clone();
     open_import(&mut harness, preview());
-    let selected = std::env::temp_dir().join("p4-03-selected-config");
+    let selected = std::env::temp_dir().join("ssh-import-selected-config");
     let mut selected_preview = preview();
     selected_preview.source_path = selected.to_string_lossy().into_owned();
     let expected_title = harness
@@ -456,7 +456,7 @@ fn choosing_a_directory_prompts_updates_the_source_and_previews(cx: &mut TestApp
     let mut harness = harness(cx);
     let root = harness.root.clone();
     open_import(&mut harness, preview());
-    let selected = std::env::temp_dir().join("p4-03-selected-directory");
+    let selected = std::env::temp_dir().join("ssh-import-selected-directory");
     let config = selected.join("config");
     let mut selected_preview = preview();
     selected_preview.source_path = config.to_string_lossy().into_owned();
@@ -629,7 +629,7 @@ fn an_old_dialog_pick_cannot_unlock_the_reopened_pickers_dialog(cx: &mut TestApp
     });
     assert!(harness.visual.did_prompt_for_paths());
 
-    let selected = std::env::temp_dir().join("p4-03-reopened-selection");
+    let selected = std::env::temp_dir().join("ssh-import-reopened-selection");
     let mut selected_preview = preview();
     selected_preview.source_path = selected.to_string_lossy().into_owned();
     harness.visual.update(|_, cx| {
@@ -810,7 +810,7 @@ fn a_second_source_pick_does_not_open_another_dialog(cx: &mut TestAppContext) {
         assert!(dialog.picker_open);
     });
 
-    let selected = std::env::temp_dir().join("p4-03-after-second-click");
+    let selected = std::env::temp_dir().join("ssh-import-after-second-click");
     let mut selected_preview = preview();
     selected_preview.source_path = selected.to_string_lossy().into_owned();
     harness.visual.update(|_, cx| {

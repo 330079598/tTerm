@@ -14,8 +14,8 @@ pub(crate) mod test_support;
 pub mod themes;
 
 /// Every service the commands and background tasks use. Built once in
-/// `setup()` and handed out as `Arc<AppServices>`; it holds no client types so
-/// P1-09 can move it into `tterm_core` unchanged.
+/// `setup()` and handed out as `Arc<AppServices>`; it holds no client types, so
+/// it stays independent of either client.
 pub struct AppServices {
     pub shared: crate::services::shared::SharedServices,
     pub session: crate::services::session::SessionServices,

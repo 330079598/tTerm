@@ -1,7 +1,7 @@
 //! Lifecycle tests for the retained-history search model.
 //!
 //! The scenarios use the production model and synthetic output. They assert
-//! the coordinate P2-06's overview marks use, and that eviction, a clear, the
+//! the coordinate the overview ruler's marks use, and that eviction, a clear, the
 //! alternate screen and resize invalidate a result instead of leaving it
 //! pointing at another row.
 

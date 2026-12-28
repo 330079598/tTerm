@@ -65,7 +65,7 @@ const SCROLLBACK: usize = 2_000;
 const CELL: CellSize = CellSize::new(8, 16);
 const MAIN_GRID: GridSize = GridSize::new(COLUMNS, LINES);
 const MEMORY_LIMIT: isize = 512 * 1024;
-const MARKER: &str = "p2-22-marker-main-screen";
+const MARKER: &str = "memory-marker-main-screen";
 
 const WARMUP_LINES: usize = 10_000;
 const ROUNDS: usize = 5;
@@ -85,7 +85,7 @@ const STRESS_GRIDS: [GridSize; 4] = [
 ];
 const ALT_GRID: GridSize = GridSize::new(100, 30);
 
-const SOAK_ENV: &str = "TTERM_P2_25_SOAK_SECS";
+const SOAK_ENV: &str = "TTERM_MEMORY_SOAK_SECS";
 const SOAK_MIN_SAMPLES: usize = 10;
 const SOAK_LINES_PER_BATCH: usize = 500;
 
@@ -225,7 +225,7 @@ fn sustained_output_stays_bounded() {
         let delta = live
             .checked_sub(warmup_bytes)
             .expect("live-byte difference must fit in isize");
-        println!("p2-25-memory: round={round} live_bytes={live} delta_from_warmup={delta}");
+        println!("sustained-memory: round={round} live_bytes={live} delta_from_warmup={delta}");
         assert!(
             delta <= MEMORY_LIMIT,
             "round {round} grew {delta} bytes above the {warmup_bytes}-byte warm-up baseline, over the {MEMORY_LIMIT}-byte limit"
@@ -360,7 +360,7 @@ fn sustained_resize_reflow_stays_bounded() {
         .checked_sub(before_resize)
         .expect("live-byte difference must fit in isize");
     println!(
-        "p2-25-resize: cycles={RESIZE_CYCLES} live_before={before_resize} live_after={live_after} delta={delta}"
+        "sustained-resize: cycles={RESIZE_CYCLES} live_before={before_resize} live_after={live_after} delta={delta}"
     );
     assert!(
         elapsed < Duration::from_secs(300),
@@ -377,7 +377,7 @@ fn soak_seconds() -> u64 {
         Ok(value) if !value.trim().is_empty() => value
             .trim()
             .parse()
-            .expect("TTERM_P2_25_SOAK_SECS must be a whole number of seconds"),
+            .expect("TTERM_MEMORY_SOAK_SECS must be a whole number of seconds"),
         _ => 1_800,
     }
 }
@@ -446,7 +446,7 @@ fn report_soak(elapsed: Duration, samples: &[isize]) {
     let monotonic = samples[middle..].windows(2).all(|pair| pair[1] > pair[0]);
 
     println!(
-        "p2-25-soak: elapsed_secs={} samples={} first_half_max={first_half_max} second_half_max={second_half_max} delta={delta}",
+        "sustained-soak: elapsed_secs={} samples={} first_half_max={first_half_max} second_half_max={second_half_max} delta={delta}",
         elapsed.as_secs(),
         samples.len()
     );
@@ -461,7 +461,7 @@ fn report_soak(elapsed: Duration, samples: &[isize]) {
 }
 
 /// A day-long run is not needed to prove boundedness, so the default is 30
-/// minutes and `TTERM_P2_25_SOAK_SECS` shortens it for local runs.
+/// minutes and `TTERM_MEMORY_SOAK_SECS` shortens it for local runs.
 #[ignore]
 #[test]
 fn sustained_30min_memory_soak() {

@@ -8,9 +8,9 @@
 //!
 //! Search results are not produced yet. The model's current search API only
 //! finds the next match, not a full scrollback set with a stable generation.
-//! P2-07 must supply absolute lines that it can re-scan after an eviction;
-//! production leaves [`OverviewSearchMark`] lists empty until then, and no
-//! search UI is drawn here.
+//! The retained-history search must supply absolute lines that it can re-scan
+//! after an eviction; production leaves [`OverviewSearchMark`] lists empty
+//! until then, and no search UI is drawn here.
 
 use std::sync::Arc;
 
@@ -51,8 +51,8 @@ const MAX_SOURCE_MARKS: usize = 4096;
 ///
 /// `line` uses the same retained-history coordinate as command marks: zero is
 /// the oldest row the model still holds. `active` selects the current match's
-/// color. P2-07 owns producing these values and re-scanning them when rows are
-/// evicted.
+/// color. The retained-history search owns producing these values and
+/// re-scanning them when rows are evicted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OverviewSearchMark {
     /// The absolute line of the match.

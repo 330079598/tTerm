@@ -16,7 +16,7 @@ pub const INPUT_ANSWER_WINDOW: Duration = Duration::from_millis(150);
 ///
 /// Methods are synchronous. Implementations must not acquire the session map,
 /// active-session or protocol locks: a caller may already own those locks.
-/// Connection progress uses the existing P1-03 payload without a new state machine.
+/// Connection progress uses the existing `SshConnectionProgressPayload` without a new state machine.
 pub trait SessionSink: EventSink {
     /// Sends raw bytes, waiting for parsed-output acknowledgements if needed.
     fn send_bytes(&self, bytes: Vec<u8>) -> Result<(), String>;

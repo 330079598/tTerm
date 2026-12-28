@@ -1,7 +1,7 @@
 //! Tests for click counting and for the selection kinds it maps to.
 //!
 //! The selection itself is Alacritty's, reached through the model, so these
-//! tests also prove that the kinds connect to P0-09's selection interface.
+//! tests also prove that the kinds connect to the model's selection interface.
 //! The click rules are Alacritty's `on_mouse_press` and `on_left_click` in
 //! `input/mod.rs`.
 

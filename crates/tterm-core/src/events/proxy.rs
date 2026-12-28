@@ -11,7 +11,7 @@ pub struct ProxyCommandPrompt {
     pub command: String,
 }
 
-/// P1-05: approval questions for locally executed proxy commands.
+/// Approval questions for locally executed proxy commands.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProxyEvent {
     CommandPrompt(ProxyCommandPrompt),

@@ -1,8 +1,8 @@
 //! The serial send bar's per-connection keys and its hidden-echo list, from
 //! `src/lib/serialSendStore.ts`.
 //!
-//! The list lives in the WebView's `localStorage` until P1-10 moves it; these
-//! functions take the stored text and return the value to persist.
+//! The list lives in the WebView's `localStorage`; these functions take
+//! the stored text and return the value to persist.
 
 use serde_json::Value;
 

@@ -26,21 +26,21 @@ use crate::workspace::tab::{Tab, TabType};
 
 /// The pane navigation expectations recorded from the former TypeScript
 /// frontend.
-pub(crate) fn oracle_json() -> serde_json::Value {
+pub(crate) fn pane_navigation_expectations() -> serde_json::Value {
     serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/fixtures/tauri/pane-navigation.json"
     )))
-    .expect("the P1-11d1 oracle is valid JSON")
+    .expect("the pane navigation expectations are valid JSON")
 }
 
 /// The tab state expectations recorded from the former TypeScript frontend.
-pub(crate) fn oracle_11d2() -> serde_json::Value {
+pub(crate) fn tab_state_expectations() -> serde_json::Value {
     serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/fixtures/tauri/tab-state.json"
     )))
-    .expect("the P1-11d2 oracle is valid JSON")
+    .expect("the tab state expectations are valid JSON")
 }
 
 pub(crate) fn ids(values: &[&str]) -> Vec<String> {

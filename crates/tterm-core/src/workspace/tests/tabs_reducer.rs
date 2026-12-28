@@ -5,7 +5,7 @@ use crate::workspace::tabs_state::action::TabsAction;
 use crate::workspace::tabs_state::reopen::{ClosedLayout, PaneAnchor};
 use crate::workspace::tabs_state::{RemoveTabsOptions, TabsState, tabs_reducer};
 
-use super::oracle_11d2;
+use super::tab_state_expectations;
 
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().expect(key).to_string()
@@ -166,7 +166,7 @@ fn action(value: &Value) -> TabsAction {
 }
 
 fn check_action(action_type: &str) {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["reducer"]
         .as_array()
         .expect("reducer cases")

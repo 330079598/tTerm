@@ -96,7 +96,7 @@ pub mod saved_password_prompts;
 pub mod serial;
 /// The services both clients build once and hand to their commands.
 pub mod services;
-/// Session output endpoints shared by client adapters (P1-06).
+/// Session output endpoints shared by client adapters.
 pub mod session;
 /// Terminal session logs and the screen they replay.
 pub mod session_log;
@@ -104,7 +104,7 @@ pub mod session_log;
 pub mod session_restore;
 /// The settings search ranking.
 pub mod settings;
-/// Shared SFTP value and streaming types (P1-04).
+/// Shared SFTP value and streaming types.
 pub mod sftp;
 /// Splitting the compose bar's text into the commands a shell reads.
 pub mod shell_commands;

@@ -476,7 +476,7 @@ fn oracle_builtin_templates_ids_and_leaf_count_match_typescript() {
 
 #[test]
 fn oracle_applies_a_template_to_groups_exactly() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let expected = &oracle["paneTemplates"]["applied"];
     let groups = vec![TabGroup {
         id: "g1".to_owned(),
@@ -496,7 +496,7 @@ fn oracle_applies_a_template_to_groups_exactly() {
 
 #[test]
 fn oracle_drops_a_template_with_an_empty_id() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let template = json!([{
         "id": "",
         "name": "empty",

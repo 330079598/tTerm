@@ -1,4 +1,4 @@
-//! P1-06: cold terminal reports through the typed event adapter.
+//! Cold terminal reports through the typed event adapter.
 
 use crate::events::terminal::TerminalEvent;
 use crate::events::{AppEvent, EventSink};

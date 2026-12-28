@@ -1,10 +1,10 @@
 use regress::{Flags, Regex};
 
-use super::oracle_11d2;
+use super::tab_state_expectations;
 
 #[test]
 fn oracle_regex_audit_matches_the_engine_used_by_the_port() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let cases = oracle["regexAudit"].as_array().expect("regex cases");
     assert!(!cases.is_empty());
     for case in cases {

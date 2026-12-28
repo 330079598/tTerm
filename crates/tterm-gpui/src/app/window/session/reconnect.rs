@@ -138,7 +138,7 @@ impl Prototype {
     /// generation behind the view changes. Opening the new generation closes
     /// the old one, which ends whatever the supervisor was waiting out, so a
     /// Reconnect pressed while the session is backing off starts at once. The
-    /// automatic retry policy stays with the core supervisor (P2-21); this is
+    /// automatic retry policy stays with the core supervisor; this is
     /// the explicit attempt the strip's Reconnect button starts.
     pub(in crate::app::window) fn reconnect_tab(
         &mut self,

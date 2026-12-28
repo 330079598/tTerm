@@ -1,4 +1,4 @@
-//! Explicit opt-in tests against this card's disposable OrbStack host.
+//! Explicit opt-in tests against a disposable OrbStack host on port 22303.
 use crate::core::state::{ActiveSession, ActiveSsh};
 use crate::events::zmodem::TransferEvent;
 use crate::zmodem::send::{ZmodemSendParams, run};
@@ -21,7 +21,7 @@ impl client::Handler for TestHost {
 
 async fn connect() -> client::Handle<TestHost> {
     assert_eq!(
-        std::env::var("TTERM_P1_03_HOST").as_deref(),
+        std::env::var("TTERM_ZMODEM_HOST_22303").as_deref(),
         Ok("127.0.0.1:22303"),
         "explicit disposable host opt-in required"
     );
@@ -55,10 +55,13 @@ async fn exec(handle: &client::Handle<TestHost>, command: &str) -> Vec<u8> {
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable P1-03 Docker host and explicit environment opt-in"]
+#[ignore = "requires the disposable Docker host on port 22303 and explicit environment opt-in"]
 async fn container_ssh_auth_exec_and_forwarding() {
     let handle = connect().await;
-    assert_eq!(exec(&handle, "printf P1-03-SSH").await, b"P1-03-SSH");
+    assert_eq!(
+        exec(&handle, "printf ZMODEM-HOST-SSH").await,
+        b"ZMODEM-HOST-SSH"
+    );
     let channel = handle
         .channel_open_direct_tcpip("127.0.0.1", 22, "127.0.0.1", 0)
         .await
@@ -75,16 +78,16 @@ async fn container_ssh_auth_exec_and_forwarding() {
 }
 
 #[tokio::test]
-#[ignore = "requires lrzsz in the disposable P1-03 Docker host"]
+#[ignore = "requires lrzsz in the disposable Docker host on port 22303"]
 async fn container_zmodem_download() {
     let handle = connect().await;
-    exec(&handle,"mkdir -p /home/alice/p1-03; python3 -c 'open(\"/home/alice/p1-03/payload.bin\",\"wb\").write(bytes(range(256))*256)'").await;
+    exec(&handle,"mkdir -p /home/alice/zmodem-test; python3 -c 'open(\"/home/alice/zmodem-test/payload.bin\",\"wb\").write(bytes(range(256))*256)'").await;
     let dir = crate::ssh::test_sshd::TempDir::new();
     let events = Arc::new(Mutex::new(Vec::new()));
     let record = events.clone();
     let mut driver = ZmodemReceiveDriver::with_test_emit(
         move |kind, payload| record.lock().unwrap().push((kind.to_string(), payload)),
-        "p1-03-download".into(),
+        "zmodem-download".into(),
         1,
         Default::default(),
         true,
@@ -92,7 +95,10 @@ async fn container_zmodem_download() {
     );
     let mut channel = handle.channel_open_session().await.unwrap();
     channel
-        .exec(true, "cd /home/alice/p1-03 && sz --binary payload.bin")
+        .exec(
+            true,
+            "cd /home/alice/zmodem-test && sz --binary payload.bin",
+        )
         .await
         .unwrap();
     let mut writer = channel.make_writer();
@@ -122,12 +128,12 @@ async fn container_zmodem_download() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires lrzsz in the disposable P1-03 Docker host"]
+#[ignore = "requires lrzsz in the disposable Docker host on port 22303"]
 async fn container_zmodem_upload() {
     let handle = connect().await;
     exec(
         &handle,
-        "mkdir -p /home/alice/p1-03/upload; rm -f /home/alice/p1-03/upload/upload.bin",
+        "mkdir -p /home/alice/zmodem-test/upload; rm -f /home/alice/zmodem-test/upload/upload.bin",
     )
     .await;
     let dir = crate::ssh::test_sshd::TempDir::new();
@@ -136,7 +142,7 @@ async fn container_zmodem_upload() {
     std::fs::write(&source, &payload).unwrap();
     let mut channel = handle.channel_open_session().await.unwrap();
     channel
-        .exec(true, "cd /home/alice/p1-03/upload && rz --binary")
+        .exec(true, "cd /home/alice/zmodem-test/upload && rz --binary")
         .await
         .unwrap();
     let mut writer = channel.make_writer();
@@ -166,7 +172,7 @@ async fn container_zmodem_upload() {
     let sending = std::thread::spawn(move || {
         run(ZmodemSendParams {
             emit: Box::new(move |event| record.lock().unwrap().push(event)),
-            tab_id: "p1-03-upload".into(),
+            tab_id: "zmodem-upload".into(),
             zmodem_map: Default::default(),
             incoming: rx,
             active,
@@ -194,7 +200,7 @@ async fn container_zmodem_upload() {
     writing.abort();
     let _ = writing.await;
     assert_eq!(
-        exec(&handle, "cat /home/alice/p1-03/upload/upload.bin").await,
+        exec(&handle, "cat /home/alice/zmodem-test/upload/upload.bin").await,
         payload
     );
     let events = events.lock().unwrap();

@@ -182,8 +182,8 @@ pub(super) enum Key<'a> {
 /// to the application shortcuts. An empty vector can never be returned: a
 /// key that encodes to nothing is treated as unhandled.
 pub fn encode(press: &KeyPress<'_>, modes: Modes, config: EncoderConfig) -> Option<Vec<u8>> {
-    // Vi mode has its own input model, which P2 does not ask this card to
-    // port. Alacritty ignores the key entirely while it is active.
+    // Vi mode has its own input model, which this encoder does not port.
+    // Alacritty ignores the key entirely while it is active.
     if modes.contains(Modes::VI) {
         return None;
     }

@@ -338,7 +338,7 @@ fn cell_size(advance: f32, font_height: f32, font: &TerminalFont, scale_factor: 
 
 /// The width xterm.js leaves free on the right for tTerm's overview ruler
 /// and scrollbar: `overviewRuler.width` in `openTerminal.ts`, which
-/// `FitAddon` subtracts whenever the terminal keeps scrollback. P0-12 draws
+/// `FitAddon` subtracts whenever the terminal keeps scrollback. The view draws
 /// the scrollbar in this gutter.
 pub const SCROLLBAR_GUTTER: f32 = 10.0;
 

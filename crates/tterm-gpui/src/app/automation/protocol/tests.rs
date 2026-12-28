@@ -43,7 +43,7 @@ fn oversized_request_is_rejected_before_parsing() {
 
 #[test]
 fn text_preserves_unicode_spaces_and_punctuation_but_rejects_controls() {
-    for text in ["中文 😀", "  $Host.UI.RawUI.WindowTitle = 'P0-23'  "] {
+    for text in ["中文 😀", "  $Host.UI.RawUI.WindowTitle = 'OSC title'  "] {
         let Command::Text(actual) = parse(&format!("token=secret\ncommand=text={text}\n")).unwrap()
         else {
             panic!("expected text")

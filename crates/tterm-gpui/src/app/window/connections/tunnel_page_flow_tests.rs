@@ -192,7 +192,7 @@ fn seed_key_profile(id: &str) {
         "port": 22,
         "username": "deploy",
         "auth_method": "key",
-        "private_key_path": "/nonexistent/p4-08b/identity",
+        "private_key_path": "/nonexistent/tunnel-flow/identity",
     }))
     .expect("the seeded key profile deserializes");
     tterm_core::db::write(|transaction| upsert_profile(transaction, &profile))
@@ -258,7 +258,7 @@ fn wait_for_saved_rule(harness: &mut Harness<'_>, id: &str) -> TunnelRule {
 
 #[gpui_kit::test]
 fn a_new_local_tunnel_reports_each_invalid_field_then_saves(cx: &mut TestAppContext) {
-    seed_profile(&unique("p4-08b-local-profile"));
+    seed_profile(&unique("tunnel-flow-local-profile"));
     let mut harness = harness(cx);
     open_page(&mut harness);
     open_editor(&mut harness);
@@ -314,7 +314,7 @@ fn a_new_local_tunnel_reports_each_invalid_field_then_saves(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn a_dynamic_tunnel_hides_its_destination_and_saves(cx: &mut TestAppContext) {
-    seed_profile(&unique("p4-08b-dynamic-profile"));
+    seed_profile(&unique("tunnel-flow-dynamic-profile"));
     let mut harness = harness(cx);
     open_page(&mut harness);
     open_editor(&mut harness);
@@ -349,9 +349,9 @@ fn a_dynamic_tunnel_hides_its_destination_and_saves(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn editing_a_tunnel_prefills_and_saves_the_changes(cx: &mut TestAppContext) {
-    let profile_id = unique("p4-08b-edit-profile");
+    let profile_id = unique("tunnel-flow-edit-profile");
     seed_profile(&profile_id);
-    let id = unique("p4-08b-edit-tunnel");
+    let id = unique("tunnel-flow-edit-tunnel");
     let mut harness = harness(cx);
     seed_tunnel(&harness, rule(&id, &profile_id));
     open_page(&mut harness);
@@ -388,9 +388,9 @@ fn editing_a_tunnel_prefills_and_saves_the_changes(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn copying_a_local_address_writes_host_and_port(cx: &mut TestAppContext) {
-    let profile_id = unique("p4-08b-copy-profile");
+    let profile_id = unique("tunnel-flow-copy-profile");
     seed_profile(&profile_id);
-    let id = unique("p4-08b-copy-tunnel");
+    let id = unique("tunnel-flow-copy-tunnel");
     let mut harness = harness(cx);
     seed_tunnel(&harness, rule(&id, &profile_id));
     open_page(&mut harness);
@@ -427,9 +427,9 @@ fn copying_a_local_address_writes_host_and_port(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn deleting_a_tunnel_confirms_then_removes_it(cx: &mut TestAppContext) {
-    let profile_id = unique("p4-08b-delete-profile");
+    let profile_id = unique("tunnel-flow-delete-profile");
     seed_profile(&profile_id);
-    let id = unique("p4-08b-delete-tunnel");
+    let id = unique("tunnel-flow-delete-tunnel");
     let mut harness = harness(cx);
     seed_tunnel(&harness, rule(&id, &profile_id));
     open_page(&mut harness);
@@ -466,9 +466,9 @@ fn deleting_a_tunnel_confirms_then_removes_it(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn resetting_traffic_totals_needs_confirmation_and_zeroes_them(cx: &mut TestAppContext) {
-    let profile_id = unique("p4-08b-reset-profile");
+    let profile_id = unique("tunnel-flow-reset-profile");
     seed_profile(&profile_id);
-    let id = unique("p4-08b-reset-tunnel");
+    let id = unique("tunnel-flow-reset-tunnel");
     let mut harness = harness(cx);
     seed_tunnel(&harness, rule(&id, &profile_id));
     tterm_core::db::write(|transaction| add_tunnel_traffic(transaction, &id, (10, 20, 3), 1_000))
@@ -504,9 +504,9 @@ fn resetting_traffic_totals_needs_confirmation_and_zeroes_them(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn starting_a_password_tunnel_opens_the_credentials_dialog(cx: &mut TestAppContext) {
-    let profile_id = unique("p4-08b-credentials-profile");
+    let profile_id = unique("tunnel-flow-credentials-profile");
     seed_profile(&profile_id);
-    let id = unique("p4-08b-credentials-tunnel");
+    let id = unique("tunnel-flow-credentials-tunnel");
     let mut harness = harness(cx);
     seed_tunnel(&harness, rule(&id, &profile_id));
     open_page(&mut harness);
@@ -572,7 +572,7 @@ fn starting_a_password_tunnel_opens_the_credentials_dialog(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn escape_only_dismisses_the_editor_and_the_close_chord_closes_the_page(cx: &mut TestAppContext) {
-    seed_profile(&unique("p4-08b-escape-profile"));
+    seed_profile(&unique("tunnel-flow-escape-profile"));
     let mut harness = harness(cx);
     let root = harness.root.clone();
     open_page(&mut harness);
@@ -619,9 +619,9 @@ fn escape_only_dismisses_the_editor_and_the_close_chord_closes_the_page(cx: &mut
 
 #[gpui_kit::test]
 fn a_failed_start_reports_a_dismissible_toast(cx: &mut TestAppContext) {
-    let profile_id = unique("p4-08b-broken-profile");
+    let profile_id = unique("tunnel-flow-broken-profile");
     seed_key_profile(&profile_id);
-    let id = unique("p4-08b-broken-tunnel");
+    let id = unique("tunnel-flow-broken-tunnel");
     let mut harness = harness(cx);
     seed_tunnel(&harness, rule(&id, &profile_id));
     open_page(&mut harness);

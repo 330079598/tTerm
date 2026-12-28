@@ -1,8 +1,8 @@
 //! Workspace models shared by the tab bar, split panes and the native view.
 //!
-//! The TypeScript implementations live in `src/lib/`. Only the parts this
-//! migration card needs are installed here; P1-11d's second group completes
-//! the tab state and tab group persistence models in the same modules.
+//! The TypeScript implementations live in `src/lib/`. These modules hold the
+//! parts the native client uses, including the tab state and tab group
+//! persistence models.
 
 /// Requests that open a singleton app page, from `src/lib/appNavigation.ts`.
 pub mod app_navigation;

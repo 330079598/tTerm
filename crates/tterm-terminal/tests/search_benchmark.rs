@@ -11,7 +11,7 @@
 //!
 //! The test reports wall-clock time and allocator traffic for a plain query, a
 //! regular expression, a case-sensitive query and a whole-word query. It has
-//! no timing threshold: the numbers belong in the P2-07 report, not in a gate.
+//! no timing threshold: the numbers are for a person to read, not for a gate.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -107,7 +107,7 @@ fn measure(model: &Terminal, name: &str, query: &str, options: SearchOptions) ->
         other => panic!("a benchmark scan must complete, got {other:?}"),
     };
     println!(
-        "P2-07 search: query={name} options=regex:{} case:{} whole:{} matches={} \
+        "retained search: query={name} options=regex:{} case:{} whole:{} matches={} \
          elapsed_us={} allocations={} bytes={}",
         options.regex,
         options.case_sensitive,
@@ -145,7 +145,7 @@ fn measure_chunk_copies(model: &Terminal) {
         start += count;
     }
     println!(
-        "P2-07 search copy: rows={rows} chunks={chunks} total_us={} slowest_chunk_us={}",
+        "retained search copy: rows={rows} chunks={chunks} total_us={} slowest_chunk_us={}",
         total.as_micros(),
         slowest.as_micros()
     );
@@ -155,7 +155,7 @@ fn measure_chunk_copies(model: &Terminal) {
 #[ignore = "measures a 100,000-row search in release; run it with --ignored"]
 fn one_hundred_thousand_line_search_reports_time_and_allocations() {
     println!(
-        "P2-07 search environment: os={} arch={} columns={} rows={} screen_lines={} capacity={}",
+        "retained search environment: os={} arch={} columns={} rows={} screen_lines={} capacity={}",
         std::env::consts::OS,
         std::env::consts::ARCH,
         COLUMNS,
@@ -169,7 +169,7 @@ fn one_hundred_thousand_line_search_reports_time_and_allocations() {
     drop(bytes);
     let snapshot = model.snapshot();
     println!(
-        "P2-07 search fixture: retained_lines={} history_lines={}",
+        "retained search fixture: retained_lines={} history_lines={}",
         snapshot.history_size() + snapshot.line_count(),
         snapshot.history_size()
     );

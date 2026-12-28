@@ -8,7 +8,7 @@ use super::{direct_launch, harness, output, pump_until, trust_server};
 #[gpui_kit::test]
 fn early_and_live_shell_output_share_query_state(cx: &mut TestAppContext) {
     let harness = harness(cx);
-    let gate = b"P2-12-FENCE";
+    let gate = b"QUERY-FENCE";
     let script = ShellScript::new(vec![b"c\r\nLIVE\r\n".to_vec()])
         .before_exec_success(b"EARLY\x1b[3;9H\x1b[6n\x1b[".to_vec())
         .after_input(gate, vec![b"FENCED".to_vec()]);

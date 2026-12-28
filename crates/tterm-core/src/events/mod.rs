@@ -3,10 +3,10 @@
 pub mod background;
 pub mod launch_dir;
 pub mod notification;
-pub mod proxy; // P1-05.
+pub mod proxy;
 pub mod serial;
 pub mod session_log;
-pub mod sftp; // P1-04.
+pub mod sftp;
 pub mod ssh;
 pub mod terminal;
 pub mod tunnel;
@@ -26,27 +26,27 @@ use zmodem::ZmodemEvent;
 /// A business event emitted by a core service.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppEvent {
-    /// P1-05: local proxy execution approval.
+    /// Local proxy execution approval.
     Proxy(proxy::ProxyEvent),
     /// Tunnel state and traffic changed.
     Tunnel(TunnelEvent),
-    /// P1-03: directories queued for the frontend to open.
+    /// Directories queued for the frontend to open.
     LaunchDir(LaunchDirEvent),
-    /// P1-03: activation of a desktop notification and its optional tab.
+    /// Activation of a desktop notification and its optional tab.
     Notification(NotificationEvent),
-    /// P1-03: terminal working directory updates.
+    /// Terminal working directory updates.
     Terminal(TerminalEvent),
-    /// P1-03: session logging state and errors.
+    /// Session logging state and errors.
     SessionLog(SessionLogEvent),
-    /// P1-03: serial file transfer lifecycle updates.
+    /// Serial file transfer lifecycle updates.
     Serial(SerialEvent),
-    /// P1-03: ZMODEM send requests and transfer lifecycle updates.
+    /// ZMODEM send requests and transfer lifecycle updates.
     Zmodem(ZmodemEvent),
-    /// P1-03: close and quit coordination and tray menu requests.
+    /// Close and quit coordination and tray menu requests.
     Background(BackgroundEvent),
-    /// P1-03: SSH connection progress and remote operating system reports.
+    /// SSH connection progress and remote operating system reports.
     Ssh(SshEvent),
-    /// SFTP transfers and external edits (P1-04).
+    /// SFTP transfers and external edits.
     Sftp(SftpEvent),
 }
 
@@ -86,34 +86,34 @@ impl AppEvent {
     /// Returns the delivery scope required by this event.
     pub fn target(&self) -> EventTarget {
         match self {
-            Self::Proxy(event) => event.target(), // P1-05.
+            Self::Proxy(event) => event.target(),
             Self::Tunnel(event) => event.target(),
-            Self::LaunchDir(event) => event.target(), // P1-03.
-            Self::Notification(event) => event.target(), // P1-03.
-            Self::Terminal(event) => event.target(),  // P1-03.
-            Self::SessionLog(event) => event.target(), // P1-03.
-            Self::Serial(event) => event.target(),    // P1-03.
-            Self::Zmodem(event) => event.target(),    // P1-03.
-            Self::Background(event) => event.target(), // P1-03.
-            Self::Ssh(event) => event.target(),       // P1-03.
-            Self::Sftp(event) => event.target(),      // P1-04.
+            Self::LaunchDir(event) => event.target(),
+            Self::Notification(event) => event.target(),
+            Self::Terminal(event) => event.target(),
+            Self::SessionLog(event) => event.target(),
+            Self::Serial(event) => event.target(),
+            Self::Zmodem(event) => event.target(),
+            Self::Background(event) => event.target(),
+            Self::Ssh(event) => event.target(),
+            Self::Sftp(event) => event.target(),
         }
     }
 
     /// Returns this event's stable or dynamic wire name.
     pub fn name(&self) -> EventName {
         match self {
-            Self::Proxy(event) => event.name(), // P1-05.
+            Self::Proxy(event) => event.name(),
             Self::Tunnel(event) => event.name(),
-            Self::LaunchDir(event) => event.name(), // P1-03.
-            Self::Notification(event) => event.name(), // P1-03.
-            Self::Terminal(event) => event.name(),  // P1-03.
-            Self::SessionLog(event) => event.name(), // P1-03.
-            Self::Serial(event) => event.name(),    // P1-03.
-            Self::Zmodem(event) => event.name(),    // P1-03.
-            Self::Background(event) => event.name(), // P1-03.
-            Self::Ssh(event) => event.name(),       // P1-03.
-            Self::Sftp(event) => event.name(),      // P1-04.
+            Self::LaunchDir(event) => event.name(),
+            Self::Notification(event) => event.name(),
+            Self::Terminal(event) => event.name(),
+            Self::SessionLog(event) => event.name(),
+            Self::Serial(event) => event.name(),
+            Self::Zmodem(event) => event.name(),
+            Self::Background(event) => event.name(),
+            Self::Ssh(event) => event.name(),
+            Self::Sftp(event) => event.name(),
         }
     }
 }

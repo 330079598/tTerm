@@ -5,8 +5,8 @@ use crate::events::{AppEvent, EventSink};
 use std::sync::Mutex;
 
 fn event(label: &str) -> AppEvent {
-    // Prompt event domains arrive in C2/C3. An existing event exercises the
-    // transport-independent broker without preempting another card's variants.
+    // A tunnel event exercises the transport-independent broker without
+    // depending on any prompt event variant.
     AppEvent::Tunnel(TunnelEvent::Status(TunnelStatus::stopped(
         label,
         TunnelTraffic::default(),

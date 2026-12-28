@@ -14,11 +14,11 @@ python -u scripts/gpui-automation.py --output target/gpui-automation.png
 脚本直接启动刚构建的 debug 二进制，显式选择无 profile 的 PowerShell 或 bash，等待原型获得激活与焦点，通过文本输入执行下面的命令，再发送 Enter，直到 `state` 确认真实 OSC 标题变更，然后截图并正常关闭原型。总超时默认 120 秒（可用 `--timeout` 改小）；成功、错误、超时均清理脚本自己启动的进程，并尽力删除令牌文件。
 
 ```powershell
-$Host.UI.RawUI.WindowTitle = 'tTerm P0-23 OSC title'
+$Host.UI.RawUI.WindowTitle = 'tTerm OSC title'
 ```
 
 ```bash
-printf '\033]0;tTerm P0-23 OSC title\007'
+printf '\033]0;tTerm OSC title\007'
 ```
 
 原型没有设置页，示例使用程序通过 OSC 0/2 设置的真实窗口标题作为可读回状态。没有自动化专用的标题开关。

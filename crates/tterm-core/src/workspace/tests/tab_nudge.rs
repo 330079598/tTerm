@@ -65,7 +65,7 @@ fn shakes_the_tab_bar() {
 
 #[test]
 fn oracle_does_nothing_when_the_bar_is_absent() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let mut state = bar();
     state.bar_present = false;
     state.nudge_tab_bar();

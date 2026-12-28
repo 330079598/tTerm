@@ -2,7 +2,7 @@
 //!
 //! They drive the public API the session layer and the view use: writing
 //! session output, taking frames, consuming intents, selecting and searching.
-//! The last tests are the crash tests P0-09 requires: a hand-written boundary
+//! The last tests are the crash tests: a hand-written boundary
 //! corpus, an overlong-sequence test, and a seeded random stream of a hundred
 //! thousand input groups.
 
@@ -936,7 +936,7 @@ fn a_zero_sized_resize_is_clamped_instead_of_panicking() {
 fn a_one_column_grid_is_raised_to_two() {
     // Alacritty 0.26.0's reflow did not finish when the crash test resized a
     // terminal with wide characters in its history to one column, so the model
-    // never represents such a grid. See the report's deviation section.
+    // never represents such a grid.
     assert_eq!(GridSize::new(1, 5), GridSize::new(2, 5));
 
     let terminal = terminal(1, 5, 0);
@@ -1975,7 +1975,7 @@ fn overlong_parameters_and_strings_are_absorbed() {
 }
 
 /// A deterministic SplitMix64 generator, so any failure can be replayed from
-/// the seed in the report. No new dependency is needed for this.
+/// its seed. No new dependency is needed for this.
 struct Rng(u64);
 
 impl Rng {
@@ -2038,11 +2038,11 @@ fn assert_frame_shape(frame: &Snapshot, grid: GridSize) {
     assert!(frame.cursor().point.column < grid.columns);
 }
 
-/// P0-09's crash test: a hundred thousand hostile input groups must not
+/// The crash test: a hundred thousand hostile input groups must not
 /// panic, and the model must keep producing well-formed frames throughout.
 ///
-/// The seed and the elapsed time are printed so the report can quote them and
-/// a failure can be reproduced. Print them with `-- --nocapture`.
+/// The seed and the elapsed time are printed so a run can be compared and a
+/// failure can be reproduced. Print them with `-- --nocapture`.
 #[test]
 fn absorbs_a_hundred_thousand_hostile_inputs_without_panicking() {
     const SEED: u64 = 0x0E09_2026_1105_0001;

@@ -1,9 +1,9 @@
-//! P4-03 acceptance: the real core services the GPUI import dialog calls.
+//! SSH config import acceptance: the real core services the GPUI import dialog
+//! calls.
 //!
-//! The dialog itself remains owned by another change; this test exercises the
-//! preview, import and reread services behind it with the same shared fixture
-//! as the Tauri command acceptance test. It uses a fresh temporary config
-//! directory and database and never reads the user's SSH files or keys.
+//! This test exercises the preview, import and reread services behind the
+//! dialog with the shared SSH config import fixture. It uses a fresh temporary
+//! config directory and database and never reads the user's SSH files or keys.
 
 use serde_json::{Value, json};
 use std::fs;
@@ -22,7 +22,7 @@ const CONFIG_TEMPLATE: &str =
     include_str!("../../tterm-core/tests/fixtures/ssh-config/import/config");
 const INCLUDED_TEMPLATE: &str =
     include_str!("../../tterm-core/tests/fixtures/ssh-config/import/included.conf");
-const GROUP: &str = "P4-03 / Acceptance";
+const GROUP: &str = "SSH Config Import / Acceptance";
 const WILDCARD_SKIP_REASON: &str = "Wildcard Host patterns are not imported as saved profiles; their options apply to the hosts they match.";
 const TARGET_KEY_WARNING: &str = "ProxyJump entries without an IdentityFile of their own were imported with the target host private key; verify each jump host authentication setting.";
 
@@ -38,8 +38,8 @@ impl Fixture {
     fn materialize() -> Self {
         let root = unique_temp_path("gpui-fixture");
         let include = root.join("config.d/included.conf");
-        let key = root.join("keys/id_p4_03");
-        let certificate = root.join("keys/id_p4_03-cert.pub");
+        let key = root.join("keys/id_import");
+        let certificate = root.join("keys/id_import-cert.pub");
         let source = root.join("config");
         fs::create_dir_all(include.parent().expect("include parent"))
             .expect("create fixture include directory");
@@ -47,9 +47,9 @@ impl Fixture {
             .expect("create fixture key directory");
         fs::write(&include, INCLUDED_TEMPLATE).expect("write included config");
         let config = CONFIG_TEMPLATE
-            .replace("__P4_03_INCLUDE__", &config_text(&include))
-            .replace("__P4_03_KEY__", &config_text(&key))
-            .replace("__P4_03_CERT__", &config_text(&certificate));
+            .replace("__INCLUDE_PATH__", &config_text(&include))
+            .replace("__KEY_PATH__", &config_text(&key))
+            .replace("__CERT_PATH__", &config_text(&certificate));
         fs::write(&source, config).expect("write main config");
         Self {
             root,
@@ -104,7 +104,7 @@ fn unique_temp_path(label: &str) -> PathBuf {
         .expect("system clock after the Unix epoch")
         .as_nanos();
     std::env::temp_dir().join(format!(
-        "tterm-p4-03-{label}-{}-{nanos}",
+        "tterm-ssh-import-{label}-{}-{nanos}",
         std::process::id()
     ))
 }
@@ -408,7 +408,7 @@ fn optional_summary(id: &str) -> SavedSshProfileSummary {
 }
 
 #[test]
-fn p4_03_gpui_services_preview_select_import_and_reread_the_shared_fixture() {
+fn gpui_services_preview_select_import_and_reread_the_shared_fixture() {
     isolated_storage();
     let fixture = Fixture::materialize();
 

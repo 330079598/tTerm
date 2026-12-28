@@ -136,8 +136,10 @@ pub fn cleanup_stale_pending_update_files(paths: &crate::paths::AppPaths) -> Res
 mod tests {
     #[tokio::test]
     async fn cache_preserves_verified_bytes_and_only_removes_installer_files() {
-        let root = std::env::temp_dir().join(format!("p1-08-update-{}", uuid::Uuid::new_v4()));
-        let mut paths = crate::paths::AppPaths::native("com.stone.tTerm.p1-08-unit").unwrap();
+        let root =
+            std::env::temp_dir().join(format!("tterm-update-cache-{}", uuid::Uuid::new_v4()));
+        let mut paths =
+            crate::paths::AppPaths::native("com.stone.tTerm.update-cache-unit").unwrap();
         paths.cache_dir = root.clone();
         let path = super::pending_update_download_path(&paths, "../beta:dev").unwrap();
         assert_eq!(path.parent().unwrap(), root.join("updates"));

@@ -72,8 +72,7 @@ pub const WORD_SEPARATORS: &str = " ()[]{}',\"`";
 ///
 /// Reading the clipboard is a paste the user did not ask for, so it is denied
 /// by default while storing is allowed; the session layer still decides
-/// whether to act on [`Intent::ClipboardStore`]. P2-12 defines the single
-/// responder for these queries.
+/// whether to act on [`Intent::ClipboardStore`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ClipboardPolicy {
     /// Ignore OSC 52 in both directions.
@@ -182,7 +181,8 @@ impl SnapshotCounters {
 pub struct Config {
     /// How many scrollback lines to keep. Shrinking it drops the oldest lines.
     pub scrollback: usize,
-    /// Whether to speak the Kitty keyboard protocol, which P0-28 encodes.
+    /// Whether to speak the Kitty keyboard protocol, which the view crate's
+    /// keyboard encoder produces.
     pub kitty_keyboard: bool,
     /// What programs may do with the clipboard.
     pub clipboard: ClipboardPolicy,

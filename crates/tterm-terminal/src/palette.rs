@@ -126,7 +126,7 @@ impl Default for Rgba {
 /// The fields are the ones `TerminalPalette` declares in
 /// `src/types/theme.ts`. There is deliberately no search-highlight field:
 /// the TypeScript type has none either. [`TerminalPalette::search_match`] and
-/// [`TerminalPalette::search_active`] derive overlay colors for P2-07.
+/// [`TerminalPalette::search_active`] derive overlay colors for search.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TerminalPalette {
     /// The default background.
@@ -216,12 +216,12 @@ impl TerminalPalette {
         PaletteText::from_theme_colors(colors).to_terminal_palette()
     }
 
-    /// The color a search match is highlighted with, for P2-07.
+    /// The color a search match is highlighted with.
     pub fn search_match(&self) -> Rgba {
         self.yellow.with_alpha(89)
     }
 
-    /// The color the active search match is highlighted with, for P2-07.
+    /// The color the active search match is highlighted with.
     pub fn search_active(&self) -> Rgba {
         self.yellow.with_alpha(153)
     }

@@ -1,8 +1,8 @@
 //! Main-window options, persistence, appearance bootstrap and chrome.
 //!
 //! The prototype's [`crate::app::window`] owns only the startup wiring and the
-//! root composition. Window geometry and title-bar behavior live here so P3-07
-//! can supply the title-bar slot without changing the window lifecycle.
+//! root composition. Window geometry and title-bar behavior live here so the
+//! tab strip can fill the title-bar slot without changing the window lifecycle.
 
 pub mod chrome;
 pub mod config;

@@ -21,8 +21,8 @@
 // each reported exactly one passed test, and each evidence line is complete.
 //
 // `--test-name <name>` replaces the frame fixture name for one diagnostic run.
-// It exists to show the failure path (see the report for W0-05); CI never
-// passes it, and the other fixture still has to run.
+// It exists to demonstrate the failure path; CI never passes it, and the other
+// fixture still has to run.
 
 import { execFileSync, spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
@@ -44,8 +44,8 @@ const FRAME_TEST =
   "app::pipeline::tests::thirty_background_parsers_keep_the_foreground_within_its_frame_budget"
 const THROUGHPUT_TEST =
   "app::pipeline::throughput_tests::thirty_sessions_apply_and_acknowledge_one_mebibyte_each_within_the_deadline"
-const FRAME_EVIDENCE = "P2-02 foreground frames:"
-const THROUGHPUT_EVIDENCE = "P2-02 background throughput:"
+const FRAME_EVIDENCE = "frame budget foreground frames:"
+const THROUGHPUT_EVIDENCE = "frame budget background throughput:"
 
 const EXPECTED_SESSIONS = 30
 const FRAME_DEADLINE_US = 16_667

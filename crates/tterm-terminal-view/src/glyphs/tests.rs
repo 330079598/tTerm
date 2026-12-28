@@ -1,6 +1,6 @@
 //! Tests for the built-in glyph geometry.
 //!
-//! The coverage and the bounds are the contract P0-10 relies on: every
+//! The coverage and the bounds are the contract the view relies on: every
 //! character Alacritty draws is present at every cell size the view can
 //! measure, no shape leaves the cell, and the pieces of a cell meet.
 

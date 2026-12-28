@@ -21,13 +21,13 @@ import {
 const FRAME = FIXTURES.find((fixture) => fixture.key === "frame")
 const THROUGHPUT = FIXTURES.find((fixture) => fixture.key === "throughput")
 const FRAME_EVIDENCE =
-  "P2-02 foreground frames: baseline p50=113µs p95=118µs; 30-background p50=111µs p95=128µs; " +
+  "frame budget foreground frames: baseline p50=113µs p95=118µs; 30-background p50=111µs p95=128µs; " +
   "snapshots=253 frames=253; baseline_frames=120 loaded_frames=120 loaded_p95_us=128; " +
   "bytes=26404000; warmup_acked=23616000; warmup_advanced=30; frame_window=13.946ms; " +
   "frame_window_acked=2788000 (190.65 MiB/s); frame_window_advanced=30; " +
   "snapshot_wait=2.376µs total, snapshot_hold=6.93ms total / 84.125µs max over 253 snapshots"
 const THROUGHPUT_EVIDENCE =
-  "P2-02 background throughput: sessions=30 bytes=31457280 applied=31457280 " +
+  "frame budget background throughput: sessions=30 bytes=31457280 applied=31457280 " +
   "acknowledged=31457280 parsed=31457280 wall_us=200000 rate_mib_s=150.00 " +
   "deadline_us=500000 completed=true"
 
@@ -65,7 +65,7 @@ test("exactly one passing test is the only accepted run", () => {
   )
   assert.equal(counts.passed, 1)
   assert.equal(counts.filtered, 269)
-  assert.match(counts.evidence, /^P2-02 foreground frames:/)
+  assert.match(counts.evidence, /^frame budget foreground frames:/)
 })
 
 test("the throughput fixture has its own passing run and evidence", () => {
@@ -75,7 +75,7 @@ test("the throughput fixture has its own passing run and evidence", () => {
     THROUGHPUT.evidence
   )
   assert.equal(counts.passed, 1)
-  assert.match(counts.evidence, /^P2-02 background throughput:/)
+  assert.match(counts.evidence, /^frame budget background throughput:/)
 })
 
 test("a run without a result line is rejected", () => {
@@ -112,10 +112,10 @@ test("a failed assertion is rejected even with the result line present", () => {
 })
 
 test("a pass without the fixture's evidence line is rejected", () => {
-  const silent = passingRun(FRAME).replace(/^P2-02.*\n/m, "")
+  const silent = passingRun(FRAME).replace(/^frame budget .*\n/m, "")
   assert.throws(
     () => checkSinglePassingRun(silent, FRAME.name, FRAME.evidence),
-    /printed no "P2-02/
+    /printed no "frame budget foreground frames:"/
   )
 })
 

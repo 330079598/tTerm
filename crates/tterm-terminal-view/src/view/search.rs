@@ -7,8 +7,8 @@
 //!
 //! Visible spans are clipped to the frame with two binary searches, so a
 //! frame never walks every match in a large scrollback. The ruler keeps the
-//! newest [`MAX_RULER_MARKS`] matches, the same bound P2-06 uses for command
-//! marks.
+//! newest [`MAX_RULER_MARKS`] matches, the same bound the overview ruler uses for
+//! command marks.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -34,7 +34,7 @@ pub(super) const MATCH_FOREGROUND: Rgba = Rgba::rgb(0x1b, 0x1d, 0x23);
 
 /// The most matches the overview ruler receives from one result.
 ///
-/// P2-06 caps the source list at this number; keeping the same bound here
+/// The overview ruler caps the source list at this number; keeping the same bound here
 /// means a huge result allocates the same ruler input it always did.
 pub const MAX_RULER_MARKS: usize = 4096;
 
@@ -272,8 +272,8 @@ impl TerminalView {
     /// Replaces only the overview ruler's search marks.
     ///
     /// Lines use the same retained-history coordinate as command marks. This
-    /// is the low-level ruler input retained for diagnostics and the P2-06
-    /// regression; production installs matches through
+    /// is the low-level ruler input retained for diagnostics and the overview
+    /// ruler tests; production installs matches through
     /// [`Self::set_search_overlay`] so the ruler and the cell highlights
     /// cannot disagree.
     pub fn set_search_marks(&mut self, marks: Vec<OverviewSearchMark>, cx: &mut Context<Self>) {

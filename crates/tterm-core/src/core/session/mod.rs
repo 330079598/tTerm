@@ -714,8 +714,8 @@ mod tests {
         let app = crate::services::test_support::app();
         let options: PtyConnectionOptions = serde_json::from_value(serde_json::json!({
             "type": "ssh",
-            "profileId": "p2-12-remote",
-            "profileName": "p2-12-remote",
+            "profileId": "password-prompt-remote",
+            "profileName": "password-prompt-remote",
             "host": "example.test",
             "username": "tester",
             "authMethod": "password",
@@ -737,7 +737,7 @@ mod tests {
             app.services
                 .shared
                 .secrets
-                .get_password("p2-12-remote")
+                .get_password("password-prompt-remote")
                 .expect("read the secret store")
                 .is_none()
         );

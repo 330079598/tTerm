@@ -1,4 +1,4 @@
-//! Diagnostic A/B benchmark for the P2-12 fourth-batch SSH reply path.
+//! Diagnostic A/B benchmark for the ordered SSH reply path.
 //!
 //! Each test drives one fresh production GPUI parser with an SSH
 //! [`OrderedQueries`] adapter and a synthetic single session. The four cases
@@ -14,10 +14,10 @@
 //! The synchronized case puts no model query inside the block. Fixed replies
 //! are then the only replies between the start and end of the update, so the
 //! immediate baseline and the deferred implementation produce the same reply
-//! transcript even though the fourth batch moves when those bytes are emitted.
-//! That keeps the case a cost comparison, not a deliberate ordering change.
+//! transcript even though deferral moves when those bytes are emitted. That
+//! keeps the case a cost comparison, not a deliberate ordering change.
 //!
-//! This source uses no API added by the fourth batch, so the same file and the
+//! This source uses no API added for deferred replies, so the same file and the
 //! same two-line module declaration compile against the parent commit. Run one
 //! ignored case through the release libtest binary:
 //!
@@ -49,8 +49,8 @@ const TOTAL_BYTES: usize = CHUNK_BYTES * BLOCKS;
 /// Every body line has one fixed width, so each block is built without a
 /// partial escape sequence and the total is independent of formatting.
 const LINE_BYTES: usize = 64;
-const SENTINEL: &str = "P2-12-SENTINEL";
-const TAIL: &[u8] = b"\x1b[2J\x1b[HP2-12-SENTINEL";
+const SENTINEL: &str = "SSH-REPLY-BENCH-SENTINEL";
+const TAIL: &[u8] = b"\x1b[2J\x1b[HSSH-REPLY-BENCH-SENTINEL";
 
 const QUERY_HEADER: &[u8] = b"\x1b[1;1H\x1b[6n\x1b[5n\x1b[c\x1b[>c\x1bP+q436f\x1b\\";
 const SYNC_HEADER: &[u8] = b"\x1b[?2026h\x1b[c\x1b[>c\x1bP+q436f\x1b\\";
@@ -215,7 +215,7 @@ fn run(case: Case) {
     let screen = visible_text(&model);
     let sentinel_visible = screen.starts_with(SENTINEL);
     eprintln!(
-        "P2-12 fourth-batch diagnostic: case={} blocks={BLOCKS} chunk_bytes={CHUNK_BYTES} \
+        "ssh reply diagnostic: case={} blocks={BLOCKS} chunk_bytes={CHUNK_BYTES} \
          bytes={expected_bytes} sent={sent} applied={applied} parsed={parsed} \
          acknowledged={acknowledged} replies={} expected_replies={} sentinel={} \
          internal_elapsed_us={}",
@@ -242,25 +242,25 @@ fn run(case: Case) {
 }
 
 #[test]
-#[ignore = "P2-12 diagnostic; run one case per release process with /usr/bin/time -l"]
+#[ignore = "SSH reply diagnostic; run one case per release process with /usr/bin/time -l"]
 fn plain_printable_64_mib() {
     run(Case::Plain);
 }
 
 #[test]
-#[ignore = "P2-12 diagnostic; run one case per release process with /usr/bin/time -l"]
+#[ignore = "SSH reply diagnostic; run one case per release process with /usr/bin/time -l"]
 fn ansi_colored_64_mib() {
     run(Case::Ansi);
 }
 
 #[test]
-#[ignore = "P2-12 diagnostic; run one case per release process with /usr/bin/time -l"]
+#[ignore = "SSH reply diagnostic; run one case per release process with /usr/bin/time -l"]
 fn query_traffic_64_mib() {
     run(Case::Queries);
 }
 
 #[test]
-#[ignore = "P2-12 diagnostic; run one case per release process with /usr/bin/time -l"]
+#[ignore = "SSH reply diagnostic; run one case per release process with /usr/bin/time -l"]
 fn synchronized_fixed_replies_64_mib() {
     run(Case::Synchronized);
 }

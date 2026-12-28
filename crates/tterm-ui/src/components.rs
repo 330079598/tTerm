@@ -1,4 +1,4 @@
-//! GPUI counterparts of the first React primitives migrated in P0-24.
+//! The shared widgets the interface draws with.
 
 pub mod agent_badge;
 pub mod badge;

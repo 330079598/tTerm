@@ -94,7 +94,7 @@ fn marks_a_tab_of_the_bar_while_any_of_its_panes_waits_for_a_password() {
 
 #[test]
 fn oracle_waits_the_full_delay_before_showing_a_command() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let expected = &oracle["tabAttention"];
     let delay = expected["commandScheduledDelay"]
         .as_u64()
@@ -119,7 +119,7 @@ fn oracle_waits_the_full_delay_before_showing_a_command() {
 
 #[test]
 fn oracle_replaces_a_pending_command_with_the_newer_one() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let expected = &oracle["tabAttention"];
     let mut store = TabAttentionStore::new();
     store.set_tab_running_command("tab-1", Some("cd src"), 0);
@@ -189,7 +189,7 @@ fn oracle_ranks_attention_and_aggregates_tabs() {
 
 #[test]
 fn oracle_clears_a_tabs_mark_and_notifications_together() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let expected = &oracle["tabAttention"];
     let mut store = TabAttentionStore::new();
     store.mark_tab_attention("tab-1", TabAttentionLevel::Notification);

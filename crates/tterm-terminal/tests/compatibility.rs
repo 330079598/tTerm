@@ -1,18 +1,19 @@
-//! Headless compatibility regressions for P2-24.
+//! Headless compatibility regressions for the terminal model.
 //!
 //! Every test drives `tterm_terminal`'s public model the way a session's
 //! parse thread and the drawing layer do: bytes in, immutable frames out. The
-//! suite grows the P0-11 replay fixtures with what a fixture cannot express
+//! suite grows the replay fixtures with what a fixture cannot express
 //! directly — `Attributes::wide` on the cell after the glyph, the `GridSize`
-//! floors, the mode bits — and keeps the P0-15 findings, the U1 Unicode
-//! decision and the two prototype-over-Tauri advantages as regressions.
+//! floors, the mode bits — and keeps the reviewed differences from xterm.js,
+//! the Unicode width decision and the two prototype-over-Tauri advantages as
+//! regressions.
 //!
 //! Tests whose expectations are labelled *pinned* describe the behaviour of the
 //! pinned Alacritty 0.26.0 / vte 0.15.0, which differs from xterm.js or from the
 //! VT specification. They are meant to fail once upstream changes, so a fix
 //! arrives with an explicit review of what users see instead of a silent
-//! change. Never update one of these expectations without reading the linked
-//! report item.
+//! change. Never update one of these expectations without reading the comment
+//! that explains it.
 
 use tterm_terminal::cell::{Cell, Underline};
 use tterm_terminal::color::{Color, NamedColor, Rgb};
@@ -99,7 +100,7 @@ fn blank(frame: &Snapshot) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Unicode width, combining marks and the U1 decision
+// Unicode width, combining marks and the width tables
 // ---------------------------------------------------------------------------
 
 /// The exact lines of the `unicode` replay fixture, one line per width class.
@@ -116,7 +117,7 @@ const UNICODE_LINES: [&str; 9] = [
 ];
 
 #[test]
-fn unicode_width_combining_and_u1_unicode17_lock() {
+fn unicode_width_combining_and_unicode17_lock() {
     let terminal = model(20, 12);
     terminal.write(UNICODE_LINES.join("\r\n").as_bytes());
     let frame = terminal.snapshot();
@@ -191,12 +192,12 @@ fn unicode_width_combining_and_u1_unicode17_lock() {
     assert!(!cell(&frame, 7, 7).attributes.wide_spacer);
     assert_eq!(cell(&frame, 7, 8).ch, '|');
 
-    // U1 decision: the model keeps Alacritty's `unicode-width 0.2.2` tables,
-    // which are Unicode 17, so U+1FAE0 (🫠) is two cells wide. xterm.js with the
-    // Unicode 11 addon treats it as one cell; P0-11 recorded that as the only
-    // difference in the `unicode` fixture. P2-24 keeps the newer tables: they
-    // match the current standard and Alacritty, and downgrading would make the
-    // model disagree with its own parser crate.
+    // Unicode width decision: the model keeps Alacritty's `unicode-width 0.2.2`
+    // tables, which are Unicode 17, so U+1FAE0 (🫠) is two cells wide. xterm.js
+    // with the Unicode 11 addon treats it as one cell; the `unicode` replay
+    // fixture records that as its only difference. The model keeps the newer
+    // tables: they match the current standard and Alacritty, and downgrading
+    // would make the model disagree with its own parser crate.
     let fresh = model(8, 2);
     fresh.write("🫠|".as_bytes());
     let frame = fresh.snapshot();
@@ -204,7 +205,7 @@ fn unicode_width_combining_and_u1_unicode17_lock() {
     assert!(cell(&frame, 0, 0).attributes.wide);
     assert!(cell(&frame, 0, 1).attributes.wide_spacer);
     // The marker lands in the column after the pair, not on the spacer: that
-    // is the whole visible consequence of the U1 choice.
+    // is the whole visible consequence of that choice.
     assert_eq!(cell(&frame, 0, 2).ch, '|');
     assert_eq!(cursor(&frame), (0, 3));
 }
@@ -243,8 +244,8 @@ fn alternate_screen_1049_and_47_preserve_and_restore_main_screen() {
 
     // Pinned: `?47h`/`?47l` are ignored. vte 0.15.0 exposes only 1049 as
     // `SwapScreenAndSetRestoreCursor`; 47 and 1047 are unknown private modes
-    // and Alacritty 0.26.0 drops them, so no swap happens. xterm.js swaps on 47,
-    // and the P2-24 card expected that; supporting it needs an upstream mode.
+    // and Alacritty 0.26.0 drops them, so no swap happens. xterm.js swaps on 47;
+    // supporting it needs an upstream mode.
     // This test pins today's no-op, so adding 47 upstream fails here and
     // forces the review that the visible change deserves.
     let mode_47 = model(16, 4);
@@ -262,7 +263,7 @@ fn alternate_screen_1049_and_47_preserve_and_restore_main_screen() {
 }
 
 // ---------------------------------------------------------------------------
-// Scrolling regions and the P0-15 differences
+// Scrolling regions and the pinned differences from xterm.js
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -306,19 +307,19 @@ fn decstbm_scroll_region_preserves_outside_lines() {
 }
 
 #[test]
-fn d1_cuu_and_cud_cross_scroll_region_margins_pinned() {
+fn cuu_and_cud_cross_scroll_region_margins_pinned() {
     // The exact bytes of the `margin-motion` fixture, whose reviewed
     // `.diff` records these five differences against xterm.js.
     let terminal = model(40, 8);
     terminal.write(b"\x1b[3;5r\x1b[5;5H\x1b[24AX\x1b[3;10H\x1b[24BY");
     let frame = terminal.snapshot();
 
-    // Pinned (P0-15 D1): with the region on rows 3..5, CUU from its bottom row
+    // Pinned: with the region on rows 3..5, CUU from its bottom row
     // puts X on the first screen row and CUD from its top row puts Y on the
     // last one. Alacritty's `move_up`/`move_down` call `goto`, which without
     // origin mode clamps to the screen, not to the DECSTBM margins. xterm.js
     // and the VT specification clamp to the region, so X would be at row 3 and
-    // Y at row 5. The card keeps the current Alacritty behaviour as the
+    // Y at row 5. This test keeps the current Alacritty behaviour as the
     // reviewed expectation; a fix upstream must break these assertions so the
     // margin change is reviewed instead of silently accepted.
     assert_eq!(cell(&frame, 0, 4).ch, 'X');
@@ -337,12 +338,12 @@ fn d1_cuu_and_cud_cross_scroll_region_margins_pinned() {
 }
 
 #[test]
-fn d2_uk_charset_and_dec_special_graphics_pinned() {
+fn uk_charset_and_dec_special_graphics_pinned() {
     let terminal = model(20, 4);
     terminal.write(b"UK: \x1b(A#\x1b(B\r\nDEC: \x1b(0lqk\x1b(B\r\nlqk");
     let frame = terminal.snapshot();
 
-    // Pinned (P0-15 D2): vte 0.15.0 has only `Ascii` and
+    // Pinned: vte 0.15.0 has only `Ascii` and
     // `SpecialCharacterAndLineDrawing`, so `ESC ( A` selects ASCII and `#`
     // stays `#`. xterm.js maps the British set and draws `£`; adding that
     // mapping needs an upstream charset, and the exact `.diff` in
@@ -510,8 +511,8 @@ fn autowrap_reflow_cjk_margin_and_grid_clamp() {
     assert_eq!(cursor(&frame), (1, 3));
 
     // `GridSize` clamps a transient zero from the layout. Alacritty indexes the
-    // last column and divides by the line count, and P0-09 recorded its reflow
-    // never finishing when a grid with wide characters shrank to one column.
+    // last column and divides by the line count, and its reflow never finished
+    // when a grid with wide characters shrank to one column.
     assert_eq!(GridSize::MIN_COLUMNS, 2);
     let clamped = GridSize {
         columns: 1,
@@ -523,7 +524,7 @@ fn autowrap_reflow_cjk_margin_and_grid_clamp() {
 
     // Resizing a model that holds wide characters to one column and zero rows
     // therefore reaches Alacritty as 2x1 and returns; a regression would hang
-    // the test instead of failing it, which is why P0-09 kept the clamp.
+    // the test instead of failing it, which is why the clamp stays.
     let shrinking = model(10, 4);
     shrinking.write("中文中文".as_bytes());
     shrinking.resize(
@@ -681,7 +682,7 @@ fn osc8_hyperlinks_wrap_switch_resize_and_reset() {
 #[test]
 fn mouse_reporting_modes_activate_without_sgr_1006() {
     let terminal = model(10, 2);
-    // P0-15: the Tauri client dropped X10-encoded reports because it only
+    // The Tauri client dropped X10-encoded reports because it only
     // subscribed to `onData`, so the native client must enable each protocol
     // without SGR 1006 and keep the encoding decision separate.
     for (mode, flag) in [
@@ -715,7 +716,7 @@ fn mouse_reporting_modes_activate_without_sgr_1006() {
 #[test]
 fn deccolm_132_column_toggle_clears_visible_screen() {
     let terminal = model(8, 3);
-    // P0-15: vttest's 132-column test left stale cells in the Tauri client.
+    // Vttest's 132-column test left stale cells in the Tauri client.
     // Alacritty runs VT100 DECCOLM's side effects without changing the column
     // count: it resets the scrolling region, clears the page and homes the
     // cursor, for both set and reset.

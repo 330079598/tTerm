@@ -204,7 +204,7 @@ fn app_services_local_pty_starts_round_trips_completes_and_releases() {
     let app = test_support::app();
     let (output, sink) = sink_and_output();
     let typed_sink: Arc<dyn SessionSink> = sink.clone();
-    let (pid, key) = start(&app, typed_sink, output, "p1-12-local-round-trip");
+    let (pid, key) = start(&app, typed_sink, output, "services-local-round-trip");
     assert_ne!(pid, 0);
 
     let tasks = {
@@ -226,7 +226,7 @@ fn app_services_local_pty_starts_round_trips_completes_and_releases() {
     #[cfg(windows)]
     let _ = sink.wait_for_within(|state| !state.output.is_empty(), Duration::from_secs(2));
 
-    let marker = "P1-12-ROUNDTRIP";
+    let marker = "TTERM-ROUNDTRIP";
     app.services
         .write_pty(&key, print_command(marker).as_bytes())
         .expect("write command");
@@ -269,7 +269,7 @@ fn app_services_local_pty_manual_close_releases_a_running_session() {
     let app = test_support::app();
     let (output, sink) = sink_and_output();
     let typed_sink: Arc<dyn SessionSink> = sink.clone();
-    let (_, key) = start(&app, typed_sink, output, "p1-12-local-close");
+    let (_, key) = start(&app, typed_sink, output, "services-local-close");
     let tasks = app.services.session.ptys.blocking_read()[&key.tab_id]
         .tasks
         .clone();
@@ -294,7 +294,7 @@ fn app_services_closing_a_tab_releases_typed_passwords_and_prompt_state() {
     let app = test_support::app();
     let (output, sink) = sink_and_output();
     let typed_sink: Arc<dyn SessionSink> = sink.clone();
-    let (_, key) = start(&app, typed_sink, output, "p2-01-close-tab");
+    let (_, key) = start(&app, typed_sink, output, "services-close-tab");
     let tasks = app.services.session.ptys.blocking_read()[&key.tab_id]
         .tasks
         .clone();
@@ -333,15 +333,15 @@ fn app_services_closing_a_tab_releases_typed_passwords_and_prompt_state() {
     assert!(tasks.wait_idle(WAIT), "all session tasks finish");
 }
 
-/// Runs against this card's disposable OrbStack containers. It never reads a
+/// Runs against the disposable two-hop OrbStack containers. It never reads a
 /// saved tTerm profile or the user's known_hosts store.
 #[test]
-#[ignore = "requires the P1-05 two-hop OrbStack containers and P1-12_ORBSTACK=1"]
+#[ignore = "requires the disposable two-hop OrbStack containers and TTERM_APP_SERVICES_ORBSTACK=1"]
 fn app_services_ssh_through_jump_hosts_uses_prompts_and_round_trips() {
     assert_eq!(
-        std::env::var("P1_12_ORBSTACK").as_deref(),
+        std::env::var("TTERM_APP_SERVICES_ORBSTACK").as_deref(),
         Ok("1"),
-        "set P1_12_ORBSTACK=1 only after starting the disposable P1-05 host containers"
+        "set TTERM_APP_SERVICES_ORBSTACK=1 only after starting the disposable two-hop host containers"
     );
     let app = test_support::app();
     let (output, sink) = sink_and_output();
@@ -408,7 +408,7 @@ fn app_services_ssh_through_jump_hosts_uses_prompts_and_round_trips() {
     };
     let connection = crate::core::session::types::PtyConnectionOptions {
         connection_type: Some("ssh".into()),
-        profile_name: Some("P1-12 disposable SSH".into()),
+        profile_name: Some("Disposable jump-host SSH".into()),
         host: Some("127.0.0.1".into()),
         port: Some(22),
         username: Some("alice".into()),
@@ -420,7 +420,7 @@ fn app_services_ssh_through_jump_hosts_uses_prompts_and_round_trips() {
         ..Default::default()
     };
     let key = SessionKey {
-        tab_id: "p1-12-ssh-jump".into(),
+        tab_id: "services-ssh-jump".into(),
         session_nonce: 12,
     };
     let typed_sink: Arc<dyn SessionSink> = sink.clone();
@@ -442,10 +442,10 @@ fn app_services_ssh_through_jump_hosts_uses_prompts_and_round_trips() {
         .clone();
 
     app.services
-        .write_pty(&key, print_command("P1-12-SSH-JUMP-OK").as_bytes())
+        .write_pty(&key, print_command("TTERM-SSH-JUMP-OK").as_bytes())
         .expect("write SSH command");
     assert!(
-        sink.output_contains(b"P1-12-SSH-JUMP-OK"),
+        sink.output_contains(b"TTERM-SSH-JUMP-OK"),
         "SSH command output; prompts={:?}; events={:?}",
         prompt_count.lock().expect("prompt count"),
         app.events.events()

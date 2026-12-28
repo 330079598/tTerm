@@ -26,7 +26,7 @@ export const PACKAGER_VERSION = "0.11.8"
 /**
  * The identities a GPUI build can have. Production matches the Tauri app
  * exactly, so installing it replaces that app in place. gpui-dev is the
- * isolated candidate from P0-26: a different name, identifier and data
+ * isolated development candidate: a different name, identifier and data
  * directory, and no system integration.
  */
 export const CHANNELS = {

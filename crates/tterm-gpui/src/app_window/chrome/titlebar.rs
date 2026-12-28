@@ -50,8 +50,8 @@ pub(crate) fn take_window_move_hits() -> usize {
     WINDOW_MOVE_HITS.with(|hits| hits.replace(0))
 }
 
-/// The title bar's content. The slot is the P3-07 tab-bar hand-off; until
-/// then the current title is shown on Windows and Linux.
+/// The title bar's content. The slot holds the tab strip; without one, the
+/// current title is shown on Windows and Linux.
 pub struct TitleBar {
     title: SharedString,
     theme: Theme,
@@ -75,7 +75,7 @@ impl TitleBar {
         }
     }
 
-    /// Replaces the placeholder title with the P3-07 tab strip.
+    /// Replaces the placeholder title with the tab strip.
     pub fn slot(mut self, slot: impl IntoElement) -> Self {
         self.slot = Some(slot.into_any_element());
         self

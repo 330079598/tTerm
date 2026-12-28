@@ -20,7 +20,7 @@ impl QuitBlockers {
 
 use super::{EventName, EventTarget};
 
-/// P1-03: typed background notifications with the existing delivery contract.
+/// Typed background notifications with the existing delivery contract.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackgroundEvent {
     /// Asks the user to confirm quitting with the listed blockers.

@@ -1,4 +1,4 @@
-//! Shared SFTP value and streaming types (P1-04).
+//! Shared SFTP value and streaming types.
 pub mod conflict;
 pub mod entry;
 pub mod internal;

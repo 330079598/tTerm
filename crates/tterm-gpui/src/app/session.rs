@@ -763,7 +763,7 @@ mod tests {
         .expect("start parser");
         let output = TerminalOutput::new(Arc::new(|_| Ok(())), Arc::new(OutputFlow::default()));
         let sink = GpuiSessionSink {
-            tab_id: "p2-02-exit".to_string(),
+            tab_id: "session-exit".to_string(),
             events: Arc::new(NoopEvents),
             output,
             queue: pipeline.queue.clone(),

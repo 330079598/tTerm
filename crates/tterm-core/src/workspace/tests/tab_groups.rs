@@ -5,7 +5,7 @@ use crate::workspace::tab_groups::{
     remove_tabs_from_groups, resize_split, split_orientation, toggle_zoom, ungroup_panes,
 };
 
-use super::{ids, oracle_11d2};
+use super::{ids, tab_state_expectations};
 
 fn pane(tab_id: &str) -> PaneNode {
     pane_leaf(tab_id)
@@ -84,7 +84,7 @@ fn splits_a_lone_pane_in_two() {
 
 #[test]
 fn oracle_inserts_into_splits_with_short_size_arrays() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["shortSizeInsertions"].as_array().unwrap() {
         let result = insert_next_to(
             &super::tabs_reducer::pane_node(&case["root"]),
@@ -489,7 +489,7 @@ fn shows_every_pane_of_the_active_group_when_none_is_zoomed() {
 
 #[test]
 fn oracle_treats_empty_ids_and_zooms_as_falsy() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let groups = oracle["tabGroups"].clone();
     assert_eq!(
         serde_json::to_value(get_visible_pane_ids(
@@ -552,7 +552,7 @@ fn oracle_treats_empty_ids_and_zooms_as_falsy() {
 
 #[test]
 fn oracle_matches_tree_and_group_removal_edges() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let expected = &oracle["tabGroups"];
     let tree = row(vec![pane("a"), column(vec![pane("b"), pane("c")])]);
     assert_eq!(
@@ -638,7 +638,7 @@ fn oracle_matches_tree_and_group_removal_edges() {
 
 #[test]
 fn oracle_matches_group_reconciliation_and_move_edges() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let expected = &oracle["tabGroups"];
     let fixture = vec![
         group_with_active("g1", row(vec![pane("a"), pane("b")]), "b"),
@@ -754,7 +754,7 @@ fn oracle_matches_group_reconciliation_and_move_edges() {
 
 #[test]
 fn oracle_keeps_missing_paths_and_bounds_group_moves_like_typescript() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let expected = &oracle["tabGroups"];
     let moving = vec![
         group_with_active("g1", row(vec![pane("a"), pane("b")]), "b"),
@@ -781,7 +781,7 @@ fn oracle_keeps_missing_paths_and_bounds_group_moves_like_typescript() {
 
 #[test]
 fn oracle_matches_tree_helpers_and_all_split_directions() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let expected = &oracle["tabGroups"];
     assert_eq!(
         serde_json::to_value(pane_leaf("a")).unwrap(),

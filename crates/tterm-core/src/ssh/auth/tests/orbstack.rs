@@ -1,4 +1,4 @@
-//! Explicitly run against this card's throwaway containers, never real profiles.
+//! Explicitly run against throwaway OrbStack containers, never real profiles.
 use super::broker::{Ui, Window};
 use super::*;
 use crate::events::{
@@ -36,7 +36,7 @@ impl russh::client::Handler for Host {
             known_fingerprint: None,
         };
         let wait =
-            crate::prompt_scope::host_key(&self.broker, &self.owner, "p1-05-orbstack", payload)
+            crate::prompt_scope::host_key(&self.broker, &self.owner, "orbstack-two-hop", payload)
                 .unwrap();
         Ok(matches!(
             wait.wait().await.unwrap(),
@@ -70,7 +70,7 @@ async fn auth(
 #[tokio::test]
 #[ignore = "requires tterm-P1-05-hop:22506 and host:22505, run explicitly"]
 async fn orbstack_two_hops_preserve_host_key_then_auth_order() {
-    assert_eq!(std::env::var("TTERM_P1_05_ORBSTACK").as_deref(), Ok("1"));
+    assert_eq!(std::env::var("TTERM_SSH_AUTH_ORBSTACK").as_deref(), Ok("1"));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let broker = Arc::new(PromptBroker::new(Arc::new(Ui(tx))));
     let owner = broker.register_owner(None).unwrap();
@@ -112,7 +112,7 @@ async fn orbstack_two_hops_preserve_host_key_then_auth_order() {
     let prompter = AuthPrompter::Scoped {
         broker: broker.clone(),
         owner: owner.clone(),
-        tab_id: "p1-05-orbstack".into(),
+        tab_id: "orbstack-two-hop".into(),
         window: Arc::new(Window::default()),
     };
     let auto = || AuthMethod::Auto {
@@ -169,14 +169,14 @@ async fn orbstack_two_hops_preserve_host_key_then_auth_order() {
     )
     .await;
     let mut channel = target.channel_open_session().await.unwrap();
-    channel.exec(true, "printf p1-05-chain-ok").await.unwrap();
+    channel.exec(true, "printf jump-chain-ok").await.unwrap();
     let mut output = Vec::new();
     while let Some(message) = channel.wait().await {
         if let ChannelMsg::Data { data } = message {
             output.extend_from_slice(&data);
         }
     }
-    assert_eq!(String::from_utf8(output).unwrap(), "p1-05-chain-ok");
+    assert_eq!(String::from_utf8(output).unwrap(), "jump-chain-ok");
     assert_eq!(
         ui.await.unwrap(),
         vec![

@@ -29,9 +29,9 @@ impl Terminal {
     /// Finds the next match of `search` from `origin`.
     ///
     /// The match is computed while the terminal lock is held, so a scan that
-    /// walks far into the scrollback delays the parser. P2-07 moves long
-    /// searches to a worker that takes the lock in chunks; this call is the
-    /// frame-sized version the first prototype needs.
+    /// walks far into the scrollback delays the parser. [`Self::search_retained`] runs long searches on a
+    /// worker that takes the lock in chunks; this call is the frame-sized
+    /// version the first prototype needs.
     pub fn find_next(
         &self,
         search: &mut Search,

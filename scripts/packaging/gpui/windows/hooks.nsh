@@ -49,7 +49,7 @@
 !macro NSIS_HOOK_POSTINSTALL
   ; Tauri created the Start Menu shortcut at the root, while cargo-packager
   ; 0.11.8 creates it inside a product folder. Installing over a Tauri build
-  ; leaves both, which is the duplicate shortcut P0-26 reported. Keep the root
+  ; leaves both, which shows up as a duplicate shortcut. Keep the root
   ; location the updater and users already know, and drop the nested copy.
   ; RMDir without /r only removes the folder when it is empty, so another
   ; product's files are never touched.

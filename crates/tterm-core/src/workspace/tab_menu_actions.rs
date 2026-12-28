@@ -185,8 +185,8 @@ pub fn get_layout_templates_menu_action(translate: Translate<'_>) -> TabContextM
     )
 }
 
-/// The tab log items. `recording` is supplied by the caller until
-/// `terminalLogRecording.ts` is ported with P1-11g.
+/// The tab log items. `recording` is supplied by the caller, which owns the
+/// tab's session-log recording state.
 pub fn get_tab_log_menu_actions(
     tab: &Tab,
     translate: Translate<'_>,

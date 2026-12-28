@@ -1,6 +1,6 @@
 //! One-shot prompt lifetimes independent of a client or authentication protocol.
 //!
-//! P1-05 keeps wire payloads in their event domains. Requests carry typed events
+//! Wire payloads stay in their event domains. Requests carry typed events
 //! so registering, cancelling and testing the broker do not depend on Tauri.
 
 mod pending;

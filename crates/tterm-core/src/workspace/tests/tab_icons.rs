@@ -16,7 +16,7 @@ use crate::workspace::tab_icons::{
     with_local_distro, with_shell_icon_style,
 };
 
-use super::oracle_11d2;
+use super::tab_state_expectations;
 
 fn style(icon: Option<&str>, color: Option<&str>) -> TabIconStyle {
     TabIconStyle {
@@ -469,7 +469,7 @@ fn lays_a_shells_chosen_color_over_its_logo() {
 
 #[test]
 fn oracle_matches_shell_keys_and_normalized_styles() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let icons = &oracle["tabIcons"];
     for case in icons["shellKeys"].as_array().expect("shell keys") {
         assert_eq!(
@@ -489,7 +489,7 @@ fn oracle_matches_shell_keys_and_normalized_styles() {
 
 #[test]
 fn oracle_matches_normalized_configs_and_shell_lists() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let icons = &oracle["tabIcons"];
     for case in icons["normalizedConfigs"].as_array().expect("configs") {
         assert_eq!(
@@ -531,7 +531,7 @@ fn oracle_matches_normalized_configs_and_shell_lists() {
 
 #[test]
 fn oracle_matches_resolved_icons_badges_and_picked_colors() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let icons = &oracle["tabIcons"];
     for case in icons["resolved"].as_array().expect("resolved") {
         let mut tab = Tab::new("a", "a", tab_type(&case["tab"]["type"]));
@@ -573,7 +573,7 @@ fn oracle_matches_resolved_icons_badges_and_picked_colors() {
 
 #[test]
 fn oracle_matches_serialized_configs_and_helper_results() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let icons = &oracle["tabIcons"];
     assert_eq!(
         serde_json::to_string(&icon_config_from_json(&serde_json::json!({
@@ -709,7 +709,7 @@ fn oracle_matches_serialized_configs_and_helper_results() {
 
 #[test]
 fn oracle_matches_renumbered_shell_maps_and_local_distro() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let icons = &oracle["tabIcons"];
 
     let renumbered = &icons["serializedRenumberedShells"];
@@ -765,7 +765,7 @@ fn oracle_matches_renumbered_shell_maps_and_local_distro() {
 
 #[test]
 fn oracle_matches_icon_constants_and_prefix_helpers() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let icons = &oracle["tabIcons"];
     let constants = &icons["constants"];
     assert_eq!(

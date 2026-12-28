@@ -51,7 +51,7 @@ async fn run(
         broker: broker.clone(),
         owner: owner.clone(),
         window: window.clone(),
-        tab_id: "p1-05-broker".into(),
+        tab_id: "auth-broker".into(),
     };
     let answers: VecDeque<_> = answers
         .into_iter()

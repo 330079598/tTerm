@@ -1,4 +1,4 @@
-//! Explicit opt-in connection to this card's disposable Docker host.
+//! Explicit opt-in connection to a disposable SFTP Docker host on port 22404.
 use crate::sftp::internal::launcher::ChannelLauncher;
 use crate::sftp::internal::transfer::RemoteChannels;
 use russh::client::{self, Handle};
@@ -17,9 +17,9 @@ impl client::Handler for Client {
 }
 pub async fn connect() -> (Handle<Client>, Arc<SftpSession>) {
     assert_eq!(
-        std::env::var("TTERM_P104_CONTAINER").as_deref(),
+        std::env::var("TTERM_SFTP_CONTAINER").as_deref(),
         Ok("1"),
-        "requires disposable tterm-P1-04-host on 22404"
+        "requires the disposable SFTP Docker host on port 22404"
     );
     let mut ssh = client::connect(
         Arc::new(client::Config::default()),

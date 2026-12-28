@@ -56,7 +56,7 @@ fn fixture(local: bool) -> Fixture {
     };
     let foreground = local.then(|| ForegroundProbe::Local {
         ptys: Arc::new(RwLock::new(HashMap::new())),
-        tab_id: "p2-04-guard".to_string(),
+        tab_id: "mouse-guard".to_string(),
         session_nonce: 1,
     });
     let handle = runtime.handle().clone();

@@ -1,11 +1,11 @@
 //! Text search over the grid and the retained scrollback.
 //!
-//! Two APIs share this module. [`Search`] is the frame-sized matcher P0-09
+//! Two APIs share this module. [`Search`] is the frame-sized matcher the model
 //! exposes through [`crate::terminal::Terminal::find_next`]: Alacritty's own regular
 //! expression engine with its smart-case rule, enough for "find the next
 //! match" from the cursor.
 //!
-//! P2-07 needs the other shape: every match in the retained history, with
+//! The retained-history search needs the other shape: every match in the retained history, with
 //! options the user controls, produced by a worker that does not hold the
 //! model lock for the whole scan. [`SearchQuery`] compiles the user's query
 //! once; [`crate::terminal::Terminal::search_retained`] asks the model for bounded
@@ -15,8 +15,8 @@
 //!
 //! # Coordinates
 //!
-//! A [`SearchPosition`] uses the retained-history coordinate P2-06's overview
-//! marks use: line zero is the oldest row the model still holds, and the last
+//! A [`SearchPosition`] uses the retained-history coordinate the overview
+//! ruler's marks use: line zero is the oldest row the model still holds, and the last
 //! visible line is `history_size + screen_lines - 1`. New output that does not
 //! evict a row leaves those numbers alone.
 //!

@@ -5,7 +5,7 @@ use std::sync::Arc;
 pub(crate) fn channel(sink: Arc<dyn SessionSink>) -> ChannelContext {
     ChannelContext {
         sink,
-        tab_id: "p1-06-test".into(),
+        tab_id: "channel-test".into(),
         session_nonce: 6,
         active: Default::default(),
         zmodem: TabZmodem {

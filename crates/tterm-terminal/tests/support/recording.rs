@@ -1,4 +1,4 @@
-//! P0-11 test recording reader, matching terminalLogReplay.ts's IPC frame format.
+//! Test recording reader, matching terminalLogReplay.ts's IPC frame format.
 
 use std::time::Duration;
 

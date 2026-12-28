@@ -8,8 +8,8 @@
 //! The cache survives scrolling: when the screen moves up by one line, every
 //! remaining row keeps its content hash and therefore its shaped layout. On
 //! a burst that replaces every visible row at once there is nothing to reuse,
-//! which is why the report lists the measured hit rate per scenario instead
-//! of assuming one.
+//! so the hit rate depends on the workload and has to be measured rather than
+//! assumed.
 
 use std::collections::HashMap;
 use std::sync::Arc;

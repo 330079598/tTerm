@@ -7,7 +7,7 @@ use crate::workspace::local_tab_title::{
 };
 use crate::workspace::tab::{ConnectionType, Tab, TabConnection, TabType, TerminalShellType};
 
-use super::oracle_11d2;
+use super::tab_state_expectations;
 
 fn tab(id: &str, title: &str, fields: impl FnOnce(&mut Tab)) -> Tab {
     let mut tab = Tab::new(id, title, TabType::Terminal);
@@ -374,7 +374,7 @@ fn leaves_a_tab_the_user_named_to_its_name() {
 
 #[test]
 fn oracle_matches_unicode_directory_titles() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["localTabTitle"]["directories"]
         .as_array()
         .expect("directory cases")
@@ -393,7 +393,7 @@ fn oracle_matches_unicode_directory_titles() {
 
 #[test]
 fn oracle_matches_utf16_command_titles_and_regex_edges() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["localTabTitle"]["commands"]
         .as_array()
         .expect("command cases")
@@ -410,7 +410,7 @@ fn oracle_matches_utf16_command_titles_and_regex_edges() {
 
 #[test]
 fn oracle_matches_local_shell_titles_and_tooltips() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["localTabTitle"]["localShellTitles"]
         .as_array()
         .expect("shell cases")
@@ -443,7 +443,7 @@ fn oracle_matches_local_shell_titles_and_tooltips() {
 
 #[test]
 fn oracle_matches_with_local_cwd() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["localTabTitle"]["cwds"]
         .as_array()
         .expect("cwd cases")
@@ -465,7 +465,7 @@ fn oracle_matches_with_local_cwd() {
 
 #[test]
 fn oracle_matches_running_command_titles() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let commands = IndexMap::from([
         ("1".to_string(), "claude".to_string()),
         (
@@ -493,7 +493,7 @@ fn oracle_matches_running_command_titles() {
 
 #[test]
 fn oracle_matches_distinct_titles_and_identity() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["localTabTitle"]["distinct"]
         .as_array()
         .expect("distinct cases")
@@ -534,7 +534,7 @@ fn oracle_matches_distinct_titles_and_identity() {
 
 #[test]
 fn oracle_matches_legacy_titles() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["localTabTitle"]["legacyTitles"]
         .as_array()
         .expect("legacy cases")

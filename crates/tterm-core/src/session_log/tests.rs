@@ -304,7 +304,8 @@ fn policy_reads_profile_labels() {
 
 #[test]
 fn log_workers_write_and_release_state_without_a_client() {
-    let directory = std::env::temp_dir().join(format!("tterm-p107-log-{}", uuid::Uuid::new_v4()));
+    let directory =
+        std::env::temp_dir().join(format!("tterm-session-log-test-{}", uuid::Uuid::new_v4()));
     let config = AppConfig {
         terminal_log_enabled: true,
         terminal_log_directory: directory.to_string_lossy().into_owned(),
@@ -320,15 +321,15 @@ fn log_workers_write_and_release_state_without_a_client() {
     };
     state.apply_config(&context, &config).unwrap();
     let plan = crate::core::session::normalize_connection(None).unwrap();
-    start_session(&context, "p107-log", 7, &plan, 24, 80);
-    record_output(&context, "p107-log", b"hello from core");
-    record_resize(&context, "p107-log", 30, 100);
-    let id = state.lock_manager().unwrap().logged["p107-log"][0].clone();
+    start_session(&context, "session-log", 7, &plan, 24, 80);
+    record_output(&context, "session-log", b"hello from core");
+    record_resize(&context, "session-log", 30, 100);
+    let id = state.lock_manager().unwrap().logged["session-log"][0].clone();
     state.flush_log(&id);
     let recording = crate::session_log::library::load_recording(&directory, &id).unwrap();
     assert!(!recording.is_empty());
-    assert_eq!(state.status().unwrap().recording_tab_ids, ["p107-log"]);
-    end_session(&context, "p107-log");
+    assert_eq!(state.status().unwrap().recording_tab_ids, ["session-log"]);
+    end_session(&context, "session-log");
     state.shutdown();
     assert!(state.status().unwrap().recording_tab_ids.is_empty());
     let weak = Arc::downgrade(&state);

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Changes: the rasterized bitmap is replaced by cell-local rectangles and
-// polygons, which P0-10 paints with GPUI at any cell size. The character
+// polygons, which the view paints with GPUI at any cell size. The character
 // coverage, stroke sizes and block fractions are Alacritty's. The source is
 // split into `geometry.rs`, `lines.rs`, `blocks.rs` and `powerline.rs` to
 // stay under the repository's file limit.

@@ -3,7 +3,7 @@ use crate::workspace::tabs_state::{
     RemoveTabsOptions, ensure_tab_defaults, get_duplicate_tab_title, remove_tabs_from_state,
 };
 
-use super::oracle_11d2;
+use super::tab_state_expectations;
 
 fn tab_from(value: &serde_json::Value) -> Tab {
     serde_json::from_value(value.clone()).expect("a tab")
@@ -11,7 +11,7 @@ fn tab_from(value: &serde_json::Value) -> Tab {
 
 #[test]
 fn oracle_matches_remove_tabs_from_state() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["tabsState"]["remove"]
         .as_array()
         .expect("remove cases")
@@ -58,7 +58,7 @@ fn oracle_matches_remove_tabs_from_state() {
 
 #[test]
 fn oracle_matches_ensure_tab_defaults() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["tabsState"]["defaults"]
         .as_array()
         .expect("default cases")
@@ -101,7 +101,7 @@ fn oracle_matches_ensure_tab_defaults() {
 
 #[test]
 fn oracle_matches_duplicate_tab_titles() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     for case in oracle["tabsState"]["duplicateTitles"]
         .as_array()
         .expect("title cases")

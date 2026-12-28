@@ -2,7 +2,7 @@
 //!
 //! The frontend exposes React hooks on top of a module-level store. The native
 //! client has no React, so the store itself and its subscriptions are ported;
-//! the two hooks become view state in the workspace card.
+//! the two hooks become view state in the workspace.
 
 use std::collections::HashMap;
 

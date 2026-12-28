@@ -1,4 +1,4 @@
-//! P1-05 operation lifetimes shared by host keys, authentication and proxies.
+//! Prompt operation lifetimes shared by host keys, authentication and proxies.
 
 use crate::core::state::PtyMap;
 use crate::prompts::{PromptBroker, PromptOwner, SessionKey};

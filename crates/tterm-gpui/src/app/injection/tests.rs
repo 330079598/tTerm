@@ -431,7 +431,7 @@ fn keyboard_and_injection_share_one_live_session_input_path() {
         Arc::clone(&runtime.services),
         Rc::new(RefCell::new(TabAttentionStore::new())),
     );
-    let tab_id = "p2-17-injection";
+    let tab_id = "shared-input-path";
     let binding = manager.open(tab_id, local_connection(), GRID, CELL);
     let session = binding.session().expect("the local session opens");
 

@@ -10,19 +10,19 @@ pub struct CwdPayload {
 
 use super::{EventName, EventTarget};
 
-/// P1-03: typed terminal notifications with the existing delivery contract.
+/// Typed terminal notifications with the existing delivery contract.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TerminalEvent {
     /// Reports the local shell's working directory for a tab and session nonce.
     Cwd { tab_id: String, payload: CwdPayload },
-    /// P1-06: cold-path terminal text, excluded from binary acknowledgements.
+    /// Cold-path terminal text, excluded from binary acknowledgements.
     Output {
         tab_id: String,
         /// The generation that produced this text; zero means unknown.
         session_nonce: u32,
         text: String,
     },
-    /// P1-06: final optional reason, preserving string or null payloads.
+    /// Final optional reason, preserving string or null payloads.
     Exit {
         tab_id: String,
         reason: Option<String>,
@@ -41,11 +41,11 @@ impl TerminalEvent {
             Self::Output { tab_id, .. } => EventName::TabScoped {
                 prefix: "pty-output",
                 tab_id: tab_id.clone(),
-            }, // P1-06.
+            },
             Self::Exit { tab_id, .. } => EventName::TabScoped {
                 prefix: "pty-exit",
                 tab_id: tab_id.clone(),
-            }, // P1-06.
+            },
             Self::Cwd { tab_id, .. } => EventName::TabScoped {
                 prefix: "pty-cwd",
                 tab_id: tab_id.clone(),

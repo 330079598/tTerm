@@ -39,8 +39,8 @@ pub(crate) struct TestApp {
 
 /// Builds `AppServices` without a Tauri or GPUI application.
 pub(crate) fn app() -> TestApp {
-    let identifier = "test.p1-12.app-services".to_string();
-    let root = std::env::temp_dir().join(format!("tterm-p1-12-{}", std::process::id()));
+    let identifier = "test.app-services".to_string();
+    let root = std::env::temp_dir().join(format!("tterm-app-services-{}", std::process::id()));
     let paths = Arc::new(crate::paths::AppPaths {
         config_dir: root.join("config"),
         data_dir: root.join("data"),
@@ -61,7 +61,7 @@ pub(crate) fn app() -> TestApp {
         .expect("initialize isolated test storage");
     let identity = Arc::new(crate::identity::AppIdentity {
         identifier: identifier.clone(),
-        name: "tTerm P1-12 test".into(),
+        name: "tTerm app services test".into(),
         version: "0.0.0-test".into(),
     });
     let runtime = tokio::runtime::Builder::new_multi_thread()

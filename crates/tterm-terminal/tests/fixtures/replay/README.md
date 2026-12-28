@@ -1,4 +1,4 @@
-# P0-11 synthetic recordings
+# Synthetic replay recordings
 
 All bytes were constructed for this test. No application, PTY, real session log,
 connection, credential or user data is used. `session.bin` is the permitted
@@ -15,12 +15,11 @@ From the repository root:
 
 ```sh
 cargo test -p tterm-terminal --test replay -- --nocapture
-cargo run -p tterm-gpui --example terminal_replay -- session --original
-cargo run -p tterm-gpui --example terminal_replay -- attributes --fast --screenshot target/replay.png
 ```
 
-The fixtures were generated from the Tauri tree before the GPUI migration. To
-check or regenerate them, run the generator from commit `e8151d61`:
+The fixtures were generated from the earlier Tauri version of tTerm, with
+xterm.js as the reference terminal. The generator no longer exists in this
+tree; to check or regenerate the fixtures, run it from commit `e8151d61`:
 
 ```sh
 node scripts/terminal-reference/generate.mjs --check
@@ -31,8 +30,7 @@ Without `--check` it regenerates `.bin`, `.ansi` and `.screen` from
 SerializeAddon 0.14.0 and Unicode11Addon 0.9.0; versions are checked. It constructs
 Terminal in Node, never calls `open()` and starts no application or DOM. Unicode
 11 matched that tree's `openTerminal.ts`. No dependency is installed or changed.
-The checked-in fixtures remain authoritative on this branch, which only tests
-and replays them.
+The checked-in fixtures are authoritative; this tree only tests against them.
 
 `.ansi` is SerializeAddon's final serialization (`scrollback: 0`). `.screen`
 is the authoritative semantic sidecar: the serializer does not retain OSC 8
@@ -54,7 +52,7 @@ in order as a final hex record; they are never fed back as screen output.
 Empty files mean equality. These are exact reviewed differences, not counts or
 wildcards: any change fails the test, including a fix that makes a known
 difference disappear. All production behavior stays untouched. Diagnostic export
-uses `TTERM_REPLAY_EXPORT` (prefer an absolute path under this worktree's
+uses `TTERM_REPLAY_EXPORT` (prefer an absolute path under the repository's
 `target/`); it never updates checked-in expectations.
 
 | Fixture | Coverage | Different records | Classification |
@@ -70,15 +68,7 @@ uses `TTERM_REPLAY_EXPORT` (prefer an absolute path under this worktree's
 | reflow | Soft wrap past 40 columns, CRLF newlines, 24→50 resize reflow, CJK wrap at the right margin | 0 | Equal |
 | hyperlinks | OSC 8 across wraps, ST/BEL, explicit ids and an id-less probe cleared before the snapshot, adjacent switch/clear, links preserved across a 24↔50 resize | 0 | Equal |
 
-The migration report itemizes these differences and the known Jamo painting
-defect. Grid equality does not test font shaping, emoji composition or pixels.
-The model test also replays every byte separately to catch parser state loss.
-
-The GPUI example reuses this test decoder/exporter, parses on a worker thread,
-then notifies/draws the existing TerminalView. Acknowledgment after each frame
-keeps resize ordering deterministic. Original speed uses absolute timestamps
-against `Instant`; overdue frames play immediately. Fast speed has no timestamp
-waits but still waits for each frame's draw. This is a diagnostic player, not a
-throughput benchmark. Screenshot mode verifies the same `.screen`/`.diff` pair
-before saving via `Window::render_to_image` and exiting. No PTY, application data
-directory or system input is involved; tterm-gpui's main program is unchanged.
+Each fixture's `.diff` lists its differences record by record. Grid equality
+does not test font shaping, emoji composition or pixels, so Jamo, which is
+known to paint incorrectly, can still compare equal here. The model test also
+replays every byte separately to catch parser state loss.

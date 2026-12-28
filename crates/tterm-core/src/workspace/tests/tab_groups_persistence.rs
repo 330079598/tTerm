@@ -5,7 +5,7 @@ use crate::workspace::tab_groups_persistence::{
     RestoredTabGroup, SavedTabGroup, SavedTabGroups, restore_tab_groups, serialize_tab_groups,
 };
 
-use super::oracle_11d2;
+use super::tab_state_expectations;
 
 fn pane(tab_id: &str) -> PaneNode {
     pane_leaf(tab_id)
@@ -245,7 +245,7 @@ fn turns_a_dockview_grid_into_one_split_of_the_tabs_in_front_the_rest_tabs_of_th
 
 #[test]
 fn oracle_round_trips_every_saved_layout_byte_for_byte() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let cases = oracle["persistence"].as_array().expect("layout cases");
     assert!(!cases.is_empty());
     for case in cases {
@@ -284,7 +284,7 @@ fn oracle_round_trips_every_saved_layout_byte_for_byte() {
 
 #[test]
 fn oracle_treats_only_numeric_version_two_as_the_current_format() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let cases = oracle["persistence"].as_array().expect("layout cases");
     for name in [
         "version 2.0",
@@ -314,7 +314,7 @@ fn oracle_treats_only_numeric_version_two_as_the_current_format() {
 
 #[test]
 fn oracle_serializes_constructed_groups_byte_for_byte() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let cases = oracle["serializeTabGroups"]
         .as_array()
         .expect("serialization cases");

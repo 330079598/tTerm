@@ -162,7 +162,8 @@ async fn missing_release_or_pending_download_does_not_save_or_install() {
 async fn cached_install_keeps_retry_on_failure_and_removes_file_after_success() {
     for fail in [true, false] {
         let trace = Trace::default();
-        let path = std::env::temp_dir().join(format!("p107d-update-{}", uuid::Uuid::new_v4()));
+        let path =
+            std::env::temp_dir().join(format!("tterm-update-install-{}", uuid::Uuid::new_v4()));
         tokio::fs::write(&path, [1, 2, 3]).await.unwrap();
         let downloads = PendingUpdateDownloads::default();
         downloads.0.write().await.insert(

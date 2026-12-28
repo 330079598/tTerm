@@ -1,4 +1,4 @@
-use super::oracle_11d2;
+use super::tab_state_expectations;
 use crate::workspace::local_tab_title::normalize_saved_local_tab;
 use crate::workspace::tab::Tab;
 use crate::workspace::tab_icons::normalize_saved_ssh_tab;
@@ -7,7 +7,10 @@ use crate::workspace::tab_icons::normalize_saved_ssh_tab;
 fn oracle_setters_replace_or_remove_the_only_canonical_field() {
     use crate::workspace::tabs_state::action::TabsAction;
     use crate::workspace::tabs_state::{TabsState, tabs_reducer};
-    for case in oracle_11d2()["fieldMutations"].as_array().unwrap() {
+    for case in tab_state_expectations()["fieldMutations"]
+        .as_array()
+        .unwrap()
+    {
         let mut tab: Tab = serde_json::from_value(case["input"].clone()).unwrap();
         match case["field"].as_str().unwrap() {
             "sessionNonce" => {
@@ -56,7 +59,7 @@ fn oracle_setters_replace_or_remove_the_only_canonical_field() {
 
 #[test]
 fn oracle_preserves_old_session_fields_and_normalizes_only_explicit_fields() {
-    let oracle = oracle_11d2();
+    let oracle = tab_state_expectations();
     let cases = oracle["sessionTabs"].as_array().expect("session tabs");
     let tabs: Vec<Tab> = serde_json::from_value(serde_json::Value::Array(
         cases.iter().map(|case| case["input"].clone()).collect(),

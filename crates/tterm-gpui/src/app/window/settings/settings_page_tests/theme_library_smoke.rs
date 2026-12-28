@@ -154,7 +154,7 @@ fn catalog_choice(name: &str) -> CatalogChoice {
 
 fn evidence_directory() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    root.join("target/parity/p4-14-live-theme-library")
+    root.join("target/parity/live-theme-library")
         .join(format!("smoke-{}", next_number()))
 }
 

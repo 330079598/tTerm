@@ -1,7 +1,7 @@
 //! Persisted custom themes: normalization, preset overrides and id checks.
 //!
 //! localStorage-backed helpers are not here; the native client reads the
-//! legacy list through the P1-12 migration instead.
+//! legacy list through `crate::themes::service::load_custom_themes` instead.
 
 use serde_json::Value;
 

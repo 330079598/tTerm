@@ -1,4 +1,4 @@
-//! Layer diagnostic for the P2-12 fourth-batch SSH reply path.
+//! Layer diagnostic for the ordered SSH reply path.
 //!
 //! `ssh_reply_bench` measures the whole pipeline: adapter, parser thread and
 //! bounded queue. This module replays the adapter's output tape straight into
@@ -180,7 +180,7 @@ fn replay(case: Case, tape: &Tape, ordered: bool) -> ModelPass {
     let elapsed_us = pass.elapsed.as_micros();
     let sentinel = pass.sentinel;
     eprintln!(
-        "P212-layer case={label} ordered={ordered} display_bytes={display_bytes} \
+        "ssh reply layer case={label} ordered={ordered} display_bytes={display_bytes} \
          slices={slices} replies={replies} elapsed_us={elapsed_us} sentinel={sentinel}"
     );
     assert_eq!(
@@ -240,38 +240,38 @@ fn run_pair(case: Case) {
 }
 
 /// Whether the enabled pass runs first. The coordinator sets
-/// `P212_ENABLED_FIRST=1` to put the new layer first and `0` to put it last, so
-/// a process warm-up effect can be attributed rather than hidden. An absent
-/// variable keeps the historical disabled-first order.
+/// `SSH_REPLY_LAYERS_ENABLED_FIRST=1` to put the new layer first and `0` to
+/// put it last, so a process warm-up effect can be attributed rather than
+/// hidden. An absent variable keeps the historical disabled-first order.
 fn enabled_first() -> bool {
-    match std::env::var("P212_ENABLED_FIRST") {
+    match std::env::var("SSH_REPLY_LAYERS_ENABLED_FIRST") {
         Ok(value) if value == "1" => true,
         Ok(value) if value == "0" => false,
-        Ok(value) => panic!("P212_ENABLED_FIRST must be 0 or 1, not {value:?}"),
+        Ok(value) => panic!("SSH_REPLY_LAYERS_ENABLED_FIRST must be 0 or 1, not {value:?}"),
         Err(_) => false,
     }
 }
 
 #[test]
-#[ignore = "P2-12 layer diagnostic; run explicitly with --ignored"]
+#[ignore = "SSH reply layer diagnostic; run explicitly with --ignored"]
 fn plain_model() {
     run_model(Case::Plain);
 }
 
 #[test]
-#[ignore = "P2-12 layer diagnostic; run explicitly with --ignored"]
+#[ignore = "SSH reply layer diagnostic; run explicitly with --ignored"]
 fn query_model() {
     run_model(Case::Queries);
 }
 
 #[test]
-#[ignore = "P2-12 layer diagnostic; run explicitly with --ignored"]
+#[ignore = "SSH reply layer diagnostic; run explicitly with --ignored"]
 fn plain_pair() {
     run_pair(Case::Plain);
 }
 
 #[test]
-#[ignore = "P2-12 layer diagnostic; run explicitly with --ignored"]
+#[ignore = "SSH reply layer diagnostic; run explicitly with --ignored"]
 fn query_pair() {
     run_pair(Case::Queries);
 }

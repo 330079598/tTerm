@@ -32,7 +32,7 @@ pub enum LogErrorPhase {
 
 use super::{EventName, EventTarget};
 
-/// P1-03: typed session_log notifications with the existing delivery contract.
+/// Typed session-log notifications with the existing delivery contract.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionLogEvent {
     /// Reports a session logging or background log maintenance error.

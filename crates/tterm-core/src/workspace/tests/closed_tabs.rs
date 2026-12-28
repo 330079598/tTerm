@@ -322,7 +322,10 @@ fn adds_the_closings_last_and_drops_the_oldest_past_the_limit() {
 fn oracle_covers_closed_history_normal_and_empty_paths() {
     use crate::workspace::pane_templates::LayoutShape;
     use crate::workspace::tabs_state::reopen::reopened_active_tab_id;
-    for case in super::oracle_11d2()["closedTabs"].as_array().unwrap() {
+    for case in super::tab_state_expectations()["closedTabs"]
+        .as_array()
+        .unwrap()
+    {
         let state = super::tabs_reducer::state(
             &json!({"tabs": case["tabs"], "groups": case["groups"], "activeTabId": null, "groupCount": 0}),
         );

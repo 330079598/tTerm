@@ -195,22 +195,22 @@ pub struct RemoteOsPayload {
 
 use super::{EventName, EventTarget};
 
-/// P1-03: typed ssh notifications with the existing delivery contract.
+/// Typed SSH notifications with the existing delivery contract.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SshEvent {
-    /// P1-05: asks whether the presented host key may be trusted.
+    /// Asks whether the presented host key may be trusted.
     HostKeyPrompt {
         tab_id: String,
         payload: SshHostKeyPromptPayload,
     },
-    /// P1-05: dismisses a host-key question on cancellation or timeout.
+    /// Dismisses a host-key question on cancellation or timeout.
     HostKeyPromptExpired { tab_id: String, request_id: String },
-    /// P1-05: asks for one round of authentication answers.
+    /// Asks for one round of authentication answers.
     AuthPrompt {
         tab_id: String,
         payload: AuthPromptPayload,
     },
-    /// P1-05: closes an authentication question after cancellation or timeout.
+    /// Closes an authentication question after cancellation or timeout.
     AuthPromptExpired { tab_id: String, request_id: String },
     /// Reports a tab's connection phase and its associated details.
     ConnectionProgress {
@@ -224,7 +224,6 @@ impl SshEvent {
     /// Returns the legacy transport name.
     pub fn name(&self) -> EventName {
         match self {
-            // P1-05.
             Self::HostKeyPrompt { tab_id, .. } => EventName::TabScoped {
                 prefix: "ssh-hostkey-prompt",
                 tab_id: tab_id.clone(),
@@ -251,7 +250,6 @@ impl SshEvent {
     /// Returns the event's delivery scope.
     pub fn target(&self) -> EventTarget {
         match self {
-            // P1-05.
             Self::HostKeyPrompt { .. }
             | Self::HostKeyPromptExpired { .. }
             | Self::AuthPrompt { .. }

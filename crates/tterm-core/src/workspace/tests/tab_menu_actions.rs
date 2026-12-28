@@ -323,7 +323,7 @@ fn oracle_page_menu_with_a_zoomed_pane_uses_the_unzoom_labels() {
 
 #[test]
 fn oracle_terminal_pane_menu_keeps_the_log_items_before_the_layout_items() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let actions = get_pane_menu_actions(
         &tab("a", "tTerm", TabType::Terminal),
         false,
@@ -389,7 +389,7 @@ fn oracle_terminal_pane_menu_keeps_the_log_items_before_the_layout_items() {
 
 #[test]
 fn oracle_log_menu_switches_between_start_and_stop() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let expected = &oracle["tabMenuActions"];
     let terminal = tab("a", "a", TabType::Terminal);
     assert_actions_match_oracle(

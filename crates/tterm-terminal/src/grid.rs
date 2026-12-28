@@ -34,8 +34,8 @@ impl GridSize {
     /// Design note 5.1 already keeps the view at two columns because
     /// Alacritty draws some emoji incorrectly in a one-column grid. The model
     /// enforces the same floor because Alacritty 0.26.0's reflow did not
-    /// finish when the P0-09 crash test resized a terminal with wide
-    /// characters in its history to one column (report P0-09, deviation 1).
+    /// finish when the model's crash test resized a terminal with wide
+    /// characters in its history to one column.
     /// Clamping here makes that freeze unreachable for every caller.
     pub const MIN_COLUMNS: usize = 2;
 

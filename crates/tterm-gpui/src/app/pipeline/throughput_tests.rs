@@ -164,7 +164,7 @@ fn thirty_sessions_apply_and_acknowledge_one_mebibyte_each_within_the_deadline()
     let completed = sampled_complete && elapsed <= DEADLINE;
     let rate_mib_s = acknowledged_total as f64 / (1024.0 * 1024.0) / elapsed.as_secs_f64();
     eprintln!(
-        "P2-02 background throughput: sessions={session_count} bytes={TOTAL_BYTES} \
+        "frame budget background throughput: sessions={session_count} bytes={TOTAL_BYTES} \
          applied={applied_total} acknowledged={acknowledged_total} parsed={parsed_total} \
          wall_us={} rate_mib_s={rate_mib_s:.2} deadline_us={} completed={completed}",
         elapsed.as_micros(),

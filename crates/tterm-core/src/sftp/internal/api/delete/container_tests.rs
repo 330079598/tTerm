@@ -4,11 +4,11 @@ use crate::sftp::internal::api::delete::*;
 use crate::sftp::internal::test_support;
 
 #[tokio::test]
-#[ignore = "requires the P1-04 disposable Docker host on port 22404"]
+#[ignore = "requires the disposable SFTP Docker host on port 22404"]
 async fn container_recursive_delete_preserves_sampled_events() {
     let (ssh, sftp) = test_support::connect().await;
     let launcher = crate::sftp::internal::launcher::ChannelLauncher::default();
-    let root = format!("/home/alice/p104-delete-{}", uuid::Uuid::new_v4());
+    let root = format!("/home/alice/sftp-delete-{}", uuid::Uuid::new_v4());
     launcher.start_script(&ssh,&format!("mkdir '{root}'; i=0; while [ $i -lt 80 ]; do touch '{root}/file'$i; i=$((i+1)); done")).await.unwrap().finish().await;
     let record = RecordingEventSink::default();
     let events: Arc<dyn EventSink> = Arc::new(record.clone());
@@ -24,7 +24,8 @@ async fn container_recursive_delete_preserves_sampled_events() {
         truncated: false,
     };
     let progress =
-        batch::delete_entries_with_sftp(&events, "p104", &sftp, "delete", &entries, &stats).await;
+        batch::delete_entries_with_sftp(&events, "sftp-test", &sftp, "delete", &entries, &stats)
+            .await;
     assert_eq!(
         (
             progress.deleted_files,

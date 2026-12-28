@@ -88,7 +88,7 @@ fn stops_handling_once_replaced() {
 
 #[test]
 fn oracle_keeps_the_request_when_no_page_handler_is_registered() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let expected = logs_request_from_oracle(&oracle["appNavigation"]["noHandlerRequest"]);
     let mut navigation = AppNavigation::new();
     navigation.show_logs_for_tab(expected.clone());

@@ -1,4 +1,4 @@
-//! P2-12: each terminal query has one responder over a real SSH channel.
+//! Each terminal query has one responder over a real SSH channel.
 //!
 //! Each group is released by ordinary input and may contain several queries.
 //! The server checks the complete transcript, including the final input fence.
@@ -21,21 +21,21 @@ const BACKGROUND_COLOR_REPLY: &[u8] = b"\x1b]11;rgb:1b1b/1d1d/2323\x07";
 const CURSOR_COLOR_REPLY: &[u8] = b"\x1b]12;rgb:7979/d8d8/ffff\x07";
 const XTGETTCAP_CO_REPLY: &[u8] = b"\x1bP1+r436f3d323536\x1b\\";
 const XTGETTCAP_MS_REPLY: &[u8] = b"\x1bP1+r4d73=5c455d35323b25703125733b25703225735c303037\x1b\\";
-const START_GATE: &[u8] = b"P2-12-START";
-const STATUS_GATE: &[u8] = b"P2-12-STATUS";
-const WINDOW_GATE: &[u8] = b"P2-12-WINDOW";
-const CPR_GATE: &[u8] = b"P2-12-CPR";
-const MIXED_CPR_OSR_GATE: &[u8] = b"P2-12-MIXED-CPR-OSR";
-const MIXED_OSR_CPR_GATE: &[u8] = b"P2-12-MIXED-OSR-CPR";
-const CAPABILITIES_GATE: &[u8] = b"P2-12-CAPABILITIES";
-const SPLIT_CAPABILITIES_GATE: &[u8] = b"P2-12-SPLIT-CAPABILITIES";
-const SYNC_FORWARD_GATE: &[u8] = b"P2-12-SYNC-FORWARD";
-const SYNC_REVERSE_GATE: &[u8] = b"P2-12-SYNC-REVERSE";
-const COUNT_GATE: &[u8] = b"P2-12-COUNT";
-const DONE_GATE: &[u8] = b"P2-12-DONE";
-const END_MARKER: &str = "P2-12-END";
-const COUNT_END_MARKER: &str = "P2-12-COUNT-END";
-const DONE_ACK: &str = "P2-12-DONE-ACK";
+const START_GATE: &[u8] = b"QUERY-START";
+const STATUS_GATE: &[u8] = b"QUERY-STATUS";
+const WINDOW_GATE: &[u8] = b"QUERY-WINDOW";
+const CPR_GATE: &[u8] = b"QUERY-CPR";
+const MIXED_CPR_OSR_GATE: &[u8] = b"QUERY-MIXED-CPR-OSR";
+const MIXED_OSR_CPR_GATE: &[u8] = b"QUERY-MIXED-OSR-CPR";
+const CAPABILITIES_GATE: &[u8] = b"QUERY-CAPABILITIES";
+const SPLIT_CAPABILITIES_GATE: &[u8] = b"QUERY-SPLIT-CAPABILITIES";
+const SYNC_FORWARD_GATE: &[u8] = b"QUERY-SYNC-FORWARD";
+const SYNC_REVERSE_GATE: &[u8] = b"QUERY-SYNC-REVERSE";
+const COUNT_GATE: &[u8] = b"QUERY-COUNT";
+const DONE_GATE: &[u8] = b"QUERY-DONE";
+const END_MARKER: &str = "QUERY-END";
+const COUNT_END_MARKER: &str = "QUERY-COUNT-END";
+const DONE_ACK: &str = "QUERY-DONE-ACK";
 const CPR_OSR_REPLY: &[u8] = b"\x1b[4;7R\x1b[0n";
 const OSR_CPR_REPLY: &[u8] = b"\x1b[0n\x1b[4;7R";
 const REPLY_DEADLINE: Duration = Duration::from_secs(20);
@@ -321,7 +321,7 @@ fn core_and_model_queries_are_answered_once_and_in_order(cx: &mut TestAppContext
     harness.visual.update(|window, _| window.remove_window());
 }
 
-/// G2 evidence: count each reply kind in the full loopback server transcript.
+/// Counts each reply kind in the full loopback server transcript.
 #[gpui_kit::test]
 fn each_query_kind_is_answered_exactly_once(cx: &mut TestAppContext) {
     let harness = harness(cx);
@@ -387,7 +387,7 @@ fn each_query_kind_is_answered_exactly_once(cx: &mut TestAppContext) {
     );
     for (label, responder, reply) in replies {
         let count = reply_count(&inputs, reply);
-        eprintln!("P2-12 query={label} responder={responder} count={count}");
+        eprintln!("query={label} responder={responder} count={count}");
         assert_eq!(
             count, 1,
             "{label} is answered by {responder} and must appear exactly once"
@@ -396,7 +396,7 @@ fn each_query_kind_is_answered_exactly_once(cx: &mut TestAppContext) {
     harness.visual.update(|window, _| window.remove_window());
 }
 
-/// P2-12 fourth batch: fixed and model replies keep wire order across BSU/ESU.
+/// Fixed and model replies keep wire order across BSU/ESU.
 #[gpui_kit::test]
 fn synchronized_output_keeps_query_replies_in_wire_order(cx: &mut TestAppContext) {
     let harness = harness(cx);

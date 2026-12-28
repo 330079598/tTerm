@@ -396,7 +396,7 @@ mod tests {
         use crate::events::{recording::RecordingEventSink, ssh::SshHostKeyPromptPayload};
         use crate::prompts::{PromptBroker, PromptOutcome, PromptReply};
         use std::sync::{Arc, Mutex};
-        let tab = "p1-05-cancel-reopen";
+        let tab = "monitor-cancel-reopen";
         let sink = Arc::new(RecordingEventSink::default());
         let broker = Arc::new(PromptBroker::new(sink.clone()));
         let registry = crate::monitor::prompts::PendingMonitorPrompts::default();

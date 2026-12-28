@@ -257,7 +257,7 @@ mod tests {
                     kind: PromptKind::ProxyCommand,
                     event: AppEvent::Proxy(ProxyEvent::CommandPrompt(ProxyCommandPrompt {
                         request_id: "hash".into(),
-                        proxy_name: "p1-05".into(),
+                        proxy_name: "test-proxy".into(),
                         command: "nc %h %p".into(),
                     })),
                     expired_event: None,

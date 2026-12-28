@@ -30,7 +30,7 @@ const FIXTURE: &str = include_str!(concat!(
 ));
 
 /// Set in the child process, which then uses the root the parent created.
-const ROOT: &str = "TTERM_TEST_P219_TEMP_ROOT";
+const ROOT: &str = "TTERM_TEST_LEGACY_SNAPSHOT_TEMP_ROOT";
 
 /// The saved tabs the seeded workspace opens, in order. Three have a usable
 /// snapshot; the rest are damaged, truncated, oversized or absent.
@@ -49,16 +49,16 @@ const RESTORED: [&str; 3] = ["legacy-one", "legacy-three", "legacy-two"];
 
 /// A snapshot that would change the title, write the clipboard, notify, report
 /// shell integration and answer queries if it went through the live parser.
-/// The import must draw `P219-LINK` and `hostile-visible` and drop the rest.
+/// The import must draw `SNAPSHOT-LINK` and `hostile-visible` and drop the rest.
 const HOSTILE: &str = concat!(
-    "\x1b]0;P219-TITLE\x07",
-    "\x1b]52;c;P219CLIP\x07",
+    "\x1b]0;SNAPSHOT-TITLE\x07",
+    "\x1b]52;c;SNAPCLIP\x07",
     "\x1b]52;c;?\x07",
-    "\x1b]9;P219-NOTIFY\x07",
-    "\x1b]133;A;P219-COMMAND\x07",
+    "\x1b]9;SNAPSHOT-NOTIFY\x07",
+    "\x1b]133;A;SNAPSHOT-COMMAND\x07",
     "\x1b[c\x1b[6n\x1b[14t",
     "\x1b[?1049h\x1b[?1000h\x1b[?2004h\x1b[?25l\x1b[4h",
-    "\x1b]8;;https://example.com\x07P219-LINK\x1b]8;;\x07\r\n",
+    "\x1b]8;;https://example.com\x07SNAPSHOT-LINK\x1b]8;;\x07\r\n",
     "hostile-visible\r\n",
 );
 
@@ -386,10 +386,15 @@ fn assert_restored(sessions: &[(String, Arc<Session>)]) {
             }
             "legacy-three" => {
                 assert!(text.contains("hostile-visible"), "missing visible text");
-                assert!(text.contains("P219-LINK"), "missing literal text");
+                assert!(text.contains("SNAPSHOT-LINK"), "missing literal text");
                 assert!(text.contains("Restored"), "missing restore banner");
                 assert!(text.find("hostile-visible").unwrap() < text.find("Restored").unwrap());
-                for leaked in ["P219-TITLE", "P219CLIP", "P219-NOTIFY", "P219-COMMAND"] {
+                for leaked in [
+                    "SNAPSHOT-TITLE",
+                    "SNAPCLIP",
+                    "SNAPSHOT-NOTIFY",
+                    "SNAPSHOT-COMMAND",
+                ] {
                     assert!(!text.contains(leaked), "{leaked} was drawn");
                 }
                 assert!(
@@ -398,13 +403,13 @@ fn assert_restored(sessions: &[(String, Arc<Session>)]) {
                 );
                 assert_ne!(
                     session.title().lock().unwrap().as_deref(),
-                    Some("P219-TITLE"),
+                    Some("SNAPSHOT-TITLE"),
                     "the snapshot changed the title"
                 );
                 let model = session.model();
                 let link_line = text
                     .lines()
-                    .position(|line| line.contains("P219-LINK"))
+                    .position(|line| line.contains("SNAPSHOT-LINK"))
                     .unwrap();
                 model.scroll_to_retained_line(link_line as i64);
                 let snapshot = model.snapshot();
@@ -431,9 +436,9 @@ fn assert_restored(sessions: &[(String, Arc<Session>)]) {
 /// without the history being replayed into the shell.
 fn assert_new_output_follows(visual: &mut VisualTestContext, session: &Session) -> &'static str {
     let (probe, marker) = if cfg!(windows) {
-        ("echo P219-%OS%\r\n", "P219-Windows_NT")
+        ("echo PROBE-%OS%\r\n", "PROBE-Windows_NT")
     } else {
-        ("printf 'P219-%s\\n' FRESH\r\n", "P219-FRESH")
+        ("printf 'PROBE-%s\\n' FRESH\r\n", "PROBE-FRESH")
     };
     session.write_input(probe.as_bytes()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);

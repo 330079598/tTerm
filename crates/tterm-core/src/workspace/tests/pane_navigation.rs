@@ -274,7 +274,7 @@ fn oracle_returns_none_when_no_pane_has_an_empty_id() {
 
 #[test]
 fn oracle_treats_an_empty_active_id_as_a_pane_id() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let expected = &oracle["paneNavigation"]["emptyId"];
     let panes = vec![
         pane("", 0.0, 0.0, 50.0, 50.0),
@@ -294,7 +294,7 @@ fn oracle_treats_an_empty_active_id_as_a_pane_id() {
 fn oracle_returns_none_for_an_offset_beyond_the_negative_end_instead_of_throwing() {
     // The TypeScript function indexes the array with a negative number here
     // and throws a TypeError; the Rust port returns None because production
-    // code must not panic. The deviation is recorded in the card report.
+    // code must not panic.
     assert_eq!(get_sibling_pane_id(&tall_left(), Some("a"), -4), None);
 }
 
@@ -304,7 +304,7 @@ fn sorted_ids(panes: &[PaneRect]) -> Vec<&str> {
 
 #[test]
 fn oracle_breaks_the_reading_order_cycle_like_v8() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let example = &oracle["paneNavigation"]["readingOrder"]["example"];
     let input: Vec<PaneRect> = example["input"]
         .as_array()
@@ -328,7 +328,7 @@ fn oracle_breaks_the_reading_order_cycle_like_v8() {
 
 #[test]
 fn oracle_matches_v8_for_every_permutation_of_the_reading_order_stress_case() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let permutations = oracle["paneNavigation"]["readingOrder"]["permutations"]
         .as_array()
         .expect("the oracle has the permutation results");

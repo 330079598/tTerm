@@ -275,7 +275,7 @@ fn oracle_pane_sizes_handle_zero_exponents_and_non_finite_values() {
 
 #[test]
 fn oracle_drag_sash_results_roundtrip_byte_for_byte_through_json() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let cases = oracle["paneLayout"]["drag"]["cases"]
         .as_array()
         .expect("the oracle has drag cases");
@@ -336,7 +336,7 @@ fn parse_javascript_number(text: &str) -> f64 {
 
 #[test]
 fn oracle_js_round_matches_math_round() {
-    let oracle = super::oracle_json();
+    let oracle = super::pane_navigation_expectations();
     let cases = oracle["paneLayout"]["round"]
         .as_array()
         .expect("the oracle has round cases");

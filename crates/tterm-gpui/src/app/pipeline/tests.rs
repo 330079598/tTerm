@@ -263,7 +263,7 @@ fn a_blocked_acknowledgement_stops_the_producer_within_the_memory_bound() {
         MAX_QUEUED_BYTES
     );
     eprintln!(
-        "P2-02 blocked ACK: producer_progress={} bytes, queued_high_water={} bytes, limit={} bytes",
+        "blocked ACK: producer_progress={} bytes, queued_high_water={} bytes, limit={} bytes",
         progress.load(Ordering::Acquire),
         metrics.max_queued_bytes(),
         MAX_QUEUED_BYTES
@@ -276,7 +276,7 @@ fn a_blocked_acknowledgement_stops_the_producer_within_the_memory_bound() {
     assert!(text(&model).contains("END-OF-BLOCKED-ACK"));
     assert_eq!(metrics.acknowledged_bytes(), metrics.sent_bytes());
     eprintln!(
-        "P2-02 blocked ACK drained: sent={} bytes, acknowledged={} bytes",
+        "blocked ACK drained: sent={} bytes, acknowledged={} bytes",
         metrics.sent_bytes(),
         metrics.acknowledged_bytes()
     );
@@ -696,7 +696,7 @@ fn thirty_background_parsers_keep_the_foreground_within_its_frame_budget(cx: &mu
                 queue
                     .send(payload.clone())
                     .expect("queue background output");
-                // P0-01's continuous workloads move megabytes per second.
+                // Continuous output workloads move megabytes per second.
                 // Pacing these producers keeps the measurement about the
                 // application workload instead of an artificial all-core
                 // spin loop.
@@ -759,7 +759,7 @@ fn thirty_background_parsers_keep_the_foreground_within_its_frame_budget(cx: &mu
     let frame_window_mib_s =
         frame_window_acked as f64 / (1024.0 * 1024.0) / frame_window.as_secs_f64();
     eprintln!(
-        "P2-02 foreground frames: baseline p50={baseline_p50:?} p95={baseline_p95:?}; \
+        "frame budget foreground frames: baseline p50={baseline_p50:?} p95={baseline_p95:?}; \
          30-background p50={loaded_p50:?} p95={loaded_p95:?}; snapshots={} frames={}; \
          baseline_frames={} loaded_frames={} loaded_p95_us={}; \
          bytes={acknowledged}; warmup_acked={warmup_acked}; \
