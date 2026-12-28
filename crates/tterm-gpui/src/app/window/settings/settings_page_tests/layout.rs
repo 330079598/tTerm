@@ -192,8 +192,8 @@ fn assert_later_sections(visual: &mut VisualTestContext) {
 
 #[gpui_kit::test]
 fn page_layout_matches_the_reference_metrics(cx: &mut TestAppContext) {
-    // The reference metrics describe the full-bleed page: `parity/screens.json`
-    // captures the settings screens in the classic style only, so the test
+    // The reference metrics describe the full-bleed page: they were captured
+    // from the settings screens in the classic style only, so the test
     // renders that style instead of the islands frame's rounded card.
     let mut harness = harness(
         cx,

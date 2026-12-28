@@ -7,10 +7,10 @@
 ## 决定
 
 1. tTerm 正式从 Tauri + React 迁移到 GPUI，GPUI 版替换现有正式版本。
-2. 界面目标：与现有 Tauri 版一致，不借迁移重新设计。“一致”的定义与门槛见 [ui-parity.md](../ui-parity.md)；做不到的项按该文第 4 节的替代画法处理。
+2. 界面目标：与现有 Tauri 版一致，不借迁移重新设计。“一致”的定义与门槛见 ui-parity.md；做不到的项按该文第 4 节的替代画法处理。
 3. 在本仓库中进行，不新建仓库：GPUI 界面从零编写，Rust 业务核心由两个客户端共用。workspace 根移到仓库根目录（修订 README 约定 A1），布局见 tech-selection.md 第 2 节。
 4. 技术选型见 tech-selection.md。
-5. 验收由 Claude 评估，关卡结论由决策人确认，规则见 [acceptance.md](../acceptance.md)。
+5. 验收由 Claude 评估，关卡结论由决策人确认，规则见 acceptance.md。
 
 ## 对原计划的影响
 

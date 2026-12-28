@@ -19,7 +19,7 @@ P0-24 在 macOS 上对比 Button 时，`ui.button.variants` 只剩 focus 按钮�
 
 - 之后所有带 focus ring 的组件（Input、Select、Switch、Tabs 等）都按这条规则对比，不必逐个登记例外。
 - 有偏移或模糊的阴影不在这条规则内，遇到时另行处理。
-- 实现见 P0-24（`a6222e0a`），规则说明在 [parity/README.md](../parity/README.md)。
+- 实现见 P0-24（`a6222e0a`），规则说明在 parity/README.md。
 
 ## 补充（2026-11-09，决策人 stone）：有偏移的 ring
 

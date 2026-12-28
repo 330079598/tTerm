@@ -22,4 +22,4 @@ P0-24 对比 PasswordInput 的眼睛图标和 Select 的下拉箭头时，屏幕
 
 - 图标的形状细节（例如换成墨量与重心都相近的另一个图标）不再逐像素比对。反向探测表明，把 Eye 换成 EyeOff 时墨量差 14%，仍然会失败。
 - Windows 通道的 Edge（Skia）同样适用这条规则。
-- 实现见 P0-24 的 `compare/icons.rs`，规则说明在 [parity/README.md](../parity/README.md) 第 7 节。
+- 实现见 P0-24 的 `compare/icons.rs`，规则说明在 parity/README.md 第 7 节。
