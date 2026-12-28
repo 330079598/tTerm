@@ -6,11 +6,12 @@
 //! painted by the views, not claimed here.
 
 use super::Platform;
+use super::chrome::BAR_HEIGHT;
 use super::logical_bounds::LogicalArea;
 use super::state::{InitialWindowState, SavedWindowState};
 use gpui_kit::{
-    App, Bounds, Pixels, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowOptions, px, size,
+    App, Bounds, Pixels, Point, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, point, px, size,
 };
 
 /// The first-run size. It preserves the prototype's existing window.
@@ -19,6 +20,11 @@ pub const DEFAULT_HEIGHT: f32 = 800.0;
 /// The smallest useful window: room for the title bar and a terminal.
 pub const MIN_WIDTH: f32 = 640.0;
 pub const MIN_HEIGHT: f32 = 400.0;
+
+/// The height of AppKit's traffic-light buttons on macOS 26 and later.
+const TRAFFIC_LIGHT_SIZE: f32 = 14.0;
+/// AppKit's default distance from the window's left edge to the close button.
+const TRAFFIC_LIGHT_LEFT: f32 = 9.0;
 
 /// Everything `open_window` needs before it creates the window.
 pub struct MainWindowPlan {
@@ -124,7 +130,12 @@ pub fn plan(
 
 fn titlebar_options(platform: Platform) -> Option<TitlebarOptions> {
     match platform {
-        Platform::MacOs | Platform::Windows => Some(TitlebarOptions {
+        Platform::MacOs => Some(TitlebarOptions {
+            title: None,
+            appears_transparent: true,
+            traffic_light_position: Some(traffic_light_position()),
+        }),
+        Platform::Windows => Some(TitlebarOptions {
             title: None,
             appears_transparent: true,
             traffic_light_position: None,
@@ -132,6 +143,20 @@ fn titlebar_options(platform: Platform) -> Option<TitlebarOptions> {
         // Linux uses window decorations, not the macOS/Windows title-bar flag.
         Platform::Linux => None,
     }
+}
+
+/// Where the macOS close button sits, centered on the title bar.
+///
+/// AppKit's default origin is 9 by 9 points, which leaves the lights two
+/// points above the middle of the 36 point bar. GPUI centers the buttons in a
+/// container `2 * y` points taller than they are, so `y` is half the space
+/// the bar leaves around a button. The left edge keeps AppKit's default so the
+/// lights still end inside `TRAFFIC_LIGHT_INSET`.
+fn traffic_light_position() -> Point<Pixels> {
+    point(
+        px(TRAFFIC_LIGHT_LEFT),
+        px((BAR_HEIGHT - TRAFFIC_LIGHT_SIZE) / 2.0),
+    )
 }
 
 fn decorations(platform: Platform) -> Option<WindowDecorations> {
@@ -145,8 +170,12 @@ fn decorations(platform: Platform) -> Option<WindowDecorations> {
 mod tests {
     use gpui_kit::{Bounds, WindowBounds, WindowDecorations, point, px, size};
 
-    use super::{MIN_HEIGHT, MIN_WIDTH, is_window_blur_supported, plan, window_background_for};
+    use super::{
+        MIN_HEIGHT, MIN_WIDTH, TRAFFIC_LIGHT_SIZE, is_window_blur_supported, plan,
+        window_background_for,
+    };
     use crate::app_window::Platform;
+    use crate::app_window::chrome::BAR_HEIGHT;
     use crate::app_window::logical_bounds::{LogicalArea, LogicalBounds};
     use crate::app_window::state::{InitialWindowState, SavedWindowState};
     use gpui_kit::WindowBackgroundAppearance;
@@ -209,9 +238,38 @@ mod tests {
             );
             let titlebar = window.options.titlebar.expect("custom title bar");
             assert!(titlebar.appears_transparent);
-            assert_eq!(titlebar.traffic_light_position, None);
             assert_eq!(window.options.window_decorations, None);
         }
+    }
+
+    #[test]
+    fn macos_centers_the_traffic_lights_on_the_title_bar() {
+        let mac = plan(
+            &initial(),
+            &[],
+            None,
+            default_bounds(),
+            "com.example.gpui",
+            Platform::MacOs,
+        );
+        let position = mac
+            .options
+            .titlebar
+            .and_then(|titlebar| titlebar.traffic_light_position)
+            .expect("macOS positions the traffic lights");
+        let center = position.y.as_f32() + TRAFFIC_LIGHT_SIZE / 2.0;
+        assert_eq!(center, BAR_HEIGHT / 2.0);
+
+        let windows = plan(
+            &initial(),
+            &[],
+            None,
+            default_bounds(),
+            "com.example.gpui",
+            Platform::Windows,
+        );
+        let titlebar = windows.options.titlebar.expect("custom title bar");
+        assert_eq!(titlebar.traffic_light_position, None);
     }
 
     #[test]
