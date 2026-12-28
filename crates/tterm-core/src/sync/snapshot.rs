@@ -87,6 +87,7 @@ pub(crate) const SYNCED_SETTINGS: &[&str] = &[
     "tab_style",
     "tab_icons",
     "tab_agent_indicator",
+    "tray_agent_animation",
     "titlebar_buttons",
     "profile_sort",
     "keyword_highlight",

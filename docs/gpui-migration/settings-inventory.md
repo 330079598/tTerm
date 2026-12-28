@@ -313,7 +313,7 @@
 - SFTP：起始目录下拉；粘贴上传开关；并行传输通道 1–16；上传/下载限速（KB/s、MB/s + 数值，0 为不限，失焦/Enter 提交，保存后立即生效）；外部编辑器路径（选择/清除）；外部修改后回传 ask/auto。
 - ZMODEM：自动检测开关；下载目录（只读显示 + 选择）。
 - 启动：恢复全部会话连接；恢复终端内容；重启后续接 AI 会话。
-- 后台：关闭主窗口行为 ask/tray/quit；托盘图标显示 agent 动画开关（三端，GPUI 独有，`tray_agent_animation`，默认开，仅本机不参与同步）；macOS 的隐藏时后台策略 throttle/disabled/suspend，改动后出现“重启以生效”。
+- 后台：关闭主窗口行为 ask/tray/quit；托盘图标显示 agent 动画开关（三端，GPUI 独有，`tray_agent_animation`，默认开，参与设置同步）；macOS 的隐藏时后台策略 throttle/disabled/suspend，改动后出现“重启以生效”。
 - 系统集成：shell 命令与文件夹菜单两个开关（按后端支持与加载状态出现，失败可重试，文案分 macOS）。
 - 高级：打开开发者工具。
 - 维护：清除会话数据（危险按钮）、关于。
