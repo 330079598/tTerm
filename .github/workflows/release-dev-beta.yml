@@ -161,17 +161,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Hosted macOS arm64 runners are often unavailable. Both macOS
-          # slices build on the Intel runner, and the aarch64 slice is
-          # cross-compiled there.
-          - runner: macos-15-intel
+          # Each macOS slice builds natively on a runner of its own
+          # architecture, and `xcode` names the Xcode that runner selects.
+          - runner: macos-26
             platform: macos
             arch: aarch64
             target: aarch64-apple-darwin
+            xcode: "26.6"
           - runner: macos-15-intel
             platform: macos
             arch: x86_64
             target: x86_64-apple-darwin
+            xcode: "26.3"
           - runner: ubuntu-24.04
             platform: linux
             arch: x86_64
@@ -196,12 +197,12 @@ jobs:
         if: matrix.platform == 'macos'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-      # The runner's default Xcode 16 links against the macOS 15 SDK, and
-      # AppKit then draws the older, smaller window controls on macOS 26 and
-      # later. build-macos.sh refuses to package with an older SDK.
-      - name: Select Xcode 26.3
+      # Pin each runner's Xcode. macos-15-intel defaults to Xcode 16, whose
+      # macOS 15 SDK makes AppKit draw the older, smaller window controls on
+      # macOS 26 and later; build-macos.sh refuses to package with that SDK.
+      - name: Select Xcode ${{ matrix.xcode }}
         if: matrix.platform == 'macos'
-        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+        run: sudo xcode-select -s "/Applications/Xcode_${{ matrix.xcode }}.app"
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2

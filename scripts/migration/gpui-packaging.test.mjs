@@ -1454,8 +1454,16 @@ test("the GPUI release workflow pins the packager and builds every release targe
     assert.ok(WORKFLOW.includes(script), script)
   }
   assert.match(WORKFLOW, /ubuntu-24\.04/)
-  assert.equal(WORKFLOW.match(/runner: macos-15-intel$/gm)?.length, 2, "both macOS targets build on the Intel runner")
-  assert.doesNotMatch(WORKFLOW, /runner: macos-15$/m)
+  assert.match(
+    WORKFLOW,
+    /- runner: macos-26\n\s+platform: macos\n\s+arch: aarch64\n/,
+    "the aarch64 slice builds on the arm64 runner"
+  )
+  assert.match(
+    WORKFLOW,
+    /- runner: macos-15-intel\n\s+platform: macos\n\s+arch: x86_64\n/,
+    "the x86_64 slice builds on the Intel runner"
+  )
   assert.match(WORKFLOW, /windows-latest/)
 })
 
@@ -1880,14 +1888,16 @@ test("build-macos requires macOS SDK 26 before building and in the staged binary
   assert.ok(staged > cargo && staged < packager, "the staged binary is checked before packaging")
 })
 
-test("every release workflow selects Xcode 26.3 before preflighting the macOS package", () => {
+test("every release workflow pins an Xcode 26 per macOS runner before the preflight", () => {
   for (const name of ["release-gpui.yml", "release-main.yml", "release-dev-beta.yml"]) {
     const source = readFileSync(join(ROOT, ".github", "workflows", name), "utf8")
-    const select = source.indexOf("- name: Select Xcode 26.3")
-    assert.ok(select >= 0, `${name} selects Xcode 26.3`)
+    assert.match(source, /arch: aarch64\n\s+target: aarch64-apple-darwin\n\s+xcode: "26\.6"\n/, name)
+    assert.match(source, /arch: x86_64\n\s+target: x86_64-apple-darwin\n\s+xcode: "26\.3"\n/, name)
+    const select = source.indexOf("- name: Select Xcode ${{ matrix.xcode }}")
+    assert.ok(select >= 0, `${name} selects the matrix Xcode`)
     assert.match(
       source.slice(select),
-      /^- name: Select Xcode 26\.3\n\s+if: matrix\.platform == 'macos'\n\s+run: sudo xcode-select -s \/Applications\/Xcode_26\.3\.app$/m,
+      /^- name: Select Xcode \$\{\{ matrix\.xcode \}\}\n\s+if: matrix\.platform == 'macos'\n\s+run: sudo xcode-select -s "\/Applications\/Xcode_\$\{\{ matrix\.xcode \}\}\.app"$/m,
       name
     )
     const preflight = source.indexOf("Preflight the macOS package contract")
