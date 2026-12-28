@@ -25,7 +25,7 @@ fn boxed() -> Bounds<Pixels> {
 
 #[test]
 fn the_waiting_styles_round_trip_through_their_ids() {
-    assert_eq!(WaitingStyle::ALL.len(), 4);
+    assert_eq!(WaitingStyle::ALL.len(), 5);
     for style in WaitingStyle::ALL {
         assert_eq!(WaitingStyle::from_id(style.as_str()), style);
     }
@@ -34,7 +34,7 @@ fn the_waiting_styles_round_trip_through_their_ids() {
         .iter()
         .map(|style| style.as_str())
         .collect();
-    assert_eq!(ids, ["bars", "ring", "still", "crab"]);
+    assert_eq!(ids, ["bars", "ring", "still", "crab", "logo"]);
 }
 
 #[test]
@@ -142,6 +142,7 @@ fn the_ripple_starts_at_the_same_size_for_bars_and_ring() {
     assert!(WaitingStyle::Ring.ripples());
     assert!(!WaitingStyle::Still.ripples());
     assert!(!WaitingStyle::Crab.ripples());
+    assert!(!WaitingStyle::Logo.ripples());
 }
 
 /// A window that draws one badge.
@@ -258,22 +259,30 @@ fn a_waiting_badge_ripples_three_times_and_then_stops(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_waiting_crab_knocks_three_times_and_then_stops(cx: &mut TestAppContext) {
+fn a_waiting_crab_plays_three_rounds_and_then_stops(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    let probe = BadgeProbe {
-        activity: AgentActivity::Waiting,
-        working_style: WorkingStyle::Ring,
-        waiting_style: WaitingStyle::Crab,
-        replay_nonce: 0,
-    };
-    assert!(first_frame(cx, probe) > 0);
-    let probe = BadgeProbe {
-        activity: AgentActivity::Waiting,
-        working_style: WorkingStyle::Ring,
-        waiting_style: WaitingStyle::Crab,
-        replay_nonce: 0,
-    };
-    assert_eq!(frames_after(cx, probe, 9), 0);
+    // The knocking crab and the logo's waving crab both settle.
+    for style in [WaitingStyle::Crab, WaitingStyle::Logo] {
+        let probe = BadgeProbe {
+            activity: AgentActivity::Waiting,
+            working_style: WorkingStyle::Ring,
+            waiting_style: style,
+            replay_nonce: 0,
+        };
+        assert!(first_frame(cx, probe) > 0, "{} never moved", style.as_str());
+        let probe = BadgeProbe {
+            activity: AgentActivity::Waiting,
+            working_style: WorkingStyle::Ring,
+            waiting_style: style,
+            replay_nonce: 0,
+        };
+        assert_eq!(
+            frames_after(cx, probe, 9),
+            0,
+            "a finished {} keeps drawing",
+            style.as_str()
+        );
+    }
 }
 
 #[gpui_kit::test]

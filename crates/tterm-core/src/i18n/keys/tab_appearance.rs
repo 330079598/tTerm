@@ -144,10 +144,12 @@ translation_keys! {
     AGENT_INDICATOR_WORKING_STYLE_DOTS => "tabAgentIndicator.workingStyles.dots",
     AGENT_INDICATOR_WORKING_STYLE_BRAILLE => "tabAgentIndicator.workingStyles.braille",
     AGENT_INDICATOR_WORKING_STYLE_CRAB => "tabAgentIndicator.workingStyles.crab",
+    AGENT_INDICATOR_WORKING_STYLE_LOGO => "tabAgentIndicator.workingStyles.logo",
     AGENT_INDICATOR_WAITING_STYLE_BARS => "tabAgentIndicator.waitingStyles.bars",
     AGENT_INDICATOR_WAITING_STYLE_RING => "tabAgentIndicator.waitingStyles.ring",
     AGENT_INDICATOR_WAITING_STYLE_STILL => "tabAgentIndicator.waitingStyles.still",
     AGENT_INDICATOR_WAITING_STYLE_CRAB => "tabAgentIndicator.waitingStyles.crab",
+    AGENT_INDICATOR_WAITING_STYLE_LOGO => "tabAgentIndicator.waitingStyles.logo",
     // The customisable title bar buttons.
     TITLEBAR_BUTTONS => "settings.titlebarButtons",
     TITLEBAR_BUTTONS_DESC => "settings.titlebarButtonsDesc",
@@ -271,6 +273,7 @@ pub fn working_style_key(style: &str) -> Option<TranslationKey> {
         "dots" => Some(AGENT_INDICATOR_WORKING_STYLE_DOTS),
         "braille" => Some(AGENT_INDICATOR_WORKING_STYLE_BRAILLE),
         "crab" => Some(AGENT_INDICATOR_WORKING_STYLE_CRAB),
+        "logo" => Some(AGENT_INDICATOR_WORKING_STYLE_LOGO),
         _ => None,
     }
 }
@@ -283,6 +286,7 @@ pub fn waiting_style_key(style: &str) -> Option<TranslationKey> {
         "ring" => Some(AGENT_INDICATOR_WAITING_STYLE_RING),
         "still" => Some(AGENT_INDICATOR_WAITING_STYLE_STILL),
         "crab" => Some(AGENT_INDICATOR_WAITING_STYLE_CRAB),
+        "logo" => Some(AGENT_INDICATOR_WAITING_STYLE_LOGO),
         _ => None,
     }
 }

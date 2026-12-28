@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct TabAgentIndicatorConfig {
     /// The animation while the agent works, which loading spinners take too:
-    /// "ring", "disc", "comet", "orbit", "pulse", "dots", "braille" or "crab".
+    /// "ring", "disc", "comet", "orbit", "pulse", "dots", "braille", "crab" or
+    /// "logo".
     pub working: String,
-    /// The mark while the agent waits on the user: "bars", "ring", "still" or
-    /// "crab".
+    /// The mark while the agent waits on the user: "bars", "ring", "still",
+    /// "crab" or "logo".
     pub waiting: String,
     /// A `#rrggbb` color, or empty for the theme's primary color.
     pub working_color: String,

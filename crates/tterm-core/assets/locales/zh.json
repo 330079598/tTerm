@@ -3235,13 +3235,15 @@
       "pulse": "呼吸",
       "dots": "跳动圆点",
       "braille": "盲文点阵",
-      "crab": "螃蟹挥钳子"
+      "crab": "螃蟹挥钳子",
+      "logo": "终端螃蟹打字"
     },
     "waitingStyles": {
       "bars": "暂停条",
       "ring": "圆环",
       "still": "静止暂停条",
-      "crab": "螃蟹敲门"
+      "crab": "螃蟹敲门",
+      "logo": "终端螃蟹招手"
     }
   },
   "localShells": {

@@ -79,12 +79,12 @@ impl Side {
     }
 }
 
-/// A 2D affine transform in drawing units.
+/// A 2D affine transform in drawing units, which the logo crab draws with too.
 ///
 /// `x' = a x + c y + e` and `y' = b x + d y + f`, the same layout as the
 /// stylesheet's `matrix()`, so a rotation reads the way CSS writes it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Affine {
+pub(crate) struct Affine {
     pub(super) a: f32,
     pub(super) b: f32,
     pub(super) c: f32,
@@ -95,7 +95,7 @@ pub(super) struct Affine {
 
 impl Affine {
     /// Leaving a point where it is.
-    pub(super) const IDENTITY: Self = Self {
+    pub(crate) const IDENTITY: Self = Self {
         a: 1.0,
         b: 0.0,
         c: 0.0,
@@ -108,7 +108,7 @@ impl Affine {
     ///
     /// The drawing's y axis points down, so a positive angle turns clockwise,
     /// which is what a positive CSS `rotate()` does too.
-    pub(super) fn rotate(pivot: (f32, f32), degrees: f32) -> Self {
+    pub(crate) fn rotate(pivot: (f32, f32), degrees: f32) -> Self {
         let (sin, cos) = degrees.to_radians().sin_cos();
         let (x, y) = pivot;
         Self {
@@ -122,7 +122,7 @@ impl Affine {
     }
 
     /// Squashing a part vertically about `pivot` (`scaleY(k)`).
-    pub(super) fn scale_y(pivot: (f32, f32), factor: f32) -> Self {
+    pub(crate) fn scale_y(pivot: (f32, f32), factor: f32) -> Self {
         Self {
             a: 1.0,
             b: 0.0,
@@ -144,7 +144,7 @@ impl Affine {
 
     /// The transform that applies `self` first and `outer` after it, the way a
     /// child's transform composes with its parent's.
-    pub(super) fn then(self, outer: Self) -> Self {
+    pub(crate) fn then(self, outer: Self) -> Self {
         Self {
             a: outer.a * self.a + outer.c * self.b,
             b: outer.b * self.a + outer.d * self.b,
@@ -156,7 +156,7 @@ impl Affine {
     }
 
     /// Where the transform takes `point`.
-    pub(super) fn apply(self, point: (f32, f32)) -> (f32, f32) {
+    pub(crate) fn apply(self, point: (f32, f32)) -> (f32, f32) {
         (
             self.a * point.0 + self.c * point.1 + self.e,
             self.b * point.0 + self.d * point.1 + self.f,

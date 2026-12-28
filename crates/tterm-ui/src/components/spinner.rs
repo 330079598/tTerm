@@ -3,7 +3,8 @@
 //! One spinner is a box of `size` points in the text colour. The React client
 //! draws seven of its styles in CSS and the eighth with the crab; here every
 //! style is a canvas of tessellated paths, so an arc keeps its middle
-//! transparent instead of being an opaque wedge.
+//! transparent instead of being an opaque wedge. The ninth style, the app
+//! logo's crab typing at its terminal, has no React counterpart.
 //!
 //! The styles are the animations an AI agent at work can show, which is why
 //! they are named after that setting rather than after a loading spinner.
@@ -17,6 +18,7 @@ use gpui_kit::{
 
 use super::crab::{self, CrabMotion};
 use super::keyframes::{Easing, Keyframe, key, sample, wrap};
+use super::logo_crab::{self, LogoCrabMotion};
 use super::paint::{self, Shape};
 use crate::components::paint::paint_all;
 
@@ -82,11 +84,13 @@ pub enum WorkingStyle {
     Braille,
     /// The crab, pinching.
     Crab,
+    /// The app logo's crab, typing at the terminal it carries.
+    Logo,
 }
 
 impl WorkingStyle {
     /// Every style, in the order the settings list them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Ring,
         Self::Disc,
         Self::Comet,
@@ -95,6 +99,7 @@ impl WorkingStyle {
         Self::Dots,
         Self::Braille,
         Self::Crab,
+        Self::Logo,
     ];
 
     /// The style an id names, or the ring for another id.
@@ -107,6 +112,7 @@ impl WorkingStyle {
             "dots" => Self::Dots,
             "braille" => Self::Braille,
             "crab" => Self::Crab,
+            "logo" => Self::Logo,
             _ => Self::Ring,
         }
     }
@@ -122,6 +128,7 @@ impl WorkingStyle {
             Self::Dots => "dots",
             Self::Braille => "braille",
             Self::Crab => "crab",
+            Self::Logo => "logo",
         }
     }
 
@@ -136,20 +143,22 @@ impl WorkingStyle {
             Self::Dots => 1.0,
             Self::Braille => 0.8,
             Self::Crab => 1.2,
+            Self::Logo => 1.2,
         }
     }
 
-    /// Whether the style draws the crab instead of a mark in the box.
+    /// Whether the style draws one of the crabs instead of a mark in the box.
     pub fn is_crab(self) -> bool {
-        self == Self::Crab
+        matches!(self, Self::Crab | Self::Logo)
     }
 }
 
 /// A spinner of `size` points in `color`, drawing `style`.
 ///
 /// `id` gives the element its animation state, so several spinners on screen
-/// animate independently. The crab is drawn half as wide again as the other
+/// animate independently. The crabs are drawn half as wide again as the other
 /// styles, and the dots a little wider, exactly as the stylesheet sizes them.
+/// The pinching crab keeps its own colours; the logo's crab draws in `color`.
 pub fn spinner(
     id: impl Into<ElementId>,
     style: WorkingStyle,
@@ -159,6 +168,7 @@ pub fn spinner(
     let size = size.max(1.0);
     match style {
         WorkingStyle::Crab => crab::crab(id, CrabMotion::Pinch, size),
+        WorkingStyle::Logo => logo_crab::logo_crab(id, LogoCrabMotion::Type, size, color),
         WorkingStyle::Braille => braille(id, size, color),
         WorkingStyle::Dots => dots(id, size, color),
         _ => mark(id, style, size, color),

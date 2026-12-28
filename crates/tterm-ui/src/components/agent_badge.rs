@@ -2,11 +2,11 @@
 //! and the badge rules in `src/components/TabBar/TabItem.css`.
 //!
 //! While the agent works the mark is the spinner style the appearance settings
-//! pick, drawn at 8 points, or at 18 for the crab that is drawn half as wide
+//! pick, drawn at 8 points, or at 18 for the crabs that are drawn half as wide
 //! again. While it waits on the user the mark says so: pause bars or a hollow
-//! ring that ripple a few times, still pause bars, or a crab knocking. The
-//! ripple and the knock play three times and stop asking for frames, because a
-//! waiting agent may sit for hours.
+//! ring that ripple a few times, still pause bars, a crab knocking, or the app
+//! logo's crab waving. The ripple, the knock and the wave play three times and
+//! stop asking for frames, because a waiting agent may sit for hours.
 
 use std::time::Duration;
 
@@ -18,6 +18,7 @@ use gpui_kit::{
 
 use super::crab::{self, CrabMotion};
 use super::keyframes::{Easing, repeat};
+use super::logo_crab::{self, LogoCrabMotion};
 use super::paint::{self, Shape};
 use super::spinner::{self, WorkingStyle};
 use super::tab_icons::parse_hex_color;
@@ -52,11 +53,13 @@ pub enum WaitingStyle {
     Still,
     /// A crab that knocks three times and then rests.
     Crab,
+    /// The app logo's crab, which waves three times and then rests.
+    Logo,
 }
 
 impl WaitingStyle {
     /// Every style, in the order the settings list them.
-    pub const ALL: [Self; 4] = [Self::Bars, Self::Ring, Self::Still, Self::Crab];
+    pub const ALL: [Self; 5] = [Self::Bars, Self::Ring, Self::Still, Self::Crab, Self::Logo];
 
     /// The style an id names, or the bars for another id.
     pub fn from_id(id: &str) -> Self {
@@ -64,6 +67,7 @@ impl WaitingStyle {
             "ring" => Self::Ring,
             "still" => Self::Still,
             "crab" => Self::Crab,
+            "logo" => Self::Logo,
             _ => Self::Bars,
         }
     }
@@ -75,6 +79,7 @@ impl WaitingStyle {
             Self::Ring => "ring",
             Self::Still => "still",
             Self::Crab => "crab",
+            Self::Logo => "logo",
         }
     }
 
@@ -197,6 +202,7 @@ fn base_id(props: &TabAgentBadgeProps<'_>) -> ElementId {
 fn waiting(props: &TabAgentBadgeProps<'_>, id: ElementId, tint: Hsla) -> AnyElement {
     match props.waiting_style {
         WaitingStyle::Crab => crab::crab(id, CrabMotion::Knock, CRAB_HEIGHT),
+        WaitingStyle::Logo => logo_crab::logo_crab(id, LogoCrabMotion::Wave, CRAB_HEIGHT, tint),
         // A still mark never asks for a frame, so it has no animation at all.
         WaitingStyle::Still => paint::still_canvas(square(), move |bounds, window| {
             paint_all(

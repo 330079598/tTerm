@@ -11,7 +11,7 @@
 //! the CSS each one comes from is named beside it in [`motion`].
 
 mod figure;
-mod geometry;
+pub(crate) mod geometry;
 mod motion;
 
 #[cfg(test)]

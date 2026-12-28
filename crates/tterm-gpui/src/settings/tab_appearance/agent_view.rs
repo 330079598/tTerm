@@ -464,6 +464,7 @@ fn working_id(style: TabAgentWorkingStyle) -> &'static str {
         TabAgentWorkingStyle::Dots => "dots",
         TabAgentWorkingStyle::Braille => "braille",
         TabAgentWorkingStyle::Crab => CRAB,
+        TabAgentWorkingStyle::Logo => "logo",
     }
 }
 
@@ -474,5 +475,6 @@ fn waiting_id(style: TabAgentWaitingStyle) -> &'static str {
         TabAgentWaitingStyle::Ring => "ring",
         TabAgentWaitingStyle::Still => "still",
         TabAgentWaitingStyle::Crab => CRAB,
+        TabAgentWaitingStyle::Logo => "logo",
     }
 }

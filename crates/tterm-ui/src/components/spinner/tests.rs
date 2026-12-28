@@ -38,7 +38,7 @@ fn within(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
 
 #[test]
 fn every_style_round_trips_through_its_id() {
-    assert_eq!(WorkingStyle::ALL.len(), 8);
+    assert_eq!(WorkingStyle::ALL.len(), 9);
     for style in WorkingStyle::ALL {
         assert_eq!(WorkingStyle::from_id(style.as_str()), style);
     }
@@ -50,7 +50,7 @@ fn every_style_round_trips_through_its_id() {
     assert_eq!(
         ids,
         [
-            "ring", "disc", "comet", "orbit", "pulse", "dots", "braille", "crab"
+            "ring", "disc", "comet", "orbit", "pulse", "dots", "braille", "crab", "logo"
         ]
     );
 }
@@ -66,6 +66,7 @@ fn the_durations_match_the_stylesheet() {
         (WorkingStyle::Dots, 1.0),
         (WorkingStyle::Braille, 0.8),
         (WorkingStyle::Crab, 1.2),
+        (WorkingStyle::Logo, 1.2),
     ];
     for (style, seconds) in expected {
         assert!(
@@ -76,6 +77,7 @@ fn the_durations_match_the_stylesheet() {
         );
     }
     assert!(WorkingStyle::Crab.is_crab());
+    assert!(WorkingStyle::Logo.is_crab());
     assert!(!WorkingStyle::Ring.is_crab());
 }
 

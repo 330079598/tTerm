@@ -3269,13 +3269,15 @@
       "pulse": "Pulse",
       "dots": "Dots",
       "braille": "Braille",
-      "crab": "Crab waving"
+      "crab": "Crab waving",
+      "logo": "Terminal crab typing"
     },
     "waitingStyles": {
       "bars": "Pause bars",
       "ring": "Ring",
       "still": "Still pause bars",
-      "crab": "Crab knocking"
+      "crab": "Crab knocking",
+      "logo": "Terminal crab beckoning"
     }
   },
   "localShells": {

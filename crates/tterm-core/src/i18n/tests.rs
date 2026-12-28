@@ -241,7 +241,9 @@ fn every_tab_icon_glyph_and_agent_style_names_a_registered_key() {
         None
     );
 
-    for style in ["disc", "ring", "comet", "orbit", "pulse", "dots", "braille"] {
+    for style in [
+        "disc", "ring", "comet", "orbit", "pulse", "dots", "braille", "crab", "logo",
+    ] {
         let key = keys::tab_appearance::working_style_key(style).expect("a working style key");
         assert!(
             keys::tab_appearance::ALL.contains(&key),
@@ -250,7 +252,7 @@ fn every_tab_icon_glyph_and_agent_style_names_a_registered_key() {
     }
     assert_eq!(keys::tab_appearance::working_style_key("futureStyle"), None);
 
-    for style in ["bars", "ring", "still", "crab"] {
+    for style in ["bars", "ring", "still", "crab", "logo"] {
         let key = keys::tab_appearance::waiting_style_key(style).expect("a waiting style key");
         assert!(
             keys::tab_appearance::ALL.contains(&key),

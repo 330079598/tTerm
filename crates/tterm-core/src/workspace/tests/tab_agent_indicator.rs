@@ -38,6 +38,20 @@ fn keeps_the_crab_for_both() {
 }
 
 #[test]
+fn keeps_the_logo_crab_for_both() {
+    let indicator = normalize_tab_agent_indicator(&json!({
+        "working": "logo",
+        "waiting": "logo",
+    }));
+    assert_eq!(indicator.working, TabAgentWorkingStyle::Logo);
+    assert_eq!(indicator.waiting, TabAgentWaitingStyle::Logo);
+    assert_eq!(
+        serde_json::to_value(&indicator).unwrap()["working"],
+        json!("logo")
+    );
+}
+
+#[test]
 fn keeps_only_rrggbb_colors_lowercased() {
     let indicator = normalize_tab_agent_indicator(&json!({
         "working_color": "#3B9AE1",

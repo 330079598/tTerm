@@ -24,6 +24,8 @@ pub enum TabAgentWorkingStyle {
     Braille,
     /// A walking crab.
     Crab,
+    /// The app logo's crab, typing at its terminal.
+    Logo,
 }
 
 /// Every working animation, in the order the settings list them.
@@ -36,6 +38,7 @@ pub const TAB_AGENT_WORKING_STYLES: &[TabAgentWorkingStyle] = &[
     TabAgentWorkingStyle::Dots,
     TabAgentWorkingStyle::Braille,
     TabAgentWorkingStyle::Crab,
+    TabAgentWorkingStyle::Logo,
 ];
 
 /// A mark a tab can show while its agent waits on the user.
@@ -50,6 +53,8 @@ pub enum TabAgentWaitingStyle {
     Still,
     /// A waiting crab.
     Crab,
+    /// The app logo's crab, beckoning.
+    Logo,
 }
 
 impl TabAgentWorkingStyle {
@@ -63,6 +68,7 @@ impl TabAgentWorkingStyle {
             "dots" => Some(Self::Dots),
             "braille" => Some(Self::Braille),
             "crab" => Some(Self::Crab),
+            "logo" => Some(Self::Logo),
             _ => None,
         }
     }
@@ -75,6 +81,7 @@ impl TabAgentWaitingStyle {
             "ring" => Some(Self::Ring),
             "still" => Some(Self::Still),
             "crab" => Some(Self::Crab),
+            "logo" => Some(Self::Logo),
             _ => None,
         }
     }
@@ -86,6 +93,7 @@ pub const TAB_AGENT_WAITING_STYLES: &[TabAgentWaitingStyle] = &[
     TabAgentWaitingStyle::Ring,
     TabAgentWaitingStyle::Still,
     TabAgentWaitingStyle::Crab,
+    TabAgentWaitingStyle::Logo,
 ];
 
 /// How a tab shows an AI agent at work or waiting, part of the app config.

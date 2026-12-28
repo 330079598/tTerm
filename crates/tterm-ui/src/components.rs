@@ -12,6 +12,7 @@ pub mod distro_icons;
 pub mod icons;
 pub mod input;
 mod keyframes;
+pub mod logo_crab;
 mod paint;
 pub mod password_input;
 pub mod scrollbar;
