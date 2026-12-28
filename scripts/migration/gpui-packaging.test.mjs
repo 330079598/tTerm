@@ -1888,6 +1888,18 @@ test("build-macos requires macOS SDK 26 before building and in the staged binary
   assert.ok(staged > cargo && staged < packager, "the staged binary is checked before packaging")
 })
 
+test("build-macos retries cargo-packager when hdiutil is briefly busy", () => {
+  const source = readFileSync(join(PACKAGING_DIR, "build-macos.sh"), "utf8")
+  assert.match(source, /^PACKAGER_ATTEMPTS=3$/m)
+  const loop = source.indexOf("until run_packager; do")
+  assert.ok(loop >= 0, "cargo-packager runs in a retry loop")
+  const body = source.slice(loop, source.indexOf("\ndone\n", loop))
+  assert.match(body, /packager_attempt >= PACKAGER_ATTEMPTS[\s\S]*?fail /)
+  assert.match(body, /rm -f "\$OUT_DIR"\/\*\.dmg/)
+  assert.match(body, /sleep /)
+  assert.ok(loop < source.indexOf('ensure_dmg "$DMG_NAME"'), "the retry finishes before the DMG check")
+})
+
 test("every release workflow pins an Xcode 26 per macOS runner before the preflight", () => {
   for (const name of ["release-gpui.yml", "release-main.yml", "release-dev-beta.yml"]) {
     const source = readFileSync(join(ROOT, ".github", "workflows", name), "utf8")

@@ -312,19 +312,40 @@ ensure_dmg() {
   printf '[build-macos] Renamed %s to %s.\n' "$(basename "${matches[0]}")" "$expected"
 }
 
+# hdiutil on hosted macOS runners sometimes fails with "Resource busy" while
+# XProtect or Spotlight still holds the freshly written bundle, so packaging is
+# retried a few times before the build gives up.
+PACKAGER_ATTEMPTS=3
+
+run_packager() {
+  # GitHub Actions exports unset secrets as empty strings, and cargo-packager
+  # 0.11.8 treats any defined APPLE_ID/APPLE_API_KEY env var (even empty) as a
+  # notarization request. Strip notarization env vars here; this script runs
+  # notarytool and stapler explicitly below when a complete credential set exists.
+  env \
+    -u APPLE_ID \
+    -u APPLE_PASSWORD \
+    -u APPLE_TEAM_ID \
+    -u APPLE_API_KEY \
+    -u APPLE_API_ISSUER \
+    -u APPLE_API_KEY_PATH \
+    "$PACKAGER_BIN" --config "$CONFIG_PATH" --verbose
+}
+
+packager_attempt=1
 printf '[build-macos] Running %s.\n' "$PACKAGER_BIN"
-# GitHub Actions exports unset secrets as empty strings, and cargo-packager
-# 0.11.8 treats any defined APPLE_ID/APPLE_API_KEY env var (even empty) as a
-# notarization request. Strip notarization env vars here; this script runs
-# notarytool and stapler explicitly below when a complete credential set exists.
-env \
-  -u APPLE_ID \
-  -u APPLE_PASSWORD \
-  -u APPLE_TEAM_ID \
-  -u APPLE_API_KEY \
-  -u APPLE_API_ISSUER \
-  -u APPLE_API_KEY_PATH \
-  "$PACKAGER_BIN" --config "$CONFIG_PATH" --verbose
+until run_packager; do
+  if (( packager_attempt >= PACKAGER_ATTEMPTS )); then
+    fail "$PACKAGER_BIN failed $PACKAGER_ATTEMPTS times; see its output above."
+  fi
+  # A failed create-dmg leaves its read-write image behind, and ensure_dmg
+  # expects exactly one DMG in the output directory.
+  rm -f "$OUT_DIR"/*.dmg
+  printf '[build-macos] %s failed (attempt %d of %d); retrying in %d seconds.\n' \
+    "$PACKAGER_BIN" "$packager_attempt" "$PACKAGER_ATTEMPTS" "$(( packager_attempt * 15 ))"
+  sleep "$(( packager_attempt * 15 ))"
+  packager_attempt=$(( packager_attempt + 1 ))
+done
 
 APP_BUNDLE="$OUT_DIR/$PRODUCT_NAME.app"
 [[ -d "$APP_BUNDLE" ]] || fail "cargo-packager did not produce $APP_BUNDLE."
