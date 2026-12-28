@@ -110,7 +110,7 @@ fn js_whole_word_and_ascii_semantics() {
     // Known deviation accepted by stone (2026-11-11): JS `/s/gi` does not
     // match U+017F because legacy case folding keeps a non-ASCII character
     // whose uppercase is ASCII; regress 0.12.0 folds it to `s`. TS gives
-    // `["S"]`. See docs/gpui-migration/third-party.md.
+    // `["S"]`. See docs/third-party.md.
     assert_eq!(
         matched(
             "ſ S",

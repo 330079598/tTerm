@@ -505,7 +505,7 @@ export function collectBundledNotices({
     url: "https://github.com/alacritty/alacritty",
     files: alacrittyNoticeFiles(root, textStore, spdx),
     notes: [
-      `Adapted from commit ${ALACRITTY_COMMIT}; the copied input, glyph and hint files are listed in docs/gpui-migration/third-party.md.`,
+      `Adapted from commit ${ALACRITTY_COMMIT}; the copied input, glyph and hint files are listed in docs/third-party.md.`,
     ],
   })
 

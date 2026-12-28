@@ -5,7 +5,7 @@ application: `app` and `dmg` on macOS, NSIS on Windows, and AppImage, deb and
 RPM on Linux. They package the same product identity that
 `scripts/packaging/gpui/packager-config.mjs` declares, so the files they emit
 are the files `.github/scripts/build-updater-manifest.mjs` expects.
-[Decision 004](../../../docs/gpui-migration/decisions/004-packaging.md) records the
+[Decision 004](../../../docs/decisions/004-packaging.md) records the
 choices behind this.
 
 ## Pinned tool

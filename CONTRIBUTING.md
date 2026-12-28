@@ -70,7 +70,7 @@ acknowledged per session (30 MiB total) within a fixed 500 ms deadline (at
 least 60 MiB/s). The script fails closed when a fixture is renamed or missing,
 an evidence line is absent or malformed, only one measurement runs, the
 deadline is missed, or an assertion fails. See
-[decision 020](./docs/gpui-migration/decisions/020-independent-frame-and-throughput-measurements.md).
+[decision 020](./docs/decisions/020-independent-frame-and-throughput-measurements.md).
 
 Don't silence a failing check to get it green: no `--no-verify`, no blanket
 `#[allow]`, and no raising a size limit or a baseline entry.

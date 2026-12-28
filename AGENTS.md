@@ -67,7 +67,7 @@ node scripts/perf/gpui-release-frame-budget.mjs
   measurement is missing or its evidence line is absent or malformed, when the
   500 ms deadline is missed, or when an assertion fails.
 - That measurement is not desktop acceptance and not a G2 pass
-  ([decision 020](docs/gpui-migration/decisions/020-independent-frame-and-throughput-measurements.md)).
+  ([decision 020](docs/decisions/020-independent-frame-and-throughput-measurements.md)).
   When running it, reach green by fixing the cause, not by touching the load,
   the pacing, the sampling window, the 16.667 ms p95 budget, the 500 ms
   deadline or the 30 MiB total. If the numbers miss, stop and report the

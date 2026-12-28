@@ -9,7 +9,7 @@
 //! [`super::KeyPress`] extracted from a GPUI `Keystroke`. The order in which
 //! the builders are tried, the parameters they emit and the Kitty protocol
 //! rules are unchanged. The source header is on the parent module and in
-//! `docs/gpui-migration/third-party.md`.
+//! `docs/third-party.md`.
 
 use tterm_terminal::mode::Modes;
 
