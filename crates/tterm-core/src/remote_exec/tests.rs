@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use super::ExecRequest;
 use super::connect::{VAULT_LOCKED_ERROR, enforce_host_key_policy};
 use super::job_stream::StreamWindow;
 use super::jobs::{
@@ -11,8 +13,8 @@ use super::run::{
 };
 use super::truncate::{OutputBuffer, StreamDecoder};
 use super::{
-    DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_SECS, ExecRequest, MAX_MAX_OUTPUT_BYTES,
-    MAX_STDIN_BYTES, MAX_TIMEOUT_SECS, MIN_MAX_OUTPUT_BYTES,
+    DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_SECS, MAX_MAX_OUTPUT_BYTES, MAX_STDIN_BYTES,
+    MAX_TIMEOUT_SECS, MIN_MAX_OUTPUT_BYTES,
 };
 use crate::core::session::normalize_connection;
 use crate::core::session::types::{PtyConnectionOptions, SessionPlan};

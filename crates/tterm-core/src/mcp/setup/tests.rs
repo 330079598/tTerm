@@ -11,7 +11,9 @@ use super::*;
 
 struct Fixture {
     _dir: TempDir,
+    #[cfg(unix)]
     root: PathBuf,
+    #[cfg(unix)]
     home: PathBuf,
     env: SetupEnvironment,
     exe: PathBuf,
@@ -26,7 +28,8 @@ impl Fixture {
         let dir = tempfile::tempdir().expect("temporary directory");
         let root = dir.path().to_path_buf();
         let home = root.join(name);
-        let local = root.join("local-data");
+        // Windows keeps the bridge under local app data, so it carries the same name.
+        let local = root.join(format!("local-data-{name}"));
         fs::create_dir_all(&home).expect("home directory");
         fs::create_dir_all(&local).expect("local data directory");
         let exe = root.join("fake app");
@@ -36,16 +39,16 @@ impl Fixture {
         )
         .expect("fake executable");
         set_executable(&exe);
-        let env = SetupEnvironment::from_parts(
-            Some(home.clone()),
-            Some(local),
-            BTreeMap::new(),
-            Vec::new(),
-        );
+        #[cfg(unix)]
+        let fixture_home = home.clone();
+        let env =
+            SetupEnvironment::from_parts(Some(home), Some(local), BTreeMap::new(), Vec::new());
         Self {
             _dir: dir,
+            #[cfg(unix)]
             root,
-            home,
+            #[cfg(unix)]
+            home: fixture_home,
             env,
             exe,
         }

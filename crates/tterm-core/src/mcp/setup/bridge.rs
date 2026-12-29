@@ -149,6 +149,7 @@ fn same_file_contents(left: &Path, right: &Path) -> bool {
     }
 }
 
+#[cfg(unix)]
 fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
