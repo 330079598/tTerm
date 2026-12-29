@@ -6,7 +6,8 @@
 //! data. Unix owners listen on a socket in the same folder; a second launch
 //! either connects to it or takes the lock over from a stale file.
 
-use std::io::{Read, Write};
+use crate::native::local_endpoint::{AcceptedStream, Listener};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -95,6 +96,11 @@ pub fn acquire_single_instance(
     }))
 }
 
+/// The file a client finds the running owner's single-instance endpoint through.
+pub fn endpoint_path_for(identifier: &str, ipc_dir: &Path) -> PathBuf {
+    platform::endpoint_path(ipc_dir, &endpoint_name(identifier))
+}
+
 /// A name that is safe on disk and in a named mutex, and that keeps identifiers
 /// such as `com.example.app` and `com.example.app.gpui-dev` apart.
 fn endpoint_name(identifier: &str) -> String {
@@ -133,107 +139,6 @@ const RETRY_INTERVAL: Duration = Duration::from_millis(25);
 struct WireMessage {
     token: String,
     message: SecondInstanceMessage,
-}
-
-/// The listener a primary instance receives second launches on.
-enum Listener {
-    #[cfg(windows)]
-    Loopback(std::net::TcpListener),
-    #[cfg(unix)]
-    Local(std::os::unix::net::UnixListener),
-}
-
-/// One connection from a second launch.
-enum AcceptedStream {
-    #[cfg(windows)]
-    Loopback(std::net::TcpStream),
-    #[cfg(unix)]
-    Local(std::os::unix::net::UnixStream),
-}
-
-impl Listener {
-    /// Accepts nothing while `nonblocking`, so the listener thread can notice shutdown.
-    fn set_nonblocking(&self, nonblocking: bool) -> std::io::Result<()> {
-        match self {
-            #[cfg(windows)]
-            Listener::Loopback(listener) => listener.set_nonblocking(nonblocking),
-            #[cfg(unix)]
-            Listener::Local(listener) => listener.set_nonblocking(nonblocking),
-        }
-    }
-
-    fn accept(&self) -> std::io::Result<AcceptedStream> {
-        match self {
-            #[cfg(windows)]
-            Listener::Loopback(listener) => listener
-                .accept()
-                .map(|(stream, _)| AcceptedStream::Loopback(stream)),
-            #[cfg(unix)]
-            Listener::Local(listener) => listener
-                .accept()
-                .map(|(stream, _)| AcceptedStream::Local(stream)),
-        }
-    }
-}
-
-impl AcceptedStream {
-    /// Makes the stream blocking and bounds each read and write with `timeout`.
-    ///
-    /// A Unix listener can pass its non-blocking flag to accepted sockets, macOS
-    /// more often than Linux, so the flag is cleared first. macOS then refuses
-    /// both timeouts once the peer has closed; the launch is already queued, so
-    /// a non-blocking read returns it instead of dropping it.
-    fn set_blocking_with_timeouts(&self, timeout: Duration) -> std::io::Result<()> {
-        match self {
-            #[cfg(windows)]
-            AcceptedStream::Loopback(stream) => {
-                stream.set_nonblocking(false)?;
-                stream.set_read_timeout(Some(timeout))?;
-                stream.set_write_timeout(Some(timeout))
-            }
-            #[cfg(unix)]
-            AcceptedStream::Local(stream) => {
-                stream.set_nonblocking(false)?;
-                let timed = stream.set_read_timeout(Some(timeout)).is_ok()
-                    && stream.set_write_timeout(Some(timeout)).is_ok();
-                if timed {
-                    return Ok(());
-                }
-                stream.set_nonblocking(true)
-            }
-        }
-    }
-}
-
-impl Read for AcceptedStream {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            #[cfg(windows)]
-            AcceptedStream::Loopback(stream) => stream.read(buffer),
-            #[cfg(unix)]
-            AcceptedStream::Local(stream) => stream.read(buffer),
-        }
-    }
-}
-
-impl Write for AcceptedStream {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        match self {
-            #[cfg(windows)]
-            AcceptedStream::Loopback(stream) => stream.write(buffer),
-            #[cfg(unix)]
-            AcceptedStream::Local(stream) => stream.write(buffer),
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            #[cfg(windows)]
-            AcceptedStream::Loopback(stream) => stream.flush(),
-            #[cfg(unix)]
-            AcceptedStream::Local(stream) => stream.flush(),
-        }
-    }
 }
 
 /// The primary's endpoint: the listener, the file other launches find it in,
@@ -418,8 +323,12 @@ mod platform {
         CONNECT_DEADLINE, IO_TIMEOUT, Listener, LockedEndpoint, RETRY_INTERVAL,
         SecondInstanceMessage, encode_message,
     };
+    use crate::native::local_endpoint::{
+        bind_loopback, connect_loopback, loopback_port, new_token, read_port_token_file,
+        write_port_token_file,
+    };
     use std::io::Write;
-    use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+    use std::net::TcpStream;
     use std::path::{Path, PathBuf};
     use std::time::Instant;
     use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
@@ -477,15 +386,13 @@ mod platform {
             forward(ipc_dir, name, message)?;
             return Ok(Acquired::Forwarded);
         }
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        let listener = bind_loopback()
             .map_err(|error| format!("Failed to start the single-instance listener: {error}"))?;
-        let port = listener
-            .local_addr()
-            .map_err(|error| format!("Failed to read the single-instance port: {error}"))?
-            .port();
-        let token = uuid::Uuid::new_v4().simple().to_string();
+        let port = loopback_port(&listener)
+            .map_err(|error| format!("Failed to read the single-instance port: {error}"))?;
+        let token = new_token(16);
         let path = endpoint_path(ipc_dir, name);
-        std::fs::write(&path, format!("{token}\n{port}\n")).map_err(|error| {
+        write_port_token_file(&path, &token, port).map_err(|error| {
             format!(
                 "Failed to publish the single-instance port {}: {error}",
                 path.display()
@@ -502,7 +409,7 @@ mod platform {
         let deadline = Instant::now() + CONNECT_DEADLINE;
         let mut last_error = format!("{} was not readable", path.display());
         loop {
-            if let Some((token, port)) = read_port_file(&path) {
+            if let Some((token, port)) = read_port_token_file(&path) {
                 match connect(port) {
                     Some(mut stream) => match encode_message(&token, message) {
                         Ok(encoded) if stream.write_all(&encoded).is_ok() => return Ok(()),
@@ -522,18 +429,9 @@ mod platform {
     }
 
     fn connect(port: u16) -> Option<TcpStream> {
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let stream = TcpStream::connect_timeout(&address, IO_TIMEOUT).ok()?;
+        let stream = connect_loopback(port, IO_TIMEOUT).ok()?;
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
         Some(stream)
-    }
-
-    fn read_port_file(path: &Path) -> Option<(String, u16)> {
-        let contents = std::fs::read_to_string(path).ok()?;
-        let mut lines = contents.lines();
-        let token = lines.next()?.trim();
-        let port = lines.next()?.trim().parse().ok()?;
-        (!token.is_empty()).then(|| (token.to_string(), port))
     }
 }
 
@@ -543,23 +441,13 @@ mod platform {
         CONNECT_DEADLINE, IO_TIMEOUT, Listener, LockedEndpoint, RETRY_INTERVAL,
         SecondInstanceMessage, encode_message,
     };
+    use crate::native::local_endpoint::{
+        prepare_socket_dir, set_owner_only_permissions, socket_path,
+    };
     use std::io::Write;
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::time::Instant;
-
-    /// The longest socket path bound here, which leaves a margin under the
-    /// shortest `sun_path` in use: macOS keeps 103 bytes and Linux 107.
-    pub(super) const MAX_SOCKET_PATH_BYTES: usize = 100;
-    /// The folder of last resort, short even when the temporary folder the
-    /// system reports is not.
-    const PRIVATE_ROOT: &str = "/tmp";
-    /// The 64-bit FNV-1a basis and prime, so a shortened name is stable across
-    /// launches without another dependency.
-    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
     /// Whether this process took the identifier or handed its launch to the owner.
     pub(super) enum Acquired {
@@ -569,113 +457,12 @@ mod platform {
 
     /// The socket a second launch finds this instance through.
     pub(super) fn endpoint_path(ipc_dir: &Path, name: &str) -> PathBuf {
-        socket_path(ipc_dir, name, &std::env::temp_dir())
-    }
-
-    /// Picks the socket path for `ipc_dir` and `name`, shortening it while the
-    /// kernel would refuse it.
-    ///
-    /// A macOS `$TMPDIR` plus a long user name or an identifier such as
-    /// `com.example.app.check-1` already fills most of the 103 bytes a
-    /// `sun_path` holds, so binding next to the data is not always possible.
-    /// Each step below trades context for room and stays deterministic, so a
-    /// second launch looks where the owner bound.
-    pub(super) fn socket_path(ipc_dir: &Path, name: &str, temp_root: &Path) -> PathBuf {
-        let plain = ipc_dir.join(format!("single-instance-{name}.sock"));
-        if fits_socket_path(&plain) {
-            return plain;
-        }
-        let shortened = ipc_dir.join(format!("si-{:016x}.sock", hash_name(name)));
-        if fits_socket_path(&shortened) {
-            return shortened;
-        }
-        let pair = hash_pair(ipc_dir, name);
-        let shared = temp_root.join(format!("tterm-si-{pair:016x}.sock"));
-        if fits_socket_path(&shared) {
-            return shared;
-        }
-        private_dir().join(format!("si-{pair:016x}.sock"))
-    }
-
-    /// Whether `path` fits the socket address field, leaving room for the NUL
-    /// the kernel appends.
-    fn fits_socket_path(path: &Path) -> bool {
-        path.as_os_str().as_bytes().len() <= MAX_SOCKET_PATH_BYTES
-    }
-
-    /// A stable hash of the identifier alone, so two identifiers in one folder
-    /// keep two sockets.
-    pub(super) fn hash_name(name: &str) -> u64 {
-        fnv1a(&[name.as_bytes()])
-    }
-
-    /// A stable hash of the folder and the identifier, so identifiers that meet
-    /// only in the shared temporary folder keep two sockets as well.
-    pub(super) fn hash_pair(ipc_dir: &Path, name: &str) -> u64 {
-        // The NUL separator keeps a folder and a name from running together.
-        fnv1a(&[ipc_dir.as_os_str().as_bytes(), b"\0", name.as_bytes()])
-    }
-
-    /// 64-bit FNV-1a over `parts`, hashed as they are concatenated.
-    fn fnv1a(parts: &[&[u8]]) -> u64 {
-        let mut hash = FNV_OFFSET_BASIS;
-        for byte in parts.iter().flat_map(|part| part.iter()) {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(FNV_PRIME);
-        }
-        hash
-    }
-
-    /// The folder of last resort: one private folder per user in `/tmp`.
-    ///
-    /// The socket inside it is removed when the guard drops; the folder stays,
-    /// so the next launch reuses it.
-    pub(super) fn private_dir() -> PathBuf {
-        // SAFETY: `geteuid` has no preconditions and cannot fail.
-        let uid = unsafe { libc::geteuid() };
-        Path::new(PRIVATE_ROOT).join(format!("tterm-{uid}"))
-    }
-
-    /// Creates the folder the socket is bound in and, before binding in the
-    /// `/tmp` fallback, proves that folder is ours.
-    fn prepare_socket_dir(path: &Path) -> Result<(), String> {
-        let Some(dir) = path.parent() else {
-            return Ok(());
-        };
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|error| {
-                format!(
-                    "Failed to prepare the single-instance folder {}: {error}",
-                    dir.display()
-                )
-            })?;
-        if dir == private_dir().as_path() {
-            verify_private_dir(dir)?;
-        }
-        Ok(())
-    }
-
-    /// Refuses a fallback folder another user could have planted. A symlink is
-    /// neither a folder nor owned by us, and `symlink_metadata` does not follow it.
-    pub(super) fn verify_private_dir(dir: &Path) -> Result<(), String> {
-        let metadata = std::fs::symlink_metadata(dir).map_err(|error| {
-            format!(
-                "Failed to inspect the single-instance folder {}: {error}",
-                dir.display()
-            )
-        })?;
-        // SAFETY: `geteuid` has no preconditions and cannot fail.
-        let owned = metadata.is_dir() && metadata.uid() == unsafe { libc::geteuid() };
-        if !owned {
-            return Err(format!(
-                "The single-instance folder {} is not a folder owned by this user.",
-                dir.display()
-            ));
-        }
-        Ok(())
+        socket_path(
+            ipc_dir,
+            name,
+            &format!("single-instance-{name}.sock"),
+            &std::env::temp_dir(),
+        )
     }
 
     pub(super) fn acquire(
@@ -692,9 +479,7 @@ mod platform {
         let _ = std::fs::remove_file(&path);
         match UnixListener::bind(&path) {
             Ok(listener) => {
-                if let Err(error) =
-                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-                {
+                if let Err(error) = set_owner_only_permissions(&path) {
                     let _ = std::fs::remove_file(&path);
                     return Err(format!(
                         "Failed to protect the single-instance socket: {error}"
@@ -758,11 +543,15 @@ mod platform {
 #[cfg(not(any(windows, unix)))]
 mod platform {
     use super::{LockedEndpoint, SecondInstanceMessage};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     pub(super) enum Acquired {
         Primary(LockedEndpoint),
         Forwarded,
+    }
+
+    pub(super) fn endpoint_path(ipc_dir: &Path, name: &str) -> PathBuf {
+        ipc_dir.join(format!("single-instance-{name}.port"))
     }
 
     pub(super) fn acquire(

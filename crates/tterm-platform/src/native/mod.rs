@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod clipboard_files;
 pub mod drag;
 pub mod integration;
+pub mod local_endpoint;
 pub mod notification;
 pub mod open;
 pub mod reduced_motion;

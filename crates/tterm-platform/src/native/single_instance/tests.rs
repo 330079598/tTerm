@@ -1,6 +1,10 @@
 //! Unit tests for the single-instance lock and its launch forwarding.
 
 use super::*;
+#[cfg(unix)]
+use crate::native::local_endpoint;
+#[cfg(unix)]
+use std::io::Write;
 
 fn test_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tterm-single-{}", uuid::Uuid::new_v4()));
@@ -16,14 +20,6 @@ fn acquire(identifier: &str, dir: &Path, args: &[&str], cwd: &str) -> SingleInst
     let args = args.iter().map(|arg| arg.to_string()).collect();
     acquire_single_instance(identifier, dir, args, cwd.to_string())
         .expect("the lock must be available")
-}
-
-/// A folder path of exactly `len` bytes. `endpoint_path` measures the path
-/// before it binds anything, so the test needs no such folder on disk.
-#[cfg(unix)]
-fn folder_of(len: usize) -> PathBuf {
-    let prefix = "/tmp/";
-    PathBuf::from(format!("{prefix}{}", "a".repeat(len - prefix.len())))
 }
 
 /// The length of the path as a Unix socket address holds it.
@@ -130,12 +126,12 @@ fn an_inherited_nonblocking_stream_is_made_blocking_before_it_is_read() {
     receiver
         .set_nonblocking(true)
         .expect("the test can make the receiver non-blocking");
-    let mut stream = AcceptedStream::Local(receiver);
+    let mut stream = local_endpoint::AcceptedStream::Local(receiver);
     stream
         .set_blocking_with_timeouts(timeout)
         .expect("the paired socket accepts blocking mode and timeouts");
 
-    let AcceptedStream::Local(socket) = &stream;
+    let local_endpoint::AcceptedStream::Local(socket) = &stream;
     assert!(
         !is_nonblocking(socket),
         "the accepted stream must be blocking before it is read"
@@ -190,7 +186,12 @@ fn a_launch_written_before_the_accept_is_still_read() {
     // exist here.
     let dir = PathBuf::from(format!("/tmp/tterm-early-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("the test folder must be writable");
-    let path = platform::socket_path(&dir, "early", Path::new("/tmp"));
+    let path = local_endpoint::socket_path(
+        &dir,
+        "early",
+        "single-instance-early.sock",
+        Path::new("/tmp"),
+    );
     let listener = UnixListener::bind(&path).expect("the test can listen");
     let message = SecondInstanceMessage {
         args: vec!["early".to_string()],
@@ -205,7 +206,7 @@ fn a_launch_written_before_the_accept_is_still_read() {
         .accept()
         .expect("the closed connection is still accepted");
 
-    let mut stream = AcceptedStream::Local(socket);
+    let mut stream = local_endpoint::AcceptedStream::Local(socket);
     stream
         .set_blocking_with_timeouts(IO_TIMEOUT)
         .expect("the stream must stay readable");
@@ -273,87 +274,6 @@ fn endpoint_names_keep_identifiers_apart() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn shortened_socket_names_are_stable_and_distinct() {
-    // FNV-1a's published vectors pin the algorithm, so an edit cannot silently
-    // move every socket an installed app already bound.
-    assert_eq!(platform::hash_name(""), 0xcbf2_9ce4_8422_2325);
-    assert_eq!(platform::hash_name("a"), 0xaf63_dc4c_8601_ec8c);
-    assert_ne!(platform::hash_name("a"), platform::hash_name("b"));
-    assert_ne!(platform::hash_name("ab"), platform::hash_name("ba"));
-    let dir = Path::new("/tmp/example");
-    assert_eq!(platform::hash_pair(dir, "a"), platform::hash_pair(dir, "a"));
-    assert_ne!(platform::hash_pair(dir, "a"), platform::hash_pair(dir, "b"));
-    // The separator keeps a folder and a name from running together.
-    assert_ne!(
-        platform::hash_pair(Path::new("/tmp/a"), "bc"),
-        platform::hash_pair(Path::new("/tmp/ab"), "c")
-    );
-    assert_ne!(
-        platform::hash_pair(Path::new("/tmp/a"), "b"),
-        platform::hash_pair(Path::new("/tmp/b"), "a")
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn a_socket_path_shortens_before_it_leaves_the_folder() {
-    let name = "com.example.app.check-0123456789abcdef";
-    let temp_root = Path::new("/tmp/other");
-
-    // Room for the readable name.
-    let roomy = folder_of(30);
-    let plain = platform::socket_path(&roomy, name, temp_root);
-    assert_eq!(plain, roomy.join(format!("single-instance-{name}.sock")));
-
-    // A macOS `$TMPDIR` worth of folder leaves room for the hash only.
-    let tight = folder_of(70);
-    let shortened = platform::socket_path(&tight, name, temp_root);
-    assert_eq!(
-        shortened,
-        tight.join(format!("si-{:016x}.sock", platform::hash_name(name)))
-    );
-
-    // Not even the hash fits, so the socket moves to the temporary folder.
-    let crowded = folder_of(120);
-    let pair = platform::hash_pair(&crowded, name);
-    let shared = platform::socket_path(&crowded, name, temp_root);
-    assert_eq!(shared, temp_root.join(format!("tterm-si-{pair:016x}.sock")));
-
-    // A temporary folder that is too long as well leaves only the private
-    // folder in `/tmp`, which is short by construction.
-    let long_root = folder_of(120);
-    let private = platform::socket_path(&crowded, name, &long_root);
-    assert_eq!(
-        private,
-        platform::private_dir().join(format!("si-{pair:016x}.sock"))
-    );
-
-    for path in [plain, shortened, shared, private] {
-        assert!(
-            socket_path_bytes(&path) <= platform::MAX_SOCKET_PATH_BYTES,
-            "{} is {} bytes, over the socket limit",
-            path.display(),
-            socket_path_bytes(&path)
-        );
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn the_private_fallback_folder_must_be_a_real_folder_of_ours() {
-    let dir = test_dir();
-    platform::verify_private_dir(&dir).expect("a folder the test made is ours");
-    let link = dir.join("link");
-    std::os::unix::fs::symlink(&dir, &link).expect("the test can create a symlink");
-    assert!(
-        platform::verify_private_dir(&link).is_err(),
-        "a symlink must not be trusted as the private folder"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// A folder as deep as a macOS `$TMPDIR` plus a long identifier, where the
 /// readable socket name no longer fits a `sun_path`.
 #[cfg(unix)]
@@ -365,7 +285,7 @@ fn a_deep_folder_still_owns_one_socket_and_forwards_to_it() {
     let mut guard = primary(&id, &dir);
     let path = guard.endpoint_path().to_path_buf();
     assert!(
-        socket_path_bytes(&path) <= platform::MAX_SOCKET_PATH_BYTES,
+        socket_path_bytes(&path) <= local_endpoint::MAX_SOCKET_PATH_BYTES,
         "{} is {} bytes, over the socket limit",
         path.display(),
         socket_path_bytes(&path)
