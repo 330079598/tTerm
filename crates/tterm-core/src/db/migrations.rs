@@ -72,6 +72,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "transfer_jobs",
         sql: include_str!("../../migrations/0013_transfer_jobs.sql"),
     },
+    Migration {
+        version: 14,
+        name: "mcp_audit_logs",
+        sql: include_str!("../../migrations/0014_mcp_audit_logs.sql"),
+    },
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> Result<(), String> {
@@ -154,7 +159,7 @@ mod tests {
                 row.get(0)
             })
             .expect("read schema version");
-        assert_eq!(version, 13);
+        assert_eq!(version, 14);
 
         let table_count: i64 = connection
             .query_row(

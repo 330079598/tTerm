@@ -1,0 +1,469 @@
+use serde_json::{Value, json};
+use std::time::Duration;
+use tterm_core::config::mcp_file::McpLimits;
+use tterm_core::mcp::{CapabilityToggles, McpAccessLevel, PHASE1_TOOL_NAMES};
+
+use crate::backend::Authorization;
+use crate::backend::fake::{FakeBackend, test_host, wait_until};
+use crate::protocol::PROTOCOL_VERSION_MODERN;
+use crate::test_support::{TestConnection, call_request, initialize_request, modern_meta};
+
+fn basic_fake() -> FakeBackend {
+    let fake = FakeBackend::new();
+    fake.add_host(test_host("host-1", "prod-web-1", McpAccessLevel::Confirm));
+    fake
+}
+
+async fn initialize_legacy(conn: &mut TestConnection) {
+    conn.send(initialize_request(100, "2025-06-18")).await;
+    let response = conn.recv().await;
+    assert_eq!(response["id"], 100);
+    assert_eq!(response["result"]["protocolVersion"], "2025-06-18");
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn legacy_initialize_initialized_list_and_call() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    conn.send(initialize_request(1, "2025-06-18")).await;
+    let init = conn.recv().await;
+    assert_eq!(init["id"], 1);
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    assert!(init["result"].get("resultType").is_none());
+    assert_eq!(init["result"]["capabilities"]["tools"]["listChanged"], true);
+    assert!(init["result"]["capabilities"]["logging"].is_object());
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+    }))
+    .await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    assert_eq!(list["id"], 2);
+    assert!(list["result"].get("resultType").is_none());
+    let names = tool_names(&list);
+    assert_eq!(names.len(), PHASE1_TOOL_NAMES.len());
+    for expected in PHASE1_TOOL_NAMES {
+        let expected = expected.to_string();
+        assert!(
+            names.iter().any(|name| name == &expected),
+            "missing {expected}"
+        );
+    }
+    conn.send(call_request(3, "list_hosts", json!({}), None))
+        .await;
+    let call = conn.recv().await;
+    assert_eq!(call["id"], 3);
+    assert!(call["result"].get("isError").is_none());
+    assert!(
+        call["result"]["content"][0]["text"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    );
+    assert_eq!(
+        call["result"]["structuredContent"]["hosts"][0]["name"],
+        "prod-web-1"
+    );
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn modern_discover_list_and_call_include_result_type() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": { "_meta": modern_meta() }
+    }))
+    .await;
+    let discover = conn.recv().await;
+    assert_eq!(discover["id"], 1);
+    assert_eq!(discover["result"]["resultType"], "complete");
+    assert_eq!(
+        discover["result"]["supportedVersions"][0],
+        PROTOCOL_VERSION_MODERN
+    );
+    assert_eq!(
+        discover["result"]["capabilities"]["tools"]["listChanged"],
+        true
+    );
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list",
+        "params": { "_meta": modern_meta() }
+    }))
+    .await;
+    let list = conn.recv().await;
+    assert_eq!(list["id"], 2);
+    assert_eq!(list["result"]["resultType"], "complete");
+    assert!(
+        list["result"]["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty())
+    );
+    conn.send(call_request(
+        3,
+        "list_hosts",
+        json!({}),
+        Some(modern_meta()),
+    ))
+    .await;
+    let call = conn.recv().await;
+    assert_eq!(call["id"], 3);
+    assert_eq!(call["result"]["resultType"], "complete");
+    assert_eq!(
+        call["result"]["structuredContent"]["hosts"][0]["id"],
+        "host-1"
+    );
+    assert!(call["result"]["content"][0]["text"].is_string());
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "ping",
+        "params": { "_meta": modern_meta() }
+    }))
+    .await;
+    let ping = conn.recv().await;
+    assert_eq!(ping["id"], 4);
+    assert_eq!(ping["result"]["resultType"], "complete");
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn unsupported_modern_version_returns_minus_32022() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    let mut meta = modern_meta();
+    meta["io.modelcontextprotocol/protocolVersion"] = json!("2099-01-01");
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": { "_meta": meta }
+    }))
+    .await;
+    let response = conn.recv().await;
+    assert_eq!(response["error"]["code"], -32022);
+    assert_eq!(response["error"]["data"]["requested"], "2099-01-01");
+    assert!(
+        response["error"]["data"]["supported"]
+            .as_array()
+            .is_some_and(|supported| supported.iter().any(|value| value == "2026-07-28"))
+    );
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn request_without_era_names_supported_versions() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+        .await;
+    let response = conn.recv().await;
+    assert_eq!(response["error"]["code"], -32600);
+    let message = response["error"]["message"]
+        .as_str()
+        .expect("error message");
+    assert!(message.contains("2026-07-28"), "{message}");
+    assert!(message.contains("2025-11-25"), "{message}");
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }))
+        .await;
+    let ping = conn.recv().await;
+    assert_eq!(ping["id"], 2);
+    assert_eq!(ping["result"], json!({}));
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn legacy_ping_and_logging_set_level_succeed() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }))
+        .await;
+    let ping = conn.recv().await;
+    assert_eq!(ping["result"], json!({}));
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "logging/setLevel",
+        "params": { "level": "info" }
+    }))
+    .await;
+    let logging = conn.recv().await;
+    assert_eq!(logging["id"], 3);
+    assert_eq!(logging["result"], json!({}));
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn tools_list_hides_run_command_when_exec_is_off() {
+    let fake = basic_fake();
+    fake.set_capabilities(CapabilityToggles {
+        exec: false,
+        ..CapabilityToggles::default()
+    });
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    assert!(!names.iter().any(|name| name == "run_command"));
+    assert!(names.iter().any(|name| name == "sftp_list"));
+    assert!(names.iter().any(|name| name == "list_hosts"));
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn tools_list_changed_is_emitted_when_the_list_changes() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake.clone(), McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let first = conn.recv().await;
+    assert!(tool_names(&first).iter().any(|name| name == "run_command"));
+    fake.set_capabilities(CapabilityToggles {
+        exec: false,
+        ..CapabilityToggles::default()
+    });
+    conn.send(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }))
+        .await;
+    let notification = conn.recv().await;
+    assert_eq!(notification["method"], "notifications/tools/list_changed");
+    let second = conn.recv().await;
+    assert_eq!(second["id"], 3);
+    assert!(!tool_names(&second).iter().any(|name| name == "run_command"));
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn unknown_tool_and_missing_command_are_protocol_errors() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(call_request(2, "does_not_exist", json!({}), None))
+        .await;
+    let unknown = conn.recv().await;
+    assert_eq!(unknown["id"], 2);
+    assert_eq!(unknown["error"]["code"], -32602);
+    conn.send(call_request(
+        3,
+        "run_command",
+        json!({ "host": "prod-web-1" }),
+        None,
+    ))
+    .await;
+    let missing = conn.recv().await;
+    assert_eq!(missing["id"], 3);
+    assert_eq!(missing["error"]["code"], -32602);
+    assert!(
+        missing["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("command"))
+    );
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn backend_deny_becomes_tool_error() {
+    let fake = basic_fake();
+    let deny_message = "The user declined this operation in tTerm.";
+    fake.set_authorization(Authorization::Deny(deny_message.to_string()));
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(call_request(2, "list_hosts", json!({}), None))
+        .await;
+    let response = conn.recv().await;
+    assert_eq!(response["id"], 2);
+    assert!(response.get("error").is_none());
+    assert_eq!(response["result"]["isError"], true);
+    assert_eq!(response["result"]["content"][0]["text"], deny_message);
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn cancellation_stops_an_in_flight_run_command_without_a_late_response() {
+    let fake = basic_fake();
+    fake.set_hold_run_command(true);
+    let mut conn = TestConnection::start(fake.clone(), McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(call_request(
+        2,
+        "run_command",
+        json!({ "host": "prod-web-1", "command": "sleep 60" }),
+        None,
+    ))
+    .await;
+    assert!(
+        wait_until(|| fake.started_run_commands() == 1, Duration::from_secs(2)).await,
+        "fake command never started"
+    );
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled",
+        "params": { "requestId": 2, "reason": "test" }
+    }))
+    .await;
+    assert!(
+        wait_until(
+            || fake.cancelled_run_commands() == 1,
+            Duration::from_secs(2)
+        )
+        .await,
+        "fake command never saw cancellation"
+    );
+    conn.send(json!({ "jsonrpc": "2.0", "id": 3, "method": "ping" }))
+        .await;
+    let next = conn.recv().await;
+    assert_eq!(next["id"], 3, "cancelled call sent a late response: {next}");
+    assert!(conn.try_recv(Duration::from_millis(100)).await.is_none());
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn fifth_concurrent_call_waits_for_a_permit() {
+    let fake = basic_fake();
+    fake.set_hold_run_command(true);
+    let limits = McpLimits {
+        max_concurrent_calls_per_client: 4,
+        ..McpLimits::default()
+    };
+    let mut conn = TestConnection::start(fake.clone(), limits).await;
+    initialize_legacy(&mut conn).await;
+    for id in 1..=5 {
+        conn.send(call_request(
+            id,
+            "run_command",
+            json!({ "host": "prod-web-1", "command": "sleep 60" }),
+            None,
+        ))
+        .await;
+    }
+    assert!(
+        wait_until(|| fake.started_run_commands() == 4, Duration::from_secs(2)).await,
+        "four calls did not start"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(fake.started_run_commands(), 4, "fifth call started early");
+    assert_eq!(fake.max_active_run_commands(), 4);
+    fake.release_run_commands();
+    let mut ids = Vec::new();
+    while ids.len() < 5 {
+        let message = conn.recv().await;
+        let id = message["id"].as_u64().expect("response id");
+        assert!(
+            message.get("error").is_none(),
+            "unexpected error: {message}"
+        );
+        ids.push(id);
+    }
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 2, 3, 4, 5]);
+    assert_eq!(fake.started_run_commands(), 5);
+    assert_eq!(fake.max_active_run_commands(), 4);
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn rate_limit_returns_tool_error() {
+    let fake = basic_fake();
+    let limits = McpLimits {
+        max_calls_per_minute: 1,
+        ..McpLimits::default()
+    };
+    let mut conn = TestConnection::start(fake, limits).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(call_request(2, "list_hosts", json!({}), None))
+        .await;
+    let first = conn.recv().await;
+    assert_eq!(
+        first["result"]["structuredContent"]["hosts"][0]["id"],
+        "host-1"
+    );
+    conn.send(call_request(3, "list_hosts", json!({}), None))
+        .await;
+    let second = conn.recv().await;
+    assert_eq!(second["id"], 3);
+    assert_eq!(second["result"]["isError"], true);
+    assert_eq!(
+        second["result"]["content"][0]["text"],
+        "Too many calls; try again shortly."
+    );
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn oversized_line_is_rejected_and_connection_continues() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    let huge = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":{{\"pad\":\"{}\"}}}}",
+        "x".repeat(1024 * 1024 + 32)
+    );
+    conn.send_raw(&huge).await;
+    let error = conn.recv().await;
+    assert_eq!(error["error"]["code"], -32600);
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }))
+        .await;
+    let ping = conn.recv().await;
+    assert_eq!(ping["id"], 2);
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn server_struct_serves_a_connection() {
+    use crate::server::McpServer;
+    use std::sync::Arc;
+    let fake = basic_fake();
+    let backend: Arc<dyn crate::backend::McpBackend> = Arc::new(fake);
+    let server = McpServer::new(backend, McpLimits::default());
+    let (client, server_stream) = tokio::io::duplex(64 * 1024);
+    let (client_read, mut client_write) = tokio::io::split(client);
+    let (server_read, server_write) = tokio::io::split(server_stream);
+    let task = tokio::spawn(async move {
+        server
+            .serve_connection(tokio::io::BufReader::new(server_read), server_write)
+            .await
+    });
+    let line = serde_json::to_string(&json!({
+        "jsonrpc": "2.0", "id": 1, "method": "ping"
+    }))
+    .expect("request json");
+    tokio::io::AsyncWriteExt::write_all(&mut client_write, line.as_bytes())
+        .await
+        .expect("write");
+    tokio::io::AsyncWriteExt::write_all(&mut client_write, b"\n")
+        .await
+        .expect("write");
+    let mut reader = tokio::io::BufReader::new(client_read);
+    let mut response = String::new();
+    tokio::io::AsyncBufReadExt::read_line(&mut reader, &mut response)
+        .await
+        .expect("read");
+    let value: Value = serde_json::from_str(&response).expect("response json");
+    assert_eq!(value["result"], json!({}));
+    tokio::io::AsyncWriteExt::shutdown(&mut client_write)
+        .await
+        .expect("shutdown");
+    task.await.expect("task").expect("server result");
+}
+
+fn tool_names(response: &Value) -> Vec<String> {
+    response["result"]["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+        .collect()
+}

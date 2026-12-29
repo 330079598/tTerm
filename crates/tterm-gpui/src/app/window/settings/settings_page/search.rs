@@ -39,6 +39,8 @@ pub(super) const LOGGING_PAGE_VALUE: &str = "logging";
 pub(super) const DATA_MIGRATION_PAGE_VALUE: &str = "data-migration";
 /// The security page.
 pub(super) const SECURITY_PAGE_VALUE: &str = "security";
+/// The AI access (MCP) page.
+pub(super) const MCP_PAGE_VALUE: &str = "mcp";
 /// The general page: language, SFTP defaults and editor, ZMODEM, startup
 /// restore, closing and the hidden-window policy.
 pub(super) const GENERAL_PAGE_VALUE: &str = "general";
@@ -60,6 +62,7 @@ const PAGES: &[(&str, TranslationKey)] = &[
     (LOGGING_PAGE_VALUE, keys::logging_settings::SIDEBAR),
     (DATA_MIGRATION_PAGE_VALUE, keys::DATA_MIGRATION_SIDEBAR),
     (SECURITY_PAGE_VALUE, keys::security::SIDEBAR),
+    (MCP_PAGE_VALUE, keys::mcp::SIDEBAR),
     (GENERAL_PAGE_VALUE, keys::general::SIDEBAR),
     (UPDATES_PAGE_VALUE, keys::updates::SETTINGS_UPDATES),
 ];

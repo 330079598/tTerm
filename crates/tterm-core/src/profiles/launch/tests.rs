@@ -1,7 +1,8 @@
 use super::{
     SavedProfileLaunch, SavedProfileLaunchError, SavedSshLaunchError, launch_from_lookup,
-    launch_from_saved_connection_profile, launch_from_saved_profile, list_saved_profile_summaries,
-    list_saved_ssh_profile_summaries, summarize_profiles, summarize_saved_profiles,
+    launch_from_saved_connection_profile, launch_from_saved_profile, list_mcp_host_records,
+    list_saved_profile_summaries, list_saved_ssh_profile_summaries, summarize_profiles,
+    summarize_saved_profiles,
 };
 use crate::db::Database;
 use crate::profiles::groups::put_group;
@@ -574,4 +575,110 @@ fn other_connection_types_are_rejected_instead_of_guessed() {
         launch_from_saved_connection_profile(&unknown).unwrap_err(),
         SavedProfileLaunchError::UnsupportedType
     );
+}
+
+#[test]
+fn mcp_host_records_include_group_ids_but_no_saved_secrets() {
+    let database = Database::open_in_memory().expect("isolated database");
+    let records = database
+        .write(|connection| {
+            for item in [
+                ProfileGroup {
+                    id: "prod".to_string(),
+                    name: "Prod".to_string(),
+                    parent_id: None,
+                },
+                ProfileGroup {
+                    id: "web".to_string(),
+                    name: "Web".to_string(),
+                    parent_id: Some("prod".to_string()),
+                },
+            ] {
+                put_group(connection, &item)?;
+            }
+            connection
+                .execute(
+                    "INSERT INTO profiles (id, position, data) VALUES (?1, ?2, ?3)",
+                    params![
+                        "web-1",
+                        0,
+                        json!({
+                            "id": "web-1",
+                            "name": "Web 1",
+                            "group_id": "web",
+                            "connection_type": "ssh",
+                            "host": "web.example.com",
+                            "port": 22,
+                            "username": "deploy",
+                            "auth_method": "key",
+                            "password": "stored-password",
+                            "private_key_path": "/keys/prod",
+                            "private_key_passphrase": "stored-passphrase",
+                            "sudo_password": "stored-sudo-secret",
+                            "jump_hosts": [{
+                                "host": "bastion.example.com",
+                                "port": 22,
+                                "username": "ops",
+                                "password": "jump-secret"
+                            }]
+                        })
+                        .to_string()
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
+            connection
+                .execute(
+                    "INSERT INTO profiles (id, position, data) VALUES (?1, ?2, ?3)",
+                    params![
+                        "plain",
+                        1,
+                        json!({
+                            "id": "plain",
+                            "name": "Plain",
+                            "connection_type": "ssh",
+                            "host": "plain.example.com"
+                        })
+                        .to_string()
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
+            connection
+                .execute(
+                    "INSERT INTO profiles (id, position, data) VALUES (?1, ?2, ?3)",
+                    params![
+                        "local",
+                        2,
+                        json!({
+                            "id": "local",
+                            "name": "Local",
+                            "connection_type": "terminal"
+                        })
+                        .to_string()
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
+            list_mcp_host_records(connection)
+        })
+        .expect("list records");
+
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].summary.id, "web-1");
+    assert_eq!(records[0].summary.group_path.as_deref(), Some("Prod / Web"));
+    assert_eq!(records[0].group_id.as_deref(), Some("web"));
+    assert_eq!(records[1].summary.id, "plain");
+    assert_eq!(records[1].group_id, None);
+
+    let serialized = serde_json::to_string(&records).expect("serialize records");
+    for secret in [
+        "stored-password",
+        "stored-passphrase",
+        "stored-sudo-secret",
+        "jump-secret",
+        "/keys/prod",
+    ] {
+        assert!(
+            !serialized.contains(secret),
+            "leaked {secret}: {serialized}"
+        );
+    }
 }

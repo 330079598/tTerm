@@ -64,6 +64,12 @@ pub mod launch;
 pub mod launch_dir;
 /// Types a login script into a shell one command at a time.
 pub mod login_script;
+/// MCP grants, policy, outward host views and credential redaction.
+pub mod mcp;
+/// One-shot host metrics used by MCP.
+pub mod mcp_metrics;
+/// Isolated read-only SFTP operations used by MCP.
+pub mod mcp_sftp;
 /// Moves the data older versions kept outside the app directories.
 pub mod migrate;
 /// Local and remote system monitoring: the metric collectors and snapshots.
@@ -90,6 +96,8 @@ pub mod prompt_scope;
 pub mod prompts;
 /// Proxies an SSH connection reaches its first host through.
 pub mod proxy;
+/// One-off remote commands used by MCP, separate from interactive tabs.
+pub mod remote_exec;
 /// Saved-password offers at SSH sudo prompts.
 pub mod saved_password_prompts;
 /// Serial connections: their settings, ports and line controls.

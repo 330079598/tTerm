@@ -147,6 +147,7 @@ impl Prototype {
                 self.collapsed_tabs_overlay(window, cx),
                 self.background_prompt(window, cx),
                 self.proxy_command_prompt(window, cx),
+                self.mcp_approval_prompt(window, cx),
                 self.tunnel_host_key_prompt(window, cx),
                 self.ssh_prompt(window, cx),
             ]

@@ -23,6 +23,7 @@ fn last_waiter_drop_expires_all_unanswered_prompt_kinds() {
         PromptKind::HostKey,
         PromptKind::Auth,
         PromptKind::ProxyCommand,
+        PromptKind::McpApproval,
     ] {
         let (broker, sink, owner) = setup();
         drop(begin(&broker, &owner, kind, "id"));

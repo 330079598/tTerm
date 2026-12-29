@@ -1,0 +1,767 @@
+use super::grants::{resolve_group_grant, resolve_host_grant};
+use super::host_view::{
+    HostMetadata, HostViewOptions, filter_hosts, group_path_matches, host_summary,
+    normalize_group_path,
+};
+use super::policy::{PRODUCTION_CAP, decide, effective_level};
+use super::redact::{StreamRedactor, redact_text};
+use super::{
+    CapabilityToggles, ClientNarrowing, HostGrant, McpAccessLevel, PolicyDecision, PolicyInput,
+    TOOL_HOST_METRICS, TOOL_RUN_COMMAND, TOOL_SFTP_READ, TemporaryGrant, ToolClass,
+};
+use crate::config::mcp_file::McpGrants;
+use crate::profiles::launch::SavedSshProfileSummary;
+use crate::profiles::types::ProfileGroup;
+use std::collections::BTreeMap;
+
+const LEVELS: [McpAccessLevel; 5] = [
+    McpAccessLevel::Hidden,
+    McpAccessLevel::ReadOnly,
+    McpAccessLevel::Confirm,
+    McpAccessLevel::Trusted,
+    McpAccessLevel::FullyTrusted,
+];
+
+const CLASSES: [ToolClass; 7] = [
+    ToolClass::Inventory,
+    ToolClass::Read,
+    ToolClass::Exec,
+    ToolClass::Write,
+    ToolClass::SessionRead,
+    ToolClass::SessionWrite,
+    ToolClass::UiHandoff,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Allow,
+    Deny,
+    Confirm,
+}
+
+fn table(level: McpAccessLevel, class: ToolClass) -> Outcome {
+    use McpAccessLevel::{Confirm, FullyTrusted, Hidden, ReadOnly, Trusted};
+    use ToolClass::{Exec, Inventory, Read, SessionRead, SessionWrite, UiHandoff, Write};
+    match (level, class) {
+        (Hidden, _) => Outcome::Deny,
+        (_, Inventory | Read | UiHandoff) => Outcome::Allow,
+        (ReadOnly, Exec | Write | SessionWrite) => Outcome::Deny,
+        (ReadOnly, SessionRead) => Outcome::Confirm,
+        (Confirm, Exec | Write | SessionRead | SessionWrite) => Outcome::Confirm,
+        (Trusted, Exec) => Outcome::Allow,
+        (Trusted, Write | SessionRead | SessionWrite) => Outcome::Confirm,
+        (FullyTrusted, Exec | Write) => Outcome::Allow,
+        (FullyTrusted, SessionRead | SessionWrite) => Outcome::Confirm,
+    }
+}
+
+fn outcome(decision: &PolicyDecision) -> Outcome {
+    match decision {
+        PolicyDecision::Allow => Outcome::Allow,
+        PolicyDecision::Deny(_) => Outcome::Deny,
+        PolicyDecision::Confirm(_) => Outcome::Confirm,
+    }
+}
+
+fn input(level: McpAccessLevel, class: ToolClass) -> PolicyInput {
+    PolicyInput {
+        enabled: true,
+        host_id: Some("host-1".to_string()),
+        host_grant: HostGrant::new(level),
+        tool_class: class,
+        ..PolicyInput::default()
+    }
+}
+
+#[test]
+fn grant_table_covers_every_level_and_tool_class() {
+    for level in LEVELS {
+        for class in CLASSES {
+            let decision = decide(&input(level, class));
+            assert_eq!(
+                outcome(&decision),
+                table(level, class),
+                "level {level:?} class {class:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn global_ceiling_caps_every_host_grant() {
+    for ceiling in LEVELS {
+        for class in CLASSES {
+            let policy_input = PolicyInput {
+                enabled: true,
+                host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+                tool_class: class,
+                global_ceiling: ceiling,
+                ..PolicyInput::default()
+            };
+            let decision = decide(&policy_input);
+            assert_eq!(
+                outcome(&decision),
+                table(ceiling, class),
+                "ceiling {ceiling:?} class {class:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lower_host_grant_wins_over_higher_ceiling() {
+    let policy_input = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::new(McpAccessLevel::ReadOnly),
+        tool_class: ToolClass::Exec,
+        global_ceiling: McpAccessLevel::FullyTrusted,
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&policy_input), PolicyDecision::Deny(_)));
+}
+
+#[test]
+fn production_hosts_are_capped_at_confirm() {
+    let mut policy_input = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::protected(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::Exec,
+        ..PolicyInput::default()
+    };
+    match decide(&policy_input) {
+        PolicyDecision::Confirm(spec) => {
+            assert!(spec.protected);
+            assert!(spec.temporary_grant_eligible);
+        }
+        other => panic!("expected confirm, got {other:?}"),
+    }
+    policy_input.tool_class = ToolClass::Write;
+    assert!(matches!(decide(&policy_input), PolicyDecision::Confirm(_)));
+    policy_input.tool_class = ToolClass::Read;
+    assert_eq!(decide(&policy_input), PolicyDecision::Allow);
+    assert_eq!(
+        effective_level(
+            McpAccessLevel::FullyTrusted,
+            McpAccessLevel::FullyTrusted,
+            &ClientNarrowing::default(),
+            true,
+        ),
+        PRODUCTION_CAP
+    );
+}
+
+#[test]
+fn disabled_server_denies_everything() {
+    let mut policy_input = input(McpAccessLevel::FullyTrusted, ToolClass::Read);
+    policy_input.enabled = false;
+    assert!(matches!(decide(&policy_input), PolicyDecision::Deny(_)));
+}
+
+#[test]
+fn temporary_grant_allows_confirm_class_until_expiry() {
+    let grant = TemporaryGrant::new("host-1", ToolClass::Exec, 1_000, 300)
+        .expect("exec temporary grant should be allowed");
+    let mut policy_input = PolicyInput {
+        enabled: true,
+        host_id: Some("host-1".to_string()),
+        host_grant: HostGrant::new(McpAccessLevel::Confirm),
+        tool_class: ToolClass::Exec,
+        temporary_grants: vec![grant],
+        now_secs: 1_100,
+        ..PolicyInput::default()
+    };
+    assert_eq!(decide(&policy_input), PolicyDecision::Allow);
+    policy_input.now_secs = 1_300;
+    assert!(matches!(decide(&policy_input), PolicyDecision::Confirm(_)));
+    policy_input.now_secs = 1_100;
+    policy_input.host_id = Some("host-2".to_string());
+    assert!(matches!(decide(&policy_input), PolicyDecision::Confirm(_)));
+}
+
+#[test]
+fn temporary_grant_never_lifts_a_deny() {
+    let grant = TemporaryGrant::new("host-1", ToolClass::Exec, 0, 600)
+        .expect("exec temporary grant should be allowed");
+    let policy_input = PolicyInput {
+        enabled: true,
+        host_id: Some("host-1".to_string()),
+        host_grant: HostGrant::new(McpAccessLevel::ReadOnly),
+        tool_class: ToolClass::Exec,
+        temporary_grants: vec![grant],
+        now_secs: 10,
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&policy_input), PolicyDecision::Deny(_)));
+}
+
+#[test]
+fn session_write_is_never_eligible_for_temporary_grants() {
+    assert!(TemporaryGrant::new("host-1", ToolClass::SessionWrite, 0, 600).is_err());
+    let forged = TemporaryGrant {
+        host_id: "host-1".to_string(),
+        tool_class: ToolClass::SessionWrite,
+        expires_at_secs: 600,
+    };
+    let policy_input = PolicyInput {
+        enabled: true,
+        host_id: Some("host-1".to_string()),
+        host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::SessionWrite,
+        temporary_grants: vec![forged],
+        now_secs: 10,
+        ..PolicyInput::default()
+    };
+    match decide(&policy_input) {
+        PolicyDecision::Confirm(spec) => assert!(!spec.temporary_grant_eligible),
+        other => panic!("expected confirm, got {other:?}"),
+    }
+}
+
+#[test]
+fn capability_toggles_disable_their_domains() {
+    let exec_off = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::Exec,
+        tool_name: Some(TOOL_RUN_COMMAND.to_string()),
+        capabilities: CapabilityToggles {
+            exec: false,
+            ..CapabilityToggles::default()
+        },
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&exec_off), PolicyDecision::Deny(_)));
+
+    let sftp_off = CapabilityToggles {
+        sftp: false,
+        ..CapabilityToggles::default()
+    };
+    let sftp_read = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::new(McpAccessLevel::ReadOnly),
+        tool_class: ToolClass::Read,
+        tool_name: Some(TOOL_SFTP_READ.to_string()),
+        capabilities: sftp_off,
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&sftp_read), PolicyDecision::Deny(_)));
+
+    let metrics = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::new(McpAccessLevel::ReadOnly),
+        tool_class: ToolClass::Read,
+        tool_name: Some(TOOL_HOST_METRICS.to_string()),
+        capabilities: sftp_off,
+        ..PolicyInput::default()
+    };
+    assert_eq!(decide(&metrics), PolicyDecision::Allow);
+
+    let sessions_off = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::SessionRead,
+        tool_name: Some("read_session".to_string()),
+        capabilities: CapabilityToggles {
+            sessions: false,
+            ..CapabilityToggles::default()
+        },
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&sessions_off), PolicyDecision::Deny(_)));
+
+    let handoff_off = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::UiHandoff,
+        tool_name: Some("stage_command".to_string()),
+        capabilities: CapabilityToggles {
+            ui_handoff: false,
+            ..CapabilityToggles::default()
+        },
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&handoff_off), PolicyDecision::Deny(_)));
+}
+
+#[test]
+fn client_narrowing_can_only_tighten_access() {
+    let read_only = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::Exec,
+        client_narrowing: ClientNarrowing {
+            max_access: Some(McpAccessLevel::ReadOnly),
+            groups: Vec::new(),
+        },
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&read_only), PolicyDecision::Deny(_)));
+
+    let group_narrowed = PolicyInput {
+        enabled: true,
+        host_id: Some("host-1".to_string()),
+        host_group_path: Some("prod / web".to_string()),
+        host_grant: HostGrant::new(McpAccessLevel::Confirm),
+        tool_class: ToolClass::Read,
+        client_narrowing: ClientNarrowing {
+            max_access: None,
+            groups: vec!["prod/web".to_string()],
+        },
+        ..PolicyInput::default()
+    };
+    assert_eq!(decide(&group_narrowed), PolicyDecision::Allow);
+
+    let outside_group = PolicyInput {
+        host_group_path: Some("staging/web".to_string()),
+        ..group_narrowed
+    };
+    assert!(matches!(decide(&outside_group), PolicyDecision::Deny(_)));
+}
+
+fn sample_profile() -> SavedSshProfileSummary {
+    SavedSshProfileSummary {
+        id: "6f1c".to_string(),
+        name: "prod-web-1".to_string(),
+        username: Some("deploy".to_string()),
+        host: Some("10.0.1.21".to_string()),
+        port: Some(22),
+        group_path: Some("prod / web".to_string()),
+        auth_method: Some("key".to_string()),
+        use_jump_host: Some(true),
+        jump_hosts: vec![
+            "bastion.internal".to_string(),
+            "bastion2.internal".to_string(),
+        ],
+    }
+}
+
+#[test]
+fn hidden_hosts_do_not_appear() {
+    let profile = sample_profile();
+    let hidden = host_summary(
+        &profile,
+        &HostGrant::default(),
+        &HostMetadata::default(),
+        &HostViewOptions::default(),
+    );
+    assert!(hidden.is_none());
+
+    let hidden_by_ceiling = host_summary(
+        &profile,
+        &HostGrant::new(McpAccessLevel::FullyTrusted),
+        &HostMetadata::default(),
+        &HostViewOptions {
+            global_ceiling: McpAccessLevel::Hidden,
+            ..HostViewOptions::default()
+        },
+    );
+    assert!(hidden_by_ceiling.is_none());
+}
+
+#[test]
+fn host_summary_exposes_only_listed_fields() {
+    let profile = sample_profile();
+    let metadata = HostMetadata {
+        distro: Some("ubuntu".to_string()),
+        via_proxy: true,
+    };
+    let summary = host_summary(
+        &profile,
+        &HostGrant::new(McpAccessLevel::Confirm),
+        &metadata,
+        &HostViewOptions::default(),
+    )
+    .expect("confirm grant should list the host");
+    assert_eq!(summary.id, "6f1c");
+    assert_eq!(summary.name, "prod-web-1");
+    assert_eq!(summary.group_path.as_deref(), Some("prod/web"));
+    assert_eq!(summary.address.as_deref(), Some("10.0.1.21"));
+    assert_eq!(summary.port, 22);
+    assert_eq!(summary.username.as_deref(), Some("deploy"));
+    assert_eq!(summary.distro.as_deref(), Some("ubuntu"));
+    assert_eq!(summary.via_jump_hosts, 2);
+    assert!(summary.via_proxy);
+    assert_eq!(summary.access, McpAccessLevel::Confirm);
+    assert!(
+        summary
+            .allowed_tools
+            .iter()
+            .any(|tool| tool == TOOL_RUN_COMMAND)
+    );
+    assert!(
+        summary
+            .allowed_tools
+            .iter()
+            .any(|tool| tool == TOOL_SFTP_READ)
+    );
+
+    let json = serde_json::to_string(&summary).expect("summary should serialize");
+    assert!(json.contains("\"group_path\":\"prod/web\""));
+    assert!(json.contains("\"via_jump_hosts\":2"));
+    for forbidden in [
+        "password",
+        "private_key",
+        "passphrase",
+        "sudo_password",
+        "certificate",
+        "login_script",
+    ] {
+        assert!(
+            !json.contains(forbidden),
+            "outward JSON leaked {forbidden}: {json}"
+        );
+    }
+    assert!(!json.contains("bastion"));
+}
+
+#[test]
+fn host_summary_hides_addresses_and_applies_toggles() {
+    let profile = sample_profile();
+    let metadata = HostMetadata::default();
+    let options = HostViewOptions {
+        capabilities: CapabilityToggles {
+            sftp: false,
+            sessions: false,
+            ..CapabilityToggles::default()
+        },
+        expose_addresses: false,
+        ..HostViewOptions::default()
+    };
+    let summary = host_summary(
+        &profile,
+        &HostGrant::new(McpAccessLevel::Confirm),
+        &metadata,
+        &options,
+    )
+    .expect("host should be listed");
+    assert!(summary.address.is_none());
+    assert!(summary.username.is_none());
+    assert!(
+        !summary
+            .allowed_tools
+            .iter()
+            .any(|tool| tool == TOOL_SFTP_READ)
+    );
+    assert!(
+        !summary
+            .allowed_tools
+            .iter()
+            .any(|tool| tool == "read_session")
+    );
+    assert!(
+        summary
+            .allowed_tools
+            .iter()
+            .any(|tool| tool == TOOL_HOST_METRICS)
+    );
+    assert!(
+        summary
+            .allowed_tools
+            .iter()
+            .any(|tool| tool == TOOL_RUN_COMMAND)
+    );
+}
+
+#[test]
+fn disabled_jump_chain_reports_zero_hops() {
+    let mut profile = sample_profile();
+    profile.use_jump_host = Some(false);
+    let summary = host_summary(
+        &profile,
+        &HostGrant::new(McpAccessLevel::ReadOnly),
+        &HostMetadata::default(),
+        &HostViewOptions::default(),
+    )
+    .expect("read-only grant should list the host");
+    assert_eq!(summary.via_jump_hosts, 0);
+}
+
+#[test]
+fn group_filter_normalizes_separators() {
+    assert_eq!(normalize_group_path("prod / web"), "prod/web");
+    assert_eq!(normalize_group_path(" prod // web "), "prod/web");
+    assert!(group_path_matches(Some("prod / web"), "prod/web"));
+    assert!(group_path_matches(Some("prod/web"), "prod / web"));
+    assert!(group_path_matches(Some("prod/web/api"), "prod"));
+    assert!(!group_path_matches(Some("staging/web"), "prod/web"));
+    assert!(!group_path_matches(None, "prod/web"));
+}
+
+#[test]
+fn filter_hosts_matches_group_query_and_hides_hidden() {
+    let profile = sample_profile();
+    let summary = host_summary(
+        &profile,
+        &HostGrant::new(McpAccessLevel::Confirm),
+        &HostMetadata::default(),
+        &HostViewOptions::default(),
+    )
+    .expect("host should be listed");
+    let mut hidden = summary.clone();
+    hidden.id = "hidden".to_string();
+    hidden.access = McpAccessLevel::Hidden;
+    let hosts = vec![summary, hidden];
+
+    let by_group = filter_hosts(&hosts, None, Some("prod / web"));
+    assert_eq!(by_group.len(), 1);
+    assert_eq!(by_group[0].id, "6f1c");
+
+    let by_query = filter_hosts(&hosts, Some("WEB-1"), None);
+    assert_eq!(by_query.len(), 1);
+
+    assert!(filter_hosts(&hosts, None, Some("staging")).is_empty());
+    assert_eq!(filter_hosts(&hosts, None, None).len(), 1);
+}
+
+#[test]
+fn short_secrets_are_left_alone() {
+    assert_eq!(
+        redact_text("root and test", &["root", "test"]),
+        "root and test"
+    );
+    assert_eq!(redact_text("abcde", &["abcde"]), "abcde");
+}
+
+#[test]
+fn exact_occurrences_of_long_secrets_are_redacted() {
+    assert_eq!(
+        redact_text("a secret b secret", &["secret"]),
+        "a [redacted] b [redacted]"
+    );
+    assert_eq!(
+        redact_text("abcdefgh and abcdef", &["abcdef", "abcdefgh"]),
+        "[redacted] and [redacted]"
+    );
+    let no_secrets: [&str; 0] = [];
+    assert_eq!(redact_text("nothing here", &no_secrets), "nothing here");
+}
+
+#[test]
+fn multi_byte_text_and_secrets_are_redacted_without_breaking_utf8() {
+    let secret = "pässwörd";
+    let text = "你好 pässwörd 🚀 pässwörd";
+    let redacted = redact_text(text, &[secret]);
+    assert_eq!(redacted, "你好 [redacted] 🚀 [redacted]");
+    assert!(redacted.contains("🚀"));
+}
+
+#[test]
+fn streaming_redaction_handles_chunk_boundaries() {
+    let mut redactor = StreamRedactor::new(&["topsecret", "abcdefgh"]);
+    let chunks = [
+        "hello top",
+        "sec",
+        "ret and abc",
+        "defgh 你好",
+        "topsec",
+        "ret",
+    ];
+    let mut output = String::new();
+    for chunk in chunks {
+        output.push_str(&redactor.push(chunk));
+    }
+    output.push_str(&redactor.finish());
+    assert_eq!(output, "hello [redacted] and [redacted] 你好[redacted]");
+}
+
+#[test]
+fn streaming_redaction_flushes_short_tail() {
+    let mut redactor = StreamRedactor::new(&["secret"]);
+    let mut output = redactor.push("abcdef");
+    output.push_str(&redactor.push("g"));
+    output.push_str(&redactor.finish());
+    assert_eq!(output, "abcdefg");
+
+    let mut split = StreamRedactor::new(&["secret"]);
+    let mut output = split.push("hello sec");
+    output.push_str(&split.push("ret"));
+    output.push_str(&split.finish());
+    assert_eq!(output, "hello [redacted]");
+}
+
+fn group(id: &str, parent_id: Option<&str>) -> ProfileGroup {
+    ProfileGroup {
+        id: id.to_string(),
+        name: id.to_string(),
+        parent_id: parent_id.map(str::to_string),
+    }
+}
+
+#[test]
+fn host_grant_resolution_follows_host_then_nearest_group_then_default() {
+    let groups = vec![
+        group("root", None),
+        group("child", Some("root")),
+        group("leaf", Some("child")),
+        group("middle", Some("root")),
+        group("deep", Some("middle")),
+    ];
+    let grants = McpGrants {
+        groups: BTreeMap::from([
+            ("root".to_string(), McpAccessLevel::Confirm),
+            ("child".to_string(), McpAccessLevel::ReadOnly),
+        ]),
+        hosts: BTreeMap::from([("host-1".to_string(), McpAccessLevel::Trusted)]),
+        ..McpGrants::default()
+    };
+
+    // An explicit host grant beats every group level.
+    let direct = resolve_host_grant(
+        "host-1",
+        Some("leaf"),
+        &groups,
+        &grants,
+        McpAccessLevel::Hidden,
+    );
+    assert_eq!(direct.access, McpAccessLevel::Trusted);
+    assert!(!direct.protected);
+
+    // The nearest granted group wins over ancestors.
+    let nearest = resolve_host_grant(
+        "host-2",
+        Some("leaf"),
+        &groups,
+        &grants,
+        McpAccessLevel::Hidden,
+    );
+    assert_eq!(nearest.access, McpAccessLevel::ReadOnly);
+
+    // A group without a grant inherits from its nearest granted ancestor.
+    let inherited = resolve_host_grant(
+        "host-3",
+        Some("deep"),
+        &groups,
+        &grants,
+        McpAccessLevel::Hidden,
+    );
+    assert_eq!(inherited.access, McpAccessLevel::Confirm);
+
+    // No grant anywhere uses the configured default.
+    let default = resolve_host_grant(
+        "host-4",
+        Some("leaf"),
+        &groups,
+        &McpGrants::default(),
+        McpAccessLevel::ReadOnly,
+    );
+    assert_eq!(default.access, McpAccessLevel::ReadOnly);
+
+    let ungrouped = resolve_host_grant("host-5", None, &groups, &grants, McpAccessLevel::Hidden);
+    assert_eq!(ungrouped.access, McpAccessLevel::Hidden);
+}
+
+#[test]
+fn host_grant_resolution_marks_protected_hosts_and_ancestor_groups() {
+    let groups = vec![
+        group("prod", None),
+        group("web", Some("prod")),
+        group("dev", None),
+    ];
+    let grants = McpGrants {
+        groups: BTreeMap::from([("prod".to_string(), McpAccessLevel::FullyTrusted)]),
+        hosts: BTreeMap::from([("host-prod".to_string(), McpAccessLevel::FullyTrusted)]),
+        protected_hosts: vec!["host-prod".to_string()],
+        protected_groups: vec!["prod".to_string()],
+        ..McpGrants::default()
+    };
+
+    let protected_host = resolve_host_grant(
+        "host-prod",
+        Some("dev"),
+        &groups,
+        &grants,
+        McpAccessLevel::Hidden,
+    );
+    assert_eq!(protected_host.access, McpAccessLevel::FullyTrusted);
+    assert!(protected_host.protected);
+
+    let protected_ancestor = resolve_host_grant(
+        "host-web",
+        Some("web"),
+        &groups,
+        &grants,
+        McpAccessLevel::Hidden,
+    );
+    assert_eq!(protected_ancestor.access, McpAccessLevel::FullyTrusted);
+    assert!(protected_ancestor.protected);
+
+    let unrelated = resolve_host_grant(
+        "host-dev",
+        Some("dev"),
+        &groups,
+        &grants,
+        McpAccessLevel::ReadOnly,
+    );
+    assert!(!unrelated.protected);
+}
+
+#[test]
+fn host_grant_resolution_ignores_unknown_ids_and_survives_parent_cycles() {
+    let cyclic = vec![group("a", Some("b")), group("b", Some("a"))];
+    let grants = McpGrants {
+        groups: BTreeMap::from([
+            ("a".to_string(), McpAccessLevel::ReadOnly),
+            ("missing".to_string(), McpAccessLevel::FullyTrusted),
+        ]),
+        protected_groups: vec!["missing".to_string()],
+        ..McpGrants::default()
+    };
+
+    let from_cycle = resolve_host_grant(
+        "host-1",
+        Some("b"),
+        &cyclic,
+        &grants,
+        McpAccessLevel::Hidden,
+    );
+    assert_eq!(from_cycle.access, McpAccessLevel::ReadOnly);
+    assert!(!from_cycle.protected);
+
+    let unknown_group = resolve_host_grant(
+        "host-2",
+        Some("missing"),
+        &cyclic,
+        &grants,
+        McpAccessLevel::Confirm,
+    );
+    assert_eq!(unknown_group.access, McpAccessLevel::Confirm);
+    assert!(!unknown_group.protected);
+
+    let no_grant = resolve_host_grant(
+        "host-3",
+        Some("a"),
+        &cyclic,
+        &McpGrants::default(),
+        McpAccessLevel::Hidden,
+    );
+    assert_eq!(no_grant.access, McpAccessLevel::Hidden);
+}
+
+#[test]
+fn group_grant_resolution_follows_own_then_ancestor_then_default() {
+    let groups = vec![
+        group("root", None),
+        group("child", Some("root")),
+        group("leaf", Some("child")),
+    ];
+    let grants = McpGrants {
+        groups: BTreeMap::from([
+            ("root".to_string(), McpAccessLevel::Confirm),
+            ("child".to_string(), McpAccessLevel::ReadOnly),
+        ]),
+        protected_groups: vec!["root".to_string()],
+        ..McpGrants::default()
+    };
+
+    let own = resolve_group_grant("child", &groups, &grants, McpAccessLevel::Hidden);
+    assert_eq!(own.access, McpAccessLevel::ReadOnly);
+    assert!(own.protected);
+
+    let inherited = resolve_group_grant("leaf", &groups, &grants, McpAccessLevel::Hidden);
+    assert_eq!(inherited.access, McpAccessLevel::ReadOnly);
+    assert!(inherited.protected);
+
+    let default = resolve_group_grant("other", &groups, &grants, McpAccessLevel::Trusted);
+    assert_eq!(default.access, McpAccessLevel::Trusted);
+    assert!(!default.protected);
+}

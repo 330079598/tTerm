@@ -15,8 +15,8 @@ use tterm_core::i18n::translate::TranslationKey;
 use super::{
     APPEARANCE_PAGE_VALUE, CONNECTION_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, GENERAL_PAGE_VALUE,
     HIGHLIGHT_PAGE_VALUE, KEYMAP_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, LOGGING_PAGE_VALUE,
-    NOTIFICATIONS_PAGE_VALUE, PROFILE_GROUPS_PAGE_VALUE, PROXIES_PAGE_VALUE, SECURITY_PAGE_VALUE,
-    TERMINAL_PAGE_VALUE, UPDATES_PAGE_VALUE,
+    MCP_PAGE_VALUE, NOTIFICATIONS_PAGE_VALUE, PROFILE_GROUPS_PAGE_VALUE, PROXIES_PAGE_VALUE,
+    SECURITY_PAGE_VALUE, TERMINAL_PAGE_VALUE, UPDATES_PAGE_VALUE,
 };
 
 /// Settings that exist in this client, with the page that owns them.
@@ -555,6 +555,71 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
         SECURITY_PAGE_VALUE,
         keys::security::KNOWN_HOSTS_TITLE,
         Some(keys::security::KNOWN_HOSTS_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::TITLE,
+        Some(keys::mcp::DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::MASTER_TITLE,
+        Some(keys::mcp::MASTER_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::STATUS_TITLE,
+        Some(keys::mcp::STATUS_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::COPY_TITLE,
+        Some(keys::mcp::COPY_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::POLICY_TITLE,
+        Some(keys::mcp::POLICY_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::DEFAULT_ACCESS,
+        Some(keys::mcp::DEFAULT_ACCESS_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::ACCESS_CEILING,
+        Some(keys::mcp::ACCESS_CEILING_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::CAPABILITIES_TITLE,
+        Some(keys::mcp::CAPABILITIES_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::LOCAL_SESSIONS_VISIBLE,
+        Some(keys::mcp::LOCAL_SESSIONS_VISIBLE_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::EXPOSE_ADDRESSES,
+        Some(keys::mcp::EXPOSE_ADDRESSES_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::POLICY_APPROVAL_TIMEOUT,
+        Some(keys::mcp::POLICY_APPROVAL_TIMEOUT_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::GRANTS_TITLE,
+        Some(keys::mcp::GRANTS_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::AUDIT_TITLE,
+        Some(keys::mcp::AUDIT_DESCRIPTION),
     ),
     (
         GENERAL_PAGE_VALUE,

@@ -1,0 +1,94 @@
+//! The AI access (MCP) page's loaded settings, grants, hosts and status.
+
+use gpui_kit::Entity;
+use gpui_kit::component::input::InputState;
+use tterm_core::config::mcp_file::{McpGrants, McpSettings};
+use tterm_core::mcp::McpAccessLevel;
+use tterm_core::mcp::audit::{AuditRecord, AuditResult};
+use tterm_core::profiles::launch::McpHostRecord;
+use tterm_core::profiles::types::ProfileGroup;
+use tterm_mcp::endpoint::registry::ConnectedClient;
+
+/// Every access level in permission order.
+pub(crate) const ACCESS_LEVELS: [McpAccessLevel; 5] = [
+    McpAccessLevel::Hidden,
+    McpAccessLevel::ReadOnly,
+    McpAccessLevel::Confirm,
+    McpAccessLevel::Trusted,
+    McpAccessLevel::FullyTrusted,
+];
+
+/// The policy switch the user toggled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PolicyToggle {
+    Exec,
+    Sftp,
+    Sessions,
+    Tunnels,
+    UiHandoff,
+    LocalSessions,
+    ExposeAddresses,
+}
+
+impl PolicyToggle {
+    /// Applies this switch to the settings copy that will be saved.
+    pub(crate) fn apply(self, settings: &mut McpSettings, checked: bool) {
+        match self {
+            Self::Exec => settings.capabilities.exec = checked,
+            Self::Sftp => settings.capabilities.sftp = checked,
+            Self::Sessions => settings.capabilities.sessions = checked,
+            Self::Tunnels => settings.capabilities.tunnels = checked,
+            Self::UiHandoff => settings.capabilities.ui_handoff = checked,
+            Self::LocalSessions => settings.local_sessions_visible = checked,
+            Self::ExposeAddresses => settings.expose_addresses = checked,
+        }
+    }
+}
+
+/// The approval timeout field and the saved value it last showed.
+pub(crate) struct TimeoutInput {
+    pub(crate) input: Entity<InputState>,
+    pub(crate) synced: u32,
+}
+
+/// The audit filter and retention fields, created with the page's window.
+pub(crate) struct AuditInputs {
+    pub(crate) host: Entity<InputState>,
+    pub(crate) client: Entity<InputState>,
+    pub(crate) retention: Entity<InputState>,
+    pub(crate) retention_synced: u32,
+}
+
+/// Everything the MCP page shows, without client handles so tests can read it.
+#[derive(Default)]
+pub(crate) struct McpSettingState {
+    pub(crate) settings: Option<McpSettings>,
+    pub(crate) grants: McpGrants,
+    pub(crate) hosts: Vec<McpHostRecord>,
+    pub(crate) groups: Vec<ProfileGroup>,
+    /// Whether the settings, grants, hosts and groups finished loading.
+    pub(crate) loaded: bool,
+    pub(crate) load_error: Option<String>,
+    pub(crate) save_error: Option<String>,
+    pub(crate) grants_error: Option<String>,
+    /// Whether a settings or grant write is running.
+    pub(crate) saving: bool,
+    /// The one-time risk explanation is waiting for the user.
+    pub(crate) confirm_risk: bool,
+    /// Whether this window installed the MCP endpoint controller.
+    pub(crate) endpoint_available: bool,
+    pub(crate) listening: bool,
+    pub(crate) last_start_error: Option<String>,
+    pub(crate) endpoint_error: Option<String>,
+    pub(crate) clients: Vec<ConnectedClient>,
+    pub(crate) copy_error: Option<String>,
+    pub(crate) copied: bool,
+    pub(crate) audit_rows: Vec<AuditRecord>,
+    pub(crate) audit_total: u64,
+    pub(crate) audit_loaded: bool,
+    pub(crate) audit_loading: bool,
+    pub(crate) audit_result_filter: Option<AuditResult>,
+    pub(crate) audit_load_error: Option<String>,
+    pub(crate) audit_clear_error: Option<String>,
+    pub(crate) audit_export_error: Option<String>,
+}

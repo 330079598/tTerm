@@ -541,6 +541,62 @@ pub(super) const SECURITY: &[SettingsSearchEntry] = &[
     },
 ];
 
+/// The searchable settings of the `mcp` page, in display order.
+pub(super) const MCP: &[SettingsSearchEntry] = &[
+    SettingsSearchEntry {
+        title: "mcp.settings.title",
+        description: Some("mcp.settings.description"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.masterTitle",
+        description: Some("mcp.settings.masterDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.statusTitle",
+        description: Some("mcp.settings.statusDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.copyTitle",
+        description: Some("mcp.settings.copyDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.policyTitle",
+        description: Some("mcp.settings.policyDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.defaultAccess",
+        description: Some("mcp.settings.defaultAccessDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.accessCeiling",
+        description: Some("mcp.settings.accessCeilingDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.capabilitiesTitle",
+        description: Some("mcp.settings.capabilitiesDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.localSessionsVisible",
+        description: Some("mcp.settings.localSessionsVisibleDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.exposeAddresses",
+        description: Some("mcp.settings.exposeAddressesDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.approvalTimeout",
+        description: Some("mcp.settings.approvalTimeoutDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.grantsTitle",
+        description: Some("mcp.settings.grantsDescription"),
+    },
+    SettingsSearchEntry {
+        title: "mcp.settings.auditTitle",
+        description: Some("mcp.settings.auditDescription"),
+    },
+];
+
 /// The searchable settings of the `general` page, in display order.
 pub(super) const GENERAL: &[SettingsSearchEntry] = &[
     SettingsSearchEntry {

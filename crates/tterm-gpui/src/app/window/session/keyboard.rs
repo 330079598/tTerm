@@ -263,6 +263,7 @@ impl Prototype {
         self.tab_actions_modal_key(event, window, cx)
             || self.remote_agent_modal_key(event, window, cx)
             || self.background_modal_key(event, window, cx)
+            || self.mcp_approval_modal_key(event, window, cx)
             || self.proxy_command_modal_key(event, window, cx)
             || self.tunnel_host_key_modal_key(event, window, cx)
             || self.host_key_modal_key(event, window, cx)

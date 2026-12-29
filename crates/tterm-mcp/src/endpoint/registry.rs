@@ -1,0 +1,136 @@
+//! Registry of clients connected to the running local MCP endpoint.
+//!
+//! The endpoint owns one registry and shares it with every connection task.
+//! Connection tasks update the client identity and call count as the
+//! handshake and requests arrive, and the settings page reads snapshots and
+//! disconnects one client through this registry.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
+
+use crate::backend::ConnectionInfo;
+
+/// A snapshot of one connected MCP client.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectedClient {
+    /// The unique id assigned when the connection was accepted.
+    pub connection_id: String,
+    /// The self-reported client name, when the handshake recorded one.
+    pub client_name: Option<String>,
+    /// The self-reported client version, when the handshake recorded one.
+    pub client_version: Option<String>,
+    /// The parent process name observed by the bridge hello.
+    pub parent_name: Option<String>,
+    /// The parent process id observed by the bridge hello.
+    pub parent_pid: Option<u32>,
+    /// Unix time in seconds when the connection was accepted.
+    pub connected_at: u64,
+    /// How many `tools/call` requests the endpoint accepted for this client.
+    pub call_count: u64,
+}
+
+struct ClientEntry {
+    client: ConnectedClient,
+    close: watch::Sender<bool>,
+}
+
+/// The endpoint's live client records and their per-connection close signals.
+pub(crate) struct ClientRegistry {
+    inner: Mutex<HashMap<String, ClientEntry>>,
+}
+
+impl ClientRegistry {
+    /// Creates an empty registry.
+    pub(crate) fn new() -> Self {
+        Self {
+            inner: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Records a client after its hello frame was accepted.
+    pub(crate) fn register(&self, info: &ConnectionInfo, close: watch::Sender<bool>) {
+        let client = ConnectedClient {
+            connection_id: info.connection_id.clone(),
+            client_name: info.client_name.clone(),
+            client_version: info.client_version.clone(),
+            parent_name: info.parent_name.clone(),
+            parent_pid: info.parent_pid,
+            connected_at: unix_now_secs(),
+            call_count: 0,
+        };
+        lock(&self.inner).insert(info.connection_id.clone(), ClientEntry { client, close });
+    }
+
+    /// Removes a client after its connection ended.
+    pub(crate) fn unregister(&self, connection_id: &str) {
+        lock(&self.inner).remove(connection_id);
+    }
+
+    /// Updates the client name and version recorded by the handshake.
+    pub(crate) fn set_client_identity(
+        &self,
+        connection_id: &str,
+        client_name: Option<String>,
+        client_version: Option<String>,
+    ) {
+        if let Some(entry) = lock(&self.inner).get_mut(connection_id) {
+            entry.client.client_name = client_name;
+            entry.client.client_version = client_version;
+        }
+    }
+
+    /// Counts one accepted `tools/call` request for a connected client.
+    pub(crate) fn record_call(&self, connection_id: &str) {
+        if let Some(entry) = lock(&self.inner).get_mut(connection_id) {
+            entry.client.call_count += 1;
+        }
+    }
+
+    /// Returns a deterministic snapshot of every connected client.
+    pub(crate) fn snapshot(&self) -> Vec<ConnectedClient> {
+        let mut clients: Vec<ConnectedClient> = lock(&self.inner)
+            .values()
+            .map(|entry| entry.client.clone())
+            .collect();
+        clients.sort_by(|left, right| {
+            left.connected_at
+                .cmp(&right.connected_at)
+                .then_with(|| left.connection_id.cmp(&right.connection_id))
+        });
+        clients
+    }
+
+    /// Closes one client connection without touching other clients or the
+    /// listener. Returns whether that connection was registered.
+    pub(crate) fn disconnect(&self, connection_id: &str) -> bool {
+        let entry = lock(&self.inner).remove(connection_id);
+        match entry {
+            Some(entry) => {
+                entry.close.send_replace(true);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Drops every client record when the endpoint stops.
+    pub(crate) fn clear(&self) {
+        lock(&self.inner).clear();
+    }
+}
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}

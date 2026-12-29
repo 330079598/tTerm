@@ -4,6 +4,7 @@ use super::{
     PromptRequest, PromptWait, SessionKey,
 };
 use crate::events::EventSink;
+use crate::mcp::ApprovalDecision;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -133,6 +134,15 @@ impl PromptBroker {
         self.reply(id, PromptKind::Auth, PromptReply::Auth(responses))
     }
 
+    /// Answers one MCP approval question with the user's choice.
+    pub fn reply_mcp_approval(&self, id: &str, decision: ApprovalDecision) -> Result<(), String> {
+        self.reply(
+            id,
+            PromptKind::McpApproval,
+            PromptReply::McpApproval(decision),
+        )
+    }
+
     fn reply(&self, id: &str, kind: PromptKind, reply: PromptReply) -> Result<(), String> {
         let entry = {
             let mut state = self.shared.lock();
@@ -152,6 +162,7 @@ impl PromptBroker {
         sender.send(PromptOutcome::Answered(reply)).map_err(|_| {
             match kind {
                 PromptKind::HostKey => "Host key prompt receiver is gone",
+                PromptKind::McpApproval => "The MCP approval prompt receiver is gone",
                 _ => "Authentication prompt receiver is gone",
             }
             .to_string()

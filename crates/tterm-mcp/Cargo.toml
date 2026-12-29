@@ -1,0 +1,24 @@
+[package]
+name = "tterm-mcp"
+version = "0.1.0"
+edition = "2024"
+description = "In-house MCP protocol server and tool registry"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+tterm-core = { path = "../tterm-core" }
+tterm-platform = { path = "../tterm-platform" }
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "sync", "time", "rt", "macros"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

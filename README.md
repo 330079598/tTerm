@@ -244,6 +244,7 @@ Running several agents at once? tTerm shows which one is busy and which one is w
 - Scheduled local backups (daily or weekly) with a retention limit. These never contain passwords.
 - **WebDAV remote backup**: upload encrypted backups to a WebDAV service (Nextcloud, Synology, AList, Jianguoyun, ...) and restore them on any device
 - **Multi-device sync**: devices that share a WebDAV folder merge each other's changes to connections, passwords, commands, known hosts, settings, and themes automatically. The sync file is encrypted before upload, and you choose what is synced.
+- **AI access (MCP)**: let local AI agents connect while tTerm is running and use only the hosts and capabilities you grant. Saved credentials stay inside tTerm, and every call follows per-host access levels, approval prompts and a local audit log. See [docs/mcp.md](./docs/mcp.md).
 
 </details>
 

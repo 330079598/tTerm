@@ -15,6 +15,10 @@ mod config_state;
 pub(crate) mod frontend_state;
 pub mod locale;
 pub mod logs_panel;
+/// The GPUI MCP backend, tab snapshot pump and endpoint startup.
+pub(crate) mod mcp;
+/// `--mcp` helper detection and path resolution before the app starts.
+pub mod mcp_cli;
 pub mod server_monitor;
 pub mod settings;
 pub mod sftp_drawer;

@@ -72,6 +72,20 @@ fn ssh_endpoint(username: Option<&str>, host: Option<&str>, port: Option<u16>) -
     endpoint
 }
 
+/// One saved SSH host with the group id needed for MCP grant inheritance.
+///
+/// The record carries display metadata only and never loads or projects
+/// passwords, key passphrases or sudo secrets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpHostRecord {
+    /// The safe outward summary of the saved host.
+    pub summary: SavedSshProfileSummary,
+    /// The id of the group the host is filed in, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+}
+
 /// A confirmed saved profile together with the tab and connection to open.
 #[derive(Debug, Clone)]
 pub struct SavedSshLaunch {
@@ -100,6 +114,13 @@ pub fn load_saved_ssh_profile_summaries() -> Result<Vec<SavedSshProfileSummary>,
     crate::db::read(list_saved_ssh_profile_summaries)
 }
 
+/// Reads every saved SSH host with its group id for MCP policy evaluation.
+///
+/// This mirrors the safe summary projection and never selects credentials.
+pub fn load_mcp_host_records() -> Result<Vec<McpHostRecord>, String> {
+    crate::db::read(list_mcp_host_records)
+}
+
 /// Projects only the display fields of SSH profiles, in their saved order.
 ///
 /// The query keeps the rest of each JSON document, including secrets and
@@ -108,6 +129,21 @@ pub fn load_saved_ssh_profile_summaries() -> Result<Vec<SavedSshProfileSummary>,
 pub fn list_saved_ssh_profile_summaries(
     connection: &Connection,
 ) -> Result<Vec<SavedSshProfileSummary>, String> {
+    ssh_profile_rows(connection).map(|rows| rows.into_iter().map(|(summary, _)| summary).collect())
+}
+
+/// Projects every SSH host together with its group id for MCP policy.
+pub fn list_mcp_host_records(connection: &Connection) -> Result<Vec<McpHostRecord>, String> {
+    ssh_profile_rows(connection).map(|rows| {
+        rows.into_iter()
+            .map(|(summary, group_id)| McpHostRecord { summary, group_id })
+            .collect()
+    })
+}
+
+fn ssh_profile_rows(
+    connection: &Connection,
+) -> Result<Vec<(SavedSshProfileSummary, Option<String>)>, String> {
     let paths = group_paths(&list_groups(connection)?);
     let mut statement = connection
         .prepare(
@@ -130,20 +166,25 @@ pub fn list_saved_ssh_profile_summaries(
             let port = row
                 .get::<_, Option<i64>>(4)?
                 .and_then(|port| u16::try_from(port).ok());
-            let group_path = row
+            let group_id = row
                 .get::<_, Option<String>>(5)?
-                .and_then(|id| paths.get(id.trim()).cloned());
-            Ok(SavedSshProfileSummary {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                username: row.get(2)?,
-                host: row.get(3)?,
-                port,
-                group_path,
-                auth_method: row.get(6)?,
-                use_jump_host: stored_bool(row.get(7)?),
-                jump_hosts: jump_host_labels(row.get(8)?),
-            })
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty());
+            let group_path = group_id.as_deref().and_then(|id| paths.get(id).cloned());
+            Ok((
+                SavedSshProfileSummary {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    username: row.get(2)?,
+                    host: row.get(3)?,
+                    port,
+                    group_path,
+                    auth_method: row.get(6)?,
+                    use_jump_host: stored_bool(row.get(7)?),
+                    jump_hosts: jump_host_labels(row.get(8)?),
+                },
+                group_id,
+            ))
         })
         .map_err(sql_error("Failed to read saved SSH profiles"))?;
     rows.collect::<Result<Vec<_>, _>>()

@@ -1,0 +1,389 @@
+//! MCP domain types, authorization, outward host views and credential
+//! redaction.
+//!
+//! Everything here is independent of the window, the transport and the
+//! credential vault. The policy decision is pure so every combination can be
+//! tested without starting the application.
+
+pub mod audit;
+pub mod grants;
+pub mod host_view;
+pub mod policy;
+pub mod redact;
+#[cfg(test)]
+mod tests;
+
+use serde::{Deserialize, Serialize};
+
+/// The `list_hosts` tool name.
+pub const TOOL_LIST_HOSTS: &str = "list_hosts";
+/// The `get_host` tool name.
+pub const TOOL_GET_HOST: &str = "get_host";
+/// The `run_command` tool name.
+pub const TOOL_RUN_COMMAND: &str = "run_command";
+/// The `list_sessions` tool name.
+pub const TOOL_LIST_SESSIONS: &str = "list_sessions";
+/// The `read_session` tool name.
+pub const TOOL_READ_SESSION: &str = "read_session";
+/// The `sftp_list` tool name.
+pub const TOOL_SFTP_LIST: &str = "sftp_list";
+/// The `sftp_stat` tool name.
+pub const TOOL_SFTP_STAT: &str = "sftp_stat";
+/// The `sftp_read` tool name.
+pub const TOOL_SFTP_READ: &str = "sftp_read";
+/// The `host_metrics` tool name.
+pub const TOOL_HOST_METRICS: &str = "host_metrics";
+/// The `list_tunnels` tool name.
+pub const TOOL_LIST_TUNNELS: &str = "list_tunnels";
+/// The `current_context` tool name.
+pub const TOOL_CURRENT_CONTEXT: &str = "current_context";
+
+/// Every phase 1 tool name, in the order the design lists them.
+pub const PHASE1_TOOL_NAMES: [&str; 11] = [
+    TOOL_LIST_HOSTS,
+    TOOL_GET_HOST,
+    TOOL_RUN_COMMAND,
+    TOOL_LIST_SESSIONS,
+    TOOL_READ_SESSION,
+    TOOL_SFTP_LIST,
+    TOOL_SFTP_STAT,
+    TOOL_SFTP_READ,
+    TOOL_HOST_METRICS,
+    TOOL_LIST_TUNNELS,
+    TOOL_CURRENT_CONTEXT,
+];
+
+/// The MCP access level of a host or group.
+///
+/// The declaration order is the permission order: `Hidden` is the most
+/// restrictive and `FullyTrusted` the most permissive, so the effective
+/// permission of several caps is their minimum.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum McpAccessLevel {
+    /// Not listed and every tool class is denied.
+    #[default]
+    Hidden,
+    /// Inventory and read-only tools only; session reads confirm.
+    ReadOnly,
+    /// Mutating operations require per-call approval.
+    Confirm,
+    /// Commands run without approval; writes and session access confirm.
+    Trusted,
+    /// Commands and file writes run without approval; sessions still confirm.
+    FullyTrusted,
+}
+
+impl McpAccessLevel {
+    /// A stable lowercase label for diagnostics and configuration logs.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hidden => "hidden",
+            Self::ReadOnly => "readOnly",
+            Self::Confirm => "confirm",
+            Self::Trusted => "trusted",
+            Self::FullyTrusted => "fullyTrusted",
+        }
+    }
+
+    /// Whether the level hides the host from the agent completely.
+    pub fn is_hidden(self) -> bool {
+        self == Self::Hidden
+    }
+
+    /// The stricter of two access levels.
+    pub fn capped_at(self, ceiling: Self) -> Self {
+        self.min(ceiling)
+    }
+}
+
+/// The authorization class of a tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolClass {
+    /// Reads local application data only, without a remote connection.
+    #[default]
+    Inventory,
+    /// Connects to the remote in a read-only way.
+    Read,
+    /// Runs arbitrary remote commands.
+    Exec,
+    /// Modifies remote files or local state.
+    Write,
+    /// Reads text from tabs the user is working in.
+    SessionRead,
+    /// Injects live input into tabs the user is working in.
+    SessionWrite,
+    /// Hands a target or draft to the desktop UI for the human to act on.
+    UiHandoff,
+}
+
+impl ToolClass {
+    /// A short label used in approval text and error messages.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Inventory => "inventory",
+            Self::Read => "read",
+            Self::Exec => "command execution",
+            Self::Write => "write",
+            Self::SessionRead => "session read",
+            Self::SessionWrite => "session write",
+            Self::UiHandoff => "UI handoff",
+        }
+    }
+
+    /// Whether the user may temporarily allow this class after an approval.
+    ///
+    /// `SessionWrite` is deliberately never eligible: typing into a live tab
+    /// can land in a password prompt or an interactive program, so every call
+    /// needs its own approval.
+    pub fn temporary_grant_eligible(self) -> bool {
+        matches!(self, Self::Exec | Self::Write | Self::SessionRead)
+    }
+}
+
+/// The grant of one host, including its production guard.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostGrant {
+    /// The access level the user gave this host directly.
+    #[serde(default)]
+    pub access: McpAccessLevel,
+    /// Whether the host is guarded as production and capped at `Confirm`.
+    #[serde(default)]
+    pub protected: bool,
+}
+
+impl HostGrant {
+    /// A grant with the given access level and no production guard.
+    pub fn new(access: McpAccessLevel) -> Self {
+        Self {
+            access,
+            protected: false,
+        }
+    }
+
+    /// A grant that is also guarded as a production host.
+    pub fn protected(access: McpAccessLevel) -> Self {
+        Self {
+            access,
+            protected: true,
+        }
+    }
+}
+
+/// Global capability-domain toggles from the MCP settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilityToggles {
+    /// Whether remote command execution is available.
+    #[serde(default = "enabled_by_default")]
+    pub exec: bool,
+    /// Whether SFTP tools are available.
+    #[serde(default = "enabled_by_default")]
+    pub sftp: bool,
+    /// Whether session listing and reading tools are available.
+    #[serde(default = "enabled_by_default")]
+    pub sessions: bool,
+    /// Whether tunnel tools are available.
+    #[serde(default = "enabled_by_default")]
+    pub tunnels: bool,
+    /// Whether UI handoff tools are available.
+    #[serde(default = "enabled_by_default")]
+    pub ui_handoff: bool,
+    /// Whether MCP sudo elevation is enabled globally; off by default.
+    #[serde(default)]
+    pub sudo: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+impl Default for CapabilityToggles {
+    fn default() -> Self {
+        Self {
+            exec: true,
+            sftp: true,
+            sessions: true,
+            tunnels: true,
+            ui_handoff: true,
+            sudo: false,
+        }
+    }
+}
+
+impl CapabilityToggles {
+    /// Whether a known tool name is allowed by the domain toggles.
+    ///
+    /// Unknown tools are not restricted here; their class still goes through
+    /// the capability check in the policy decision.
+    pub fn allows_tool(&self, tool_name: &str) -> bool {
+        match tool_name {
+            "run_command" | "start_job" | "get_job" | "cancel_job" | "run_snippet" => self.exec,
+            "sftp_list" | "sftp_stat" | "sftp_read" | "sftp_write" | "sftp_mkdir"
+            | "sftp_remove" | "sftp_rename" | "sftp_download" | "sftp_upload" => self.sftp,
+            "list_sessions" | "read_session" | "send_to_session" => self.sessions,
+            "list_tunnels" | "start_tunnel" | "stop_tunnel" => self.tunnels,
+            "stage_command" | "open_sftp_path" | "focus_session" | "open_monitor"
+            | "open_session" => self.ui_handoff,
+            _ => true,
+        }
+    }
+
+    /// Whether a tool class is allowed when no tool name is known.
+    pub fn allows_class(&self, tool_class: ToolClass) -> bool {
+        match tool_class {
+            ToolClass::Inventory | ToolClass::Read => true,
+            ToolClass::Exec => self.exec,
+            ToolClass::Write => self.sftp && self.tunnels,
+            ToolClass::SessionRead | ToolClass::SessionWrite => self.sessions,
+            ToolClass::UiHandoff => self.ui_handoff,
+        }
+    }
+}
+
+/// Client-side restrictions sent by a bridge during the handshake.
+///
+/// Narrowing can only tighten access, never widen it past the host grant or
+/// the global ceiling.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientNarrowing {
+    /// The highest access level this connection may use.
+    #[serde(default, alias = "maxAccess", skip_serializing_if = "Option::is_none")]
+    pub max_access: Option<McpAccessLevel>,
+    /// When non-empty, only hosts in these group paths are reachable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+}
+
+/// A time-bounded approval for one host and one tool class.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemporaryGrant {
+    /// The host id the grant applies to.
+    pub host_id: String,
+    /// The tool class the user approved.
+    pub tool_class: ToolClass,
+    /// Unix time in seconds after which the grant stops being active.
+    pub expires_at_secs: u64,
+}
+
+impl TemporaryGrant {
+    /// Builds a temporary grant, refusing classes that are never eligible.
+    pub fn new(
+        host_id: impl Into<String>,
+        tool_class: ToolClass,
+        now_secs: u64,
+        duration_secs: u64,
+    ) -> Result<Self, String> {
+        if !tool_class.temporary_grant_eligible() {
+            return Err(format!(
+                "Temporary grants are not allowed for the {} tool class.",
+                tool_class.label()
+            ));
+        }
+        if duration_secs == 0 {
+            return Err("A temporary grant must last at least one second.".to_string());
+        }
+        Ok(Self {
+            host_id: host_id.into(),
+            tool_class,
+            expires_at_secs: now_secs.saturating_add(duration_secs),
+        })
+    }
+
+    /// Whether this grant still applies at the given time.
+    pub fn is_active(&self, host_id: Option<&str>, tool_class: ToolClass, now_secs: u64) -> bool {
+        host_id == Some(self.host_id.as_str())
+            && self.tool_class == tool_class
+            && now_secs < self.expires_at_secs
+    }
+}
+
+/// What the user chose in the approval dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "decision", rename_all = "camelCase")]
+pub enum ApprovalDecision {
+    /// Refuse the call.
+    Deny,
+    /// Allow only this one call.
+    AllowOnce,
+    /// Allow this tool class on this host for a limited time.
+    AllowTemporary {
+        /// How long the temporary grant lasts, in seconds.
+        duration_secs: u64,
+    },
+}
+
+/// The policy engine's answer for one tool call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PolicyDecision {
+    /// The call may run without asking the user.
+    Allow,
+    /// The call is refused; the string explains why and is shown to the agent.
+    Deny(String),
+    /// The call needs the user's approval in the application UI.
+    Confirm(ConfirmSpec),
+}
+
+/// Details the approval dialog and audit log need for a confirmation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfirmSpec {
+    /// The class of the tool being confirmed.
+    pub tool_class: ToolClass,
+    /// The host the call targets, when it targets one.
+    pub host_id: Option<String>,
+    /// Whether the host or one of its groups is guarded as production.
+    pub protected: bool,
+    /// Whether the user may offer a temporary grant for this call.
+    pub temporary_grant_eligible: bool,
+    /// A short explanation of why approval is needed.
+    pub reason: String,
+}
+
+/// Everything the pure authorization decision depends on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyInput {
+    /// Whether the MCP master switch is on.
+    pub enabled: bool,
+    /// The id of the host being accessed, used to match temporary grants.
+    pub host_id: Option<String>,
+    /// The normalized or stored group path of the host, used by group narrowing.
+    pub host_group_path: Option<String>,
+    /// The host's own grant and production guard.
+    pub host_grant: HostGrant,
+    /// The class of the tool being called.
+    pub tool_class: ToolClass,
+    /// The concrete tool name, used for capability-domain toggles when known.
+    pub tool_name: Option<String>,
+    /// The highest access level any host may have.
+    pub global_ceiling: McpAccessLevel,
+    /// Bridge-supplied narrowing for this connection.
+    pub client_narrowing: ClientNarrowing,
+    /// Global capability-domain toggles.
+    pub capabilities: CapabilityToggles,
+    /// Temporary grants active for this connection.
+    pub temporary_grants: Vec<TemporaryGrant>,
+    /// The current time in unix seconds.
+    pub now_secs: u64,
+}
+
+impl Default for PolicyInput {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host_id: None,
+            host_group_path: None,
+            host_grant: HostGrant::default(),
+            tool_class: ToolClass::default(),
+            tool_name: None,
+            global_ceiling: McpAccessLevel::FullyTrusted,
+            client_narrowing: ClientNarrowing::default(),
+            capabilities: CapabilityToggles::default(),
+            temporary_grants: Vec::new(),
+            now_secs: 0,
+        }
+    }
+}

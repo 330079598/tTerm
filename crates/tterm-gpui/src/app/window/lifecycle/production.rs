@@ -300,6 +300,12 @@ fn run_application(cx: &mut App, launch: WindowLaunch) {
                 }
                 #[cfg(target_os = "macos")]
                 macos_menu::install(cx, prototype.clone(), menu_app_name);
+                crate::app::window::mcp_read::start_mcp(
+                    cx,
+                    handle,
+                    prototype.clone(),
+                    Arc::clone(&services),
+                );
                 #[cfg(all(feature = "automation", debug_assertions))]
                 crate::app::automation::start(handle, prototype, cx);
             }

@@ -34,6 +34,7 @@ tree-sitter-ini = "=1.4.0"
 tree-sitter-nginx = "=1.0.1"
 tree-sitter-properties = "=0.3.0"
 tterm-core = { path = "../tterm-core" }
+tterm-mcp = { path = "../tterm-mcp" }
 tterm-platform = { path = "../tterm-platform" }
 tterm-ui = { path = "../tterm-ui" }
 chrono = { workspace = true, features = ["clock"] }

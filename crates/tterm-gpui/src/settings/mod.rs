@@ -10,6 +10,7 @@ pub(crate) mod general;
 pub(crate) mod highlight;
 pub(crate) mod keymap;
 pub(crate) mod local_shells;
+pub(crate) mod mcp;
 pub mod notification;
 pub(crate) mod pane_appearance;
 pub(crate) mod profile_groups;

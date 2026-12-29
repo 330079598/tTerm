@@ -9583,6 +9583,7 @@ dependencies = [
  "tree-sitter-nginx",
  "tree-sitter-properties",
  "tterm-core",
+ "tterm-mcp",
  "tterm-platform",
  "tterm-terminal",
  "tterm-terminal-view",
@@ -9590,6 +9591,19 @@ dependencies = [
  "uuid",
  "windows 0.62.2",
  "zeroize",
+]
+
+[[package]]
+name = "tterm-mcp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tterm-core",
+ "tterm-platform",
 ]
 
 [[package]]

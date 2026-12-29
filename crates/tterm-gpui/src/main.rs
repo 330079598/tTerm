@@ -30,5 +30,10 @@ fn main() {
     if let Some(code) = tterm_core::agents::integration::cli_report::run_helper_if_requested() {
         std::process::exit(code);
     }
+    // An agent starts this executable as its MCP stdio bridge, so it must
+    // answer before any window, database or single-instance lock exists.
+    if let Some(code) = tterm_gpui::mcp_cli::run_helper_if_requested() {
+        std::process::exit(code);
+    }
     tterm_gpui::app::run();
 }

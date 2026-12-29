@@ -39,6 +39,9 @@ impl SettingsPage {
         if self.active_tab == SettingsTab::Security && self.dismiss_security_dialog(window, cx) {
             return true;
         }
+        if self.active_tab == SettingsTab::Mcp && self.dismiss_mcp_dialog(cx) {
+            return true;
+        }
         if self.active_tab == SettingsTab::Proxies && self.dismiss_proxies_dialog(window, cx) {
             return true;
         }

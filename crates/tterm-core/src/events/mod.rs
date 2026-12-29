@@ -2,6 +2,7 @@
 
 pub mod background;
 pub mod launch_dir;
+pub mod mcp;
 pub mod notification;
 pub mod proxy;
 pub mod serial;
@@ -28,6 +29,8 @@ use zmodem::ZmodemEvent;
 pub enum AppEvent {
     /// Local proxy execution approval.
     Proxy(proxy::ProxyEvent),
+    /// MCP tool-call approval requests.
+    Mcp(mcp::McpEvent),
     /// Tunnel state and traffic changed.
     Tunnel(TunnelEvent),
     /// Directories queued for the frontend to open.
@@ -87,6 +90,7 @@ impl AppEvent {
     pub fn target(&self) -> EventTarget {
         match self {
             Self::Proxy(event) => event.target(),
+            Self::Mcp(event) => event.target(),
             Self::Tunnel(event) => event.target(),
             Self::LaunchDir(event) => event.target(),
             Self::Notification(event) => event.target(),
@@ -104,6 +108,7 @@ impl AppEvent {
     pub fn name(&self) -> EventName {
         match self {
             Self::Proxy(event) => event.name(),
+            Self::Mcp(event) => event.name(),
             Self::Tunnel(event) => event.name(),
             Self::LaunchDir(event) => event.name(),
             Self::Notification(event) => event.name(),

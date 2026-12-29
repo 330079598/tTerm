@@ -1,0 +1,179 @@
+//! MCP settings, grants and outward host visibility.
+//!
+//! The catalog is loaded once per backend call so policy changes take effect
+//! without restarting the endpoint. Everything below the loader is pure so
+//! host visibility and policy input can be tested without a window or vault.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use tterm_core::config::mcp_file::{
+    McpCapabilities, McpGrants, McpSettings, load_mcp_grants_in, load_mcp_settings_in,
+};
+use tterm_core::db;
+use tterm_core::mcp::CapabilityToggles;
+use tterm_core::mcp::grants::resolve_host_grant;
+use tterm_core::mcp::host_view::{
+    HostMetadata, HostSummary, HostViewOptions, filter_hosts, host_summary,
+};
+use tterm_core::profiles::groups::list_groups;
+use tterm_core::profiles::launch::{McpHostRecord, load_mcp_host_records};
+use tterm_core::profiles::types::ProfileGroup;
+
+use tterm_mcp::backend::{ConnectionInfo, ToolsContext};
+use tterm_mcp::tools::hosts::{
+    HostDetail, ListHostsRequest, ListHostsResult, duplicate_host_message, unavailable_host_message,
+};
+
+/// The MCP configuration loaded from disk and the profile database.
+pub(crate) struct Catalog {
+    /// The local MCP settings.
+    pub settings: McpSettings,
+    /// The local MCP grants.
+    pub grants: McpGrants,
+    /// Safe summaries of every saved SSH host.
+    pub hosts: Vec<McpHostRecord>,
+    /// The profile group tree used for grant inheritance.
+    pub groups: Vec<ProfileGroup>,
+}
+
+/// Loads settings, grants, hosts and groups on a blocking worker thread.
+pub(crate) fn load_catalog_blocking(config_dir: &Path) -> Result<Catalog, String> {
+    let settings = load_mcp_settings_in(config_dir)?;
+    let grants = load_mcp_grants_in(config_dir)?;
+    let hosts = load_mcp_host_records()?;
+    let groups = db::read(list_groups)?;
+    Ok(Catalog {
+        settings,
+        grants,
+        hosts,
+        groups,
+    })
+}
+
+/// Maps configured capability toggles to the policy shape.
+pub(crate) fn map_capabilities(capabilities: &McpCapabilities) -> CapabilityToggles {
+    CapabilityToggles {
+        exec: capabilities.exec,
+        sftp: capabilities.sftp,
+        sessions: capabilities.sessions,
+        tunnels: capabilities.tunnels,
+        ui_handoff: capabilities.ui_handoff,
+        sudo: capabilities.sudo,
+    }
+}
+
+fn view_options(catalog: &Catalog, connection: &ConnectionInfo) -> HostViewOptions {
+    HostViewOptions {
+        capabilities: map_capabilities(&catalog.settings.capabilities),
+        global_ceiling: catalog.settings.access_ceiling,
+        client_narrowing: connection.narrowing.clone().unwrap_or_default(),
+        expose_addresses: catalog.settings.expose_addresses,
+    }
+}
+
+/// The hosts visible to this connection, with hidden and out-of-group hosts
+/// filtered out before any caller can see them.
+pub(crate) fn visible_hosts(catalog: &Catalog, connection: &ConnectionInfo) -> Vec<HostSummary> {
+    let options = view_options(catalog, connection);
+    catalog
+        .hosts
+        .iter()
+        .filter_map(|record| {
+            let grant = resolve_host_grant(
+                &record.summary.id,
+                record.group_id.as_deref(),
+                &catalog.groups,
+                &catalog.grants,
+                catalog.settings.default_access,
+            );
+            host_summary(&record.summary, &grant, &HostMetadata::default(), &options)
+        })
+        .collect()
+}
+
+/// The ids of every host visible to this connection.
+pub(crate) fn visible_host_ids(catalog: &Catalog, connection: &ConnectionInfo) -> HashSet<String> {
+    visible_hosts(catalog, connection)
+        .into_iter()
+        .map(|host| host.id)
+        .collect()
+}
+
+/// Builds the safe detail view for one visible host summary.
+fn host_detail(summary: HostSummary) -> HostDetail {
+    HostDetail {
+        summary,
+        last_connected_at: None,
+        monitoring_available: true,
+    }
+}
+
+/// Filters and paginates the granted hosts for `list_hosts`.
+pub(crate) fn list_hosts_result(
+    catalog: &Catalog,
+    connection: &ConnectionInfo,
+    request: &ListHostsRequest,
+) -> Result<ListHostsResult, String> {
+    let hosts = visible_hosts(catalog, connection);
+    let filtered = filter_hosts(&hosts, request.query.as_deref(), request.group.as_deref());
+    let start = match request.cursor.as_deref() {
+        None => 0,
+        Some(cursor) => cursor
+            .parse::<usize>()
+            .map_err(|_| "The cursor is not valid.".to_string())?,
+    };
+    let total = filtered.len();
+    let start = start.min(total);
+    let limit = request.limit.max(1) as usize;
+    let page: Vec<HostSummary> = filtered.into_iter().skip(start).take(limit).collect();
+    let next = start + page.len();
+    let next_cursor = (next < total).then(|| next.to_string());
+    Ok(ListHostsResult {
+        hosts: page,
+        next_cursor,
+    })
+}
+
+/// Resolves one visible host by exact id first and then by unique name.
+pub(crate) fn get_host_result(
+    catalog: &Catalog,
+    connection: &ConnectionInfo,
+    selector: &str,
+) -> Result<HostDetail, String> {
+    let hosts = visible_hosts(catalog, connection);
+    if let Some(summary) = hosts.iter().find(|host| host.id == selector) {
+        return Ok(host_detail(summary.clone()));
+    }
+    let matches: Vec<HostDetail> = hosts
+        .iter()
+        .filter(|host| host.name == selector)
+        .cloned()
+        .map(host_detail)
+        .collect();
+    match matches.len() {
+        0 => Err(unavailable_host_message(selector)),
+        1 => matches
+            .into_iter()
+            .next()
+            .ok_or_else(|| unavailable_host_message(selector)),
+        _ => Err(duplicate_host_message(selector, &matches)),
+    }
+}
+
+/// Builds the dynamic `tools/list` context for this connection.
+pub(crate) fn tools_context(catalog: &Catalog, connection: &ConnectionInfo) -> ToolsContext {
+    let capabilities = map_capabilities(&catalog.settings.capabilities);
+    let mut allowed_host_tools = Vec::new();
+    for host in visible_hosts(catalog, connection) {
+        for tool in host.allowed_tools {
+            if !allowed_host_tools.contains(&tool) {
+                allowed_host_tools.push(tool);
+            }
+        }
+    }
+    ToolsContext {
+        capabilities,
+        allowed_host_tools,
+    }
+}

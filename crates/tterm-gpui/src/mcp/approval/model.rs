@@ -1,0 +1,47 @@
+//! Pure text helpers for the approval dialog and its notification.
+
+use tterm_core::events::mcp::McpApprovalRequest;
+use tterm_core::i18n::keys;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_core::mcp::ToolClass;
+
+use crate::locale::Locale;
+
+/// Builds the plain-language action line for one approval request.
+pub(crate) fn action_summary(locale: &Locale, prompt: &McpApprovalRequest) -> String {
+    let local = translate(
+        locale,
+        TranslationRequest::new(keys::mcp::APPROVAL_LOCAL_TARGET),
+    );
+    let target = prompt
+        .host_name
+        .clone()
+        .or_else(|| prompt.host_id.clone())
+        .unwrap_or(local);
+    let target = super::escape::visible_text(&target);
+    let arguments = [("target", ArgumentValue::Text(&target))];
+    translate(
+        locale,
+        TranslationRequest::new(action_key(prompt.tool_class)).arguments(&arguments),
+    )
+}
+
+fn action_key(tool_class: ToolClass) -> TranslationKey {
+    match tool_class {
+        ToolClass::Exec => keys::mcp::APPROVAL_ACTION_EXEC,
+        ToolClass::Write => keys::mcp::APPROVAL_ACTION_WRITE,
+        ToolClass::SessionRead => keys::mcp::APPROVAL_ACTION_SESSION_READ,
+        ToolClass::SessionWrite => keys::mcp::APPROVAL_ACTION_SESSION_WRITE,
+        ToolClass::Read => keys::mcp::APPROVAL_ACTION_READ,
+        ToolClass::Inventory => keys::mcp::APPROVAL_ACTION_INVENTORY,
+        ToolClass::UiHandoff => keys::mcp::APPROVAL_ACTION_GENERIC,
+    }
+}
+
+/// Translates one request with the fallback used by the window's dialogs.
+pub(crate) fn translate(locale: &Locale, request: TranslationRequest<'_>) -> String {
+    locale.translate(request).unwrap_or_else(|error| {
+        eprintln!("tterm-gpui: failed to translate an MCP approval label: {error}");
+        request.key.as_str().to_string()
+    })
+}

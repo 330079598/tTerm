@@ -9,6 +9,7 @@ pub mod proxy;
 mod state;
 
 use crate::events::AppEvent;
+use crate::mcp::ApprovalDecision;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -24,6 +25,7 @@ pub enum PromptKind {
     HostKey,
     Auth,
     ProxyCommand,
+    McpApproval,
 }
 
 /// The terminal generation that owns an operation, when one exists.
@@ -83,6 +85,7 @@ pub enum PromptReply {
     HostKey(bool),
     Auth(Option<Vec<String>>),
     ProxyCommand(bool),
+    McpApproval(ApprovalDecision),
 }
 
 /// User cancellation (`Auth(None)`) is separate from a closed operation.

@@ -1,0 +1,195 @@
+//! The AI access (MCP) settings page: master switch, endpoint status, copy
+//! configuration, default policy and per-host or per-group grants.
+//!
+//! File reads, file writes and endpoint start or stop run off the UI thread.
+//! The page keeps the last error for each operation so the view can say what
+//! to fix, and reloads the next MCP call automatically because the backend
+//! rereads `mcp.json` and `mcp-grants.json` on every call.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Subscription, Window};
+use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_core::services::AppServices;
+use tterm_ui::tokens::theme::Theme;
+use tterm_ui::tokens::ui_scale::UiTypography;
+
+use crate::config_state::ConfigState;
+use crate::locale::Locale;
+
+mod audit_view;
+mod grants_view;
+mod ids;
+pub(crate) mod operations;
+mod policy_view;
+mod risk_view;
+mod state;
+mod view;
+
+pub(crate) use ids::*;
+
+use self::state::{AuditInputs, McpSettingState, TimeoutInput};
+
+/// The saved MCP settings, grants, hosts and endpoint status.
+pub(crate) struct McpSetting {
+    config_dir: PathBuf,
+    download_dir: PathBuf,
+    config: Entity<ConfigState>,
+    locale: Entity<Locale>,
+    theme: Theme,
+    state: McpSettingState,
+    timeout: Option<TimeoutInput>,
+    audit_inputs: Option<AuditInputs>,
+    input_events: Vec<Subscription>,
+    focus: FocusHandle,
+    open: bool,
+    generation: u64,
+    _locale_observer: Option<Subscription>,
+}
+
+impl McpSetting {
+    pub(crate) fn new(
+        services: Arc<AppServices>,
+        config: Entity<ConfigState>,
+        locale: Entity<Locale>,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let observer = cx.observe(&locale, |_, _, cx| cx.notify());
+        let config_dir = services.shared.paths.config_dir.clone();
+        let download_dir = services
+            .shared
+            .paths
+            .download_dir
+            .clone()
+            .unwrap_or_else(|| services.shared.paths.data_dir.clone());
+        Self {
+            config_dir,
+            download_dir,
+            config,
+            locale,
+            theme,
+            state: McpSettingState::default(),
+            timeout: None,
+            audit_inputs: None,
+            input_events: Vec::new(),
+            focus: cx.focus_handle(),
+            open: false,
+            generation: 0,
+            _locale_observer: Some(observer),
+        }
+    }
+
+    pub(crate) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        cx.notify();
+    }
+
+    /// Shows the page for this settings visit and reads everything again.
+    pub(crate) fn open_page(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.open {
+            self.refresh_status(cx);
+            return;
+        }
+        self.open = true;
+        self.generation = self.generation.wrapping_add(1);
+        self.state = McpSettingState::default();
+        self.timeout = None;
+        self.audit_inputs = None;
+        self.input_events.clear();
+        self.refresh_status(cx);
+        self.load(cx);
+        self.load_audit(cx);
+        cx.notify();
+    }
+
+    /// Whether the route may close without dropping a pending write.
+    pub(crate) fn can_close(&self) -> bool {
+        !self.state.saving
+    }
+
+    /// Hides the page once no write is running.
+    pub(crate) fn close_page(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.open {
+            return true;
+        }
+        if !self.can_close() {
+            return false;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.state = McpSettingState::default();
+        self.timeout = None;
+        self.audit_inputs = None;
+        self.input_events.clear();
+        self.open = false;
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        view::render(self, window, cx)
+    }
+
+    /// The risk confirmation modal above the page, while it is waiting.
+    pub(crate) fn dialog(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.state.confirm_risk {
+            return None;
+        }
+        Some(risk_view::render(self, window, cx))
+    }
+
+    /// Dismisses the risk confirmation for Escape. Returns whether it was open.
+    pub(crate) fn dismiss_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.state.confirm_risk {
+            return false;
+        }
+        self.cancel_risk(cx);
+        true
+    }
+
+    pub(crate) fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+    }
+
+    /// The interface scale the page follows, from the saved configuration.
+    pub(crate) fn typography(&self, cx: &App) -> UiTypography {
+        UiTypography::for_scale(self.config.read(cx).config().ui_scale_percent)
+    }
+
+    pub(crate) fn text(&self, cx: &App, key: TranslationKey) -> String {
+        self.locale.read(cx).text(key).unwrap_or_else(|error| {
+            eprintln!("tterm-gpui: failed to translate an MCP label: {error}");
+            key.as_str().to_string()
+        })
+    }
+
+    pub(crate) fn text_argument(
+        &self,
+        cx: &App,
+        key: TranslationKey,
+        name: &'static str,
+        value: ArgumentValue<'_>,
+    ) -> String {
+        let arguments = [(name, value)];
+        self.translated(cx, TranslationRequest::new(key).arguments(&arguments))
+    }
+
+    pub(crate) fn translated(&self, cx: &App, request: TranslationRequest<'_>) -> String {
+        self.locale
+            .read(cx)
+            .translate(request)
+            .unwrap_or_else(|error| {
+                eprintln!("tterm-gpui: failed to translate an MCP message: {error}");
+                request.key.as_str().to_string()
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> &McpSettingState {
+        &self.state
+    }
+}

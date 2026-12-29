@@ -101,6 +101,7 @@ fn every_gpui_key_exists_in_both_languages() {
         .chain(keys::keymap::ALL)
         .chain(keys::log_library::ALL)
         .chain(keys::logging_settings::ALL)
+        .chain(keys::mcp::ALL)
         .chain(keys::notifications::ALL)
         .chain(keys::profile_groups::ALL)
         .chain(keys::proxies::ALL)

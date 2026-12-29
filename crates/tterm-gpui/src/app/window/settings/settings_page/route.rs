@@ -283,6 +283,9 @@ impl SettingsPage {
         if self.active_tab == SettingsTab::Security {
             self.open_security(window, cx);
         }
+        if self.active_tab == SettingsTab::Mcp {
+            self.open_mcp(window, cx);
+        }
         self.page_saving = false;
         self.page_saved = false;
         self.page_error = None;
@@ -328,6 +331,7 @@ impl SettingsPage {
             || !self.proxies_can_close(cx)
             || !self.data_migration_can_close(cx)
             || !self.security_can_close(cx)
+            || !self.mcp_can_close(cx)
         {
             return false;
         }
@@ -366,6 +370,7 @@ impl SettingsPage {
         let proxies_closed = self.close_proxies(window, cx);
         let data_migration_closed = self.close_data_migration(window, cx);
         let security_closed = self.close_security(window, cx);
+        let mcp_closed = self.close_mcp(window, cx);
         if !scrollback_closed
             || !font_closed
             || !theme_closed
@@ -385,6 +390,7 @@ impl SettingsPage {
             || !proxies_closed
             || !data_migration_closed
             || !security_closed
+            || !mcp_closed
         {
             return false;
         }

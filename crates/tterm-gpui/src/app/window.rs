@@ -8,6 +8,8 @@ mod agents;
 pub(in crate::app) mod chrome;
 pub(in crate::app) mod connections;
 pub(in crate::app) mod lifecycle;
+mod mcp_approval;
+mod mcp_read;
 mod notifications;
 mod remote;
 pub(in crate::app) mod session;
@@ -99,7 +101,7 @@ use session::launch::PrototypeStartup;
 use session::launch::startup_config;
 
 /// The root owns the session manager even when the initial tab fails to open.
-pub(super) struct Prototype {
+pub(crate) struct Prototype {
     /// The tab a shortcut flashed, and when, while the flash is still running.
     nudge: Option<(FrontTab, std::time::Instant)>,
     splits: split_state::SplitState,
@@ -126,6 +128,8 @@ pub(super) struct Prototype {
     background: background::BackgroundState,
     /// Proxy, host-key and authentication questions waiting for an answer.
     ssh_prompts: SshPromptState,
+    /// MCP tool-call approval requests waiting for the user.
+    mcp_approvals: crate::mcp::approval::McpApprovalState,
     /// The connection notices each tab's generation already announced.
     connection_notices: connections::connection_notices::ConnectionNotices,
     /// The tab whose jump-host route popover is open, if any.
@@ -322,6 +326,7 @@ impl Prototype {
             settings_open: false,
             background: background::BackgroundState::new(cx),
             ssh_prompts: SshPromptState::new(Arc::clone(&services.shared.prompts), cx),
+            mcp_approvals: crate::mcp::approval::McpApprovalState::new(cx),
             connection_notices: Default::default(),
             jump_route_popover_tab: None,
             pending_profile_opens: Default::default(),
@@ -407,6 +412,12 @@ impl Prototype {
                     // Proxy approval is global, so it is recorded before the
                     // window decides whether the event names a tab.
                     if prototype.ssh_prompts.record_proxy(&event) {
+                        cx.notify();
+                        return;
+                    }
+                    // MCP approvals are global too, so they are recorded before
+                    // the tab-scoped lookup can drop them.
+                    if prototype.record_mcp_approval(&event, window, cx) {
                         cx.notify();
                         return;
                     }

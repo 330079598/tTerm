@@ -14,6 +14,7 @@ mod general;
 mod keymap_and_highlight;
 mod layout;
 mod local_shells;
+mod mcp;
 mod notifications;
 mod page_save;
 mod profile_groups;

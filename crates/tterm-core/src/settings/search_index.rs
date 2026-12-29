@@ -34,7 +34,7 @@ pub struct SettingsPage {
 }
 
 /// The pages in sidebar order.
-pub const SETTINGS_PAGES: [SettingsPage; 14] = [
+pub const SETTINGS_PAGES: [SettingsPage; 15] = [
     SettingsPage {
         value: "profile-groups",
         label_key: "settings.profileGroups",
@@ -96,6 +96,11 @@ pub const SETTINGS_PAGES: [SettingsPage; 14] = [
         default_label: None,
     },
     SettingsPage {
+        value: "mcp",
+        label_key: "mcp.settings.sidebar",
+        default_label: None,
+    },
+    SettingsPage {
         value: "general",
         label_key: "settings.general",
         default_label: None,
@@ -117,7 +122,7 @@ pub struct SettingsPageIndex {
 }
 
 /// The setting entries for every page the sidebar lists.
-pub const SETTINGS_SEARCH_INDEX: [SettingsPageIndex; 14] = [
+pub const SETTINGS_SEARCH_INDEX: [SettingsPageIndex; 15] = [
     SettingsPageIndex {
         page: "profile-groups",
         entries: entries::PROFILE_GROUPS,
@@ -165,6 +170,10 @@ pub const SETTINGS_SEARCH_INDEX: [SettingsPageIndex; 14] = [
     SettingsPageIndex {
         page: "security",
         entries: entries::SECURITY,
+    },
+    SettingsPageIndex {
+        page: "mcp",
+        entries: entries::MCP,
     },
     SettingsPageIndex {
         page: "general",

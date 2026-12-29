@@ -343,6 +343,47 @@ async fn reply_and_cancel_have_exactly_one_winner() {
     empty(&broker);
 }
 
+#[tokio::test]
+async fn mcp_approval_can_be_answered_and_times_out_independently() {
+    use crate::mcp::ApprovalDecision;
+
+    let (broker, sink, owner) = setup();
+    let host = begin(&broker, &owner, PromptKind::HostKey, "same");
+    let approval = begin(&broker, &owner, PromptKind::McpApproval, "same");
+    broker
+        .reply_mcp_approval("same", ApprovalDecision::AllowOnce)
+        .unwrap();
+    assert_eq!(
+        approval.wait().await.unwrap(),
+        PromptOutcome::Answered(PromptReply::McpApproval(ApprovalDecision::AllowOnce))
+    );
+    broker.reply_host_key("same", true).unwrap();
+    assert_eq!(
+        host.wait().await.unwrap(),
+        PromptOutcome::Answered(PromptReply::HostKey(true))
+    );
+    assert_eq!(sink.events(), vec![event("same"), event("same")]);
+    empty(&broker);
+
+    let timeout = broker
+        .begin(
+            request(PromptKind::McpApproval, "late"),
+            PromptOptions {
+                owner,
+                timeout: Duration::ZERO,
+            },
+        )
+        .unwrap();
+    assert_eq!(timeout.wait().await.unwrap(), PromptOutcome::TimedOut);
+    assert!(
+        broker
+            .reply_mcp_approval("late", ApprovalDecision::Deny)
+            .is_err()
+    );
+    assert_eq!(sink.events().len(), 4);
+    empty(&broker);
+}
+
 mod cancellation;
 mod proxy_tests;
 mod sessions;

@@ -99,6 +99,7 @@ pub(super) fn expired_error(kind: PromptKind) -> String {
         PromptKind::HostKey => "Host key prompt expired",
         PromptKind::Auth => "Authentication prompt expired",
         PromptKind::ProxyCommand => "The proxy command question has expired.",
+        PromptKind::McpApproval => "The MCP approval request has expired.",
     }
     .to_string()
 }

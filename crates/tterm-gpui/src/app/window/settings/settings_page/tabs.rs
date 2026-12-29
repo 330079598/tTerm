@@ -4,15 +4,15 @@
 //! so a new page or section cannot leave them disagreeing.
 
 use tterm_ui::components::icons::{
-    BELL, FILE, FOLDER_TREE, HARD_DRIVE_DOWNLOAD, HIGHLIGHTER, INFO, KEYBOARD, NETWORK, PALETTE,
-    PLUG, REFRESH_CW, SHIELD, SQUARE_TERMINAL, TERMINAL,
+    BELL, BOT, FILE, FOLDER_TREE, HARD_DRIVE_DOWNLOAD, HIGHLIGHTER, INFO, KEYBOARD, NETWORK,
+    PALETTE, PLUG, REFRESH_CW, SHIELD, SQUARE_TERMINAL, TERMINAL,
 };
 
 use super::search::{
     APPEARANCE_PAGE_VALUE, CONNECTION_PAGE_VALUE, DATA_MIGRATION_PAGE_VALUE, GENERAL_PAGE_VALUE,
     HIGHLIGHT_PAGE_VALUE, KEYMAP_PAGE_VALUE, LOCAL_SHELLS_PAGE_VALUE, LOGGING_PAGE_VALUE,
-    NOTIFICATIONS_PAGE_VALUE, PROFILE_GROUPS_PAGE_VALUE, PROXIES_PAGE_VALUE, SECURITY_PAGE_VALUE,
-    TERMINAL_PAGE_VALUE, UPDATES_PAGE_VALUE,
+    MCP_PAGE_VALUE, NOTIFICATIONS_PAGE_VALUE, PROFILE_GROUPS_PAGE_VALUE, PROXIES_PAGE_VALUE,
+    SECURITY_PAGE_VALUE, TERMINAL_PAGE_VALUE, UPDATES_PAGE_VALUE,
 };
 
 /// The page the settings route shows below its header.
@@ -30,6 +30,7 @@ pub(crate) enum SettingsTab {
     Logging,
     DataMigration,
     Security,
+    Mcp,
     General,
     Updates,
 }
@@ -114,6 +115,7 @@ impl SettingsTab {
             Self::Logging => LOGGING_PAGE_VALUE,
             Self::DataMigration => DATA_MIGRATION_PAGE_VALUE,
             Self::Security => SECURITY_PAGE_VALUE,
+            Self::Mcp => MCP_PAGE_VALUE,
             Self::General => GENERAL_PAGE_VALUE,
             Self::Updates => UPDATES_PAGE_VALUE,
         }
@@ -134,6 +136,7 @@ impl SettingsTab {
             Self::Logging => FILE,
             Self::DataMigration => HARD_DRIVE_DOWNLOAD,
             Self::Security => SHIELD,
+            Self::Mcp => BOT,
             Self::General => INFO,
             Self::Updates => REFRESH_CW,
         }
@@ -155,8 +158,9 @@ impl SettingsTab {
             Self::Logging => 9,
             Self::DataMigration => 10,
             Self::Security => 11,
-            Self::General => 12,
-            Self::Updates => 13,
+            Self::Mcp => 12,
+            Self::General => 13,
+            Self::Updates => 14,
         }
     }
 
@@ -178,7 +182,7 @@ impl SettingsTab {
 }
 
 /// Every tab in the order the sidebar shows them.
-const ALL: [SettingsTab; 14] = [
+const ALL: [SettingsTab; 15] = [
     SettingsTab::ProfileGroups,
     SettingsTab::Connection,
     SettingsTab::Proxies,
@@ -191,6 +195,7 @@ const ALL: [SettingsTab; 14] = [
     SettingsTab::Logging,
     SettingsTab::DataMigration,
     SettingsTab::Security,
+    SettingsTab::Mcp,
     SettingsTab::General,
     SettingsTab::Updates,
 ];

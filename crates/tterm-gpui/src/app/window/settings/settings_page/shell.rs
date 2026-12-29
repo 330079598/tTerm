@@ -101,6 +101,7 @@ pub(super) fn page(
         .children(super::proxies::proxies_dialog(page, window, cx))
         .children(super::data_migration::data_migration_dialog(page, cx))
         .children(super::security::security_dialog(page, window, cx))
+        .children(super::mcp::mcp_dialog(page, window, cx))
         .children(super::theme::theme_dialog(page, window, cx))
         .children(super::theme::theme_import_dialog(page, cx))
         .children(maintenance_dialog)
@@ -293,6 +294,19 @@ fn content(
                         .text_size(px(12.0))
                         .text_color(hsla(page.theme.colors.muted_foreground, 1.0))
                         .child("Security is unavailable in this preview."),
+                )
+            }
+        }
+        SettingsTab::Mcp => {
+            if let Some(setting) = &page.mcp {
+                let section = setting.update(cx, |setting, cx| setting.render(window, cx));
+                panel.child(section)
+            } else {
+                panel.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(hsla(page.theme.colors.muted_foreground, 1.0))
+                        .child(search::text(page.locale.read(cx), keys::mcp::UNAVAILABLE)),
                 )
             }
         }

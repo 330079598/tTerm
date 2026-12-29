@@ -11,9 +11,11 @@ mod connection;
 mod data_migration;
 mod escape;
 mod highlight;
+mod ids;
 mod keymap;
 mod logging;
 mod logging_route;
+mod mcp;
 mod notifications;
 mod profile_groups;
 mod proxies;
@@ -60,6 +62,7 @@ use crate::settings::general::{GeneralSetting, GeneralSettingEvent};
 use crate::settings::highlight::HighlightSetting;
 use crate::settings::keymap::KeymapSetting;
 use crate::settings::local_shells::LocalShellsSetting;
+use crate::settings::mcp::McpSetting;
 use crate::settings::notification::NotificationSetting;
 use crate::settings::pane_appearance::PaneAppearanceSetting;
 use crate::settings::profile_groups::ProfileGroupsSetting;
@@ -71,46 +74,7 @@ use crate::settings::theme::{ThemeSetting, ThemeSettingEvent};
 use crate::settings::updates::UpdatesSetting;
 use crate::settings::window_appearance::WindowAppearanceSetting;
 
-pub(in crate::app::window) const SETTINGS_PAGE_ID: &str = "settings-page";
-pub(in crate::app::window) const SETTINGS_OPEN_BUTTON_ID: &str = "settings-page-open";
-pub(in crate::app::window) const SETTINGS_TAB_ID: &str = "settings-page-tab";
-pub(in crate::app::window) const SETTINGS_CLOSE_BUTTON_ID: &str = "settings-page-close";
-pub(in crate::app::window) const SETTINGS_HEADER_ID: &str = "settings-header";
-pub(in crate::app::window) const SETTINGS_TITLE_ID: &str = "settings-title";
-pub(in crate::app::window) const SETTINGS_SIDEBAR_ID: &str = "settings-sidebar";
-pub(in crate::app::window) const SETTINGS_TAB_PROFILE_GROUPS_ID: &str =
-    "settings-tab-profile-groups";
-pub(in crate::app::window) const SETTINGS_TAB_CONNECTION_ID: &str = "settings-tab-connection";
-pub(in crate::app::window) const SETTINGS_TAB_PROXIES_ID: &str = "settings-tab-proxies";
-pub(in crate::app::window) const SETTINGS_TAB_APPEARANCE_ID: &str = "settings-tab-appearance";
-pub(in crate::app::window) const SETTINGS_TAB_TERMINAL_ID: &str = "settings-tab-terminal";
-pub(in crate::app::window) const SETTINGS_TAB_LOCAL_SHELLS_ID: &str = "settings-tab-local-shells";
-pub(in crate::app::window) const SETTINGS_TAB_HIGHLIGHT_ID: &str = "settings-tab-highlight";
-pub(in crate::app::window) const SETTINGS_TAB_NOTIFICATIONS_ID: &str = "settings-tab-notifications";
-pub(in crate::app::window) const SETTINGS_TAB_KEYMAP_ID: &str = "settings-tab-keymap";
-pub(in crate::app::window) const SETTINGS_TAB_LOGGING_ID: &str = "settings-tab-logging";
-pub(in crate::app::window) const SETTINGS_TAB_DATA_MIGRATION_ID: &str =
-    "settings-tab-data-migration";
-pub(in crate::app::window) const SETTINGS_TAB_SECURITY_ID: &str = "settings-tab-security";
-pub(in crate::app::window) const SETTINGS_TAB_GENERAL_ID: &str = "settings-tab-general";
-pub(in crate::app::window) const SETTINGS_TAB_UPDATES_ID: &str = "settings-tab-updates";
-pub(in crate::app::window) const SETTINGS_PANEL_ID: &str = "settings-panel";
-pub(in crate::app::window) const SETTINGS_SEARCH_FIELD_ID: &str = "settings-search-field";
-pub(in crate::app::window) const SETTINGS_SEARCH_CLEAR_ID: &str = "settings-search-clear";
-pub(in crate::app::window) const SETTINGS_SEARCH_RESULTS_ID: &str = "settings-search-results";
-pub(in crate::app::window) const SETTINGS_SEARCH_COUNT_ID: &str = "settings-search-count";
-pub(in crate::app::window) const SETTINGS_SEARCH_EMPTY_ID: &str = "settings-search-empty";
-pub(in crate::app::window) const SETTINGS_SEARCH_RESULT_0_ID: &str = "settings-search-result-0";
-pub(in crate::app::window) const SETTINGS_SAVE_ID: &str = "settings-save";
-pub(in crate::app::window) const SETTINGS_SAVE_ERROR_ID: &str = "settings-save-error";
-pub(in crate::app::window) const SETTINGS_SAVE_CONFIRMATION_ID: &str = "settings-save-confirmation";
-/// The scrollback section and its field, shared with the route tests.
-#[cfg(test)]
-pub(in crate::app::window) const SETTINGS_SCROLLBACK_SECTION_ID: &str = "settings-scrollback-lines";
-#[cfg(test)]
-pub(in crate::app::window) const SETTINGS_SCROLLBACK_INPUT_ID: &str = "settings-scrollback-input";
-#[cfg(test)]
-pub(in crate::app::window) const SETTINGS_SCROLLBACK_ERROR_ID: &str = "settings-scrollback-error";
+pub(in crate::app::window) use ids::*;
 
 /// What the page asks the window that mounts it to do.
 ///
@@ -180,9 +144,10 @@ pub(in crate::app::window) struct SettingsPage {
     proxies: Option<Entity<ProxySetting>>,
     data_migration: Option<Entity<DataMigrationSetting>>,
     security: Option<Entity<SecuritySetting>>,
+    mcp: Option<Entity<McpSetting>>,
     search_input: Option<Entity<InputState>>,
     /// One focus stop per implemented tab, in sidebar order.
-    tab_focus: [FocusHandle; 14],
+    tab_focus: [FocusHandle; 15],
     _search_events: Option<Subscription>,
     _search_observer: Option<Subscription>,
     query: String,
@@ -218,6 +183,26 @@ pub(in crate::app::window) fn sync_applied_hook(
             let _ = root.update(cx, |prototype, cx| prototype.reload_collapsed_tabs(cx));
         }
     })
+}
+
+/// Builds the optional MCP page when the window has services.
+fn build_mcp_page(
+    services: Option<&Arc<AppServices>>,
+    config: &Entity<ConfigState>,
+    locale: &Entity<Locale>,
+    theme: Theme,
+    cx: &mut Context<SettingsPage>,
+) -> Option<Entity<McpSetting>> {
+    let services = services?;
+    Some(cx.new(|cx| {
+        McpSetting::new(
+            Arc::clone(services),
+            config.clone(),
+            locale.clone(),
+            theme,
+            cx,
+        )
+    }))
 }
 
 impl SettingsPage {
@@ -302,6 +287,7 @@ impl SettingsPage {
         let data_migration = services.as_ref().map(|services| {
             cx.new(|cx| DataMigrationSetting::new(Arc::clone(services), locale.clone(), theme, cx))
         });
+        let mcp = build_mcp_page(services.as_ref(), &config, &locale, theme, cx);
         let security = services.map(|services| {
             cx.new(|cx| SecuritySetting::new(services, config.clone(), locale.clone(), theme, cx))
         });
@@ -331,6 +317,9 @@ impl SettingsPage {
         }
         if let Some(security) = &security {
             cx.observe(security, |_, _, cx| cx.notify()).detach();
+        }
+        if let Some(mcp) = &mcp {
+            cx.observe(mcp, |_, _, cx| cx.notify()).detach();
         }
         let content_scroll = gpui_kit::ScrollHandle::new();
         cx.observe(&local_shells, |_, _, cx| cx.notify()).detach();
@@ -363,6 +352,7 @@ impl SettingsPage {
             proxies,
             data_migration,
             security,
+            mcp,
             search_input: None,
             tab_focus: std::array::from_fn(|_| cx.focus_handle()),
             _search_events: None,
@@ -695,6 +685,9 @@ impl SettingsPage {
         }
         if tab == SettingsTab::Security {
             self.open_security(window, cx);
+        }
+        if tab == SettingsTab::Mcp {
+            self.open_mcp(window, cx);
         }
         if tab == SettingsTab::Updates {
             self.open_updates(cx);

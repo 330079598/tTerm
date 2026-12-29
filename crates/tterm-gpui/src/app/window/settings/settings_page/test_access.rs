@@ -5,6 +5,7 @@ use super::*;
 use crate::settings::clipboard::ClipboardDraft;
 use crate::settings::command_marks::CommandMarksDraft;
 use crate::settings::general::GeneralSetting;
+use crate::settings::mcp::McpSetting;
 use crate::settings::notification::NotificationSetting;
 use crate::settings::profile_groups::ProfileGroupsSetting;
 use crate::settings::proxy::ProxySetting;
@@ -62,6 +63,11 @@ impl SettingsPage {
     #[cfg(test)]
     pub(crate) fn security(&self) -> Option<&Entity<SecuritySetting>> {
         self.security.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mcp(&self) -> Option<&Entity<McpSetting>> {
+        self.mcp.as_ref()
     }
 
     #[cfg(test)]
