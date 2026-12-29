@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Subscription, Window};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Subscription, Task, Window};
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::services::AppServices;
 use tterm_ui::tokens::theme::Theme;
@@ -18,9 +18,11 @@ use tterm_ui::tokens::ui_scale::UiTypography;
 use crate::config_state::ConfigState;
 use crate::locale::Locale;
 
+mod audit_clear;
 mod audit_view;
-mod grants_view;
+pub(crate) mod grants_view;
 mod ids;
+pub(crate) mod live_status;
 pub(crate) mod operations;
 mod policy_view;
 mod risk_view;
@@ -47,6 +49,9 @@ pub(crate) struct McpSetting {
     focus: FocusHandle,
     open: bool,
     generation: u64,
+    revision: u64,
+    reload_in_flight: bool,
+    live_task: Option<Task<()>>,
     _locale_observer: Option<Subscription>,
 }
 
@@ -80,6 +85,9 @@ impl McpSetting {
             focus: cx.focus_handle(),
             open: false,
             generation: 0,
+            revision: 0,
+            reload_in_flight: false,
+            live_task: None,
             _locale_observer: Some(observer),
         }
     }
@@ -101,6 +109,8 @@ impl McpSetting {
         }
         self.open = true;
         self.generation = self.generation.wrapping_add(1);
+        self.reload_in_flight = false;
+        self.stop_live_status();
         self.state = McpSettingState::default();
         self.timeout = None;
         self.audit_inputs = None;
@@ -109,6 +119,7 @@ impl McpSetting {
         self.load(cx);
         self.load_setup(cx);
         self.load_audit(cx);
+        self.start_live_status(cx);
         cx.notify();
     }
 
@@ -126,6 +137,8 @@ impl McpSetting {
             return false;
         }
         self.generation = self.generation.wrapping_add(1);
+        self.reload_in_flight = false;
+        self.stop_live_status();
         self.state = McpSettingState::default();
         self.timeout = None;
         self.audit_inputs = None;
@@ -139,21 +152,28 @@ impl McpSetting {
         view::render(self, window, cx)
     }
 
-    /// The risk confirmation modal above the page, while it is waiting.
+    /// The confirmation modal above the page, while one is waiting.
     pub(crate) fn dialog(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.state.confirm_risk {
-            return None;
+        if self.state.confirm_risk {
+            return Some(risk_view::render(self, window, cx));
         }
-        Some(risk_view::render(self, window, cx))
+        if self.state.confirm_clear_audit {
+            return Some(audit_clear::render(self, window, cx));
+        }
+        None
     }
 
-    /// Dismisses the risk confirmation for Escape. Returns whether it was open.
+    /// Dismisses the open confirmation for Escape. Returns whether one was open.
     pub(crate) fn dismiss_dialog(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.state.confirm_risk {
-            return false;
+        if self.state.confirm_risk {
+            self.cancel_risk(cx);
+            return true;
         }
-        self.cancel_risk(cx);
-        true
+        if self.state.confirm_clear_audit {
+            self.cancel_clear_audit(cx);
+            return true;
+        }
+        false
     }
 
     pub(crate) fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {

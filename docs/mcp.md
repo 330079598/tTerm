@@ -129,13 +129,13 @@ After an agent reads a tab, that tab briefly shows a mark.
 
 When an action needs confirmation, an **MCP approval request** dialog appears above the window. An approval notification titled **MCP approval needed** appears only when the window is in the background. The notification does not include the command text and does not raise the window. Clicking it shows the window and the pending dialog with **Deny** focused; if the request was already answered or expired, showing the window is enough. Ordinary tool calls do not generate notifications.
 
-The dialog shows the action, the target host, group and address (or **this computer**), the command, standard input, working directory and timeout when present, a **Production / Protected host** banner when applicable, and the queue count. For file writes it shows the path, content size, whether a new file will be created, and an expandable diff of the previous and new text with control characters shown visibly. For `send_to_session` it shows the tab's last lines and the text that will be typed, with control characters shown visibly. The caller section lists **Client**, **Version** and **Parent process** and is explicitly marked **Reported by the caller** — those values are self-reported by the connecting program, not verified by tTerm.
+The dialog shows the action, the target host, group and address (or **this computer**), the command, standard input, working directory and timeout when present, a **Production / Protected host** banner when applicable, and the queue count. For file writes it shows the path, content size, whether a new file will be created, and an expandable diff of the previous and new text with control characters shown visibly. When the file is new or no diff is available, the dialog shows the content that will be written. Creating, deleting and renaming each have their own action description. For `send_to_session` it shows the tab's last lines and the text that will be typed, with control characters shown visibly. The caller section lists **Client**, **Version** and **Parent process** and is explicitly marked **Reported by the caller** — those values are self-reported by the connecting program, not verified by tTerm.
 
 - **Deny** is focused by default. Esc denies the request.
 - A plain Enter never allows anything. On macOS, Cmd+Enter chooses **Allow once**; on Windows and Linux, Ctrl+Enter does.
 - Tab cycles between the buttons. **Deny all** refuses every request currently waiting in the queue.
 - **Allow for 10 minutes** and **Allow for 15 minutes** grant temporary approval for that host and tool class. They are hidden for session writes, which always need approval for each call.
-- For `read_session`, the dialog warns: **Secrets visible on screen are not automatically redacted.**
+- For `read_session`, the dialog shows the tab, the read mode and the line limit, and warns: **Secrets visible on screen are not automatically redacted.**
 
 An approval request waits **120 seconds** by default (configurable from 1 to 3600 seconds under **Approval timeout**). If it times out, the call is denied and the agent is told the user did not confirm the operation in tTerm before the request timed out and to ask the user to approve it and try again.
 
@@ -211,7 +211,7 @@ An agent running on a remote SSH host still cannot reach this computer's MCP end
 
 - Filter by host, client or result, then click **Apply**.
 - **Retention** is in days, default **30**. Set **0** to keep records until you clear them.
-- **Clear audit log** deletes all stored records.
+- **Clear audit log** deletes all stored records after you confirm.
 - **Export JSON** saves the rows currently listed to a file (suggested name `mcp-audit.json`).
 
 Output bodies are not stored by default; the log keeps the output's byte length and SHA-256 hash instead. For `start_job`, the audit log records the command text and never stores standard input or job output bodies by default. For `run_snippet`, the audit log records the rendered command text and only the names of the variables supplied, never a separate variable payload. For `send_to_session`, the audit log keeps the text's byte length and SHA-256 hash, not the text itself. Audit records stay on this computer and are not included in backup or sync. `mcp.json` and `mcp-grants.json` are local policy files too and are not included in backup or sync; this includes the snippet marks in `mcp.json`.

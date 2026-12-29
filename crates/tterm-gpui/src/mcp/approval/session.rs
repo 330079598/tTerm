@@ -6,8 +6,9 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, div, px};
+use tterm_core::events::mcp::{McpApprovalRequest, SessionReadMode};
 use tterm_core::i18n::keys;
-use tterm_core::i18n::translate::TranslationRequest;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::mcp::SessionWritePreview;
 use tterm_ui::tokens::theme::Theme;
 
@@ -50,4 +51,45 @@ pub(crate) fn session_preview_section(
             &visible_text(&preview.text),
         ))
         .into_any_element()
+}
+
+fn label(locale: &Locale, key: tterm_core::i18n::translate::TranslationKey) -> String {
+    translate(locale, TranslationRequest::new(key))
+}
+
+/// Builds the read-session rows rendered in the approval dialog's argument card.
+pub(crate) fn argument_rows(locale: &Locale, prompt: &McpApprovalRequest) -> Vec<(String, String)> {
+    let Some(preview) = &prompt.session_read_preview else {
+        return Vec::new();
+    };
+    let raw_title = preview.title.replace(['\r', '\n'], " ");
+    let title = visible_text(&raw_title);
+    let id = visible_text(&preview.session_id);
+    let tab = if raw_title.trim().is_empty() {
+        id
+    } else {
+        format!("{title} ({id})")
+    };
+    let mode_key = match preview.mode {
+        SessionReadMode::Screen => keys::mcp::APPROVAL_READ_MODE_SCREEN,
+        SessionReadMode::Tail => keys::mcp::APPROVAL_READ_MODE_TAIL,
+        SessionReadMode::LastCommand => keys::mcp::APPROVAL_READ_MODE_LAST_COMMAND,
+    };
+    let lines = preview.lines.to_string();
+    let lines_args = [("lines", ArgumentValue::Text(&lines))];
+    vec![
+        (label(locale, keys::mcp::APPROVAL_SESSION_TAB), tab),
+        (
+            label(locale, keys::mcp::APPROVAL_READ_MODE),
+            label(locale, mode_key),
+        ),
+        (
+            label(locale, keys::mcp::APPROVAL_READ_LINES),
+            translate(
+                locale,
+                TranslationRequest::new(keys::mcp::APPROVAL_READ_LINES_VALUE)
+                    .arguments(&lines_args),
+            ),
+        ),
+    ]
 }

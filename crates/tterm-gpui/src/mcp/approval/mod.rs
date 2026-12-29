@@ -10,6 +10,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod tunnel;
+mod write_preview;
 
 pub(crate) use dialog::dialog;
 pub(crate) use model::action_summary;

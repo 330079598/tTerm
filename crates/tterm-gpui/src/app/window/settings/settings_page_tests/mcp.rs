@@ -1,20 +1,29 @@
 //! The AI access (MCP) settings page: sidebar/search navigation and the
 //! focused file-saving helpers.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use super::*;
+use crate::mcp::endpoint_host::McpEndpointHost;
+use crate::mcp::pump::PumpHandle;
+use crate::settings::mcp::grants_view::displayed_effective_level;
+use crate::settings::mcp::live_status::{
+    EnabledSyncDecision, apply_reloaded_enabled, enabled_sync_decision, reload_result_is_current,
+};
 use crate::settings::mcp::operations::{
     GrantChange, apply_grant_change, save_audit_settings, save_enabled,
 };
 use crate::settings::mcp::{
-    AUDIT_ROW_PREFIX, AUDIT_SECTION_ID, MASTER_SWITCH_ID, McpSetting, PAGE_ID, RISK_CANCEL_ID,
-    RISK_CONFIRM_ID, RISK_DIALOG_ID,
+    AUDIT_CLEAR_CANCEL_ID, AUDIT_CLEAR_DIALOG_ID, AUDIT_ROW_PREFIX, AUDIT_SECTION_ID,
+    MASTER_SWITCH_ID, McpSetting, PAGE_ID, RISK_CANCEL_ID, RISK_CONFIRM_ID, RISK_DIALOG_ID,
 };
 use tterm_core::config::mcp_file::{
     McpGrants, McpSettings, load_mcp_grants_in, load_mcp_settings_in, save_mcp_settings_in,
 };
-use tterm_core::mcp::McpAccessLevel;
 use tterm_core::mcp::audit::store::insert;
 use tterm_core::mcp::audit::{AuditAuthorization, AuditRecordInput, AuditResult, build_record};
+use tterm_core::mcp::{HostGrant, McpAccessLevel};
 
 fn temp_dir() -> tempfile::TempDir {
     tempfile::tempdir().expect("a temporary directory")
@@ -41,6 +50,56 @@ fn wait_for_mcp_loaded(harness: &mut Harness<'_>, page: &Entity<McpSetting>) {
             page.read(cx).state().loaded
         })
     });
+}
+
+fn closed_pump() -> PumpHandle {
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    drop(receiver);
+    PumpHandle::new(sender)
+}
+
+fn install_endpoint_host(harness: &mut Harness<'_>) -> Arc<McpEndpointHost> {
+    let host = Arc::new(McpEndpointHost::new(
+        Arc::clone(&harness._runtime.services),
+        closed_pump(),
+    ));
+    let installed = Arc::clone(&host);
+    harness
+        .visual
+        .update(|_, cx| McpEndpointHost::install(cx, installed));
+    host
+}
+
+fn open_mcp_page(harness: &mut Harness<'_>) -> Entity<McpSetting> {
+    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
+    click(harness.visual, settings_page::SETTINGS_TAB_MCP_ID);
+    let page = mcp_of(harness);
+    wait_for_mcp_loaded(harness, &page);
+    page
+}
+
+fn audit_record(marker: &str) -> tterm_core::mcp::audit::AuditRecord {
+    build_record(
+        &AuditRecordInput {
+            created_at_ms: tterm_core::ssh::store::now_unix_ms(),
+            connection_id: "test-connection".to_string(),
+            client_name: Some("claude-code".to_string()),
+            client_version: Some("1.0.0".to_string()),
+            parent_name: Some("test".to_string()),
+            tool: "run_command".to_string(),
+            host_id: Some("host-audit".to_string()),
+            host_name: Some("prod-web-1".to_string()),
+            arguments: serde_json::json!({ "command": marker }),
+            authorization: AuditAuthorization::Allowed,
+            deny_reason: None,
+            result: AuditResult::Success,
+            error_text: None,
+            exit_status: Some(0),
+            output_text: Some("ok".to_string()),
+            duration_ms: 5,
+        },
+        0,
+    )
 }
 
 #[gpui_kit::test]
@@ -391,4 +450,231 @@ fn audit_retention_round_trips_through_mcp_json() {
     assert_eq!(zero.audit.retention_days, 0);
     let reloaded = load_mcp_settings_in(dir.path()).expect("reload after zero");
     assert_eq!(reloaded.audit.retention_days, 0);
+}
+
+#[test]
+fn effective_level_badges_apply_ceiling_and_production_caps() {
+    let ceiling_capped = displayed_effective_level(
+        &HostGrant::new(McpAccessLevel::FullyTrusted),
+        McpAccessLevel::ReadOnly,
+    );
+    assert_eq!(ceiling_capped, McpAccessLevel::ReadOnly);
+
+    let protected = displayed_effective_level(
+        &HostGrant::protected(McpAccessLevel::FullyTrusted),
+        McpAccessLevel::FullyTrusted,
+    );
+    assert_eq!(protected, McpAccessLevel::Confirm);
+
+    let unchanged = displayed_effective_level(
+        &HostGrant::new(McpAccessLevel::Trusted),
+        McpAccessLevel::FullyTrusted,
+    );
+    assert_eq!(unchanged, McpAccessLevel::Trusted);
+}
+
+#[test]
+fn live_enabled_sync_requires_a_difference_and_never_runs_while_busy() {
+    assert_eq!(
+        enabled_sync_decision(Some(true), Some(false), false, false),
+        EnabledSyncDecision::Reload
+    );
+    assert_eq!(
+        enabled_sync_decision(Some(false), Some(false), false, false),
+        EnabledSyncDecision::Skip
+    );
+    assert_eq!(
+        enabled_sync_decision(Some(true), Some(false), true, false),
+        EnabledSyncDecision::Skip
+    );
+    assert_eq!(
+        enabled_sync_decision(Some(true), Some(false), false, true),
+        EnabledSyncDecision::Skip
+    );
+    assert!(!reload_result_is_current(2, 3, 1, 1, false));
+    assert!(!reload_result_is_current(3, 3, 2, 1, false));
+    assert!(!reload_result_is_current(3, 3, 1, 1, true));
+    assert!(reload_result_is_current(3, 3, 1, 1, false));
+    assert_eq!(apply_reloaded_enabled(Some(true), false), Some(false));
+    assert_eq!(apply_reloaded_enabled(Some(true), true), None);
+    assert_eq!(apply_reloaded_enabled(None, true), None);
+}
+
+#[gpui_kit::test]
+fn clearing_the_audit_log_asks_first_and_cancel_or_escape_keeps_records(cx: &mut TestAppContext) {
+    crate::app::window::connections::saved_connections_tests::ensure_storage();
+    let marker = format!(
+        "audit-clear-marker-{}",
+        tterm_core::ssh::store::now_unix_ms()
+    );
+    let record = audit_record(&marker);
+    let record_id = tterm_core::db::write(|transaction| insert(transaction, &record))
+        .expect("insert the audit row");
+    let mut harness = harness(cx, AppConfig::default());
+    let page = open_mcp_page(&mut harness);
+    wait_until("the audit rows to load", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let state = page.read(cx).state();
+            state.audit_loaded && state.audit_rows.iter().any(|row| row.id == record_id)
+        })
+    });
+
+    harness
+        .visual
+        .update(|_, cx| page.update(cx, |page, cx| page.request_clear_audit(cx)));
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(AUDIT_CLEAR_DIALOG_ID).is_some(),
+        "the clear button opens a confirmation"
+    );
+
+    click(harness.visual, AUDIT_CLEAR_CANCEL_ID);
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(harness.visual.debug_bounds(AUDIT_CLEAR_DIALOG_ID).is_none());
+    assert!(settings_page_visible(harness.visual));
+    harness.visual.update(|_, cx| {
+        let state = page.read(cx).state();
+        assert!(!state.confirm_clear_audit);
+        assert!(state.audit_rows.iter().any(|row| row.id == record_id));
+    });
+    // Confirming while no dialog is open must not delete anything.
+    harness
+        .visual
+        .update(|_, cx| page.update(cx, |page, cx| page.confirm_clear_audit(cx)));
+    harness.visual.run_until_parked();
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    let still_present = tterm_core::db::read(|transaction| {
+        let page = tterm_core::mcp::audit::store::list(
+            transaction,
+            &tterm_core::mcp::audit::AuditFilter::default(),
+        )?;
+        Ok(page.rows.iter().any(|row| row.id == record_id))
+    })
+    .expect("read the audit rows");
+    assert!(
+        still_present,
+        "the closed confirmation must not delete rows"
+    );
+
+    harness
+        .visual
+        .update(|_, cx| page.update(cx, |page, cx| page.request_clear_audit(cx)));
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(harness.visual.debug_bounds(AUDIT_CLEAR_DIALOG_ID).is_some());
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(
+        harness.visual.debug_bounds(AUDIT_CLEAR_DIALOG_ID).is_none(),
+        "Escape closes the clear confirmation"
+    );
+    assert!(
+        settings_page_visible(harness.visual),
+        "Escape closes the confirmation without closing settings"
+    );
+    harness.visual.update(|_, cx| {
+        assert!(
+            page.read(cx)
+                .state()
+                .audit_rows
+                .iter()
+                .any(|row| row.id == record_id)
+        );
+    });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn an_open_mcp_page_refreshes_after_an_external_disconnect_all(cx: &mut TestAppContext) {
+    crate::app::window::connections::saved_connections_tests::ensure_storage();
+    let mut harness = harness(cx, AppConfig::default());
+    let config_dir = harness._runtime.services.shared.paths.config_dir.clone();
+    save_mcp_settings_in(
+        &config_dir,
+        &McpSettings {
+            enabled: true,
+            risk_acknowledged: true,
+            ..McpSettings::default()
+        },
+    )
+    .expect("seed enabled MCP settings");
+    let host = install_endpoint_host(&mut harness);
+    harness
+        ._runtime
+        ._runtime
+        .block_on(host.start_if_enabled())
+        .expect("start the endpoint");
+    let page = open_mcp_page(&mut harness);
+    harness.visual.update(|_, cx| {
+        let state = page.read(cx).state();
+        assert!(state.listening);
+        assert!(
+            state
+                .settings
+                .as_ref()
+                .is_some_and(|settings| settings.enabled)
+        );
+    });
+
+    harness
+        ._runtime
+        ._runtime
+        .block_on(host.disconnect_all())
+        .expect("disconnect all");
+    wait_until("the open page to show MCP disabled", || {
+        harness
+            .visual
+            .executor()
+            .advance_clock(Duration::from_millis(1100));
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let state = page.read(cx).state();
+            !state.listening
+                && state
+                    .settings
+                    .as_ref()
+                    .is_some_and(|settings| !settings.enabled)
+        })
+    });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn a_saved_enabled_switch_survives_ticks_when_the_host_was_never_started(cx: &mut TestAppContext) {
+    crate::app::window::connections::saved_connections_tests::ensure_storage();
+    let mut harness = harness(cx, AppConfig::default());
+    let config_dir = harness._runtime.services.shared.paths.config_dir.clone();
+    save_mcp_settings_in(
+        &config_dir,
+        &McpSettings {
+            enabled: true,
+            risk_acknowledged: true,
+            ..McpSettings::default()
+        },
+    )
+    .expect("seed enabled MCP settings");
+    let host = install_endpoint_host(&mut harness);
+    assert!(!host.activity_snapshot().enabled);
+    let page = open_mcp_page(&mut harness);
+    for _ in 0..4 {
+        harness
+            .visual
+            .executor()
+            .advance_clock(Duration::from_millis(1100));
+        harness.visual.run_until_parked();
+        std::thread::sleep(Duration::from_millis(25));
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let state = page.read(cx).state();
+            assert_eq!(
+                state.settings.as_ref().map(|settings| settings.enabled),
+                Some(true),
+                "the page must not copy the unstarted host's false flag"
+            );
+        });
+    }
+    harness.visual.update(|window, _| window.remove_window());
 }

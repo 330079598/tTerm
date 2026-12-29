@@ -77,6 +77,8 @@ pub(crate) struct McpSettingState {
     pub(crate) saving: bool,
     /// The one-time risk explanation is waiting for the user.
     pub(crate) confirm_risk: bool,
+    /// The audit-log clear confirmation is waiting for the user.
+    pub(crate) confirm_clear_audit: bool,
     /// Whether this window installed the MCP endpoint controller.
     pub(crate) endpoint_available: bool,
     pub(crate) listening: bool,

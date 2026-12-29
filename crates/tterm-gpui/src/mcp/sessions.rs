@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use serde_json::Value;
+use tterm_core::events::mcp::{SessionReadMode, SessionReadPreview};
 use tterm_terminal::mode::Modes;
 use tterm_terminal::search::SEARCH_CHUNK_ROWS;
 use tterm_terminal::snapshot::Row;
@@ -10,8 +12,8 @@ use tterm_terminal::terminal::Terminal;
 use tterm_mcp::backend::ConnectionInfo;
 use tterm_mcp::tools::HostRef;
 use tterm_mcp::tools::sessions::{
-    ReadSessionMode, SESSION_WRITE_SSH_ONLY_MESSAGE, SessionSummary, SessionText,
-    unavailable_session_message,
+    DEFAULT_READ_SESSION_LINES, MAX_READ_SESSION_LINES, ReadSessionMode,
+    SESSION_WRITE_SSH_ONLY_MESSAGE, SessionSummary, SessionText, unavailable_session_message,
 };
 
 use super::catalog::{Catalog, visible_host_ids, visible_hosts};
@@ -164,6 +166,104 @@ pub(crate) fn resolve_session_write_target(
             id: host.id,
             name: host.name,
         },
+    ))
+}
+
+fn argument<'a>(arguments: &'a Value, key: &str) -> Option<&'a Value> {
+    arguments.as_object().and_then(|map| map.get(key))
+}
+
+fn required_string(arguments: &Value, key: &str) -> Result<String, String> {
+    match argument(arguments, key) {
+        None | Some(Value::Null) => Err(format!("Missing required argument \"{key}\".")),
+        Some(Value::String(text)) => Ok(text.clone()),
+        Some(_) => Err(format!("Argument \"{key}\" must be a string.")),
+    }
+}
+
+fn optional_string(arguments: &Value, key: &str) -> Result<Option<String>, String> {
+    match argument(arguments, key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(format!("Argument \"{key}\" must be a string.")),
+    }
+}
+
+fn bounded_integer(
+    arguments: &Value,
+    key: &str,
+    default: u64,
+    minimum: u64,
+    maximum: u64,
+) -> Result<u64, String> {
+    let value = match argument(arguments, key) {
+        None | Some(Value::Null) => default,
+        Some(value) => match value.as_u64() {
+            Some(number) => number,
+            None => {
+                return Err(format!(
+                    "Argument \"{key}\" must be an integer between {minimum} and {maximum}."
+                ));
+            }
+        },
+    };
+    if value < minimum || value > maximum {
+        return Err(format!(
+            "Argument \"{key}\" must be between {minimum} and {maximum}."
+        ));
+    }
+    Ok(value)
+}
+
+/// Builds the `read_session` approval preview and the resolved tab's host id.
+///
+/// The arguments are parsed with the same defaults and bounds as the real
+/// tool call, and the tab is resolved through the same visibility filter so
+/// the dialog shows exactly the tab that will be read.
+pub(crate) fn build_session_read_preview(
+    snapshots: Vec<TabSnapshot>,
+    catalog: &Catalog,
+    connection: &ConnectionInfo,
+    arguments: &Value,
+) -> Result<(SessionReadPreview, Option<String>), String> {
+    let session = required_string(arguments, "session")?;
+    let requested_mode = match optional_string(arguments, "mode")? {
+        Some(mode) => ReadSessionMode::parse(&mode).ok_or_else(|| {
+            "Argument \"mode\" must be \"screen\", \"tail\" or \"last_command\".".to_string()
+        })?,
+        None => ReadSessionMode::Tail,
+    };
+    let lines = bounded_integer(
+        arguments,
+        "lines",
+        u64::from(DEFAULT_READ_SESSION_LINES),
+        1,
+        u64::from(MAX_READ_SESSION_LINES),
+    )? as u32;
+    let snapshot = resolve_visible_session(snapshots, catalog, connection, &session)?;
+    let alternate = snapshot.model.modes().contains(Modes::ALT_SCREEN);
+    let mode = if alternate {
+        SessionReadMode::Screen
+    } else {
+        match requested_mode {
+            ReadSessionMode::Screen => SessionReadMode::Screen,
+            ReadSessionMode::Tail => SessionReadMode::Tail,
+            ReadSessionMode::LastCommand => SessionReadMode::LastCommand,
+        }
+    };
+    let host_id = if snapshot.kind == "ssh" {
+        snapshot.host_id.clone()
+    } else {
+        None
+    };
+    Ok((
+        SessionReadPreview {
+            session_id: snapshot.id,
+            title: snapshot.title,
+            mode,
+            lines,
+        },
+        host_id,
     ))
 }
 

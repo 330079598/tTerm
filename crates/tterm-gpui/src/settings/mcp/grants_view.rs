@@ -6,7 +6,8 @@ use tterm_core::config::mcp_file::{McpGrants, McpSettings};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::mcp::grants::{resolve_group_grant, resolve_host_grant};
-use tterm_core::mcp::{HostGrant, McpAccessLevel};
+use tterm_core::mcp::policy::effective_level;
+use tterm_core::mcp::{ClientNarrowing, HostGrant, McpAccessLevel};
 use tterm_core::profiles::groups::group_paths;
 use tterm_core::profiles::launch::McpHostRecord;
 use tterm_core::profiles::types::ProfileGroup;
@@ -71,7 +72,8 @@ struct GrantRowData {
     target: GrantTarget,
     title: String,
     subtitle: Option<String>,
-    effective: HostGrant,
+    effective_level: McpAccessLevel,
+    protected: bool,
     override_level: Option<McpAccessLevel>,
     protected_own: bool,
     row_prefix: &'static str,
@@ -99,6 +101,14 @@ pub(super) fn render(
             .cloned()
             .unwrap_or_else(|| group.name.clone())
     });
+    let group_context = GroupListContext {
+        groups: &sorted_groups,
+        all_groups: &groups,
+        paths: &paths,
+        grants: &grants,
+        default_access: settings.default_access,
+        access_ceiling: settings.access_ceiling,
+    };
     let mut content = card(theme).p(px(14.0)).flex().flex_col().gap(px(10.0));
     content = content.child(
         div()
@@ -106,15 +116,7 @@ pub(super) fn render(
             .flex_col()
             .gap(px(6.0))
             .child(section_label(theme, page.text(cx, keys::mcp::GROUPS_TITLE)))
-            .child(groups_list(
-                page,
-                &sorted_groups,
-                &groups,
-                &paths,
-                &grants,
-                settings.default_access,
-                cx,
-            )),
+            .child(groups_list(page, &group_context, cx)),
     );
     content = content.child(
         div()
@@ -128,6 +130,7 @@ pub(super) fn render(
                 &groups,
                 &grants,
                 settings.default_access,
+                settings.access_ceiling,
                 cx,
             )),
     );
@@ -154,16 +157,34 @@ fn section_label(theme: Theme, text: String) -> Div {
         .child(text)
 }
 
+struct GroupListContext<'a> {
+    groups: &'a [ProfileGroup],
+    all_groups: &'a [ProfileGroup],
+    paths: &'a std::collections::HashMap<String, String>,
+    grants: &'a McpGrants,
+    default_access: McpAccessLevel,
+    access_ceiling: McpAccessLevel,
+}
+
+/// The level a grant row displays after the global ceiling and production cap.
+pub(crate) fn displayed_effective_level(
+    grant: &HostGrant,
+    access_ceiling: McpAccessLevel,
+) -> McpAccessLevel {
+    effective_level(
+        grant.access,
+        access_ceiling,
+        &ClientNarrowing::default(),
+        grant.protected,
+    )
+}
+
 fn groups_list(
     page: &mut McpSetting,
-    groups: &[ProfileGroup],
-    all_groups: &[ProfileGroup],
-    paths: &std::collections::HashMap<String, String>,
-    grants: &McpGrants,
-    default_access: McpAccessLevel,
+    context: &GroupListContext<'_>,
     cx: &mut Context<McpSetting>,
 ) -> Stateful<Div> {
-    if groups.is_empty() {
+    if context.groups.is_empty() {
         return div()
             .id(GROUPS_LIST_ID)
             .debug_selector(|| GROUPS_LIST_ID.to_string())
@@ -174,10 +195,16 @@ fn groups_list(
         .debug_selector(|| GROUPS_LIST_ID.to_string())
         .flex()
         .flex_col();
-    let last = groups.len().saturating_sub(1);
-    for (index, group) in groups.iter().enumerate() {
-        let effective = resolve_group_grant(&group.id, all_groups, grants, default_access);
-        let title = paths
+    let last = context.groups.len().saturating_sub(1);
+    for (index, group) in context.groups.iter().enumerate() {
+        let grant = resolve_group_grant(
+            &group.id,
+            context.all_groups,
+            context.grants,
+            context.default_access,
+        );
+        let title = context
+            .paths
             .get(&group.id)
             .cloned()
             .unwrap_or_else(|| group.name.clone());
@@ -185,9 +212,14 @@ fn groups_list(
             target: GrantTarget::Group(group.id.clone()),
             title,
             subtitle: None,
-            effective,
-            override_level: grants.groups.get(&group.id).copied(),
-            protected_own: grants.protected_groups.iter().any(|id| id == &group.id),
+            effective_level: displayed_effective_level(&grant, context.access_ceiling),
+            protected: grant.protected,
+            override_level: context.grants.groups.get(&group.id).copied(),
+            protected_own: context
+                .grants
+                .protected_groups
+                .iter()
+                .any(|id| id == &group.id),
             row_prefix: GROUP_ROW_PREFIX,
             level_prefix: GROUP_LEVEL_PREFIX,
             clear_prefix: GROUP_CLEAR_PREFIX,
@@ -204,6 +236,7 @@ fn hosts_list(
     groups: &[ProfileGroup],
     grants: &McpGrants,
     default_access: McpAccessLevel,
+    access_ceiling: McpAccessLevel,
     cx: &mut Context<McpSetting>,
 ) -> Stateful<Div> {
     if hosts.is_empty() {
@@ -219,7 +252,7 @@ fn hosts_list(
         .flex_col();
     let last = hosts.len().saturating_sub(1);
     for (index, host) in hosts.iter().enumerate() {
-        let effective = resolve_host_grant(
+        let grant = resolve_host_grant(
             &host.summary.id,
             host.group_id.as_deref(),
             groups,
@@ -230,7 +263,8 @@ fn hosts_list(
             target: GrantTarget::Host(host.summary.id.clone()),
             title: host.summary.name.clone(),
             subtitle: host.summary.group_path.clone(),
-            effective,
+            effective_level: displayed_effective_level(&grant, access_ceiling),
+            protected: grant.protected,
             override_level: grants.hosts.get(&host.summary.id).copied(),
             protected_own: grants
                 .protected_hosts
@@ -257,7 +291,7 @@ fn grant_row(
     let disabled = page.state.saving;
     let target_id = data.target.id().to_string();
     let row_id = format!("{}{}", data.row_prefix, target_id);
-    let effective_label = page.text(cx, level_key(data.effective.access));
+    let effective_label = page.text(cx, level_key(data.effective_level));
     let effective_text = page.translated(
         cx,
         TranslationRequest::new(keys::mcp::EFFECTIVE_LEVEL)
@@ -268,7 +302,7 @@ fn grant_row(
         theme,
         format!("{row_id}-effective"),
         effective_text,
-        !data.effective.access.is_hidden(),
+        !data.effective_level.is_hidden(),
     ));
     let override_text = page.text(
         cx,
@@ -284,7 +318,7 @@ fn grant_row(
         override_text,
         data.override_level.is_some(),
     ));
-    if data.effective.protected {
+    if data.protected {
         badges = badges.child(badge(
             theme,
             format!("{row_id}-protected"),

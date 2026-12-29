@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_core::mcp::audit::store::{delete_all, list};
+use tterm_core::mcp::audit::store::list;
 use tterm_core::mcp::audit::{AuditFilter, AuditRecord, AuditResult};
 use tterm_platform::native::run_blocking;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
@@ -226,7 +226,7 @@ fn actions(page: &mut McpSetting, cx: &mut Context<McpSetting>) -> Div {
     )
     .on_click(cx.listener(|this, _, _, cx| this.apply_audit_filters(cx)));
     let clear = action_button(AUDIT_CLEAR_ID, clear_label, Variant::Ghost, disabled, theme)
-        .on_click(cx.listener(|this, _, _, cx| this.clear_audit(cx)));
+        .on_click(cx.listener(|this, _, _, cx| this.request_clear_audit(cx)));
     let export = action_button(
         AUDIT_EXPORT_ID,
         export_label,
@@ -691,6 +691,7 @@ impl McpSetting {
             return;
         }
         self.state.saving = true;
+        self.revision = self.revision.wrapping_add(1);
         self.state.save_error = None;
         cx.notify();
         let generation = self.generation;
@@ -711,34 +712,6 @@ impl McpSetting {
                     Err(error) => this.state.save_error = Some(error),
                 }
                 cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn clear_audit(&mut self, cx: &mut Context<Self>) {
-        let generation = self.generation;
-        self.state.audit_clear_error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result =
-                run_blocking(|| tterm_core::db::write(|transaction| delete_all(transaction))).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(_) => {
-                        this.state.audit_clear_error = None;
-                        this.state.audit_rows.clear();
-                        this.state.audit_total = 0;
-                        this.load_audit(cx);
-                    }
-                    Err(error) => {
-                        this.state.audit_clear_error = Some(error);
-                        cx.notify();
-                    }
-                }
             });
         })
         .detach();

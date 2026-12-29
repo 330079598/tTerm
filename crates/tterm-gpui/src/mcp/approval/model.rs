@@ -3,7 +3,9 @@
 use tterm_core::events::mcp::McpApprovalRequest;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_core::mcp::{TOOL_START_TUNNEL, ToolClass};
+use tterm_core::mcp::{
+    TOOL_SFTP_MKDIR, TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_START_TUNNEL, ToolClass,
+};
 
 use crate::locale::Locale;
 
@@ -41,10 +43,13 @@ pub(crate) fn action_summary(locale: &Locale, prompt: &McpApprovalRequest) -> St
         return translate(locale, TranslationRequest::new(key).arguments(&arguments));
     }
     let arguments = [("target", ArgumentValue::Text(&target))];
-    translate(
-        locale,
-        TranslationRequest::new(action_key(prompt.tool_class)).arguments(&arguments),
-    )
+    let key = match prompt.tool_name.as_str() {
+        TOOL_SFTP_MKDIR => keys::mcp::APPROVAL_ACTION_MKDIR,
+        TOOL_SFTP_REMOVE => keys::mcp::APPROVAL_ACTION_REMOVE,
+        TOOL_SFTP_RENAME => keys::mcp::APPROVAL_ACTION_RENAME,
+        _ => action_key(prompt.tool_class),
+    };
+    translate(locale, TranslationRequest::new(key).arguments(&arguments))
 }
 
 fn action_key(tool_class: ToolClass) -> TranslationKey {

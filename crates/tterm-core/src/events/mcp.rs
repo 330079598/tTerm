@@ -8,6 +8,30 @@ use serde_json::Value;
 
 use crate::mcp::{SessionWritePreview, ToolClass, WritePreview};
 
+/// How a `read_session` approval request will read the tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionReadMode {
+    /// The visible screen area.
+    Screen,
+    /// The last lines including scrollback.
+    Tail,
+    /// The previous command and its output.
+    LastCommand,
+}
+
+/// The resolved tab and reading options shown in a `read_session` approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionReadPreview {
+    /// The stable id of the tab that will be read.
+    pub session_id: String,
+    /// The tab title shown to the user.
+    pub title: String,
+    /// The reading mode that will actually run.
+    pub mode: SessionReadMode,
+    /// The maximum number of lines that will be returned.
+    pub lines: u32,
+}
+
 /// One MCP tool call waiting for the user's decision in the dialog.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpApprovalRequest {
@@ -45,6 +69,8 @@ pub struct McpApprovalRequest {
     pub write_preview: Option<WritePreview>,
     /// An optional session-write preview shown only in the dialog.
     pub session_preview: Option<SessionWritePreview>,
+    /// The resolved `read_session` tab and options shown only in the dialog.
+    pub session_read_preview: Option<SessionReadPreview>,
 }
 
 /// MCP approval requests and their dismissals.

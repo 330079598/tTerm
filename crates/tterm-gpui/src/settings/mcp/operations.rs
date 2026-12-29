@@ -263,6 +263,7 @@ impl McpSetting {
             return;
         }
         self.state.saving = true;
+        self.revision = self.revision.wrapping_add(1);
         self.state.save_error = None;
         self.state.endpoint_error = None;
         cx.notify();
@@ -311,6 +312,7 @@ impl McpSetting {
             return;
         }
         self.state.saving = true;
+        self.revision = self.revision.wrapping_add(1);
         self.state.save_error = None;
         cx.notify();
         let generation = self.generation;
@@ -375,6 +377,7 @@ impl McpSetting {
         }
         let current = self.state.grants.clone();
         self.state.saving = true;
+        self.revision = self.revision.wrapping_add(1);
         self.state.grants_error = None;
         cx.notify();
         let generation = self.generation;

@@ -51,6 +51,19 @@
       "actionGeneric": "执行操作",
       "actionStartTunnel": "在 {{target}} 上启动隧道“{{tunnel}}”（{{id}}）",
       "actionStopTunnel": "在 {{target}} 上停止隧道“{{tunnel}}”（{{id}}）",
+      "actionMkdir": "在 {{target}} 上创建目录",
+      "actionRemove": "在 {{target}} 上删除文件或目录",
+      "actionRename": "在 {{target}} 上重命名或移动文件或目录",
+      "fileContent": "要写入的内容",
+      "fileContentEmpty": "要写入的内容为空。",
+      "fileContentTruncated": "内容预览已截断。",
+      "sessionTab": "标签页",
+      "readMode": "读取方式",
+      "readModeScreen": "当前屏幕",
+      "readModeTail": "最近的输出（含回滚）",
+      "readModeLastCommand": "上一条命令的输出",
+      "readLines": "行数",
+      "readLinesValue": "最多 {{lines}} 行",
       "deny": "拒绝",
       "allowOnce": "允许一次",
       "allowTenMinutes": "允许 10 分钟",
@@ -212,7 +225,9 @@
       "auditApprovedYes": "是",
       "auditApprovedNo": "否",
       "auditDurationMs": "{{ms}} 毫秒",
-      "auditExportFilename": "mcp-audit.json"
+      "auditExportFilename": "mcp-audit.json",
+      "auditClearTitle": "清除审计日志？",
+      "auditClearDescription": "这将永久删除此设备上保存的全部 MCP 审计记录，包括被当前筛选条件隐藏的记录，且无法恢复。"
     }
   },
   "app": {

@@ -1,7 +1,9 @@
 //! The GPUI implementation of `McpBackend`.
 
+mod approval;
 mod handoff;
 mod jobs;
+mod session_read;
 mod session_write;
 mod snippets;
 mod tunnels;
@@ -17,7 +19,7 @@ use tterm_core::connection_context::connection;
 use tterm_core::core::blocking::run_blocking;
 use tterm_core::db;
 use tterm_core::events::AppEvent;
-use tterm_core::events::mcp::{McpApprovalRequest, McpEvent};
+use tterm_core::events::mcp::{McpEvent, SessionReadPreview};
 use tterm_core::mcp::redact::redact_text;
 use tterm_core::mcp::{ApprovalDecision, ConfirmSpec, TemporaryGrant};
 use tterm_core::mcp_metrics::McpMetricsService;
@@ -124,6 +126,7 @@ impl GpuiMcpBackend {
         catalog: &Catalog,
         call: &ToolCallContext,
         spec: ConfirmSpec,
+        session_read_preview: Option<SessionReadPreview>,
         cancel: &CancelToken,
     ) -> Authorization {
         if self.pump.is_closed() || self.pump.snapshot().await.is_err() {
@@ -159,7 +162,13 @@ impl GpuiMcpBackend {
             state: Arc::clone(&self.approvals),
             request_id: request_id.clone(),
         };
-        let payload = approval_request(catalog, call, &spec, request_id.clone());
+        let payload = approval::approval_request(
+            catalog,
+            call,
+            &spec,
+            request_id.clone(),
+            session_read_preview,
+        );
         let request = PromptRequest {
             id: PromptId(request_id.clone()),
             kind: PromptKind::McpApproval,
@@ -243,7 +252,7 @@ impl GpuiMcpBackend {
                 };
                 match TemporaryGrant::new(host_id, call.tool_class, now_secs, duration_secs) {
                     Ok(grant) => {
-                        let host_name = host_display_name(catalog, call);
+                        let host_name = approval::host_display_name(catalog, call);
                         self.record_grant(call, host_name, grant);
                         Authorization::Allow { approved: true }
                     }
@@ -286,57 +295,6 @@ fn collect_secret_values(state: &SecretStoreState) -> Result<Vec<String>, String
         }
     }
     Ok(values)
-}
-
-fn host_display_name(catalog: &Catalog, call: &ToolCallContext) -> Option<String> {
-    let record = call.host_id.as_deref().and_then(|host_id| {
-        catalog
-            .hosts
-            .iter()
-            .find(|record| record.summary.id == host_id)
-    });
-    record
-        .map(|record| record.summary.name.clone())
-        .or_else(|| call.host_name.clone())
-}
-
-fn approval_request(
-    catalog: &Catalog,
-    call: &ToolCallContext,
-    spec: &ConfirmSpec,
-    request_id: String,
-) -> McpApprovalRequest {
-    let record = call.host_id.as_deref().and_then(|host_id| {
-        catalog
-            .hosts
-            .iter()
-            .find(|record| record.summary.id == host_id)
-    });
-    let host_name = host_display_name(catalog, call);
-    let host_group_path = record.and_then(|record| record.summary.group_path.clone());
-    let host_address = record.and_then(|record| record.summary.host.clone());
-    let temporary_grant_eligible = spec.temporary_grant_eligible
-        && call.host_id.is_some()
-        && call.tool_class.temporary_grant_eligible();
-    McpApprovalRequest {
-        request_id,
-        connection_id: call.connection.connection_id.clone(),
-        tool_name: call.tool_name.clone(),
-        tool_class: call.tool_class,
-        host_id: call.host_id.clone(),
-        host_name,
-        host_group_path,
-        host_address,
-        protected: spec.protected,
-        temporary_grant_eligible,
-        arguments: call.arguments.clone(),
-        client_name: call.connection.client_name.clone(),
-        client_version: call.connection.client_version.clone(),
-        parent_name: call.connection.parent_name.clone(),
-        reason: spec.reason.clone(),
-        write_preview: spec.write_preview.clone(),
-        session_preview: spec.session_preview.clone(),
-    }
 }
 
 fn unix_now_secs() -> u64 {
@@ -387,7 +345,13 @@ impl McpBackend for GpuiMcpBackend {
                     preview.new_text = redact_text(&preview.new_text, &secrets);
                     spec.write_preview = Some(preview.clone());
                 }
-                Ok(self.request_approval(&catalog, &call, spec, cancel).await)
+                let session_read_preview = match self.prepare_session_read(&catalog, &call).await {
+                    Ok(preview) => preview,
+                    Err(error) => return Ok(Authorization::Deny(error)),
+                };
+                Ok(self
+                    .request_approval(&catalog, &call, spec, session_read_preview, cancel)
+                    .await)
             }
         }
     }

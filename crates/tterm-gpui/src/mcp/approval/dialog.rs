@@ -24,7 +24,6 @@ use tterm_ui::tokens::theme::Theme;
 use crate::app::window::Prototype;
 use crate::locale::Locale;
 
-use super::diff::diff_section;
 use super::escape::visible_text;
 use super::model::{action_summary, translate};
 use super::state::McpApprovalModal;
@@ -67,13 +66,6 @@ struct DialogText {
     file_path: String,
     content_size: String,
     content_size_bytes: String,
-    diff: String,
-    show_diff: String,
-    hide_diff: String,
-    new_file: String,
-    diff_unavailable: String,
-    no_diff_lines: String,
-    diff_truncated: String,
     source_path: String,
     destination_path: String,
     session_warning: String,
@@ -148,31 +140,6 @@ fn load_text(
         content_size_bytes: translate(
             locale,
             TranslationRequest::new(keys::mcp::APPROVAL_CONTENT_SIZE_BYTES),
-        ),
-        diff: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_DIFF)),
-        show_diff: translate(
-            locale,
-            TranslationRequest::new(keys::mcp::APPROVAL_SHOW_DIFF),
-        ),
-        hide_diff: translate(
-            locale,
-            TranslationRequest::new(keys::mcp::APPROVAL_HIDE_DIFF),
-        ),
-        new_file: translate(
-            locale,
-            TranslationRequest::new(keys::mcp::APPROVAL_NEW_FILE),
-        ),
-        diff_unavailable: translate(
-            locale,
-            TranslationRequest::new(keys::mcp::APPROVAL_DIFF_UNAVAILABLE),
-        ),
-        no_diff_lines: translate(
-            locale,
-            TranslationRequest::new(keys::mcp::APPROVAL_NO_DIFF_LINES),
-        ),
-        diff_truncated: translate(
-            locale,
-            TranslationRequest::new(keys::mcp::APPROVAL_DIFF_TRUNCATED),
         ),
         source_path: translate(
             locale,
@@ -514,48 +481,14 @@ fn arguments_section(
         }
     }
     rows.extend(super::tunnel::argument_rows(locale.read(cx), prompt));
+    rows.extend(super::session::argument_rows(locale.read(cx), prompt));
     if !rows.is_empty() {
         section = section.child(info_card(theme, "mcp-approval-arguments", "", &rows));
     }
     if let Some(preview) = &prompt.write_preview {
-        if preview.is_new {
-            section = section.child(notice(theme, "mcp-approval-new-file", &text.new_file));
-        } else if let Some(previous) = &preview.previous_text {
-            let label = if state.diff_expanded {
-                &text.hide_diff
-            } else {
-                &text.show_diff
-            };
-            let toggle = button(
-                "mcp-approval-diff-toggle",
-                label.clone(),
-                Variant::Ghost,
-                ButtonSize::Sm,
-                ButtonState::default(),
-                theme,
-            )
-            .debug_selector(|| "mcp-approval-diff-toggle".to_string())
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_mcp_approval_diff(cx)));
-            section = section.child(toggle);
-            if state.diff_expanded {
-                section = section.child(diff_section(
-                    theme,
-                    &text.diff,
-                    &text.no_diff_lines,
-                    &text.diff_truncated,
-                    previous,
-                    &preview.new_text,
-                ));
-            }
-        } else {
-            section = section.child(notice(
-                theme,
-                "mcp-approval-diff-unavailable",
-                &text.diff_unavailable,
-            ));
-        }
+        section = section.child(super::write_preview::write_preview_section(
+            theme, locale, preview, state, cx,
+        ));
     }
     section.into_any_element()
 }

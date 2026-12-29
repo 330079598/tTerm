@@ -1,4 +1,4 @@
-//! The one-time risk explanation shown before MCP is first turned on.
+//! The shared destructive confirmation dialog and the MCP risk prompt.
 
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::prelude::*;
@@ -19,41 +19,97 @@ use super::{RISK_CANCEL_ID, RISK_CONFIRM_ID, RISK_DIALOG_ID, RISK_TRAP_ID};
 const DIALOG_WIDTH: f32 = 480.0;
 const DIALOG_MAX_HEIGHT: f32 = 560.0;
 
+type DialogAction = fn(&mut McpSetting, &mut Context<McpSetting>);
+
+/// Everything one confirmation dialog shows and the actions it runs.
+pub(super) struct ConfirmationSpec {
+    pub(super) dialog_id: &'static str,
+    pub(super) trap_id: &'static str,
+    pub(super) cancel_id: &'static str,
+    pub(super) confirm_id: &'static str,
+    pub(super) scroll_id: &'static str,
+    pub(super) body_id: &'static str,
+    pub(super) title: String,
+    pub(super) description: String,
+    pub(super) cancel_label: String,
+    pub(super) confirm_label: String,
+    pub(super) confirm_variant: Variant,
+    pub(super) on_cancel: DialogAction,
+    pub(super) on_confirm: DialogAction,
+}
+
 pub(super) fn render(
     page: &mut McpSetting,
     window: &Window,
     cx: &mut Context<McpSetting>,
 ) -> AnyElement {
+    let spec = ConfirmationSpec {
+        dialog_id: RISK_DIALOG_ID,
+        trap_id: RISK_TRAP_ID,
+        cancel_id: RISK_CANCEL_ID,
+        confirm_id: RISK_CONFIRM_ID,
+        scroll_id: "settings-mcp-risk-body-scroll",
+        body_id: "settings-mcp-risk-body",
+        title: page.text(cx, keys::mcp::RISK_TITLE),
+        description: page.text(cx, keys::mcp::RISK_DESCRIPTION),
+        cancel_label: page.text(cx, keys::mcp::RISK_CANCEL),
+        confirm_label: page.text(cx, keys::mcp::RISK_CONFIRM),
+        confirm_variant: Variant::Default,
+        on_cancel: McpSetting::cancel_risk,
+        on_confirm: McpSetting::confirm_enable,
+    };
+    render_confirmation(page, window, spec, cx)
+}
+
+/// Renders one centred confirmation over a scrim, dismissing on Escape or a
+/// click outside the card.
+pub(super) fn render_confirmation(
+    page: &mut McpSetting,
+    window: &Window,
+    spec: ConfirmationSpec,
+    cx: &mut Context<McpSetting>,
+) -> AnyElement {
     let theme = page.theme.with_card_alpha(1.0);
     let colors = theme.colors;
-    let title = page.text(cx, keys::mcp::RISK_TITLE);
-    let description = page.text(cx, keys::mcp::RISK_DESCRIPTION);
-    let confirm_label = page.text(cx, keys::mcp::RISK_CONFIRM);
-    let cancel_label = page.text(cx, keys::mcp::RISK_CANCEL);
+    let ConfirmationSpec {
+        dialog_id,
+        trap_id,
+        cancel_id,
+        confirm_id,
+        scroll_id,
+        body_id,
+        title,
+        description,
+        cancel_label,
+        confirm_label,
+        confirm_variant,
+        on_cancel,
+        on_confirm,
+    } = spec;
     let cancel = button(
-        RISK_CANCEL_ID,
+        cancel_id,
         cancel_label.clone(),
         Variant::Outline,
         ButtonSize::Default,
         ButtonState::default(),
         theme,
     )
-    .debug_selector(|| RISK_CANCEL_ID.to_string())
+    .debug_selector(move || cancel_id.to_string())
     .role(Role::Button)
     .aria_label(cancel_label)
-    .on_click(cx.listener(|this, _, _, cx| this.cancel_risk(cx)));
+    .on_click(cx.listener(move |this, _, _, cx| on_cancel(this, cx)));
     let confirm = button(
-        RISK_CONFIRM_ID,
+        confirm_id,
         confirm_label.clone(),
-        Variant::Default,
+        confirm_variant,
         ButtonSize::Default,
         ButtonState::default(),
         theme,
     )
-    .debug_selector(|| RISK_CONFIRM_ID.to_string())
+    .debug_selector(move || confirm_id.to_string())
     .role(Role::Button)
     .aria_label(confirm_label)
-    .on_click(cx.listener(|this, _, _, cx| this.confirm_enable(cx)));
+    .on_click(cx.listener(move |this, _, _, cx| on_confirm(this, cx)));
     let header = div()
         .flex()
         .flex_col()
@@ -88,8 +144,8 @@ pub(super) fn render(
                 .child(description),
         );
     let card = div()
-        .id(RISK_DIALOG_ID)
-        .debug_selector(|| RISK_DIALOG_ID.to_string())
+        .id(dialog_id)
+        .debug_selector(move || dialog_id.to_string())
         .relative()
         .w(modal_width(window.viewport_size(), DIALOG_WIDTH))
         .max_w_full()
@@ -108,9 +164,9 @@ pub(super) fn render(
         .gap(px(16.0))
         .occlude()
         .child(ScrollContainer::with_vertical_scrollbar(
-            "settings-mcp-risk-body-scroll",
+            scroll_id,
             div()
-                .id("settings-mcp-risk-body")
+                .id(body_id)
                 .flex()
                 .flex_col()
                 .min_h(px(0.0))
@@ -125,7 +181,7 @@ pub(super) fn render(
                 .child(cancel)
                 .child(confirm),
         );
-    let trapped = card.focus_trap(RISK_TRAP_ID, &page.focus);
+    let trapped = card.focus_trap(trap_id, &page.focus);
     div()
         .absolute()
         .inset_0()
@@ -133,13 +189,13 @@ pub(super) fn render(
         .bg(modal_scrim(theme))
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, _, _, cx| this.cancel_risk(cx)),
+            cx.listener(move |this, _, _, cx| on_cancel(this, cx)),
         )
-        .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+        .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key.as_str() == "escape" {
                 window.prevent_default();
                 cx.stop_propagation();
-                this.cancel_risk(cx);
+                on_cancel(this, cx);
             }
         }))
         .child(modal_viewport_frame(trapped))

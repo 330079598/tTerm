@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use tterm_core::config::mcp_file::{McpCapabilities, McpGrants, McpSettings};
+use tterm_core::events::mcp::{SessionReadMode, SessionReadPreview};
 use tterm_core::events::tunnel::{TunnelState, TunnelStatus, TunnelTraffic};
 use tterm_core::mcp::{McpAccessLevel, TOOL_CANCEL_JOB, TOOL_GET_JOB, TOOL_START_JOB, ToolClass};
 use tterm_core::mcp_sftp::{
@@ -23,7 +24,8 @@ use tterm_terminal::terminal::{Config, Terminal};
 use tterm_mcp::backend::{ConnectionInfo, TabContext};
 use tterm_mcp::tools::HostRef;
 use tterm_mcp::tools::sessions::{
-    ReadSessionMode, SESSION_WRITE_SSH_ONLY_MESSAGE, SessionSummary, unavailable_session_message,
+    DEFAULT_READ_SESSION_LINES, MAX_READ_SESSION_LINES, ReadSessionMode,
+    SESSION_WRITE_SSH_ONLY_MESSAGE, SessionSummary, unavailable_session_message,
 };
 use tterm_mcp::tools::tunnels::CurrentContext;
 
@@ -34,8 +36,8 @@ use super::mapping::{map_metrics, map_sftp_list, map_sftp_stat, map_tunnels};
 use super::pump::PumpHandle;
 use super::pump::TabSnapshot;
 use super::sessions::{
-    NO_COMMAND_MARKS, filter_visible_sessions, read_snapshot_text, resolve_session,
-    resolve_session_write_target, resolve_visible_session, session_summaries,
+    NO_COMMAND_MARKS, build_session_read_preview, filter_visible_sessions, read_snapshot_text,
+    resolve_session, resolve_session_write_target, resolve_visible_session, session_summaries,
 };
 use tterm_mcp::backend::ToolCallContext;
 use tterm_mcp::tools::hosts::ListHostsRequest;
@@ -893,5 +895,156 @@ fn job_poll_tools_never_prompt_but_still_deny_missing_hidden_or_read_only_hosts(
             }
             other => panic!("exec off must deny {tool}, got {other:?}"),
         }
+    }
+}
+
+#[test]
+fn session_read_preview_uses_defaults_and_resolves_current() {
+    let catalog = catalog_with_local_sessions(true);
+    let snapshots = vec![tab("ssh-visible", "ssh", Some("host-1"))];
+    let connection = tab_connection("ssh-visible", Some(7));
+    let (preview, host_id) = build_session_read_preview(
+        snapshots.clone(),
+        &catalog,
+        &connection,
+        &serde_json::json!({ "session": "current" }),
+    )
+    .expect("current preview");
+    assert_eq!(
+        preview,
+        SessionReadPreview {
+            session_id: "ssh-visible".to_string(),
+            title: "title-ssh-visible".to_string(),
+            mode: SessionReadMode::Tail,
+            lines: DEFAULT_READ_SESSION_LINES,
+        }
+    );
+    assert_eq!(host_id.as_deref(), Some("host-1"));
+
+    let (explicit, host_id) = build_session_read_preview(
+        snapshots.clone(),
+        &catalog,
+        &ConnectionInfo::default(),
+        &serde_json::json!({
+            "session": "ssh-visible",
+            "mode": "last_command",
+            "lines": 42
+        }),
+    )
+    .expect("explicit preview");
+    assert_eq!(explicit.mode, SessionReadMode::LastCommand);
+    assert_eq!(explicit.lines, 42);
+    assert_eq!(host_id.as_deref(), Some("host-1"));
+
+    let (nulls, _) = build_session_read_preview(
+        snapshots,
+        &catalog,
+        &ConnectionInfo::default(),
+        &serde_json::json!({
+            "session": "ssh-visible",
+            "mode": null,
+            "lines": null
+        }),
+    )
+    .expect("nulls use defaults");
+    assert_eq!(nulls.mode, SessionReadMode::Tail);
+    assert_eq!(nulls.lines, DEFAULT_READ_SESSION_LINES);
+
+    let local_snapshots = vec![tab("local", "local", None)];
+    let (local, host_id) = build_session_read_preview(
+        local_snapshots,
+        &catalog,
+        &ConnectionInfo::default(),
+        &serde_json::json!({ "session": "local" }),
+    )
+    .expect("local preview");
+    assert_eq!(local.session_id, "local");
+    assert_eq!(local.mode, SessionReadMode::Tail);
+    assert_eq!(host_id, None);
+}
+
+#[test]
+fn session_read_preview_reports_screen_on_the_alternate_screen() {
+    let catalog = catalog_with_local_sessions(true);
+    let snapshot = tab("local", "local", None);
+    snapshot.model.write(b"\x1b[?1049h");
+    let (preview, host_id) = build_session_read_preview(
+        vec![snapshot],
+        &catalog,
+        &ConnectionInfo::default(),
+        &serde_json::json!({ "session": "local", "mode": "tail", "lines": 5 }),
+    )
+    .expect("alternate screen preview");
+    assert_eq!(preview.mode, SessionReadMode::Screen);
+    assert_eq!(preview.lines, 5);
+    assert_eq!(host_id, None);
+}
+
+#[test]
+fn session_read_preview_refuses_hidden_unknown_and_invalid_requests() {
+    let catalog = catalog_with_local_sessions(true);
+    let snapshots = vec![
+        tab("ssh-hidden", "ssh", Some("host-hidden")),
+        tab("ssh-visible", "ssh", Some("host-1")),
+    ];
+    let connection = ConnectionInfo::default();
+    let hidden = build_session_read_preview(
+        snapshots.clone(),
+        &catalog,
+        &connection,
+        &serde_json::json!({ "session": "ssh-hidden" }),
+    )
+    .expect_err("hidden tab");
+    assert_eq!(hidden, unavailable_session_message("ssh-hidden"));
+
+    let unknown = build_session_read_preview(
+        snapshots.clone(),
+        &catalog,
+        &connection,
+        &serde_json::json!({ "session": "missing" }),
+    )
+    .expect_err("unknown tab");
+    assert_eq!(unknown, unavailable_session_message("missing"));
+
+    let stale = build_session_read_preview(
+        snapshots.clone(),
+        &catalog,
+        &tab_connection("ssh-visible", Some(8)),
+        &serde_json::json!({ "session": "current" }),
+    )
+    .expect_err("stale nonce");
+    assert!(stale.contains("session changed"), "{stale}");
+
+    let cases = [
+        (
+            serde_json::json!({}),
+            "Missing required argument \"session\".",
+        ),
+        (
+            serde_json::json!({ "session": 4 }),
+            "Argument \"session\" must be a string.",
+        ),
+        (
+            serde_json::json!({ "session": "ssh-visible", "mode": "bogus" }),
+            "Argument \"mode\" must be \"screen\", \"tail\" or \"last_command\".",
+        ),
+        (
+            serde_json::json!({ "session": "ssh-visible", "lines": 0 }),
+            "Argument \"lines\" must be between 1 and 5000.",
+        ),
+        (
+            serde_json::json!({ "session": "ssh-visible", "lines": MAX_READ_SESSION_LINES + 1 }),
+            "Argument \"lines\" must be between 1 and 5000.",
+        ),
+        (
+            serde_json::json!({ "session": "ssh-visible", "lines": "many" }),
+            "Argument \"lines\" must be an integer between 1 and 5000.",
+        ),
+    ];
+    for (arguments, expected) in cases {
+        let error =
+            build_session_read_preview(snapshots.clone(), &catalog, &connection, &arguments)
+                .expect_err("invalid arguments");
+        assert_eq!(error, expected);
     }
 }

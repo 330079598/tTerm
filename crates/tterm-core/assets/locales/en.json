@@ -51,6 +51,19 @@
       "actionGeneric": "Perform an operation",
       "actionStartTunnel": "Start tunnel \"{{tunnel}}\" ({{id}}) on {{target}}",
       "actionStopTunnel": "Stop tunnel \"{{tunnel}}\" ({{id}}) on {{target}}",
+      "actionMkdir": "Create a directory on {{target}}",
+      "actionRemove": "Delete a file or directory on {{target}}",
+      "actionRename": "Rename or move a file or directory on {{target}}",
+      "fileContent": "Content to write",
+      "fileContentEmpty": "The content to write is empty.",
+      "fileContentTruncated": "The content preview is truncated.",
+      "sessionTab": "Tab",
+      "readMode": "Read mode",
+      "readModeScreen": "Current screen",
+      "readModeTail": "Last lines, including scrollback",
+      "readModeLastCommand": "Previous command output",
+      "readLines": "Lines",
+      "readLinesValue": "Up to {{lines}}",
       "deny": "Deny",
       "allowOnce": "Allow once",
       "allowTenMinutes": "Allow for 10 minutes",
@@ -212,7 +225,9 @@
       "auditApprovedYes": "Yes",
       "auditApprovedNo": "No",
       "auditDurationMs": "{{ms}} ms",
-      "auditExportFilename": "mcp-audit.json"
+      "auditExportFilename": "mcp-audit.json",
+      "auditClearTitle": "Clear the audit log?",
+      "auditClearDescription": "This permanently deletes every stored MCP audit record on this device, including records hidden by the current filters. It cannot be undone."
     }
   },
   "app": {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::locale::Locale;
 use tterm_core::config::mcp_file::{McpGrants, McpSettings};
 use tterm_core::events::EventSink;
-use tterm_core::events::mcp::McpApprovalRequest;
+use tterm_core::events::mcp::{McpApprovalRequest, SessionReadMode, SessionReadPreview};
 use tterm_core::events::recording::RecordingEventSink;
 use tterm_core::i18n::language::Language;
 use tterm_core::mcp::{
@@ -22,7 +22,9 @@ use super::diff::{DiffKind, line_diff};
 use super::escape::visible_text;
 use super::model::action_summary;
 use super::queue::{MAX_PENDING_APPROVALS, PendingApprovalQueue};
+use super::session::argument_rows as read_argument_rows;
 use super::tunnel::argument_rows;
+use super::write_preview::{MAX_CONTENT_PREVIEW_BYTES, MAX_CONTENT_PREVIEW_LINES, bound_content};
 
 fn summary(id: &str, name: &str, group_path: Option<&str>) -> SavedSshProfileSummary {
     SavedSshProfileSummary {
@@ -362,6 +364,7 @@ fn tunnel_approval_prompt(tool_name: &str) -> McpApprovalRequest {
         reason: "Modifying files or state requires approval.".to_string(),
         write_preview: None,
         session_preview: None,
+        session_read_preview: None,
     }
 }
 
@@ -464,6 +467,7 @@ fn session_write_always_confirms_even_when_fully_trusted_and_carries_the_tail_pr
                 .to_string(),
         write_preview: None,
         session_preview: Some(preview),
+        session_read_preview: None,
     };
     assert_eq!(
         prompt
@@ -475,4 +479,102 @@ fn session_write_always_confirms_even_when_fully_trusted_and_carries_the_tail_pr
     let action = action_summary(&locale, &prompt);
     assert!(action.contains("prod-web"), "{action}");
     assert!(action.contains("Write to a session"), "{action}");
+}
+
+#[test]
+fn sftp_action_summaries_are_distinct_and_keep_write_unchanged() {
+    let locale = Locale::new(Language::En);
+    let cases = [
+        ("sftp_mkdir", "Create a directory on prod-web"),
+        ("sftp_remove", "Delete a file or directory on prod-web"),
+        (
+            "sftp_rename",
+            "Rename or move a file or directory on prod-web",
+        ),
+        ("sftp_write", "Write files on prod-web"),
+    ];
+    let mut actions = Vec::new();
+    for (tool, expected) in cases {
+        let mut prompt = tunnel_approval_prompt(tool);
+        prompt.arguments = serde_json::json!({ "path": "/tmp/file" });
+        let action = action_summary(&locale, &prompt);
+        assert_eq!(action, expected, "{tool}");
+        assert!(action.contains("prod-web"), "{tool}: {action}");
+        actions.push(action);
+    }
+    assert_ne!(actions[0], actions[1]);
+    assert_ne!(actions[1], actions[2]);
+    assert_ne!(actions[0], actions[2]);
+}
+
+#[test]
+fn write_content_preview_keeps_short_text_and_bounds_lines_and_bytes() {
+    let short = "first line\nsecond line\n";
+    let bounded = bound_content(short);
+    assert_eq!(bounded.text, short);
+    assert!(!bounded.truncated);
+
+    let many: String = (0..MAX_CONTENT_PREVIEW_LINES + 5)
+        .map(|index| format!("line-{index}\n"))
+        .collect();
+    let bounded = bound_content(&many);
+    assert!(bounded.truncated);
+    assert_eq!(bounded.text.lines().count(), MAX_CONTENT_PREVIEW_LINES);
+    assert!(bounded.text.starts_with("line-0\n"));
+
+    let mut multibyte = "a".repeat(MAX_CONTENT_PREVIEW_BYTES - 1);
+    multibyte.push('\u{00e9}');
+    multibyte.push_str("tail");
+    let bounded = bound_content(&multibyte);
+    assert!(bounded.truncated);
+    assert_eq!(bounded.text.len(), MAX_CONTENT_PREVIEW_BYTES - 1);
+    assert_eq!(bounded.text, "a".repeat(MAX_CONTENT_PREVIEW_BYTES - 1));
+
+    let exact = "a".repeat(MAX_CONTENT_PREVIEW_BYTES);
+    let bounded = bound_content(&exact);
+    assert!(!bounded.truncated);
+    assert_eq!(bounded.text, exact);
+}
+
+#[test]
+fn read_session_argument_rows_show_tab_mode_lines_and_escape_controls() {
+    let locale = Locale::new(Language::En);
+    let mut prompt = tunnel_approval_prompt("read_session");
+    prompt.tool_class = ToolClass::SessionRead;
+    prompt.arguments = serde_json::json!({ "session": "tab-1" });
+    prompt.session_read_preview = Some(SessionReadPreview {
+        session_id: "tab-\u{001b}[31m1".to_string(),
+        title: "build\nlog\t\u{001b}[31m".to_string(),
+        mode: SessionReadMode::LastCommand,
+        lines: 250,
+    });
+    let rows = read_argument_rows(&locale, &prompt);
+    let joined = rows
+        .iter()
+        .map(|(label, value)| format!("{label}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in [
+        "Tab: build log\\t\\x1b[31m (tab-\\x1b[31m1)",
+        "Read mode: Previous command output",
+        "Lines: Up to 250",
+    ] {
+        assert!(
+            joined.contains(expected),
+            "{expected} missing from {joined}"
+        );
+    }
+    assert!(!joined.contains('\u{001b}'), "{joined}");
+    assert!(!rows[0].1.contains('\n'), "{:?}", rows[0].1);
+
+    prompt.session_read_preview = Some(SessionReadPreview {
+        session_id: "tab-2".to_string(),
+        title: "   ".to_string(),
+        mode: SessionReadMode::Screen,
+        lines: 1,
+    });
+    let rows = read_argument_rows(&locale, &prompt);
+    assert_eq!(rows[0].1, "tab-2");
+    assert_eq!(rows[1].1, "Current screen");
+    assert_eq!(rows[2].1, "Up to 1");
 }
