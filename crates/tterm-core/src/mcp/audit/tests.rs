@@ -217,6 +217,23 @@ fn command_text_is_only_stored_for_run_command() {
 }
 
 #[test]
+fn run_snippet_stores_the_rendered_command_text() {
+    let record = build_record(
+        &input(
+            "run_snippet",
+            serde_json::json!({
+                "snippet": "disk",
+                "snippet_name": "Disk usage",
+                "command": "df -h /var"
+            }),
+        ),
+        0,
+    );
+    assert_eq!(record.command_text.as_deref(), Some("df -h /var"));
+    assert_eq!(record.argument_summary, "df -h /var");
+}
+
+#[test]
 fn secret_looking_argument_values_are_redacted_in_the_summary() {
     let record = build_record(
         &input(
@@ -374,4 +391,90 @@ fn backup_sources_do_not_reference_the_audit_table() {
     ] {
         assert!(!source.contains("mcp_audit_logs"));
     }
+}
+
+#[test]
+fn sftp_write_summary_hashes_content_without_storing_the_body() {
+    let body = "server { listen 80; secret_token = \"do-not-log-this\"; }\n";
+    let record = build_record(
+        &input(
+            "sftp_write",
+            serde_json::json!({
+                "path": "/etc/nginx/nginx.conf",
+                "content": body
+            }),
+        ),
+        0,
+    );
+    assert!(record.command_text.is_none());
+    assert!(
+        record.argument_summary.contains("/etc/nginx/nginx.conf"),
+        "{}",
+        record.argument_summary
+    );
+    assert!(
+        record
+            .argument_summary
+            .contains(&format!("{} bytes", body.len())),
+        "{}",
+        record.argument_summary
+    );
+    assert!(
+        record.argument_summary.contains(&output_sha256(body)),
+        "{}",
+        record.argument_summary
+    );
+    assert!(!record.argument_summary.contains("secret_token"));
+    assert!(!record.argument_summary.contains("do-not-log-this"));
+    assert!(record.argument_summary.chars().count() <= ARGUMENT_SUMMARY_CHARS);
+
+    let sanitized = build_record(
+        &input(
+            "sftp_write",
+            serde_json::json!({
+                "path": "/etc/nginx/nginx.conf",
+                "content_bytes": body.len(),
+                "content_sha256": output_sha256(body)
+            }),
+        ),
+        0,
+    );
+    assert_eq!(sanitized.argument_summary, record.argument_summary);
+}
+
+#[test]
+fn send_to_session_summary_hashes_text_without_storing_the_body() {
+    let body = "sudo systemctl restart app\nsecret-token-value\n";
+    let record = build_record(
+        &input(
+            "send_to_session",
+            serde_json::json!({ "session": "tab-1", "text": body }),
+        ),
+        0,
+    );
+    assert!(record.command_text.is_none());
+    assert!(record.argument_summary.contains("tab-1"));
+    assert!(
+        record
+            .argument_summary
+            .contains(&format!("{} bytes", body.len())),
+        "{}",
+        record.argument_summary
+    );
+    assert!(record.argument_summary.contains(&output_sha256(body)));
+    assert!(!record.argument_summary.contains("secret-token-value"));
+    assert!(!record.argument_summary.contains("systemctl"));
+
+    let sanitized = build_record(
+        &input(
+            "send_to_session",
+            serde_json::json!({
+                "session": "tab-1",
+                "text_bytes": body.len(),
+                "text_sha256": output_sha256(body)
+            }),
+        ),
+        0,
+    );
+    assert_eq!(sanitized.argument_summary, record.argument_summary);
 }

@@ -16,7 +16,7 @@ pub mod cli_report;
 pub mod console_report;
 mod hook_input;
 mod hooks;
-mod json;
+pub(crate) mod json;
 mod plugin_file;
 mod registry;
 pub mod remote;

@@ -1,13 +1,15 @@
 use super::grants::{resolve_group_grant, resolve_host_grant};
 use super::host_view::{
-    HostMetadata, HostViewOptions, filter_hosts, group_path_matches, host_summary,
+    HostMetadata, HostViewOptions, allowed_tools, filter_hosts, group_path_matches, host_summary,
     normalize_group_path,
 };
 use super::policy::{PRODUCTION_CAP, decide, effective_level};
 use super::redact::{StreamRedactor, redact_text};
 use super::{
     CapabilityToggles, ClientNarrowing, HostGrant, McpAccessLevel, PolicyDecision, PolicyInput,
-    TOOL_HOST_METRICS, TOOL_RUN_COMMAND, TOOL_SFTP_READ, TemporaryGrant, ToolClass,
+    SFTP_WRITE_TOOL_NAMES, TOOL_HOST_METRICS, TOOL_RUN_COMMAND, TOOL_SEND_TO_SESSION,
+    TOOL_SFTP_READ, TOOL_START_TUNNEL, TUNNEL_WRITE_TOOL_NAMES, TemporaryGrant, ToolClass,
+    UI_HANDOFF_TOOL_NAMES,
 };
 use crate::config::mcp_file::McpGrants;
 use crate::profiles::launch::SavedSshProfileSummary;
@@ -764,4 +766,148 @@ fn group_grant_resolution_follows_own_then_ancestor_then_default() {
     let default = resolve_group_grant("other", &groups, &grants, McpAccessLevel::Trusted);
     assert_eq!(default.access, McpAccessLevel::Trusted);
     assert!(!default.protected);
+}
+
+#[test]
+fn write_tools_are_allowed_only_when_the_grant_permits_writes() {
+    let capabilities = CapabilityToggles::default();
+    for level in [McpAccessLevel::Hidden, McpAccessLevel::ReadOnly] {
+        let tools = allowed_tools(level, &capabilities);
+        for write_tool in SFTP_WRITE_TOOL_NAMES {
+            assert!(
+                !tools.iter().any(|tool| tool == write_tool),
+                "{level:?} must not allow {write_tool}"
+            );
+        }
+    }
+    for level in [
+        McpAccessLevel::Confirm,
+        McpAccessLevel::Trusted,
+        McpAccessLevel::FullyTrusted,
+    ] {
+        let tools = allowed_tools(level, &capabilities);
+        for write_tool in SFTP_WRITE_TOOL_NAMES {
+            assert!(
+                tools.iter().any(|tool| tool == write_tool),
+                "{level:?} should allow {write_tool}"
+            );
+        }
+    }
+    let sftp_off = CapabilityToggles {
+        sftp: false,
+        ..CapabilityToggles::default()
+    };
+    let tools = allowed_tools(McpAccessLevel::Confirm, &sftp_off);
+    for write_tool in SFTP_WRITE_TOOL_NAMES {
+        assert!(!tools.iter().any(|tool| tool == write_tool));
+    }
+    assert!(!tools.iter().any(|tool| tool == TOOL_SFTP_READ));
+}
+
+#[test]
+fn tunnel_write_tools_need_write_permission_and_the_tunnel_toggle() {
+    let capabilities = CapabilityToggles::default();
+    for level in [McpAccessLevel::Hidden, McpAccessLevel::ReadOnly] {
+        let tools = allowed_tools(level, &capabilities);
+        for tunnel_tool in TUNNEL_WRITE_TOOL_NAMES {
+            assert!(
+                !tools.iter().any(|tool| tool == tunnel_tool),
+                "{level:?} must not allow {tunnel_tool}"
+            );
+        }
+    }
+    for level in [
+        McpAccessLevel::Confirm,
+        McpAccessLevel::Trusted,
+        McpAccessLevel::FullyTrusted,
+    ] {
+        let tools = allowed_tools(level, &capabilities);
+        for tunnel_tool in TUNNEL_WRITE_TOOL_NAMES {
+            assert!(
+                tools.iter().any(|tool| tool == tunnel_tool),
+                "{level:?} should allow {tunnel_tool}"
+            );
+        }
+    }
+    let tunnels_off = CapabilityToggles {
+        tunnels: false,
+        ..CapabilityToggles::default()
+    };
+    let tools = allowed_tools(McpAccessLevel::Confirm, &tunnels_off);
+    for tunnel_tool in TUNNEL_WRITE_TOOL_NAMES {
+        assert!(!tools.iter().any(|tool| tool == tunnel_tool));
+    }
+    let read_only = PolicyInput {
+        enabled: true,
+        host_id: Some("host-1".to_string()),
+        host_grant: HostGrant::new(McpAccessLevel::ReadOnly),
+        tool_class: ToolClass::Write,
+        tool_name: Some(TOOL_START_TUNNEL.to_string()),
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&read_only), PolicyDecision::Deny(_)));
+}
+
+#[test]
+fn ui_handoff_tools_follow_visible_hosts_and_the_ui_handoff_toggle() {
+    let capabilities = CapabilityToggles::default();
+    for level in [
+        McpAccessLevel::ReadOnly,
+        McpAccessLevel::Confirm,
+        McpAccessLevel::Trusted,
+        McpAccessLevel::FullyTrusted,
+    ] {
+        let tools = allowed_tools(level, &capabilities);
+        for tool in UI_HANDOFF_TOOL_NAMES {
+            assert!(
+                tools.iter().any(|allowed| allowed == tool),
+                "{level:?} should allow {tool}"
+            );
+        }
+    }
+    assert!(
+        !allowed_tools(McpAccessLevel::Hidden, &capabilities)
+            .iter()
+            .any(|tool| UI_HANDOFF_TOOL_NAMES.contains(&tool.as_str()))
+    );
+    let handoff_off = CapabilityToggles {
+        ui_handoff: false,
+        ..CapabilityToggles::default()
+    };
+    let tools = allowed_tools(McpAccessLevel::Confirm, &handoff_off);
+    for tool in UI_HANDOFF_TOOL_NAMES {
+        assert!(!tools.iter().any(|allowed| allowed == tool));
+    }
+}
+
+#[test]
+fn session_write_tool_requires_a_write_grant_and_the_sessions_toggle() {
+    let capabilities = CapabilityToggles::default();
+    for level in [McpAccessLevel::Hidden, McpAccessLevel::ReadOnly] {
+        let tools = allowed_tools(level, &capabilities);
+        assert!(
+            !tools.iter().any(|tool| tool == TOOL_SEND_TO_SESSION),
+            "{level:?} must not allow send_to_session"
+        );
+    }
+    for level in [
+        McpAccessLevel::Confirm,
+        McpAccessLevel::Trusted,
+        McpAccessLevel::FullyTrusted,
+    ] {
+        let tools = allowed_tools(level, &capabilities);
+        assert!(
+            tools.iter().any(|tool| tool == TOOL_SEND_TO_SESSION),
+            "{level:?} should advertise send_to_session"
+        );
+    }
+    let sessions_off = CapabilityToggles {
+        sessions: false,
+        ..CapabilityToggles::default()
+    };
+    let tools = allowed_tools(McpAccessLevel::FullyTrusted, &sessions_off);
+    assert!(
+        !tools.iter().any(|tool| tool == TOOL_SEND_TO_SESSION),
+        "sessions off must hide send_to_session"
+    );
 }

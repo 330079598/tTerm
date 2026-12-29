@@ -10,6 +10,7 @@ use tokio::sync::{Semaphore, mpsc};
 use tterm_core::config::mcp_file::McpLimits;
 
 use crate::backend::{CancelToken, ConnectionInfo, McpBackend, ProgressReporter};
+use crate::endpoint::activity::McpActivity;
 use crate::endpoint::registry::ClientRegistry;
 use crate::protocol::jsonrpc::{self, RequestId};
 use crate::protocol::messages::Era;
@@ -31,6 +32,7 @@ pub(crate) struct SharedConnection {
     outbound: mpsc::UnboundedSender<Value>,
     info: Mutex<ConnectionInfo>,
     registry: Option<Arc<ClientRegistry>>,
+    pub(crate) activity: Option<Arc<McpActivity>>,
     legacy_initialized: AtomicBool,
     cancels: Mutex<HashMap<RequestId, CancelToken>>,
     tool_list: Mutex<Option<Vec<String>>>,
@@ -46,6 +48,7 @@ impl SharedConnection {
         outbound: mpsc::UnboundedSender<Value>,
         info: ConnectionInfo,
         registry: Option<Arc<ClientRegistry>>,
+        activity: Option<Arc<McpActivity>>,
     ) -> Self {
         let max_concurrent = limits.max_concurrent_calls_per_client.max(1) as usize;
         Self {
@@ -54,6 +57,7 @@ impl SharedConnection {
             outbound,
             info: Mutex::new(info),
             registry,
+            activity,
             legacy_initialized: AtomicBool::new(false),
             cancels: Mutex::new(HashMap::new()),
             tool_list: Mutex::new(None),

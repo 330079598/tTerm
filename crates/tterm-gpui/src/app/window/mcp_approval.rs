@@ -35,7 +35,27 @@ impl Prototype {
                 changed
             }
             McpEvent::ApprovalExpired(_) => self.mcp_approvals.record(event),
+            McpEvent::SessionRead { tab_id } => {
+                self.mark_mcp_tab_read(tab_id, cx);
+                true
+            }
         }
+    }
+
+    /// Focuses Deny when a notification activation finds an approval pending,
+    /// so clicking the notification returns to the dialog rather than the pane.
+    pub(crate) fn focus_pending_mcp_approval(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(prompt) = self.mcp_approvals.front().cloned() else {
+            return false;
+        };
+        self.prepare_mcp_approval_focus(&prompt, window, cx);
+        self.mcp_approvals.modal.deny.focus(window, cx);
+        cx.notify();
+        true
     }
 
     /// Shows the first waiting approval request above the workspace.
@@ -119,6 +139,12 @@ impl Prototype {
         cx.notify();
     }
 
+    /// Expands or collapses the file-write diff in the approval dialog.
+    pub(crate) fn toggle_mcp_approval_diff(&mut self, cx: &mut Context<Self>) {
+        self.mcp_approvals.modal.diff_expanded = !self.mcp_approvals.modal.diff_expanded;
+        cx.notify();
+    }
+
     /// Denies every approval request currently waiting in the dialog queue.
     pub(crate) fn deny_all_mcp_approvals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prompts = self.mcp_approvals.take_all();
@@ -152,6 +178,7 @@ impl Prototype {
             return;
         }
         modal.request_id = Some(prompt.request_id.clone());
+        modal.diff_expanded = false;
         // Denying is the safe answer, so every new request starts there.
         modal.deny.focus(window, cx);
     }

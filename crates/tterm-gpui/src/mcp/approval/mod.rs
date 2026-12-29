@@ -1,12 +1,15 @@
 //! The MCP approval dialog, its queue, display escaping and tests.
 
 mod dialog;
-mod escape;
+mod diff;
+pub(crate) mod escape;
 mod model;
 mod queue;
+mod session;
 mod state;
 #[cfg(test)]
 mod tests;
+mod tunnel;
 
 pub(crate) use dialog::dialog;
 pub(crate) use model::action_summary;

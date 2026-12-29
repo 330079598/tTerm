@@ -126,7 +126,7 @@ fn resolve_host_key_check(
 ///
 /// A certificate is compared by the host key it certifies, which is what the
 /// normal path records after OpenSSH declines to decide about it.
-fn presented_public_key(
+pub(crate) fn presented_public_key(
     presented: &russh::keys::PublicKeyOrCertificate,
 ) -> russh::keys::ssh_key::PublicKey {
     use russh::keys::PublicKeyOrCertificate;
@@ -380,6 +380,7 @@ impl russh::client::Handler for SshClientHandler {
                 return Ok(true);
             }
             HostKeyCheckOutcome::RejectChangedKnownHost => {
+                self.set_host_key_failure(SshConnectError::HostKeyRejected);
                 self.emit_status(
                     "31",
                     "SSH host fingerprint changed; connect normally to review the new fingerprint.",
@@ -387,6 +388,7 @@ impl russh::client::Handler for SshClientHandler {
                 return Ok(false);
             }
             HostKeyCheckOutcome::RejectUnpinnedHostKey => {
+                self.set_host_key_failure(SshConnectError::HostKeyRejected);
                 self.emit_status(
                     "31",
                     "SSH host key is not pinned in this instance; confirm it in a normal \
@@ -452,6 +454,13 @@ impl russh::client::Handler for SshClientHandler {
 }
 
 impl SshClientHandler {
+    fn set_host_key_failure(&self, error: SshConnectError) {
+        *self
+            .host_key_failure
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(error);
+    }
+
     fn emit_status(&self, color: &str, message: &str) {
         if !self.status_options.emit_terminal_output {
             return;

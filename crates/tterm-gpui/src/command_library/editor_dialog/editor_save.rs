@@ -94,12 +94,13 @@ pub(super) fn submit(
             position: position as i64,
         });
     }
-    let (command_id, scope_type, scope_id, is_favorite, confirm_before_run, tags) = (
+    let (command_id, scope_type, scope_id, is_favorite, confirm_before_run, mcp_enabled, tags) = (
         editor.command_id.clone(),
         editor.scope_type.clone(),
         editor.scope_id.clone(),
         editor.is_favorite,
         editor.confirm_before_run,
+        editor.mcp_enabled,
         data::add_command_tags(&editor.tags, &tag_draft),
     );
     if !errors.is_empty() {
@@ -127,6 +128,14 @@ pub(super) fn submit(
     }
     match view.backend.save_command(input) {
         Ok(saved) => {
+            if let Err(error) = view.backend.set_mcp_enabled_snippet(&saved.id, mcp_enabled) {
+                fail_mcp_mark(view, &saved, error, cx);
+                return;
+            }
+            view.mcp_enabled_snippets.retain(|id| id != &saved.id);
+            if mcp_enabled {
+                view.mcp_enabled_snippets.push(saved.id.clone());
+            }
             data::apply_saved_command(&mut view.commands, saved.clone());
             view.selected_saved = Some(saved.id.clone());
             view.selected_recent = None;
@@ -153,6 +162,27 @@ pub(super) fn submit(
             );
         }
     }
+    cx.notify();
+}
+
+fn fail_mcp_mark(
+    view: &mut CommandLibraryView,
+    saved: &tterm_core::command_library::models::SavedCommand,
+    error: String,
+    cx: &mut Context<CommandLibraryView>,
+) {
+    data::apply_saved_command(&mut view.commands, saved.clone());
+    if let Some(editor) = view.editor.as_mut() {
+        editor.command_id = Some(saved.id.clone());
+        editor.saving = false;
+        editor.backend_error = Some(error.clone());
+    }
+    view.toast(
+        ToastVariant::Destructive,
+        keys::command_library::MESSAGE_SAVE_FAILED,
+        Some(error),
+        cx,
+    );
     cx.notify();
 }
 

@@ -50,6 +50,11 @@ impl PendingApprovalQueue {
         self.entries.remove(request_id);
     }
 
+    /// Removes every pending approval, used by disconnect all.
+    pub(crate) fn take_all(&mut self) -> Vec<PromptOwner> {
+        self.entries.drain().map(|(_, entry)| entry.owner).collect()
+    }
+
     /// Removes every pending approval of a connection that just closed.
     pub(crate) fn take_connection(&mut self, connection_id: &str) -> Vec<PromptOwner> {
         let ids: Vec<String> = self

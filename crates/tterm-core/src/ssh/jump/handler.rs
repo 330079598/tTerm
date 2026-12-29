@@ -9,6 +9,7 @@ use crate::ssh::store::{
 };
 use crate::ssh::types::{
     ConnectionStatusOptions, HostKeyVerificationMode, SshConnectError, emit_connection_progress,
+    presented_public_key,
 };
 use russh::client;
 use russh::keys::ssh_key::HashAlg;
@@ -39,9 +40,15 @@ impl client::Handler for JumpHostHandler {
         &mut self,
         server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        let require_pinned =
+            self.host_key_verification_mode == HostKeyVerificationMode::RequirePinnedHostKey;
         // What `ssh` trusts or refuses decides first; a host certificate is
         // only asked for when `known_hosts` trusts an authority for the host.
-        let (server_public_key, listed_fingerprint) =
+        // A pinned-only run ignores those files so only the application store
+        // can satisfy the check.
+        let (server_public_key, listed_fingerprint) = if require_pinned {
+            (presented_public_key(server_public_key), None)
+        } else {
             match check_presented_key(&self.host, self.port, None, server_public_key) {
                 KnownHostVerdict::Trusted => return Ok(true),
                 KnownHostVerdict::Rejected(reason) => {
@@ -53,7 +60,8 @@ impl client::Handler for JumpHostHandler {
                     key,
                     listed_fingerprint,
                 } => (key, listed_fingerprint),
-            };
+            }
+        };
         let algorithm = server_public_key.algorithm().to_string();
         let fingerprint = server_public_key.fingerprint(HashAlg::Sha256).to_string();
 
@@ -83,10 +91,14 @@ impl client::Handler for JumpHostHandler {
                 return Err(russh::Error::Disconnect);
             }
         };
-        let known = known.or_else(|| {
-            listed_fingerprint
-                .map(|listed| listed_record(&self.host, self.port, &algorithm, listed))
-        });
+        let known = if require_pinned {
+            known
+        } else {
+            known.or_else(|| {
+                listed_fingerprint
+                    .map(|listed| listed_record(&self.host, self.port, &algorithm, listed))
+            })
+        };
 
         if let Some(record) = &known
             && record.host == self.host
@@ -94,6 +106,10 @@ impl client::Handler for JumpHostHandler {
             && record.fingerprint == fingerprint
         {
             return Ok(true);
+        }
+
+        if require_pinned {
+            return self.reject_pinned_host_key(known.is_some());
         }
 
         if self.host_key_verification_mode == HostKeyVerificationMode::TrustUnknownForSession {
@@ -184,6 +200,27 @@ impl client::Handler for JumpHostHandler {
 }
 
 impl JumpHostHandler {
+    fn reject_pinned_host_key(&self, known: bool) -> Result<bool, russh::Error> {
+        let reason = if known {
+            format!(
+                "Jump host #{} fingerprint changed; connect normally to review the new fingerprint.",
+                self.hop_index
+            )
+        } else {
+            format!(
+                "Jump host #{} SSH host key is not pinned in this instance; confirm it in a normal connection first.",
+                self.hop_index
+            )
+        };
+        *self
+            .host_key_failure
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(SshConnectError::HostKeyRejected);
+        self.set_failure_reason(reason.clone());
+        self.emit_status("31", &reason);
+        Err(russh::Error::Disconnect)
+    }
+
     pub(crate) fn set_failure_reason(&self, reason: String) {
         if let Ok(mut current) = self.failure_reason.lock() {
             *current = Some(reason);

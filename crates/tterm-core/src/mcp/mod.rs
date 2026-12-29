@@ -10,10 +10,16 @@ pub mod grants;
 pub mod host_view;
 pub mod policy;
 pub mod redact;
+pub mod setup;
 #[cfg(test)]
 mod tests;
 
 use serde::{Deserialize, Serialize};
+
+/// The environment variable a local tab uses to name itself to the MCP bridge.
+pub const ENV_TAB_ID: &str = "TTERM_TAB_ID";
+/// The environment variable carrying a local tab's session nonce to the bridge.
+pub const ENV_SESSION_NONCE: &str = "TTERM_SESSION_NONCE";
 
 /// The `list_hosts` tool name.
 pub const TOOL_LIST_HOSTS: &str = "list_hosts";
@@ -21,6 +27,12 @@ pub const TOOL_LIST_HOSTS: &str = "list_hosts";
 pub const TOOL_GET_HOST: &str = "get_host";
 /// The `run_command` tool name.
 pub const TOOL_RUN_COMMAND: &str = "run_command";
+/// The `start_job` tool name.
+pub const TOOL_START_JOB: &str = "start_job";
+/// The `get_job` tool name.
+pub const TOOL_GET_JOB: &str = "get_job";
+/// The `cancel_job` tool name.
+pub const TOOL_CANCEL_JOB: &str = "cancel_job";
 /// The `list_sessions` tool name.
 pub const TOOL_LIST_SESSIONS: &str = "list_sessions";
 /// The `read_session` tool name.
@@ -31,12 +43,40 @@ pub const TOOL_SFTP_LIST: &str = "sftp_list";
 pub const TOOL_SFTP_STAT: &str = "sftp_stat";
 /// The `sftp_read` tool name.
 pub const TOOL_SFTP_READ: &str = "sftp_read";
+/// The `sftp_write` tool name.
+pub const TOOL_SFTP_WRITE: &str = "sftp_write";
+/// The `sftp_mkdir` tool name.
+pub const TOOL_SFTP_MKDIR: &str = "sftp_mkdir";
+/// The `sftp_remove` tool name.
+pub const TOOL_SFTP_REMOVE: &str = "sftp_remove";
+/// The `sftp_rename` tool name.
+pub const TOOL_SFTP_RENAME: &str = "sftp_rename";
 /// The `host_metrics` tool name.
 pub const TOOL_HOST_METRICS: &str = "host_metrics";
 /// The `list_tunnels` tool name.
 pub const TOOL_LIST_TUNNELS: &str = "list_tunnels";
 /// The `current_context` tool name.
 pub const TOOL_CURRENT_CONTEXT: &str = "current_context";
+/// The `start_tunnel` tool name.
+pub const TOOL_START_TUNNEL: &str = "start_tunnel";
+/// The `stop_tunnel` tool name.
+pub const TOOL_STOP_TUNNEL: &str = "stop_tunnel";
+/// The `open_session` tool name.
+pub const TOOL_OPEN_SESSION: &str = "open_session";
+/// The `stage_command` tool name.
+pub const TOOL_STAGE_COMMAND: &str = "stage_command";
+/// The `open_sftp_path` tool name.
+pub const TOOL_OPEN_SFTP_PATH: &str = "open_sftp_path";
+/// The `focus_session` tool name.
+pub const TOOL_FOCUS_SESSION: &str = "focus_session";
+/// The `open_monitor` tool name.
+pub const TOOL_OPEN_MONITOR: &str = "open_monitor";
+/// The `send_to_session` tool name.
+pub const TOOL_SEND_TO_SESSION: &str = "send_to_session";
+/// The `list_snippets` tool name.
+pub const TOOL_LIST_SNIPPETS: &str = "list_snippets";
+/// The `run_snippet` tool name.
+pub const TOOL_RUN_SNIPPET: &str = "run_snippet";
 
 /// Every phase 1 tool name, in the order the design lists them.
 pub const PHASE1_TOOL_NAMES: [&str; 11] = [
@@ -51,6 +91,61 @@ pub const PHASE1_TOOL_NAMES: [&str; 11] = [
     TOOL_HOST_METRICS,
     TOOL_LIST_TUNNELS,
     TOOL_CURRENT_CONTEXT,
+];
+
+/// Every phase 2 SFTP write tool name.
+pub const SFTP_WRITE_TOOL_NAMES: [&str; 4] = [
+    TOOL_SFTP_WRITE,
+    TOOL_SFTP_MKDIR,
+    TOOL_SFTP_REMOVE,
+    TOOL_SFTP_RENAME,
+];
+
+/// Every phase 2 tunnel write tool name.
+pub const TUNNEL_WRITE_TOOL_NAMES: [&str; 2] = [TOOL_START_TUNNEL, TOOL_STOP_TUNNEL];
+
+/// Every phase 2 background job tool name.
+pub const JOB_TOOL_NAMES: [&str; 3] = [TOOL_START_JOB, TOOL_GET_JOB, TOOL_CANCEL_JOB];
+
+/// Every phase 2 UI handoff tool name.
+pub const UI_HANDOFF_TOOL_NAMES: [&str; 5] = [
+    TOOL_OPEN_SESSION,
+    TOOL_STAGE_COMMAND,
+    TOOL_OPEN_SFTP_PATH,
+    TOOL_FOCUS_SESSION,
+    TOOL_OPEN_MONITOR,
+];
+
+/// Every currently available tool name, in the order `tools/list` advertises.
+pub const ALL_TOOL_NAMES: [&str; 28] = [
+    TOOL_LIST_HOSTS,
+    TOOL_GET_HOST,
+    TOOL_RUN_COMMAND,
+    TOOL_START_JOB,
+    TOOL_GET_JOB,
+    TOOL_CANCEL_JOB,
+    TOOL_LIST_SESSIONS,
+    TOOL_READ_SESSION,
+    TOOL_SFTP_LIST,
+    TOOL_SFTP_STAT,
+    TOOL_SFTP_READ,
+    TOOL_SFTP_WRITE,
+    TOOL_SFTP_MKDIR,
+    TOOL_SFTP_REMOVE,
+    TOOL_SFTP_RENAME,
+    TOOL_START_TUNNEL,
+    TOOL_STOP_TUNNEL,
+    TOOL_HOST_METRICS,
+    TOOL_LIST_TUNNELS,
+    TOOL_CURRENT_CONTEXT,
+    TOOL_OPEN_SESSION,
+    TOOL_STAGE_COMMAND,
+    TOOL_OPEN_SFTP_PATH,
+    TOOL_FOCUS_SESSION,
+    TOOL_OPEN_MONITOR,
+    TOOL_SEND_TO_SESSION,
+    TOOL_LIST_SNIPPETS,
+    TOOL_RUN_SNIPPET,
 ];
 
 /// The MCP access level of a host or group.
@@ -222,7 +317,8 @@ impl CapabilityToggles {
     /// the capability check in the policy decision.
     pub fn allows_tool(&self, tool_name: &str) -> bool {
         match tool_name {
-            "run_command" | "start_job" | "get_job" | "cancel_job" | "run_snippet" => self.exec,
+            "run_command" | "start_job" | "get_job" | "cancel_job" | "list_snippets"
+            | "run_snippet" => self.exec,
             "sftp_list" | "sftp_stat" | "sftp_read" | "sftp_write" | "sftp_mkdir"
             | "sftp_remove" | "sftp_rename" | "sftp_download" | "sftp_upload" => self.sftp,
             "list_sessions" | "read_session" | "send_to_session" => self.sessions,
@@ -328,6 +424,40 @@ pub enum PolicyDecision {
     Confirm(ConfirmSpec),
 }
 
+/// A file-write preview shown in the approval dialog.
+///
+/// The preview is kept outside the audited tool arguments so file bodies never
+/// enter the audit summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritePreview {
+    /// The remote file path being written.
+    pub path: String,
+    /// The byte length of the new content.
+    pub content_bytes: u64,
+    /// Whether the write will create a new file.
+    pub is_new: bool,
+    /// The existing text when the target is a previewable regular text file.
+    pub previous_text: Option<String>,
+    /// The new text content, used only to build the dialog diff.
+    pub new_text: String,
+}
+
+/// A session-write preview shown in the approval dialog.
+///
+/// The preview is kept outside the audited tool arguments so the typed text
+/// and the tab's screen contents never enter the audit summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionWritePreview {
+    /// The target tab id.
+    pub session_id: String,
+    /// The redacted last lines of the target tab.
+    pub tail: String,
+    /// The text that will be typed into the tab.
+    pub text: String,
+}
+
 /// Details the approval dialog and audit log need for a confirmation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfirmSpec {
@@ -341,6 +471,10 @@ pub struct ConfirmSpec {
     pub temporary_grant_eligible: bool,
     /// A short explanation of why approval is needed.
     pub reason: String,
+    /// An optional file-write preview for the dialog, never audited.
+    pub write_preview: Option<WritePreview>,
+    /// An optional session-write preview for the dialog, never audited.
+    pub session_preview: Option<SessionWritePreview>,
 }
 
 /// Everything the pure authorization decision depends on.

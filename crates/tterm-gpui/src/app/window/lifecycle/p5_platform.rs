@@ -43,11 +43,19 @@ impl Prototype {
                 true
             }
             AppEvent::Notification(NotificationEvent::Activated(payload)) => {
-                self.activate_notified_tab(payload, window, cx);
+                // Approval notifications carry no tab id. A terminal notification
+                // still opens its tab even while an approval is waiting.
+                if payload.tab_id.is_some() || !self.focus_pending_mcp_approval(window, cx) {
+                    self.activate_notified_tab(payload, window, cx);
+                }
                 true
             }
             AppEvent::Background(BackgroundEvent::OpenTunnels) => {
                 self.open_tunnel_page(window, cx);
+                true
+            }
+            AppEvent::Background(BackgroundEvent::McpDisconnectAll) => {
+                self.disconnect_all_mcp(cx);
                 true
             }
             AppEvent::Background(BackgroundEvent::CheckUpdates) => {

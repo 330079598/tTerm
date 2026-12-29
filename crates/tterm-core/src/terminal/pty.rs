@@ -352,6 +352,8 @@ pub fn spawn_local_pty(
     rows: u16,
     cols: u16,
     shell_config: Option<crate::core::session::types::TerminalShellConfig>,
+    tab_id: &str,
+    session_nonce: u32,
     tasks: crate::core::state::SessionTasks,
 ) -> Result<(u32, ActivePty), String> {
     let pty_system = portable_pty::native_pty_system();
@@ -366,7 +368,8 @@ pub fn spawn_local_pty(
     #[cfg(target_os = "windows")]
     log_conpty_source();
 
-    let cmd = build_terminal_command(shell_config)?;
+    let mut cmd = build_terminal_command(shell_config)?;
+    super::local_env::apply_tab_env(&mut cmd, tab_id, session_nonce);
     #[cfg(target_os = "windows")]
     restore_child_ctrl_c_handling();
     let child = pair

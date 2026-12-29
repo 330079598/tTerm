@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use crate::mcp::ToolClass;
+use crate::mcp::{SessionWritePreview, ToolClass, WritePreview};
 
 /// One MCP tool call waiting for the user's decision in the dialog.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +41,10 @@ pub struct McpApprovalRequest {
     pub parent_name: Option<String>,
     /// Why policy requires confirmation.
     pub reason: String,
+    /// An optional file-write preview shown only in the dialog.
+    pub write_preview: Option<WritePreview>,
+    /// An optional session-write preview shown only in the dialog.
+    pub session_preview: Option<SessionWritePreview>,
 }
 
 /// MCP approval requests and their dismissals.
@@ -50,6 +54,11 @@ pub enum McpEvent {
     ApprovalRequest(Box<McpApprovalRequest>),
     /// The request was answered, timed out, cancelled or disconnected.
     ApprovalExpired(String),
+    /// A successful `read_session` read one tab; the event carries only its id.
+    SessionRead {
+        /// The stable session tab id that was read.
+        tab_id: String,
+    },
 }
 
 impl McpEvent {
@@ -58,10 +67,11 @@ impl McpEvent {
         super::EventName::Static(match self {
             Self::ApprovalRequest(_) => "mcp-approval-request",
             Self::ApprovalExpired(_) => "mcp-approval-expired",
+            Self::SessionRead { .. } => "mcp-session-read",
         })
     }
 
-    /// Approval prompts are global to the application window.
+    /// Approval prompts and being-read marks are global to the application window.
     pub fn target(&self) -> super::EventTarget {
         super::EventTarget::Any
     }

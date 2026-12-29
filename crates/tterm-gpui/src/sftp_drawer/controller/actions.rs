@@ -7,6 +7,9 @@
 //! completion as events, which [`SftpDrawerController::handle_sftp_event`]
 //! routes back to the drawer.
 
+#[path = "open_at_path.rs"]
+mod open_at_path;
+
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 

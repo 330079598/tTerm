@@ -4,12 +4,14 @@ use crate::profiles::connection::ssh_connection_options_for_profile;
 use crate::profiles::types::SavedProfile;
 use crate::ssh::context::ConnectionContext;
 use crate::ssh::secret_store::types::SecretStoreState;
+use crate::tunnel::credentials::CredentialRequest;
 use crate::tunnel::credentials::StartOutcome;
 use crate::tunnel::credentials::TunnelCredentials;
 use crate::tunnel::credentials::apply_credentials;
 use crate::tunnel::credentials::collect_requests;
 use crate::tunnel::hub::SessionHub;
 use crate::tunnel::hub::SshConnection;
+use crate::tunnel::policy::TunnelConnectionPolicy;
 use crate::tunnel::runtime::RunContext;
 use crate::tunnel::runtime::reporter::TunnelReporter;
 use crate::tunnel::runtime::run_tunnel;
@@ -161,6 +163,20 @@ impl TunnelManager {
             .map_or(TunnelState::Stopped, |reporter| reporter.state())
     }
 
+    /// The live snapshot for one rule, when it has run in this process.
+    pub(crate) fn live_status(&self, id: &str) -> Option<TunnelStatus> {
+        self.reporter(id).map(|reporter| reporter.snapshot())
+    }
+
+    /// Whether a tunnel task for `id` is still alive.
+    pub(crate) async fn has_active_task(&self, id: &str) -> bool {
+        self.running
+            .lock()
+            .await
+            .get(id)
+            .is_some_and(|running| !running.task.is_finished())
+    }
+
     pub(crate) fn active_count(&self) -> usize {
         self.reporters
             .lock()
@@ -241,36 +257,90 @@ pub async fn delete_tunnel_service(
     Ok(())
 }
 
-/// Resolves a rule's connection, asking for missing secrets instead of
-/// failing, and spawns its task. `auto` marks an unattended start: missing
-/// secrets are recorded on the tunnel's status rather than prompted for.
-pub async fn start_rule(
-    context: &TunnelContext,
-    manager: &TunnelManager,
-    id: &str,
-    credentials: &TunnelCredentials,
-    auto: bool,
-) -> Result<StartOutcome, String> {
-    let all_rules = load_tunnels()?;
-    let rule = all_rules
+/// Input for one tunnel start, after the caller has decided its policy.
+pub(crate) struct LaunchRequest<'a> {
+    pub context: &'a TunnelContext,
+    pub manager: &'a TunnelManager,
+    pub id: &'a str,
+    pub credentials: &'a TunnelCredentials,
+    pub auto: bool,
+    pub policy: TunnelConnectionPolicy,
+}
+
+/// How a launch request ended before the running task did its work.
+pub(crate) enum LaunchOutcome {
+    /// A new task was spawned for this rule.
+    Spawned,
+    /// The rule already has a live task; no second task was spawned.
+    AlreadyActive,
+    /// The user path needs secrets before it can connect.
+    NeedsCredentials(Vec<CredentialRequest>),
+}
+
+fn map_policy_error(error: String, policy: TunnelConnectionPolicy) -> String {
+    match policy {
+        TunnelConnectionPolicy::User => error,
+        TunnelConnectionPolicy::Mcp => crate::remote_exec::connect::map_plan_error(error),
+    }
+}
+
+fn load_rule(all_rules: &[TunnelRule], id: &str) -> Result<TunnelRule, String> {
+    all_rules
         .iter()
         .find(|rule| rule.id == id)
         .cloned()
-        .ok_or_else(|| "Tunnel not found".to_string())?;
-    // Two rules may share a port so long as only one runs at a time; say so
-    // plainly instead of failing later with a bare "address in use".
+        .ok_or_else(|| "Tunnel not found".to_string())
+}
+
+fn ensure_port_available(
+    all_rules: &[TunnelRule],
+    rule: &TunnelRule,
+    manager: &TunnelManager,
+) -> Result<(), String> {
     if let Some(rival) = all_rules.iter().find(|other| {
-        other.id != id && other.competes_for_port_with(&rule) && manager.is_running(&other.id)
+        other.id != rule.id && other.competes_for_port_with(rule) && manager.is_running(&other.id)
     }) {
         return Err(format!(
             "Port {} is already used by the running tunnel \"{}\". Stop it first.",
             rule.bind_port, rival.name
         ));
     }
+    Ok(())
+}
+
+/// Launches a rule under an explicit connection policy without prompting.
+pub(crate) async fn launch_rule(request: LaunchRequest<'_>) -> Result<LaunchOutcome, String> {
+    let LaunchRequest {
+        context,
+        manager,
+        id,
+        credentials,
+        auto,
+        policy,
+    } = request;
+    let all_rules = load_tunnels()?;
+    let rule = load_rule(&all_rules, id)?;
+    if policy == TunnelConnectionPolicy::Mcp && manager.has_active_task(id).await {
+        return Ok(LaunchOutcome::AlreadyActive);
+    }
+    // Two rules may share a port so long as only one runs at a time; say so
+    // plainly instead of failing later with a bare "address in use".
+    ensure_port_available(&all_rules, &rule, manager)?;
+
     let profile = find_profile(&rule.profile_id)?;
     let mut options = ssh_connection_options_for_profile(&profile)?;
     apply_credentials(&mut options, credentials);
+    if policy == TunnelConnectionPolicy::Mcp {
+        options.agent_forward = false;
+        options.sftp_sudo = false;
+    }
     let mut plan = normalize_connection(Some(options))?;
+    if policy == TunnelConnectionPolicy::Mcp {
+        // Normalization and secret loading must never turn either capability
+        // back on for an MCP-started tunnel.
+        plan.agent_forward = false;
+        plan.sftp_sudo = false;
+    }
 
     let requests = collect_requests(
         &mut plan,
@@ -282,17 +352,30 @@ pub async fn start_rule(
             )
         },
         |plan, jump| load_saved_hop_password(&context.secrets, plan, jump),
-    )?;
-    if !requests.is_empty() {
+    )
+    .map_err(|error| map_policy_error(error, policy))?;
+
+    if policy == TunnelConnectionPolicy::Mcp {
+        if !requests.is_empty() {
+            // Resolve once more to report a locked vault instead of treating
+            // it as a missing password.
+            resolve_ssh_password(&context.secrets, &mut plan)
+                .map_err(|error| map_policy_error(error, policy))?;
+            return Err(crate::tunnel::mcp::MISSING_CREDENTIALS.to_string());
+        }
+        resolve_ssh_password(&context.secrets, &mut plan)
+            .map_err(|error| map_policy_error(error, policy))?;
+    } else if !requests.is_empty() {
         if auto {
             manager
                 .reporter_for(context, id)
                 .set_state(TunnelState::NeedsCredentials, None);
         }
-        return Ok(StartOutcome::NeedsCredentials { requests });
+        return Ok(LaunchOutcome::NeedsCredentials(requests));
+    } else {
+        // Persists entered passwords when the user asked to remember them.
+        resolve_ssh_password(&context.secrets, &mut plan)?;
     }
-    // Persists entered passwords when the user asked to remember them.
-    resolve_ssh_password(&context.secrets, &mut plan)?;
 
     // Check and register under one lock so a double click cannot start two
     // tasks for the same rule.
@@ -301,7 +384,7 @@ pub async fn start_rule(
         .get(id)
         .is_some_and(|existing| !existing.task.is_finished())
     {
-        return Ok(StartOutcome::Started);
+        return Ok(LaunchOutcome::AlreadyActive);
     }
 
     let reporter = manager.reporter_for(context, id);
@@ -314,11 +397,39 @@ pub async fn start_rule(
             prompts: context.connection.prompts.clone(),
             reporter,
             hub: manager.hub.clone(),
+            policy,
         },
         stop_rx,
     ));
     running.insert(id.to_string(), RunningTunnel { stop_tx, task });
-    Ok(StartOutcome::Started)
+    Ok(LaunchOutcome::Spawned)
+}
+
+/// Resolves a rule's connection, asking for missing secrets instead of
+/// failing, and spawns its task. `auto` marks an unattended start: missing
+/// secrets are recorded on the tunnel's status rather than prompted for.
+pub async fn start_rule(
+    context: &TunnelContext,
+    manager: &TunnelManager,
+    id: &str,
+    credentials: &TunnelCredentials,
+    auto: bool,
+) -> Result<StartOutcome, String> {
+    let outcome = launch_rule(LaunchRequest {
+        context,
+        manager,
+        id,
+        credentials,
+        auto,
+        policy: TunnelConnectionPolicy::User,
+    })
+    .await?;
+    match outcome {
+        LaunchOutcome::Spawned | LaunchOutcome::AlreadyActive => Ok(StartOutcome::Started),
+        LaunchOutcome::NeedsCredentials(requests) => {
+            Ok(StartOutcome::NeedsCredentials { requests })
+        }
+    }
 }
 
 /// Starts a rule with no one at the tunnels page to ask (on launch, or from

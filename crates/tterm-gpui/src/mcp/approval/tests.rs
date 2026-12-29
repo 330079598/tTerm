@@ -2,10 +2,15 @@
 
 use std::sync::Arc;
 
+use crate::locale::Locale;
 use tterm_core::config::mcp_file::{McpGrants, McpSettings};
 use tterm_core::events::EventSink;
+use tterm_core::events::mcp::McpApprovalRequest;
 use tterm_core::events::recording::RecordingEventSink;
-use tterm_core::mcp::{McpAccessLevel, TemporaryGrant, ToolClass};
+use tterm_core::i18n::language::Language;
+use tterm_core::mcp::{
+    McpAccessLevel, SessionWritePreview, TemporaryGrant, ToolClass, WritePreview,
+};
 use tterm_core::profiles::launch::{McpHostRecord, SavedSshProfileSummary};
 use tterm_core::profiles::types::ProfileGroup;
 use tterm_core::prompts::PromptBroker;
@@ -13,8 +18,11 @@ use tterm_mcp::backend::{ConnectionInfo, ToolCallContext};
 
 use super::super::auth::{CallAuthorization, authorize_call};
 use super::super::catalog::Catalog;
+use super::diff::{DiffKind, line_diff};
 use super::escape::visible_text;
+use super::model::action_summary;
 use super::queue::{MAX_PENDING_APPROVALS, PendingApprovalQueue};
+use super::tunnel::argument_rows;
 
 fn summary(id: &str, name: &str, group_path: Option<&str>) -> SavedSshProfileSummary {
     SavedSshProfileSummary {
@@ -82,6 +90,9 @@ fn call(tool_name: &str, tool_class: ToolClass, host_id: Option<&str>) -> ToolCa
         host_name: None,
         arguments: serde_json::json!({}),
         connection: ConnectionInfo::default(),
+        write_preview: None,
+        session_preview: None,
+        call_id: None,
     }
 }
 
@@ -141,6 +152,15 @@ fn authorize_call_denies_allows_and_confirms_by_policy() {
         authorize_call(
             &catalog,
             &call("run_command", ToolClass::Exec, Some("host-2")),
+            &[],
+            1
+        ),
+        CallAuthorization::Deny(reason) if reason.contains("read-only")
+    ));
+    assert!(matches!(
+        authorize_call(
+            &catalog,
+            &call("start_tunnel", ToolClass::Write, Some("host-2")),
             &[],
             1
         ),
@@ -243,4 +263,216 @@ fn pending_approval_queue_denies_the_seventeenth_request() {
         .reserve("request-17".to_string(), "conn-1".to_string(), owner)
         .unwrap();
     assert_eq!(queue.len(), MAX_PENDING_APPROVALS);
+}
+
+#[test]
+fn line_diff_reports_removed_added_and_context_lines() {
+    let diff = line_diff("a\nb\nc\n", "a\nB\nc\n");
+    assert!(!diff.truncated);
+    assert!(
+        diff.lines
+            .iter()
+            .any(|line| line.kind == DiffKind::Removed && line.text == "b")
+    );
+    assert!(
+        diff.lines
+            .iter()
+            .any(|line| line.kind == DiffKind::Added && line.text == "B")
+    );
+    assert!(
+        diff.lines
+            .iter()
+            .any(|line| line.kind == DiffKind::Context && line.text == "a")
+    );
+    assert!(line_diff("same\n", "same\n").lines.is_empty());
+    let inserted = line_diff("a\nc\n", "a\nb\nc\n");
+    assert!(
+        inserted
+            .lines
+            .iter()
+            .any(|line| line.kind == DiffKind::Added && line.text == "b")
+    );
+
+    let control = line_diff("a\n", "a\r\u{001b}[31m\n");
+    let added = control
+        .lines
+        .iter()
+        .find(|line| line.kind == DiffKind::Added)
+        .expect("added control line");
+    assert!(visible_text(&added.text).contains("\\r\\x1b[31m"));
+    assert!(!visible_text(&added.text).contains('\u{001b}'));
+}
+
+#[test]
+fn line_diff_truncates_very_large_changes() {
+    let old = "old\n".repeat(1500);
+    let new = "new\n".repeat(1500);
+    let diff = line_diff(&old, &new);
+    assert!(diff.truncated);
+    assert!(diff.lines.len() <= 2000);
+}
+
+#[test]
+fn confirm_spec_carries_the_write_preview_without_mutating_arguments() {
+    let catalog = confirm_catalog();
+    let preview = WritePreview {
+        path: "/etc/app.conf".to_string(),
+        content_bytes: 4,
+        is_new: false,
+        previous_text: Some("old\n".to_string()),
+        new_text: "new\n".to_string(),
+    };
+    let mut write = call("sftp_write", ToolClass::Write, Some("host-1"));
+    write.arguments = serde_json::json!({ "path": "/etc/app.conf", "content": "new\n" });
+    write.write_preview = Some(preview.clone());
+    match authorize_call(&catalog, &write, &[], 1) {
+        CallAuthorization::Confirm(spec) => {
+            assert_eq!(spec.write_preview, Some(preview));
+            assert!(spec.temporary_grant_eligible);
+        }
+        other => panic!("expected confirm, got {other:?}"),
+    }
+    assert!(write.arguments.get("write_preview").is_none());
+}
+
+fn tunnel_approval_prompt(tool_name: &str) -> McpApprovalRequest {
+    McpApprovalRequest {
+        request_id: "request-1".to_string(),
+        connection_id: "connection-1".to_string(),
+        tool_name: tool_name.to_string(),
+        tool_class: ToolClass::Write,
+        host_id: Some("host-1".to_string()),
+        host_name: Some("prod-web".to_string()),
+        host_group_path: Some("prod/web".to_string()),
+        host_address: Some("10.0.1.21".to_string()),
+        protected: false,
+        temporary_grant_eligible: true,
+        arguments: serde_json::json!({
+            "id": "tunnel-1",
+            "name": "db",
+            "kind": "local",
+            "bind_address": "127.0.0.1",
+            "bind_port": 5432,
+            "target_host": "db.internal",
+            "target_port": 5432
+        }),
+        client_name: Some("codex".to_string()),
+        client_version: Some("1.0".to_string()),
+        parent_name: Some("shell".to_string()),
+        reason: "Modifying files or state requires approval.".to_string(),
+        write_preview: None,
+        session_preview: None,
+    }
+}
+
+#[test]
+fn tunnel_approval_action_and_rows_name_the_tunnel_and_host() {
+    let locale = Locale::new(Language::En);
+    let prompt = tunnel_approval_prompt("start_tunnel");
+    let action = action_summary(&locale, &prompt);
+    assert!(!action.contains("Write files"), "{action}");
+    assert!(action.contains("db"), "{action}");
+    assert!(action.contains("tunnel-1"), "{action}");
+    assert!(action.contains("prod-web"), "{action}");
+    let rows = argument_rows(&locale, &prompt);
+    let joined = rows
+        .iter()
+        .map(|(label, value)| format!("{label}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in [
+        "Tunnel name: db",
+        "Tunnel id: tunnel-1",
+        "Kind: local",
+        "Bind address: 127.0.0.1",
+        "Bind port: 5432",
+        "Destination host: db.internal",
+        "Destination port: 5432",
+    ] {
+        assert!(
+            joined.contains(expected),
+            "{expected} missing from {joined}"
+        );
+    }
+    let stop = action_summary(&locale, &tunnel_approval_prompt("stop_tunnel"));
+    assert!(stop.contains("Stop tunnel"), "{stop}");
+    assert!(!stop.contains("Write files"), "{stop}");
+
+    let mut control = prompt;
+    control.arguments["name"] = serde_json::json!("bad\r\u{001b}[31m");
+    let rows = argument_rows(&locale, &control);
+    let shown = rows
+        .iter()
+        .map(|(_, value)| value.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(shown.contains("\\r\\x1b[31m"), "{shown}");
+    assert!(!shown.contains('\u{001b}'));
+}
+
+#[test]
+fn session_write_always_confirms_even_when_fully_trusted_and_carries_the_tail_preview() {
+    let mut catalog = confirm_catalog();
+    catalog.settings.access_ceiling = McpAccessLevel::FullyTrusted;
+    catalog
+        .grants
+        .hosts
+        .insert("host-1".to_string(), McpAccessLevel::FullyTrusted);
+    let preview = SessionWritePreview {
+        session_id: "tab-1".to_string(),
+        tail: "last prompt line [redacted]\n$ ".to_string(),
+        text: "echo hi\n".to_string(),
+    };
+    let mut call = call("send_to_session", ToolClass::SessionWrite, Some("host-1"));
+    call.arguments = serde_json::json!({ "session": "tab-1", "text": "echo hi\n" });
+    call.session_preview = Some(preview.clone());
+    let forged = TemporaryGrant {
+        host_id: "host-1".to_string(),
+        tool_class: ToolClass::SessionWrite,
+        expires_at_secs: 2_000,
+    };
+    match authorize_call(&catalog, &call, &[forged], 1_100) {
+        CallAuthorization::Confirm(spec) => {
+            assert_eq!(spec.session_preview, Some(preview.clone()));
+            assert!(!spec.temporary_grant_eligible);
+            assert_eq!(
+                spec.reason,
+                "Writing to a terminal session requires approval and cannot be temporarily allowed."
+            );
+        }
+        other => panic!("expected confirm, got {other:?}"),
+    }
+
+    let locale = Locale::new(Language::En);
+    let prompt = McpApprovalRequest {
+        request_id: "request-session".to_string(),
+        connection_id: "conn-1".to_string(),
+        tool_name: "send_to_session".to_string(),
+        tool_class: ToolClass::SessionWrite,
+        host_id: Some("host-1".to_string()),
+        host_name: Some("prod-web".to_string()),
+        host_group_path: Some("prod/web".to_string()),
+        host_address: Some("10.0.1.21".to_string()),
+        protected: false,
+        temporary_grant_eligible: false,
+        arguments: serde_json::json!({ "session": "tab-1", "text": "echo hi\n" }),
+        client_name: Some("claude".to_string()),
+        client_version: None,
+        parent_name: None,
+        reason:
+            "Writing to a terminal session requires approval and cannot be temporarily allowed."
+                .to_string(),
+        write_preview: None,
+        session_preview: Some(preview),
+    };
+    assert_eq!(
+        prompt
+            .session_preview
+            .as_ref()
+            .map(|preview| preview.tail.as_str()),
+        Some("last prompt line [redacted]\n$ ")
+    );
+    let action = action_summary(&locale, &prompt);
+    assert!(action.contains("prod-web"), "{action}");
+    assert!(action.contains("Write to a session"), "{action}");
 }

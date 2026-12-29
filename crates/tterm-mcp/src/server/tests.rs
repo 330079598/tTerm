@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::time::Duration;
 use tterm_core::config::mcp_file::McpLimits;
-use tterm_core::mcp::{CapabilityToggles, McpAccessLevel, PHASE1_TOOL_NAMES};
+use tterm_core::mcp::{ALL_TOOL_NAMES, CapabilityToggles, McpAccessLevel, UI_HANDOFF_TOOL_NAMES};
 
 use crate::backend::Authorization;
 use crate::backend::fake::{FakeBackend, test_host, wait_until};
@@ -48,8 +48,8 @@ async fn legacy_initialize_initialized_list_and_call() {
     assert_eq!(list["id"], 2);
     assert!(list["result"].get("resultType").is_none());
     let names = tool_names(&list);
-    assert_eq!(names.len(), PHASE1_TOOL_NAMES.len());
-    for expected in PHASE1_TOOL_NAMES {
+    assert_eq!(names.len(), ALL_TOOL_NAMES.len());
+    for expected in ALL_TOOL_NAMES {
         let expected = expected.to_string();
         assert!(
             names.iter().any(|name| name == &expected),
@@ -466,4 +466,157 @@ fn tool_names(response: &Value) -> Vec<String> {
         .iter()
         .filter_map(|tool| tool["name"].as_str().map(str::to_string))
         .collect()
+}
+
+#[tokio::test]
+async fn tools_list_hides_write_tools_for_read_only_hosts_and_when_sftp_is_off() {
+    let fake = FakeBackend::new();
+    fake.add_host(test_host("host-1", "prod-web-1", McpAccessLevel::ReadOnly));
+    let mut conn = TestConnection::start(fake.clone(), McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    assert!(names.iter().any(|name| name == "sftp_read"));
+    for hidden in [
+        "sftp_write",
+        "sftp_mkdir",
+        "sftp_remove",
+        "sftp_rename",
+        "start_tunnel",
+        "stop_tunnel",
+    ] {
+        assert!(!names.iter().any(|name| name == hidden), "{hidden} leaked");
+    }
+    conn.finish().await.expect("server finishes cleanly");
+
+    let fake = basic_fake();
+    fake.set_capabilities(CapabilityToggles {
+        sftp: false,
+        ..CapabilityToggles::default()
+    });
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    assert!(names.iter().any(|name| name == "run_command"));
+    for hidden in [
+        "sftp_list",
+        "sftp_read",
+        "sftp_write",
+        "sftp_mkdir",
+        "sftp_remove",
+        "sftp_rename",
+    ] {
+        assert!(!names.iter().any(|name| name == hidden), "{hidden} leaked");
+    }
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn tools_list_hides_tunnel_writes_without_a_write_grant_or_when_tunnels_are_off() {
+    let fake = FakeBackend::new();
+    fake.add_host(test_host("host-1", "prod-web-1", McpAccessLevel::ReadOnly));
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    for hidden in ["start_tunnel", "stop_tunnel"] {
+        assert!(!names.iter().any(|name| name == hidden), "{hidden} leaked");
+    }
+    conn.finish().await.expect("server finishes cleanly");
+
+    let fake = FakeBackend::new();
+    fake.set_tunnels(vec![crate::tools::tunnels::TunnelSummary {
+        id: "tunnel-1".to_string(),
+        name: "db".to_string(),
+        kind: "local".to_string(),
+        running: false,
+        bind_address: Some("127.0.0.1".to_string()),
+        bind_port: Some(5432),
+        target_host: Some("db.internal".to_string()),
+        target_port: Some(5432),
+        host_id: Some("host-1".to_string()),
+        bytes_in: None,
+        bytes_out: None,
+    }]);
+    fake.add_host(test_host("host-1", "prod-web-1", McpAccessLevel::Confirm));
+    fake.set_capabilities(CapabilityToggles {
+        tunnels: false,
+        ..CapabilityToggles::default()
+    });
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    for hidden in ["list_tunnels", "start_tunnel", "stop_tunnel"] {
+        assert!(!names.iter().any(|name| name == hidden), "{hidden} leaked");
+    }
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn tools_list_hides_tunnel_writes_when_no_host_is_visible() {
+    let fake = FakeBackend::new();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    assert!(names.iter().any(|name| name == "list_tunnels"));
+    for hidden in ["start_tunnel", "stop_tunnel"] {
+        assert!(!names.iter().any(|name| name == hidden), "{hidden} leaked");
+    }
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn tools_list_includes_ui_handoff_and_hides_it_when_off_or_no_host_is_visible() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake.clone(), McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    for tool in UI_HANDOFF_TOOL_NAMES {
+        assert!(names.iter().any(|name| name == tool), "{tool} missing");
+    }
+    conn.finish().await.expect("server finishes cleanly");
+
+    let fake = basic_fake();
+    fake.set_capabilities(CapabilityToggles {
+        ui_handoff: false,
+        ..CapabilityToggles::default()
+    });
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    for tool in UI_HANDOFF_TOOL_NAMES {
+        assert!(!names.iter().any(|name| name == tool), "{tool} leaked");
+    }
+    conn.finish().await.expect("server finishes cleanly");
+
+    let fake = FakeBackend::new();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    for tool in UI_HANDOFF_TOOL_NAMES {
+        assert!(!names.iter().any(|name| name == tool), "{tool} leaked");
+    }
+    conn.finish().await.expect("server finishes cleanly");
 }

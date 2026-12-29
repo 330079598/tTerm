@@ -750,6 +750,7 @@ impl Prototype {
             .flex()
             .items_center()
             .gap(px(4.0))
+            .child(self.mcp_indicator_button(cx))
             .children(self.titlebar_zone_buttons(TitleBarButtonZone::Right, cx));
         let control_labels = ControlLabels::from_locale(self.ui.locale.read(cx));
         TitleBar::new(self.current_title.clone(), self.ui.theme)

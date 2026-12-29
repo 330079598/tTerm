@@ -145,6 +145,7 @@ impl Prototype {
                 // drawer and the transfer list never cover it, and below every
                 // prompt, so a password question is never behind its backdrop.
                 self.collapsed_tabs_overlay(window, cx),
+                self.mcp_indicator_overlay(cx),
                 self.background_prompt(window, cx),
                 self.proxy_command_prompt(window, cx),
                 self.mcp_approval_prompt(window, cx),

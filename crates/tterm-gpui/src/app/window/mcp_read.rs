@@ -6,12 +6,29 @@ use std::sync::Arc;
 use gpui_kit::{AnyWindowHandle, App, Entity};
 use tterm_core::services::AppServices;
 
+use crate::locale::Locale;
 use crate::mcp::endpoint_host::McpEndpointHost;
-use crate::mcp::pump::{PumpHandle, SnapshotRequest, TabSnapshot};
+use crate::mcp::pump::{
+    PumpHandle, SnapshotRequest, TabSnapshot, UiActionRequest, UiHandoffOutcome, UiHandoffRequest,
+};
 
 use super::Prototype;
 
 impl Prototype {
+    /// The services the window shares with its MCP endpoint and indicator.
+    pub(crate) fn mcp_services(&self) -> Arc<AppServices> {
+        self.factory.sessions.services()
+    }
+
+    /// The current UI theme, for surfaces rendered outside this module tree.
+    pub(crate) fn mcp_theme(&self) -> tterm_ui::tokens::theme::Theme {
+        self.ui.theme
+    }
+
+    /// The shared locale entity, for labels rendered outside this module tree.
+    pub(crate) fn mcp_locale(&self) -> Entity<Locale> {
+        self.ui.locale.clone()
+    }
     /// Copies lightweight tab metadata and each tab's shared terminal model.
     pub(in crate::app) fn mcp_tab_snapshots(&self, cx: &App, window_id: &str) -> Vec<TabSnapshot> {
         let locale = self.ui.locale.read(cx);
@@ -81,7 +98,18 @@ pub(in crate::app::window) fn start_mcp(
         }
     })
     .detach();
-    let pump = PumpHandle::new(sender);
+    let (action_sender, mut action_receiver) =
+        tokio::sync::mpsc::unbounded_channel::<UiActionRequest>();
+    let action_weak = prototype.downgrade();
+    cx.spawn(async move |cx| {
+        while let Some(request) = action_receiver.recv().await {
+            let (handoff, reply) = request.into_parts();
+            let result = cx.update(|app| run_mcp_handoff(&action_weak, handle, handoff, app));
+            let _ = reply.send(result);
+        }
+    })
+    .detach();
+    let pump = PumpHandle::with_actions(sender, action_sender);
     let host = Arc::new(McpEndpointHost::new(Arc::clone(&services), pump));
     McpEndpointHost::install(cx, Arc::clone(&host));
     let quit_host = Arc::clone(&host);
@@ -101,4 +129,23 @@ pub(in crate::app::window) fn start_mcp(
         }
     })
     .detach();
+}
+
+/// Runs one typed handoff action on the window thread through its handle.
+fn run_mcp_handoff(
+    weak: &gpui_kit::WeakEntity<Prototype>,
+    handle: AnyWindowHandle,
+    request: UiHandoffRequest,
+    app: &mut App,
+) -> Result<UiHandoffOutcome, String> {
+    let Some(prototype) = weak.upgrade() else {
+        return Err("The application window is not open.".to_string());
+    };
+    handle
+        .update(app, |_, window, cx| {
+            prototype.update(cx, |prototype, cx| {
+                prototype.perform_mcp_handoff(request, window, cx)
+            })
+        })
+        .map_err(|_| "The application window is not open.".to_string())?
 }

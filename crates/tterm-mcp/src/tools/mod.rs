@@ -1,4 +1,4 @@
-//! Phase 1 tool registry, schemas, argument validation and backend calls.
+//! Tool registry, schemas, argument validation and backend calls.
 //!
 //! Tool results always carry both a readable text rendering in `content` and
 //! the machine-readable `structuredContent` that matches the tool's
@@ -6,10 +6,15 @@
 //! authorization and backend failures are tool errors with `isError: true`.
 
 pub mod exec;
+pub mod handoff;
 pub mod hosts;
+pub mod jobs;
 pub mod metrics;
+pub mod registry;
 pub mod sessions;
 pub mod sftp;
+pub mod sftp_write;
+pub mod snippets;
 pub mod tunnels;
 
 #[cfg(test)]
@@ -19,17 +24,21 @@ use std::time::Instant;
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use tterm_core::mcp::audit::{AuditAuthorization, AuditRecordInput, AuditResult};
+use tterm_core::mcp::audit::{AuditAuthorization, AuditRecordInput, AuditResult, output_sha256};
 use tterm_core::mcp::{
-    TOOL_CURRENT_CONTEXT, TOOL_GET_HOST, TOOL_HOST_METRICS, TOOL_LIST_HOSTS, TOOL_LIST_SESSIONS,
-    TOOL_LIST_TUNNELS, TOOL_READ_SESSION, TOOL_RUN_COMMAND, TOOL_SFTP_LIST, TOOL_SFTP_READ,
-    TOOL_SFTP_STAT, ToolClass,
+    SessionWritePreview, TOOL_CANCEL_JOB, TOOL_CURRENT_CONTEXT, TOOL_FOCUS_SESSION, TOOL_GET_HOST,
+    TOOL_GET_JOB, TOOL_HOST_METRICS, TOOL_LIST_HOSTS, TOOL_LIST_SESSIONS, TOOL_LIST_SNIPPETS,
+    TOOL_LIST_TUNNELS, TOOL_OPEN_MONITOR, TOOL_OPEN_SESSION, TOOL_OPEN_SFTP_PATH,
+    TOOL_READ_SESSION, TOOL_RUN_COMMAND, TOOL_RUN_SNIPPET, TOOL_SEND_TO_SESSION, TOOL_SFTP_LIST,
+    TOOL_SFTP_MKDIR, TOOL_SFTP_READ, TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_SFTP_STAT,
+    TOOL_SFTP_WRITE, TOOL_STAGE_COMMAND, TOOL_START_JOB, TOOL_START_TUNNEL, TOOL_STOP_TUNNEL,
+    ToolClass, WritePreview,
 };
 
 use crate::backend::{
     Authorization, CancelToken, ConnectionInfo, McpBackend, ProgressReporter, ToolCallContext,
-    ToolsContext,
 };
+use crate::endpoint::activity::CallId;
 
 /// A host id and display name returned in tool results.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -165,60 +174,7 @@ impl ToolCallError {
     }
 }
 
-/// Returns every phase 1 tool specification in design order.
-pub fn static_tool_specs() -> Vec<ToolSpec> {
-    vec![
-        hosts::list_hosts_spec(),
-        hosts::get_host_spec(),
-        exec::run_command_spec(),
-        sessions::list_sessions_spec(),
-        sessions::read_session_spec(),
-        sftp::sftp_list_spec(),
-        sftp::sftp_stat_spec(),
-        sftp::sftp_read_spec(),
-        metrics::host_metrics_spec(),
-        tunnels::list_tunnels_spec(),
-        tunnels::current_context_spec(),
-    ]
-}
-
-/// Filters the tool list by capability toggles and visible-host tools.
-///
-/// Inventory tools that need no host stay listed while their capability
-/// domain is on; host-scoped tools stay listed only when at least one visible
-/// host allows them.
-pub fn visible_tool_specs(context: &ToolsContext) -> Vec<ToolSpec> {
-    static_tool_specs()
-        .into_iter()
-        .filter(|spec| {
-            if !context.capabilities.allows_tool(spec.name) {
-                return false;
-            }
-            if spec.host_scoped {
-                context
-                    .allowed_host_tools
-                    .iter()
-                    .any(|tool| tool == spec.name)
-            } else {
-                true
-            }
-        })
-        .collect()
-}
-
-/// Returns the internal authorization class of a phase 1 tool name.
-pub fn tool_class(tool_name: &str) -> Option<ToolClass> {
-    match tool_name {
-        TOOL_LIST_HOSTS | TOOL_GET_HOST | TOOL_LIST_SESSIONS | TOOL_LIST_TUNNELS
-        | TOOL_CURRENT_CONTEXT => Some(ToolClass::Inventory),
-        TOOL_SFTP_LIST | TOOL_SFTP_STAT | TOOL_SFTP_READ | TOOL_HOST_METRICS => {
-            Some(ToolClass::Read)
-        }
-        TOOL_RUN_COMMAND => Some(ToolClass::Exec),
-        TOOL_READ_SESSION => Some(ToolClass::SessionRead),
-        _ => None,
-    }
-}
+use registry::tool_class;
 
 /// Dispatches one `tools/call` to the matching tool implementation.
 ///
@@ -231,10 +187,14 @@ pub async fn dispatch_tool(
     arguments: Option<Value>,
     cancel: CancelToken,
     progress: ProgressReporter,
+    call_id: Option<CallId>,
 ) -> Result<ToolCallResult, ToolCallError> {
     let started = Instant::now();
     let raw_arguments = arguments.clone().unwrap_or(Value::Null);
-    let mut capture = AuditCapture::default();
+    let mut capture = AuditCapture {
+        call_id,
+        ..AuditCapture::default()
+    };
     let result = call_tool(
         backend,
         connection,
@@ -278,6 +238,9 @@ async fn call_tool(
         TOOL_RUN_COMMAND => {
             exec::call_run_command(backend, connection, &arguments, cancel, progress, capture).await
         }
+        TOOL_START_JOB | TOOL_GET_JOB | TOOL_CANCEL_JOB => {
+            jobs::call_job_tool(backend, connection, name, &arguments, cancel, capture).await
+        }
         TOOL_LIST_SESSIONS => {
             sessions::call_list_sessions(backend, connection, &arguments, &cancel, capture).await
         }
@@ -293,6 +256,18 @@ async fn call_tool(
         TOOL_SFTP_READ => {
             sftp::call_sftp_read(backend, connection, &arguments, cancel, capture).await
         }
+        TOOL_SFTP_WRITE => {
+            sftp_write::call_sftp_write(backend, connection, &arguments, cancel, capture).await
+        }
+        TOOL_SFTP_MKDIR => {
+            sftp_write::call_sftp_mkdir(backend, connection, &arguments, cancel, capture).await
+        }
+        TOOL_SFTP_REMOVE => {
+            sftp_write::call_sftp_remove(backend, connection, &arguments, cancel, capture).await
+        }
+        TOOL_SFTP_RENAME => {
+            sftp_write::call_sftp_rename(backend, connection, &arguments, cancel, capture).await
+        }
         TOOL_HOST_METRICS => {
             metrics::call_host_metrics(backend, connection, &arguments, cancel, capture).await
         }
@@ -301,6 +276,36 @@ async fn call_tool(
         }
         TOOL_CURRENT_CONTEXT => {
             tunnels::call_current_context(backend, connection, &arguments, &cancel, capture).await
+        }
+        TOOL_START_TUNNEL => {
+            tunnels::call_start_tunnel(backend, connection, &arguments, cancel, capture).await
+        }
+        TOOL_STOP_TUNNEL => {
+            tunnels::call_stop_tunnel(backend, connection, &arguments, cancel, capture).await
+        }
+        TOOL_OPEN_SESSION => {
+            handoff::call_open_session(backend, connection, &arguments, &cancel, capture).await
+        }
+        TOOL_STAGE_COMMAND => {
+            handoff::call_stage_command(backend, connection, &arguments, &cancel, capture).await
+        }
+        TOOL_OPEN_SFTP_PATH => {
+            handoff::call_open_sftp_path(backend, connection, &arguments, &cancel, capture).await
+        }
+        TOOL_FOCUS_SESSION => {
+            handoff::call_focus_session(backend, connection, &arguments, &cancel, capture).await
+        }
+        TOOL_OPEN_MONITOR => {
+            handoff::call_open_monitor(backend, connection, &arguments, &cancel, capture).await
+        }
+        TOOL_SEND_TO_SESSION => {
+            sessions::call_send_to_session(backend, connection, &arguments, &cancel, capture).await
+        }
+        TOOL_LIST_SNIPPETS => {
+            snippets::call_list_snippets(backend, connection, &arguments, &cancel, capture).await
+        }
+        TOOL_RUN_SNIPPET => {
+            snippets::call_run_snippet(backend, connection, &arguments, cancel, capture).await
         }
         other => Err(ToolCallError::invalid_params(format!(
             "Unknown tool \"{other}\"."
@@ -315,6 +320,8 @@ pub(crate) struct AuditCapture {
     deny_reason: Option<String>,
     host_id: Option<String>,
     host_name: Option<String>,
+    arguments: Option<Value>,
+    call_id: Option<CallId>,
 }
 
 impl AuditCapture {
@@ -329,6 +336,10 @@ impl AuditCapture {
         self.authorization = Some(authorization);
         self.deny_reason = reason;
     }
+
+    pub(crate) fn set_arguments(&mut self, arguments: Value) {
+        self.arguments = Some(arguments);
+    }
 }
 
 fn audit_input(
@@ -339,6 +350,8 @@ fn audit_input(
     result: &Result<ToolCallResult, ToolCallError>,
     elapsed_ms: i64,
 ) -> AuditRecordInput {
+    let arguments = capture.arguments.clone().unwrap_or(arguments);
+    let arguments = sanitize_audit_arguments(tool, arguments);
     let error_text = match result {
         Ok(tool_result) if tool_result.is_error => Some(tool_result_text(tool_result)),
         Ok(_) => None,
@@ -349,7 +362,8 @@ fn audit_input(
     let (audit_result, exit_status, output_text) = match result {
         Ok(tool_result) => {
             let structured = tool_result.structured_content.as_ref();
-            let command_timed_out = tool == TOOL_RUN_COMMAND
+            let is_command = tool == TOOL_RUN_COMMAND || tool == TOOL_RUN_SNIPPET;
+            let command_timed_out = is_command
                 && structured
                     .and_then(|value| value.get("timed_out"))
                     .and_then(Value::as_bool)
@@ -361,7 +375,7 @@ fn audit_input(
             } else {
                 AuditResult::Success
             };
-            let exit_status = if tool == TOOL_RUN_COMMAND {
+            let exit_status = if is_command {
                 structured
                     .and_then(|value| value.get("exit_status"))
                     .and_then(Value::as_i64)
@@ -419,6 +433,35 @@ fn audit_input(
     }
 }
 
+fn sanitize_audit_arguments(tool: &str, arguments: Value) -> Value {
+    if let Some(sanitized) = sessions::sanitize_audit_arguments(tool, &arguments) {
+        return sanitized;
+    }
+    if let Some(sanitized) = jobs::sanitize_audit_arguments(tool, &arguments) {
+        return sanitized;
+    }
+    if tool != TOOL_SFTP_WRITE {
+        return arguments;
+    }
+    let Some(map) = arguments.as_object() else {
+        return arguments;
+    };
+    let Some(content) = map.get("content").and_then(Value::as_str) else {
+        return arguments;
+    };
+    let mut sanitized = map.clone();
+    sanitized.remove("content");
+    sanitized.insert(
+        "content_bytes".to_string(),
+        Value::from(content.len() as u64),
+    );
+    sanitized.insert(
+        "content_sha256".to_string(),
+        Value::String(output_sha256(content)),
+    );
+    Value::Object(sanitized)
+}
+
 fn tool_result_text(result: &ToolCallResult) -> String {
     result
         .content
@@ -442,6 +485,15 @@ pub(crate) fn parse_arguments(
     }
 }
 
+/// One tool call's authorization request, including an optional unaudited preview.
+pub(crate) struct AuthorizeRequest<'a> {
+    pub tool_name: &'a str,
+    pub host: Option<&'a HostRef>,
+    pub arguments: &'a Map<String, Value>,
+    pub write_preview: Option<&'a WritePreview>,
+    pub session_preview: Option<&'a SessionWritePreview>,
+}
+
 /// Asks the backend to authorize one tool call and converts its answer.
 pub(crate) async fn authorize(
     backend: &dyn McpBackend,
@@ -452,19 +504,47 @@ pub(crate) async fn authorize(
     cancel: &CancelToken,
     capture: &mut AuditCapture,
 ) -> Result<(), ToolCallError> {
+    authorize_request(
+        backend,
+        connection,
+        AuthorizeRequest {
+            tool_name,
+            host,
+            arguments,
+            write_preview: None,
+            session_preview: None,
+        },
+        cancel,
+        capture,
+    )
+    .await
+}
+
+/// Asks the backend to authorize a call that carries an approval-only preview.
+pub(crate) async fn authorize_request(
+    backend: &dyn McpBackend,
+    connection: &ConnectionInfo,
+    request: AuthorizeRequest<'_>,
+    cancel: &CancelToken,
+    capture: &mut AuditCapture,
+) -> Result<(), ToolCallError> {
+    let tool_name = request.tool_name;
     let Some(class) = tool_class(tool_name) else {
         return Err(ToolCallError::invalid_params(format!(
             "Unknown tool \"{tool_name}\"."
         )));
     };
-    capture.set_host(host);
+    capture.set_host(request.host);
     let call = ToolCallContext {
         tool_name: tool_name.to_string(),
         tool_class: class,
-        host_id: host.map(|host| host.id.clone()),
-        host_name: host.map(|host| host.name.clone()),
-        arguments: Value::Object(arguments.clone()),
+        host_id: request.host.map(|host| host.id.clone()),
+        host_name: request.host.map(|host| host.name.clone()),
+        arguments: Value::Object(request.arguments.clone()),
         connection: connection.clone(),
+        write_preview: request.write_preview.cloned(),
+        session_preview: request.session_preview.cloned(),
+        call_id: capture.call_id,
     };
     let decision = match backend.authorize(&call, cancel).await {
         Ok(decision) => decision,
@@ -563,6 +643,32 @@ pub(crate) fn bounded_integer(
         )));
     }
     Ok(value)
+}
+
+/// Reads an optional bounded integer argument.
+pub(crate) fn optional_integer(
+    arguments: &Map<String, Value>,
+    key: &str,
+    minimum: u64,
+    maximum: u64,
+) -> Result<Option<u64>, ToolCallError> {
+    let value = match arguments.get(key) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(value) => match value.as_u64() {
+            Some(number) => number,
+            None => {
+                return Err(ToolCallError::invalid_params(format!(
+                    "Argument \"{key}\" must be an integer between {minimum} and {maximum}."
+                )));
+            }
+        },
+    };
+    if value < minimum || value > maximum {
+        return Err(ToolCallError::invalid_params(format!(
+            "Argument \"{key}\" must be between {minimum} and {maximum}."
+        )));
+    }
+    Ok(Some(value))
 }
 
 /// Reads an optional boolean argument with a default.

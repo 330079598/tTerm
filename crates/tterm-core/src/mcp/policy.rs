@@ -113,6 +113,8 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
                     protected: input.host_grant.protected,
                     temporary_grant_eligible: input.tool_class.temporary_grant_eligible(),
                     reason: confirm_reason(input.tool_class),
+                    write_preview: None,
+                    session_preview: None,
                 })
             }
         }

@@ -112,6 +112,7 @@ pub(super) fn render(
     root = root
         .child(master_section(page, settings.enabled, typography, cx))
         .child(status_section(page, typography, cx))
+        .child(super::setup::render(page, typography, cx))
         .child(copy_section(page, typography, cx))
         .child(super::policy_view::render(
             page, window, &settings, typography, cx,

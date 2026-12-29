@@ -207,6 +207,32 @@ impl Prototype {
         cx.notify();
     }
 
+    /// Shows one SSH tab's monitor bar, leaving it visible if it already is.
+    pub(in crate::app::window) fn show_server_monitor(
+        &mut self,
+        tab_id: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(monitor) = self
+            .tabs
+            .get(tab_id)
+            .and_then(|tab| tab.server_monitor.clone())
+        else {
+            return false;
+        };
+        if monitor.read(cx).is_visible() {
+            return true;
+        }
+        monitor.update(cx, |monitor, cx| monitor.set_visible(true, cx));
+        if let Some(profile_id) = self.remember_server_monitor_visible(tab_id, true) {
+            persist_server_monitor_visible(&self.factory.sessions.services(), profile_id, true);
+        }
+        self.sync_server_monitor_activity(cx);
+        self.mark_workspace_dirty(cx);
+        cx.notify();
+        true
+    }
+
     /// Writes the choice into the tab's saved connection and reports the
     /// profile the tab was opened from, when it names one.
     fn remember_server_monitor_visible(&mut self, tab_id: usize, visible: bool) -> Option<String> {

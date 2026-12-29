@@ -8,12 +8,15 @@
 //! `TabAttentionDot.tsx`'s order, and a connecting strip spins.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use tterm_core::agents::custom::CustomAgent;
 use tterm_core::config::AppConfig;
 use tterm_core::config::tab_icons::TabIconConfig as SavedTabIconConfig;
+use tterm_core::events::AppEvent;
+use tterm_core::events::mcp::McpEvent;
 use tterm_core::events::session_log::TerminalLogStatus;
 use tterm_core::events::ssh::SshConnectionProgressPayload;
 use tterm_core::workspace::tab::{Tab, TabType};
@@ -414,6 +417,56 @@ fn the_connection_header_spins_while_the_connection_opens(cx: &mut TestAppContex
                 !drawn(visual, spinner),
                 "the re-established strip returns to its dot"
             );
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn a_successful_mcp_read_marks_the_tab_briefly(cx: &mut TestAppContext) {
+    with_workspace(
+        cx,
+        quiet_child(),
+        AppConfig::default(),
+        |_root, visual, services| {
+            let mark = selector("tab-mcp-read-mark-gpui-1".to_string());
+            assert!(!drawn(visual, mark), "a tab starts without a read mark");
+
+            services
+                .shared
+                .events
+                .emit(AppEvent::Mcp(McpEvent::SessionRead {
+                    tab_id: "gpui-1".to_string(),
+                }))
+                .expect("the window event loop accepts the read event");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !drawn(visual, mark) {
+                visual.run_until_parked();
+                assert!(Instant::now() < deadline, "the read mark did not appear");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+
+            visual.executor().advance_clock(Duration::from_millis(1500));
+            visual.run_until_parked();
+            services
+                .shared
+                .events
+                .emit(AppEvent::Mcp(McpEvent::SessionRead {
+                    tab_id: "gpui-1".to_string(),
+                }))
+                .expect("the window event loop accepts the repeated read");
+            visual.run_until_parked();
+            assert!(drawn(visual, mark), "the repeated read keeps the mark");
+
+            visual.executor().advance_clock(Duration::from_millis(1000));
+            visual.run_until_parked();
+            assert!(
+                drawn(visual, mark),
+                "the repeated read restarted the two-second timer"
+            );
+
+            visual.executor().advance_clock(Duration::from_millis(1100));
+            visual.run_until_parked();
+            assert!(!drawn(visual, mark), "the read mark expires");
         },
     );
 }

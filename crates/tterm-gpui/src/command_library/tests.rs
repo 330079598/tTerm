@@ -20,8 +20,8 @@ use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::palette::DARK;
 
 use super::editor_dialog::{
-    EDITOR_CANCEL_ID, EDITOR_COMMAND_ID, EDITOR_NAME_ID, EDITOR_SAVE_ID, editor_tag_add_id,
-    editor_tag_remove_id, variable_row_id,
+    EDITOR_CANCEL_ID, EDITOR_COMMAND_ID, EDITOR_MCP_ID, EDITOR_NAME_ID, EDITOR_SAVE_ID,
+    editor_tag_add_id, editor_tag_remove_id, variable_row_id,
 };
 use super::tag_manager_dialog;
 use super::tag_manager_dialog::{
@@ -39,6 +39,7 @@ struct MemoryState {
     commands: Vec<SavedCommand>,
     tags: Vec<String>,
     used: Vec<String>,
+    mcp_enabled_snippets: Vec<String>,
     /// A load failure the next list calls report.
     fail_load: Option<String>,
     /// A monotonic clock, so saved commands order deterministically.
@@ -75,6 +76,10 @@ impl MemoryBackend {
 
     fn used(&self) -> Vec<String> {
         self.state.borrow().used.clone()
+    }
+
+    fn mcp_enabled(&self) -> Vec<String> {
+        self.state.borrow().mcp_enabled_snippets.clone()
     }
 
     fn fail_load(&self, message: &str) {
@@ -225,6 +230,7 @@ impl CommandLibraryBackend for MemoryBackend {
         let mut state = self.state.borrow_mut();
         let before = state.commands.len();
         state.commands.retain(|command| command.id != id);
+        state.mcp_enabled_snippets.retain(|snippet| snippet != id);
         Ok(state.commands.len() != before)
     }
 
@@ -245,6 +251,19 @@ impl CommandLibraryBackend for MemoryBackend {
         state.used.push(id.to_owned());
         if let Some(command) = state.commands.iter_mut().find(|command| command.id == id) {
             command.use_count += 1;
+        }
+        Ok(())
+    }
+
+    fn mcp_enabled_snippet_ids(&self) -> Result<Vec<String>, String> {
+        Ok(self.state.borrow().mcp_enabled_snippets.clone())
+    }
+
+    fn set_mcp_enabled_snippet(&self, id: &str, enabled: bool) -> Result<(), String> {
+        let mut state = self.state.borrow_mut();
+        state.mcp_enabled_snippets.retain(|snippet| snippet != id);
+        if enabled {
+            state.mcp_enabled_snippets.push(id.to_owned());
         }
         Ok(())
     }
@@ -454,6 +473,19 @@ impl<'a> Harness<'a> {
         self.render();
         dismissed
     }
+
+    fn set_editor_mcp(&mut self, enabled: bool) {
+        let library = self.library.clone();
+        self.visual.update(|_, cx| {
+            library.update(cx, |library, cx| {
+                if let Some(editor) = library.editor.as_mut() {
+                    editor.mcp_enabled = enabled;
+                }
+                cx.notify();
+            });
+        });
+        self.render();
+    }
 }
 
 /// The modifier that selects a field's whole text on this platform.
@@ -608,6 +640,34 @@ fn a_command_is_created_and_edited_from_the_editor(cx: &mut TestAppContext) {
     assert_eq!(commands.len(), 1);
     assert_eq!(commands[0].id, id);
     assert_eq!(commands[0].name, "Pod follow logs");
+}
+
+#[gpui_kit::test]
+fn the_mcp_switch_is_off_by_default_and_persists_across_reloads(cx: &mut TestAppContext) {
+    let backend = Rc::new(MemoryBackend::default());
+    let mut harness = Harness::new(cx, backend.clone(), true, Vec::new());
+    harness.open();
+
+    harness.click_or_panic(COMMAND_LIBRARY_NEW_ID);
+    assert!(harness.find(EDITOR_MCP_ID));
+    assert!(!harness.read(|library| library.editor.as_ref().unwrap().mcp_enabled));
+    harness.type_into(EDITOR_NAME_ID, "Disk usage");
+    harness.type_into(EDITOR_COMMAND_ID, "df -h");
+    harness.set_editor_mcp(true);
+    harness.click_or_panic(EDITOR_SAVE_ID);
+
+    let commands = backend.commands();
+    assert_eq!(commands.len(), 1);
+    let id = commands[0].id.clone();
+    assert_eq!(backend.mcp_enabled(), vec![id.clone()]);
+
+    let mut reloaded = Harness::new(cx, backend.clone(), true, Vec::new());
+    reloaded.open();
+    reloaded.click_or_panic(COMMAND_LIBRARY_EDIT_ID);
+    assert!(reloaded.read(|library| library.editor.as_ref().unwrap().mcp_enabled));
+    reloaded.set_editor_mcp(false);
+    reloaded.click_or_panic(EDITOR_SAVE_ID);
+    assert!(backend.mcp_enabled().is_empty());
 }
 
 #[gpui_kit::test]

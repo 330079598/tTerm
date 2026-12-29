@@ -99,6 +99,8 @@ translation_keys! {
     FORM_FAVORITE_HINT => "commandLibrary.form.favoriteHint",
     FORM_CONFIRM_BEFORE_RUN => "commandLibrary.form.confirmBeforeRun",
     FORM_CONFIRM_BEFORE_RUN_HINT => "commandLibrary.form.confirmBeforeRunHint",
+    FORM_MCP_ENABLED => "commandLibrary.form.mcpEnabled",
+    FORM_MCP_ENABLED_HINT => "commandLibrary.form.mcpEnabledHint",
     // What the panel reports after an action.
     MESSAGE_CREATED => "commandLibrary.messages.created",
     MESSAGE_UPDATED => "commandLibrary.messages.updated",

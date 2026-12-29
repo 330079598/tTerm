@@ -1,13 +1,19 @@
-//! Isolated, read-only SFTP operations for MCP.
+//! Isolated SFTP read and write operations for MCP.
 //!
 //! This service uses its own SSH connection pool and never touches the user's
 //! SFTP drawer pool or tab connections. Every connection uses MCP's
 //! non-interactive policy: pinned host keys only, no authentication prompts,
 //! no agent forwarding and no sudo elevation.
+//!
+//! Reads live in `ops`, writes and directory mutations in `write`, and the
+//! service methods that run them on the isolated pool in `write_service`.
 
 mod ops;
 #[cfg(test)]
 mod tests;
+pub mod write;
+mod write_service;
+pub mod write_types;
 
 use crate::remote_exec::connect;
 use crate::remote_exec::pool::{ConnectionKey, ConnectionPool};
@@ -27,6 +33,13 @@ pub const MIN_READ_BYTES: usize = 1;
 pub const MAX_READ_BYTES: usize = 1_048_576;
 
 const CANCELLED: &str = "SFTP operation cancelled";
+
+/// Whether text content looks binary according to the shared NUL-byte rule.
+///
+/// `sftp_write` uses this same check as `sftp_read` before accepting content.
+pub fn content_looks_binary(content: &str) -> bool {
+    ops::looks_binary(content.as_bytes())
+}
 
 /// The kind of one remote SFTP entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

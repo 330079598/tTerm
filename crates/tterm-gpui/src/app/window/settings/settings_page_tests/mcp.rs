@@ -1,18 +1,16 @@
 //! The AI access (MCP) settings page: sidebar/search navigation and the
 //! focused file-saving helpers.
 
-use std::path::Path;
-
 use super::*;
 use crate::settings::mcp::operations::{
-    GrantChange, apply_grant_change, configuration_snippet, save_audit_settings, save_enabled,
+    GrantChange, apply_grant_change, save_audit_settings, save_enabled,
 };
 use crate::settings::mcp::{
     AUDIT_ROW_PREFIX, AUDIT_SECTION_ID, MASTER_SWITCH_ID, McpSetting, PAGE_ID, RISK_CANCEL_ID,
     RISK_CONFIRM_ID, RISK_DIALOG_ID,
 };
 use tterm_core::config::mcp_file::{
-    McpGrants, McpSettings, load_mcp_grants_in, load_mcp_settings_in,
+    McpGrants, McpSettings, load_mcp_grants_in, load_mcp_settings_in, save_mcp_settings_in,
 };
 use tterm_core::mcp::McpAccessLevel;
 use tterm_core::mcp::audit::store::insert;
@@ -251,8 +249,7 @@ fn group_override_and_protection_write_the_grants_file() {
 #[test]
 fn enabling_after_acknowledgement_writes_enabled_true() {
     let dir = temp_dir();
-    let saved = save_enabled(dir.path(), &McpSettings::default(), true, true)
-        .expect("save the enabled switch");
+    let saved = save_enabled(dir.path(), true, true).expect("save the enabled switch");
     assert!(saved.enabled);
     assert!(saved.risk_acknowledged);
     let loaded = load_mcp_settings_in(dir.path()).expect("reload settings");
@@ -269,9 +266,8 @@ fn enabling_after_acknowledgement_writes_enabled_true() {
 #[test]
 fn disabling_keeps_the_recorded_acknowledgement() {
     let dir = temp_dir();
-    let enabled = save_enabled(dir.path(), &McpSettings::default(), true, true)
-        .expect("enable after acknowledgement");
-    let disabled = save_enabled(dir.path(), &enabled, false, false).expect("disable");
+    save_enabled(dir.path(), true, true).expect("enable after acknowledgement");
+    let disabled = save_enabled(dir.path(), false, false).expect("disable");
     assert!(!disabled.enabled);
     assert!(disabled.risk_acknowledged);
     let raw: serde_json::Value = serde_json::from_str(
@@ -283,12 +279,31 @@ fn disabling_keeps_the_recorded_acknowledgement() {
 }
 
 #[test]
-fn the_configuration_snippet_uses_the_executable_and_mcp_argument() {
-    let snippet = configuration_snippet(Path::new("/tmp/example app/tTerm")).expect("snippet");
+fn saving_the_master_switch_keeps_snippet_marks_written_elsewhere() {
+    let dir = temp_dir();
+    let settings = McpSettings {
+        mcp_enabled_snippets: vec!["cmd-1".to_string()],
+        ..McpSettings::default()
+    };
+    save_mcp_settings_in(dir.path(), &settings).expect("seed snippet mark");
+    let saved = save_enabled(dir.path(), true, true).expect("enable after a snippet mark");
+    assert_eq!(saved.mcp_enabled_snippets, vec!["cmd-1".to_string()]);
+    let loaded = load_mcp_settings_in(dir.path()).expect("reload settings");
+    assert_eq!(loaded.mcp_enabled_snippets, vec!["cmd-1".to_string()]);
+}
+
+#[test]
+fn the_configuration_snippet_uses_the_stable_bridge_path_and_mcp_argument() {
+    let shim = tterm_core::mcp::setup::stable_bridge_path().expect("stable bridge path");
+    let snippet = tterm_core::mcp::setup::configuration_snippet(&shim).expect("snippet");
     let parsed: serde_json::Value = serde_json::from_str(&snippet).expect("valid snippet JSON");
     let server = &parsed["mcpServers"]["tterm"];
-    assert_eq!(server["command"], "/tmp/example app/tTerm");
+    assert_eq!(server["command"], shim.to_string_lossy().as_ref());
     assert_eq!(server["args"], serde_json::json!(["--mcp"]));
+    #[cfg(windows)]
+    assert!(shim.ends_with("tTerm/bin/tterm-mcp.exe"));
+    #[cfg(not(windows))]
+    assert!(shim.ends_with(".tterm/bin/tterm-mcp"));
 }
 
 #[gpui_kit::test]
@@ -362,8 +377,7 @@ fn the_mcp_page_shows_the_audit_section_and_recent_rows(cx: &mut TestAppContext)
 #[test]
 fn audit_retention_round_trips_through_mcp_json() {
     let dir = temp_dir();
-    let saved =
-        save_audit_settings(dir.path(), &McpSettings::default(), 7).expect("save audit retention");
+    let saved = save_audit_settings(dir.path(), 7).expect("save audit retention");
     assert_eq!(saved.audit.retention_days, 7);
     let loaded = load_mcp_settings_in(dir.path()).expect("reload settings");
     assert_eq!(loaded.audit.retention_days, 7);
@@ -373,7 +387,7 @@ fn audit_retention_round_trips_through_mcp_json() {
     .expect("valid settings JSON");
     assert_eq!(raw["audit"]["retentionDays"], 7);
 
-    let zero = save_audit_settings(dir.path(), &loaded, 0).expect("save zero retention");
+    let zero = save_audit_settings(dir.path(), 0).expect("save zero retention");
     assert_eq!(zero.audit.retention_days, 0);
     let reloaded = load_mcp_settings_in(dir.path()).expect("reload after zero");
     assert_eq!(reloaded.audit.retention_days, 0);

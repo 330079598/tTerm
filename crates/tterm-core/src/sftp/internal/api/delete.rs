@@ -127,7 +127,7 @@ fn add_delete_entry_stats(stats: &mut DeleteStats, is_dir: bool) {
     stats.entries += 1;
 }
 
-fn is_dangerous_delete_path(path: &str) -> bool {
+pub(crate) fn is_dangerous_delete_path(path: &str) -> bool {
     let normalized = crate::sftp::internal::paths::normalize_remote_path(path);
     normalized.is_empty() || normalized == "/" || normalized == "." || normalized == ".."
 }

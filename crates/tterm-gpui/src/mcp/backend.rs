@@ -1,8 +1,15 @@
 //! The GPUI implementation of `McpBackend`.
 
-use std::collections::HashMap;
+mod handoff;
+mod jobs;
+mod session_write;
+mod snippets;
+mod tunnels;
+mod write;
+
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -18,6 +25,7 @@ use tterm_core::mcp_sftp::McpSftpService;
 use tterm_core::prompts::{
     PromptId, PromptKind, PromptOptions, PromptOutcome, PromptReply, PromptRequest,
 };
+use tterm_core::remote_exec::jobs::{JobPoll, JobPollRequest, JobSnapshot, JobStartRequest};
 use tterm_core::remote_exec::{ExecRequest, RemoteExecService};
 use tterm_core::services::AppServices;
 use tterm_core::ssh::secret_store::types::SecretStoreState;
@@ -28,20 +36,35 @@ use tterm_core::tunnel::storage::list_tunnel_traffic;
 use tterm_mcp::backend::{
     Authorization, CancelToken, ConnectionInfo, McpBackend, ToolCallContext, ToolsContext,
 };
+use tterm_mcp::endpoint::activity::McpActivity;
 use tterm_mcp::tools::HostRef;
 use tterm_mcp::tools::exec::ExecToolResult;
+use tterm_mcp::tools::handoff::{
+    FocusSessionRequest, FocusSessionResult, OpenMonitorRequest, OpenMonitorResult,
+    OpenSessionRequest, OpenSessionResult, OpenSftpPathRequest, OpenSftpPathResult,
+    StageCommandRequest, StageCommandResult,
+};
 use tterm_mcp::tools::hosts::{
     GetHostRequest, HostDetail, ListHostsRequest, ListHostsResult, unavailable_host_message,
 };
 use tterm_mcp::tools::metrics::{HostMetrics, HostMetricsRequest};
-use tterm_mcp::tools::sessions::{ReadSessionRequest, SessionSummary, SessionText};
+use tterm_mcp::tools::sessions::{
+    ReadSessionRequest, SendToSessionPrepareResult, SendToSessionRequest, SendToSessionResult,
+    SessionSummary, SessionText,
+};
 use tterm_mcp::tools::sftp::{
     SftpListRequest, SftpListResult, SftpReadRequest, SftpReadResult, SftpStatRequest,
     SftpStatResult,
 };
-use tterm_mcp::tools::tunnels::{CurrentContext, TunnelSummary};
+use tterm_mcp::tools::sftp_write::{
+    SftpMkdirRequest, SftpMkdirResult, SftpPrepareWriteRequest, SftpPrepareWriteResult,
+    SftpRemoveRequest, SftpRemoveResult, SftpRenameRequest, SftpRenameResult, SftpWriteRequest,
+    SftpWriteResult,
+};
+use tterm_mcp::tools::snippets::{SnippetExecRequest, SnippetRecord};
+use tterm_mcp::tools::tunnels::{CurrentContext, TunnelRequest, TunnelSummary, TunnelTarget};
 
-use super::approval::PendingApprovalQueue;
+use super::activity::{ApprovalSlot, ApprovalState, lock_approvals};
 use super::audit;
 use super::auth::{CallAuthorization, authorize_call};
 use super::catalog::{
@@ -61,38 +84,26 @@ const CANCELLED_MESSAGE: &str = "The call was cancelled before the user could ap
 const CLOSED_MESSAGE: &str = "The approval request closed before the user answered. Ask the user to try the operation again.";
 const ALLOWED_TEMPORARY_DURATIONS: [u64; 2] = [600, 900];
 
-#[derive(Default)]
-struct ApprovalState {
-    pending: PendingApprovalQueue,
-    grants: HashMap<String, Vec<TemporaryGrant>>,
-}
-
-struct ApprovalSlot {
-    state: Arc<Mutex<ApprovalState>>,
-    request_id: String,
-}
-
-impl Drop for ApprovalSlot {
-    fn drop(&mut self) {
-        lock_approvals(&self.state).pending.remove(&self.request_id);
-    }
-}
-
 /// The running application's MCP backend.
 pub(crate) struct GpuiMcpBackend {
-    services: Arc<AppServices>,
-    exec: RemoteExecService,
-    sftp: McpSftpService,
-    metrics: McpMetricsService,
+    pub(super) services: Arc<AppServices>,
+    pub(super) exec: RemoteExecService,
+    pub(super) sftp: McpSftpService,
+    pub(super) metrics: McpMetricsService,
     tunnels: Arc<TunnelManager>,
     pump: PumpHandle,
-    approvals: Arc<Mutex<ApprovalState>>,
+    pub(super) approvals: Arc<Mutex<ApprovalState>>,
+    pub(super) activity: Arc<McpActivity>,
     next_approval_id: AtomicU64,
 }
 
 impl GpuiMcpBackend {
-    /// Builds the backend over the running application's services.
-    pub(crate) fn new(services: Arc<AppServices>, pump: PumpHandle) -> Self {
+    /// Builds the backend over the running application's services and activity.
+    pub(crate) fn new(
+        services: Arc<AppServices>,
+        pump: PumpHandle,
+        activity: Arc<McpActivity>,
+    ) -> Self {
         let connection = connection(services.as_ref());
         let secrets = services.shared.secrets.clone();
         Self {
@@ -103,15 +114,9 @@ impl GpuiMcpBackend {
             services,
             pump,
             approvals: Arc::new(Mutex::new(ApprovalState::default())),
+            activity,
             next_approval_id: AtomicU64::new(1),
         }
-    }
-
-    fn active_grants(&self, connection_id: &str, now_secs: u64) -> Vec<TemporaryGrant> {
-        let mut state = lock_approvals(&self.approvals);
-        let grants = state.grants.entry(connection_id.to_string()).or_default();
-        grants.retain(|grant| grant.expires_at_secs > now_secs);
-        grants.clone()
     }
 
     async fn request_approval(
@@ -188,7 +193,7 @@ impl GpuiMcpBackend {
         match outcome {
             Ok(PromptOutcome::Answered(PromptReply::McpApproval(decision))) => {
                 // The grant clock starts when the user answers, not when the dialog opened.
-                self.apply_decision(call, &spec, decision, unix_now_secs())
+                self.apply_decision(catalog, call, &spec, decision, unix_now_secs())
             }
             Ok(PromptOutcome::Answered(_)) => Authorization::Deny(
                 "The approval dialog returned an unexpected answer. Ask the user to try again."
@@ -205,6 +210,7 @@ impl GpuiMcpBackend {
 
     fn apply_decision(
         &self,
+        catalog: &Catalog,
         call: &ToolCallContext,
         spec: &ConfirmSpec,
         decision: ApprovalDecision,
@@ -237,12 +243,8 @@ impl GpuiMcpBackend {
                 };
                 match TemporaryGrant::new(host_id, call.tool_class, now_secs, duration_secs) {
                     Ok(grant) => {
-                        let mut state = lock_approvals(&self.approvals);
-                        state
-                            .grants
-                            .entry(call.connection.connection_id.clone())
-                            .or_default()
-                            .push(grant);
+                        let host_name = host_display_name(catalog, call);
+                        self.record_grant(call, host_name, grant);
                         Authorization::Allow { approved: true }
                     }
                     Err(error) => Authorization::Deny(format!(
@@ -269,36 +271,6 @@ impl GpuiMcpBackend {
         let secrets = self.secret_values().await;
         redact_text(text, &secrets)
     }
-
-    async fn resolve_current_host(&self, connection: &ConnectionInfo) -> Result<String, String> {
-        let Some(context) = &connection.tab_context else {
-            return Err(
-                "This connection did not identify a current tab. Pass a host id or name from list_hosts."
-                    .to_string(),
-            );
-        };
-        let snapshots = self.pump.snapshot().await?;
-        let snapshot = snapshots
-            .iter()
-            .find(|snapshot| snapshot.id == context.tab_id)
-            .ok_or_else(|| {
-                "The current tab is no longer open. Use list_hosts to see the granted hosts."
-                    .to_string()
-            })?;
-        if context
-            .session_nonce
-            .is_some_and(|nonce| snapshot.session_nonce != Some(nonce))
-        {
-            return Err(
-                "The current tab's session changed since this connection was opened. Run list_hosts again."
-                    .to_string(),
-            );
-        }
-        snapshot.host_id.clone().ok_or_else(|| {
-            "The current tab is not connected to a saved host. Use list_hosts to see the granted hosts."
-                .to_string()
-        })
-    }
 }
 
 fn collect_secret_values(state: &SecretStoreState) -> Result<Vec<String>, String> {
@@ -316,8 +288,16 @@ fn collect_secret_values(state: &SecretStoreState) -> Result<Vec<String>, String
     Ok(values)
 }
 
-fn lock_approvals(state: &Mutex<ApprovalState>) -> MutexGuard<'_, ApprovalState> {
-    state.lock().unwrap_or_else(|poison| poison.into_inner())
+fn host_display_name(catalog: &Catalog, call: &ToolCallContext) -> Option<String> {
+    let record = call.host_id.as_deref().and_then(|host_id| {
+        catalog
+            .hosts
+            .iter()
+            .find(|record| record.summary.id == host_id)
+    });
+    record
+        .map(|record| record.summary.name.clone())
+        .or_else(|| call.host_name.clone())
 }
 
 fn approval_request(
@@ -332,9 +312,7 @@ fn approval_request(
             .iter()
             .find(|record| record.summary.id == host_id)
     });
-    let host_name = record
-        .map(|record| record.summary.name.clone())
-        .or_else(|| call.host_name.clone());
+    let host_name = host_display_name(catalog, call);
     let host_group_path = record.and_then(|record| record.summary.group_path.clone());
     let host_address = record.and_then(|record| record.summary.host.clone());
     let temporary_grant_eligible = spec.temporary_grant_eligible
@@ -356,6 +334,8 @@ fn approval_request(
         client_version: call.connection.client_version.clone(),
         parent_name: call.connection.parent_name.clone(),
         reason: spec.reason.clone(),
+        write_preview: spec.write_preview.clone(),
+        session_preview: spec.session_preview.clone(),
     }
 }
 
@@ -381,6 +361,9 @@ impl McpBackend for GpuiMcpBackend {
         call: &ToolCallContext,
         cancel: &CancelToken,
     ) -> Result<Authorization, String> {
+        if let Some(call_id) = call.call_id {
+            self.activity.set_call_host(call_id, call.host_name.clone());
+        }
         let catalog = match self.load_catalog().await {
             Ok(catalog) => catalog,
             Err(error) => {
@@ -394,16 +377,26 @@ impl McpBackend for GpuiMcpBackend {
         match authorize_call(&catalog, call, &grants, now_secs) {
             CallAuthorization::Allow => Ok(Authorization::Allow { approved: false }),
             CallAuthorization::Deny(reason) => Ok(Authorization::Deny(reason)),
-            CallAuthorization::Confirm(spec) => {
-                Ok(self.request_approval(&catalog, call, spec, cancel).await)
+            CallAuthorization::Confirm(mut spec) => {
+                let mut call = call.clone();
+                if let Some(preview) = call.write_preview.as_mut() {
+                    let secrets = self.secret_values().await;
+                    if let Some(previous) = preview.previous_text.as_mut() {
+                        *previous = redact_text(previous, &secrets);
+                    }
+                    preview.new_text = redact_text(&preview.new_text, &secrets);
+                    spec.write_preview = Some(preview.clone());
+                }
+                Ok(self.request_approval(&catalog, &call, spec, cancel).await)
             }
         }
     }
 
     fn connection_closed(&self, connection_id: &str) {
+        self.connection_jobs_closed(connection_id);
+        self.activity.clear_grants_for_connection(connection_id);
         let owners = {
             let mut state = lock_approvals(&self.approvals);
-            state.grants.remove(connection_id);
             state.pending.take_connection(connection_id)
         };
         let prompts = &self.services.shared.prompts;
@@ -426,23 +419,69 @@ impl McpBackend for GpuiMcpBackend {
         request: &ReadSessionRequest,
         connection: &ConnectionInfo,
     ) -> Option<HostRef> {
-        let catalog = self.load_catalog().await.ok()?;
-        let snapshots = self.pump.snapshot().await.ok()?;
-        let visible = filter_visible_sessions(snapshots, &catalog, connection);
-        let snapshot = resolve_session(&visible, connection, &request.session)
-            .ok()?
-            .clone();
-        if snapshot.kind != "ssh" {
-            return None;
-        }
-        let host_id = snapshot.host_id?;
-        let name = catalog
-            .hosts
-            .iter()
-            .find(|record| record.summary.id == host_id)
-            .map(|record| record.summary.name.clone())
-            .unwrap_or_else(|| host_id.clone());
-        Some(HostRef { id: host_id, name })
+        self.handoff_session_host(&request.session, connection)
+            .await
+    }
+
+    async fn session_host(&self, session: &str, connection: &ConnectionInfo) -> Option<HostRef> {
+        self.handoff_session_host(session, connection).await
+    }
+
+    async fn open_session(
+        &self,
+        request: OpenSessionRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<OpenSessionResult, String> {
+        self.open_session_handoff(request, connection).await
+    }
+
+    async fn stage_command(
+        &self,
+        request: StageCommandRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<StageCommandResult, String> {
+        self.stage_command_handoff(request, connection).await
+    }
+
+    async fn open_sftp_path(
+        &self,
+        request: OpenSftpPathRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<OpenSftpPathResult, String> {
+        self.open_sftp_path_handoff(request, connection).await
+    }
+
+    async fn focus_session(
+        &self,
+        request: FocusSessionRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<FocusSessionResult, String> {
+        self.focus_session_handoff(request, connection).await
+    }
+
+    async fn open_monitor(
+        &self,
+        request: OpenMonitorRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<OpenMonitorResult, String> {
+        self.open_monitor_handoff(request, connection).await
+    }
+
+    async fn prepare_send_to_session(
+        &self,
+        session: &str,
+        connection: &ConnectionInfo,
+    ) -> Result<SendToSessionPrepareResult, String> {
+        self.prepare_send_to_session_write(session, connection)
+            .await
+    }
+
+    async fn send_to_session(
+        &self,
+        request: SendToSessionRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<SendToSessionResult, String> {
+        self.commit_send_to_session(request, connection).await
     }
 
     async fn list_hosts(
@@ -461,7 +500,8 @@ impl McpBackend for GpuiMcpBackend {
     ) -> Result<HostDetail, String> {
         let catalog = self.load_catalog().await?;
         let selector = if request.host == "current" {
-            self.resolve_current_host(connection).await?
+            let snapshots = self.pump.snapshot().await?;
+            super::context::resolve_current_host(&catalog, &snapshots, connection)?
         } else {
             request.host
         };
@@ -491,6 +531,51 @@ impl McpBackend for GpuiMcpBackend {
         Ok(result)
     }
 
+    async fn list_snippets(
+        &self,
+        connection: &ConnectionInfo,
+    ) -> Result<Vec<SnippetRecord>, String> {
+        self.visible_snippets(connection).await
+    }
+
+    async fn run_snippet(
+        &self,
+        request: SnippetExecRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<ExecToolResult, String> {
+        self.run_snippet_request(request, cancel, connection).await
+    }
+
+    async fn job_host(&self, job_id: &str, connection: &ConnectionInfo) -> Result<HostRef, String> {
+        self.job_host_ref(job_id, connection).await
+    }
+
+    async fn start_job(
+        &self,
+        request: JobStartRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<String, String> {
+        self.start_job_request(request, cancel, connection).await
+    }
+
+    async fn get_job(
+        &self,
+        request: JobPollRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<JobPoll, String> {
+        self.get_job_poll(&request, connection)
+    }
+
+    async fn cancel_job(
+        &self,
+        job_id: &str,
+        connection: &ConnectionInfo,
+    ) -> Result<JobSnapshot, String> {
+        self.cancel_job_request(job_id, connection).await
+    }
+
     async fn list_sessions(
         &self,
         connection: &ConnectionInfo,
@@ -517,7 +602,18 @@ impl McpBackend for GpuiMcpBackend {
             run_blocking(move || read_snapshot_text(&render_snapshot, mode, lines)).await?;
         let secrets = self.secret_values().await;
         let text = redact_text(&render.text, &secrets);
-        Ok(session_text(&snapshot, render, text))
+        let result = session_text(&snapshot, render, text);
+        if let Err(error) = self
+            .services
+            .shared
+            .events
+            .emit(AppEvent::Mcp(McpEvent::SessionRead {
+                tab_id: snapshot.id.clone(),
+            }))
+        {
+            eprintln!("tterm-gpui: failed to report an MCP tab read: {error}");
+        }
+        Ok(result)
     }
 
     async fn sftp_list(
@@ -576,6 +672,51 @@ impl McpBackend for GpuiMcpBackend {
         Ok(result)
     }
 
+    async fn sftp_prepare_write(
+        &self,
+        request: SftpPrepareWriteRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpPrepareWriteResult, String> {
+        self.prepare_sftp_write(request, cancel).await
+    }
+
+    async fn sftp_write(
+        &self,
+        request: SftpWriteRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpWriteResult, String> {
+        self.commit_sftp_write(request, cancel).await
+    }
+
+    async fn sftp_mkdir(
+        &self,
+        request: SftpMkdirRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpMkdirResult, String> {
+        self.create_sftp_directory(request, cancel).await
+    }
+
+    async fn sftp_remove(
+        &self,
+        request: SftpRemoveRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpRemoveResult, String> {
+        self.remove_sftp_path(request, cancel).await
+    }
+
+    async fn sftp_rename(
+        &self,
+        request: SftpRenameRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpRenameResult, String> {
+        self.rename_sftp_path(request, cancel).await
+    }
+
     async fn host_metrics(
         &self,
         request: HostMetricsRequest,
@@ -602,51 +743,40 @@ impl McpBackend for GpuiMcpBackend {
         Ok(map_tunnels(&rules, &statuses, &visible))
     }
 
+    async fn resolve_tunnel(
+        &self,
+        request: TunnelRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<TunnelTarget, String> {
+        self.resolve_tunnel_target(request, connection).await
+    }
+
+    async fn start_tunnel(
+        &self,
+        request: TunnelRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<TunnelSummary, String> {
+        self.start_mcp_tunnel(request, cancel, connection).await
+    }
+
+    async fn stop_tunnel(
+        &self,
+        request: TunnelRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<TunnelSummary, String> {
+        self.stop_mcp_tunnel(request, cancel, connection).await
+    }
+
     async fn current_context(&self, connection: &ConnectionInfo) -> Result<CurrentContext, String> {
-        let Some(context) = &connection.tab_context else {
+        if connection.tab_context.is_none() {
             return Ok(CurrentContext::default());
-        };
+        }
         let catalog = self.load_catalog().await?;
         let snapshots = self.pump.snapshot().await?;
-        let snapshot = snapshots
-            .iter()
-            .find(|snapshot| snapshot.id == context.tab_id);
-        let valid = snapshot.is_some_and(|snapshot| {
-            context
-                .session_nonce
-                .is_none_or(|nonce| snapshot.session_nonce == Some(nonce))
-        });
-        let Some(snapshot) = snapshot.filter(|_| valid) else {
-            return Ok(CurrentContext {
-                tab_valid: false,
-                tab_id: Some(context.tab_id.clone()),
-                host: None,
-                working_directory: None,
-                session_nonce: context.session_nonce,
-            });
-        };
-        let host = if snapshot.kind == "ssh" {
-            snapshot
-                .host_id
-                .as_deref()
-                .and_then(|host_id| {
-                    visible_hosts(&catalog, connection)
-                        .into_iter()
-                        .find(|host| host.id == host_id)
-                })
-                .map(|host| HostRef {
-                    id: host.id,
-                    name: host.name,
-                })
-        } else {
-            None
-        };
-        Ok(CurrentContext {
-            tab_valid: true,
-            tab_id: Some(snapshot.id.clone()),
-            host,
-            working_directory: snapshot.working_directory.clone(),
-            session_nonce: snapshot.session_nonce.or(context.session_nonce),
-        })
+        Ok(super::context::current_context(
+            &catalog, &snapshots, connection,
+        ))
     }
 }

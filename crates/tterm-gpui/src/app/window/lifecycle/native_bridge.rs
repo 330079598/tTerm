@@ -261,6 +261,9 @@ impl MainWindowState {
                 #[cfg(not(windows))]
                 restore_window(window, cx);
                 restore_focus(&root, window, cx, saved_focus);
+                root.update(cx, |prototype, cx| {
+                    prototype.focus_pending_mcp_approval(window, cx);
+                });
             }
             WindowCommand::RevealForPrompt => {
                 if *backgrounded || !window.is_visible() {
@@ -493,6 +496,12 @@ pub(in crate::app::window) fn apply_startup_background_config(
     let integration_config = config.clone();
     runtime.block_on(async move {
         let result = run_blocking(move || {
+            let enabled = tterm_core::config::mcp_file::load_mcp_settings_in(
+                &tray_services.shared.paths.config_dir,
+            )
+            .map(|settings| settings.enabled)
+            .unwrap_or(false);
+            tray_services.app.tray.set_mcp_enabled(enabled);
             apply_tray_config(&app_context::tray(&tray_services), &tray_config);
             Ok(())
         })

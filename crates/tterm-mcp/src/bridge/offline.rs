@@ -11,7 +11,8 @@ use tterm_platform::native::single_instance;
 
 use crate::protocol::jsonrpc::{self, RpcError, RpcMessage, RpcRequest};
 use crate::protocol::messages::{self, Era};
-use crate::tools::{ToolCallResult, static_tool_specs};
+use crate::tools::ToolCallResult;
+use crate::tools::registry::static_tool_specs;
 
 /// Message used when the application process is not running.
 pub(crate) const NOT_RUNNING_MESSAGE: &str = "tTerm is not running. Ask the user to start tTerm and try again. The window may stay in the background, but the process must be running.";

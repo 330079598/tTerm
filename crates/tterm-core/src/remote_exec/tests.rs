@@ -1,4 +1,8 @@
 use super::connect::{VAULT_LOCKED_ERROR, enforce_host_key_policy};
+use super::job_stream::StreamWindow;
+use super::jobs::{
+    JobStatus, MAX_RETAINED_JOB_OUTPUT_BYTES, decode_job_cursor, encode_job_cursor, no_job_message,
+};
 use super::pool::ConnectionKey;
 #[cfg(unix)]
 use super::pool::ConnectionPool;
@@ -488,4 +492,68 @@ async fn real_sshd_unknown_host_key_is_rejected_without_waiting_for_a_prompt() {
         error.contains("Connect once in tTerm"),
         "unexpected error: {error}"
     );
+}
+
+#[test]
+fn job_cursors_are_opaque_and_reject_malformed_tokens() {
+    let cursor = encode_job_cursor("job-1", 12, 34);
+    let decoded = decode_job_cursor(&cursor).expect("decode cursor");
+    assert_eq!(decoded.job_id, "job-1");
+    assert_eq!(decoded.stdout_offset, 12);
+    assert_eq!(decoded.stderr_offset, 34);
+    assert!(decode_job_cursor("not a cursor").is_err());
+    assert!(decode_job_cursor("").is_err());
+    assert_eq!(
+        no_job_message("missing"),
+        "No available job is named \"missing\"."
+    );
+    assert_eq!(JobStatus::Running.as_str(), "running");
+    assert_eq!(JobStatus::TimedOut.as_str(), "timed_out");
+}
+
+#[test]
+fn stream_window_reads_new_output_and_preserves_utf8_boundaries() {
+    let mut window = StreamWindow::new();
+    window.append("hello ");
+    let first = window.read(0, 1024).expect("first read");
+    assert_eq!(first.text, "hello ");
+    assert_eq!(first.next_offset, 6);
+    assert!(!first.truncated);
+    assert_eq!(first.dropped_bytes, 0);
+    window.append("world");
+    let second = window.read(first.next_offset, 1024).expect("second read");
+    assert_eq!(second.text, "world");
+    assert_eq!(second.next_offset, 11);
+
+    let mut wide = StreamWindow::new();
+    let text = "中".repeat(10);
+    wide.append(&text);
+    let chunk = wide.read(0, 4).expect("wide read");
+    assert_eq!(chunk.text, "中");
+    assert_eq!(chunk.next_offset, 3);
+}
+
+#[test]
+fn stream_window_drops_oldest_bytes_and_reports_the_gap() {
+    let mut window = StreamWindow::new();
+    for _ in 0..(MAX_RETAINED_JOB_OUTPUT_BYTES / 1024 + 2) {
+        window.append(&"x".repeat(1024));
+    }
+    assert!(window.start_offset() > 0);
+    assert_eq!(
+        window.end_offset() - window.start_offset(),
+        MAX_RETAINED_JOB_OUTPUT_BYTES as u64
+    );
+    let read = window.read(0, 1024).expect("clamped read");
+    assert!(read.truncated);
+    assert_eq!(read.dropped_bytes, window.start_offset());
+    assert_eq!(read.next_offset, window.start_offset() + 1024);
+
+    let mut wide = StreamWindow::new();
+    let wide_chunk = "中".repeat(MAX_RETAINED_JOB_OUTPUT_BYTES / 3 + 10);
+    wide.append(&wide_chunk);
+    let read = wide.read(0, 4).expect("wide gap read");
+    assert!(read.truncated);
+    assert!(wide.start_offset() > 0);
+    assert_eq!(read.text, "中");
 }

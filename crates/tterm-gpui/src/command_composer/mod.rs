@@ -124,6 +124,9 @@ pub struct CommandComposerView {
     line_by_line: bool,
     /// The commands loaded from the library that ask before they run.
     guarded: Vec<String>,
+    /// The last draft an MCP client staged, so only that unchanged draft can
+    /// be replaced without overwriting text the user typed.
+    mcp_staged: Option<String>,
     target: Option<ComposerTargetInfo>,
     broadcast_target_count: usize,
     broadcast_picked: bool,
@@ -170,6 +173,7 @@ impl CommandComposerView {
             text: String::new(),
             line_by_line: frontend_state::load_command_composer_line_by_line(),
             guarded: Vec::new(),
+            mcp_staged: None,
             target: None,
             broadcast_target_count: 0,
             broadcast_picked: false,
@@ -302,6 +306,48 @@ impl CommandComposerView {
         self.set_text(combined, window, cx);
         self.focus(window, cx);
         cx.notify();
+    }
+
+    /// Places an MCP-staged command in the composer without running it.
+    ///
+    /// An unchanged MCP draft may be replaced, and an empty composer accepts
+    /// a new draft. Text the user typed or edited is never overwritten; the
+    /// error tells the agent to ask the user to clear or send it first. The
+    /// draft is guarded so Run asks for confirmation, and `focus` is false
+    /// when the window is in the background so keyboard focus stays put.
+    pub(crate) fn stage_mcp_draft(
+        &mut self,
+        command: String,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.text.is_empty() && self.mcp_staged.as_deref() != Some(self.text.as_str()) {
+            return Err(
+                "The command composer already contains a draft the user typed or edited. Ask the user to clear or send the current draft before staging another command."
+                    .to_string(),
+            );
+        }
+        self.history_index = -1;
+        self.history_draft.clear();
+        if !self.open {
+            frontend_state::persist_command_composer_open(true);
+        }
+        self.open = true;
+        self.notice = None;
+        self.ensure_input(window, cx);
+        self.ensure_key_interceptor(window, cx);
+        self.guarded.clear();
+        if !command.is_empty() {
+            self.guarded.push(command.clone());
+        }
+        self.mcp_staged = Some(command.clone());
+        self.set_text(command, window, cx);
+        if focus {
+            self.focus(window, cx);
+        }
+        cx.notify();
+        Ok(())
     }
 
     /// Sets the terminal the bar sends to, or clears it when no pane can take a
@@ -443,6 +489,7 @@ impl CommandComposerView {
         self.history_index = -1;
         self.history_draft.clear();
         self.guarded.clear();
+        self.mcp_staged = None;
         self.notice = None;
         self.set_text(String::new(), window, cx);
     }

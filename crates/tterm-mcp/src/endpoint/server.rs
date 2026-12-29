@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio::io::BufReader;
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
@@ -10,35 +11,37 @@ use tterm_core::config::mcp_file::McpLimits;
 use tterm_platform::native::local_endpoint::{AcceptedStream, Listener};
 
 use crate::backend::McpBackend;
+use crate::endpoint::activity::McpActivity;
 use crate::endpoint::registry::ClientRegistry;
 use crate::endpoint::stream::TokioEndpointStream;
 use crate::endpoint::{HELLO_MAX_BYTES, HELLO_TIMEOUT, hello, stream};
 use crate::server::connection::{ReadLineOutcome, read_line_limited};
 use crate::server::{ConnectionTracking, serve_connection_tracked};
 
-/// Runs the endpoint listener on its dedicated runtime until shutdown.
-pub(crate) fn run(
-    runtime: Runtime,
-    listener: Listener,
-    token: String,
-    backend: Arc<dyn McpBackend>,
-    limits: McpLimits,
-    shutdown: watch::Receiver<bool>,
-    clients: Arc<ClientRegistry>,
-) {
-    runtime.block_on(accept_loop(
-        listener, token, backend, limits, shutdown, clients,
-    ));
+/// Everything one endpoint worker thread needs to serve connections.
+pub(crate) struct EndpointWorker {
+    pub(crate) token: String,
+    pub(crate) backend: Arc<dyn McpBackend>,
+    pub(crate) limits: McpLimits,
+    pub(crate) shutdown: watch::Receiver<bool>,
+    pub(crate) clients: Arc<ClientRegistry>,
+    pub(crate) activity: Arc<McpActivity>,
 }
 
-async fn accept_loop(
-    listener: Listener,
-    token: String,
-    backend: Arc<dyn McpBackend>,
-    limits: McpLimits,
-    mut shutdown: watch::Receiver<bool>,
-    clients: Arc<ClientRegistry>,
-) {
+/// Runs the endpoint listener on its dedicated runtime until shutdown.
+pub(crate) fn run(runtime: Runtime, listener: Listener, worker: EndpointWorker) {
+    runtime.block_on(accept_loop(listener, worker));
+}
+
+async fn accept_loop(listener: Listener, worker: EndpointWorker) {
+    let EndpointWorker {
+        token,
+        backend,
+        limits,
+        mut shutdown,
+        clients,
+        activity,
+    } = worker;
     if let Err(error) = listener.set_nonblocking(true) {
         eprintln!("Failed to start the MCP endpoint accept loop: {error}");
         return;
@@ -76,9 +79,10 @@ async fn accept_loop(
                 let backend = Arc::clone(&backend);
                 let limits = limits.clone();
                 let clients = Arc::clone(&clients);
+                let activity = Arc::clone(&activity);
                 tasks.spawn(async move {
                     let _guard = guard;
-                    serve(stream, &token, backend, limits, clients).await;
+                    serve(stream, &token, backend, limits, clients, activity).await;
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -91,8 +95,23 @@ async fn accept_loop(
             _ = tokio::time::sleep(crate::endpoint::ACCEPT_INTERVAL) => {}
         }
     }
-    tasks.abort_all();
-    while tasks.join_next().await.is_some() {}
+    clients.disconnect_all();
+    let drain = async {
+        while let Some(result) = tasks.join_next().await {
+            if let Err(error) = result
+                && error.is_panic()
+            {
+                eprintln!("An MCP connection task failed unexpectedly: {error}");
+            }
+        }
+    };
+    if tokio::time::timeout(Duration::from_secs(2), drain)
+        .await
+        .is_err()
+    {
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
+    }
 }
 
 struct ActiveGuard(Arc<AtomicUsize>);
@@ -109,6 +128,7 @@ async fn serve(
     backend: Arc<dyn McpBackend>,
     limits: McpLimits,
     clients: Arc<ClientRegistry>,
+    activity: Arc<McpActivity>,
 ) {
     let stream = match stream::into_tokio_stream(stream) {
         Ok(stream) => stream,
@@ -139,6 +159,7 @@ async fn serve(
     let tracking = ConnectionTracking {
         registry: clients,
         close: close_receiver,
+        activity,
     };
     if let Err(error) =
         serve_connection_tracked(reader, write_half, backend, limits, info, tracking).await

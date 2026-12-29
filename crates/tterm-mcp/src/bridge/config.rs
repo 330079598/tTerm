@@ -1,7 +1,7 @@
 //! Parsing of bridge CLI flags and environment variables.
 
 use std::path::PathBuf;
-use tterm_core::mcp::{ClientNarrowing, McpAccessLevel};
+use tterm_core::mcp::{ClientNarrowing, ENV_SESSION_NONCE, ENV_TAB_ID, McpAccessLevel};
 
 use super::BridgeConfig;
 use super::parent;
@@ -9,10 +9,6 @@ use crate::backend::TabContext;
 
 /// Environment variable capping the bridge's maximum access level.
 pub(crate) const ENV_MAX_ACCESS: &str = "TTERM_MCP_MAX_ACCESS";
-/// Environment variable carrying the current tab id.
-pub(crate) const ENV_TAB_ID: &str = "TTERM_TAB_ID";
-/// Environment variable carrying the current tab's session nonce.
-pub(crate) const ENV_SESSION_NONCE: &str = "TTERM_SESSION_NONCE";
 
 impl BridgeConfig {
     /// Builds the bridge configuration from the current process arguments and

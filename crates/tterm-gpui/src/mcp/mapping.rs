@@ -3,6 +3,10 @@
 use std::collections::{HashMap, HashSet};
 
 use tterm_core::events::tunnel::TunnelStatus;
+use tterm_core::mcp_sftp::write_types::{
+    SftpMkdirOutcome, SftpPrepareWriteOutcome, SftpRemoveOutcome, SftpRenameOutcome,
+    SftpWriteOutcome,
+};
 use tterm_core::mcp_sftp::{
     McpSftpEntry, McpSftpEntryKind, SftpListOutcome, SftpReadOutcome, SftpStatOutcome,
 };
@@ -14,6 +18,9 @@ use tterm_mcp::tools::metrics::{
 };
 use tterm_mcp::tools::sftp::{
     SftpEntry, SftpEntryKind, SftpListResult, SftpReadResult, SftpStatResult,
+};
+use tterm_mcp::tools::sftp_write::{
+    SftpMkdirResult, SftpPrepareWriteResult, SftpRemoveResult, SftpRenameResult, SftpWriteResult,
 };
 use tterm_mcp::tools::tunnels::TunnelSummary;
 
@@ -126,7 +133,45 @@ pub(crate) fn map_sftp_read(outcome: SftpReadOutcome) -> SftpReadResult {
     }
 }
 
-fn tunnel_kind(kind: TunnelKind) -> &'static str {
+/// Maps one core SFTP write-preview outcome.
+pub(crate) fn map_sftp_prepare_write(outcome: SftpPrepareWriteOutcome) -> SftpPrepareWriteResult {
+    SftpPrepareWriteResult {
+        path: outcome.path,
+        baseline: outcome.baseline,
+        previous_text: outcome.previous_text,
+    }
+}
+
+/// Maps one core SFTP write outcome.
+pub(crate) fn map_sftp_write(outcome: SftpWriteOutcome) -> SftpWriteResult {
+    SftpWriteResult {
+        path: outcome.path,
+        bytes_written: outcome.bytes_written,
+        created: outcome.created,
+        size: outcome.size,
+        modified_at: outcome.modified_at,
+    }
+}
+
+/// Maps one core SFTP mkdir outcome.
+pub(crate) fn map_sftp_mkdir(outcome: SftpMkdirOutcome) -> SftpMkdirResult {
+    SftpMkdirResult { path: outcome.path }
+}
+
+/// Maps one core SFTP remove outcome.
+pub(crate) fn map_sftp_remove(outcome: SftpRemoveOutcome) -> SftpRemoveResult {
+    SftpRemoveResult { path: outcome.path }
+}
+
+/// Maps one core SFTP rename outcome.
+pub(crate) fn map_sftp_rename(outcome: SftpRenameOutcome) -> SftpRenameResult {
+    SftpRenameResult {
+        source: outcome.source,
+        destination: outcome.destination,
+    }
+}
+
+pub(crate) fn tunnel_kind(kind: TunnelKind) -> &'static str {
     match kind {
         TunnelKind::Local => "local",
         TunnelKind::Remote => "remote",
@@ -134,7 +179,10 @@ fn tunnel_kind(kind: TunnelKind) -> &'static str {
     }
 }
 
-fn map_tunnel(rule: &TunnelRule, status: Option<&TunnelStatus>) -> TunnelSummary {
+pub(crate) fn map_tunnel_summary(
+    rule: &TunnelRule,
+    status: Option<&TunnelStatus>,
+) -> TunnelSummary {
     let running = status.is_some_and(|status| status.state.is_active());
     let bound_port = status
         .and_then(|status| status.bound_port)
@@ -173,6 +221,6 @@ pub(crate) fn map_tunnels(
             let host_id = rule.profile_id.trim();
             host_id.is_empty() || visible_host_ids.contains(host_id)
         })
-        .map(|rule| map_tunnel(rule, status_by_id.get(rule.id.as_str()).copied()))
+        .map(|rule| map_tunnel_summary(rule, status_by_id.get(rule.id.as_str()).copied()))
         .collect()
 }

@@ -5,15 +5,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::config::AppConfig;
 use tterm_core::events::AppEvent;
 use tterm_core::events::background::BackgroundEvent;
+use tterm_core::events::mcp::{McpApprovalRequest, McpEvent};
 use tterm_core::events::notification::ActivatedPayload;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::language::Language;
 use tterm_core::launch_dir::open_from_second_launch;
+use tterm_core::mcp::ToolClass;
 use tterm_core::services::AppServices;
 use tterm_core::workspace::tab::TabType;
 
@@ -337,5 +340,116 @@ fn tray_page_requests_open_port_forwarding_and_then_settings(cx: &mut TestAppCon
                 && !prototype.tunnel_page_is_open()
                 && prototype.ui.settings_page.read(cx).active_tab() == SettingsTab::Updates
         })
+    });
+}
+
+fn approval_request() -> McpApprovalRequest {
+    McpApprovalRequest {
+        request_id: "approval-1".to_string(),
+        connection_id: "conn-1".to_string(),
+        tool_name: "run_command".to_string(),
+        tool_class: ToolClass::Exec,
+        host_id: Some("host-1".to_string()),
+        host_name: Some("prod-web-1".to_string()),
+        host_group_path: None,
+        host_address: Some("prod-web-1.example".to_string()),
+        protected: false,
+        temporary_grant_eligible: true,
+        arguments: serde_json::json!({ "command": "uptime" }),
+        client_name: Some("Claude Code".to_string()),
+        client_version: Some("1.0".to_string()),
+        parent_name: Some("shell".to_string()),
+        reason: "Running commands requires approval.".to_string(),
+        write_preview: None,
+        session_preview: None,
+    }
+}
+
+#[gpui_kit::test]
+fn a_notification_activation_with_a_pending_mcp_approval_focuses_deny(cx: &mut TestAppContext) {
+    let mut runtime = test_runtime();
+    let services = Arc::clone(&runtime.services);
+    let (root, visual) = open_window(cx, &mut runtime);
+
+    emit(
+        &services,
+        AppEvent::Mcp(McpEvent::ApprovalRequest(Box::new(approval_request()))),
+    );
+    pump_until(visual, "the pending approval", |visual| {
+        visual.update(|_, cx| root.read(cx).mcp_approvals.front().is_some())
+    });
+    visual.update(|window, cx| window.render_frame(cx));
+
+    visual.update(|window, cx| {
+        let focus = root.read(cx).tabs.active().view.read(cx).focus_handle();
+        focus.focus(window, cx);
+    });
+    emit(
+        &services,
+        AppEvent::Notification(
+            tterm_core::events::notification::NotificationEvent::Activated(ActivatedPayload {
+                tab_id: None,
+            }),
+        ),
+    );
+    pump_until(visual, "the approval dialog focus", |visual| {
+        visual.update(|window, cx| root.read(cx).mcp_approvals.modal.deny.is_focused(window))
+    });
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            root.read(cx).mcp_approvals.front().is_some(),
+            "the pending dialog stays queued"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_tab_notification_still_opens_its_tab_while_an_mcp_approval_is_pending(
+    cx: &mut TestAppContext,
+) {
+    let mut runtime = test_runtime();
+    let services = Arc::clone(&runtime.services);
+    let (root, visual) = open_window(cx, &mut runtime);
+    let wanted = visual.update(|_, cx| {
+        let prototype = root.read(cx);
+        prototype
+            .tabs
+            .active()
+            .binding
+            .as_ref()
+            .expect("the tab has a live session")
+            .tab_id()
+            .to_string()
+    });
+
+    emit(
+        &services,
+        AppEvent::Mcp(McpEvent::ApprovalRequest(Box::new(approval_request()))),
+    );
+    pump_until(visual, "the pending approval", |visual| {
+        visual.update(|_, cx| root.read(cx).mcp_approvals.front().is_some())
+    });
+    visual.update(|window, cx| {
+        root.update(cx, |prototype, cx| prototype.open_settings(window, cx));
+    });
+    assert!(visual.update(|_, cx| root.read(cx).settings_is_open()));
+
+    emit(
+        &services,
+        AppEvent::Notification(
+            tterm_core::events::notification::NotificationEvent::Activated(ActivatedPayload {
+                tab_id: Some(wanted),
+            }),
+        ),
+    );
+    pump_until(visual, "the tab notification route", |visual| {
+        !visual.update(|_, cx| root.read(cx).settings_is_open())
+    });
+    visual.update(|_, cx| {
+        assert!(
+            root.read(cx).mcp_approvals.front().is_some(),
+            "the approval stays queued"
+        );
     });
 }

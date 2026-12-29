@@ -11,8 +11,9 @@
 //! settings into the shape those rules read and turns the answer into
 //! elements.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Hsla, div, px};
+use gpui_kit::{AnyElement, App, Context, Hsla, SharedString, div, px};
 use std::collections::BTreeMap;
 use tterm_core::agents::custom::CustomAgent;
 use tterm_core::agents::status::agent_display_name_with_custom;
@@ -30,6 +31,7 @@ use tterm_core::workspace::tab_icons::{
 use tterm_ui::components::agent_badge::{
     AgentActivity, TabAgentBadgeProps, WaitingStyle, tab_agent_badge,
 };
+use tterm_ui::components::icons::{EYE, icon};
 use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
 use tterm_ui::tokens::gpui::hsla;
@@ -116,10 +118,42 @@ impl Prototype {
             return Some(badge.into_any_element());
         }
         let binding_ids = self.card_binding_ids(id, pane_ids);
+        if let Some(mark) = self.mcp_read_mark_badge(&binding_ids, cx) {
+            return Some(mark);
+        }
         if let Some(badge) = self.agent_badge(id, &binding_ids, cx) {
             return Some(badge);
         }
         self.attention_dot(&binding_ids)
+    }
+
+    /// The brief mark an MCP `read_session` read leaves on a tab.
+    fn mcp_read_mark_badge(&self, binding_ids: &[String], cx: &App) -> Option<AnyElement> {
+        let tab_id = self.mcp_read_marks.marked(binding_ids)?.to_string();
+        let locale = self.ui.locale.read(cx);
+        let label = locale
+            .text(keys::mcp::INDICATOR_READ_MARK)
+            .unwrap_or_else(|error| {
+                eprintln!("tterm-gpui: failed to translate a read mark label: {error}");
+                keys::mcp::INDICATOR_READ_MARK.as_str().to_string()
+            });
+        let tooltip_label = label.clone();
+        let selector = format!("tab-mcp-read-mark-{tab_id}");
+        let selector_text = selector.clone();
+        let element_id: SharedString = selector.into();
+        let colors = self.ui.theme.colors;
+        Some(
+            div()
+                .id(element_id)
+                .debug_selector(move || selector_text.clone())
+                .flex_none()
+                .flex()
+                .items_center()
+                .aria_label(label)
+                .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
+                .child(icon(EYE, hsla(colors.primary, 1.0), 12.0))
+                .into_any_element(),
+        )
     }
 
     /// The badge for an AI agent at work or waiting in one of the card's panes.

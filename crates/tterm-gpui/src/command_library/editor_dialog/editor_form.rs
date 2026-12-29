@@ -12,7 +12,8 @@ use tterm_ui::tokens::gpui::hsla;
 use super::super::dialog::{caption, hint, text_field};
 use super::super::{CommandLibraryView, data};
 use super::{
-    EDITOR_TAG_ADD_ID, EDITOR_TAG_INPUT_ID, EditorState, editor_tag_add_id, editor_tag_remove_id,
+    EDITOR_MCP_ID, EDITOR_TAG_ADD_ID, EDITOR_TAG_INPUT_ID, EditorState, editor_tag_add_id,
+    editor_tag_remove_id,
 };
 
 /// The tags the command carries, the draft field and the tags in use.
@@ -274,6 +275,9 @@ pub(super) fn switches_section(
     let favorite_hint = view.text(cx, keys::command_library::FORM_FAVORITE_HINT);
     let confirm_label = view.text(cx, keys::command_library::FORM_CONFIRM_BEFORE_RUN);
     let confirm_hint = view.text(cx, keys::command_library::FORM_CONFIRM_BEFORE_RUN_HINT);
+    let mcp_enabled = editor.mcp_enabled;
+    let mcp_label = view.text(cx, keys::command_library::FORM_MCP_ENABLED);
+    let mcp_hint = view.text(cx, keys::command_library::FORM_MCP_ENABLED_HINT);
     div()
         .flex()
         .flex_col()
@@ -295,6 +299,15 @@ pub(super) fn switches_section(
             confirm_hint,
             confirm_before_run,
             |editor, checked| editor.confirm_before_run = checked,
+        ))
+        .child(switch_row(
+            view,
+            cx,
+            EDITOR_MCP_ID,
+            mcp_label,
+            mcp_hint,
+            mcp_enabled,
+            |editor, checked| editor.mcp_enabled = checked,
         ))
 }
 

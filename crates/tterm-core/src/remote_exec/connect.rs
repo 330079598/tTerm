@@ -91,14 +91,18 @@ pub(crate) async fn connect_plan(
     Ok(PooledConnection::new(handle, jump_chain))
 }
 
-fn map_plan_error(error: String) -> String {
-    if error.contains("locked") || error.contains("Locked") {
+pub(crate) fn map_plan_error(error: String) -> String {
+    if error.contains("locked")
+        || error.contains("Locked")
+        || error.contains("master password")
+        || error.contains("still being unlocked")
+    {
         return VAULT_LOCKED_ERROR.to_string();
     }
     error
 }
 
-fn map_connect_error(error: SshConnectError, host: &str) -> String {
+pub(crate) fn map_connect_error(error: SshConnectError, host: &str) -> String {
     match error {
         SshConnectError::HostKeyRejected => host_key_error(host),
         other => {

@@ -8,9 +8,13 @@ use tterm_terminal::snapshot::Row;
 use tterm_terminal::terminal::Terminal;
 
 use tterm_mcp::backend::ConnectionInfo;
-use tterm_mcp::tools::sessions::{ReadSessionMode, SessionSummary, SessionText};
+use tterm_mcp::tools::HostRef;
+use tterm_mcp::tools::sessions::{
+    ReadSessionMode, SESSION_WRITE_SSH_ONLY_MESSAGE, SessionSummary, SessionText,
+    unavailable_session_message,
+};
 
-use super::catalog::{Catalog, visible_host_ids};
+use super::catalog::{Catalog, visible_host_ids, visible_hosts};
 use super::pump::TabSnapshot;
 
 /// The error returned when a tab has no shell-integration command marks.
@@ -39,7 +43,7 @@ pub(crate) fn filter_visible_sessions(
         .collect()
 }
 
-fn is_session_visible(
+pub(crate) fn is_session_visible(
     snapshot: &TabSnapshot,
     catalog: &Catalog,
     visible_hosts: &HashSet<String>,
@@ -100,11 +104,7 @@ pub(crate) fn resolve_session<'a>(
     let snapshot = snapshots
         .iter()
         .find(|snapshot| snapshot.id == requested)
-        .ok_or_else(|| {
-            format!(
-                "No available session is named \"{requested}\". Use list_sessions to see the tabs visible to MCP."
-            )
-        })?;
+        .ok_or_else(|| unavailable_session_message(requested))?;
     if let Some(context) = &connection.tab_context
         && context.tab_id == snapshot.id
     {
@@ -121,6 +121,50 @@ fn check_nonce(snapshot: &TabSnapshot, expected: Option<u64>) -> Result<(), Stri
         );
     }
     Ok(())
+}
+
+/// Filters to visible tabs and resolves one requested session, including the
+/// bridge's current tab and its nonce.
+pub(crate) fn resolve_visible_session(
+    snapshots: Vec<TabSnapshot>,
+    catalog: &Catalog,
+    connection: &ConnectionInfo,
+    requested: &str,
+) -> Result<TabSnapshot, String> {
+    let visible = filter_visible_sessions(snapshots, catalog, connection);
+    resolve_session(&visible, connection, requested).cloned()
+}
+
+/// Resolves a visible SSH tab on a granted host for `send_to_session`.
+///
+/// Hidden, unknown and ungranted tabs report the same unavailable-session
+/// message as `read_session`; a visible local or serial tab is refused with
+/// the SSH-only message.
+pub(crate) fn resolve_session_write_target(
+    snapshots: Vec<TabSnapshot>,
+    catalog: &Catalog,
+    connection: &ConnectionInfo,
+    requested: &str,
+) -> Result<(TabSnapshot, HostRef), String> {
+    let visible = filter_visible_sessions(snapshots, catalog, connection);
+    let snapshot = resolve_session(&visible, connection, requested)?.clone();
+    if snapshot.kind != "ssh" {
+        return Err(SESSION_WRITE_SSH_ONLY_MESSAGE.to_string());
+    }
+    let Some(host_id) = snapshot.host_id.clone() else {
+        return Err(unavailable_session_message(requested));
+    };
+    let host = visible_hosts(catalog, connection)
+        .into_iter()
+        .find(|host| host.id == host_id)
+        .ok_or_else(|| unavailable_session_message(requested))?;
+    Ok((
+        snapshot,
+        HostRef {
+            id: host.id,
+            name: host.name,
+        },
+    ))
 }
 
 /// Renders the requested text from one tab snapshot on a worker thread.

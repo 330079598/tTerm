@@ -36,6 +36,7 @@ pub(super) const EDITOR_DESCRIPTION_ID: &str = "command-library-editor-descripti
 pub(super) const EDITOR_TAG_INPUT_ID: &str = "command-library-editor-tag-input";
 pub(super) const EDITOR_TAG_ADD_ID: &str = "command-library-editor-tag-add";
 pub(crate) const EDITOR_SAVE_ID: &str = "command-library-editor-save";
+pub(crate) const EDITOR_MCP_ID: &str = "command-library-editor-mcp";
 pub(super) const EDITOR_CANCEL_ID: &str = "command-library-editor-cancel";
 pub(super) const EDITOR_ERROR_ID: &str = "command-library-editor-error";
 
@@ -95,6 +96,7 @@ struct EditorSource {
     scope_id: Option<String>,
     is_favorite: bool,
     confirm_before_run: bool,
+    mcp_enabled: bool,
     variables: Vec<CommandVariable>,
 }
 
@@ -110,11 +112,12 @@ impl EditorSource {
             scope_id: profile.map(|profile| profile.id.clone()),
             is_favorite: false,
             confirm_before_run: false,
+            mcp_enabled: false,
             variables: Vec::new(),
         }
     }
 
-    fn from_command(command: &SavedCommand) -> Self {
+    fn from_command(command: &SavedCommand, mcp_enabled: bool) -> Self {
         Self {
             id: Some(command.id.clone()),
             name: command.name.clone(),
@@ -125,6 +128,7 @@ impl EditorSource {
             scope_id: command.scope_id.clone(),
             is_favorite: command.is_favorite,
             confirm_before_run: command.confirm_before_run,
+            mcp_enabled,
             variables: command.variables.clone(),
         }
     }
@@ -140,6 +144,7 @@ impl EditorSource {
             scope_id: draft.scope_id.clone(),
             is_favorite: draft.is_favorite,
             confirm_before_run: false,
+            mcp_enabled: false,
             variables: Vec::new(),
         }
     }
@@ -171,6 +176,7 @@ pub(super) struct EditorState {
     pub(super) scope_id: Option<String>,
     pub(super) is_favorite: bool,
     pub(super) confirm_before_run: bool,
+    pub(super) mcp_enabled: bool,
     pub(super) command_value: String,
     pub(super) variables: Vec<VariableSettings>,
     pub(super) literal_names: Vec<String>,
@@ -187,12 +193,13 @@ impl EditorState {
     /// Opens the editor for `command`, or a new command for `None`.
     pub(super) fn new(
         command: Option<&SavedCommand>,
+        mcp_enabled: bool,
         profile: Option<ActiveProfile>,
         window: &mut Window,
         cx: &mut Context<CommandLibraryView>,
     ) -> Self {
         let source = match command {
-            Some(command) => EditorSource::from_command(command),
+            Some(command) => EditorSource::from_command(command, mcp_enabled),
             None => EditorSource::empty(profile.as_ref()),
         };
         Self::build(source, window, cx)
@@ -239,6 +246,7 @@ impl EditorState {
             scope_id: source.scope_id,
             is_favorite: source.is_favorite,
             confirm_before_run: source.confirm_before_run,
+            mcp_enabled: source.mcp_enabled,
             command_value: source.command_text,
             variables: Vec::new(),
             literal_names: Vec::new(),

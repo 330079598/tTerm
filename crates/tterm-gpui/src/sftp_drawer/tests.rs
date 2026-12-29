@@ -567,3 +567,64 @@ fn a_sort_or_hidden_choice_carries_over_to_the_next_drawer() {
     assert_eq!(preferences.sort.column, SftpSortColumn::Size);
     assert!(!preferences.show_hidden);
 }
+
+#[test]
+fn open_at_path_opens_a_file_parent_and_selects_the_file() {
+    let runtime = runtime();
+    let (wake, notifications) = wake_channel();
+    let loader: SftpDirectoryLoader = Arc::new(|request| {
+        let requested = request.path.unwrap_or_default();
+        Box::pin(async move {
+            if requested == "/home/user/notes.txt" {
+                return Err("Not a directory".to_string());
+            }
+            Ok(listing(
+                "/home/user",
+                Some("/home"),
+                vec![
+                    entry("/home/user", "docs", true),
+                    entry("/home/user", "notes.txt", false),
+                ],
+            ))
+        })
+    });
+    let controller = SftpDrawerController::with_loader(loader, runtime.handle().clone(), wake);
+    let tab_id = "gpui-open-path";
+    assert!(controller.open_at_path(tab_id, ssh_connection(), "/home/user/notes.txt"));
+    wait_until_loaded(&controller, tab_id, &notifications);
+    assert_eq!(current_path(&controller, tab_id), "/home/user");
+    assert_eq!(
+        controller
+            .with_state(tab_id, |state| state.selected_path().map(str::to_string))
+            .flatten()
+            .as_deref(),
+        Some("/home/user/notes.txt")
+    );
+}
+
+#[test]
+fn open_at_path_opens_a_directory_directly() {
+    let runtime = runtime();
+    let (wake, notifications) = wake_channel();
+    let loader: SftpDirectoryLoader = Arc::new(|request| {
+        let requested = request.path.unwrap_or_else(|| "/".to_string());
+        Box::pin(async move {
+            Ok(listing(
+                &requested,
+                Some("/home"),
+                vec![entry(&requested, "docs", true)],
+            ))
+        })
+    });
+    let controller = SftpDrawerController::with_loader(loader, runtime.handle().clone(), wake);
+    let tab_id = "gpui-open-dir";
+    assert!(controller.open_at_path(tab_id, ssh_connection(), "/home/user/docs"));
+    wait_until_loaded(&controller, tab_id, &notifications);
+    assert_eq!(current_path(&controller, tab_id), "/home/user/docs");
+    assert_eq!(
+        controller
+            .with_state(tab_id, |state| state.selected_path().map(str::to_string))
+            .flatten(),
+        None
+    );
+}

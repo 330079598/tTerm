@@ -158,6 +158,18 @@ impl<'a> Harness<'a> {
         self.render();
     }
 
+    fn stage_mcp(&mut self, command: &str, focus: bool) -> Result<(), String> {
+        let composer = self.composer.clone();
+        let command = command.to_owned();
+        let result = self.visual.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.stage_mcp_draft(command, focus, window, cx)
+            })
+        });
+        self.render();
+        result
+    }
+
     fn set_target(&mut self, target: Option<ComposerTargetInfo>) {
         let composer = self.composer.clone();
         self.visual
@@ -567,4 +579,36 @@ fn the_line_by_line_switch_and_setter_update_the_flag(cx: &mut TestAppContext) {
     assert!(harness.read(|composer| composer.line_by_line));
     harness.set_line_by_line(false);
     assert!(!harness.read(|composer| composer.line_by_line));
+}
+
+#[gpui_kit::test]
+fn an_mcp_staged_draft_is_guarded_and_never_overwrites_user_text(cx: &mut TestAppContext) {
+    let mut harness = Harness::new(cx);
+    harness
+        .stage_mcp("sudo systemctl restart app", false)
+        .expect("empty composer accepts the stage");
+    assert!(harness.read(CommandComposerView::is_open));
+    assert_eq!(harness.text(), "sudo systemctl restart app");
+    assert!(harness.read(CommandComposerView::is_guarded));
+    assert!(harness.log.singles.borrow().is_empty());
+
+    harness
+        .stage_mcp("echo replaced", false)
+        .expect("an unchanged staged draft can be replaced");
+    assert_eq!(harness.text(), "echo replaced");
+    assert!(harness.read(CommandComposerView::is_guarded));
+
+    harness.click_or_panic(COMMAND_COMPOSER_INPUT_ID);
+    harness.type_text(" && id");
+    assert_eq!(harness.text(), "echo replaced && id");
+    let error = harness
+        .stage_mcp("rm -rf /", false)
+        .expect_err("user-edited text is never overwritten");
+    assert!(error.contains("clear or send"), "{error}");
+    assert_eq!(harness.text(), "echo replaced && id");
+    assert!(harness.log.singles.borrow().is_empty());
+
+    harness.press("enter");
+    assert!(harness.find(COMMAND_COMPOSER_CONFIRM_ID));
+    assert!(harness.log.singles.borrow().is_empty());
 }

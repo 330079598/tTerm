@@ -103,6 +103,8 @@ impl CommandLibraryView {
         match self.backend.delete_command(&command.id) {
             Ok(_) => {
                 self.commands.retain(|candidate| candidate.id != command.id);
+                self.mcp_enabled_snippets
+                    .retain(|candidate| candidate != &command.id);
                 if self.selected_saved.as_deref() == Some(command.id.as_str()) {
                     self.selected_saved = None;
                 }

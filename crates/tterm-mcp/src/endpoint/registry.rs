@@ -115,6 +115,17 @@ impl ClientRegistry {
         }
     }
 
+    /// Closes every registered connection and drops their records.
+    pub(crate) fn disconnect_all(&self) {
+        let entries: Vec<ClientEntry> = {
+            let mut inner = lock(&self.inner);
+            inner.drain().map(|(_, entry)| entry).collect()
+        };
+        for entry in entries {
+            entry.close.send_replace(true);
+        }
+    }
+
     /// Drops every client record when the endpoint stops.
     pub(crate) fn clear(&self) {
         lock(&self.inner).clear();

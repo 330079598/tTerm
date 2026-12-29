@@ -573,6 +573,11 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
     ),
     (
         MCP_PAGE_VALUE,
+        keys::mcp::SETUP_TITLE,
+        Some(keys::mcp::SETUP_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
         keys::mcp::COPY_TITLE,
         Some(keys::mcp::COPY_DESCRIPTION),
     ),

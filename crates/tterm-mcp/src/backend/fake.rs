@@ -1,31 +1,59 @@
 //! Test double for `McpBackend`, compiled only for the crate's tests.
 
+mod handoff;
+mod jobs;
+mod session_write;
+mod sftp;
+mod snippets;
+mod support;
+mod tunnels;
+
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::watch;
-use tterm_core::mcp::host_view::{allowed_tools, filter_hosts, group_path_matches};
+use tterm_core::mcp::host_view::{allowed_tools, filter_hosts};
 use tterm_core::mcp::{CapabilityToggles, McpAccessLevel};
+use tterm_core::remote_exec::jobs::{JobPoll, JobPollRequest, JobSnapshot, JobStartRequest};
 use tterm_core::remote_exec::{ExecOutcome, ExecRequest};
 
+use self::handoff::HandoffState;
+use self::jobs::FakeJobs;
+use self::session_write::SessionWriteState;
+use self::snippets::SnippetState;
+use self::support::{check_cancelled, default_outcome, handle_run_command, narrowing_allows};
 use super::{
     Authorization, CancelToken, ConnectionInfo, McpBackend, ProgressReporter, ToolCallContext,
     ToolsContext,
 };
 use crate::tools::HostRef;
 use crate::tools::exec::ExecToolResult;
+use crate::tools::handoff::{
+    FocusSessionRequest, FocusSessionResult, OpenMonitorRequest, OpenMonitorResult,
+    OpenSessionRequest, OpenSessionResult, OpenSftpPathRequest, OpenSftpPathResult,
+    StageCommandRequest, StageCommandResult,
+};
 use crate::tools::hosts::{
     GetHostRequest, HostDetail, ListHostsRequest, ListHostsResult, duplicate_host_message,
     unavailable_host_message,
 };
 use crate::tools::metrics::{HostMetrics, HostMetricsRequest};
-use crate::tools::sessions::{ReadSessionRequest, SessionSummary, SessionText};
+use crate::tools::sessions::{
+    ReadSessionRequest, SendToSessionPrepareResult, SendToSessionRequest, SendToSessionResult,
+    SessionSummary, SessionText,
+};
 use crate::tools::sftp::{
     SftpListRequest, SftpListResult, SftpReadRequest, SftpReadResult, SftpStatRequest,
     SftpStatResult,
 };
-use crate::tools::tunnels::{CurrentContext, TunnelSummary};
+use crate::tools::sftp_write::{
+    SftpMkdirRequest, SftpMkdirResult, SftpPrepareWriteRequest, SftpPrepareWriteResult,
+    SftpRemoveRequest, SftpRemoveResult, SftpRenameRequest, SftpRenameResult, SftpWriteRequest,
+    SftpWriteResult,
+};
+use crate::tools::snippets::{SnippetExecRequest, SnippetRecord};
+use crate::tools::tunnels::{CurrentContext, TunnelRequest, TunnelSummary, TunnelTarget};
 
 /// A configurable in-memory backend for protocol, server and tool tests.
 #[derive(Clone)]
@@ -57,6 +85,21 @@ struct FakeState {
     sftp_list: Option<SftpListResult>,
     sftp_stat: Option<SftpStatResult>,
     sftp_read: Option<SftpReadResult>,
+    sftp_prepare_write: Option<SftpPrepareWriteResult>,
+    sftp_write: Option<SftpWriteResult>,
+    sftp_mkdir: Option<SftpMkdirResult>,
+    sftp_remove: Option<SftpRemoveResult>,
+    sftp_rename: Option<SftpRenameResult>,
+    sftp_write_error: Option<String>,
+    sftp_prepare_write_requests: Vec<SftpPrepareWriteRequest>,
+    sftp_write_requests: Vec<SftpWriteRequest>,
+    sftp_mkdir_requests: Vec<SftpMkdirRequest>,
+    sftp_remove_requests: Vec<SftpRemoveRequest>,
+    sftp_rename_requests: Vec<SftpRenameRequest>,
+    handoff: HandoffState,
+    session_write: SessionWriteState,
+    jobs: FakeJobs,
+    snippets: SnippetState,
     authorize_calls: Vec<ToolCallContext>,
     run_command_requests: Vec<ExecRequest>,
     closed_connections: Vec<String>,
@@ -80,6 +123,21 @@ impl Default for FakeState {
             sftp_list: None,
             sftp_stat: None,
             sftp_read: None,
+            sftp_prepare_write: None,
+            sftp_write: None,
+            sftp_mkdir: None,
+            sftp_remove: None,
+            sftp_rename: None,
+            sftp_write_error: None,
+            sftp_prepare_write_requests: Vec::new(),
+            sftp_write_requests: Vec::new(),
+            sftp_mkdir_requests: Vec::new(),
+            sftp_remove_requests: Vec::new(),
+            sftp_rename_requests: Vec::new(),
+            handoff: HandoffState::default(),
+            session_write: SessionWriteState::default(),
+            jobs: FakeJobs::default(),
+            snippets: SnippetState::default(),
             authorize_calls: Vec::new(),
             run_command_requests: Vec::new(),
             closed_connections: Vec::new(),
@@ -215,21 +273,6 @@ impl FakeBackend {
         lock(&self.inner.state).metrics = metrics;
     }
 
-    /// Sets the directory returned by `sftp_list`.
-    pub fn set_sftp_list_result(&self, result: SftpListResult) {
-        lock(&self.inner.state).sftp_list = Some(result);
-    }
-
-    /// Sets the metadata returned by `sftp_stat`.
-    pub fn set_sftp_stat_result(&self, result: SftpStatResult) {
-        lock(&self.inner.state).sftp_stat = Some(result);
-    }
-
-    /// Sets the file content returned by `sftp_read`.
-    pub fn set_sftp_read_result(&self, result: SftpReadResult) {
-        lock(&self.inner.state).sftp_read = Some(result);
-    }
-
     fn visible_hosts(&self, connection: &ConnectionInfo) -> Vec<HostDetail> {
         lock(&self.inner.state)
             .hosts
@@ -241,39 +284,11 @@ impl FakeBackend {
     }
 }
 
-fn narrowing_allows(host: &HostDetail, connection: &ConnectionInfo) -> bool {
-    let Some(narrowing) = &connection.narrowing else {
-        return true;
-    };
-    narrowing.groups.is_empty()
-        || narrowing
-            .groups
-            .iter()
-            .any(|group| group_path_matches(host.summary.group_path.as_deref(), group))
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     }
-}
-
-fn default_outcome() -> ExecOutcome {
-    ExecOutcome {
-        exit_status: Some(0),
-        signal: None,
-        timed_out: false,
-        stdout: "ok\n".to_string(),
-        stderr: String::new(),
-        stdout_truncated: false,
-        stderr_truncated: false,
-        duration_ms: 1,
-    }
-}
-
-async fn wait_for_release(receiver: &mut watch::Receiver<bool>) {
-    let _ = receiver.wait_for(|released| *released).await;
 }
 
 #[async_trait]
@@ -304,10 +319,25 @@ impl McpBackend for FakeBackend {
     ) -> Result<Authorization, String> {
         let mut state = lock(&self.inner.state);
         state.authorize_calls.push(call.clone());
+        state.session_write.apply_pending_nonce_change();
+        if !state.capabilities.allows_tool(&call.tool_name) {
+            return Ok(Authorization::Deny(
+                "This MCP capability is turned off in the AI access settings.".to_string(),
+            ));
+        }
+        if jobs::fake_job_tool(&call.tool_name) {
+            match &state.authorization {
+                Authorization::NeedsConfirm(_) | Authorization::TimedOut(_) => {
+                    return Ok(Authorization::Allow { approved: false });
+                }
+                _ => {}
+            }
+        }
         Ok(state.authorization.clone())
     }
 
     fn connection_closed(&self, connection_id: &str) {
+        self.handle_jobs_connection_closed(connection_id);
         lock(&self.inner.state)
             .closed_connections
             .push(connection_id.to_string());
@@ -401,61 +431,23 @@ impl McpBackend for FakeBackend {
         cancel: CancelToken,
         _connection: &ConnectionInfo,
     ) -> Result<ExecToolResult, String> {
-        let hold = {
-            let mut state = lock(&self.inner.state);
-            state.run_command_requests.push(request.clone());
-            state.hold_run_command
-        };
-        let active = self
-            .inner
-            .active_run_commands
-            .fetch_add(1, Ordering::SeqCst)
-            + 1;
-        self.inner
-            .max_active_run_commands
-            .fetch_max(active, Ordering::SeqCst);
-        self.inner
-            .started_run_commands
-            .fetch_add(1, Ordering::SeqCst);
-        let mut cancelled = cancel.is_cancelled();
-        if hold && !cancelled {
-            let mut receiver = self.inner.release.subscribe();
-            if !*receiver.borrow() {
-                tokio::select! {
-                    _ = cancel.cancelled() => { cancelled = true; }
-                    _ = wait_for_release(&mut receiver) => {}
-                }
-            }
-        }
-        self.inner
-            .active_run_commands
-            .fetch_sub(1, Ordering::SeqCst);
-        if cancelled {
-            self.inner
-                .cancelled_run_commands
-                .fetch_add(1, Ordering::SeqCst);
-            return Err("The command was cancelled.".to_string());
-        }
-        let (outcome, error) = {
-            let state = lock(&self.inner.state);
-            (state.exec_outcome.clone(), state.exec_error.clone())
-        };
-        if let Some(error) = error {
-            return Err(error);
-        }
-        let name = lock(&self.inner.state)
-            .hosts
-            .iter()
-            .find(|host| host.summary.id == request.host_id)
-            .map(|host| host.summary.name.clone())
-            .unwrap_or_else(|| request.host_id.clone());
-        Ok(ExecToolResult::from_outcome(
-            HostRef {
-                id: request.host_id,
-                name,
-            },
-            outcome.unwrap_or_else(default_outcome),
-        ))
+        handle_run_command(self, request, cancel).await
+    }
+
+    async fn list_snippets(
+        &self,
+        connection: &ConnectionInfo,
+    ) -> Result<Vec<SnippetRecord>, String> {
+        Ok(self.handle_list_snippets(connection))
+    }
+
+    async fn run_snippet(
+        &self,
+        request: SnippetExecRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<ExecToolResult, String> {
+        self.handle_run_snippet(request, cancel, connection).await
     }
 
     async fn run_command_with_progress(
@@ -469,6 +461,35 @@ impl McpBackend for FakeBackend {
             progress.report(1.0, None, Some("Running command".to_string()));
         }
         self.run_command(request, cancel, connection).await
+    }
+
+    async fn job_host(&self, job_id: &str, connection: &ConnectionInfo) -> Result<HostRef, String> {
+        self.handle_job_host(job_id, connection)
+    }
+
+    async fn start_job(
+        &self,
+        request: JobStartRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<String, String> {
+        self.handle_start_job(request, cancel, connection)
+    }
+
+    async fn get_job(
+        &self,
+        request: JobPollRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<JobPoll, String> {
+        self.handle_get_job(request, connection)
+    }
+
+    async fn cancel_job(
+        &self,
+        job_id: &str,
+        connection: &ConnectionInfo,
+    ) -> Result<JobSnapshot, String> {
+        self.handle_cancel_job(job_id, connection)
     }
 
     async fn read_session_host(
@@ -494,6 +515,66 @@ impl McpBackend for FakeBackend {
             .map(|host| host.summary.name)
             .unwrap_or_else(|| host_id.clone());
         Some(HostRef { id: host_id, name })
+    }
+
+    async fn session_host(&self, session: &str, connection: &ConnectionInfo) -> Option<HostRef> {
+        self.handle_session_host(session, connection)
+    }
+
+    async fn open_session(
+        &self,
+        request: OpenSessionRequest,
+        _connection: &ConnectionInfo,
+    ) -> Result<OpenSessionResult, String> {
+        self.handle_open_session(request)
+    }
+
+    async fn stage_command(
+        &self,
+        request: StageCommandRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<StageCommandResult, String> {
+        self.handle_stage_command(request, connection)
+    }
+
+    async fn open_sftp_path(
+        &self,
+        request: OpenSftpPathRequest,
+        _connection: &ConnectionInfo,
+    ) -> Result<OpenSftpPathResult, String> {
+        self.handle_open_sftp_path(request)
+    }
+
+    async fn focus_session(
+        &self,
+        request: FocusSessionRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<FocusSessionResult, String> {
+        self.handle_focus_session(request, connection)
+    }
+
+    async fn open_monitor(
+        &self,
+        request: OpenMonitorRequest,
+        _connection: &ConnectionInfo,
+    ) -> Result<OpenMonitorResult, String> {
+        self.handle_open_monitor(request)
+    }
+
+    async fn prepare_send_to_session(
+        &self,
+        session: &str,
+        connection: &ConnectionInfo,
+    ) -> Result<SendToSessionPrepareResult, String> {
+        self.handle_prepare_send_to_session(session, connection)
+    }
+
+    async fn send_to_session(
+        &self,
+        request: SendToSessionRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<SendToSessionResult, String> {
+        self.handle_send_to_session(request, connection)
     }
 
     async fn list_sessions(
@@ -525,15 +606,7 @@ impl McpBackend for FakeBackend {
         cancel: CancelToken,
         _connection: &ConnectionInfo,
     ) -> Result<SftpListResult, String> {
-        check_cancelled(&cancel)?;
-        if let Some(result) = lock(&self.inner.state).sftp_list.clone() {
-            return Ok(result);
-        }
-        Ok(SftpListResult {
-            path: request.path,
-            entries: Vec::new(),
-            truncated: false,
-        })
+        self.handle_sftp_list(request, cancel)
     }
 
     async fn sftp_stat(
@@ -542,19 +615,7 @@ impl McpBackend for FakeBackend {
         cancel: CancelToken,
         _connection: &ConnectionInfo,
     ) -> Result<SftpStatResult, String> {
-        check_cancelled(&cancel)?;
-        if let Some(result) = lock(&self.inner.state).sftp_stat.clone() {
-            return Ok(result);
-        }
-        Ok(SftpStatResult {
-            path: request.path,
-            exists: false,
-            kind: None,
-            size: None,
-            permissions: None,
-            modified_at: None,
-            symlink_target: None,
-        })
+        self.handle_sftp_stat(request, cancel)
     }
 
     async fn sftp_read(
@@ -563,17 +624,52 @@ impl McpBackend for FakeBackend {
         cancel: CancelToken,
         _connection: &ConnectionInfo,
     ) -> Result<SftpReadResult, String> {
-        check_cancelled(&cancel)?;
-        if let Some(result) = lock(&self.inner.state).sftp_read.clone() {
-            return Ok(result);
-        }
-        Ok(SftpReadResult {
-            path: request.path,
-            offset: request.offset,
-            text: String::new(),
-            bytes_read: 0,
-            truncated: false,
-        })
+        self.handle_sftp_read(request, cancel)
+    }
+
+    async fn sftp_prepare_write(
+        &self,
+        request: SftpPrepareWriteRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpPrepareWriteResult, String> {
+        self.handle_sftp_prepare_write(request, cancel)
+    }
+
+    async fn sftp_write(
+        &self,
+        request: SftpWriteRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpWriteResult, String> {
+        self.handle_sftp_write(request, cancel)
+    }
+
+    async fn sftp_mkdir(
+        &self,
+        request: SftpMkdirRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpMkdirResult, String> {
+        self.handle_sftp_mkdir(request, cancel)
+    }
+
+    async fn sftp_remove(
+        &self,
+        request: SftpRemoveRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpRemoveResult, String> {
+        self.handle_sftp_remove(request, cancel)
+    }
+
+    async fn sftp_rename(
+        &self,
+        request: SftpRenameRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpRenameResult, String> {
+        self.handle_sftp_rename(request, cancel)
     }
 
     async fn host_metrics(
@@ -593,19 +689,40 @@ impl McpBackend for FakeBackend {
         Ok(lock(&self.inner.state).tunnels.clone())
     }
 
+    async fn resolve_tunnel(
+        &self,
+        request: TunnelRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<TunnelTarget, String> {
+        self.handle_resolve_tunnel(request, connection)
+    }
+
+    async fn start_tunnel(
+        &self,
+        request: TunnelRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<TunnelSummary, String> {
+        check_cancelled(&cancel)?;
+        self.handle_start_tunnel(request, connection)
+    }
+
+    async fn stop_tunnel(
+        &self,
+        request: TunnelRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<TunnelSummary, String> {
+        check_cancelled(&cancel)?;
+        self.handle_stop_tunnel(request, connection)
+    }
+
     async fn current_context(
         &self,
         _connection: &ConnectionInfo,
     ) -> Result<CurrentContext, String> {
         Ok(lock(&self.inner.state).context.clone())
     }
-}
-
-fn check_cancelled(cancel: &CancelToken) -> Result<(), String> {
-    if cancel.is_cancelled() {
-        return Err("The operation was cancelled.".to_string());
-    }
-    Ok(())
 }
 
 /// Builds a granted host summary for tests.

@@ -6,6 +6,7 @@
 //! let go closes it.
 
 use crate::core::session::types::SessionPlan;
+use crate::tunnel::policy::TunnelConnectionPolicy;
 use crate::{
     ssh::jump::connect::JumpChain, ssh::types::ForwardedTcpIp, ssh::types::SshClientHandler,
     ssh::types::SshConnectError,
@@ -73,7 +74,17 @@ pub struct SessionKey {
 }
 
 impl SessionKey {
+    /// The key for a tunnel using the user start policy.
     pub fn for_plan(plan: &SessionPlan) -> Self {
+        Self::for_plan_with_policy(plan, TunnelConnectionPolicy::User)
+    }
+
+    /// The key for a tunnel using an explicit connection policy.
+    ///
+    /// The user-policy id keeps the historical format so existing sharing
+    /// tests and running user tunnels stay compatible. The MCP policy adds its
+    /// own suffix so it never shares a session with a user tunnel.
+    pub fn for_plan_with_policy(plan: &SessionPlan, policy: TunnelConnectionPolicy) -> Self {
         let mut id = format!(
             "{}|{}:{}|{}|{}|{}",
             plan.profile_id.as_deref().unwrap_or(&plan.profile_name),
@@ -111,6 +122,9 @@ impl SessionKey {
                 proxy.command.as_deref().unwrap_or_default()
             );
             proxy.password.as_deref().hash(&mut hasher);
+        }
+        if policy != TunnelConnectionPolicy::User {
+            id.push_str("|policy=mcp");
         }
         Self {
             id,

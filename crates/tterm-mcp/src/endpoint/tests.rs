@@ -588,3 +588,242 @@ fn stop_is_idempotent_and_reports_not_listening() {
     assert!(!server.is_listening());
     cleanup(&dir);
 }
+
+#[tokio::test]
+async fn activity_snapshot_lists_a_client_and_call_until_the_call_finishes() {
+    let dir = test_dir("snapshot");
+    let identifier = identifier("snapshot");
+    let fake = basic_fake();
+    fake.set_hold_run_command(true);
+    let server = start_server(&identifier, &dir, &fake, McpLimits::default());
+    let mut client = TestClient::connect(&dir, &identifier).await;
+    client.send_value(&hello_for(&client.token)).await;
+    client
+        .send_value(&initialize_request(1, "2025-06-18"))
+        .await;
+    assert_eq!(client.recv().await["id"], 1);
+    client
+        .send_value(&call_request(
+            2,
+            "run_command",
+            json!({ "host": "prod-web-1", "command": "sleep 60" }),
+            None,
+        ))
+        .await;
+    assert!(
+        wait_until(
+            || {
+                fake.started_run_commands() == 1
+                    && server.activity_snapshot(true).active_calls.len() == 1
+            },
+            Duration::from_secs(2)
+        )
+        .await,
+        "the active call did not appear in the snapshot"
+    );
+
+    let snapshot = server.activity_snapshot(true);
+    assert!(snapshot.enabled);
+    assert!(snapshot.listening);
+    assert_eq!(snapshot.clients.len(), 1);
+    let connected = &snapshot.clients[0];
+    assert_eq!(connected.client_name.as_deref(), Some("test-client"));
+    assert_eq!(connected.client_version.as_deref(), Some("1.0"));
+    assert_eq!(connected.parent_name.as_deref(), Some("claude"));
+    assert!(connected.connected_at > 0);
+    assert_eq!(connected.call_count, 1);
+    let call = &snapshot.active_calls[0];
+    assert_eq!(call.connection_id, connected.connection_id);
+    assert_eq!(call.client_name.as_deref(), Some("test-client"));
+    assert_eq!(call.tool_name, "run_command");
+
+    fake.release_run_commands();
+    assert_eq!(client.recv().await["id"], 2);
+    assert!(
+        wait_until(
+            || server.activity_snapshot(true).active_calls.is_empty(),
+            Duration::from_secs(2)
+        )
+        .await,
+        "the finished call stayed in the snapshot"
+    );
+    drop(server);
+    cleanup(&dir);
+}
+
+#[tokio::test]
+async fn activity_snapshot_never_contains_tool_argument_text() {
+    let dir = test_dir("snapshot-args");
+    let identifier = identifier("snapshot-args");
+    let fake = basic_fake();
+    fake.set_hold_run_command(true);
+    let server = start_server(&identifier, &dir, &fake, McpLimits::default());
+    let mut client = TestClient::connect(&dir, &identifier).await;
+    client.send_value(&hello_for(&client.token)).await;
+    client
+        .send_value(&initialize_request(1, "2025-06-18"))
+        .await;
+    assert_eq!(client.recv().await["id"], 1);
+    let marker = "snapshot-secret-command-9f3a";
+    client
+        .send_value(&call_request(
+            2,
+            "run_command",
+            json!({ "host": "prod-web-1", "command": marker, "stdin": "secret-stdin" }),
+            None,
+        ))
+        .await;
+    assert!(
+        wait_until(
+            || {
+                fake.started_run_commands() == 1
+                    && server.activity_snapshot(true).active_calls.len() == 1
+            },
+            Duration::from_secs(2)
+        )
+        .await,
+        "the active call did not appear in the snapshot"
+    );
+    let snapshot = server.activity_snapshot(true);
+    let rendered = format!("{snapshot:?}");
+    assert!(!rendered.contains(marker), "{rendered}");
+    assert!(!rendered.contains("secret-stdin"), "{rendered}");
+    fake.release_run_commands();
+    assert_eq!(client.recv().await["id"], 2);
+    drop(server);
+    cleanup(&dir);
+}
+
+#[tokio::test]
+async fn disconnecting_one_client_cancels_only_that_clients_call() {
+    let dir = test_dir("disconnect-two");
+    let identifier = identifier("disconnect-two");
+    let fake = basic_fake();
+    fake.set_hold_run_command(true);
+    let server = start_server(&identifier, &dir, &fake, McpLimits::default());
+    let mut first = TestClient::connect(&dir, &identifier).await;
+    first.send_value(&hello_for(&first.token)).await;
+    first.send_value(&initialize_request(1, "2025-06-18")).await;
+    assert_eq!(first.recv().await["id"], 1);
+    assert!(
+        wait_until(|| server.clients().len() == 1, Duration::from_secs(2)).await,
+        "the first client did not register"
+    );
+    let first_id = server.clients()[0].connection_id.clone();
+
+    let mut second = TestClient::connect(&dir, &identifier).await;
+    second.send_value(&hello_for(&second.token)).await;
+    second
+        .send_value(&initialize_request(1, "2025-06-18"))
+        .await;
+    assert_eq!(second.recv().await["id"], 1);
+    assert!(
+        wait_until(|| server.clients().len() == 2, Duration::from_secs(2)).await,
+        "the second client did not register"
+    );
+    let second_id = server
+        .clients()
+        .into_iter()
+        .find(|client| client.connection_id != first_id)
+        .expect("second client id")
+        .connection_id;
+
+    first
+        .send_value(&call_request(
+            2,
+            "run_command",
+            json!({ "host": "prod-web-1", "command": "sleep 60" }),
+            None,
+        ))
+        .await;
+    second
+        .send_value(&call_request(
+            2,
+            "run_command",
+            json!({ "host": "prod-web-1", "command": "sleep 60" }),
+            None,
+        ))
+        .await;
+    assert!(
+        wait_until(
+            || {
+                fake.started_run_commands() == 2
+                    && server.activity_snapshot(true).active_calls.len() == 2
+            },
+            Duration::from_secs(2)
+        )
+        .await,
+        "both calls did not start"
+    );
+
+    assert!(server.disconnect_client(&first_id));
+    assert!(first.expect_closed(Duration::from_secs(2)).await);
+    assert!(
+        wait_until(
+            || {
+                fake.cancelled_run_commands() == 1
+                    && server
+                        .activity_snapshot(true)
+                        .active_calls
+                        .iter()
+                        .all(|call| call.connection_id != first_id)
+                    && server
+                        .activity_snapshot(true)
+                        .active_calls
+                        .iter()
+                        .any(|call| call.connection_id == second_id)
+            },
+            Duration::from_secs(2)
+        )
+        .await,
+        "disconnect did not cancel exactly the first client's call"
+    );
+    assert_eq!(fake.cancelled_run_commands(), 1);
+    assert!(server.is_listening());
+
+    fake.release_run_commands();
+    assert_eq!(second.recv().await["id"], 2);
+    drop(server);
+    cleanup(&dir);
+}
+
+#[tokio::test]
+async fn stopping_the_endpoint_cancels_in_flight_calls_and_disconnects_clients() {
+    let dir = test_dir("stop-cancel");
+    let identifier = identifier("stop-cancel");
+    let fake = basic_fake();
+    fake.set_hold_run_command(true);
+    let mut server = start_server(&identifier, &dir, &fake, McpLimits::default());
+    let mut client = TestClient::connect(&dir, &identifier).await;
+    client.send_value(&hello_for(&client.token)).await;
+    client
+        .send_value(&initialize_request(1, "2025-06-18"))
+        .await;
+    assert_eq!(client.recv().await["id"], 1);
+    client
+        .send_value(&call_request(
+            2,
+            "run_command",
+            json!({ "host": "prod-web-1", "command": "sleep 60" }),
+            None,
+        ))
+        .await;
+    assert!(
+        wait_until(
+            || {
+                fake.started_run_commands() == 1
+                    && server.activity_snapshot(true).active_calls.len() == 1
+            },
+            Duration::from_secs(2)
+        )
+        .await,
+        "the call did not start"
+    );
+    server.stop();
+    assert!(!server.is_listening());
+    assert_eq!(fake.cancelled_run_commands(), 1);
+    assert!(server.clients().is_empty());
+    assert!(server.activity_snapshot(true).active_calls.is_empty());
+    assert!(client.expect_closed(Duration::from_secs(2)).await);
+    cleanup(&dir);
+}

@@ -40,6 +40,7 @@ fn missing_files_load_the_safe_defaults() {
     assert_eq!(settings.limits.max_output_bytes, 1_048_576);
     assert_eq!(settings.audit.retention_days, 30);
     assert_eq!(settings.audit.store_output_prefix_bytes, 0);
+    assert!(settings.mcp_enabled_snippets.is_empty());
 
     let grants = load_mcp_grants_in(dir.path()).expect("default grants");
     assert_eq!(grants, McpGrants::default());
@@ -87,6 +88,7 @@ fn settings_round_trip_and_write_camel_case_fields() {
             retention_days: 7,
             store_output_prefix_bytes: 512,
         },
+        mcp_enabled_snippets: vec!["cmd-1".to_string(), "cmd-2".to_string()],
     };
 
     save_mcp_settings_in(dir.path(), &settings).expect("save settings");
@@ -108,9 +110,11 @@ fn settings_round_trip_and_write_camel_case_fields() {
         "capabilities",
         "limits",
         "audit",
+        "mcpEnabledSnippets",
     ] {
         assert!(raw.get(key).is_some(), "missing field {key}");
     }
+    assert_eq!(raw["mcpEnabledSnippets"], json!(["cmd-1", "cmd-2"]));
     assert_eq!(raw["riskAcknowledged"], json!(true));
     assert_eq!(raw["defaultAccess"], "readOnly");
     assert_eq!(raw["accessCeiling"], "fullyTrusted");
@@ -212,6 +216,35 @@ fn saving_keeps_unknown_top_level_fields() {
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(reloaded["future"], json!({"keep": [1, 2, 3]}));
     assert_eq!(reloaded["enabled"], json!(true));
+}
+
+#[test]
+fn saving_enabled_snippets_keeps_other_settings_and_unknown_fields() {
+    let dir = temp_dir();
+    let path = mcp_settings_path(dir.path());
+    let mut settings = McpSettings {
+        enabled: true,
+        approval_timeout_secs: 77,
+        ..McpSettings::default()
+    };
+    settings.mcp_enabled_snippets = vec!["first".to_string()];
+    save_mcp_settings_in(dir.path(), &settings).expect("seed settings");
+    let seed = fs::read_to_string(&path).unwrap();
+    let extended = seed.replacen('{', r#"{"future":{"keep":true},"#, 1);
+    fs::write(&path, extended).expect("extend settings");
+
+    set_mcp_snippet_enabled_in(dir.path(), "second", true).expect("mark snippet");
+    let loaded = load_mcp_settings_in(dir.path()).expect("reload settings");
+    assert_eq!(loaded.approval_timeout_secs, 77);
+    assert_eq!(loaded.mcp_enabled_snippets, ["first", "second"]);
+
+    set_mcp_snippet_enabled_in(dir.path(), "first", false).expect("unmark snippet");
+    let loaded = load_mcp_settings_in(dir.path()).expect("reload settings");
+    assert_eq!(loaded.mcp_enabled_snippets, ["second"]);
+    assert_eq!(loaded.approval_timeout_secs, 77);
+    let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(raw["future"], json!({"keep": true}));
+    assert_eq!(raw["mcpEnabledSnippets"], json!(["second"]));
 }
 
 #[cfg(unix)]

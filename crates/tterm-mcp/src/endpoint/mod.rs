@@ -5,6 +5,7 @@
 //! user id is checked by the platform layer. Windows clients connect to a
 //! loopback port and must present the token from their first hello frame.
 
+pub mod activity;
 pub mod discovery;
 pub(crate) mod hello;
 pub mod registry;
@@ -22,6 +23,7 @@ use tterm_core::config::mcp_file::McpLimits;
 use tterm_platform::native::local_endpoint::{self, EndpointFileNames, LocalEndpoint};
 
 use crate::backend::McpBackend;
+use activity::{ActivityClient, McpActivity, McpActivitySnapshot};
 use registry::{ClientRegistry, ConnectedClient};
 
 /// How long the first hello frame may take to arrive.
@@ -70,6 +72,7 @@ pub struct EndpointServer {
     shutdown: Option<watch::Sender<bool>>,
     worker: Option<JoinHandle<()>>,
     registry: Arc<ClientRegistry>,
+    activity: Arc<McpActivity>,
 }
 
 impl EndpointServer {
@@ -93,6 +96,18 @@ impl EndpointServer {
         self.registry.snapshot()
     }
 
+    /// A UI-readable snapshot of the endpoint's clients, calls and grants.
+    pub fn activity_snapshot(&self, enabled: bool) -> McpActivitySnapshot {
+        let clients = self
+            .registry
+            .snapshot()
+            .into_iter()
+            .map(activity_client)
+            .collect();
+        self.activity
+            .snapshot(enabled, self.is_listening(), clients)
+    }
+
     /// Closes one client connection and leaves the listener running.
     ///
     /// Returns whether the connection id was registered.
@@ -100,8 +115,10 @@ impl EndpointServer {
         self.registry.disconnect(connection_id)
     }
 
-    /// Stops listening, drops every connection and removes the endpoint files.
+    /// Stops listening, cancels calls, drops every connection and removes the
+    /// endpoint files.
     pub fn stop(&mut self) {
+        self.activity.cancel_all_calls();
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(true);
         }
@@ -110,6 +127,7 @@ impl EndpointServer {
         }
         self.endpoint.take();
         self.registry.clear();
+        self.activity.clear_calls();
         let _ = std::fs::remove_file(&self.discovery_path);
     }
 }
@@ -126,6 +144,23 @@ pub fn start(
     ipc_dir: impl Into<PathBuf>,
     backend: Arc<dyn McpBackend>,
     limits: McpLimits,
+) -> Result<EndpointServer, String> {
+    start_with_activity(
+        identifier,
+        ipc_dir,
+        backend,
+        limits,
+        Arc::new(McpActivity::new()),
+    )
+}
+
+/// Starts the local MCP endpoint over a shared activity state.
+pub fn start_with_activity(
+    identifier: impl Into<String>,
+    ipc_dir: impl Into<PathBuf>,
+    backend: Arc<dyn McpBackend>,
+    limits: McpLimits,
+    activity: Arc<McpActivity>,
 ) -> Result<EndpointServer, String> {
     let identifier = identifier.into();
     let ipc_dir = ipc_dir.into();
@@ -156,17 +191,21 @@ pub fn start(
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let registry = Arc::new(ClientRegistry::new());
     let worker_registry = Arc::clone(&registry);
+    let worker_activity = Arc::clone(&activity);
     let worker = match std::thread::Builder::new()
         .name("mcp-endpoint".to_string())
         .spawn(move || {
             server::run(
                 runtime,
                 listener,
-                token,
-                backend,
-                limits,
-                shutdown_rx,
-                worker_registry,
+                server::EndpointWorker {
+                    token,
+                    backend,
+                    limits,
+                    shutdown: shutdown_rx,
+                    clients: worker_registry,
+                    activity: worker_activity,
+                },
             );
         }) {
         Ok(worker) => worker,
@@ -184,5 +223,17 @@ pub fn start(
         shutdown: Some(shutdown_tx),
         worker: Some(worker),
         registry,
+        activity,
     })
+}
+
+fn activity_client(client: ConnectedClient) -> ActivityClient {
+    ActivityClient {
+        connection_id: client.connection_id,
+        client_name: client.client_name,
+        client_version: client.client_version,
+        parent_name: client.parent_name,
+        connected_at: client.connected_at,
+        call_count: client.call_count,
+    }
 }

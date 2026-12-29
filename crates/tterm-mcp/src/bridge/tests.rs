@@ -11,13 +11,14 @@ use tterm_core::mcp::{ClientNarrowing, McpAccessLevel};
 use tterm_platform::native::single_instance;
 
 use super::BridgeConfig;
-use super::config::{ENV_MAX_ACCESS, ENV_SESSION_NONCE, ENV_TAB_ID};
+use super::config::ENV_MAX_ACCESS;
 use super::offline::{DISABLED_MESSAGE, NOT_RUNNING_MESSAGE};
 use super::run_with_io;
 use crate::backend::McpBackend;
 use crate::backend::fake::{FakeBackend, test_host};
 use crate::endpoint;
 use crate::test_support::{call_request, initialize_request};
+use tterm_core::mcp::{ENV_SESSION_NONCE, ENV_TAB_ID};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use tokio::task::JoinSet;
 
 use crate::backend::CancelToken;
+use crate::endpoint::activity::ActiveCallGuard;
 use crate::protocol::jsonrpc::{
     self, RequestId, RpcError, RpcMessage, RpcNotification, RpcRequest,
 };
@@ -269,6 +270,19 @@ async fn run_tools_call(
     };
     let connection = shared.connection_info();
     let progress = shared.progress_reporter(messages::progress_token(request.params.as_ref()));
+    let (call_activity, call_id) = match shared.activity.as_ref() {
+        Some(activity) => {
+            let (guard, call_id) = ActiveCallGuard::new(
+                Arc::clone(activity),
+                &connection.connection_id,
+                connection.client_name.clone(),
+                &name,
+                cancel.clone(),
+            );
+            (Some(guard), Some(call_id))
+        }
+        None => (None, None),
+    };
     let result = tools::dispatch_tool(
         shared.backend.as_ref(),
         &connection,
@@ -276,8 +290,10 @@ async fn run_tools_call(
         arguments,
         cancel.clone(),
         progress,
+        call_id,
     )
     .await;
+    drop(call_activity);
     refresh_tool_list(&shared).await;
     let outcome = match result {
         Ok(tool_result) => Ok(messages::add_result_type(era, tool_result.to_value())),
@@ -339,7 +355,7 @@ async fn run_tools_list(shared: Arc<SharedConnection>, request: RpcRequest, era:
             return;
         }
     };
-    let specs = tools::visible_tool_specs(&context);
+    let specs = crate::tools::registry::visible_tool_specs(&context);
     let names: Vec<String> = specs.iter().map(|spec| spec.name.to_string()).collect();
     shared.note_visible_tools(names);
     let mut tools = Vec::with_capacity(specs.len());
@@ -365,7 +381,7 @@ async fn refresh_tool_list(shared: &Arc<SharedConnection>) {
     let Ok(context) = shared.backend.list_tools_context(&connection).await else {
         return;
     };
-    let names: Vec<String> = tools::visible_tool_specs(&context)
+    let names: Vec<String> = crate::tools::registry::visible_tool_specs(&context)
         .into_iter()
         .map(|spec| spec.name.to_string())
         .collect();

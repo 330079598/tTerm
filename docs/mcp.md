@@ -16,25 +16,28 @@ The page shows:
 
 - **Status**: whether the local endpoint is **Listening** or **Not listening**.
 - **Connected clients**: each connected client's name, version, parent process, connection time and call count, with a **Disconnect** button.
-- **Copy configuration**: a snippet for your MCP client (see below).
+- **One-click setup**: detected AI clients with **Add**, **Remove** and, when a configured path is stale, **Repair** buttons (see below).
+- **Copy configuration**: a snippet for your MCP client using the stable bridge path (see below).
 - **Default policy and capabilities**, **Host grants** and **Audit log**: covered below.
 
 Changes on this page are saved to `mcp.json` or `mcp-grants.json` immediately and apply on the next MCP call. Turning the master switch off stops the endpoint.
 
 ## Connect a client
 
-Click **Copy configuration** on the AI access page and paste the snippet into your MCP client's configuration. It contains the generic server entry `mcpServers.tterm`, using the executable you copied it from and the `--mcp` argument:
+You can add tTerm to a detected client with **Add** in the **One-click setup** section, or click **Copy configuration** and paste the snippet into your client's configuration. Both use the stable bridge path and the `--mcp` argument:
 
 ```json
 {
   "mcpServers": {
     "tterm": {
-      "command": "/path/to/the/tTerm executable",
+      "command": "/home/you/.tterm/bin/tterm-mcp",
       "args": ["--mcp"]
     }
   }
 }
 ```
+
+The stable bridge path is `~/.tterm/bin/tterm-mcp` on macOS and Linux, and `%LOCALAPPDATA%\tTerm\bin\tterm-mcp.exe` on Windows. On macOS and Linux it is a small shell script that `exec`s the real application binary and forwards your arguments without redirecting standard input or output. On Windows it is a copy of the application executable. tTerm refreshes this path when it starts and before copying, adding or repairing, so a client that already points at it keeps working after the application is updated or moved.
 
 Start tTerm before the agent tries to use a host. If it is not running, the bridge still answers the MCP handshake and lists the tools, but every tool call returns:
 
@@ -43,6 +46,44 @@ Start tTerm before the agent tries to use a host. If it is not running, the brid
 If tTerm is running but the master switch is off, tool calls return:
 
 > tTerm's MCP server is disabled. Ask the user to turn it on under "AI access" in tTerm's settings.
+
+## One-click setup
+
+The **One-click setup** section lists only the clients detected on this computer: Claude Code, Codex, Cursor, OpenCode, pi and Antigravity CLI. Click **Add** to write the user-level configuration for that client, or **Remove** to delete only the `tterm` entry. Other servers and settings in the file are left in place, and the previous file is backed up as `<file>.tterm-bak` before an edit. Project-level client files are never changed.
+
+- Claude Code uses `claude mcp add --scope user --transport stdio tterm -- <bridge> --mcp` when its CLI is available, and otherwise edits `~/.claude.json`. Removal uses `claude mcp remove tterm --scope user` or the same file.
+- Codex edits `$CODEX_HOME/config.toml` or `~/.codex/config.toml`, keeping comments and other tables, or uses the `codex mcp` commands when available.
+- Cursor edits `~/.cursor/mcp.json` and writes `"type": "stdio"`.
+- OpenCode edits `opencode.json` or an existing `opencode.jsonc` under the global OpenCode config directory, using the current V2 `mcp.servers` layout for new or V2 files and the older direct `mcp` layout for V1 files. If the file contains JSONC comments, tTerm refuses the rewrite and asks you to add the entry yourself so the comments are not dropped.
+- pi edits `<pi agent dir>/mcp.json`.
+- Antigravity CLI edits `~/.gemini/config/mcp_config.json` or uses `agy mcp add` and `agy mcp remove` when available.
+
+A damaged config file is never overwritten; the error names the file so you can fix it.
+
+### Client-side narrowing
+
+A client can restrict its own access with bridge arguments. They can only tighten the policy you set in tTerm, never widen it:
+
+- `--read-only` caps this connection at **Read only**.
+- `--group <path>` (repeatable, or `--group=<path>`) limits the connection to hosts under that group path.
+- The `TTERM_MCP_MAX_ACCESS` environment variable sets a maximum access level for the connection.
+
+One-click setup does not write these flags; they stay opt-in. Add them in a per-project client configuration when you want a workspace scoped to read-only access or one group, for example:
+
+```json
+{
+  "mcpServers": {
+    "tterm": {
+      "command": "/home/you/.tterm/bin/tterm-mcp",
+      "args": ["--mcp", "--read-only", "--group", "staging"]
+    }
+  }
+}
+```
+
+### Stale bridge paths
+
+A configured `tterm` entry is shown as stale when its command is not the current stable bridge path, when the bridge file is missing, or when the Unix bridge script points at an executable that no longer exists. The setup section shows a warning and a **Repair** button for that client. Repair refreshes the stable bridge and rewrites only the stale `tterm` entry to the stable path, leaving other servers alone. tTerm refreshes the bridge itself at startup but does not rewrite client configuration files automatically.
 
 ## Grants and access levels
 
@@ -64,7 +105,7 @@ The five levels mean:
 - **Trusted**: commands run without an approval dialog. File writes and session access still ask for approval.
 - **Fully trusted**: commands and file writes run without approval. Session reads and session writes still always ask for confirmation.
 
-This version has no file-write or session-write tools, so the higher levels mainly differ in whether `run_command` needs approval; `read_session` still always asks, even on a **Fully trusted** host.
+`send_to_session` always asks for approval, even on a **Fully trusted** host, and the dialog shows the tab's last lines before any text is typed. Only visible SSH tabs on granted hosts can be written; local and serial tabs cannot be written, and control characters other than newline are refused. `read_session` still always asks, even on a **Fully trusted** host.
 
 Under **Default policy and capabilities** you can also:
 
@@ -72,11 +113,23 @@ Under **Default policy and capabilities** you can also:
 - Turn on **Show local sessions to agents** to let agents list and read local terminal tabs. This is off by default; local and serial tabs stay hidden unless it is on.
 - Turn on or off **Expose host addresses and usernames**. It is on by default; when off, host summaries omit the address and username.
 
+## Activity indicator and disconnect all
+
+While at least one client is connected, the title bar shows a small activity icon. It animates while a call is in progress. Hovering over it names the client, the action and the host — for example **Claude Code is running a command on prod-web-1** — and never shows the command text.
+
+Clicking the icon opens a popover listing connected clients, active temporary grants with their remaining time and a **Revoke** button, and **Disconnect all**.
+
+While MCP is on, the tray menu also offers **Disconnect all AI clients and turn off MCP**. The same action is on the indicator, because the tray may be hidden — for example when the window closes to Quit, or on Linux without a status panel.
+
+**Disconnect all** cancels calls in progress, closes the MCP connections, disconnects every client, stops the endpoint and turns the master switch off.
+
+After an agent reads a tab, that tab briefly shows a mark.
+
 ## Approval dialog
 
-When an action needs confirmation, an **MCP approval request** dialog appears above the window; if the window is in the background, a notification also says **MCP approval needed**.
+When an action needs confirmation, an **MCP approval request** dialog appears above the window. An approval notification titled **MCP approval needed** appears only when the window is in the background. The notification does not include the command text and does not raise the window. Clicking it shows the window and the pending dialog with **Deny** focused; if the request was already answered or expired, showing the window is enough. Ordinary tool calls do not generate notifications.
 
-The dialog shows the action, the target host, group and address (or **this computer**), the command, standard input, working directory and timeout when present, a **Production / Protected host** banner when applicable, and the queue count. The caller section lists **Client**, **Version** and **Parent process** and is explicitly marked **Reported by the caller** — those values are self-reported by the connecting program, not verified by tTerm.
+The dialog shows the action, the target host, group and address (or **this computer**), the command, standard input, working directory and timeout when present, a **Production / Protected host** banner when applicable, and the queue count. For file writes it shows the path, content size, whether a new file will be created, and an expandable diff of the previous and new text with control characters shown visibly. For `send_to_session` it shows the tab's last lines and the text that will be typed, with control characters shown visibly. The caller section lists **Client**, **Version** and **Parent process** and is explicitly marked **Reported by the caller** — those values are self-reported by the connecting program, not verified by tTerm.
 
 - **Deny** is focused by default. Esc denies the request.
 - A plain Enter never allows anything. On macOS, Cmd+Enter chooses **Allow once**; on Windows and Linux, Ctrl+Enter does.
@@ -93,21 +146,64 @@ An approval request waits **120 seconds** by default (configurable from 1 to 360
 | `list_hosts` | Lists granted hosts, hiding all others, with optional search, group filter and paging. |
 | `get_host` | Returns one granted host's safe summary. Monitoring is reported as available, and the last connection time is currently empty. |
 | `run_command` | Runs one command over its own SSH exec channel and returns the exit status, stdout and stderr; it never types into your open tabs. |
+| `start_job` | Starts a long-running command in the background and returns a job id; the default timeout is 600 seconds and the maximum is 3600. |
+| `get_job` | Reads new decoded, redacted stdout and stderr from a background job using an opaque cursor. |
+| `cancel_job` | Cancels a background job and returns its final status; cancelling an already finished job succeeds. |
 | `list_sessions` | Lists terminal tabs visible to MCP: tabs on granted hosts, plus local and serial tabs only when local sessions are shown. |
 | `read_session` | Reads plain text from a visible tab as the screen, tail lines or the previous command's output. |
+| `send_to_session` | Types text into one visible SSH tab on a granted saved host. Every call asks for approval, the dialog shows the tab's last lines, local and serial tabs are refused, and control characters other than newline are refused. |
 | `sftp_list` | Lists a remote directory over an isolated SFTP connection. |
 | `sftp_stat` | Returns metadata for one remote path. |
 | `sftp_read` | Reads a text file chunk from a remote host; binary content is refused. |
+| `sftp_write` | Writes a text file up to 5 MiB over an isolated SFTP connection; binary content and symlinks are refused, existing files keep their mode, owner and group, and `create_only` and `expected_mtime` guard optimistic concurrency. |
+| `sftp_mkdir` | Creates one remote directory and fails if the path exists. |
+| `sftp_remove` | Removes one file or one empty directory; recursive removal and dangerous paths are refused. |
+| `sftp_rename` | Renames or moves one path; an existing destination and dangerous paths are refused. |
 | `host_metrics` | Returns one snapshot of uptime, load, CPU, memory, disk and network without starting continuous monitoring. |
 | `list_tunnels` | Lists saved port-forwarding rules with their running state and traffic counters. |
+| `start_tunnel` | Starts one existing saved port-forwarding rule and waits until it is running. It cannot create or edit rules. |
+| `stop_tunnel` | Stops one existing saved port-forwarding rule. It cannot create, edit or delete rules; stopping an already stopped rule succeeds. |
 | `current_context` | Returns the caller's tab context: whether it is still valid, its host and its working directory. |
+| `open_session` | Opens a new tab for a granted saved host. It types nothing into the session and runs no command. |
+| `stage_command` | Prefills a guarded command in the command composer for a host or visible tab without running it. |
+| `open_sftp_path` | Opens the desktop SFTP drawer for a granted host at a remote directory or file path. |
+| `focus_session` | Selects a visible tab and brings the window forward. |
+| `open_monitor` | Shows the server monitor panel for a granted host, opening an SSH tab first when needed. |
+| `list_snippets` | Lists only command-library snippets the user marked **Available to MCP** on this computer, optionally filtered by host and query. |
+| `run_snippet` | Renders and runs one marked snippet on its allowed host over an isolated SSH exec channel. |
+
+Background jobs run in the background after `start_job` returns and keep collecting output, which is read incrementally with the cursor returned by `get_job`. A job is cancelled when its client disconnects or MCP is turned off. `start_job` follows the same approval rules as `run_command`, while `get_job` and `cancel_job` do not ask for approval again. The default job timeout is 600 seconds and the maximum is 3600 seconds.
+
+The tunnel write tools only start or stop rules you already saved in tTerm; an agent cannot create, edit or delete a rule. An MCP tunnel start uses a pinned host key, does not use SSH agent forwarding, and does not share an SSH session with a tunnel started in the application.
+
+The five UI handoff tools open or focus the desktop UI and never run the staged command or type into a terminal. `stage_command` leaves the command in the composer for you to review and press Run yourself; a `sudo` command that needs a password should be handed off this way. Each successful handoff shows a toast naming the self-reported client and the action. Only `focus_session` raises a background window; the other handoffs show a clickable system notification instead and do not steal keyboard focus. `send_to_session` is a separate session-write tool rather than a UI handoff: it always asks before typing into a visible SSH tab on a granted host.
+
+Snippet tools only see commands you mark **Available to MCP** in the command library editor. The mark is stored locally in `mcp.json`, stays on this computer, and is not synced or included in backups. Unmarked snippets are never listed or named. Global snippets are available on every granted host; a profile-scoped snippet is listed and can run only on its own host. A snippet with a secret variable is refused by `run_snippet`, so agents cannot supply secret values or receive secret defaults; insert such commands from the command library instead. `run_snippet` renders variables before asking for approval, and approval still follows the host's MCP grant: marking a snippet makes it available, it does not skip confirmation. The mark also does not add a second confirmation when `confirm_before_run` is set, because MCP approval already covers execution.
+
+## Current tab awareness
+
+A local tab's shell receives `TTERM_TAB_ID` and `TTERM_SESSION_NONCE`. An agent started in that tab passes them to tTerm `--mcp`, so `host: "current"`, `session: "current"` and `current_context` can name that tab.
+
+Restarting the local shell gives the new shell a new nonce. A bridge that still carries the old nonce no longer matches the tab.
+
+These variables only choose the default target. The host's grant and the local-session switch still apply; forged values cannot widen access.
+
+`session: "current"` and `current_context` follow **Show local sessions to agents**. While that switch is off, a local tab stays hidden even from an agent running inside it.
+
+`host: "current"` works when the caller's tab is an SSH tab on a granted saved host. A local tab, including one where the user ran `ssh` by hand, is not a saved host, and the tool says so.
+
+Clients started outside tTerm, such as Cursor or Claude Desktop, do not get these variables. They should pick a tab id from `list_sessions` or a host from `list_hosts`. `list_sessions` marks the focused tab with `is_active`.
+
+On Windows, WSL tabs forward the two variables through `WSLENV`.
+
+An agent running on a remote SSH host still cannot reach this computer's MCP endpoint.
 
 ## When a connection fails
 
 - **Unknown or changed host key**: MCP never shows a host-key prompt and only accepts already-pinned keys. If the key is unknown or has changed, connect to the host once in tTerm and confirm the host key, then try again.
 - **Missing saved password or keyboard-interactive authentication**: MCP cannot type into a prompt, so authentication fails without a dialog. Save the host's password in tTerm or use key authentication, then try again.
 - **Locked vault**: if saved passwords are locked, MCP asks you to unlock tTerm first.
-- MCP connections do not use SSH agent forwarding, SFTP sudo mode, or the host's sudo autofill. Each command and SFTP read runs on an isolated MCP connection, separate from your tabs and SFTP drawer.
+- MCP connections do not use SSH agent forwarding, SFTP sudo mode, or the host's sudo autofill. Each command and SFTP operation runs on an isolated MCP connection, separate from your tabs and SFTP drawer, and an MCP-started tunnel does not share its SSH session with a tunnel started in the application.
 
 ## Audit log
 
@@ -118,8 +214,8 @@ An approval request waits **120 seconds** by default (configurable from 1 to 360
 - **Clear audit log** deletes all stored records.
 - **Export JSON** saves the rows currently listed to a file (suggested name `mcp-audit.json`).
 
-Output bodies are not stored by default; the log keeps the output's byte length and SHA-256 hash instead. Audit records stay on this computer and are not included in backup or sync. `mcp.json` and `mcp-grants.json` are local policy files too and are not included in backup or sync.
+Output bodies are not stored by default; the log keeps the output's byte length and SHA-256 hash instead. For `start_job`, the audit log records the command text and never stores standard input or job output bodies by default. For `run_snippet`, the audit log records the rendered command text and only the names of the variables supplied, never a separate variable payload. For `send_to_session`, the audit log keeps the text's byte length and SHA-256 hash, not the text itself. Audit records stay on this computer and are not included in backup or sync. `mcp.json` and `mcp-grants.json` are local policy files too and are not included in backup or sync; this includes the snippet marks in `mcp.json`.
 
 ## Not included in this version
 
-Remote access, one-click add to an agent, a per-host MCP field in the host editor, MCP sudo elevation, and file-write tools are not part of this version.
+Remote access, a per-host MCP field in the host editor, and MCP sudo elevation are not part of this version.

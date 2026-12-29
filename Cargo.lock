@@ -9543,6 +9543,7 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
+ "toml_edit 0.22.27",
  "tterm-platform",
  "tterm-terminal",
  "ttf-parser",
@@ -9598,6 +9599,7 @@ name = "tterm-mcp"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "indexmap",
  "libc",
  "serde",
  "serde_json",

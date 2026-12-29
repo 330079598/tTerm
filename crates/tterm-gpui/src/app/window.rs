@@ -9,6 +9,9 @@ pub(in crate::app) mod chrome;
 pub(in crate::app) mod connections;
 pub(in crate::app) mod lifecycle;
 mod mcp_approval;
+mod mcp_handoff;
+#[cfg(test)]
+mod mcp_handoff_tests;
 mod mcp_read;
 mod notifications;
 mod remote;
@@ -130,6 +133,10 @@ pub(crate) struct Prototype {
     ssh_prompts: SshPromptState,
     /// MCP tool-call approval requests waiting for the user.
     mcp_approvals: crate::mcp::approval::McpApprovalState,
+    /// The title-bar MCP activity snapshot and popover state.
+    pub(crate) mcp_indicator: crate::mcp::indicator::McpIndicatorState,
+    /// Tabs an MCP client recently read, shown with a short mark.
+    pub(crate) mcp_read_marks: crate::mcp::read_mark::ReadMarks,
     /// The connection notices each tab's generation already announced.
     connection_notices: connections::connection_notices::ConnectionNotices,
     /// The tab whose jump-host route popover is open, if any.
@@ -327,6 +334,8 @@ impl Prototype {
             background: background::BackgroundState::new(cx),
             ssh_prompts: SshPromptState::new(Arc::clone(&services.shared.prompts), cx),
             mcp_approvals: crate::mcp::approval::McpApprovalState::new(cx),
+            mcp_indicator: Default::default(),
+            mcp_read_marks: Default::default(),
             connection_notices: Default::default(),
             jump_route_popover_tab: None,
             pending_profile_opens: Default::default(),
@@ -377,6 +386,7 @@ impl Prototype {
         #[cfg(not(test))]
         tools::command_tools::load_recent_commands(&services, cx);
         self.spawn_event_loop(events, services, cx);
+        self.start_mcp_indicator(cx);
         self.start_collapsed_load(cx);
         self.refresh_tab_log_status(cx);
     }

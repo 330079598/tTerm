@@ -6,6 +6,8 @@
 //! truncated independently.
 
 pub(crate) mod connect;
+pub mod job_stream;
+pub mod jobs;
 pub(crate) mod pool;
 mod run;
 #[cfg(test)]
@@ -75,6 +77,7 @@ pub struct RemoteExecService {
     connection: ConnectionContext,
     secrets: SecretStoreState,
     pool: Arc<pool::ConnectionPool>,
+    jobs: Arc<jobs::JobRegistry>,
 }
 
 impl RemoteExecService {
@@ -84,6 +87,7 @@ impl RemoteExecService {
             connection,
             secrets,
             pool: Arc::new(pool::ConnectionPool::default()),
+            jobs: Arc::new(jobs::JobRegistry::new()),
         }
     }
 
@@ -104,8 +108,72 @@ impl RemoteExecService {
         run::run_on_plan(&self.connection, &self.pool, &plan, request, cancel).await
     }
 
-    /// Closes every pooled MCP connection immediately.
+    /// Starts one background command and returns its job id.
+    pub async fn start_job(
+        &self,
+        connection_id: &str,
+        request: jobs::JobStartRequest,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<String, String> {
+        jobs::start_job(
+            jobs::JobContext {
+                connection: &self.connection,
+                pool: &self.pool,
+                secrets: &self.secrets,
+                registry: &self.jobs,
+            },
+            connection_id,
+            request,
+            cancel,
+        )
+        .await
+    }
+
+    /// Returns the host id of a job owned by this connection.
+    pub fn job_host_id(&self, connection_id: &str, job_id: &str) -> Result<String, String> {
+        self.jobs.host_id(connection_id, job_id)
+    }
+
+    /// Reads new output from a job owned by this connection.
+    pub fn get_job(
+        &self,
+        connection_id: &str,
+        request: &jobs::JobPollRequest,
+    ) -> Result<jobs::JobPoll, String> {
+        self.jobs.poll(connection_id, request)
+    }
+
+    /// Cancels a job owned by this connection and returns its status.
+    pub async fn cancel_job(
+        &self,
+        connection_id: &str,
+        job_id: &str,
+    ) -> Result<jobs::JobSnapshot, String> {
+        self.jobs.cancel(connection_id, job_id).await
+    }
+
+    /// Cancels and drops every job owned by one closed connection.
+    pub fn connection_closed(&self, connection_id: &str) {
+        self.jobs.cancel_connection(connection_id);
+    }
+
+    /// Cancels and drops every running job, for example when exec is disabled.
+    pub fn cancel_all_jobs(&self) {
+        self.jobs.cancel_all_jobs();
+    }
+
+    /// Cancels every job and closes every pooled MCP connection immediately.
     pub async fn close_all(&self) {
+        let tasks = self.jobs.cancel_all_and_take_tasks();
         self.pool.close_all().await;
+        for mut task in tasks {
+            if tokio::time::timeout(std::time::Duration::from_secs(3), &mut task)
+                .await
+                .is_err()
+            {
+                task.abort();
+                let _ = task.await;
+            }
+        }
     }
 }

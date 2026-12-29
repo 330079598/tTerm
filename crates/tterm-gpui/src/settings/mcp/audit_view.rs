@@ -5,7 +5,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, Role, Stateful, Window, div, px,
 };
-use tterm_core::config::mcp_file::McpSettings;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::mcp::audit::store::{delete_all, list};
@@ -684,15 +683,10 @@ impl McpSetting {
         if parsed == saved {
             return;
         }
-        self.save_retention(current, parsed, cx);
+        self.save_retention(parsed, cx);
     }
 
-    fn save_retention(
-        &mut self,
-        current: McpSettings,
-        retention_days: u32,
-        cx: &mut Context<Self>,
-    ) {
+    fn save_retention(&mut self, retention_days: u32, cx: &mut Context<Self>) {
         if self.state.saving {
             return;
         }
@@ -703,8 +697,7 @@ impl McpSetting {
         let config_dir = self.config_dir.clone();
         cx.spawn(async move |this, cx| {
             let result =
-                run_blocking(move || save_audit_settings(&config_dir, &current, retention_days))
-                    .await;
+                run_blocking(move || save_audit_settings(&config_dir, retention_days)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;

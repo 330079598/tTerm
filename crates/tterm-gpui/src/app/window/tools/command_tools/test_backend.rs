@@ -17,6 +17,7 @@ use crate::command_library::data::sort_saved_commands;
 struct State {
     commands: Vec<SavedCommand>,
     tags: Vec<String>,
+    mcp_enabled_snippets: Vec<String>,
     /// A monotonic clock, so saved commands order deterministically.
     clock: i64,
 }
@@ -183,6 +184,7 @@ impl CommandLibraryBackend for TestCommandLibraryBackend {
         let mut state = self.state.borrow_mut();
         let before = state.commands.len();
         state.commands.retain(|command| command.id != id);
+        state.mcp_enabled_snippets.retain(|snippet| snippet != id);
         Ok(state.commands.len() != before)
     }
 
@@ -204,6 +206,19 @@ impl CommandLibraryBackend for TestCommandLibraryBackend {
             return Ok(());
         };
         command.use_count += 1;
+        Ok(())
+    }
+
+    fn mcp_enabled_snippet_ids(&self) -> Result<Vec<String>, String> {
+        Ok(self.state.borrow().mcp_enabled_snippets.clone())
+    }
+
+    fn set_mcp_enabled_snippet(&self, id: &str, enabled: bool) -> Result<(), String> {
+        let mut state = self.state.borrow_mut();
+        state.mcp_enabled_snippets.retain(|snippet| snippet != id);
+        if enabled {
+            state.mcp_enabled_snippets.push(id.to_owned());
+        }
         Ok(())
     }
 }

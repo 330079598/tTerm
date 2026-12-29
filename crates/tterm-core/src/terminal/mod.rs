@@ -8,6 +8,7 @@ pub mod encoding;
 pub mod foreground;
 pub mod io_batcher;
 pub mod legacy_events;
+mod local_env;
 #[cfg(unix)]
 pub mod local_integration;
 pub mod output;

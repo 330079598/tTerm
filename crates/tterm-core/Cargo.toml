@@ -84,6 +84,7 @@ tterm-terminal = { path = "../tterm-terminal" }
 uuid.workspace = true
 # Pins the runtime so every crate shares the locked tokio version.
 tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "sync", "time"] }
+toml_edit = "=0.22.27"
 sys-locale = "=0.3.2"
 ttf-parser = "=0.25.1"
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }

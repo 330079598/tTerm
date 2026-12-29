@@ -235,6 +235,16 @@ impl CommandLibraryBackend for ServiceCommandLibraryBackend {
         self.runtime
             .block_on(service::record_saved_command_use(id.to_owned()))
     }
+
+    fn mcp_enabled_snippet_ids(&self) -> Result<Vec<String>, String> {
+        self.runtime
+            .block_on(service::list_mcp_enabled_snippet_ids())
+    }
+
+    fn set_mcp_enabled_snippet(&self, id: &str, enabled: bool) -> Result<(), String> {
+        self.runtime
+            .block_on(service::set_mcp_enabled_snippet_id(id.to_owned(), enabled))
+    }
 }
 
 #[cfg(test)]

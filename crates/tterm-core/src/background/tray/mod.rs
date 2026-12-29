@@ -19,15 +19,25 @@ const MENU_QUIT: &str = "tray-quit";
 const MENU_CHECK_UPDATES: &str = "tray-updates";
 const MENU_TUNNELS_PAGE: &str = "tray-tunnels-page";
 const MENU_TUNNEL_PREFIX: &str = "tray-tunnel:";
+const MENU_MCP_DISCONNECT: &str = "tray-mcp-disconnect";
+
+/// What the current tray menu shows, so an unchanged menu is not rebuilt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ShownMenu {
+    tunnels: Vec<MenuTunnel>,
+    mcp_enabled: bool,
+}
 
 #[derive(Default)]
 pub struct TrayState {
     pub language: Mutex<String>,
     /// What the current menu shows; it is rebuilt only when this changes.
-    pub shown: Mutex<Option<Vec<MenuTunnel>>>,
+    shown: Mutex<Option<ShownMenu>>,
     pub refresh_pending: AtomicBool,
     /// Whether the icon shows the dot for unseen notifications.
     pub attention: AtomicBool,
+    /// Whether the MCP master switch is on, which adds the disconnect item.
+    mcp_enabled: AtomicBool,
     /// An update check asked for from the tray that the UI has not taken yet.
     /// It is kept because a click before the UI listens would otherwise be lost.
     pub update_check_requested: AtomicBool,
@@ -36,6 +46,16 @@ pub struct TrayState {
 impl TrayState {
     pub fn take_update_check(&self) -> bool {
         self.update_check_requested.swap(false, Ordering::SeqCst)
+    }
+
+    /// Updates whether the tray menu offers the MCP disconnect action.
+    pub fn set_mcp_enabled(&self, enabled: bool) {
+        self.mcp_enabled.store(enabled, Ordering::SeqCst);
+    }
+
+    /// Whether the MCP master switch is on for the tray menu.
+    pub fn mcp_enabled(&self) -> bool {
+        self.mcp_enabled.load(Ordering::SeqCst)
     }
 }
 
@@ -58,6 +78,7 @@ struct Labels {
     connecting: &'static str,
     error: &'static str,
     needs_password: &'static str,
+    mcp_disconnect: &'static str,
 }
 
 fn labels(language: &str) -> Labels {
@@ -72,6 +93,7 @@ fn labels(language: &str) -> Labels {
             connecting: "（连接中…）",
             error: "（出错）",
             needs_password: "（需要密码）",
+            mcp_disconnect: "断开所有 AI 连接并关闭 MCP",
         }
     } else {
         Labels {
@@ -84,6 +106,7 @@ fn labels(language: &str) -> Labels {
             connecting: " (connecting…)",
             error: " (error)",
             needs_password: " (needs password)",
+            mcp_disconnect: "Disconnect all AI clients and turn off MCP",
         }
     }
 }
@@ -108,13 +131,17 @@ pub fn show(context: &TrayContext, language: &str) -> Result<(), String> {
         .upgrade()
         .map(|manager| menu_tunnels(&manager))
         .unwrap_or_default();
+    let mcp_enabled = context.state.mcp_enabled();
     *context
         .state
         .shown
         .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(tunnels.clone());
+        .unwrap_or_else(|e| e.into_inner()) = Some(ShownMenu {
+        tunnels: tunnels.clone(),
+        mcp_enabled,
+    });
     context.native.present(tterm_platform::tray::TrayModel {
-        entries: menu_model(labels(language), &tunnels),
+        entries: menu_model(labels(language), &tunnels, mcp_enabled),
     })
 }
 
@@ -162,8 +189,13 @@ fn rebuild_if_changed(
         return Ok(());
     }
     let tunnels = tunnels.map(menu_tunnels).unwrap_or_default();
+    let mcp_enabled = state.mcp_enabled();
+    let current = ShownMenu {
+        tunnels: tunnels.clone(),
+        mcp_enabled,
+    };
     let mut shown = state.shown.lock().unwrap_or_else(|e| e.into_inner());
-    if shown.as_ref() == Some(&tunnels) {
+    if shown.as_ref() == Some(&current) {
         return Ok(());
     }
     let language = state
@@ -172,9 +204,9 @@ fn rebuild_if_changed(
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     native.present(tterm_platform::tray::TrayModel {
-        entries: menu_model(labels(&language), &tunnels),
+        entries: menu_model(labels(&language), &tunnels, mcp_enabled),
     })?;
-    *shown = Some(tunnels);
+    *shown = Some(current);
     Ok(())
 }
 
@@ -202,7 +234,11 @@ fn menu_tunnels(manager: &TunnelManager) -> Vec<MenuTunnel> {
         .collect()
 }
 
-fn menu_model(labels: Labels, tunnels: &[MenuTunnel]) -> Vec<tterm_platform::tray::MenuEntry> {
+fn menu_model(
+    labels: Labels,
+    tunnels: &[MenuTunnel],
+    mcp_enabled: bool,
+) -> Vec<tterm_platform::tray::MenuEntry> {
     use tterm_platform::tray::MenuEntry;
     let item = |id: &str, label: &str| MenuEntry::Item {
         id: id.into(),
@@ -210,9 +246,9 @@ fn menu_model(labels: Labels, tunnels: &[MenuTunnel]) -> Vec<tterm_platform::tra
         enabled: true,
         checked: None,
     };
-    let mut entries = Vec::new();
+    let mut tunnel_entries = Vec::new();
     if tunnels.is_empty() {
-        entries.push(MenuEntry::Item {
+        tunnel_entries.push(MenuEntry::Item {
             id: String::new(),
             label: labels.no_tunnels.into(),
             enabled: false,
@@ -220,28 +256,35 @@ fn menu_model(labels: Labels, tunnels: &[MenuTunnel]) -> Vec<tterm_platform::tra
         });
     }
     for tunnel in tunnels {
-        entries.push(MenuEntry::Item {
+        tunnel_entries.push(MenuEntry::Item {
             id: format!("{MENU_TUNNEL_PREFIX}{}", tunnel.id),
             label: tunnel_label(labels, tunnel),
             enabled: true,
             checked: Some(tunnel.state.is_active()),
         });
     }
-    entries.extend([
+    tunnel_entries.extend([
         MenuEntry::Separator,
         item(MENU_TUNNELS_PAGE, labels.open_tunnels),
     ]);
-    vec![
+    let mut entries = vec![
         item(MENU_SHOW, labels.show),
         MenuEntry::Separator,
         MenuEntry::Submenu {
             label: labels.tunnels.into(),
-            entries,
+            entries: tunnel_entries,
         },
+    ];
+    if mcp_enabled {
+        entries.push(MenuEntry::Separator);
+        entries.push(item(MENU_MCP_DISCONNECT, labels.mcp_disconnect));
+    }
+    entries.extend([
         MenuEntry::Separator,
         item(MENU_CHECK_UPDATES, labels.check_updates),
         item(MENU_QUIT, labels.quit),
-    ]
+    ]);
+    entries
 }
 
 fn tunnel_label(labels: Labels, tunnel: &MenuTunnel) -> String {
@@ -280,6 +323,14 @@ pub fn handle_action(
             context.badge.as_ref(),
             context.events.as_ref(),
         ),
+        MENU_MCP_DISCONNECT => {
+            if let Err(error) = context
+                .events
+                .emit(AppEvent::Background(BackgroundEvent::McpDisconnectAll))
+            {
+                eprintln!("Failed to report the MCP disconnect action: {error}");
+            }
+        }
         id => {
             if let Some(id) = id.strip_prefix(MENU_TUNNEL_PREFIX) {
                 let id = id.to_string();
@@ -373,7 +424,7 @@ mod tests {
     #[test]
     fn model_keeps_actions_and_tunnel_checked_state_across_rebuilds() {
         use tterm_platform::tray::MenuEntry;
-        let model = menu_model(labels("en"), &[tunnel("db", TunnelState::Running)]);
+        let model = menu_model(labels("en"), &[tunnel("db", TunnelState::Running)], false);
         assert!(matches!(&model[0], MenuEntry::Item { id, .. } if id == MENU_SHOW));
         assert!(matches!(&model[5], MenuEntry::Item { id, .. } if id == MENU_QUIT));
         let MenuEntry::Submenu { entries, .. } = &model[2] else {
@@ -382,7 +433,7 @@ mod tests {
         assert!(
             matches!(&entries[0], MenuEntry::Item { id, checked: Some(true), .. } if id == "tray-tunnel:t1")
         );
-        let stopped = menu_model(labels("zh"), &[tunnel("db", TunnelState::Stopped)]);
+        let stopped = menu_model(labels("zh"), &[tunnel("db", TunnelState::Stopped)], false);
         let MenuEntry::Submenu { entries, .. } = &stopped[2] else {
             panic!("missing tunnel submenu");
         };
@@ -463,6 +514,85 @@ mod tests {
         fn set_tooltip(&self, _: String) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn the_disconnect_item_appears_only_while_mcp_is_enabled_in_both_languages() {
+        use tterm_platform::tray::MenuEntry;
+        for (language, expected) in [
+            ("en", "Disconnect all AI clients and turn off MCP"),
+            ("zh", "断开所有 AI 连接并关闭 MCP"),
+        ] {
+            let off = menu_model(labels(language), &[], false);
+            assert!(!off.iter().any(
+                |entry| matches!(entry, MenuEntry::Item { id, .. } if id == MENU_MCP_DISCONNECT)
+            ));
+            let on = menu_model(labels(language), &[], true);
+            assert!(on.iter().any(|entry| matches!(
+                entry,
+                MenuEntry::Item { id, label, .. }
+                    if id == MENU_MCP_DISCONNECT && label == expected
+            )));
+        }
+    }
+
+    #[test]
+    fn the_menu_cache_rebuilds_when_mcp_enabled_changes() {
+        use tterm_platform::tray::MenuEntry;
+        let native = Arc::new(QueuedTray::default());
+        let tray: Arc<dyn tterm_platform::tray::Tray> = native.clone();
+        let state = Arc::new(TrayState::default());
+        let manager = Arc::new(TunnelManager::default());
+        let tunnels = Arc::downgrade(&manager);
+        let run_task = || {
+            let task = native
+                .tasks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop()
+                .expect("a queued tray task");
+            task();
+        };
+        let model_count = || {
+            native
+                .models
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .len()
+        };
+        let latest_has_disconnect = || {
+            let models = native.models.lock().unwrap_or_else(|e| e.into_inner());
+            models.last().is_some_and(|model| {
+                model.entries.iter().any(|entry| {
+                        matches!(entry, MenuEntry::Item { id, .. } if id == MENU_MCP_DISCONNECT)
+                    })
+            })
+        };
+
+        refresh_tunnels_with(&tray, &state, &tunnels);
+        run_task();
+        assert_eq!(model_count(), 1);
+        assert!(!latest_has_disconnect());
+
+        refresh_tunnels_with(&tray, &state, &tunnels);
+        run_task();
+        assert_eq!(model_count(), 1, "an unchanged cache presents no menu");
+
+        state.set_mcp_enabled(true);
+        refresh_tunnels_with(&tray, &state, &tunnels);
+        run_task();
+        assert_eq!(model_count(), 2);
+        assert!(latest_has_disconnect());
+
+        refresh_tunnels_with(&tray, &state, &tunnels);
+        run_task();
+        assert_eq!(model_count(), 2);
+
+        state.set_mcp_enabled(false);
+        refresh_tunnels_with(&tray, &state, &tunnels);
+        run_task();
+        assert_eq!(model_count(), 3);
+        assert!(!latest_has_disconnect());
     }
 
     #[test]

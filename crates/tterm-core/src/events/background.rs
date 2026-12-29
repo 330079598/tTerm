@@ -33,6 +33,8 @@ pub enum BackgroundEvent {
     OpenTunnels,
     /// Requests an update check from the tray menu.
     CheckUpdates,
+    /// Requests disconnecting every AI client and turning MCP off.
+    McpDisconnectAll,
 }
 impl BackgroundEvent {
     /// Returns the legacy transport name.
@@ -43,6 +45,7 @@ impl BackgroundEvent {
             Self::WillQuit => EventName::Static("app-will-quit"),
             Self::OpenTunnels => EventName::Static("tray-open-tunnels"),
             Self::CheckUpdates => EventName::Static("tray-check-updates"),
+            Self::McpDisconnectAll => EventName::Static("tray-mcp-disconnect"),
         }
     }
     /// Returns the event's delivery scope.

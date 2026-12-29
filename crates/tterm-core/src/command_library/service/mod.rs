@@ -39,7 +39,27 @@ pub async fn save_saved_command(input: SaveCommandInput) -> Result<SavedCommand,
 }
 
 pub async fn delete_saved_command(id: String) -> Result<bool, String> {
-    run_blocking(move || CommandRepository::new(crate::db::get()?).delete(id.trim())).await
+    run_blocking(move || {
+        let id = id.trim();
+        let deleted = CommandRepository::new(crate::db::get()?).delete(id)?;
+        if deleted && let Err(error) = crate::config::mcp_file::set_mcp_snippet_enabled(id, false) {
+            eprintln!(
+                "tterm-core: failed to remove a deleted command from the MCP snippet list: {error}"
+            );
+        }
+        Ok(deleted)
+    })
+    .await
+}
+
+/// Returns the saved-command ids the user marked available to MCP.
+pub async fn list_mcp_enabled_snippet_ids() -> Result<Vec<String>, String> {
+    run_blocking(|| Ok(crate::config::mcp_file::load_mcp_settings()?.mcp_enabled_snippets)).await
+}
+
+/// Marks or unmarks one saved command as available to MCP.
+pub async fn set_mcp_enabled_snippet_id(id: String, enabled: bool) -> Result<(), String> {
+    run_blocking(move || crate::config::mcp_file::set_mcp_snippet_enabled(id.trim(), enabled)).await
 }
 
 pub async fn set_saved_command_favorite(

@@ -24,6 +24,7 @@ use tterm_ui::tokens::theme::Theme;
 use crate::app::window::Prototype;
 use crate::locale::Locale;
 
+use super::diff::diff_section;
 use super::escape::visible_text;
 use super::model::{action_summary, translate};
 use super::state::McpApprovalModal;
@@ -57,6 +58,7 @@ struct DialogText {
     group_path: String,
     address: String,
     protected_banner: String,
+    snippet: String,
     command: String,
     stdin: String,
     working_directory: String,
@@ -65,6 +67,15 @@ struct DialogText {
     file_path: String,
     content_size: String,
     content_size_bytes: String,
+    diff: String,
+    show_diff: String,
+    hide_diff: String,
+    new_file: String,
+    diff_unavailable: String,
+    no_diff_lines: String,
+    diff_truncated: String,
+    source_path: String,
+    destination_path: String,
     session_warning: String,
     action: String,
     deny: String,
@@ -114,6 +125,7 @@ fn load_text(
             locale,
             TranslationRequest::new(keys::mcp::APPROVAL_PROTECTED_BANNER),
         ),
+        snippet: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_SNIPPET)),
         command: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_COMMAND)),
         stdin: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_STDIN)),
         working_directory: translate(
@@ -136,6 +148,39 @@ fn load_text(
         content_size_bytes: translate(
             locale,
             TranslationRequest::new(keys::mcp::APPROVAL_CONTENT_SIZE_BYTES),
+        ),
+        diff: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_DIFF)),
+        show_diff: translate(
+            locale,
+            TranslationRequest::new(keys::mcp::APPROVAL_SHOW_DIFF),
+        ),
+        hide_diff: translate(
+            locale,
+            TranslationRequest::new(keys::mcp::APPROVAL_HIDE_DIFF),
+        ),
+        new_file: translate(
+            locale,
+            TranslationRequest::new(keys::mcp::APPROVAL_NEW_FILE),
+        ),
+        diff_unavailable: translate(
+            locale,
+            TranslationRequest::new(keys::mcp::APPROVAL_DIFF_UNAVAILABLE),
+        ),
+        no_diff_lines: translate(
+            locale,
+            TranslationRequest::new(keys::mcp::APPROVAL_NO_DIFF_LINES),
+        ),
+        diff_truncated: translate(
+            locale,
+            TranslationRequest::new(keys::mcp::APPROVAL_DIFF_TRUNCATED),
+        ),
+        source_path: translate(
+            locale,
+            TranslationRequest::new(keys::mcp::APPROVAL_SOURCE_PATH),
+        ),
+        destination_path: translate(
+            locale,
+            TranslationRequest::new(keys::mcp::APPROVAL_DESTINATION_PATH),
         ),
         session_warning: translate(
             locale,
@@ -245,7 +290,7 @@ pub(crate) fn dialog(
     }
     body = body.child(caller_section(theme, prompt, &text));
     body = body.child(target_section(theme, prompt, &text));
-    body = body.child(arguments_section(theme, prompt, &text));
+    body = body.child(arguments_section(theme, locale, prompt, &text, state, cx));
     if prompt.tool_class == ToolClass::SessionRead {
         body = body.child(warning(theme, &text.session_warning));
     }
@@ -402,8 +447,22 @@ fn info_card(theme: Theme, id: &'static str, title: &str, rows: &[(String, Strin
     card.into_any_element()
 }
 
-fn arguments_section(theme: Theme, prompt: &McpApprovalRequest, text: &DialogText) -> AnyElement {
+fn arguments_section(
+    theme: Theme,
+    locale: &Entity<Locale>,
+    prompt: &McpApprovalRequest,
+    text: &DialogText,
+    state: &McpApprovalModal,
+    cx: &mut Context<Prototype>,
+) -> AnyElement {
     let mut section = div().flex().flex_col().gap(px(10.0)).w_full().min_w_0();
+    if let Some(preview) = &prompt.session_preview {
+        section = section.child(super::session::session_preview_section(
+            theme,
+            locale.read(cx),
+            preview,
+        ));
+    }
     if let Some(command) = argument_text(prompt, "command") {
         section = section.child(code_section(
             theme,
@@ -421,6 +480,9 @@ fn arguments_section(theme: Theme, prompt: &McpApprovalRequest, text: &DialogTex
         ));
     }
     let mut rows = Vec::new();
+    if let Some(snippet) = argument_text(prompt, "snippet_name") {
+        rows.push((text.snippet.clone(), visible_text(snippet)));
+    }
     if let Some(cwd) = argument_text(prompt, "cwd") {
         rows.push((text.working_directory.clone(), visible_text(cwd)));
     }
@@ -432,22 +494,86 @@ fn arguments_section(theme: Theme, prompt: &McpApprovalRequest, text: &DialogTex
         let value = replace_placeholder(&text.timeout_seconds, "seconds", &timeout.to_string());
         rows.push((text.timeout.clone(), value));
     }
-    if let (Some(path), Some(content)) = (
-        argument_text(prompt, "path"),
-        argument_text(prompt, "content"),
-    ) {
-        rows.push((text.file_path.clone(), visible_text(path)));
+    if let Some(preview) = &prompt.write_preview {
+        rows.push((text.file_path.clone(), visible_text(&preview.path)));
         let value = replace_placeholder(
             &text.content_size_bytes,
             "bytes",
-            &content.len().to_string(),
+            &preview.content_bytes.to_string(),
         );
         rows.push((text.content_size.clone(), value));
+    } else {
+        if let Some(path) = argument_text(prompt, "path") {
+            rows.push((text.file_path.clone(), visible_text(path)));
+        }
+        if let Some(source) = argument_text(prompt, "source") {
+            rows.push((text.source_path.clone(), visible_text(source)));
+        }
+        if let Some(destination) = argument_text(prompt, "destination") {
+            rows.push((text.destination_path.clone(), visible_text(destination)));
+        }
     }
+    rows.extend(super::tunnel::argument_rows(locale.read(cx), prompt));
     if !rows.is_empty() {
         section = section.child(info_card(theme, "mcp-approval-arguments", "", &rows));
     }
+    if let Some(preview) = &prompt.write_preview {
+        if preview.is_new {
+            section = section.child(notice(theme, "mcp-approval-new-file", &text.new_file));
+        } else if let Some(previous) = &preview.previous_text {
+            let label = if state.diff_expanded {
+                &text.hide_diff
+            } else {
+                &text.show_diff
+            };
+            let toggle = button(
+                "mcp-approval-diff-toggle",
+                label.clone(),
+                Variant::Ghost,
+                ButtonSize::Sm,
+                ButtonState::default(),
+                theme,
+            )
+            .debug_selector(|| "mcp-approval-diff-toggle".to_string())
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_mcp_approval_diff(cx)));
+            section = section.child(toggle);
+            if state.diff_expanded {
+                section = section.child(diff_section(
+                    theme,
+                    &text.diff,
+                    &text.no_diff_lines,
+                    &text.diff_truncated,
+                    previous,
+                    &preview.new_text,
+                ));
+            }
+        } else {
+            section = section.child(notice(
+                theme,
+                "mcp-approval-diff-unavailable",
+                &text.diff_unavailable,
+            ));
+        }
+    }
     section.into_any_element()
+}
+
+pub(super) fn notice(theme: Theme, id: &'static str, label: &str) -> AnyElement {
+    div()
+        .id(id)
+        .w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .px(px(12.0))
+        .py(px(8.0))
+        .rounded(px(6.0))
+        .bg(modal_recessed_surface(theme))
+        .text_size(px(12.0))
+        .line_height(px(19.0))
+        .child(label.to_string())
+        .into_any_element()
 }
 
 fn replace_placeholder(template: &str, name: &str, value: &str) -> String {
@@ -458,7 +584,7 @@ fn argument_text<'a>(prompt: &'a McpApprovalRequest, key: &str) -> Option<&'a st
     prompt.arguments.get(key).and_then(|value| value.as_str())
 }
 
-fn code_section(theme: Theme, id: &'static str, label: &str, value: &str) -> AnyElement {
+pub(super) fn code_section(theme: Theme, id: &'static str, label: &str, value: &str) -> AnyElement {
     let colors = theme.colors;
     div()
         .flex()

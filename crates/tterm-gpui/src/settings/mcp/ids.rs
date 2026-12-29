@@ -17,6 +17,14 @@ pub(crate) const NO_CLIENTS_ID: &str = "settings-mcp-no-clients";
 pub(crate) const CLIENT_ROW_PREFIX: &str = "settings-mcp-client-";
 pub(crate) const CLIENT_DISCONNECT_PREFIX: &str = "settings-mcp-client-disconnect-";
 
+pub(crate) const SETUP_SECTION_ID: &str = "settings-mcp-setup";
+pub(crate) const SETUP_ERROR_ID: &str = "settings-mcp-setup-error";
+pub(crate) const SETUP_ROW_PREFIX: &str = "settings-mcp-setup-client-";
+pub(crate) const SETUP_ADD_PREFIX: &str = "settings-mcp-setup-add-";
+pub(crate) const SETUP_REMOVE_PREFIX: &str = "settings-mcp-setup-remove-";
+pub(crate) const SETUP_REPAIR_PREFIX: &str = "settings-mcp-setup-repair-";
+pub(crate) const SETUP_STALE_PREFIX: &str = "settings-mcp-setup-stale-";
+
 pub(crate) const COPY_SECTION_ID: &str = "settings-mcp-copy";
 pub(crate) const COPY_BUTTON_ID: &str = "settings-mcp-copy-button";
 pub(crate) const COPY_ERROR_ID: &str = "settings-mcp-copy-error";

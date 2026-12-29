@@ -176,6 +176,14 @@ pub trait CommandLibraryBackend {
     fn set_favorite(&self, id: &str, favorite: bool) -> Result<SavedCommand, String>;
     /// Counts one insertion of a saved command.
     fn record_use(&self, id: &str) -> Result<(), String>;
+    /// The saved-command ids the user marked available to MCP.
+    fn mcp_enabled_snippet_ids(&self) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+    /// Marks or unmarks a saved command as available to MCP.
+    fn set_mcp_enabled_snippet(&self, _id: &str, _enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Types `command_text` into the focused terminal, attributed to the saved command
@@ -227,6 +235,7 @@ pub struct CommandLibraryView {
 
     commands: Vec<SavedCommand>,
     tags: Vec<String>,
+    mcp_enabled_snippets: Vec<String>,
     loading: bool,
     load_error: Option<String>,
     search: String,
@@ -271,6 +280,7 @@ impl CommandLibraryView {
             recent_commands: Vec::new(),
             commands: Vec::new(),
             tags: Vec::new(),
+            mcp_enabled_snippets: Vec::new(),
             loading: false,
             load_error: None,
             search: String::new(),
@@ -461,6 +471,13 @@ impl CommandLibraryView {
                 Err(error) => self.load_error = Some(error),
             }
         }
+        self.mcp_enabled_snippets =
+            self.backend
+                .mcp_enabled_snippet_ids()
+                .unwrap_or_else(|error| {
+                    eprintln!("tterm-gpui: failed to load MCP snippet marks: {error}");
+                    Vec::new()
+                });
         self.loading = false;
         self.clamp_selection();
         self.focus_search(window, cx);
@@ -643,7 +660,9 @@ impl CommandLibraryView {
         cx: &mut Context<Self>,
     ) {
         let profile = self.active_profile.clone();
-        self.editor = Some(EditorState::new(command, profile, window, cx));
+        let mcp_enabled = command
+            .is_some_and(|command| self.mcp_enabled_snippets.iter().any(|id| id == &command.id));
+        self.editor = Some(EditorState::new(command, mcp_enabled, profile, window, cx));
         self.place_tag_placeholder(window, cx);
         self.focus_dialog(window, cx);
         cx.notify();

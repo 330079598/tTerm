@@ -1,4 +1,5 @@
 use crate::tunnel::hub::*;
+use crate::tunnel::policy::TunnelConnectionPolicy;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -192,9 +193,8 @@ fn router_hands_channels_to_the_tunnel_that_claimed_the_port() {
     assert!(router.register(9000).is_some());
 }
 
-#[test]
-fn keys_ignore_secrets_in_the_id_but_not_in_the_hash() {
-    let plan = |password: &str| SessionPlan {
+fn sample_plan(password: &str) -> SessionPlan {
+    SessionPlan {
         kind: crate::core::state::SessionKind::Ssh,
         profile_id: Some("p1".into()),
         profile_name: "prod".into(),
@@ -224,12 +224,30 @@ fn keys_ignore_secrets_in_the_id_but_not_in_the_hash() {
         proxy: None,
         serial: None,
         sftp_sudo: false,
-    };
+    }
+}
+
+#[test]
+fn keys_ignore_secrets_in_the_id_but_not_in_the_hash() {
     let (a, b) = (
-        SessionKey::for_plan(&plan("x")),
-        SessionKey::for_plan(&plan("y")),
+        SessionKey::for_plan(&sample_plan("x")),
+        SessionKey::for_plan(&sample_plan("y")),
     );
     assert_eq!(a.id, b.id);
     assert_ne!(a.credentials, b.credentials);
-    assert_eq!(a, SessionKey::for_plan(&plan("x")));
+    assert_eq!(a, SessionKey::for_plan(&sample_plan("x")));
+}
+
+#[test]
+fn mcp_policy_has_its_own_session_key_and_user_policy_keeps_the_current_key() {
+    let plan = sample_plan("x");
+    let user = SessionKey::for_plan(&plan);
+    assert_eq!(user.id, "p1|h:22|u||");
+    assert_eq!(
+        SessionKey::for_plan_with_policy(&plan, TunnelConnectionPolicy::User),
+        user
+    );
+    let mcp = SessionKey::for_plan_with_policy(&plan, TunnelConnectionPolicy::Mcp);
+    assert_ne!(mcp.id, user.id);
+    assert_eq!(mcp.id, format!("{}|policy=mcp", user.id));
 }

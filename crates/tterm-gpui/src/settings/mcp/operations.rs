@@ -5,7 +5,8 @@
 //! the listener. Results are applied only to the visit that started them, so
 //! reopening the page never shows a result from an older visit.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, ClipboardItem, Context, Entity, Window};
@@ -27,13 +28,6 @@ use super::state::{PolicyToggle, TimeoutInput};
 pub(crate) const APPROVAL_TIMEOUT_MIN: u32 = 1;
 /// The largest approval timeout, in seconds.
 pub(crate) const APPROVAL_TIMEOUT_MAX: u32 = 3600;
-
-/// What the master switch does to the endpoint after a successful save.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EndpointAction {
-    Start,
-    Stop,
-}
 
 /// One host or group grant change the page saves.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,31 +90,14 @@ fn set_member(members: &mut Vec<String>, id: &str, present: bool) {
     }
 }
 
-/// The generic MCP client configuration for one executable path.
-pub(crate) fn configuration_snippet(executable: &Path) -> Result<String, String> {
-    let command = executable
-        .to_str()
-        .ok_or_else(|| "The application path is not valid UTF-8.".to_string())?;
-    let value = serde_json::json!({
-        "mcpServers": {
-            "tterm": {
-                "command": command,
-                "args": ["--mcp"],
-            }
-        }
-    });
-    serde_json::to_string_pretty(&value)
-        .map_err(|error| format!("Failed to format the MCP configuration: {error}"))
-}
-
 /// Saves the master switch and optionally records the risk acknowledgement.
 pub(crate) fn save_enabled(
     config_dir: &Path,
-    current: &McpSettings,
     enabled: bool,
     acknowledge_risk: bool,
 ) -> Result<McpSettings, String> {
-    let mut next = current.clone();
+    // Reload first so a snippet mark written by the command library is kept.
+    let mut next = load_mcp_settings_in(config_dir)?;
     next.enabled = enabled;
     if acknowledge_risk {
         next.risk_acknowledged = true;
@@ -129,13 +106,41 @@ pub(crate) fn save_enabled(
     Ok(next)
 }
 
+/// Saves the master switch and runs the matching endpoint action.
+///
+/// Turning MCP on starts the listener; turning it off runs the same
+/// disconnect-all shutdown the tray and title-bar action use, so the MCP
+/// pools are closed and `mcp.json` ends with the switch off.
+pub(crate) async fn apply_enabled(
+    config_dir: PathBuf,
+    host: Option<Arc<McpEndpointHost>>,
+    enabled: bool,
+    acknowledge_risk: bool,
+) -> (Result<McpSettings, String>, Option<String>) {
+    let saved = run_blocking(move || save_enabled(&config_dir, enabled, acknowledge_risk)).await;
+    let action_error = match &saved {
+        Ok(_) if enabled => {
+            if let Some(host) = host.as_ref() {
+                let _ = host.start().await;
+            }
+            None
+        }
+        Ok(_) => match host.as_ref() {
+            Some(host) => host.disconnect_all().await.err(),
+            None => None,
+        },
+        Err(_) => None,
+    };
+    (saved, action_error)
+}
+
 /// Saves the audit retention setting into `mcp.json`.
 pub(crate) fn save_audit_settings(
     config_dir: &Path,
-    current: &McpSettings,
     retention_days: u32,
 ) -> Result<McpSettings, String> {
-    let mut next = current.clone();
+    // Reload first so a snippet mark written by the command library is kept.
+    let mut next = load_mcp_settings_in(config_dir)?;
     next.audit.retention_days = retention_days;
     save_mcp_settings_in(config_dir, &next)?;
     Ok(next)
@@ -198,12 +203,14 @@ impl McpSetting {
                 self.state.listening = host.is_listening();
                 self.state.last_start_error = host.last_start_error();
                 self.state.clients = host.clients();
+                self.state.activity = Some(host.activity_snapshot());
             }
             None => {
                 self.state.endpoint_available = false;
                 self.state.listening = false;
                 self.state.last_start_error = None;
                 self.state.clients.clear();
+                self.state.activity = None;
             }
         }
     }
@@ -228,18 +235,13 @@ impl McpSetting {
             cx.notify();
             return;
         }
-        let action = if next {
-            EndpointAction::Start
-        } else {
-            EndpointAction::Stop
-        };
-        self.save_enabled_state(next, false, action, cx);
+        self.save_enabled_state(next, false, cx);
     }
 
     /// Accepts the one-time risk explanation and turns MCP on.
     pub(crate) fn confirm_enable(&mut self, cx: &mut Context<Self>) {
         self.state.confirm_risk = false;
-        self.save_enabled_state(true, true, EndpointAction::Start, cx);
+        self.save_enabled_state(true, true, cx);
     }
 
     /// Cancels the risk explanation, leaving MCP off.
@@ -252,15 +254,14 @@ impl McpSetting {
         &mut self,
         enabled: bool,
         acknowledge_risk: bool,
-        action: EndpointAction,
         cx: &mut Context<Self>,
     ) {
         if self.state.saving {
             return;
         }
-        let Some(current) = self.state.settings.clone() else {
+        if self.state.settings.is_none() {
             return;
-        };
+        }
         self.state.saving = true;
         self.state.save_error = None;
         self.state.endpoint_error = None;
@@ -269,31 +270,14 @@ impl McpSetting {
         let config_dir = self.config_dir.clone();
         let host = McpEndpointHost::from_app(cx);
         cx.spawn(async move |this, cx| {
-            let saved = run_blocking(move || {
-                save_enabled(&config_dir, &current, enabled, acknowledge_risk)
-            })
-            .await;
-            let action_error = match &saved {
-                Ok(_) => match action {
-                    // A start failure is stored by the controller itself.
-                    EndpointAction::Start => {
-                        if let Some(host) = host.as_ref() {
-                            let _ = host.start().await;
-                        }
-                        None
-                    }
-                    EndpointAction::Stop => match host.as_ref() {
-                        Some(host) => host.stop().await.err(),
-                        None => None,
-                    },
-                },
-                Err(_) => None,
-            };
+            let (saved, action_error) =
+                apply_enabled(config_dir, host.clone(), enabled, acknowledge_risk).await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
                 this.state.saving = false;
+                let saved_enabled = saved.as_ref().ok().map(|settings| settings.enabled);
                 match saved {
                     Ok(settings) => {
                         this.state.settings = Some(settings);
@@ -303,6 +287,9 @@ impl McpSetting {
                 }
                 if let Some(error) = action_error {
                     this.state.endpoint_error = Some(error);
+                }
+                if let Some(enabled) = saved_enabled {
+                    crate::mcp::indicator::sync_tray_mcp_enabled(&this.services, enabled);
                 }
                 this.refresh_status_with(host.as_deref());
                 cx.notify();
@@ -320,25 +307,30 @@ impl McpSetting {
         if self.state.saving {
             return;
         }
-        let Some(mut next) = self.state.settings.clone() else {
+        if self.state.settings.is_none() {
             return;
-        };
-        change(&mut next);
+        }
         self.state.saving = true;
         self.state.save_error = None;
         cx.notify();
         let generation = self.generation;
         let config_dir = self.config_dir.clone();
-        let write = next.clone();
         cx.spawn(async move |this, cx| {
-            let result = run_blocking(move || save_mcp_settings_in(&config_dir, &write)).await;
+            let result = run_blocking(move || {
+                // Reload first so a snippet mark written by the command library is kept.
+                let mut next = load_mcp_settings_in(&config_dir)?;
+                change(&mut next);
+                save_mcp_settings_in(&config_dir, &next)?;
+                Ok(next)
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
                 this.state.saving = false;
                 match result {
-                    Ok(()) => {
+                    Ok(next) => {
                         this.state.settings = Some(next);
                         this.state.save_error = None;
                     }
@@ -367,6 +359,12 @@ impl McpSetting {
         checked: bool,
         cx: &mut Context<Self>,
     ) {
+        if toggle == PolicyToggle::Exec
+            && !checked
+            && let Some(host) = McpEndpointHost::from_app(cx)
+        {
+            host.cancel_all_jobs();
+        }
         self.update_settings(move |settings| toggle.apply(settings, checked), cx);
     }
 
@@ -410,26 +408,40 @@ impl McpSetting {
         self.refresh_status(cx);
     }
 
-    /// Copies the generic MCP JSON snippet, or reports why it could not.
+    /// Copies the generic MCP JSON snippet for the stable bridge path, or
+    /// reports why it could not be prepared.
     pub(crate) fn copy_configuration(&mut self, cx: &mut Context<Self>) {
-        match std::env::current_exe() {
-            Ok(executable) => match configuration_snippet(&executable) {
-                Ok(snippet) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(snippet));
-                    self.state.copy_error = None;
-                    self.state.copied = true;
-                }
-                Err(error) => {
-                    self.state.copy_error = Some(error);
-                    self.state.copied = false;
-                }
-            },
-            Err(error) => {
-                self.state.copy_error = Some(error.to_string());
-                self.state.copied = false;
-            }
+        if self.state.setup_busy {
+            return;
         }
+        self.state.setup_busy = true;
+        self.state.copy_error = None;
+        self.state.copied = false;
         cx.notify();
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let result =
+                run_blocking(tterm_core::mcp::setup::refresh_and_configuration_snippet).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.state.setup_busy = false;
+                match result {
+                    Ok(snippet) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(snippet));
+                        this.state.copy_error = None;
+                        this.state.copied = true;
+                    }
+                    Err(error) => {
+                        this.state.copy_error = Some(error);
+                        this.state.copied = false;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Creates the approval timeout field and subscribes to its commits.

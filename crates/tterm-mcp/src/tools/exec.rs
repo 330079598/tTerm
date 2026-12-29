@@ -180,7 +180,7 @@ pub(crate) async fn call_run_command(
     Ok(ToolCallResult::success(structured, text))
 }
 
-fn render_exec_result(result: &ExecToolResult) -> String {
+pub(crate) fn render_exec_result(result: &ExecToolResult) -> String {
     let mut header = match result.exit_status {
         Some(status) => format!("exit {status} on {}", result.host.name),
         None => format!("no exit status on {}", result.host.name),

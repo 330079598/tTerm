@@ -425,6 +425,7 @@ impl Prototype {
             self.shutdown_server_monitor(&closed, cx);
             if let Some(binding) = closed.binding {
                 let tab_id = binding.tab_id().to_owned();
+                self.forget_mcp_tab_read(&tab_id);
                 if let Some(drawer) = self.ui.sftp_drawer.clone() {
                     drawer.update(cx, |drawer, cx| drawer.remove_tab(&tab_id, cx));
                 }

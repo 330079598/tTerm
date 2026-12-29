@@ -203,3 +203,16 @@ fn rejects_whitespace_only_command_text() {
             .contains("Command text must contain")
     );
 }
+
+#[test]
+fn mcp_availability_is_not_a_saved_command_field() {
+    let database = Database::open_in_memory().expect("open database");
+    let repository = CommandRepository::new(&database);
+    let saved = save(&repository, create_input(), 100).expect("save command");
+    let value = serde_json::to_value(&saved).expect("encode command");
+    let fields = value.as_object().expect("command object");
+    assert!(
+        !fields.keys().any(|key| key.to_lowercase().contains("mcp")),
+        "the local MCP mark must not travel with a saved command: {value}"
+    );
+}

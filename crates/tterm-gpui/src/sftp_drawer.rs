@@ -21,6 +21,7 @@ pub mod external_state;
 pub(crate) mod header;
 pub mod loader;
 pub(crate) mod notices;
+mod open_at_path;
 pub(crate) mod operations;
 pub mod panel;
 pub(crate) mod path_bar;

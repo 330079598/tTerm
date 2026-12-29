@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tterm_core::config::mcp_file::{McpCapabilities, McpGrants, McpSettings};
 use tterm_core::events::tunnel::{TunnelState, TunnelStatus, TunnelTraffic};
-use tterm_core::mcp::{McpAccessLevel, ToolClass};
+use tterm_core::mcp::{McpAccessLevel, TOOL_CANCEL_JOB, TOOL_GET_JOB, TOOL_START_JOB, ToolClass};
 use tterm_core::mcp_sftp::{
     McpSftpEntry, McpSftpEntryKind, SftpListOutcome, SftpReadOutcome, SftpStatOutcome,
 };
@@ -21,16 +21,21 @@ use tterm_terminal::grid::{CellSize, GridSize};
 use tterm_terminal::terminal::{Config, Terminal};
 
 use tterm_mcp::backend::{ConnectionInfo, TabContext};
-use tterm_mcp::tools::sessions::{ReadSessionMode, SessionSummary};
+use tterm_mcp::tools::HostRef;
+use tterm_mcp::tools::sessions::{
+    ReadSessionMode, SESSION_WRITE_SSH_ONLY_MESSAGE, SessionSummary, unavailable_session_message,
+};
+use tterm_mcp::tools::tunnels::CurrentContext;
 
 use super::auth::{CallAuthorization, authorize_call};
 use super::catalog::{Catalog, list_hosts_result, tools_context, visible_hosts};
+use super::context::{current_context, resolve_current_host};
 use super::mapping::{map_metrics, map_sftp_list, map_sftp_stat, map_tunnels};
 use super::pump::PumpHandle;
 use super::pump::TabSnapshot;
 use super::sessions::{
     NO_COMMAND_MARKS, filter_visible_sessions, read_snapshot_text, resolve_session,
-    session_summaries,
+    resolve_session_write_target, resolve_visible_session, session_summaries,
 };
 use tterm_mcp::backend::ToolCallContext;
 use tterm_mcp::tools::hosts::ListHostsRequest;
@@ -90,6 +95,9 @@ fn call(tool_name: &str, tool_class: ToolClass, host_id: Option<&str>) -> ToolCa
         host_name: None,
         arguments: serde_json::json!({}),
         connection: ConnectionInfo::default(),
+        write_preview: None,
+        session_preview: None,
+        call_id: None,
     }
 }
 
@@ -114,6 +122,26 @@ fn tab(id: &str, kind: &str, host_id: Option<&str>) -> TabSnapshot {
         session_nonce: Some(7),
         model: model(),
     }
+}
+
+fn tab_connection(tab_id: &str, session_nonce: Option<u64>) -> ConnectionInfo {
+    ConnectionInfo {
+        tab_context: Some(TabContext {
+            tab_id: tab_id.to_string(),
+            session_nonce,
+        }),
+        ..ConnectionInfo::default()
+    }
+}
+
+fn catalog_with_local_sessions(show_local: bool) -> Catalog {
+    let mut catalog = catalog(true);
+    catalog
+        .grants
+        .hosts
+        .insert("host-1".to_string(), McpAccessLevel::Confirm);
+    catalog.settings.local_sessions_visible = show_local;
+    catalog
 }
 
 #[test]
@@ -586,4 +614,284 @@ fn pump_round_trips_a_snapshot_request_and_reports_closed_channel() {
     runtime.block_on(async {
         assert!(pump.snapshot().await.is_err());
     });
+}
+
+#[test]
+fn current_context_without_tab_context_is_empty() {
+    let catalog = catalog_with_local_sessions(true);
+    let snapshots = vec![tab("tab-1", "local", None)];
+    let context = current_context(&catalog, &snapshots, &ConnectionInfo::default());
+    assert_eq!(context, CurrentContext::default());
+}
+
+#[test]
+fn current_context_returns_a_visible_ssh_host() {
+    let catalog = catalog_with_local_sessions(false);
+    let snapshots = vec![tab("ssh-1", "ssh", Some("host-1"))];
+    let context = current_context(&catalog, &snapshots, &tab_connection("ssh-1", Some(7)));
+    assert!(context.tab_valid);
+    assert_eq!(context.tab_id.as_deref(), Some("ssh-1"));
+    assert_eq!(
+        context.host,
+        Some(HostRef {
+            id: "host-1".to_string(),
+            name: "prod-web".to_string(),
+        })
+    );
+    assert_eq!(context.working_directory.as_deref(), Some("/work"));
+    assert_eq!(context.session_nonce, Some(7));
+}
+
+#[test]
+fn current_context_returns_a_visible_local_tab_when_local_sessions_are_shown() {
+    let catalog = catalog_with_local_sessions(true);
+    let snapshots = vec![tab("local-1", "local", None)];
+    let context = current_context(&catalog, &snapshots, &tab_connection("local-1", Some(7)));
+    assert!(context.tab_valid);
+    assert!(context.host.is_none());
+    assert_eq!(context.working_directory.as_deref(), Some("/work"));
+}
+
+#[test]
+fn current_context_hides_a_local_tab_when_local_sessions_are_hidden() {
+    let catalog = catalog_with_local_sessions(false);
+    let snapshots = vec![tab("local-1", "local", None)];
+    let context = current_context(&catalog, &snapshots, &tab_connection("local-1", Some(7)));
+    assert!(!context.tab_valid);
+    assert_eq!(context.tab_id.as_deref(), Some("local-1"));
+    assert!(context.host.is_none());
+    assert!(context.working_directory.is_none());
+    assert_eq!(context.session_nonce, Some(7));
+}
+
+#[test]
+fn current_context_hides_a_tab_on_a_hidden_ssh_host() {
+    let catalog = catalog_with_local_sessions(true);
+    let snapshots = vec![tab("ssh-hidden", "ssh", Some("host-hidden"))];
+    let context = current_context(&catalog, &snapshots, &tab_connection("ssh-hidden", Some(7)));
+    assert!(!context.tab_valid);
+    assert_eq!(context.tab_id.as_deref(), Some("ssh-hidden"));
+    assert!(context.host.is_none());
+    assert!(context.working_directory.is_none());
+}
+
+#[test]
+fn current_context_invalidates_a_stale_nonce_but_skips_a_missing_one() {
+    let catalog = catalog_with_local_sessions(false);
+    let snapshots = vec![tab("ssh-1", "ssh", Some("host-1"))];
+    let stale = current_context(&catalog, &snapshots, &tab_connection("ssh-1", Some(8)));
+    assert!(!stale.tab_valid);
+    assert!(stale.host.is_none());
+    assert!(stale.working_directory.is_none());
+
+    let missing = current_context(&catalog, &snapshots, &tab_connection("ssh-1", None));
+    assert!(missing.tab_valid);
+    assert_eq!(missing.host.map(|host| host.id).as_deref(), Some("host-1"));
+}
+
+#[test]
+fn host_current_on_a_hidden_host_does_not_leak_its_id() {
+    let catalog = catalog_with_local_sessions(true);
+    let snapshots = vec![tab("ssh-hidden", "ssh", Some("host-hidden"))];
+    let error = resolve_current_host(&catalog, &snapshots, &tab_connection("ssh-hidden", Some(7)))
+        .expect_err("hidden host");
+    assert_eq!(
+        error,
+        "The current tab's host is not available to this connection. Use list_hosts to see the granted hosts."
+    );
+    assert!(!error.contains("host-hidden"), "{error}");
+
+    let visible = vec![tab("ssh-1", "ssh", Some("host-1"))];
+    assert_eq!(
+        resolve_current_host(&catalog, &visible, &tab_connection("ssh-1", Some(7))),
+        Ok("host-1".to_string())
+    );
+}
+
+#[test]
+fn read_session_current_fails_when_a_local_tab_is_hidden() {
+    let catalog = catalog_with_local_sessions(false);
+    let connection = tab_connection("local-1", Some(7));
+    let visible =
+        filter_visible_sessions(vec![tab("local-1", "local", None)], &catalog, &connection);
+    let error = resolve_session(&visible, &connection, "current")
+        .err()
+        .expect("hidden local tab");
+    assert!(error.contains("no longer open"), "{error}");
+}
+
+#[test]
+fn focus_session_resolves_visible_tabs_and_refuses_hidden_and_stale_ones() {
+    let catalog = catalog_with_local_sessions(true);
+    let snapshots = vec![
+        tab("ssh-visible", "ssh", Some("host-1")),
+        tab("ssh-hidden", "ssh", Some("host-hidden")),
+        tab("local", "local", None),
+        tab("serial", "serial", None),
+    ];
+    let connection = ConnectionInfo::default();
+    assert_eq!(
+        resolve_visible_session(snapshots.clone(), &catalog, &connection, "ssh-visible")
+            .expect("visible ssh tab")
+            .id,
+        "ssh-visible"
+    );
+    assert_eq!(
+        resolve_visible_session(snapshots.clone(), &catalog, &connection, "local")
+            .expect("visible local tab")
+            .id,
+        "local"
+    );
+    assert_eq!(
+        resolve_visible_session(snapshots.clone(), &catalog, &connection, "serial")
+            .expect("visible serial tab")
+            .id,
+        "serial"
+    );
+    let hidden = resolve_visible_session(snapshots.clone(), &catalog, &connection, "ssh-hidden")
+        .err()
+        .expect("hidden tab must be refused");
+    let expected = resolve_session(
+        &filter_visible_sessions(snapshots.clone(), &catalog, &connection),
+        &connection,
+        "ssh-hidden",
+    )
+    .err()
+    .expect("same refusal");
+    assert_eq!(hidden, expected);
+    assert!(
+        hidden.contains("No available session is named \"ssh-hidden\""),
+        "{hidden}"
+    );
+
+    let stale = resolve_visible_session(
+        snapshots,
+        &catalog,
+        &tab_connection("ssh-visible", Some(8)),
+        "current",
+    )
+    .err()
+    .expect("stale nonce");
+    assert!(stale.contains("session changed"), "{stale}");
+}
+
+#[test]
+fn resolve_session_write_target_accepts_only_visible_granted_ssh_tabs() {
+    let catalog = catalog_with_local_sessions(true);
+    let snapshots = vec![
+        tab("ssh-visible", "ssh", Some("host-1")),
+        tab("ssh-hidden", "ssh", Some("host-hidden")),
+        tab("local", "local", None),
+        tab("serial", "serial", None),
+    ];
+    let connection = ConnectionInfo::default();
+    let (target, host) =
+        resolve_session_write_target(snapshots.clone(), &catalog, &connection, "ssh-visible")
+            .expect("visible granted SSH tab");
+    assert_eq!(target.id, "ssh-visible");
+    assert_eq!(host.id, "host-1");
+    assert_eq!(host.name, "prod-web");
+
+    for tab_id in ["local", "serial"] {
+        let error = resolve_session_write_target(snapshots.clone(), &catalog, &connection, tab_id)
+            .err()
+            .expect("local and serial tabs must be refused");
+        assert_eq!(error, SESSION_WRITE_SSH_ONLY_MESSAGE, "{tab_id}");
+    }
+    for tab_id in ["ssh-hidden", "missing"] {
+        let error = resolve_session_write_target(snapshots.clone(), &catalog, &connection, tab_id)
+            .err()
+            .expect("hidden and unknown tabs must be refused");
+        assert_eq!(error, unavailable_session_message(tab_id), "{tab_id}");
+    }
+
+    let hidden_local_catalog = catalog_with_local_sessions(false);
+    let error =
+        resolve_session_write_target(snapshots, &hidden_local_catalog, &connection, "local")
+            .err()
+            .expect("hidden local tab uses the unavailable message");
+    assert_eq!(error, unavailable_session_message("local"));
+}
+
+#[test]
+fn job_poll_tools_never_prompt_but_still_deny_missing_hidden_or_read_only_hosts() {
+    let mut catalog = catalog(true);
+    catalog
+        .grants
+        .hosts
+        .insert("host-1".to_string(), McpAccessLevel::Confirm);
+    catalog
+        .grants
+        .hosts
+        .insert("host-2".to_string(), McpAccessLevel::ReadOnly);
+
+    assert!(matches!(
+        authorize_call(
+            &catalog,
+            &call(TOOL_START_JOB, ToolClass::Exec, Some("host-1")),
+            &[],
+            1
+        ),
+        CallAuthorization::Confirm(_)
+    ));
+    for tool in [TOOL_GET_JOB, TOOL_CANCEL_JOB] {
+        assert_eq!(
+            authorize_call(
+                &catalog,
+                &call(tool, ToolClass::Exec, Some("host-1")),
+                &[],
+                1
+            ),
+            CallAuthorization::Allow,
+            "{tool} must not ask for approval again"
+        );
+        match authorize_call(
+            &catalog,
+            &call(tool, ToolClass::Exec, Some("host-2")),
+            &[],
+            1,
+        ) {
+            CallAuthorization::Deny(reason) => assert!(reason.contains("read-only"), "{reason}"),
+            other => panic!("read-only must deny {tool}, got {other:?}"),
+        }
+        match authorize_call(
+            &catalog,
+            &call(tool, ToolClass::Exec, Some("host-hidden")),
+            &[],
+            1,
+        ) {
+            CallAuthorization::Deny(reason) => assert!(reason.contains("hidden"), "{reason}"),
+            other => panic!("hidden must deny {tool}, got {other:?}"),
+        }
+        match authorize_call(
+            &catalog,
+            &call(tool, ToolClass::Exec, Some("missing")),
+            &[],
+            1,
+        ) {
+            CallAuthorization::Deny(reason) => {
+                assert!(reason.contains("No available host"), "{reason}")
+            }
+            other => panic!("missing host must deny {tool}, got {other:?}"),
+        }
+        assert!(matches!(
+            authorize_call(&catalog, &call(tool, ToolClass::Exec, None), &[], 1),
+            CallAuthorization::Deny(_)
+        ));
+    }
+
+    catalog.settings.capabilities.exec = false;
+    for tool in [TOOL_GET_JOB, TOOL_CANCEL_JOB] {
+        match authorize_call(
+            &catalog,
+            &call(tool, ToolClass::Exec, Some("host-1")),
+            &[],
+            1,
+        ) {
+            CallAuthorization::Deny(reason) => {
+                assert!(reason.contains("turned off"), "{reason}")
+            }
+            other => panic!("exec off must deny {tool}, got {other:?}"),
+        }
+    }
 }

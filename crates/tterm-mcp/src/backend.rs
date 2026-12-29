@@ -11,20 +11,37 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 use tokio::sync::watch;
-use tterm_core::mcp::{CapabilityToggles, ClientNarrowing, ToolClass};
+use tterm_core::mcp::{
+    CapabilityToggles, ClientNarrowing, SessionWritePreview, ToolClass, WritePreview,
+};
 use tterm_core::remote_exec::ExecRequest;
+use tterm_core::remote_exec::jobs::{JobPoll, JobPollRequest, JobSnapshot, JobStartRequest};
 
 use crate::protocol::messages::Era;
 use crate::tools::HostRef;
 use crate::tools::exec::ExecToolResult;
+use crate::tools::handoff::{
+    FocusSessionRequest, FocusSessionResult, OpenMonitorRequest, OpenMonitorResult,
+    OpenSessionRequest, OpenSessionResult, OpenSftpPathRequest, OpenSftpPathResult,
+    StageCommandRequest, StageCommandResult,
+};
 use crate::tools::hosts::{GetHostRequest, HostDetail, ListHostsRequest, ListHostsResult};
 use crate::tools::metrics::{HostMetrics, HostMetricsRequest};
-use crate::tools::sessions::{ReadSessionRequest, SessionSummary, SessionText};
+use crate::tools::sessions::{
+    ReadSessionRequest, SendToSessionPrepareResult, SendToSessionRequest, SendToSessionResult,
+    SessionSummary, SessionText,
+};
 use crate::tools::sftp::{
     SftpListRequest, SftpListResult, SftpReadRequest, SftpReadResult, SftpStatRequest,
     SftpStatResult,
 };
-use crate::tools::tunnels::{CurrentContext, TunnelSummary};
+use crate::tools::sftp_write::{
+    SftpMkdirRequest, SftpMkdirResult, SftpPrepareWriteRequest, SftpPrepareWriteResult,
+    SftpRemoveRequest, SftpRemoveResult, SftpRenameRequest, SftpRenameResult, SftpWriteRequest,
+    SftpWriteResult,
+};
+use crate::tools::snippets::{SnippetExecRequest, SnippetRecord};
+use crate::tools::tunnels::{CurrentContext, TunnelRequest, TunnelSummary, TunnelTarget};
 
 /// The caller's tab context carried from a future bridge hello.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -112,6 +129,12 @@ pub struct ToolCallContext {
     pub arguments: Value,
     /// The connection making the call.
     pub connection: ConnectionInfo,
+    /// An approval-only file-write preview that is never part of audited arguments.
+    pub write_preview: Option<WritePreview>,
+    /// An approval-only session-write preview that is never part of audited arguments.
+    pub session_preview: Option<SessionWritePreview>,
+    /// The runtime activity call id, when the call is tracked for the UI.
+    pub call_id: Option<crate::endpoint::activity::CallId>,
 }
 
 /// A small cloneable cancellation token driven by `notifications/cancelled`.
@@ -246,6 +269,74 @@ pub trait McpBackend: Send + Sync {
         None
     }
 
+    /// Resolves the visible host of a tab before authorizing a handoff.
+    async fn session_host(&self, _session: &str, _connection: &ConnectionInfo) -> Option<HostRef> {
+        None
+    }
+
+    /// Opens a new tab for a granted saved host without typing into it.
+    async fn open_session(
+        &self,
+        _request: OpenSessionRequest,
+        _connection: &ConnectionInfo,
+    ) -> Result<OpenSessionResult, String> {
+        Err("Opening sessions is not available in this backend.".to_string())
+    }
+
+    /// Places a guarded command draft in the composer without running it.
+    async fn stage_command(
+        &self,
+        _request: StageCommandRequest,
+        _connection: &ConnectionInfo,
+    ) -> Result<StageCommandResult, String> {
+        Err("Staging commands is not available in this backend.".to_string())
+    }
+
+    /// Opens the user's SFTP drawer at a remote path.
+    async fn open_sftp_path(
+        &self,
+        _request: OpenSftpPathRequest,
+        _connection: &ConnectionInfo,
+    ) -> Result<OpenSftpPathResult, String> {
+        Err("Opening the SFTP drawer is not available in this backend.".to_string())
+    }
+
+    /// Selects a visible tab and brings the window forward.
+    async fn focus_session(
+        &self,
+        _request: FocusSessionRequest,
+        _connection: &ConnectionInfo,
+    ) -> Result<FocusSessionResult, String> {
+        Err("Focusing sessions is not available in this backend.".to_string())
+    }
+
+    /// Shows the server monitor panel for a granted host.
+    async fn open_monitor(
+        &self,
+        _request: OpenMonitorRequest,
+        _connection: &ConnectionInfo,
+    ) -> Result<OpenMonitorResult, String> {
+        Err("Opening the server monitor is not available in this backend.".to_string())
+    }
+
+    /// Resolves a session-write target and its redacted tail before approval.
+    async fn prepare_send_to_session(
+        &self,
+        _session: &str,
+        _connection: &ConnectionInfo,
+    ) -> Result<SendToSessionPrepareResult, String> {
+        Err("Session writes are not available in this backend.".to_string())
+    }
+
+    /// Types approved text into one visible SSH tab.
+    async fn send_to_session(
+        &self,
+        _request: SendToSessionRequest,
+        _connection: &ConnectionInfo,
+    ) -> Result<SendToSessionResult, String> {
+        Err("Session writes are not available in this backend.".to_string())
+    }
+
     /// Lists granted hosts with optional filtering and pagination.
     async fn list_hosts(
         &self,
@@ -267,6 +358,61 @@ pub trait McpBackend: Send + Sync {
         cancel: CancelToken,
         connection: &ConnectionInfo,
     ) -> Result<ExecToolResult, String>;
+
+    /// Returns the MCP-enabled snippets visible to this connection.
+    async fn list_snippets(
+        &self,
+        _connection: &ConnectionInfo,
+    ) -> Result<Vec<SnippetRecord>, String> {
+        Err("Snippets are not available in this backend.".to_string())
+    }
+
+    /// Runs one rendered snippet after re-checking the host, mark and scope.
+    async fn run_snippet(
+        &self,
+        _request: SnippetExecRequest,
+        _cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<ExecToolResult, String> {
+        Err("Running snippets is not available in this backend.".to_string())
+    }
+
+    /// Resolves the host of a job owned by this connection.
+    async fn job_host(
+        &self,
+        _job_id: &str,
+        _connection: &ConnectionInfo,
+    ) -> Result<HostRef, String> {
+        Err("Background jobs are not available in this backend.".to_string())
+    }
+
+    /// Starts one background job on a host.
+    async fn start_job(
+        &self,
+        _request: JobStartRequest,
+        _cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<String, String> {
+        Err("Background jobs are not available in this backend.".to_string())
+    }
+
+    /// Reads new output from a background job owned by this connection.
+    async fn get_job(
+        &self,
+        _request: JobPollRequest,
+        _connection: &ConnectionInfo,
+    ) -> Result<JobPoll, String> {
+        Err("Background jobs are not available in this backend.".to_string())
+    }
+
+    /// Cancels a background job owned by this connection.
+    async fn cancel_job(
+        &self,
+        _job_id: &str,
+        _connection: &ConnectionInfo,
+    ) -> Result<JobSnapshot, String> {
+        Err("Background jobs are not available in this backend.".to_string())
+    }
 
     /// Lists terminal tabs visible to MCP.
     async fn list_sessions(
@@ -305,6 +451,46 @@ pub trait McpBackend: Send + Sync {
         connection: &ConnectionInfo,
     ) -> Result<SftpReadResult, String>;
 
+    /// Inspects a write target and reads its text for the approval preview.
+    async fn sftp_prepare_write(
+        &self,
+        request: SftpPrepareWriteRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SftpPrepareWriteResult, String>;
+
+    /// Writes one text file through an isolated SFTP connection.
+    async fn sftp_write(
+        &self,
+        request: SftpWriteRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SftpWriteResult, String>;
+
+    /// Creates one directory through an isolated SFTP connection.
+    async fn sftp_mkdir(
+        &self,
+        request: SftpMkdirRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SftpMkdirResult, String>;
+
+    /// Removes one file or empty directory through an isolated SFTP connection.
+    async fn sftp_remove(
+        &self,
+        request: SftpRemoveRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SftpRemoveResult, String>;
+
+    /// Renames or moves one path through an isolated SFTP connection.
+    async fn sftp_rename(
+        &self,
+        request: SftpRenameRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SftpRenameResult, String>;
+
     /// Collects one metrics snapshot from a host.
     async fn host_metrics(
         &self,
@@ -316,6 +502,29 @@ pub trait McpBackend: Send + Sync {
     /// Lists saved port-forwarding rules with their state and traffic.
     async fn list_tunnels(&self, connection: &ConnectionInfo)
     -> Result<Vec<TunnelSummary>, String>;
+
+    /// Resolves one visible saved tunnel rule and the host that owns it.
+    async fn resolve_tunnel(
+        &self,
+        request: TunnelRequest,
+        connection: &ConnectionInfo,
+    ) -> Result<TunnelTarget, String>;
+
+    /// Starts one visible saved tunnel rule under the MCP connection policy.
+    async fn start_tunnel(
+        &self,
+        request: TunnelRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<TunnelSummary, String>;
+
+    /// Stops one visible saved tunnel rule.
+    async fn stop_tunnel(
+        &self,
+        request: TunnelRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<TunnelSummary, String>;
 
     /// Returns the context of the caller's tab when the bridge carried one.
     async fn current_context(&self, connection: &ConnectionInfo) -> Result<CurrentContext, String>;

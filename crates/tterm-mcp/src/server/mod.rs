@@ -16,6 +16,7 @@ use tokio::task::JoinSet;
 use tterm_core::config::mcp_file::McpLimits;
 
 use crate::backend::{ConnectionInfo, McpBackend, next_connection_id};
+use crate::endpoint::activity::McpActivity;
 use crate::endpoint::registry::ClientRegistry;
 use crate::protocol::MAX_LINE_BYTES;
 use crate::protocol::jsonrpc;
@@ -92,6 +93,8 @@ pub(crate) struct ConnectionTracking {
     pub(crate) registry: Arc<ClientRegistry>,
     /// The signal that wakes the connection reader when the client is closed.
     pub(crate) close: watch::Receiver<bool>,
+    /// The shared activity state that receives calls from this connection.
+    pub(crate) activity: Arc<McpActivity>,
 }
 
 /// Serves one connection with metadata from the bridge hello.
@@ -141,9 +144,13 @@ where
         info.connection_id = next_connection_id();
     }
     let connection_id = info.connection_id.clone();
-    let (registry, mut close) = match tracking {
-        Some(tracking) => (Some(tracking.registry), Some(tracking.close)),
-        None => (None, None),
+    let (registry, mut close, activity) = match tracking {
+        Some(tracking) => (
+            Some(tracking.registry),
+            Some(tracking.close),
+            Some(tracking.activity),
+        ),
+        None => (None, None, None),
     };
     let (outbound, outbound_receiver) = mpsc::unbounded_channel();
     let writer_task = tokio::spawn(connection::writer_loop(writer, outbound_receiver));
@@ -153,6 +160,7 @@ where
         outbound,
         info,
         registry.clone(),
+        activity,
     ));
     let cleanup = ConnectionClosedGuard {
         backend,

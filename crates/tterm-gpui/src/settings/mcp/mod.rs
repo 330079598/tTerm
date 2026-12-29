@@ -24,6 +24,7 @@ mod ids;
 pub(crate) mod operations;
 mod policy_view;
 mod risk_view;
+mod setup;
 mod state;
 mod view;
 
@@ -33,6 +34,7 @@ use self::state::{AuditInputs, McpSettingState, TimeoutInput};
 
 /// The saved MCP settings, grants, hosts and endpoint status.
 pub(crate) struct McpSetting {
+    services: Arc<AppServices>,
     config_dir: PathBuf,
     download_dir: PathBuf,
     config: Entity<ConfigState>,
@@ -65,6 +67,7 @@ impl McpSetting {
             .clone()
             .unwrap_or_else(|| services.shared.paths.data_dir.clone());
         Self {
+            services,
             config_dir,
             download_dir,
             config,
@@ -93,6 +96,7 @@ impl McpSetting {
     pub(crate) fn open_page(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.open {
             self.refresh_status(cx);
+            self.load_setup(cx);
             return;
         }
         self.open = true;
@@ -103,6 +107,7 @@ impl McpSetting {
         self.input_events.clear();
         self.refresh_status(cx);
         self.load(cx);
+        self.load_setup(cx);
         self.load_audit(cx);
         cx.notify();
     }

@@ -70,6 +70,8 @@ pub struct McpSettings {
     pub limits: McpLimits,
     /// Audit record retention and output storage.
     pub audit: McpAuditSettings,
+    /// Saved-command ids the user marked available to MCP on this computer.
+    pub mcp_enabled_snippets: Vec<String>,
 }
 
 impl Default for McpSettings {
@@ -87,6 +89,7 @@ impl Default for McpSettings {
             capabilities: McpCapabilities::default(),
             limits: McpLimits::default(),
             audit: McpAuditSettings::default(),
+            mcp_enabled_snippets: Vec::new(),
         }
     }
 }
@@ -238,6 +241,34 @@ pub fn save_mcp_settings_in(config_dir: &Path, settings: &McpSettings) -> Result
         "MCP settings",
         |raw| parse_object_json::<McpSettings>(raw).map(|_| ()),
     )
+}
+
+/// Marks or unmarks one saved command as available to MCP in the local file.
+pub fn set_mcp_snippet_enabled(id: &str, enabled: bool) -> Result<(), String> {
+    set_mcp_snippet_enabled_in(&ensure_config_dir()?, id, enabled)
+}
+
+/// Marks or unmarks one saved command under `config_dir`, preserving every
+/// other settings field and every unknown top-level field in the file.
+pub fn set_mcp_snippet_enabled_in(
+    config_dir: &Path,
+    id: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("A snippet id must not be empty.".to_string());
+    }
+    let mut settings = load_mcp_settings_in(config_dir)?;
+    let already_enabled = settings.mcp_enabled_snippets.iter().any(|item| item == id);
+    if enabled {
+        if !already_enabled {
+            settings.mcp_enabled_snippets.push(id.to_string());
+        }
+    } else {
+        settings.mcp_enabled_snippets.retain(|item| item != id);
+    }
+    save_mcp_settings_in(config_dir, &settings)
 }
 
 /// Loads the MCP grants from the configured config directory.

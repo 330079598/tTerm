@@ -166,7 +166,8 @@ pub struct AuditRecord {
     pub host_name: Option<String>,
     /// The summarized arguments.
     pub argument_summary: String,
-    /// The full command for `run_command`, truncated to 4 KiB.
+    /// The full command for `run_command`, `start_job` or `run_snippet`,
+    /// truncated to 4 KiB.
     pub command_text: Option<String>,
     /// The authorization decision.
     pub authorization: AuditAuthorization,
@@ -212,7 +213,7 @@ pub struct AuditPage {
 
 /// Builds a persisted record from a raw call input and an output-prefix limit.
 pub fn build_record(input: &AuditRecordInput, output_prefix_bytes: u64) -> AuditRecord {
-    let argument_summary = summarize_arguments(&input.arguments);
+    let argument_summary = summarize_tool_arguments(&input.tool, &input.arguments);
     let command_text = command_text(&input.tool, &input.arguments);
     let (output_bytes, output_sha256, output_prefix) = output_fields(input, output_prefix_bytes);
     AuditRecord {
@@ -254,8 +255,76 @@ pub fn summarize_arguments(arguments: &Value) -> String {
     truncate_chars(&compact, ARGUMENT_SUMMARY_CHARS)
 }
 
+/// Summarizes arguments for one tool, omitting bodies from write summaries.
+pub fn summarize_tool_arguments(tool: &str, arguments: &Value) -> String {
+    if tool == super::TOOL_SFTP_WRITE {
+        return summarize_write_arguments(arguments);
+    }
+    if tool == super::TOOL_SEND_TO_SESSION {
+        return summarize_send_to_session_arguments(arguments);
+    }
+    summarize_arguments(arguments)
+}
+
+fn summarize_write_arguments(arguments: &Value) -> String {
+    let path = arguments
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let (bytes, sha256) = match arguments.get("content").and_then(Value::as_str) {
+        Some(content) => (content.len() as u64, output_sha256(content)),
+        None => (
+            arguments
+                .get("content_bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            arguments
+                .get("content_sha256")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        ),
+    };
+    let suffix = format!(" ({bytes} bytes, sha256 {sha256})");
+    let prefix = "sftp_write ";
+    let fixed = prefix.chars().count() + suffix.chars().count();
+    let path_chars = ARGUMENT_SUMMARY_CHARS.saturating_sub(fixed);
+    let shown_path = truncate_chars(path, path_chars);
+    format!("{prefix}{shown_path}{suffix}")
+}
+
+fn summarize_send_to_session_arguments(arguments: &Value) -> String {
+    let session = arguments
+        .get("session")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let (bytes, sha256) = match arguments.get("text").and_then(Value::as_str) {
+        Some(text) => (text.len() as u64, output_sha256(text)),
+        None => (
+            arguments
+                .get("text_bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            arguments
+                .get("text_sha256")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        ),
+    };
+    let suffix = format!(" ({bytes} bytes, sha256 {sha256})");
+    let prefix = "send_to_session ";
+    let fixed = prefix.chars().count() + suffix.chars().count();
+    let session_chars = ARGUMENT_SUMMARY_CHARS.saturating_sub(fixed);
+    let shown_session = truncate_chars(session, session_chars);
+    format!("{prefix}{shown_session}{suffix}")
+}
+
 fn command_text(tool: &str, arguments: &Value) -> Option<String> {
-    if tool != super::TOOL_RUN_COMMAND {
+    if tool != super::TOOL_RUN_COMMAND
+        && tool != super::TOOL_START_JOB
+        && tool != super::TOOL_RUN_SNIPPET
+    {
         return None;
     }
     arguments

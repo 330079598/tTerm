@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// A JSON value whose objects keep their key order (serde_json's sort them).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
-pub(super) enum Json {
+pub(crate) enum Json {
     Null,
     Bool(bool),
     Number(serde_json::Number),
@@ -20,10 +20,10 @@ pub(super) enum Json {
     Object(Object),
 }
 
-pub(super) type Object = IndexMap<String, Json>;
+pub(crate) type Object = IndexMap<String, Json>;
 
 impl Json {
-    pub(super) fn as_str(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Json::String(value) => Some(value),
             _ => None,
@@ -33,7 +33,7 @@ impl Json {
 
 /// The file's top-level object; an empty one when the file does not exist or
 /// holds only whitespace.
-pub(super) fn read_object(path: &Path) -> Result<Object, String> {
+pub(crate) fn read_object(path: &Path) -> Result<Object, String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Object::new()),
@@ -42,7 +42,7 @@ pub(super) fn read_object(path: &Path) -> Result<Object, String> {
     parse_object(&text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-pub(super) fn parse_object(text: &str) -> Result<Object, String> {
+pub(crate) fn parse_object(text: &str) -> Result<Object, String> {
     if text.trim().is_empty() {
         return Ok(Object::new());
     }
@@ -54,13 +54,13 @@ pub(super) fn parse_object(text: &str) -> Result<Object, String> {
 }
 
 /// Two-space indentation and a final newline, as the agents write it.
-pub(super) fn to_text(object: &Object) -> String {
+pub(crate) fn to_text(object: &Object) -> String {
     let mut text = serde_json::to_string_pretty(object).unwrap_or_else(|_| "{}".to_string());
     text.push('\n');
     text
 }
 
-pub(super) fn write_object(path: &Path, object: &Object) -> Result<(), String> {
+pub(crate) fn write_object(path: &Path, object: &Object) -> Result<(), String> {
     let target = resolve_symlink(path);
     let text = to_text(object);
     match fs::read_to_string(&target) {

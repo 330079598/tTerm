@@ -27,6 +27,8 @@ pub(crate) struct McpApprovalModal {
     pub(crate) request_id: Option<String>,
     /// Whether the dialog already captured the workspace focus.
     pub(crate) initialized: bool,
+    /// Whether the file-write diff section is expanded.
+    pub(crate) diff_expanded: bool,
 }
 
 impl McpApprovalModal {
@@ -41,6 +43,7 @@ impl McpApprovalModal {
             restore: None,
             request_id: None,
             initialized: false,
+            diff_expanded: false,
         }
     }
 }
@@ -76,6 +79,7 @@ impl McpApprovalState {
                 true
             }
             McpEvent::ApprovalExpired(request_id) => self.expire(request_id),
+            McpEvent::SessionRead { .. } => false,
         }
     }
 

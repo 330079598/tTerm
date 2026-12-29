@@ -191,6 +191,8 @@ pub(super) fn start(single_instance: bool) -> Result<Startup, String> {
         Ok(runtime) => runtime,
         Err(failure) => return Ok(Startup::Failed(failure)),
     };
+    #[cfg(not(test))]
+    spawn_bridge_shim_refresh(&runtime);
 
     let (sender, event_rx) = mpsc::unbounded_channel();
     let events: Arc<dyn EventSink> = Arc::new(GpuiEventSink { sender });
@@ -336,6 +338,19 @@ fn import_legacy_data(paths: &AppPaths, startup_warnings: &mut Vec<String>) {
             &error,
         );
     }
+}
+
+/// Refreshes the stable MCP bridge off the UI thread when the app starts, so
+/// clients already pointing at it keep working after the application moves.
+#[cfg(not(test))]
+fn spawn_bridge_shim_refresh(runtime: &tokio::runtime::Runtime) {
+    runtime.spawn(async move {
+        let result =
+            tterm_platform::native::run_blocking(tterm_core::mcp::setup::refresh_bridge_shim).await;
+        if let Err(error) = result {
+            eprintln!("tterm-gpui: Failed to refresh the MCP bridge shim: {error}");
+        }
+    });
 }
 
 /// The multi-threaded runtime every service and the window's background work

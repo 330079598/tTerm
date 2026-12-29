@@ -3,10 +3,12 @@
 use tterm_core::mcp::grants::resolve_host_grant;
 use tterm_core::mcp::policy::decide;
 use tterm_core::mcp::{
-    ConfirmSpec, HostGrant, McpAccessLevel, PolicyDecision, PolicyInput, TemporaryGrant,
+    ConfirmSpec, HostGrant, McpAccessLevel, PolicyDecision, PolicyInput, TOOL_CANCEL_JOB,
+    TOOL_GET_JOB, TemporaryGrant,
 };
 
 use tterm_mcp::backend::ToolCallContext;
+use tterm_mcp::tools::hosts::unavailable_host_message;
 
 use super::catalog::{Catalog, map_capabilities};
 
@@ -28,6 +30,7 @@ pub(crate) fn authorize_call(
     temporary_grants: &[TemporaryGrant],
     now_secs: u64,
 ) -> CallAuthorization {
+    let job_poll = matches!(call.tool_name.as_str(), TOOL_GET_JOB | TOOL_CANCEL_JOB);
     let (host_grant, host_group_path) = match call.host_id.as_deref() {
         Some(host_id) => {
             let record = catalog
@@ -68,9 +71,30 @@ pub(crate) fn authorize_call(
         temporary_grants: temporary_grants.to_vec(),
         now_secs,
     };
+    if job_poll {
+        let Some(host_id) = call.host_id.as_deref() else {
+            return CallAuthorization::Deny(
+                "The job's host is missing; background job access is denied.".to_string(),
+            );
+        };
+        if !catalog
+            .hosts
+            .iter()
+            .any(|record| record.summary.id == host_id)
+        {
+            return CallAuthorization::Deny(unavailable_host_message(host_id));
+        }
+    }
     match decide(&input) {
         PolicyDecision::Allow => CallAuthorization::Allow,
         PolicyDecision::Deny(reason) => CallAuthorization::Deny(reason),
-        PolicyDecision::Confirm(spec) => CallAuthorization::Confirm(spec),
+        PolicyDecision::Confirm(mut spec) => {
+            if job_poll {
+                return CallAuthorization::Allow;
+            }
+            spec.write_preview = call.write_preview.clone();
+            spec.session_preview = call.session_preview.clone();
+            CallAuthorization::Confirm(spec)
+        }
     }
 }

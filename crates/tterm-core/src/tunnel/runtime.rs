@@ -6,6 +6,7 @@ use crate::tunnel::hub::SessionHub;
 use crate::tunnel::hub::SessionKey;
 use crate::tunnel::hub::SshConnection;
 use crate::tunnel::hub::SshHandle;
+use crate::tunnel::policy::TunnelConnectionPolicy;
 use crate::tunnel::runtime::connections::ConnectionLimiter;
 use crate::tunnel::runtime::connections::Listeners;
 use crate::tunnel::runtime::connections::forward_local_connection;
@@ -18,7 +19,6 @@ use crate::{
     ssh::jump::connect::ConnectContext, ssh::jump::connect::SshTarget,
     ssh::jump::connect::open_target_ssh_session_with_forwarding,
     ssh::types::ConnectionStatusOptions, ssh::types::ForwardedTcpIp,
-    ssh::types::HostKeyVerificationMode,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -260,6 +260,8 @@ pub struct RunContext {
     pub reporter: Arc<TunnelReporter>,
     /// Shared with every other tunnel, so those to the same host share a connection.
     pub hub: Arc<SessionHub<SshConnection>>,
+    /// The policy of the start that launched this tunnel, kept across reconnects.
+    pub policy: TunnelConnectionPolicy,
 }
 
 fn backoff_delay(attempt: u32) -> Duration {
@@ -296,6 +298,57 @@ async fn sleep_unless_stopped(
     }
 }
 
+struct TunnelDial<'a> {
+    connection: &'a crate::ssh::context::ConnectionContext,
+    prompts: &'a std::sync::Arc<crate::prompts::PromptBroker>,
+    plan: &'a SessionPlan,
+    policy: TunnelConnectionPolicy,
+    keepalive_interval_secs: u16,
+    keepalive_count_max: u16,
+}
+
+async fn connect_tunnel(
+    dial: &TunnelDial<'_>,
+    forwarded_tx: tokio::sync::mpsc::UnboundedSender<ForwardedTcpIp>,
+) -> Result<SshConnection, crate::ssh::types::SshConnectError> {
+    let TunnelDial {
+        connection,
+        prompts,
+        plan,
+        policy,
+        keepalive_interval_secs,
+        keepalive_count_max,
+    } = dial;
+    let scope = crate::prompt_scope::PromptScope::new((*prompts).clone(), None)
+        .map_err(crate::ssh::types::SshConnectError::Cancelled)?;
+    let (jump_chain, handle) = open_target_ssh_session_with_forwarding(
+        ConnectContext {
+            app: connection,
+            tab_id: TUNNEL_EVENT_TAB_ID,
+            prompts,
+            status_options: ConnectionStatusOptions::QUIET,
+            host_key_verification_mode: policy.host_key_mode(),
+            // Tunnels reconnect on their own, so there is no moment at which a
+            // prompt is expected.
+            prompt_owner: Some(&scope.owner),
+            auth_prompter: &crate::ssh::auth::AuthPrompter::Unavailable,
+        },
+        SshTarget {
+            keepalive_interval_secs: *keepalive_interval_secs,
+            keepalive_count_max: *keepalive_count_max,
+            agent_forward: policy.agent_forward(plan.agent_forward),
+            ..SshTarget::from_plan(
+                plan,
+                plan.host.as_deref().unwrap_or_default(),
+                plan.username.as_deref().unwrap_or_default(),
+            )
+        },
+        Some(forwarded_tx),
+    )
+    .await?;
+    Ok(SshConnection::new(handle, jump_chain))
+}
+
 /// Drives one tunnel until it is stopped or fails permanently. While the SSH
 /// connection is lost or unreachable it reconnects indefinitely with capped
 /// backoff; only errors that retrying cannot fix (rejected credentials, a
@@ -308,6 +361,7 @@ pub async fn run_tunnel(ctx: RunContext, mut stop_rx: watch::Receiver<bool>) {
         prompts,
         reporter,
         hub,
+        policy,
     } = ctx;
 
     reporter.set_state(TunnelState::Starting, None);
@@ -335,7 +389,15 @@ pub async fn run_tunnel(ctx: RunContext, mut stop_rx: watch::Receiver<bool>) {
 
     let (keepalive_interval_secs, keepalive_count_max) =
         tunnel_keepalive(plan.keepalive_interval_secs, plan.keepalive_count_max);
-    let session_key = SessionKey::for_plan(&plan);
+    let session_key = SessionKey::for_plan_with_policy(&plan, policy);
+    let dial = TunnelDial {
+        connection: &connection,
+        prompts: &prompts,
+        plan: &plan,
+        policy,
+        keepalive_interval_secs,
+        keepalive_count_max,
+    };
     let mut attempt: u32 = 0;
     loop {
         if attempt > 0 {
@@ -344,34 +406,8 @@ pub async fn run_tunnel(ctx: RunContext, mut stop_rx: watch::Receiver<bool>) {
 
         // Joins the connection another tunnel to this host already has, or
         // opens it for the others to join.
-        let connect = hub.acquire(&session_key, |forwarded_tx| async {
-            let scope = crate::prompt_scope::PromptScope::new(prompts.clone(), None)
-                .map_err(crate::ssh::types::SshConnectError::Cancelled)?;
-            let (jump_chain, handle) = open_target_ssh_session_with_forwarding(
-                ConnectContext {
-                    app: &connection,
-                    tab_id: TUNNEL_EVENT_TAB_ID,
-                    prompts: &prompts,
-                    status_options: ConnectionStatusOptions::QUIET,
-                    host_key_verification_mode: HostKeyVerificationMode::PromptAndPersist,
-                    // Tunnels reconnect on their own, so there is no moment at
-                    // which a prompt is expected.
-                    prompt_owner: Some(&scope.owner),
-                    auth_prompter: &crate::ssh::auth::AuthPrompter::Unavailable,
-                },
-                SshTarget {
-                    keepalive_interval_secs,
-                    keepalive_count_max,
-                    ..SshTarget::from_plan(
-                        &plan,
-                        plan.host.as_deref().unwrap_or_default(),
-                        plan.username.as_deref().unwrap_or_default(),
-                    )
-                },
-                Some(forwarded_tx),
-            )
-            .await?;
-            Ok(SshConnection::new(handle, jump_chain))
+        let connect = hub.acquire(&session_key, |forwarded_tx| {
+            connect_tunnel(&dial, forwarded_tx)
         });
         let connected = tokio::select! {
             _ = wait_for_stop(&mut stop_rx) => {
@@ -386,7 +422,17 @@ pub async fn run_tunnel(ctx: RunContext, mut stop_rx: watch::Receiver<bool>) {
             Ok(Ok(lease)) => lease,
             failed => {
                 let (retryable, message) = match failed {
-                    Ok(Err(err)) => (err.is_retryable(), err.to_string()),
+                    Ok(Err(err)) => {
+                        let message = if policy == TunnelConnectionPolicy::Mcp {
+                            crate::remote_exec::connect::map_connect_error(
+                                err.clone(),
+                                plan.host.as_deref().unwrap_or_default(),
+                            )
+                        } else {
+                            err.to_string()
+                        };
+                        (err.is_retryable(), message)
+                    }
                     _ => (true, "Timed out connecting to the SSH server".to_string()),
                 };
                 if !retryable {

@@ -556,6 +556,10 @@ pub(super) const MCP: &[SettingsSearchEntry] = &[
         description: Some("mcp.settings.statusDescription"),
     },
     SettingsSearchEntry {
+        title: "mcp.settings.setupTitle",
+        description: Some("mcp.settings.setupDescription"),
+    },
+    SettingsSearchEntry {
         title: "mcp.settings.copyTitle",
         description: Some("mcp.settings.copyDescription"),
     },

@@ -164,6 +164,8 @@ fn spawn_initial_session(
                 rows,
                 cols,
                 tab.plan.terminal_shell.clone(),
+                &channel.tab_id,
+                channel.session_nonce,
                 tab.channel.tasks.clone(),
             )?;
 

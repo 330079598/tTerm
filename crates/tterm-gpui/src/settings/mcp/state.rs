@@ -5,8 +5,10 @@ use gpui_kit::component::input::InputState;
 use tterm_core::config::mcp_file::{McpGrants, McpSettings};
 use tterm_core::mcp::McpAccessLevel;
 use tterm_core::mcp::audit::{AuditRecord, AuditResult};
+use tterm_core::mcp::setup::SetupStatus;
 use tterm_core::profiles::launch::McpHostRecord;
 use tterm_core::profiles::types::ProfileGroup;
+use tterm_mcp::endpoint::activity::McpActivitySnapshot;
 use tterm_mcp::endpoint::registry::ConnectedClient;
 
 /// Every access level in permission order.
@@ -81,8 +83,13 @@ pub(crate) struct McpSettingState {
     pub(crate) last_start_error: Option<String>,
     pub(crate) endpoint_error: Option<String>,
     pub(crate) clients: Vec<ConnectedClient>,
+    pub(crate) activity: Option<McpActivitySnapshot>,
     pub(crate) copy_error: Option<String>,
     pub(crate) copied: bool,
+    /// The detected clients and their configuration state.
+    pub(crate) setup: Option<SetupStatus>,
+    pub(crate) setup_error: Option<String>,
+    pub(crate) setup_busy: bool,
     pub(crate) audit_rows: Vec<AuditRecord>,
     pub(crate) audit_total: u64,
     pub(crate) audit_loaded: bool,

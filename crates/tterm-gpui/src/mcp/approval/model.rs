@@ -3,7 +3,7 @@
 use tterm_core::events::mcp::McpApprovalRequest;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_core::mcp::ToolClass;
+use tterm_core::mcp::{TOOL_START_TUNNEL, ToolClass};
 
 use crate::locale::Locale;
 
@@ -19,6 +19,27 @@ pub(crate) fn action_summary(locale: &Locale, prompt: &McpApprovalRequest) -> St
         .or_else(|| prompt.host_id.clone())
         .unwrap_or(local);
     let target = super::escape::visible_text(&target);
+    if super::tunnel::is_tunnel_tool(prompt) {
+        let tunnel = super::tunnel::tunnel_name(prompt).unwrap_or_default();
+        let tunnel = super::escape::visible_text(&tunnel);
+        let id = prompt
+            .arguments
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&tunnel);
+        let id = super::escape::visible_text(id);
+        let key = if prompt.tool_name == TOOL_START_TUNNEL {
+            keys::mcp::APPROVAL_ACTION_START_TUNNEL
+        } else {
+            keys::mcp::APPROVAL_ACTION_STOP_TUNNEL
+        };
+        let arguments = [
+            ("target", ArgumentValue::Text(&target)),
+            ("tunnel", ArgumentValue::Text(&tunnel)),
+            ("id", ArgumentValue::Text(&id)),
+        ];
+        return translate(locale, TranslationRequest::new(key).arguments(&arguments));
+    }
     let arguments = [("target", ArgumentValue::Text(&target))];
     translate(
         locale,
