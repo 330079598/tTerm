@@ -580,6 +580,10 @@ pub(super) const MCP: &[SettingsSearchEntry] = &[
         description: Some("mcp.settings.capabilitiesDescription"),
     },
     SettingsSearchEntry {
+        title: "mcp.settings.localPathsTitle",
+        description: Some("mcp.settings.localPathsDescription"),
+    },
+    SettingsSearchEntry {
         title: "mcp.settings.localSessionsVisible",
         description: Some("mcp.settings.localSessionsVisibleDescription"),
     },

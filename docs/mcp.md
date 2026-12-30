@@ -114,6 +114,7 @@ Under **Default policy and capabilities** you can also:
 - Turn whole tool domains on or off: remote command execution, SFTP file access, terminal sessions, port forwarding tunnels and UI handoff. Disabled domains are removed from the agent's tool list.
 - Turn on **Show local sessions to agents** to let agents list and read local terminal tabs. This is off by default; local and serial tabs stay hidden unless it is on.
 - Turn on or off **Expose host addresses and usernames**. It is on by default; when off, host summaries omit the address and username.
+- Configure **Allowed local transfer folders** for `sftp_download` and `sftp_upload`. This list starts empty, which blocks all local file transfers and hides those two tools until you explicitly add at least one folder. Symlinks and paths that traverse outside the allowed folders are always refused.
 
 ## Activity indicator and disconnect all
 
@@ -161,6 +162,8 @@ An approval request waits **120 seconds** by default (configurable from 1 to 360
 | `sftp_mkdir` | Creates one remote directory and fails if the path exists. |
 | `sftp_remove` | Removes one file or one empty directory; recursive removal and dangerous paths are refused. |
 | `sftp_rename` | Renames or moves one path; an existing destination and dangerous paths are refused. |
+| `sftp_download` | Streams a remote regular file (up to 50 MiB) to a local file inside an allowed local transfer folder; symlinks, directories and accidental overwrites (`overwrite: false` by default) are refused. |
+| `sftp_upload` | Streams a local regular file (up to 50 MiB) from an allowed local transfer folder to a remote host; symlinks, directories and accidental overwrites (`overwrite: false` by default) are refused, and existing remote files keep their mode, owner and group. |
 | `host_metrics` | Returns one snapshot of uptime, load, CPU, memory, disk and network without starting continuous monitoring. |
 | `list_tunnels` | Lists saved port-forwarding rules with their running state and traffic counters. |
 | `start_tunnel` | Starts one existing saved port-forwarding rule and waits until it is running. It cannot create or edit rules. |

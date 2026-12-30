@@ -5,13 +5,12 @@ mod jobs;
 mod session_write;
 mod sftp;
 mod snippets;
-mod support;
+pub(crate) mod support;
 mod tunnels;
 
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 use tterm_core::mcp::host_view::{allowed_tools, filter_hosts};
 use tterm_core::mcp::{CapabilityToggles, McpAccessLevel};
@@ -21,8 +20,9 @@ use tterm_core::remote_exec::{ExecOutcome, ExecRequest};
 use self::handoff::HandoffState;
 use self::jobs::FakeJobs;
 use self::session_write::SessionWriteState;
+use self::sftp::SftpFakeState;
 use self::snippets::SnippetState;
-use self::support::{check_cancelled, default_outcome, handle_run_command, narrowing_allows};
+use self::support::{check_cancelled, default_outcome, handle_run_command, lock, narrowing_allows};
 use super::{
     Authorization, CancelToken, ConnectionInfo, McpBackend, ProgressReporter, ToolCallContext,
     ToolsContext,
@@ -46,6 +46,10 @@ use crate::tools::sessions::{
 use crate::tools::sftp::{
     SftpListRequest, SftpListResult, SftpReadRequest, SftpReadResult, SftpStatRequest,
     SftpStatResult,
+};
+use crate::tools::sftp_transfer::{
+    SftpDownloadPrepareResult, SftpDownloadRequest, SftpDownloadResult, SftpUploadPrepareResult,
+    SftpUploadRequest, SftpUploadResult,
 };
 use crate::tools::sftp_write::{
     SftpMkdirRequest, SftpMkdirResult, SftpPrepareWriteRequest, SftpPrepareWriteResult,
@@ -82,20 +86,7 @@ struct FakeState {
     tunnels: Vec<TunnelSummary>,
     context: CurrentContext,
     metrics: HostMetrics,
-    sftp_list: Option<SftpListResult>,
-    sftp_stat: Option<SftpStatResult>,
-    sftp_read: Option<SftpReadResult>,
-    sftp_prepare_write: Option<SftpPrepareWriteResult>,
-    sftp_write: Option<SftpWriteResult>,
-    sftp_mkdir: Option<SftpMkdirResult>,
-    sftp_remove: Option<SftpRemoveResult>,
-    sftp_rename: Option<SftpRenameResult>,
-    sftp_write_error: Option<String>,
-    sftp_prepare_write_requests: Vec<SftpPrepareWriteRequest>,
-    sftp_write_requests: Vec<SftpWriteRequest>,
-    sftp_mkdir_requests: Vec<SftpMkdirRequest>,
-    sftp_remove_requests: Vec<SftpRemoveRequest>,
-    sftp_rename_requests: Vec<SftpRenameRequest>,
+    sftp: SftpFakeState,
     handoff: HandoffState,
     session_write: SessionWriteState,
     jobs: FakeJobs,
@@ -120,20 +111,7 @@ impl Default for FakeState {
             tunnels: Vec::new(),
             context: CurrentContext::default(),
             metrics: HostMetrics::default(),
-            sftp_list: None,
-            sftp_stat: None,
-            sftp_read: None,
-            sftp_prepare_write: None,
-            sftp_write: None,
-            sftp_mkdir: None,
-            sftp_remove: None,
-            sftp_rename: None,
-            sftp_write_error: None,
-            sftp_prepare_write_requests: Vec::new(),
-            sftp_write_requests: Vec::new(),
-            sftp_mkdir_requests: Vec::new(),
-            sftp_remove_requests: Vec::new(),
-            sftp_rename_requests: Vec::new(),
+            sftp: SftpFakeState::default(),
             handoff: HandoffState::default(),
             session_write: SessionWriteState::default(),
             jobs: FakeJobs::default(),
@@ -284,13 +262,6 @@ impl FakeBackend {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
 #[async_trait]
 impl McpBackend for FakeBackend {
     async fn list_tools_context(
@@ -298,6 +269,7 @@ impl McpBackend for FakeBackend {
         connection: &ConnectionInfo,
     ) -> Result<ToolsContext, String> {
         let capabilities = lock(&self.inner.state).capabilities;
+        let local_transfers_enabled = lock(&self.inner.state).sftp.local_transfers_enabled;
         let mut allowed_host_tools: Vec<String> = Vec::new();
         for host in self.visible_hosts(connection) {
             for tool in allowed_tools(host.summary.access, &capabilities) {
@@ -309,6 +281,7 @@ impl McpBackend for FakeBackend {
         Ok(ToolsContext {
             capabilities,
             allowed_host_tools,
+            local_transfers_enabled,
         })
     }
 
@@ -672,6 +645,42 @@ impl McpBackend for FakeBackend {
         self.handle_sftp_rename(request, cancel)
     }
 
+    async fn sftp_prepare_download(
+        &self,
+        request: SftpDownloadRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpDownloadPrepareResult, String> {
+        self.handle_sftp_prepare_download(request, cancel)
+    }
+
+    async fn sftp_download(
+        &self,
+        request: SftpDownloadRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpDownloadResult, String> {
+        self.handle_sftp_download(request, cancel)
+    }
+
+    async fn sftp_prepare_upload(
+        &self,
+        request: SftpUploadRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpUploadPrepareResult, String> {
+        self.handle_sftp_prepare_upload(request, cancel)
+    }
+
+    async fn sftp_upload(
+        &self,
+        request: SftpUploadRequest,
+        cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpUploadResult, String> {
+        self.handle_sftp_upload(request, cancel)
+    }
+
     async fn host_metrics(
         &self,
         _request: HostMetricsRequest,
@@ -722,41 +731,5 @@ impl McpBackend for FakeBackend {
         _connection: &ConnectionInfo,
     ) -> Result<CurrentContext, String> {
         Ok(lock(&self.inner.state).context.clone())
-    }
-}
-
-/// Builds a granted host summary for tests.
-pub fn test_host(
-    id: &str,
-    name: &str,
-    access: McpAccessLevel,
-) -> tterm_core::mcp::host_view::HostSummary {
-    let capabilities = CapabilityToggles::default();
-    tterm_core::mcp::host_view::HostSummary {
-        id: id.to_string(),
-        name: name.to_string(),
-        group_path: Some("prod/web".to_string()),
-        address: Some("10.0.1.21".to_string()),
-        port: 22,
-        username: Some("deploy".to_string()),
-        distro: Some("ubuntu".to_string()),
-        via_jump_hosts: 0,
-        via_proxy: false,
-        access,
-        allowed_tools: allowed_tools(access, &capabilities),
-    }
-}
-
-/// Reads a JSON value without panicking on test timeouts.
-pub async fn wait_until<F: Fn() -> bool>(condition: F, timeout: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        if condition() {
-            return true;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }

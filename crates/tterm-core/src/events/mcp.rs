@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use crate::mcp::{SessionWritePreview, ToolClass, WritePreview};
+use crate::mcp::{SessionWritePreview, SftpTransferPreview, ToolClass, WritePreview};
 
 /// How a `read_session` approval request will read the tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +69,8 @@ pub struct McpApprovalRequest {
     pub write_preview: Option<WritePreview>,
     /// An optional session-write preview shown only in the dialog.
     pub session_preview: Option<SessionWritePreview>,
+    /// An optional SFTP transfer preview shown only in the dialog.
+    pub transfer_preview: Option<SftpTransferPreview>,
     /// The resolved `read_session` tab and options shown only in the dialog.
     pub session_read_preview: Option<SessionReadPreview>,
 }

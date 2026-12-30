@@ -4,7 +4,8 @@ use tterm_core::config::mcp_file::McpLimits;
 use tterm_core::mcp::{ALL_TOOL_NAMES, CapabilityToggles, McpAccessLevel, UI_HANDOFF_TOOL_NAMES};
 
 use crate::backend::Authorization;
-use crate::backend::fake::{FakeBackend, test_host, wait_until};
+use crate::backend::fake::FakeBackend;
+use crate::backend::fake::support::{test_host, wait_until};
 use crate::protocol::PROTOCOL_VERSION_MODERN;
 use crate::test_support::{TestConnection, call_request, initialize_request, modern_meta};
 
@@ -488,6 +489,8 @@ async fn tools_list_hides_write_tools_for_read_only_hosts_and_when_sftp_is_off()
         "sftp_mkdir",
         "sftp_remove",
         "sftp_rename",
+        "sftp_download",
+        "sftp_upload",
         "start_tunnel",
         "stop_tunnel",
     ] {
@@ -514,6 +517,8 @@ async fn tools_list_hides_write_tools_for_read_only_hosts_and_when_sftp_is_off()
         "sftp_mkdir",
         "sftp_remove",
         "sftp_rename",
+        "sftp_download",
+        "sftp_upload",
     ] {
         assert!(!names.iter().any(|name| name == hidden), "{hidden} leaked");
     }
@@ -621,6 +626,65 @@ async fn tools_list_includes_ui_handoff_and_hides_it_when_off_or_no_host_is_visi
     let names = tool_names(&list);
     for tool in UI_HANDOFF_TOOL_NAMES {
         assert!(!names.iter().any(|name| name == tool), "{tool} leaked");
+    }
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn tools_list_hides_local_transfers_without_allowed_paths_or_write_access() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake.clone(), McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    for tool in ["sftp_download", "sftp_upload"] {
+        assert!(names.iter().any(|name| name == tool), "{tool} missing");
+    }
+    conn.finish().await.expect("server finishes cleanly");
+
+    let fake = basic_fake();
+    fake.set_local_transfers_enabled(false);
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    for hidden in ["sftp_download", "sftp_upload"] {
+        assert!(!names.iter().any(|name| name == hidden), "{hidden} leaked");
+    }
+    assert!(names.iter().any(|name| name == "sftp_write"));
+    conn.finish().await.expect("server finishes cleanly");
+
+    let fake = FakeBackend::new();
+    fake.add_host(test_host("host-1", "prod-web-1", McpAccessLevel::ReadOnly));
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    assert!(names.iter().any(|name| name == "sftp_read"));
+    for hidden in ["sftp_download", "sftp_upload"] {
+        assert!(!names.iter().any(|name| name == hidden), "{hidden} leaked");
+    }
+    conn.finish().await.expect("server finishes cleanly");
+
+    let fake = basic_fake();
+    fake.set_capabilities(CapabilityToggles {
+        sftp: false,
+        ..CapabilityToggles::default()
+    });
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    for hidden in ["sftp_download", "sftp_upload"] {
+        assert!(!names.iter().any(|name| name == hidden), "{hidden} leaked");
     }
     conn.finish().await.expect("server finishes cleanly");
 }

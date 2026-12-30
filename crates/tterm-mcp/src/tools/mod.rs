@@ -13,6 +13,7 @@ pub mod metrics;
 pub mod registry;
 pub mod sessions;
 pub mod sftp;
+pub mod sftp_transfer;
 pub mod sftp_write;
 pub mod snippets;
 pub mod tunnels;
@@ -26,13 +27,14 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tterm_core::mcp::audit::{AuditAuthorization, AuditRecordInput, AuditResult, output_sha256};
 use tterm_core::mcp::{
-    SessionWritePreview, TOOL_CANCEL_JOB, TOOL_CURRENT_CONTEXT, TOOL_FOCUS_SESSION, TOOL_GET_HOST,
-    TOOL_GET_JOB, TOOL_HOST_METRICS, TOOL_LIST_HOSTS, TOOL_LIST_SESSIONS, TOOL_LIST_SNIPPETS,
-    TOOL_LIST_TUNNELS, TOOL_OPEN_MONITOR, TOOL_OPEN_SESSION, TOOL_OPEN_SFTP_PATH,
-    TOOL_READ_SESSION, TOOL_RUN_COMMAND, TOOL_RUN_SNIPPET, TOOL_SEND_TO_SESSION, TOOL_SFTP_LIST,
-    TOOL_SFTP_MKDIR, TOOL_SFTP_READ, TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_SFTP_STAT,
-    TOOL_SFTP_WRITE, TOOL_STAGE_COMMAND, TOOL_START_JOB, TOOL_START_TUNNEL, TOOL_STOP_TUNNEL,
-    ToolClass, WritePreview,
+    SessionWritePreview, SftpTransferPreview, TOOL_CANCEL_JOB, TOOL_CURRENT_CONTEXT,
+    TOOL_FOCUS_SESSION, TOOL_GET_HOST, TOOL_GET_JOB, TOOL_HOST_METRICS, TOOL_LIST_HOSTS,
+    TOOL_LIST_SESSIONS, TOOL_LIST_SNIPPETS, TOOL_LIST_TUNNELS, TOOL_OPEN_MONITOR,
+    TOOL_OPEN_SESSION, TOOL_OPEN_SFTP_PATH, TOOL_READ_SESSION, TOOL_RUN_COMMAND, TOOL_RUN_SNIPPET,
+    TOOL_SEND_TO_SESSION, TOOL_SFTP_DOWNLOAD, TOOL_SFTP_LIST, TOOL_SFTP_MKDIR, TOOL_SFTP_READ,
+    TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_SFTP_STAT, TOOL_SFTP_UPLOAD, TOOL_SFTP_WRITE,
+    TOOL_STAGE_COMMAND, TOOL_START_JOB, TOOL_START_TUNNEL, TOOL_STOP_TUNNEL, ToolClass,
+    WritePreview,
 };
 
 use crate::backend::{
@@ -268,6 +270,13 @@ async fn call_tool(
         TOOL_SFTP_RENAME => {
             sftp_write::call_sftp_rename(backend, connection, &arguments, cancel, capture).await
         }
+        TOOL_SFTP_DOWNLOAD => {
+            sftp_transfer::call_sftp_download(backend, connection, &arguments, cancel, capture)
+                .await
+        }
+        TOOL_SFTP_UPLOAD => {
+            sftp_transfer::call_sftp_upload(backend, connection, &arguments, cancel, capture).await
+        }
         TOOL_HOST_METRICS => {
             metrics::call_host_metrics(backend, connection, &arguments, cancel, capture).await
         }
@@ -492,6 +501,7 @@ pub(crate) struct AuthorizeRequest<'a> {
     pub arguments: &'a Map<String, Value>,
     pub write_preview: Option<&'a WritePreview>,
     pub session_preview: Option<&'a SessionWritePreview>,
+    pub transfer_preview: Option<&'a SftpTransferPreview>,
 }
 
 /// Asks the backend to authorize one tool call and converts its answer.
@@ -513,6 +523,7 @@ pub(crate) async fn authorize(
             arguments,
             write_preview: None,
             session_preview: None,
+            transfer_preview: None,
         },
         cancel,
         capture,
@@ -544,6 +555,7 @@ pub(crate) async fn authorize_request(
         connection: connection.clone(),
         write_preview: request.write_preview.cloned(),
         session_preview: request.session_preview.cloned(),
+        transfer_preview: request.transfer_preview.cloned(),
         call_id: capture.call_id,
     };
     let decision = match backend.authorize(&call, cancel).await {

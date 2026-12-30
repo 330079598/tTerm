@@ -200,6 +200,7 @@ fn exec_call() -> ToolCallContext {
         },
         write_preview: None,
         session_preview: None,
+        transfer_preview: None,
         call_id: None,
     }
 }

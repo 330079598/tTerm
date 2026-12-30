@@ -202,5 +202,6 @@ pub(crate) fn tools_context(catalog: &Catalog, connection: &ConnectionInfo) -> T
     ToolsContext {
         capabilities,
         allowed_host_tools,
+        local_transfers_enabled: !catalog.settings.allowed_local_paths.is_empty(),
     }
 }

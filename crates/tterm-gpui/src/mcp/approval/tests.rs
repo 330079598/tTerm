@@ -9,7 +9,8 @@ use tterm_core::events::mcp::{McpApprovalRequest, SessionReadMode, SessionReadPr
 use tterm_core::events::recording::RecordingEventSink;
 use tterm_core::i18n::language::Language;
 use tterm_core::mcp::{
-    McpAccessLevel, SessionWritePreview, TemporaryGrant, ToolClass, WritePreview,
+    McpAccessLevel, SessionWritePreview, SftpTransferDirection, SftpTransferPreview,
+    TOOL_SFTP_DOWNLOAD, TOOL_SFTP_UPLOAD, TemporaryGrant, ToolClass, WritePreview,
 };
 use tterm_core::profiles::launch::{McpHostRecord, SavedSshProfileSummary};
 use tterm_core::profiles::types::ProfileGroup;
@@ -23,6 +24,7 @@ use super::escape::visible_text;
 use super::model::action_summary;
 use super::queue::{MAX_PENDING_APPROVALS, PendingApprovalQueue};
 use super::session::argument_rows as read_argument_rows;
+use super::transfer_preview::{transfer_rows, transfer_status};
 use super::tunnel::argument_rows;
 use super::write_preview::{MAX_CONTENT_PREVIEW_BYTES, MAX_CONTENT_PREVIEW_LINES, bound_content};
 
@@ -95,6 +97,7 @@ fn call(tool_name: &str, tool_class: ToolClass, host_id: Option<&str>) -> ToolCa
         connection: ConnectionInfo::default(),
         write_preview: None,
         session_preview: None,
+        transfer_preview: None,
         call_id: None,
     }
 }
@@ -365,6 +368,7 @@ fn tunnel_approval_prompt(tool_name: &str) -> McpApprovalRequest {
         reason: "Modifying files or state requires approval.".to_string(),
         write_preview: None,
         session_preview: None,
+        transfer_preview: None,
         session_read_preview: None,
     }
 }
@@ -468,6 +472,7 @@ fn session_write_always_confirms_even_when_fully_trusted_and_carries_the_tail_pr
                 .to_string(),
         write_preview: None,
         session_preview: Some(preview),
+        transfer_preview: None,
         session_read_preview: None,
     };
     assert_eq!(
@@ -506,6 +511,117 @@ fn sftp_action_summaries_are_distinct_and_keep_write_unchanged() {
     assert_ne!(actions[0], actions[1]);
     assert_ne!(actions[1], actions[2]);
     assert_ne!(actions[0], actions[2]);
+}
+
+fn transfer_preview(
+    direction: SftpTransferDirection,
+    destination_exists: bool,
+) -> SftpTransferPreview {
+    SftpTransferPreview {
+        direction,
+        remote_path: "/srv/app/archive.tar".to_string(),
+        local_path: "/Users/demo/Downloads/archive.tar".to_string(),
+        size_bytes: 2048,
+        destination_exists,
+        overwrite: destination_exists,
+    }
+}
+
+#[test]
+fn sftp_transfer_actions_and_previews_show_paths_and_overwrite_status() {
+    let locale = Locale::new(Language::En);
+    let cases = [
+        (
+            TOOL_SFTP_DOWNLOAD,
+            SftpTransferDirection::Download,
+            false,
+            "Download a file from prod-web",
+            "Creates a new local file",
+            false,
+        ),
+        (
+            TOOL_SFTP_DOWNLOAD,
+            SftpTransferDirection::Download,
+            true,
+            "Download a file from prod-web",
+            "Overwrites an existing local file",
+            true,
+        ),
+        (
+            TOOL_SFTP_UPLOAD,
+            SftpTransferDirection::Upload,
+            false,
+            "Upload a file to prod-web",
+            "Creates a new remote file",
+            false,
+        ),
+        (
+            TOOL_SFTP_UPLOAD,
+            SftpTransferDirection::Upload,
+            true,
+            "Upload a file to prod-web",
+            "Overwrites an existing remote file",
+            true,
+        ),
+    ];
+    for (tool, direction, destination_exists, expected_action, expected_status, overwrite) in cases
+    {
+        let mut prompt = tunnel_approval_prompt(tool);
+        prompt.arguments = serde_json::json!({
+            "host": "prod-web",
+            "remote_path": "/srv/app/archive.tar",
+            "local_path": "/Users/demo/Downloads/archive.tar",
+            "overwrite": overwrite
+        });
+        prompt.transfer_preview = Some(transfer_preview(direction, destination_exists));
+        assert_eq!(action_summary(&locale, &prompt), expected_action, "{tool}");
+        let preview = prompt
+            .transfer_preview
+            .as_ref()
+            .expect("transfer preview present");
+        let rows = transfer_rows(&locale, preview);
+        let joined = rows
+            .iter()
+            .map(|(label, value)| format!("{label}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for expected in [
+            "Remote path: /srv/app/archive.tar",
+            "Local path: /Users/demo/Downloads/archive.tar",
+            "Content size: 2048 bytes",
+        ] {
+            assert!(
+                joined.contains(expected),
+                "{expected} missing from {joined}"
+            );
+        }
+        let status = transfer_status(&locale, preview);
+        assert_eq!(status.label, expected_status, "{tool}");
+        assert_eq!(status.overwrite, overwrite, "{tool}");
+    }
+}
+
+#[test]
+fn sftp_transfer_preview_escapes_control_characters_in_paths() {
+    let locale = Locale::new(Language::En);
+    let preview = SftpTransferPreview {
+        direction: SftpTransferDirection::Download,
+        remote_path: "/srv/\u{001b}[31mapp".to_string(),
+        local_path: "/tmp/\u{202e}archive\r".to_string(),
+        size_bytes: 12,
+        destination_exists: false,
+        overwrite: false,
+    };
+    let rows = transfer_rows(&locale, &preview);
+    let joined = rows
+        .iter()
+        .map(|(_, value)| value.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("/srv/\\x1b[31mapp"), "{joined}");
+    assert!(joined.contains("/tmp/\\u{202e}archive\\r"), "{joined}");
+    assert!(!joined.contains('\u{001b}'), "{joined}");
+    assert!(!joined.contains('\u{202e}'), "{joined}");
 }
 
 #[test]

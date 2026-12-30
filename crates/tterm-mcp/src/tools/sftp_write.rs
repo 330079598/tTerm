@@ -310,6 +310,7 @@ pub(crate) async fn call_sftp_write(
             arguments,
             write_preview: Some(&preview),
             session_preview: None,
+            transfer_preview: None,
         },
         &cancel,
         capture,

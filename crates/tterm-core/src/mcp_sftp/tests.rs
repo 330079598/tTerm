@@ -454,3 +454,369 @@ mod write_ops {
         );
     }
 }
+
+mod transfer_ops {
+    use super::super::transfer::{
+        MAX_TRANSFER_BYTES, SftpTransferRequest, check_size_limit, download, prepare_download,
+        prepare_upload, upload,
+    };
+    use super::super::write::NEW_FILE_MODE;
+    use crate::sftp::internal::transfer::test_server::{ServerOptions, TestServer};
+    use sha2::{Digest, Sha256};
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::watch;
+
+    fn request(
+        server: &TestServer,
+        remote_path: &str,
+        local_path: &str,
+        overwrite: bool,
+    ) -> SftpTransferRequest {
+        SftpTransferRequest {
+            host_id: "host-1".to_string(),
+            remote_path: remote_path.to_string(),
+            local_path: local_path.to_string(),
+            overwrite,
+            allowed_local_paths: vec![server.local_dir().to_string_lossy().into_owned()],
+        }
+    }
+
+    fn uncancelled() -> watch::Receiver<bool> {
+        let (_tx, rx) = watch::channel(false);
+        rx
+    }
+
+    fn cancelled() -> watch::Receiver<bool> {
+        let (_tx, rx) = watch::channel(true);
+        rx
+    }
+
+    fn local_path(server: &TestServer, name: &str) -> String {
+        server.local_dir().join(name).to_string_lossy().into_owned()
+    }
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        let digest = Sha256::digest(bytes);
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn assert_symlink_error(error: &str) {
+        let lower = error.to_lowercase();
+        assert!(
+            lower.contains("symlink") || lower.contains("symbolic"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn download_streams_a_binary_file_and_matches_sha256() {
+        let server = TestServer::start(ServerOptions::default()).await;
+        let content: Vec<u8> = (0..150_000u32).map(|index| (index % 256) as u8).collect();
+        std::fs::write(server.root().join("blob.bin"), &content).expect("write remote");
+        let sftp = server.sftp_session().await;
+        let local = local_path(&server, "blob.bin");
+        let req = request(&server, "/blob.bin", &local, false);
+        let mut cancel = uncancelled();
+
+        let prepared = prepare_download(&sftp, &req, &mut cancel)
+            .await
+            .expect("prepare download");
+        assert_eq!(prepared.remote_path, "/blob.bin");
+        assert_eq!(prepared.local_path, local);
+        assert_eq!(prepared.size_bytes, content.len() as u64);
+        assert!(!prepared.local_exists);
+
+        let outcome = download(&sftp, &req, &mut cancel).await.expect("download");
+        assert_eq!(outcome.remote_path, "/blob.bin");
+        assert_eq!(outcome.local_path, local);
+        assert_eq!(outcome.bytes_transferred, content.len() as u64);
+        assert_eq!(outcome.sha256, sha256_hex(&content));
+        assert!(!outcome.overwritten);
+        assert_eq!(std::fs::read(&local).expect("read local"), content);
+    }
+
+    #[tokio::test]
+    async fn download_respects_overwrite_for_an_existing_local_file() {
+        let server = TestServer::start(ServerOptions::default()).await;
+        std::fs::write(server.root().join("remote.txt"), "replacement\n").expect("remote");
+        let local = local_path(&server, "existing.txt");
+        std::fs::write(&local, "original\n").expect("write local");
+        let sftp = server.sftp_session().await;
+        let mut cancel = uncancelled();
+
+        let req = request(&server, "/remote.txt", &local, false);
+        let error = download(&sftp, &req, &mut cancel)
+            .await
+            .expect_err("existing local file must fail");
+        let lower = error.to_lowercase();
+        assert!(
+            lower.contains("overwrite") || lower.contains("exists"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&local).expect("read local"),
+            "original\n"
+        );
+
+        let overwrite_req = request(&server, "/remote.txt", &local, true);
+        let mut cancel = uncancelled();
+        let prepared = prepare_download(&sftp, &overwrite_req, &mut cancel)
+            .await
+            .expect("prepare overwrite");
+        assert!(prepared.local_exists);
+        let outcome = download(&sftp, &overwrite_req, &mut cancel)
+            .await
+            .expect("overwrite download");
+        assert!(outcome.overwritten);
+        assert_eq!(
+            std::fs::read_to_string(&local).expect("read local"),
+            "replacement\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn download_refuses_directories_and_unlisted_local_paths() {
+        let server = TestServer::start(ServerOptions::default()).await;
+        std::fs::create_dir(server.root().join("folder")).expect("dir");
+        std::fs::write(server.root().join("file.txt"), "data\n").expect("remote file");
+        let sftp = server.sftp_session().await;
+        let mut cancel = uncancelled();
+
+        let dir_req = request(
+            &server,
+            "/folder",
+            &local_path(&server, "out-dir.txt"),
+            false,
+        );
+        let error = prepare_download(&sftp, &dir_req, &mut cancel)
+            .await
+            .expect_err("remote directory must fail");
+        assert!(error.contains("directory"), "{error}");
+
+        let outside = server.root().join("escape.txt");
+        let outside_string = outside.to_string_lossy().into_owned();
+        let outside_req = request(&server, "/file.txt", &outside_string, false);
+        let error = prepare_download(&sftp, &outside_req, &mut cancel)
+            .await
+            .expect_err("unlisted local path must fail");
+        assert!(error.contains("allowed"), "{error}");
+        assert!(!outside.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn download_refuses_a_remote_symlink_without_touching_its_target() {
+        use std::os::unix::fs::symlink;
+        let server = TestServer::start(ServerOptions::default()).await;
+        std::fs::write(server.root().join("target.txt"), "target\n").expect("target");
+        symlink("target.txt", server.root().join("link.txt")).expect("symlink");
+        let sftp = server.sftp_session().await;
+        let local = local_path(&server, "downloaded.txt");
+        let req = request(&server, "/link.txt", &local, false);
+        let mut cancel = uncancelled();
+
+        let error = prepare_download(&sftp, &req, &mut cancel)
+            .await
+            .expect_err("remote symlink must fail");
+        assert_symlink_error(&error);
+        let error = download(&sftp, &req, &mut cancel)
+            .await
+            .expect_err("remote symlink download must fail");
+        assert_symlink_error(&error);
+        assert!(!std::path::Path::new(&local).exists());
+        assert_eq!(
+            std::fs::read_to_string(server.root().join("target.txt")).expect("target"),
+            "target\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn upload_creates_a_new_file_and_overwrites_preserving_mode() {
+        let opens = Arc::new(Mutex::new(Vec::new()));
+        let server = TestServer::start(ServerOptions {
+            recorded_open_modes: Some(Arc::clone(&opens)),
+            ..ServerOptions::default()
+        })
+        .await;
+        let local = server.local_dir().join("payload.bin");
+        let content: Vec<u8> = (0..150_000u32).map(|index| (index % 256) as u8).collect();
+        std::fs::write(&local, &content).expect("write local");
+        let local_string = local.to_string_lossy().into_owned();
+        let sftp = server.sftp_session().await;
+        let mut cancel = uncancelled();
+
+        let req = request(&server, "/payload.bin", &local_string, false);
+        let prepared = prepare_upload(&sftp, &req, &mut cancel)
+            .await
+            .expect("prepare upload");
+        assert_eq!(prepared.remote_path, "/payload.bin");
+        assert_eq!(prepared.size_bytes, content.len() as u64);
+        assert!(!prepared.remote_exists);
+
+        let outcome = upload(&sftp, &req, &mut cancel).await.expect("upload");
+        assert!(!outcome.overwritten);
+        assert_eq!(outcome.bytes_transferred, content.len() as u64);
+        assert_eq!(outcome.sha256, sha256_hex(&content));
+        assert!(outcome.modified_at.is_some());
+        let remote = server.root().join("payload.bin");
+        assert_eq!(std::fs::read(&remote).expect("read remote"), content);
+        {
+            let modes = opens.lock().expect("opens");
+            assert!(
+                modes
+                    .iter()
+                    .any(|(path, mode)| { path == "/payload.bin" && *mode == Some(NEW_FILE_MODE) })
+            );
+        }
+
+        let mut cancel = uncancelled();
+        let error = prepare_upload(&sftp, &req, &mut cancel)
+            .await
+            .expect_err("existing remote file must fail");
+        assert!(error.contains("already exists"), "{error}");
+        assert!(error.contains("overwrite"), "{error}");
+        let error = upload(&sftp, &req, &mut cancel)
+            .await
+            .expect_err("existing remote upload must fail");
+        assert!(error.contains("already exists"), "{error}");
+
+        let replacement = b"replacement\n";
+        std::fs::write(&local, replacement).expect("rewrite local");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&remote, std::fs::Permissions::from_mode(0o600))
+                .expect("set mode");
+        }
+        let overwrite_req = request(&server, "/payload.bin", &local_string, true);
+        let mut cancel = uncancelled();
+        let prepared = prepare_upload(&sftp, &overwrite_req, &mut cancel)
+            .await
+            .expect("prepare overwrite");
+        assert!(prepared.remote_exists);
+        let outcome = upload(&sftp, &overwrite_req, &mut cancel)
+            .await
+            .expect("overwrite upload");
+        assert!(outcome.overwritten);
+        assert_eq!(std::fs::read(&remote).expect("read remote"), replacement);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&remote)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn upload_refuses_local_and_remote_symlinks() {
+        use std::os::unix::fs::symlink;
+        let server = TestServer::start(ServerOptions::default()).await;
+        let real = server.local_dir().join("real.txt");
+        std::fs::write(&real, "real\n").expect("local file");
+        let local_link = server.local_dir().join("link.txt");
+        symlink("real.txt", &local_link).expect("local symlink");
+        let sftp = server.sftp_session().await;
+        let mut cancel = uncancelled();
+
+        let local_link_string = local_link.to_string_lossy().into_owned();
+        let req = request(&server, "/uploaded.txt", &local_link_string, false);
+        let error = prepare_upload(&sftp, &req, &mut cancel)
+            .await
+            .expect_err("local symlink must fail");
+        assert_symlink_error(&error);
+        assert!(!server.root().join("uploaded.txt").exists());
+
+        std::fs::write(server.root().join("target.txt"), "target\n").expect("target");
+        symlink("target.txt", server.root().join("remote-link.txt")).expect("remote symlink");
+        let real_string = real.to_string_lossy().into_owned();
+        let req = request(&server, "/remote-link.txt", &real_string, true);
+        let error = prepare_upload(&sftp, &req, &mut cancel)
+            .await
+            .expect_err("remote symlink must fail");
+        assert_symlink_error(&error);
+        let error = upload(&sftp, &req, &mut cancel)
+            .await
+            .expect_err("remote symlink upload must fail");
+        assert_symlink_error(&error);
+        assert_eq!(
+            std::fs::read_to_string(server.root().join("target.txt")).expect("target"),
+            "target\n"
+        );
+    }
+
+    #[test]
+    fn transfer_size_limit_is_fifty_mebibytes() {
+        assert_eq!(MAX_TRANSFER_BYTES, 50 * 1024 * 1024);
+        assert!(check_size_limit("/ok.bin", MAX_TRANSFER_BYTES).is_ok());
+        let error = check_size_limit("/huge.bin", MAX_TRANSFER_BYTES + 1)
+            .expect_err("oversized transfer must fail");
+        assert!(error.contains("/huge.bin"), "{error}");
+        assert!(error.contains("above the"), "{error}");
+        assert!(error.contains("limit"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn cancelled_transfers_do_nothing() {
+        let server = TestServer::start(ServerOptions::default()).await;
+        std::fs::write(server.root().join("remote.txt"), "remote\n").expect("remote");
+        let local_source = server.local_dir().join("source.txt");
+        std::fs::write(&local_source, "source\n").expect("local source");
+        let sftp = server.sftp_session().await;
+        let mut cancel = cancelled();
+
+        let dl_target = local_path(&server, "downloaded.txt");
+        let dl_req = request(&server, "/remote.txt", &dl_target, false);
+        let error = prepare_download(&sftp, &dl_req, &mut cancel)
+            .await
+            .expect_err("cancelled prepare download");
+        assert!(error.contains("cancelled"), "{error}");
+        let error = download(&sftp, &dl_req, &mut cancel)
+            .await
+            .expect_err("cancelled download");
+        assert!(error.contains("cancelled"), "{error}");
+        assert!(!std::path::Path::new(&dl_target).exists());
+
+        let source_string = local_source.to_string_lossy().into_owned();
+        let ul_req = request(&server, "/uploaded.txt", &source_string, false);
+        let error = prepare_upload(&sftp, &ul_req, &mut cancel)
+            .await
+            .expect_err("cancelled prepare upload");
+        assert!(error.contains("cancelled"), "{error}");
+        let error = upload(&sftp, &ul_req, &mut cancel)
+            .await
+            .expect_err("cancelled upload");
+        assert!(error.contains("cancelled"), "{error}");
+        assert!(!server.root().join("uploaded.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn transfers_refuse_dangerous_remote_paths() {
+        let server = TestServer::start(ServerOptions::default()).await;
+        let local = local_path(&server, "local.txt");
+        std::fs::write(&local, "local\n").expect("write local");
+        let sftp = server.sftp_session().await;
+        for path in ["/", "..", ""] {
+            let req = request(&server, path, &local, true);
+            let mut cancel = uncancelled();
+            let error = prepare_download(&sftp, &req, &mut cancel)
+                .await
+                .expect_err("dangerous download path");
+            assert!(
+                error.contains("dangerous") || error.contains("required"),
+                "{path}: {error}"
+            );
+            let error = prepare_upload(&sftp, &req, &mut cancel)
+                .await
+                .expect_err("dangerous upload path");
+            assert!(
+                error.contains("dangerous") || error.contains("required"),
+                "{path}: {error}"
+            );
+        }
+    }
+}

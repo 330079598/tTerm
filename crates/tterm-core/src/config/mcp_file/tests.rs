@@ -41,6 +41,7 @@ fn missing_files_load_the_safe_defaults() {
     assert_eq!(settings.audit.retention_days, 30);
     assert_eq!(settings.audit.store_output_prefix_bytes, 0);
     assert!(settings.mcp_enabled_snippets.is_empty());
+    assert!(settings.allowed_local_paths.is_empty());
 
     let grants = load_mcp_grants_in(dir.path()).expect("default grants");
     assert_eq!(grants, McpGrants::default());
@@ -49,6 +50,17 @@ fn missing_files_load_the_safe_defaults() {
     assert!(grants.protected_groups.is_empty());
     assert!(grants.protected_hosts.is_empty());
     assert!(grants.sudo_hosts.is_empty());
+}
+
+#[test]
+fn old_settings_without_allowed_local_paths_load_with_none_allowed() {
+    let dir = temp_dir();
+    let path = mcp_settings_path(dir.path());
+    fs::write(&path, r#"{"enabled":true}"#).expect("write old settings");
+
+    let loaded = load_mcp_settings_in(dir.path()).expect("legacy settings load");
+    assert!(loaded.enabled);
+    assert!(loaded.allowed_local_paths.is_empty());
 }
 
 #[test]
@@ -89,6 +101,7 @@ fn settings_round_trip_and_write_camel_case_fields() {
             store_output_prefix_bytes: 512,
         },
         mcp_enabled_snippets: vec!["cmd-1".to_string(), "cmd-2".to_string()],
+        allowed_local_paths: vec!["/tmp/downloads".to_string(), "/tmp/uploads".to_string()],
     };
 
     save_mcp_settings_in(dir.path(), &settings).expect("save settings");
@@ -111,10 +124,15 @@ fn settings_round_trip_and_write_camel_case_fields() {
         "limits",
         "audit",
         "mcpEnabledSnippets",
+        "allowedLocalPaths",
     ] {
         assert!(raw.get(key).is_some(), "missing field {key}");
     }
     assert_eq!(raw["mcpEnabledSnippets"], json!(["cmd-1", "cmd-2"]));
+    assert_eq!(
+        raw["allowedLocalPaths"],
+        json!(["/tmp/downloads", "/tmp/uploads"])
+    );
     assert_eq!(raw["riskAcknowledged"], json!(true));
     assert_eq!(raw["defaultAccess"], "readOnly");
     assert_eq!(raw["accessCeiling"], "fullyTrusted");

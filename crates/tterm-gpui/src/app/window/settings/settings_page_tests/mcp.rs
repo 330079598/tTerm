@@ -641,6 +641,9 @@ fn an_open_mcp_page_refreshes_after_an_external_disconnect_all(cx: &mut TestAppC
     harness.visual.update(|window, _| window.remove_window());
 }
 
+#[path = "mcp_local_paths_tests.rs"]
+mod local_paths_tests;
+
 #[gpui_kit::test]
 fn a_saved_enabled_switch_survives_ticks_when_the_host_was_never_started(cx: &mut TestAppContext) {
     crate::app::window::connections::saved_connections_tests::ensure_storage();

@@ -52,6 +52,22 @@ pub(crate) const EXPOSE_ADDRESSES_SWITCH_ID: &str = "settings-mcp-expose-address
 pub(crate) const APPROVAL_TIMEOUT_ROW_ID: &str = "settings-mcp-approval-timeout-row";
 pub(crate) const APPROVAL_TIMEOUT_INPUT_ID: &str = "settings-mcp-approval-timeout";
 
+pub(crate) const LOCAL_PATHS_SECTION_ID: &str = "settings-mcp-local-paths";
+pub(crate) const LOCAL_PATHS_ADD_ID: &str = "settings-mcp-local-paths-add";
+pub(crate) const LOCAL_PATHS_EMPTY_ID: &str = "settings-mcp-local-paths-empty";
+pub(crate) const LOCAL_PATH_ROW_PREFIX: &str = "settings-mcp-local-path-row-";
+pub(crate) const LOCAL_PATH_REMOVE_PREFIX: &str = "settings-mcp-local-path-remove-";
+
+/// The selector of the allowed local directory row at `index`.
+pub(crate) fn local_path_row_id(index: usize) -> String {
+    format!("{LOCAL_PATH_ROW_PREFIX}{index}")
+}
+
+/// The selector of the remove button for the allowed local directory at `index`.
+pub(crate) fn local_path_remove_id(index: usize) -> String {
+    format!("{LOCAL_PATH_REMOVE_PREFIX}{index}")
+}
+
 pub(crate) const GRANTS_SECTION_ID: &str = "settings-mcp-grants";
 pub(crate) const GROUPS_LIST_ID: &str = "settings-mcp-groups";
 pub(crate) const HOSTS_LIST_ID: &str = "settings-mcp-hosts";

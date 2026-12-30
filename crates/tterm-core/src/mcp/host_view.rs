@@ -10,9 +10,9 @@ use super::{
     CapabilityToggles, ClientNarrowing, HostGrant, McpAccessLevel, TOOL_CANCEL_JOB,
     TOOL_FOCUS_SESSION, TOOL_GET_HOST, TOOL_GET_JOB, TOOL_HOST_METRICS, TOOL_OPEN_MONITOR,
     TOOL_OPEN_SESSION, TOOL_OPEN_SFTP_PATH, TOOL_READ_SESSION, TOOL_RUN_COMMAND, TOOL_RUN_SNIPPET,
-    TOOL_SEND_TO_SESSION, TOOL_SFTP_LIST, TOOL_SFTP_MKDIR, TOOL_SFTP_READ, TOOL_SFTP_REMOVE,
-    TOOL_SFTP_RENAME, TOOL_SFTP_STAT, TOOL_SFTP_WRITE, TOOL_STAGE_COMMAND, TOOL_START_JOB,
-    TOOL_START_TUNNEL, TOOL_STOP_TUNNEL, ToolClass,
+    TOOL_SEND_TO_SESSION, TOOL_SFTP_DOWNLOAD, TOOL_SFTP_LIST, TOOL_SFTP_MKDIR, TOOL_SFTP_READ,
+    TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_SFTP_STAT, TOOL_SFTP_UPLOAD, TOOL_SFTP_WRITE,
+    TOOL_STAGE_COMMAND, TOOL_START_JOB, TOOL_START_TUNNEL, TOOL_STOP_TUNNEL, ToolClass,
 };
 use crate::profiles::launch::SavedSshProfileSummary;
 use serde::{Deserialize, Serialize};
@@ -81,7 +81,7 @@ impl Default for HostViewOptions {
     }
 }
 
-const HOST_TOOLS: [(&str, ToolClass); 23] = [
+const HOST_TOOLS: [(&str, ToolClass); 25] = [
     (TOOL_RUN_COMMAND, ToolClass::Exec),
     (TOOL_RUN_SNIPPET, ToolClass::Exec),
     (TOOL_START_JOB, ToolClass::Exec),
@@ -96,6 +96,8 @@ const HOST_TOOLS: [(&str, ToolClass); 23] = [
     (TOOL_SFTP_MKDIR, ToolClass::Write),
     (TOOL_SFTP_REMOVE, ToolClass::Write),
     (TOOL_SFTP_RENAME, ToolClass::Write),
+    (TOOL_SFTP_DOWNLOAD, ToolClass::Write),
+    (TOOL_SFTP_UPLOAD, ToolClass::Write),
     (TOOL_START_TUNNEL, ToolClass::Write),
     (TOOL_STOP_TUNNEL, ToolClass::Write),
     (TOOL_HOST_METRICS, ToolClass::Read),

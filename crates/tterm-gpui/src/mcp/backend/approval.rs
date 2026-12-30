@@ -57,6 +57,7 @@ pub(super) fn approval_request(
         reason: spec.reason.clone(),
         write_preview: spec.write_preview.clone(),
         session_preview: spec.session_preview.clone(),
+        transfer_preview: spec.transfer_preview.clone(),
         session_read_preview,
     }
 }

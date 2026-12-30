@@ -426,6 +426,7 @@ pub(crate) async fn call_send_to_session(
             arguments,
             write_preview: None,
             session_preview: Some(&preview),
+            transfer_preview: None,
         },
         cancel,
         capture,

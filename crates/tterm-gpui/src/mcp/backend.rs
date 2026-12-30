@@ -6,6 +6,7 @@ mod jobs;
 mod session_read;
 mod session_write;
 mod snippets;
+mod transfer;
 mod tunnels;
 mod write;
 
@@ -58,6 +59,10 @@ use tterm_mcp::tools::sftp::{
     SftpListRequest, SftpListResult, SftpReadRequest, SftpReadResult, SftpStatRequest,
     SftpStatResult,
 };
+use tterm_mcp::tools::sftp_transfer::{
+    SftpDownloadPrepareResult, SftpDownloadRequest, SftpDownloadResult, SftpUploadPrepareResult,
+    SftpUploadRequest, SftpUploadResult,
+};
 use tterm_mcp::tools::sftp_write::{
     SftpMkdirRequest, SftpMkdirResult, SftpPrepareWriteRequest, SftpPrepareWriteResult,
     SftpRemoveRequest, SftpRemoveResult, SftpRenameRequest, SftpRenameResult, SftpWriteRequest,
@@ -75,9 +80,7 @@ use super::catalog::{
 };
 use super::mapping::{map_metrics, map_sftp_list, map_sftp_read, map_sftp_stat, map_tunnels};
 use super::pump::PumpHandle;
-use super::sessions::{
-    filter_visible_sessions, read_snapshot_text, resolve_session, session_summaries, session_text,
-};
+use super::sessions::{filter_visible_sessions, session_summaries};
 
 const WINDOW_GONE_MESSAGE: &str = "The tTerm window is not open, so the user cannot approve this operation. Ask the user to open the application and try again.";
 const DENIED_MESSAGE: &str = "The user denied this operation in tTerm.";
@@ -350,7 +353,7 @@ impl McpBackend for GpuiMcpBackend {
                     Err(error) => return Ok(Authorization::Deny(error)),
                 };
                 Ok(self
-                    .request_approval(&catalog, &call, spec, session_read_preview, cancel)
+                    .request_approval(&catalog, &call, *spec, session_read_preview, cancel)
                     .await)
             }
         }
@@ -555,29 +558,7 @@ impl McpBackend for GpuiMcpBackend {
         request: ReadSessionRequest,
         connection: &ConnectionInfo,
     ) -> Result<SessionText, String> {
-        let catalog = self.load_catalog().await?;
-        let snapshots = self.pump.snapshot().await?;
-        let visible = filter_visible_sessions(snapshots, &catalog, connection);
-        let snapshot = resolve_session(&visible, connection, &request.session)?.clone();
-        let mode = request.mode;
-        let lines = request.lines;
-        let render_snapshot = snapshot.clone();
-        let render =
-            run_blocking(move || read_snapshot_text(&render_snapshot, mode, lines)).await?;
-        let secrets = self.secret_values().await;
-        let text = redact_text(&render.text, &secrets);
-        let result = session_text(&snapshot, render, text);
-        if let Err(error) = self
-            .services
-            .shared
-            .events
-            .emit(AppEvent::Mcp(McpEvent::SessionRead {
-                tab_id: snapshot.id.clone(),
-            }))
-        {
-            eprintln!("tterm-gpui: failed to report an MCP tab read: {error}");
-        }
-        Ok(result)
+        self.read_session_call(request, connection).await
     }
 
     async fn sftp_list(
@@ -652,6 +633,43 @@ impl McpBackend for GpuiMcpBackend {
         _connection: &ConnectionInfo,
     ) -> Result<SftpWriteResult, String> {
         self.commit_sftp_write(request, cancel).await
+    }
+
+    async fn sftp_prepare_download(
+        &self,
+        request: SftpDownloadRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SftpDownloadPrepareResult, String> {
+        self.prepare_sftp_download(request, cancel, connection)
+            .await
+    }
+
+    async fn sftp_download(
+        &self,
+        request: SftpDownloadRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SftpDownloadResult, String> {
+        self.commit_sftp_download(request, cancel, connection).await
+    }
+
+    async fn sftp_prepare_upload(
+        &self,
+        request: SftpUploadRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SftpUploadPrepareResult, String> {
+        self.prepare_sftp_upload(request, cancel, connection).await
+    }
+
+    async fn sftp_upload(
+        &self,
+        request: SftpUploadRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SftpUploadResult, String> {
+        self.commit_sftp_upload(request, cancel, connection).await
     }
 
     async fn sftp_mkdir(

@@ -107,7 +107,7 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
             if has_active_temporary_grant(input) {
                 PolicyDecision::Allow
             } else {
-                PolicyDecision::Confirm(ConfirmSpec {
+                PolicyDecision::Confirm(Box::new(ConfirmSpec {
                     tool_class: input.tool_class,
                     host_id: input.host_id.clone(),
                     protected: input.host_grant.protected,
@@ -115,7 +115,8 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
                     reason: confirm_reason(input.tool_class),
                     write_preview: None,
                     session_preview: None,
-                })
+                    transfer_preview: None,
+                }))
             }
         }
     }

@@ -9,6 +9,7 @@ mod session;
 mod state;
 #[cfg(test)]
 mod tests;
+mod transfer_preview;
 mod tunnel;
 mod write_preview;
 

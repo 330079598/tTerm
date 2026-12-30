@@ -12,7 +12,8 @@ use serde_json::{Map, Value};
 use std::sync::Arc;
 use tokio::sync::watch;
 use tterm_core::mcp::{
-    CapabilityToggles, ClientNarrowing, SessionWritePreview, ToolClass, WritePreview,
+    CapabilityToggles, ClientNarrowing, SessionWritePreview, SftpTransferPreview, ToolClass,
+    WritePreview,
 };
 use tterm_core::remote_exec::ExecRequest;
 use tterm_core::remote_exec::jobs::{JobPoll, JobPollRequest, JobSnapshot, JobStartRequest};
@@ -34,6 +35,10 @@ use crate::tools::sessions::{
 use crate::tools::sftp::{
     SftpListRequest, SftpListResult, SftpReadRequest, SftpReadResult, SftpStatRequest,
     SftpStatResult,
+};
+use crate::tools::sftp_transfer::{
+    SftpDownloadPrepareResult, SftpDownloadRequest, SftpDownloadResult, SftpUploadPrepareResult,
+    SftpUploadRequest, SftpUploadResult,
 };
 use crate::tools::sftp_write::{
     SftpMkdirRequest, SftpMkdirResult, SftpPrepareWriteRequest, SftpPrepareWriteResult,
@@ -93,6 +98,8 @@ pub struct ToolsContext {
     pub capabilities: CapabilityToggles,
     /// The union of tool names allowed by at least one currently visible host.
     pub allowed_host_tools: Vec<String>,
+    /// Whether at least one local directory is allowlisted for SFTP transfers.
+    pub local_transfers_enabled: bool,
 }
 
 /// The backend's decision for one tool call.
@@ -133,6 +140,8 @@ pub struct ToolCallContext {
     pub write_preview: Option<WritePreview>,
     /// An approval-only session-write preview that is never part of audited arguments.
     pub session_preview: Option<SessionWritePreview>,
+    /// An approval-only SFTP transfer preview that is never part of audited arguments.
+    pub transfer_preview: Option<SftpTransferPreview>,
     /// The runtime activity call id, when the call is tracked for the UI.
     pub call_id: Option<crate::endpoint::activity::CallId>,
 }
@@ -490,6 +499,46 @@ pub trait McpBackend: Send + Sync {
         cancel: CancelToken,
         connection: &ConnectionInfo,
     ) -> Result<SftpRenameResult, String>;
+
+    /// Inspects a download source and local destination before approval.
+    async fn sftp_prepare_download(
+        &self,
+        _request: SftpDownloadRequest,
+        _cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpDownloadPrepareResult, String> {
+        Err("SFTP downloads are not available in this backend.".to_string())
+    }
+
+    /// Downloads one remote file to an allowlisted local destination.
+    async fn sftp_download(
+        &self,
+        _request: SftpDownloadRequest,
+        _cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpDownloadResult, String> {
+        Err("SFTP downloads are not available in this backend.".to_string())
+    }
+
+    /// Inspects a local upload source and remote destination before approval.
+    async fn sftp_prepare_upload(
+        &self,
+        _request: SftpUploadRequest,
+        _cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpUploadPrepareResult, String> {
+        Err("SFTP uploads are not available in this backend.".to_string())
+    }
+
+    /// Uploads one local file to a remote destination.
+    async fn sftp_upload(
+        &self,
+        _request: SftpUploadRequest,
+        _cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SftpUploadResult, String> {
+        Err("SFTP uploads are not available in this backend.".to_string())
+    }
 
     /// Collects one metrics snapshot from a host.
     async fn host_metrics(

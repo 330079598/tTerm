@@ -8,8 +8,8 @@ use super::redact::{StreamRedactor, redact_text};
 use super::{
     CapabilityToggles, ClientNarrowing, HostGrant, McpAccessLevel, PolicyDecision, PolicyInput,
     SFTP_WRITE_TOOL_NAMES, TOOL_HOST_METRICS, TOOL_RUN_COMMAND, TOOL_SEND_TO_SESSION,
-    TOOL_SFTP_READ, TOOL_START_TUNNEL, TUNNEL_WRITE_TOOL_NAMES, TemporaryGrant, ToolClass,
-    UI_HANDOFF_TOOL_NAMES,
+    TOOL_SFTP_DOWNLOAD, TOOL_SFTP_READ, TOOL_SFTP_UPLOAD, TOOL_START_TUNNEL,
+    TUNNEL_WRITE_TOOL_NAMES, TemporaryGrant, ToolClass, UI_HANDOFF_TOOL_NAMES,
 };
 use crate::config::mcp_file::McpGrants;
 use crate::profiles::launch::SavedSshProfileSummary;
@@ -396,6 +396,12 @@ fn host_summary_exposes_only_listed_fields() {
             .iter()
             .any(|tool| tool == TOOL_SFTP_READ)
     );
+    for tool in [TOOL_SFTP_DOWNLOAD, TOOL_SFTP_UPLOAD] {
+        assert!(
+            summary.allowed_tools.iter().any(|allowed| allowed == tool),
+            "summary should advertise {tool}"
+        );
+    }
 
     let json = serde_json::to_string(&summary).expect("summary should serialize");
     assert!(json.contains("\"group_path\":\"prod/web\""));
@@ -802,6 +808,41 @@ fn write_tools_are_allowed_only_when_the_grant_permits_writes() {
         assert!(!tools.iter().any(|tool| tool == write_tool));
     }
     assert!(!tools.iter().any(|tool| tool == TOOL_SFTP_READ));
+}
+
+#[test]
+fn sftp_transfer_tools_are_write_tools_in_host_view_and_capability_toggles() {
+    let transfer_tools = [TOOL_SFTP_DOWNLOAD, TOOL_SFTP_UPLOAD];
+    let capabilities = CapabilityToggles::default();
+    for tool in transfer_tools {
+        assert!(capabilities.allows_tool(tool), "default permits {tool}");
+    }
+    let sftp_off = CapabilityToggles {
+        sftp: false,
+        ..CapabilityToggles::default()
+    };
+    for tool in transfer_tools {
+        assert!(!sftp_off.allows_tool(tool), "sftp off hides {tool}");
+    }
+    for level in [McpAccessLevel::Hidden, McpAccessLevel::ReadOnly] {
+        let tools = allowed_tools(level, &capabilities);
+        for tool in transfer_tools {
+            assert!(!tools.iter().any(|allowed| allowed == tool));
+        }
+    }
+    for level in [
+        McpAccessLevel::Confirm,
+        McpAccessLevel::Trusted,
+        McpAccessLevel::FullyTrusted,
+    ] {
+        let tools = allowed_tools(level, &capabilities);
+        for tool in transfer_tools {
+            assert!(
+                tools.iter().any(|allowed| allowed == tool),
+                "{level:?} should allow {tool}"
+            );
+        }
+    }
 }
 
 #[test]

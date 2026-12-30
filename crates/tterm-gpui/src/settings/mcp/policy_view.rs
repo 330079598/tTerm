@@ -141,7 +141,7 @@ pub(super) fn render(
         rows.push(row.into_any_element());
     }
     rows.push(timeout_row(page, typography, cx).into_any_element());
-    settings_section(
+    let section = settings_section(
         SettingsSectionSpec {
             id: POLICY_SECTION_ID,
             icon: Some(tterm_ui::components::icons::SHIELD),
@@ -151,7 +151,8 @@ pub(super) fn render(
             typography,
         },
         rows,
-    )
+    );
+    section.child(page.local_paths_section(window, cx))
 }
 
 struct LevelRow {

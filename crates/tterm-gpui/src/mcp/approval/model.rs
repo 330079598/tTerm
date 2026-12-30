@@ -4,7 +4,8 @@ use tterm_core::events::mcp::McpApprovalRequest;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::mcp::{
-    TOOL_SFTP_MKDIR, TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_START_TUNNEL, ToolClass,
+    TOOL_SFTP_DOWNLOAD, TOOL_SFTP_MKDIR, TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_SFTP_UPLOAD,
+    TOOL_START_TUNNEL, ToolClass,
 };
 
 use crate::locale::Locale;
@@ -42,13 +43,23 @@ pub(crate) fn action_summary(locale: &Locale, prompt: &McpApprovalRequest) -> St
         ];
         return translate(locale, TranslationRequest::new(key).arguments(&arguments));
     }
-    let arguments = [("target", ArgumentValue::Text(&target))];
     let key = match prompt.tool_name.as_str() {
         TOOL_SFTP_MKDIR => keys::mcp::APPROVAL_ACTION_MKDIR,
         TOOL_SFTP_REMOVE => keys::mcp::APPROVAL_ACTION_REMOVE,
         TOOL_SFTP_RENAME => keys::mcp::APPROVAL_ACTION_RENAME,
+        TOOL_SFTP_DOWNLOAD => keys::mcp::APPROVAL_ACTION_DOWNLOAD,
+        TOOL_SFTP_UPLOAD => keys::mcp::APPROVAL_ACTION_UPLOAD,
         _ => action_key(prompt.tool_class),
     };
+    let argument_name = if matches!(
+        prompt.tool_name.as_str(),
+        TOOL_SFTP_DOWNLOAD | TOOL_SFTP_UPLOAD
+    ) {
+        "host"
+    } else {
+        "target"
+    };
+    let arguments = [(argument_name, ArgumentValue::Text(&target))];
     translate(locale, TranslationRequest::new(key).arguments(&arguments))
 }
 

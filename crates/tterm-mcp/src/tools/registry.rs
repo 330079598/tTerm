@@ -4,13 +4,17 @@ use tterm_core::mcp::{
     TOOL_CANCEL_JOB, TOOL_CURRENT_CONTEXT, TOOL_FOCUS_SESSION, TOOL_GET_HOST, TOOL_GET_JOB,
     TOOL_HOST_METRICS, TOOL_LIST_HOSTS, TOOL_LIST_SESSIONS, TOOL_LIST_SNIPPETS, TOOL_LIST_TUNNELS,
     TOOL_OPEN_MONITOR, TOOL_OPEN_SESSION, TOOL_OPEN_SFTP_PATH, TOOL_READ_SESSION, TOOL_RUN_COMMAND,
-    TOOL_RUN_SNIPPET, TOOL_SEND_TO_SESSION, TOOL_SFTP_LIST, TOOL_SFTP_MKDIR, TOOL_SFTP_READ,
-    TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_SFTP_STAT, TOOL_SFTP_WRITE, TOOL_STAGE_COMMAND,
-    TOOL_START_JOB, TOOL_START_TUNNEL, TOOL_STOP_TUNNEL, ToolClass,
+    TOOL_RUN_SNIPPET, TOOL_SEND_TO_SESSION, TOOL_SFTP_DOWNLOAD, TOOL_SFTP_LIST, TOOL_SFTP_MKDIR,
+    TOOL_SFTP_READ, TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_SFTP_STAT, TOOL_SFTP_UPLOAD,
+    TOOL_SFTP_WRITE, TOOL_STAGE_COMMAND, TOOL_START_JOB, TOOL_START_TUNNEL, TOOL_STOP_TUNNEL,
+    ToolClass,
 };
 
 use super::ToolSpec;
-use super::{exec, handoff, hosts, jobs, metrics, sessions, sftp, sftp_write, snippets, tunnels};
+use super::{
+    exec, handoff, hosts, jobs, metrics, sessions, sftp, sftp_transfer, sftp_write, snippets,
+    tunnels,
+};
 use crate::backend::ToolsContext;
 
 /// Returns every available tool specification in design order.
@@ -31,6 +35,8 @@ pub fn static_tool_specs() -> Vec<ToolSpec> {
         sftp_write::sftp_mkdir_spec(),
         sftp_write::sftp_remove_spec(),
         sftp_write::sftp_rename_spec(),
+        sftp_transfer::sftp_download_spec(),
+        sftp_transfer::sftp_upload_spec(),
         tunnels::start_tunnel_spec(),
         tunnels::stop_tunnel_spec(),
         metrics::host_metrics_spec(),
@@ -59,6 +65,11 @@ pub fn visible_tool_specs(context: &ToolsContext) -> Vec<ToolSpec> {
             if !context.capabilities.allows_tool(spec.name) {
                 return false;
             }
+            if !context.local_transfers_enabled
+                && matches!(spec.name, TOOL_SFTP_DOWNLOAD | TOOL_SFTP_UPLOAD)
+            {
+                return false;
+            }
             if spec.host_scoped {
                 context
                     .allowed_host_tools
@@ -79,7 +90,9 @@ pub fn tool_class(tool_name: &str) -> Option<ToolClass> {
         TOOL_SFTP_LIST | TOOL_SFTP_STAT | TOOL_SFTP_READ | TOOL_HOST_METRICS
         | TOOL_LIST_SNIPPETS => Some(ToolClass::Read),
         TOOL_SFTP_WRITE | TOOL_SFTP_MKDIR | TOOL_SFTP_REMOVE | TOOL_SFTP_RENAME
-        | TOOL_START_TUNNEL | TOOL_STOP_TUNNEL => Some(ToolClass::Write),
+        | TOOL_SFTP_DOWNLOAD | TOOL_SFTP_UPLOAD | TOOL_START_TUNNEL | TOOL_STOP_TUNNEL => {
+            Some(ToolClass::Write)
+        }
         TOOL_RUN_COMMAND | TOOL_RUN_SNIPPET | TOOL_START_JOB | TOOL_GET_JOB | TOOL_CANCEL_JOB => {
             Some(ToolClass::Exec)
         }

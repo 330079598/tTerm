@@ -72,6 +72,8 @@ pub struct McpSettings {
     pub audit: McpAuditSettings,
     /// Saved-command ids the user marked available to MCP on this computer.
     pub mcp_enabled_snippets: Vec<String>,
+    /// Local directories MCP SFTP download/upload tools may access; empty denies all transfers.
+    pub allowed_local_paths: Vec<String>,
 }
 
 impl Default for McpSettings {
@@ -90,6 +92,7 @@ impl Default for McpSettings {
             limits: McpLimits::default(),
             audit: McpAuditSettings::default(),
             mcp_enabled_snippets: Vec::new(),
+            allowed_local_paths: Vec::new(),
         }
     }
 }

@@ -1,9 +1,13 @@
 //! Shared helpers for the fake backend and its submodules.
 
-use tterm_core::mcp::host_view::group_path_matches;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use tterm_core::mcp::host_view::{allowed_tools, group_path_matches};
+use tterm_core::mcp::{CapabilityToggles, McpAccessLevel};
 use tterm_core::remote_exec::{ExecOutcome, ExecRequest};
 
-use super::{ConnectionInfo, FakeBackend, HostDetail, lock};
+use super::{ConnectionInfo, FakeBackend, HostDetail};
 use crate::backend::CancelToken;
 use crate::tools::HostRef;
 use crate::tools::exec::ExecToolResult;
@@ -108,4 +112,47 @@ pub(super) async fn handle_run_command(
         },
         outcome.unwrap_or_else(default_outcome),
     ))
+}
+
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Builds a granted host summary for tests.
+pub fn test_host(
+    id: &str,
+    name: &str,
+    access: McpAccessLevel,
+) -> tterm_core::mcp::host_view::HostSummary {
+    let capabilities = CapabilityToggles::default();
+    tterm_core::mcp::host_view::HostSummary {
+        id: id.to_string(),
+        name: name.to_string(),
+        group_path: Some("prod/web".to_string()),
+        address: Some("10.0.1.21".to_string()),
+        port: 22,
+        username: Some("deploy".to_string()),
+        distro: Some("ubuntu".to_string()),
+        via_jump_hosts: 0,
+        via_proxy: false,
+        access,
+        allowed_tools: allowed_tools(access, &capabilities),
+    }
+}
+
+/// Reads a JSON value without panicking on test timeouts.
+pub async fn wait_until<F: Fn() -> bool>(condition: F, timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if condition() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }

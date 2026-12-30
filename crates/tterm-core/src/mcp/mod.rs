@@ -8,6 +8,7 @@
 pub mod audit;
 pub mod grants;
 pub mod host_view;
+pub mod local_paths;
 pub mod policy;
 pub mod redact;
 pub mod setup;
@@ -51,6 +52,10 @@ pub const TOOL_SFTP_MKDIR: &str = "sftp_mkdir";
 pub const TOOL_SFTP_REMOVE: &str = "sftp_remove";
 /// The `sftp_rename` tool name.
 pub const TOOL_SFTP_RENAME: &str = "sftp_rename";
+/// The `sftp_download` tool name.
+pub const TOOL_SFTP_DOWNLOAD: &str = "sftp_download";
+/// The `sftp_upload` tool name.
+pub const TOOL_SFTP_UPLOAD: &str = "sftp_upload";
 /// The `host_metrics` tool name.
 pub const TOOL_HOST_METRICS: &str = "host_metrics";
 /// The `list_tunnels` tool name.
@@ -94,11 +99,13 @@ pub const PHASE1_TOOL_NAMES: [&str; 11] = [
 ];
 
 /// Every phase 2 SFTP write tool name.
-pub const SFTP_WRITE_TOOL_NAMES: [&str; 4] = [
+pub const SFTP_WRITE_TOOL_NAMES: [&str; 6] = [
     TOOL_SFTP_WRITE,
     TOOL_SFTP_MKDIR,
     TOOL_SFTP_REMOVE,
     TOOL_SFTP_RENAME,
+    TOOL_SFTP_DOWNLOAD,
+    TOOL_SFTP_UPLOAD,
 ];
 
 /// Every phase 2 tunnel write tool name.
@@ -117,7 +124,7 @@ pub const UI_HANDOFF_TOOL_NAMES: [&str; 5] = [
 ];
 
 /// Every currently available tool name, in the order `tools/list` advertises.
-pub const ALL_TOOL_NAMES: [&str; 28] = [
+pub const ALL_TOOL_NAMES: [&str; 30] = [
     TOOL_LIST_HOSTS,
     TOOL_GET_HOST,
     TOOL_RUN_COMMAND,
@@ -133,6 +140,8 @@ pub const ALL_TOOL_NAMES: [&str; 28] = [
     TOOL_SFTP_MKDIR,
     TOOL_SFTP_REMOVE,
     TOOL_SFTP_RENAME,
+    TOOL_SFTP_DOWNLOAD,
+    TOOL_SFTP_UPLOAD,
     TOOL_START_TUNNEL,
     TOOL_STOP_TUNNEL,
     TOOL_HOST_METRICS,
@@ -421,7 +430,7 @@ pub enum PolicyDecision {
     /// The call is refused; the string explains why and is shown to the agent.
     Deny(String),
     /// The call needs the user's approval in the application UI.
-    Confirm(ConfirmSpec),
+    Confirm(Box<ConfirmSpec>),
 }
 
 /// A file-write preview shown in the approval dialog.
@@ -441,6 +450,37 @@ pub struct WritePreview {
     pub previous_text: Option<String>,
     /// The new text content, used only to build the dialog diff.
     pub new_text: String,
+}
+
+/// The direction of an MCP SFTP file transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SftpTransferDirection {
+    /// Download a remote file to the local computer.
+    Download,
+    /// Upload a local file to the remote host.
+    Upload,
+}
+
+/// An SFTP transfer preview shown in the approval dialog.
+///
+/// The preview is kept outside the audited tool arguments so file bodies never
+/// enter the audit summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SftpTransferPreview {
+    /// Whether the transfer downloads or uploads a file.
+    pub direction: SftpTransferDirection,
+    /// The remote file path involved in the transfer.
+    pub remote_path: String,
+    /// The local file path involved in the transfer.
+    pub local_path: String,
+    /// The file size in bytes when known.
+    pub size_bytes: u64,
+    /// Whether the destination file already exists.
+    pub destination_exists: bool,
+    /// Whether an existing destination file will be overwritten.
+    pub overwrite: bool,
 }
 
 /// A session-write preview shown in the approval dialog.
@@ -475,6 +515,8 @@ pub struct ConfirmSpec {
     pub write_preview: Option<WritePreview>,
     /// An optional session-write preview for the dialog, never audited.
     pub session_preview: Option<SessionWritePreview>,
+    /// An optional SFTP transfer preview for the dialog, never audited.
+    pub transfer_preview: Option<SftpTransferPreview>,
 }
 
 /// Everything the pure authorization decision depends on.

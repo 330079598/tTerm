@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AppContext as _, ClipboardItem, Context, Entity, Window};
+use gpui_kit::{AppContext as _, ClipboardItem, Context, Entity, PathPromptOptions, Window};
 use tterm_core::config::mcp_file::{
     McpGrants, McpSettings, load_mcp_grants_in, load_mcp_settings_in, save_mcp_grants_in,
     save_mcp_settings_in,
 };
+use tterm_core::i18n::keys;
 use tterm_core::mcp::McpAccessLevel;
 use tterm_core::profiles::launch::load_mcp_host_records;
 use tterm_core::profiles::types::ProfileGroup;
@@ -142,6 +143,49 @@ pub(crate) fn save_audit_settings(
     // Reload first so a snippet mark written by the command library is kept.
     let mut next = load_mcp_settings_in(config_dir)?;
     next.audit.retention_days = retention_days;
+    save_mcp_settings_in(config_dir, &next)?;
+    Ok(next)
+}
+
+/// Adds one allowed local directory to `mcp.json`.
+///
+/// Blank input is ignored, a trimmed duplicate is not added, and a changed
+/// list is written back to disk.
+pub(crate) fn add_allowed_local_path_in(
+    config_dir: &Path,
+    path: &str,
+) -> Result<McpSettings, String> {
+    let path = path.trim();
+    let mut next = load_mcp_settings_in(config_dir)?;
+    if path.is_empty() {
+        return Ok(next);
+    }
+    if next
+        .allowed_local_paths
+        .iter()
+        .any(|existing| existing == path)
+    {
+        return Ok(next);
+    }
+    next.allowed_local_paths.push(path.to_string());
+    save_mcp_settings_in(config_dir, &next)?;
+    Ok(next)
+}
+
+/// Removes one allowed local directory from `mcp.json`.
+///
+/// A missing entry leaves the file untouched.
+pub(crate) fn remove_allowed_local_path_in(
+    config_dir: &Path,
+    path: &str,
+) -> Result<McpSettings, String> {
+    let path = path.trim();
+    let mut next = load_mcp_settings_in(config_dir)?;
+    let before = next.allowed_local_paths.len();
+    next.allowed_local_paths.retain(|existing| existing != path);
+    if next.allowed_local_paths.len() == before {
+        return Ok(next);
+    }
     save_mcp_settings_in(config_dir, &next)?;
     Ok(next)
 }
@@ -305,6 +349,23 @@ impl McpSetting {
         change: impl FnOnce(&mut McpSettings) + Send + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.run_settings_edit(
+            move |config_dir| {
+                // Reload first so a snippet mark written by the command library is kept.
+                let mut next = load_mcp_settings_in(config_dir)?;
+                change(&mut next);
+                save_mcp_settings_in(config_dir, &next)?;
+                Ok(next)
+            },
+            cx,
+        );
+    }
+
+    fn run_settings_edit(
+        &mut self,
+        edit: impl FnOnce(&Path) -> Result<McpSettings, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.saving {
             return;
         }
@@ -318,14 +379,7 @@ impl McpSetting {
         let generation = self.generation;
         let config_dir = self.config_dir.clone();
         cx.spawn(async move |this, cx| {
-            let result = run_blocking(move || {
-                // Reload first so a snippet mark written by the command library is kept.
-                let mut next = load_mcp_settings_in(&config_dir)?;
-                change(&mut next);
-                save_mcp_settings_in(&config_dir, &next)?;
-                Ok(next)
-            })
-            .await;
+            let result = run_blocking(move || edit(&config_dir)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -368,6 +422,55 @@ impl McpSetting {
             host.cancel_all_jobs();
         }
         self.update_settings(move |settings| toggle.apply(settings, checked), cx);
+    }
+
+    /// Opens the platform's folder picker and adds the chosen directory.
+    pub(crate) fn pick_allowed_local_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.saving {
+            return;
+        }
+        let title = self.text(cx, keys::mcp::LOCAL_PATHS_ADD);
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(title.into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let selected = match receiver.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => return,
+            };
+            let Some(path) = selected else {
+                return;
+            };
+            let path = path.to_string_lossy().into_owned();
+            let _ = cx.update(|_, app| {
+                let _ = this.update(app, |this, cx| {
+                    this.add_allowed_local_path(path, cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Adds one directory to the allowed local paths in `mcp.json`.
+    pub(crate) fn add_allowed_local_path(&mut self, path: String, cx: &mut Context<Self>) {
+        if path.trim().is_empty() {
+            return;
+        }
+        self.run_settings_edit(
+            move |config_dir| add_allowed_local_path_in(config_dir, &path),
+            cx,
+        );
+    }
+
+    /// Removes one directory from the allowed local paths in `mcp.json`.
+    pub(crate) fn remove_allowed_local_path(&mut self, path: String, cx: &mut Context<Self>) {
+        self.run_settings_edit(
+            move |config_dir| remove_allowed_local_path_in(config_dir, &path),
+            cx,
+        );
     }
 
     /// Saves one host or group grant change.

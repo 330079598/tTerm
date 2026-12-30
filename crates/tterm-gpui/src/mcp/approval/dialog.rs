@@ -365,7 +365,12 @@ fn target_section(theme: Theme, prompt: &McpApprovalRequest, text: &DialogText) 
     info_card(theme, "mcp-approval-target", &text.target, &rows)
 }
 
-fn info_card(theme: Theme, id: &'static str, title: &str, rows: &[(String, String)]) -> AnyElement {
+pub(super) fn info_card(
+    theme: Theme,
+    id: &'static str,
+    title: &str,
+    rows: &[(String, String)],
+) -> AnyElement {
     let colors = theme.colors;
     let mut card = div()
         .id(id)
@@ -446,48 +451,57 @@ fn arguments_section(
             &visible_text(stdin),
         ));
     }
-    let mut rows = Vec::new();
-    if let Some(snippet) = argument_text(prompt, "snippet_name") {
-        rows.push((text.snippet.clone(), visible_text(snippet)));
-    }
-    if let Some(cwd) = argument_text(prompt, "cwd") {
-        rows.push((text.working_directory.clone(), visible_text(cwd)));
-    }
-    if let Some(timeout) = prompt
-        .arguments
-        .get("timeout_secs")
-        .and_then(|v| v.as_u64())
-    {
-        let value = replace_placeholder(&text.timeout_seconds, "seconds", &timeout.to_string());
-        rows.push((text.timeout.clone(), value));
-    }
-    if let Some(preview) = &prompt.write_preview {
-        rows.push((text.file_path.clone(), visible_text(&preview.path)));
-        let value = replace_placeholder(
-            &text.content_size_bytes,
-            "bytes",
-            &preview.content_bytes.to_string(),
-        );
-        rows.push((text.content_size.clone(), value));
-    } else {
-        if let Some(path) = argument_text(prompt, "path") {
-            rows.push((text.file_path.clone(), visible_text(path)));
+    if prompt.transfer_preview.is_none() {
+        let mut rows = Vec::new();
+        if let Some(snippet) = argument_text(prompt, "snippet_name") {
+            rows.push((text.snippet.clone(), visible_text(snippet)));
         }
-        if let Some(source) = argument_text(prompt, "source") {
-            rows.push((text.source_path.clone(), visible_text(source)));
+        if let Some(cwd) = argument_text(prompt, "cwd") {
+            rows.push((text.working_directory.clone(), visible_text(cwd)));
         }
-        if let Some(destination) = argument_text(prompt, "destination") {
-            rows.push((text.destination_path.clone(), visible_text(destination)));
+        if let Some(timeout) = prompt
+            .arguments
+            .get("timeout_secs")
+            .and_then(|v| v.as_u64())
+        {
+            let value = replace_placeholder(&text.timeout_seconds, "seconds", &timeout.to_string());
+            rows.push((text.timeout.clone(), value));
+        }
+        if let Some(preview) = &prompt.write_preview {
+            rows.push((text.file_path.clone(), visible_text(&preview.path)));
+            let value = replace_placeholder(
+                &text.content_size_bytes,
+                "bytes",
+                &preview.content_bytes.to_string(),
+            );
+            rows.push((text.content_size.clone(), value));
+        } else {
+            if let Some(path) = argument_text(prompt, "path") {
+                rows.push((text.file_path.clone(), visible_text(path)));
+            }
+            if let Some(source) = argument_text(prompt, "source") {
+                rows.push((text.source_path.clone(), visible_text(source)));
+            }
+            if let Some(destination) = argument_text(prompt, "destination") {
+                rows.push((text.destination_path.clone(), visible_text(destination)));
+            }
+        }
+        rows.extend(super::tunnel::argument_rows(locale.read(cx), prompt));
+        rows.extend(super::session::argument_rows(locale.read(cx), prompt));
+        if !rows.is_empty() {
+            section = section.child(info_card(theme, "mcp-approval-arguments", "", &rows));
+        }
+        if let Some(preview) = &prompt.write_preview {
+            section = section.child(super::write_preview::write_preview_section(
+                theme, locale, preview, state, cx,
+            ));
         }
     }
-    rows.extend(super::tunnel::argument_rows(locale.read(cx), prompt));
-    rows.extend(super::session::argument_rows(locale.read(cx), prompt));
-    if !rows.is_empty() {
-        section = section.child(info_card(theme, "mcp-approval-arguments", "", &rows));
-    }
-    if let Some(preview) = &prompt.write_preview {
-        section = section.child(super::write_preview::write_preview_section(
-            theme, locale, preview, state, cx,
+    if let Some(preview) = &prompt.transfer_preview {
+        section = section.child(super::transfer_preview::transfer_preview_section(
+            theme,
+            locale.read(cx),
+            preview,
         ));
     }
     section.into_any_element()

@@ -362,6 +362,7 @@ fn approval_request() -> McpApprovalRequest {
         reason: "Running commands requires approval.".to_string(),
         write_preview: None,
         session_preview: None,
+        transfer_preview: None,
         session_read_preview: None,
     }
 }

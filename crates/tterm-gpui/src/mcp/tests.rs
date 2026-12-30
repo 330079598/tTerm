@@ -104,6 +104,7 @@ fn call(tool_name: &str, tool_class: ToolClass, host_id: Option<&str>) -> ToolCa
         connection: ConnectionInfo::default(),
         write_preview: None,
         session_preview: None,
+        transfer_preview: None,
         call_id: None,
     }
 }
@@ -255,6 +256,25 @@ fn tools_context_is_the_union_of_allowed_visible_host_tools() {
         !context
             .allowed_host_tools
             .contains(&"sftp_read".to_string())
+    );
+}
+
+#[test]
+fn tools_context_enables_local_transfers_only_with_allowed_local_paths() {
+    let mut catalog = catalog(true);
+    catalog
+        .grants
+        .hosts
+        .insert("host-1".to_string(), McpAccessLevel::Confirm);
+    catalog.settings.allowed_local_paths.clear();
+    assert!(
+        !tools_context(&catalog, &ConnectionInfo::default()).local_transfers_enabled,
+        "empty allowlist must block local transfers"
+    );
+    catalog.settings.allowed_local_paths = vec!["/Users/demo/Downloads".to_string()];
+    assert!(
+        tools_context(&catalog, &ConnectionInfo::default()).local_transfers_enabled,
+        "non-empty allowlist must enable local transfers"
     );
 }
 

@@ -16,7 +16,8 @@ use tterm_core::remote_exec::ExecOutcome;
 use super::hosts::HostDetail;
 use super::registry::{static_tool_specs, tool_class, visible_tool_specs};
 use super::{ToolCallError, ToolCallResult, dispatch_tool};
-use crate::backend::fake::{FakeBackend, test_host};
+use crate::backend::fake::FakeBackend;
+use crate::backend::fake::support::test_host;
 use crate::backend::{Authorization, CancelToken, ConnectionInfo, ProgressReporter, ToolsContext};
 use crate::test_support::{TestConnection, call_request, initialize_request};
 
@@ -119,6 +120,7 @@ fn visible_specs_keep_inventory_tools_when_all_hosts_are_hidden() {
     let context = ToolsContext {
         capabilities: CapabilityToggles::default(),
         allowed_host_tools: Vec::new(),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&context)
         .iter()
@@ -141,6 +143,7 @@ fn visible_specs_keep_inventory_tools_when_all_hosts_are_hidden() {
             ..CapabilityToggles::default()
         },
         allowed_host_tools: vec!["run_command".to_string(), "sftp_list".to_string()],
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&disabled)
         .iter()
@@ -650,6 +653,7 @@ fn write_tools_are_hidden_for_read_only_hosts_and_when_sftp_is_off() {
     let read_only = ToolsContext {
         capabilities,
         allowed_host_tools: allowed_tools(McpAccessLevel::ReadOnly, &capabilities),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&read_only)
         .iter()
@@ -666,6 +670,7 @@ fn write_tools_are_hidden_for_read_only_hosts_and_when_sftp_is_off() {
     let confirm = ToolsContext {
         capabilities,
         allowed_host_tools: allowed_tools(McpAccessLevel::Confirm, &capabilities),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&confirm)
         .iter()
@@ -685,6 +690,7 @@ fn write_tools_are_hidden_for_read_only_hosts_and_when_sftp_is_off() {
     let off = ToolsContext {
         capabilities: sftp_off,
         allowed_host_tools: allowed_tools(McpAccessLevel::Confirm, &sftp_off),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&off)
         .iter()
@@ -917,6 +923,443 @@ async fn sftp_write_new_file_preview_is_marked_new_and_backend_errors_surface() 
 }
 
 #[tokio::test]
+async fn sftp_transfer_tools_validate_arguments_before_resolving_a_host() {
+    let fake = basic_fake();
+    assert_invalid_params(
+        call(
+            &fake,
+            "sftp_download",
+            json!({ "host": "host-1", "local_path": "/tmp/app.bin" }),
+        )
+        .await,
+        "remote_path",
+    );
+    assert_invalid_params(
+        call(
+            &fake,
+            "sftp_download",
+            json!({ "host": "host-1", "remote_path": "/srv/app.bin", "local_path": "  " }),
+        )
+        .await,
+        "local_path",
+    );
+    assert_invalid_params(
+        call(
+            &fake,
+            "sftp_download",
+            json!({
+                "host": "host-1",
+                "remote_path": "/srv/app.bin",
+                "local_path": "/tmp/app.bin",
+                "overwrite": "yes"
+            }),
+        )
+        .await,
+        "overwrite",
+    );
+    assert_invalid_params(
+        call(
+            &fake,
+            "sftp_download",
+            json!({ "host": "", "remote_path": "/srv/app.bin", "local_path": "/tmp/app.bin" }),
+        )
+        .await,
+        "host",
+    );
+    assert_invalid_params(
+        call(
+            &fake,
+            "sftp_upload",
+            json!({ "host": "host-1", "remote_path": "/srv/app.bin" }),
+        )
+        .await,
+        "local_path",
+    );
+    assert_invalid_params(
+        call(
+            &fake,
+            "sftp_upload",
+            json!({ "host": "host-1", "local_path": "/tmp/app.bin" }),
+        )
+        .await,
+        "remote_path",
+    );
+    assert_invalid_params(
+        call(
+            &fake,
+            "sftp_upload",
+            json!({
+                "host": "host-1",
+                "local_path": "/tmp/app.bin",
+                "remote_path": "/srv/app.bin",
+                "overwrite": 1
+            }),
+        )
+        .await,
+        "overwrite",
+    );
+    assert_invalid_params(
+        call(
+            &fake,
+            "sftp_upload",
+            json!({ "host": "host-1", "local_path": " ", "remote_path": "/srv/app.bin" }),
+        )
+        .await,
+        "local_path",
+    );
+    assert!(fake.sftp_prepare_download_requests().is_empty());
+    assert!(fake.sftp_prepare_upload_requests().is_empty());
+    assert!(fake.authorize_calls().is_empty());
+}
+
+#[tokio::test]
+async fn sftp_download_prepares_authorizes_commits_and_audits_the_transfer() {
+    let fake = basic_fake();
+    let host = super::HostRef {
+        id: "host-1".to_string(),
+        name: "prod-web-1".to_string(),
+    };
+    fake.set_sftp_prepare_download_result(super::sftp_transfer::SftpDownloadPrepareResult {
+        host: host.clone(),
+        remote_path: "/srv/app.bin".to_string(),
+        local_path: "/tmp/app.bin".to_string(),
+        size_bytes: 4096,
+        remote_modified_at: Some(1_700_000_000),
+        local_exists: true,
+    });
+    fake.set_sftp_download_result(super::sftp_transfer::SftpDownloadResult {
+        host,
+        remote_path: "/srv/app.bin".to_string(),
+        local_path: "/tmp/app.bin".to_string(),
+        bytes_transferred: 4096,
+        sha256: "deadbeef".to_string(),
+        overwritten: true,
+    });
+    let result = call(
+        &fake,
+        "sftp_download",
+        json!({
+            "host": "host-1",
+            "remote_path": "/srv/app.bin",
+            "local_path": "/tmp/app.bin",
+            "overwrite": true
+        }),
+    )
+    .await
+    .expect("sftp_download succeeds");
+    assert!(!result.is_error);
+    let structured = result.structured_content.expect("structured");
+    assert_eq!(structured["host"]["name"], "prod-web-1");
+    assert_eq!(structured["remote_path"], "/srv/app.bin");
+    assert_eq!(structured["local_path"], "/tmp/app.bin");
+    assert_eq!(structured["bytes_transferred"], 4096);
+    assert_eq!(structured["sha256"], "deadbeef");
+    assert_eq!(structured["overwritten"], true);
+    assert!(result.content[0].text.contains("Downloaded 4096 bytes"));
+
+    let calls = fake.authorize_calls();
+    let call = calls.last().expect("authorization context");
+    assert_eq!(call.tool_name, "sftp_download");
+    assert_eq!(call.tool_class, ToolClass::Write);
+    assert!(call.write_preview.is_none());
+    assert!(call.session_preview.is_none());
+    let preview = call.transfer_preview.as_ref().expect("transfer preview");
+    assert_eq!(
+        preview.direction,
+        tterm_core::mcp::SftpTransferDirection::Download
+    );
+    assert_eq!(preview.remote_path, "/srv/app.bin");
+    assert_eq!(preview.local_path, "/tmp/app.bin");
+    assert_eq!(preview.size_bytes, 4096);
+    assert!(preview.destination_exists);
+    assert!(preview.overwrite);
+    assert!(call.arguments.get("transfer_preview").is_none());
+
+    let prepared = fake.sftp_prepare_download_requests();
+    assert_eq!(prepared.len(), 1);
+    assert_eq!(prepared[0].host, "host-1");
+    assert_eq!(prepared[0].remote_path, "/srv/app.bin");
+    assert_eq!(prepared[0].local_path, "/tmp/app.bin");
+    assert!(prepared[0].overwrite);
+    let committed = fake.sftp_download_requests();
+    assert_eq!(committed.len(), 1);
+    assert_eq!(committed[0], prepared[0]);
+
+    let records = fake.audit_records();
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    assert_eq!(record.tool, "sftp_download");
+    assert_eq!(record.authorization, AuditAuthorization::Allowed);
+    assert_eq!(record.result, AuditResult::Success);
+    assert_eq!(record.arguments["remote_path"], "/srv/app.bin");
+    assert_eq!(record.arguments["local_path"], "/tmp/app.bin");
+    assert!(record.arguments.get("transfer_preview").is_none());
+    assert!(
+        record
+            .output_text
+            .as_deref()
+            .is_some_and(|text| text.contains("4096"))
+    );
+    let persisted = build_record(record, 0);
+    assert!(persisted.argument_summary.contains("/tmp/app.bin"));
+}
+
+#[tokio::test]
+async fn sftp_upload_prepares_authorizes_commits_and_audits_the_transfer() {
+    let fake = basic_fake();
+    let host = super::HostRef {
+        id: "host-1".to_string(),
+        name: "prod-web-1".to_string(),
+    };
+    fake.set_sftp_prepare_upload_result(super::sftp_transfer::SftpUploadPrepareResult {
+        host: host.clone(),
+        local_path: "/tmp/report.txt".to_string(),
+        remote_path: "/srv/report.txt".to_string(),
+        size_bytes: 128,
+        remote_exists: true,
+        remote_modified_at: Some(1_700_000_100),
+    });
+    fake.set_sftp_upload_result(super::sftp_transfer::SftpUploadResult {
+        host,
+        local_path: "/tmp/report.txt".to_string(),
+        remote_path: "/srv/report.txt".to_string(),
+        bytes_transferred: 128,
+        sha256: "cafebabe".to_string(),
+        overwritten: true,
+        modified_at: Some(1_700_000_200),
+    });
+    let result = call(
+        &fake,
+        "sftp_upload",
+        json!({
+            "host": "host-1",
+            "local_path": "/tmp/report.txt",
+            "remote_path": "/srv/report.txt",
+            "overwrite": true
+        }),
+    )
+    .await
+    .expect("sftp_upload succeeds");
+    assert!(!result.is_error);
+    let structured = result.structured_content.expect("structured");
+    assert_eq!(structured["host"]["id"], "host-1");
+    assert_eq!(structured["local_path"], "/tmp/report.txt");
+    assert_eq!(structured["remote_path"], "/srv/report.txt");
+    assert_eq!(structured["bytes_transferred"], 128);
+    assert_eq!(structured["sha256"], "cafebabe");
+    assert_eq!(structured["overwritten"], true);
+    assert_eq!(structured["modified_at"], 1_700_000_200);
+    assert!(result.content[0].text.contains("Uploaded 128 bytes"));
+
+    let calls = fake.authorize_calls();
+    let call = calls.last().expect("authorization context");
+    assert_eq!(call.tool_name, "sftp_upload");
+    assert_eq!(call.tool_class, ToolClass::Write);
+    let preview = call.transfer_preview.as_ref().expect("transfer preview");
+    assert_eq!(
+        preview.direction,
+        tterm_core::mcp::SftpTransferDirection::Upload
+    );
+    assert_eq!(preview.remote_path, "/srv/report.txt");
+    assert_eq!(preview.local_path, "/tmp/report.txt");
+    assert_eq!(preview.size_bytes, 128);
+    assert!(preview.destination_exists);
+    assert!(preview.overwrite);
+
+    let prepared = fake.sftp_prepare_upload_requests();
+    assert_eq!(prepared.len(), 1);
+    assert_eq!(prepared[0].host, "host-1");
+    assert_eq!(prepared[0].local_path, "/tmp/report.txt");
+    assert_eq!(prepared[0].remote_path, "/srv/report.txt");
+    assert!(prepared[0].overwrite);
+    let committed = fake.sftp_upload_requests();
+    assert_eq!(committed.len(), 1);
+    assert_eq!(committed[0], prepared[0]);
+
+    let records = fake.audit_records();
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    assert_eq!(record.tool, "sftp_upload");
+    assert_eq!(record.authorization, AuditAuthorization::Allowed);
+    assert_eq!(record.result, AuditResult::Success);
+    assert_eq!(record.arguments["local_path"], "/tmp/report.txt");
+    assert_eq!(record.arguments["remote_path"], "/srv/report.txt");
+    assert!(record.arguments.get("transfer_preview").is_none());
+}
+
+#[tokio::test]
+async fn sftp_transfer_denial_cancellation_and_prepare_failure_never_commit() {
+    let args = json!({
+        "host": "host-1",
+        "remote_path": "/srv/app.bin",
+        "local_path": "/tmp/app.bin"
+    });
+    let fake = basic_fake();
+    fake.set_authorization(Authorization::Deny(
+        "The user denied this operation.".to_string(),
+    ));
+    let error = call(&fake, "sftp_download", args.clone())
+        .await
+        .expect_err("denied download fails");
+    assert_eq!(
+        error,
+        ToolCallError::ToolError("The user denied this operation.".to_string())
+    );
+    assert_eq!(fake.sftp_prepare_download_requests().len(), 1);
+    assert!(fake.sftp_download_requests().is_empty());
+    let record = fake.audit_records().pop().expect("audit record");
+    assert_eq!(record.authorization, AuditAuthorization::Denied);
+    assert_eq!(record.result, AuditResult::Denied);
+
+    let fake = basic_fake();
+    fake.set_sftp_prepare_download_error(Some(
+        "Remote file '/srv/app.bin' does not exist.".to_string(),
+    ));
+    let error = call(&fake, "sftp_download", args.clone())
+        .await
+        .expect_err("prepare failure stops download");
+    assert_eq!(
+        error,
+        ToolCallError::ToolError("Remote file '/srv/app.bin' does not exist.".to_string())
+    );
+    assert_eq!(fake.sftp_prepare_download_requests().len(), 1);
+    assert!(fake.sftp_download_requests().is_empty());
+    assert!(fake.authorize_calls().is_empty());
+
+    let upload_args = json!({
+        "host": "host-1",
+        "local_path": "/tmp/app.bin",
+        "remote_path": "/srv/app.bin"
+    });
+    fake.set_sftp_prepare_upload_error(Some(
+        "The local source file '/tmp/app.bin' does not exist.".to_string(),
+    ));
+    let error = call(&fake, "sftp_upload", upload_args.clone())
+        .await
+        .expect_err("prepare failure stops upload");
+    assert_eq!(
+        error,
+        ToolCallError::ToolError(
+            "The local source file '/tmp/app.bin' does not exist.".to_string()
+        )
+    );
+    assert_eq!(fake.sftp_prepare_upload_requests().len(), 1);
+    assert!(fake.sftp_upload_requests().is_empty());
+    assert!(fake.authorize_calls().is_empty());
+
+    let fake = basic_fake();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let connection = ConnectionInfo::default();
+    let error = dispatch_tool(
+        &fake,
+        &connection,
+        "sftp_upload",
+        Some(upload_args),
+        cancel,
+        ProgressReporter::disabled(),
+        None,
+    )
+    .await
+    .expect_err("cancelled upload fails");
+    assert_eq!(
+        error,
+        ToolCallError::ToolError("The operation was cancelled.".to_string())
+    );
+    assert!(fake.sftp_prepare_upload_requests().is_empty());
+    assert!(fake.sftp_upload_requests().is_empty());
+    assert!(fake.authorize_calls().is_empty());
+}
+
+#[tokio::test]
+async fn sftp_transfer_commit_errors_surface_after_authorization() {
+    let fake = basic_fake();
+    fake.set_sftp_download_error(Some("The download failed.".to_string()));
+    let error = call(
+        &fake,
+        "sftp_download",
+        json!({
+            "host": "host-1",
+            "remote_path": "/srv/app.bin",
+            "local_path": "/tmp/app.bin"
+        }),
+    )
+    .await
+    .expect_err("download error surfaces");
+    assert_eq!(
+        error,
+        ToolCallError::ToolError("The download failed.".to_string())
+    );
+    assert_eq!(fake.sftp_prepare_download_requests().len(), 1);
+    assert_eq!(fake.sftp_download_requests().len(), 1);
+    let record = fake.audit_records().pop().expect("audit record");
+    assert_eq!(record.authorization, AuditAuthorization::Allowed);
+    assert_eq!(record.result, AuditResult::Failure);
+    assert_eq!(record.error_text.as_deref(), Some("The download failed."));
+
+    let fake = basic_fake();
+    fake.set_sftp_upload_error(Some("The upload failed.".to_string()));
+    let error = call(
+        &fake,
+        "sftp_upload",
+        json!({
+            "host": "host-1",
+            "local_path": "/tmp/app.bin",
+            "remote_path": "/srv/app.bin"
+        }),
+    )
+    .await
+    .expect_err("upload error surfaces");
+    assert_eq!(
+        error,
+        ToolCallError::ToolError("The upload failed.".to_string())
+    );
+    assert_eq!(fake.sftp_prepare_upload_requests().len(), 1);
+    assert_eq!(fake.sftp_upload_requests().len(), 1);
+}
+
+#[tokio::test]
+async fn sftp_transfer_tools_refuse_hidden_hosts_without_preparing_or_committing() {
+    let fake = basic_fake();
+    fake.add_host(test_host("host-hidden", "secret", McpAccessLevel::Hidden));
+    for (tool, arguments) in [
+        (
+            "sftp_download",
+            json!({
+                "host": "secret",
+                "remote_path": "/srv/app.bin",
+                "local_path": "/tmp/app.bin"
+            }),
+        ),
+        (
+            "sftp_upload",
+            json!({
+                "host": "secret",
+                "local_path": "/tmp/app.bin",
+                "remote_path": "/srv/app.bin"
+            }),
+        ),
+    ] {
+        let error = call(&fake, tool, arguments)
+            .await
+            .expect_err("hidden host is refused");
+        assert_eq!(
+            error,
+            ToolCallError::ToolError(
+                "No available host is named \"secret\". Use list_hosts to see the granted hosts."
+                    .to_string()
+            ),
+            "{tool}"
+        );
+    }
+    assert!(fake.sftp_prepare_download_requests().is_empty());
+    assert!(fake.sftp_download_requests().is_empty());
+    assert!(fake.sftp_prepare_upload_requests().is_empty());
+    assert!(fake.sftp_upload_requests().is_empty());
+    assert!(fake.authorize_calls().is_empty());
+}
+
+#[tokio::test]
 async fn mkdir_remove_and_rename_call_the_write_backend_and_return_text() {
     let fake = basic_fake();
     fake.set_sftp_mkdir_result(super::sftp_write::SftpMkdirResult {
@@ -1107,6 +1550,7 @@ fn tunnel_write_tools_are_hidden_for_read_only_hosts_and_when_tunnels_are_off() 
     let read_only = ToolsContext {
         capabilities,
         allowed_host_tools: allowed_tools(McpAccessLevel::ReadOnly, &capabilities),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&read_only)
         .iter()
@@ -1125,6 +1569,7 @@ fn tunnel_write_tools_are_hidden_for_read_only_hosts_and_when_tunnels_are_off() 
     let off = ToolsContext {
         capabilities: tunnels_off,
         allowed_host_tools: allowed_tools(McpAccessLevel::Confirm, &tunnels_off),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&off)
         .iter()
@@ -1145,6 +1590,7 @@ fn ui_handoff_tools_are_advertised_and_hidden_by_toggle_or_hidden_hosts() {
     let visible = ToolsContext {
         capabilities,
         allowed_host_tools: allowed_tools(McpAccessLevel::ReadOnly, &capabilities),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&visible)
         .iter()
@@ -1166,6 +1612,7 @@ fn ui_handoff_tools_are_advertised_and_hidden_by_toggle_or_hidden_hosts() {
     let off = ToolsContext {
         capabilities: handoff_off,
         allowed_host_tools: allowed_tools(McpAccessLevel::ReadOnly, &handoff_off),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&off)
         .iter()
@@ -1177,6 +1624,7 @@ fn ui_handoff_tools_are_advertised_and_hidden_by_toggle_or_hidden_hosts() {
     let hidden = ToolsContext {
         capabilities,
         allowed_host_tools: allowed_tools(McpAccessLevel::Hidden, &capabilities),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&hidden)
         .iter()
@@ -1352,6 +1800,7 @@ fn send_to_session_is_advertised_only_for_write_allowed_hosts_and_sessions_on() 
     let confirm = ToolsContext {
         capabilities,
         allowed_host_tools: allowed_tools(McpAccessLevel::Confirm, &capabilities),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&confirm)
         .iter()
@@ -1372,6 +1821,7 @@ fn send_to_session_is_advertised_only_for_write_allowed_hosts_and_sessions_on() 
         let context = ToolsContext {
             capabilities,
             allowed_host_tools: allowed_tools(level, &capabilities),
+            local_transfers_enabled: true,
         };
         let names: Vec<&str> = visible_tool_specs(&context)
             .iter()
@@ -1389,6 +1839,7 @@ fn send_to_session_is_advertised_only_for_write_allowed_hosts_and_sessions_on() 
     let context = ToolsContext {
         capabilities: sessions_off,
         allowed_host_tools: allowed_tools(McpAccessLevel::Confirm, &sessions_off),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&context)
         .iter()
@@ -1398,6 +1849,7 @@ fn send_to_session_is_advertised_only_for_write_allowed_hosts_and_sessions_on() 
     let hidden = ToolsContext {
         capabilities,
         allowed_host_tools: Vec::new(),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&hidden)
         .iter()
@@ -1649,6 +2101,7 @@ fn job_tools_are_exec_and_filtered_by_exec_host_grant_and_hidden_hosts() {
     let confirm = ToolsContext {
         capabilities,
         allowed_host_tools: allowed_tools(McpAccessLevel::Confirm, &capabilities),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&confirm)
         .iter()
@@ -1665,6 +2118,7 @@ fn job_tools_are_exec_and_filtered_by_exec_host_grant_and_hidden_hosts() {
     let off = ToolsContext {
         capabilities: exec_off,
         allowed_host_tools: allowed_tools(McpAccessLevel::Confirm, &exec_off),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&off)
         .iter()
@@ -1677,6 +2131,7 @@ fn job_tools_are_exec_and_filtered_by_exec_host_grant_and_hidden_hosts() {
         let context = ToolsContext {
             capabilities,
             allowed_host_tools: allowed_tools(level, &capabilities),
+            local_transfers_enabled: true,
         };
         let names: Vec<&str> = visible_tool_specs(&context)
             .iter()
@@ -2910,6 +3365,7 @@ async fn run_snippet_enforces_profile_scope_hidden_host_duplicates_and_exec_togg
     let context = ToolsContext {
         capabilities: exec_off,
         allowed_host_tools: allowed_tools(McpAccessLevel::Confirm, &exec_off),
+        local_transfers_enabled: true,
     };
     let names: Vec<&str> = visible_tool_specs(&context)
         .iter()

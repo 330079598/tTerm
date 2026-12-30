@@ -20,7 +20,7 @@ pub(crate) enum CallAuthorization {
     /// The call is refused with a message for the agent.
     Deny(String),
     /// The call needs the approval dialog before it can run.
-    Confirm(ConfirmSpec),
+    Confirm(Box<ConfirmSpec>),
 }
 
 /// Decides whether one tool call may run using the loaded local policy.
@@ -94,6 +94,7 @@ pub(crate) fn authorize_call(
             }
             spec.write_preview = call.write_preview.clone();
             spec.session_preview = call.session_preview.clone();
+            spec.transfer_preview = call.transfer_preview.clone();
             CallAuthorization::Confirm(spec)
         }
     }

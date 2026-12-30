@@ -5,12 +5,15 @@
 //! non-interactive policy: pinned host keys only, no authentication prompts,
 //! no agent forwarding and no sudo elevation.
 //!
-//! Reads live in `ops`, writes and directory mutations in `write`, and the
-//! service methods that run them on the isolated pool in `write_service`.
+//! Reads live in `ops`, writes and directory mutations in `write`, streaming
+//! transfers in `transfer`, and the service methods that run them on the
+//! isolated pool in `write_service` and `transfer_service`.
 
 mod ops;
 #[cfg(test)]
 mod tests;
+pub mod transfer;
+mod transfer_service;
 pub mod write;
 mod write_service;
 pub mod write_types;
