@@ -1,9 +1,11 @@
-//! Loopback Streamable HTTP MCP endpoint for SSH port forwarding.
+//! Streamable HTTP MCP endpoint for loopback forwarding and direct LAN HTTPS.
 //!
 //! Every request is authenticated with the remote bearer token and checked for
-//! loopback Host and absent Origin headers. Modern `2026-07-28` requests are
-//! stateless; legacy `initialize` requests create a session that later requests
-//! reuse. All connections are marked remote and tracked in the shared registry.
+//! an allowed Host and absent Origin headers. LAN listeners additionally filter
+//! source addresses by CIDR before completing the TLS handshake. Modern
+//! `2026-07-28` requests are stateless; legacy `initialize` requests create a
+//! session that later requests reuse. All connections are marked remote and
+//! tracked in the shared registry.
 
 mod parse;
 mod response;
@@ -12,17 +14,21 @@ mod transport;
 #[cfg(test)]
 mod tests;
 
+use self::parse::AllowedHost;
 use self::response::{HttpResponse, json_error_response, outcome_to_response, parse_message_body};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::net::{SocketAddr, TcpListener as StdTcpListener};
+use std::fmt;
+use std::net::{IpAddr, SocketAddr, TcpListener as StdTcpListener};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
+use tokio_rustls::TlsAcceptor;
 use tterm_core::config::mcp_file::McpLimits;
+use tterm_core::mcp::cidr::CidrBlock;
 use tterm_core::mcp::remote_token::generate_remote_token;
 
 use crate::backend::{ConnectionInfo, McpBackend, next_connection_id};
@@ -35,36 +41,118 @@ use crate::server::dispatch;
 /// How long a legacy HTTP session may stay idle before it is expired.
 const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-/// Settings for starting the loopback remote MCP HTTP endpoint.
+/// Transport mode for the remote Streamable HTTP MCP endpoint.
+#[derive(Clone)]
+pub enum HttpEndpointMode {
+    /// Plain HTTP bound strictly to `127.0.0.1` for SSH port forwarding.
+    LoopbackHttp {
+        /// The loopback TCP port; `0` lets the operating system pick one.
+        port: u16,
+    },
+    /// Direct LAN HTTPS bound to an explicit non-wildcard IP with TLS and source CIDR filtering.
+    LanHttps {
+        /// Explicit local interface IP to bind (never `0.0.0.0` or `::`).
+        bind_addr: IpAddr,
+        /// TCP port to listen on; `0` lets the operating system pick one.
+        port: u16,
+        /// Verified rustls server configuration loaded from the local MCP TLS store.
+        tls_config: Arc<rustls::ServerConfig>,
+        /// Non-empty allowlist of source CIDRs permitted before TLS handshake.
+        allowed_cidrs: Vec<CidrBlock>,
+    },
+}
+
+impl fmt::Debug for HttpEndpointMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::LoopbackHttp { port } => formatter
+                .debug_struct("LoopbackHttp")
+                .field("port", port)
+                .finish(),
+            Self::LanHttps {
+                bind_addr,
+                port,
+                tls_config: _,
+                allowed_cidrs,
+            } => formatter
+                .debug_struct("LanHttps")
+                .field("bind_addr", bind_addr)
+                .field("port", port)
+                .field("allowed_cidrs", allowed_cidrs)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+/// Settings for starting the remote MCP HTTP endpoint.
 #[derive(Debug, Clone)]
 pub struct HttpEndpointConfig {
-    /// The loopback TCP port; `0` lets the operating system pick one.
-    pub port: u16,
+    /// The transport mode and bind parameters for the listener.
+    pub mode: HttpEndpointMode,
     /// The bearer token every request must present.
     pub bearer_token: String,
     /// Connection, concurrency and output limits shared with the local endpoint.
     pub limits: McpLimits,
 }
 
-/// A running loopback HTTP MCP endpoint.
+/// A running remote HTTP MCP endpoint.
 pub struct HttpEndpointServer {
     listen_addr: SocketAddr,
+    scheme: &'static str,
     state: Arc<ServerState>,
     shutdown: Option<watch::Sender<bool>>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl HttpEndpointServer {
-    /// Binds `127.0.0.1` and starts the single-threaded HTTP worker.
+    /// Binds the configured address and starts the single-threaded HTTP worker.
     pub fn start(
         config: HttpEndpointConfig,
         backend: Arc<dyn McpBackend>,
         activity: Arc<McpActivity>,
     ) -> Result<Self, String> {
-        if config.bearer_token.is_empty() {
+        let HttpEndpointConfig {
+            mode,
+            bearer_token,
+            limits,
+        } = config;
+        if bearer_token.is_empty() {
             return Err("The remote MCP bearer token must not be empty.".to_string());
         }
-        let address = SocketAddr::from(([127, 0, 0, 1], config.port));
+        let (address, scheme, allowed_host, tls_acceptor, allowed_cidrs) = match mode {
+            HttpEndpointMode::LoopbackHttp { port } => (
+                SocketAddr::from(([127, 0, 0, 1], port)),
+                "http",
+                AllowedHost::Loopback,
+                None,
+                None,
+            ),
+            HttpEndpointMode::LanHttps {
+                bind_addr,
+                port,
+                tls_config,
+                allowed_cidrs,
+            } => {
+                if bind_addr.is_unspecified() {
+                    return Err(format!(
+                        "The remote MCP LAN bind address '{bind_addr}' listens on every interface and is not allowed; enter a specific interface address."
+                    ));
+                }
+                if allowed_cidrs.is_empty() {
+                    return Err(
+                        "At least one allowed source network must be configured for the remote MCP LAN endpoint."
+                            .to_string(),
+                    );
+                }
+                (
+                    SocketAddr::new(bind_addr, port),
+                    "https",
+                    AllowedHost::LanBind(bind_addr),
+                    Some(TlsAcceptor::from(tls_config)),
+                    Some(allowed_cidrs),
+                )
+            }
+        };
         let listener = StdTcpListener::bind(address).map_err(|error| {
             format!("Failed to bind the remote MCP endpoint on {address}: {error}")
         })?;
@@ -80,8 +168,11 @@ impl HttpEndpointServer {
             .map_err(|error| format!("Failed to start the remote MCP HTTP runtime: {error}"))?;
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let state = Arc::new(ServerState {
-            bearer_token: config.bearer_token,
-            limits: config.limits,
+            bearer_token,
+            limits,
+            allowed_host,
+            tls_acceptor,
+            allowed_cidrs,
             backend,
             activity,
             registry: Arc::new(ClientRegistry::new()),
@@ -107,20 +198,28 @@ impl HttpEndpointServer {
             })?;
         Ok(Self {
             listen_addr,
+            scheme,
             state,
             shutdown: Some(shutdown_tx),
             worker: Some(worker),
         })
     }
 
-    /// The loopback address the listener is bound to.
+    /// The address the listener is bound to.
     pub fn listen_addr(&self) -> SocketAddr {
         self.listen_addr
     }
 
-    /// The URL clients point at for loopback or SSH-forwarded access.
+    /// The URL clients point at for loopback or direct LAN access.
     pub fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/mcp", self.listen_addr.port())
+        match self.listen_addr.ip() {
+            IpAddr::V4(ip) => {
+                format!("{}://{ip}:{}/mcp", self.scheme, self.listen_addr.port())
+            }
+            IpAddr::V6(ip) => {
+                format!("{}://[{ip}]:{}/mcp", self.scheme, self.listen_addr.port())
+            }
+        }
     }
 
     /// A snapshot of the remote clients currently registered.
@@ -187,6 +286,9 @@ impl Drop for HttpEndpointServer {
 struct ServerState {
     bearer_token: String,
     limits: McpLimits,
+    allowed_host: AllowedHost,
+    tls_acceptor: Option<TlsAcceptor>,
+    allowed_cidrs: Option<Vec<CidrBlock>>,
     backend: Arc<dyn McpBackend>,
     activity: Arc<McpActivity>,
     registry: Arc<ClientRegistry>,

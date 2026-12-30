@@ -4,6 +4,7 @@
 //! without changing the framing or validation rules. It accepts one request per
 //! connection because every response is sent with `Connection: close`.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tterm_core::mcp::remote_token::constant_time_token_eq;
@@ -67,6 +68,16 @@ impl HttpFailure {
     }
 }
 
+/// The Host header authority permitted for a listener.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AllowedHost {
+    /// Loopback HTTP accepts only `127.0.0.1`, `localhost` and `[::1]`.
+    Loopback,
+    /// Direct LAN HTTPS accepts only the address it is bound to, plus
+    /// `localhost` when bound to a loopback address.
+    LanBind(IpAddr),
+}
+
 /// Reads one HTTP/1.1 request from `stream`.
 pub(crate) async fn read_request<R: AsyncRead + Unpin>(
     stream: &mut R,
@@ -99,6 +110,7 @@ pub(crate) async fn read_request<R: AsyncRead + Unpin>(
 pub(crate) fn validate_request(
     request: &HttpRequest,
     bearer_token: &str,
+    allowed_host: AllowedHost,
 ) -> Result<(), HttpFailure> {
     if request.method != "POST" && request.method != "DELETE" {
         return Err(HttpFailure::new(405).with_header("Allow", "POST"));
@@ -111,24 +123,31 @@ pub(crate) fn validate_request(
     {
         return Err(HttpFailure::new(403));
     }
-    check_host(request)?;
+    check_host(request, allowed_host)?;
     check_authorization(request, bearer_token)
 }
 
-fn check_host(request: &HttpRequest) -> Result<(), HttpFailure> {
+fn check_host(request: &HttpRequest, allowed_host: AllowedHost) -> Result<(), HttpFailure> {
     let host = request
         .header("host")
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| HttpFailure::new(403))?;
-    if host_allowed(host) {
+    if host_allowed(host, allowed_host) {
         Ok(())
     } else {
         Err(HttpFailure::new(403))
     }
 }
 
-fn host_allowed(host: &str) -> bool {
+fn host_allowed(host: &str, allowed_host: AllowedHost) -> bool {
+    match allowed_host {
+        AllowedHost::Loopback => loopback_host_allowed(host),
+        AllowedHost::LanBind(bind_ip) => lan_host_allowed(host, bind_ip),
+    }
+}
+
+fn loopback_host_allowed(host: &str) -> bool {
     if host.starts_with('[') {
         let Some(close) = host.find(']') else {
             return false;
@@ -139,6 +158,36 @@ fn host_allowed(host: &str) -> bool {
         let rest = &host[close + 1..];
         return rest.is_empty() || rest.strip_prefix(':').is_some_and(valid_port);
     }
+    unbracketed_host_allowed(host, |name| {
+        name.eq_ignore_ascii_case("127.0.0.1") || name.eq_ignore_ascii_case("localhost")
+    })
+}
+
+fn lan_host_allowed(host: &str, bind_ip: IpAddr) -> bool {
+    match bind_ip {
+        IpAddr::V4(ip) => unbracketed_host_allowed(host, |name| {
+            name.parse::<Ipv4Addr>().ok() == Some(ip)
+                || (ip.is_loopback() && name.eq_ignore_ascii_case("localhost"))
+        }),
+        IpAddr::V6(ip) => {
+            if let Some((parsed, rest)) = bracketed_ipv6(host) {
+                return parsed == ip
+                    && (rest.is_empty() || rest.strip_prefix(':').is_some_and(valid_port));
+            }
+            ip.is_loopback()
+                && unbracketed_host_allowed(host, |name| name.eq_ignore_ascii_case("localhost"))
+        }
+    }
+}
+
+fn bracketed_ipv6(host: &str) -> Option<(Ipv6Addr, &str)> {
+    let inner = host.strip_prefix('[')?;
+    let close = inner.find(']')?;
+    let parsed = inner[..close].parse::<Ipv6Addr>().ok()?;
+    Some((parsed, &inner[close + 1..]))
+}
+
+fn unbracketed_host_allowed(host: &str, matches_name: impl Fn(&str) -> bool) -> bool {
     let (name, port) = match host.rfind(':') {
         Some(index) => (&host[..index], Some(&host[index + 1..])),
         None => (host, None),
@@ -148,7 +197,7 @@ fn host_allowed(host: &str) -> bool {
     {
         return false;
     }
-    name.eq_ignore_ascii_case("127.0.0.1") || name.eq_ignore_ascii_case("localhost")
+    matches_name(name)
 }
 
 fn valid_port(port: &str) -> bool {

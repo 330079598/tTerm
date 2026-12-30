@@ -117,6 +117,8 @@ pub struct McpRemoteAccess {
     pub allowed_cidrs: Vec<String>,
     /// Whether the LAN listener requires TLS.
     pub https: bool,
+    /// Pinned leaf certificate SHA-256 fingerprint confirmed by the user.
+    pub pinned_cert_fingerprint: Option<String>,
 }
 
 impl Default for McpRemoteAccess {
@@ -129,6 +131,7 @@ impl Default for McpRemoteAccess {
             bind_address: String::new(),
             allowed_cidrs: Vec::new(),
             https: true,
+            pinned_cert_fingerprint: None,
         }
     }
 }

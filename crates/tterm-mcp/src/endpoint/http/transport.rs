@@ -3,9 +3,11 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
+use tterm_core::mcp::cidr::ip_in_cidrs;
 
 use super::response::{HttpResponse, write_response};
 use super::{ServerState, parse};
@@ -14,6 +16,8 @@ use super::{ServerState, parse};
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(25);
 /// How long stopping the endpoint waits for request tasks to wind down.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a LAN TLS handshake may take before the connection is closed.
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Accepts TCP connections until the shutdown signal fires, then drains tasks.
 pub(super) async fn accept_loop(
@@ -57,12 +61,42 @@ pub(super) async fn accept_loop(
     }
 }
 
-async fn serve_http(mut stream: TcpStream, peer: SocketAddr, state: Arc<ServerState>) {
+async fn serve_http(stream: TcpStream, peer: SocketAddr, state: Arc<ServerState>) {
+    if let Some(cidrs) = state.allowed_cidrs.as_deref()
+        && !ip_in_cidrs(peer.ip(), cidrs)
+    {
+        return;
+    }
+    if let Some(acceptor) = state.tls_acceptor.as_ref() {
+        let tls_stream =
+            match tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(error)) => {
+                    eprintln!("The remote MCP HTTPS endpoint failed a TLS handshake: {error}");
+                    return;
+                }
+                Err(_) => {
+                    eprintln!("The remote MCP HTTPS endpoint timed out during a TLS handshake.");
+                    return;
+                }
+            };
+        serve_stream(tls_stream, peer, &state).await;
+        return;
+    }
+    serve_stream(stream, peer, &state).await;
+}
+
+async fn serve_stream<S>(mut stream: S, peer: SocketAddr, state: &Arc<ServerState>)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let response = match parse::read_request(&mut stream).await {
-        Ok(request) => match parse::validate_request(&request, &state.bearer_token) {
-            Ok(()) => state.handle(&request, &peer.to_string()).await,
-            Err(failure) => HttpResponse::from_failure(failure),
-        },
+        Ok(request) => {
+            match parse::validate_request(&request, &state.bearer_token, state.allowed_host) {
+                Ok(()) => state.handle(&request, &peer.to_string()).await,
+                Err(failure) => HttpResponse::from_failure(failure),
+            }
+        }
         Err(failure) => HttpResponse::from_failure(failure),
     };
     if let Err(error) = write_response(&mut stream, response).await {

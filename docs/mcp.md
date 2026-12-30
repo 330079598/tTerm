@@ -223,16 +223,29 @@ An agent running on a remote SSH host still cannot reach this computer's MCP end
 
 Output bodies are not stored by default; the log keeps the output's byte length and SHA-256 hash instead. For `start_job`, the audit log records the command text and never stores standard input or job output bodies by default. For `run_snippet`, the audit log records the rendered command text and only the names of the variables supplied, never a separate variable payload. For `send_to_session`, the audit log keeps the text's byte length and SHA-256 hash, not the text itself. Audit records stay on this computer and are not included in backup or sync. `mcp.json` and `mcp-grants.json` are local policy files too and are not included in backup or sync; this includes the snippet marks in `mcp.json`.
 
-## Remote access (SSH tunnel)
+## Remote access
 
-Remote access is **off by default**. If you want an agent on another computer to reach this machine's tTerm over an SSH port forward, turn on **Enable loopback HTTP endpoint** under **Remote access (SSH tunnel)** in **Settings → AI access (MCP)** (first enable asks for risk confirmation):
+Remote access is **off by default** and supports two transport modes under **Remote access** in **Settings → AI access (MCP)** (first enable asks for risk confirmation):
+
+### SSH port forwarding (`sshTunnel`, default)
 
 - tTerm binds **only `127.0.0.1:<port>`** (default `3847`, configurable `1024–65535`) and serves MCP Streamable HTTP at `http://127.0.0.1:<port>/mcp`. It never binds a LAN or public interface in this mode.
-- Every request must carry `Authorization: Bearer <token>` using the separate local token in `mcp-remote.token` (copyable and rotatable from the settings page, never synced or backed up). Non-loopback `Host` headers and cross-origin browser `Origin` headers are rejected.
 - Forward the port from the other machine with `ssh -L 3847:127.0.0.1:3847 user@this-host` and point that machine's MCP client at `http://127.0.0.1:3847/mcp` with the Bearer token.
+
+### LAN HTTPS direct (`lanHttps`, optional)
+
+- Requires an explicit local interface **Bind address** (wildcard `0.0.0.0` and `::` are refused) and at least one **Allowed source CIDR** such as `192.168.1.0/24` (wildcard `0.0.0.0/0` and `::/0` are refused). Peers outside the allowlist are dropped before the TLS handshake.
+- **HTTPS is always enforced** — plaintext HTTP is never permitted on the LAN.
+- tTerm can generate a dedicated local ECDSA P-256 CA and server certificate in `<config_dir>/mcp-tls/` (never synced or backed up; private keys are owner-only `0600`), or you can import your own PEM certificate chain and private key.
+- Export the local CA certificate (**Export CA cert**) to the remote machine and configure the MCP client to trust it (for example via `NODE_EXTRA_CA_CERTS=/path/to/tterm-mcp-ca.pem` or the client's CA bundle). Never disable certificate verification.
+- The leaf certificate's SHA-256 fingerprint is pinned in `mcp.json`; if the certificate expires or its fingerprint changes unexpectedly, tTerm refuses to start the listener until you regenerate or import a certificate.
+
+### Shared remote security rules
+
+- Every request must carry `Authorization: Bearer <token>` using the separate local token in `mcp-remote.token` (copyable and rotatable from the settings page, never synced or backed up). Mismatched `Host` headers and cross-origin browser `Origin` headers are rejected.
 - Remote connections always have stricter hard limits: effective access is capped at **Confirm** (no temporary approvals), **Protected (production)** hosts are hidden and denied, `send_to_session` and privilege elevation are disabled, and every approval dialog still appears on **this computer**.
-- Turning off the master switch or clicking **Disconnect all** immediately stops the loopback HTTP listener and turns remote access off.
+- Turning off the master switch or clicking **Disconnect all** immediately stops the remote listener and turns remote access off.
 
 ## Not included in this version
 
-Direct LAN HTTPS remote access and MCP sudo elevation are not part of this version.
+MCP per-host `sudo` privilege elevation and MCP `resources` / `prompts` are not part of this version.

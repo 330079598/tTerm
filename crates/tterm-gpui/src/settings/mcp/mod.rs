@@ -26,6 +26,8 @@ pub(crate) mod live_status;
 mod local_paths_view;
 pub(crate) mod operations;
 mod policy_view;
+pub(crate) mod remote_lan_ops;
+mod remote_lan_view;
 pub(crate) mod remote_ops;
 mod remote_view;
 mod risk_view;
@@ -35,7 +37,7 @@ mod view;
 
 pub(crate) use ids::*;
 
-use self::state::{AuditInputs, McpSettingState, RemotePortInput, TimeoutInput};
+use self::state::{AuditInputs, McpSettingState, RemoteLanInputs, RemotePortInput, TimeoutInput};
 
 /// The saved MCP settings, grants, hosts and endpoint status.
 pub(crate) struct McpSetting {
@@ -49,6 +51,7 @@ pub(crate) struct McpSetting {
     timeout: Option<TimeoutInput>,
     audit_inputs: Option<AuditInputs>,
     remote_port: Option<RemotePortInput>,
+    remote_lan: Option<RemoteLanInputs>,
     input_events: Vec<Subscription>,
     focus: FocusHandle,
     open: bool,
@@ -86,6 +89,7 @@ impl McpSetting {
             timeout: None,
             audit_inputs: None,
             remote_port: None,
+            remote_lan: None,
             input_events: Vec::new(),
             focus: cx.focus_handle(),
             open: false,
@@ -120,6 +124,7 @@ impl McpSetting {
         self.timeout = None;
         self.audit_inputs = None;
         self.remote_port = None;
+        self.remote_lan = None;
         self.input_events.clear();
         self.refresh_status(cx);
         self.load(cx);
@@ -149,6 +154,7 @@ impl McpSetting {
         self.timeout = None;
         self.audit_inputs = None;
         self.remote_port = None;
+        self.remote_lan = None;
         self.input_events.clear();
         self.open = false;
         cx.notify();

@@ -1,8 +1,7 @@
 //! HTTP response construction and serialization for the remote MCP endpoint.
 
 use serde_json::Value;
-use tokio::io::AsyncWriteExt;
-use tokio::net::TcpStream;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::protocol::jsonrpc::{self, RequestId, RpcError, RpcMessage};
 
@@ -84,8 +83,8 @@ pub(super) fn json_error_response(
 }
 
 /// Serializes one response with no-store caching and `Connection: close`.
-pub(super) async fn write_response(
-    stream: &mut TcpStream,
+pub(super) async fn write_response<W: AsyncWrite + Unpin>(
+    stream: &mut W,
     response: HttpResponse,
 ) -> Result<(), String> {
     let mut head = format!(

@@ -41,7 +41,8 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-n
 ring = "=0.17.14"
 # 0.23.48+ deprecates the `ring` crypto provider in favor of `aws-lc-rs`; keep
 # 0.23.47 until a dedicated crypto-provider migration is evaluated.
-rustls = { version = "=0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+rustls.workspace = true
+rustls-pki-types.workspace = true
 # `key-rsa` lets russh verify RSA host keys. It brings in the RustCrypto `rsa`
 # crate, whose RUSTSEC-2023-0071 leaks a private key through the timing of
 # private-key operations; verifying a server's signature uses only its public

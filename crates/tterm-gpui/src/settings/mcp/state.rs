@@ -69,6 +69,14 @@ pub(crate) struct RemotePortInput {
     pub(crate) synced: u16,
 }
 
+/// The LAN HTTPS bind-address and CIDR allowlist fields and their last synced values.
+pub(crate) struct RemoteLanInputs {
+    pub(crate) bind_address: Entity<InputState>,
+    pub(crate) cidrs: Entity<InputState>,
+    pub(crate) synced_bind: String,
+    pub(crate) synced_cidrs: String,
+}
+
 /// Everything the MCP page shows, without client handles so tests can read it.
 #[derive(Default)]
 pub(crate) struct McpSettingState {
@@ -117,4 +125,12 @@ pub(crate) struct McpSettingState {
     pub(crate) remote_error: Option<String>,
     /// The first-enable remote risk confirmation is waiting for the user.
     pub(crate) confirming_remote_risk: bool,
+    /// The active remote TLS certificate SHA-256 fingerprint, when one exists.
+    pub(crate) remote_tls_fingerprint: Option<String>,
+    /// Whether a tTerm-generated local CA certificate can be exported.
+    pub(crate) remote_tls_has_ca: bool,
+    /// The last successful LAN HTTPS action message.
+    pub(crate) remote_lan_notice: Option<String>,
+    /// The last LAN HTTPS validation or operation error.
+    pub(crate) remote_lan_error: Option<String>,
 }

@@ -1,5 +1,7 @@
 //! End-to-end tests for the loopback Streamable HTTP MCP endpoint.
 
+mod lan_https;
+
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -11,19 +13,19 @@ use std::time::{Duration, Instant};
 use tterm_core::config::mcp_file::McpLimits;
 use tterm_core::mcp::McpAccessLevel;
 
-use super::{HttpEndpointConfig, HttpEndpointServer};
+use super::{HttpEndpointConfig, HttpEndpointMode, HttpEndpointServer};
 use crate::backend::McpBackend;
 use crate::backend::fake::FakeBackend;
 use crate::backend::fake::support::test_host;
 use crate::endpoint::activity::McpActivity;
 use crate::test_support::{call_request, initialize_request, modern_meta};
 
-const TOKEN: &str = "test-remote-token";
+pub(super) const TOKEN: &str = "test-remote-token";
 
-struct TestResponse {
-    status: u16,
-    headers: HashMap<String, String>,
-    body: Vec<u8>,
+pub(super) struct TestResponse {
+    pub(super) status: u16,
+    pub(super) headers: HashMap<String, String>,
+    pub(super) body: Vec<u8>,
 }
 
 impl TestResponse {
@@ -33,7 +35,7 @@ impl TestResponse {
             .map(String::as_str)
     }
 
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         serde_json::from_slice(&self.body).expect("response body must be JSON")
     }
 }
@@ -52,7 +54,7 @@ impl TestServer {
         let activity = Arc::new(McpActivity::new());
         let server = HttpEndpointServer::start(
             HttpEndpointConfig {
-                port: 0,
+                mode: HttpEndpointMode::LoopbackHttp { port: 0 },
                 bearer_token: TOKEN.to_string(),
                 limits: McpLimits::default(),
             },
@@ -81,7 +83,7 @@ impl TestServer {
     }
 }
 
-fn build_request(
+pub(super) fn build_request(
     method: &str,
     path: &str,
     addr: SocketAddr,
@@ -123,7 +125,7 @@ fn send_raw(addr: SocketAddr, raw: &[u8]) -> TestResponse {
     parse_response(&buffer)
 }
 
-fn parse_response(raw: &[u8]) -> TestResponse {
+pub(super) fn parse_response(raw: &[u8]) -> TestResponse {
     let split = raw
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
@@ -148,7 +150,7 @@ fn parse_response(raw: &[u8]) -> TestResponse {
     }
 }
 
-fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration) -> bool {
+pub(super) fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if condition() {

@@ -216,13 +216,18 @@ impl McpSetting {
                 let groups = tterm_core::db::read(tterm_core::profiles::groups::list_groups)?;
                 let token_preview =
                     load_remote_token_in(&config_dir)?.map(|token| mask_token_preview(&token));
-                Ok::<(McpSettings, McpGrants, _, Vec<ProfileGroup>, Option<String>), String>((
-                    settings,
-                    grants,
-                    hosts,
-                    groups,
-                    token_preview,
-                ))
+                let tls = tterm_core::mcp::remote_tls::load_tls_material_in(&config_dir)?;
+                Ok::<
+                    (
+                        McpSettings,
+                        McpGrants,
+                        _,
+                        Vec<ProfileGroup>,
+                        Option<String>,
+                        _,
+                    ),
+                    String,
+                >((settings, grants, hosts, groups, token_preview, tls))
             })
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -231,12 +236,15 @@ impl McpSetting {
                 }
                 this.state.loaded = true;
                 match result {
-                    Ok((settings, grants, hosts, groups, token_preview)) => {
+                    Ok((settings, grants, hosts, groups, token_preview, tls)) => {
                         this.state.settings = Some(settings);
                         this.state.grants = grants;
                         this.state.hosts = hosts;
                         this.state.groups = groups;
                         this.state.remote_token_preview = token_preview;
+                        this.state.remote_tls_fingerprint =
+                            tls.as_ref().map(|m| m.fingerprint_sha256.clone());
+                        this.state.remote_tls_has_ca = tls.as_ref().is_some_and(|m| m.has_local_ca);
                         this.state.load_error = None;
                     }
                     Err(error) => this.state.load_error = Some(error),

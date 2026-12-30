@@ -16,6 +16,7 @@ use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::McpSetting;
+use super::remote_lan_ops::MODE_LAN_HTTPS;
 use super::remote_ops::ssh_tunnel_example;
 use super::risk_view::{ConfirmationSpec, render_confirmation};
 use super::view::{SwitchRowSpec, alert, switch_row};
@@ -56,9 +57,14 @@ impl McpSetting {
         );
         let mut rows: Vec<AnyElement> = vec![enable_row.into_any_element()];
         rows.push(self.status_card(cx));
+        rows.push(self.remote_mode_row(&settings.remote_access.mode, saving, typography, cx));
         rows.push(self.port_row(saving, typography, cx));
         rows.push(self.token_row(saving, typography, cx));
-        rows.push(self.ssh_row(settings.remote_access.port, saving, cx));
+        if settings.remote_access.mode == MODE_LAN_HTTPS {
+            rows.extend(self.remote_lan_rows(window, saving, typography, cx));
+        } else {
+            rows.push(self.ssh_row(settings.remote_access.port, saving, cx));
+        }
         let error = self
             .state
             .remote_error

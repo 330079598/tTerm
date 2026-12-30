@@ -30,6 +30,7 @@ fn missing_files_load_the_safe_defaults() {
     assert_eq!(settings.remote_access.bind_address, "");
     assert!(settings.remote_access.allowed_cidrs.is_empty());
     assert!(settings.remote_access.https);
+    assert_eq!(settings.remote_access.pinned_cert_fingerprint, None);
     assert!(settings.capabilities.exec);
     assert!(settings.capabilities.sftp);
     assert!(settings.capabilities.sessions);
@@ -66,6 +67,24 @@ fn old_settings_without_allowed_local_paths_load_with_none_allowed() {
 }
 
 #[test]
+fn old_remote_access_without_pinned_fingerprint_loads_none() {
+    let dir = temp_dir();
+    let path = mcp_settings_path(dir.path());
+    fs::write(
+        &path,
+        r#"{"remoteAccess":{"https":true,"allowedCidrs":["10.0.0.0/8"]}}"#,
+    )
+    .expect("write old remote access settings");
+
+    let loaded = load_mcp_settings_in(dir.path()).expect("legacy remote access loads");
+    assert_eq!(loaded.remote_access.pinned_cert_fingerprint, None);
+    assert_eq!(
+        loaded.remote_access.allowed_cidrs,
+        vec!["10.0.0.0/8".to_string()]
+    );
+}
+
+#[test]
 fn old_remote_access_without_port_or_risk_acknowledged_loads_defaults() {
     let dir = temp_dir();
     let path = mcp_settings_path(dir.path());
@@ -80,6 +99,7 @@ fn old_remote_access_without_port_or_risk_acknowledged_loads_defaults() {
     assert_eq!(loaded.remote_access.port, DEFAULT_REMOTE_PORT);
     assert!(!loaded.remote_access.risk_acknowledged);
     assert_eq!(loaded.remote_access.mode, "sshTunnel");
+    assert_eq!(loaded.remote_access.pinned_cert_fingerprint, None);
 }
 
 #[test]
@@ -102,6 +122,7 @@ fn settings_round_trip_and_write_camel_case_fields() {
             bind_address: "127.0.0.1".to_string(),
             allowed_cidrs: vec!["10.0.0.0/8".to_string()],
             https: false,
+            pinned_cert_fingerprint: Some("AA:BB:CC:DD:EE:FF".to_string()),
         },
         capabilities: McpCapabilities {
             exec: false,
@@ -160,6 +181,11 @@ fn settings_round_trip_and_write_camel_case_fields() {
     assert_eq!(raw["remoteAccess"]["allowedCidrs"], json!(["10.0.0.0/8"]));
     assert_eq!(raw["remoteAccess"]["port"], json!(4444));
     assert_eq!(raw["remoteAccess"]["riskAcknowledged"], json!(true));
+    assert_eq!(raw["remoteAccess"]["https"], json!(false));
+    assert_eq!(
+        raw["remoteAccess"]["pinnedCertFingerprint"],
+        json!("AA:BB:CC:DD:EE:FF")
+    );
     assert_eq!(raw["capabilities"]["uiHandoff"], json!(false));
     assert_eq!(raw["limits"]["maxOutputBytes"], 4096);
     assert_eq!(raw["audit"]["storeOutputPrefixBytes"], 512);

@@ -28,6 +28,11 @@ russh = { version = "=0.67.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "=0.11.3"
+# TLS for the LAN MCP listener and certificate import validation. The ring
+# provider is selected explicitly so tests never depend on the process default.
+rustls = { version = "=0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "=1.15.1"
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 tempfile = "=3.27.0"
 tokio = "=1.55.0"
 uuid = { version = "=1.30.0", features = ["v4"] }

@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use gpui_kit::{App, Global};
-use tterm_core::config::mcp_file::{McpLimits, load_mcp_settings_in, save_mcp_settings_in};
+use tterm_core::config::mcp_file::{
+    McpLimits, McpRemoteAccess, load_mcp_settings_in, save_mcp_settings_in,
+};
 use tterm_core::mcp::ToolClass;
 use tterm_core::mcp::remote_token::load_or_create_remote_token_in;
 use tterm_core::services::AppServices;
@@ -25,6 +27,7 @@ use tterm_platform::native::run_blocking;
 
 use super::backend::GpuiMcpBackend;
 use super::pump::PumpHandle;
+use super::startup::RemoteEndpointStart;
 
 struct HostState {
     server: Option<EndpointServer>,
@@ -155,7 +158,7 @@ impl McpEndpointHost {
                 let trait_backend: Arc<dyn McpBackend> = backend.clone();
                 match start_remote(
                     &config_dir,
-                    settings.remote_access.port,
+                    &settings.remote_access,
                     trait_backend,
                     settings.limits,
                     activity,
@@ -240,11 +243,17 @@ impl McpEndpointHost {
         let config_dir = self.config_dir.clone();
         let activity = Arc::clone(&self.activity);
         let trait_backend: Arc<dyn McpBackend> = backend;
-        let port = settings.remote_access.port;
         let limits = settings.limits;
-        let started =
-            run_blocking(move || start_remote(&config_dir, port, trait_backend, limits, activity))
-                .await;
+        let started = run_blocking(move || {
+            start_remote(
+                &config_dir,
+                &settings.remote_access,
+                trait_backend,
+                limits,
+                activity,
+            )
+        })
+        .await;
         match started {
             Ok(server) => {
                 let mut state = lock(&self.state);
@@ -434,13 +443,20 @@ impl McpEndpointHost {
 
 fn start_remote(
     config_dir: &Path,
-    port: u16,
+    remote: &McpRemoteAccess,
     backend: Arc<dyn McpBackend>,
     limits: McpLimits,
     activity: Arc<McpActivity>,
 ) -> Result<HttpEndpointServer, String> {
     let token = load_or_create_remote_token_in(config_dir)?;
-    super::startup::start_remote_endpoint(port, token, backend, limits, activity)
+    super::startup::start_remote_endpoint(RemoteEndpointStart {
+        config_dir,
+        remote,
+        bearer_token: token,
+        backend,
+        limits,
+        activity,
+    })
 }
 
 fn collect_clients(state: &HostState) -> Vec<ConnectedClient> {

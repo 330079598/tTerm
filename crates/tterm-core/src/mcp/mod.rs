@@ -6,11 +6,13 @@
 //! tested without starting the application.
 
 pub mod audit;
+pub mod cidr;
 pub mod grants;
 pub mod host_view;
 pub mod local_paths;
 pub mod policy;
 pub mod redact;
+pub mod remote_tls;
 pub mod remote_token;
 pub mod setup;
 #[cfg(test)]
