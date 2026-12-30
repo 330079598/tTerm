@@ -5,7 +5,7 @@ use super::jsonrpc::{RequestId, RpcMessage, RpcRequest, RpcResponse, parse_messa
 use super::messages::{
     self, Era, META_SERVER_INFO, discover_result, legacy_initialize_result,
     negotiate_legacy_version, parse_initialize_params, parse_modern_meta, ping_result,
-    tools_list_result,
+    prompts_list_result, resource_templates_list_result, resources_list_result, tools_list_result,
 };
 
 #[test]
@@ -103,6 +103,9 @@ fn legacy_initialize_result_declares_tools_and_logging() {
     let result = legacy_initialize_result("2025-06-18");
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], true);
+    assert_eq!(result["capabilities"]["resources"]["subscribe"], false);
+    assert_eq!(result["capabilities"]["resources"]["listChanged"], false);
+    assert_eq!(result["capabilities"]["prompts"]["listChanged"], false);
     assert!(result["capabilities"]["logging"].is_object());
     assert_eq!(result["serverInfo"]["name"], messages::SERVER_NAME);
     assert_eq!(result["serverInfo"]["version"], messages::SERVER_VERSION);
@@ -137,6 +140,10 @@ fn modern_discover_lists_versions_capabilities_and_server_info() {
         .expect("supportedVersions should be an array");
     assert_eq!(versions.len(), super::SUPPORTED_VERSIONS.len());
     assert_eq!(result["capabilities"]["tools"]["listChanged"], true);
+    assert_eq!(result["capabilities"]["resources"]["subscribe"], false);
+    assert_eq!(result["capabilities"]["resources"]["listChanged"], false);
+    assert_eq!(result["capabilities"]["prompts"]["listChanged"], false);
+    assert!(result["capabilities"]["logging"].is_object());
     assert_eq!(result["ttlMs"], 0);
     assert_eq!(result["cacheScope"], "private");
     let server_info = &result["_meta"][META_SERVER_INFO];
@@ -158,6 +165,50 @@ fn tools_list_result_adds_cache_hints_only_for_modern_era() {
     assert!(legacy.get("ttlMs").is_none());
     assert!(legacy.get("cacheScope").is_none());
     assert_eq!(legacy["tools"][0]["name"], "list_hosts");
+}
+
+#[test]
+fn resource_and_prompt_list_results_add_cache_hints_only_for_modern_era() {
+    let resources = resources_list_result(Era::Modern, vec![json!({ "uri": "x://hosts" })]);
+    assert_eq!(resources["resultType"], "complete");
+    assert_eq!(resources["ttlMs"], 0);
+    assert_eq!(resources["cacheScope"], "private");
+    assert_eq!(resources["resources"][0]["uri"], "x://hosts");
+
+    let templates = resource_templates_list_result(
+        Era::Modern,
+        vec![json!({ "uriTemplate": "x://hosts/{id}/metrics" })],
+    );
+    assert_eq!(templates["resultType"], "complete");
+    assert_eq!(templates["ttlMs"], 0);
+    assert_eq!(templates["cacheScope"], "private");
+    assert_eq!(
+        templates["resourceTemplates"][0]["uriTemplate"],
+        "x://hosts/{id}/metrics"
+    );
+
+    let prompts = prompts_list_result(Era::Modern, vec![json!({ "name": "check" })]);
+    assert_eq!(prompts["resultType"], "complete");
+    assert_eq!(prompts["ttlMs"], 0);
+    assert_eq!(prompts["cacheScope"], "private");
+    assert_eq!(prompts["prompts"][0]["name"], "check");
+
+    let legacy_resources = resources_list_result(Era::Legacy, vec![json!({ "uri": "x://hosts" })]);
+    assert!(legacy_resources.get("resultType").is_none());
+    assert!(legacy_resources.get("ttlMs").is_none());
+    assert!(legacy_resources.get("cacheScope").is_none());
+    assert_eq!(legacy_resources["resources"][0]["uri"], "x://hosts");
+
+    let legacy_templates =
+        resource_templates_list_result(Era::Legacy, vec![json!({ "name": "t" })]);
+    assert!(legacy_templates.get("ttlMs").is_none());
+    assert!(legacy_templates.get("cacheScope").is_none());
+    assert_eq!(legacy_templates["resourceTemplates"][0]["name"], "t");
+
+    let legacy_prompts = prompts_list_result(Era::Legacy, vec![json!({ "name": "p" })]);
+    assert!(legacy_prompts.get("ttlMs").is_none());
+    assert!(legacy_prompts.get("cacheScope").is_none());
+    assert_eq!(legacy_prompts["prompts"][0]["name"], "p");
 }
 
 #[test]

@@ -10,8 +10,12 @@ pub mod backend;
 pub mod bridge;
 /// The application-side local MCP endpoint and its discovery file.
 pub mod endpoint;
+/// Static MCP prompt templates and prompt rendering.
+pub mod prompts;
 /// MCP protocol messages, JSON-RPC framing and version negotiation.
 pub mod protocol;
+/// Read-only MCP resources over granted hosts, snippets, metrics and sessions.
+pub mod resources;
 /// Connection lifecycle, dispatch, cancellation and concurrency limits.
 pub mod server;
 /// Phase 1 tool schemas, argument validation and backend calls.

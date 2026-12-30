@@ -727,3 +727,168 @@ async fn tools_list_hides_search_session_logs_when_sessions_are_off() {
     assert!(names.iter().any(|name| name == "run_command"));
     conn.finish().await.expect("server finishes cleanly");
 }
+
+#[tokio::test]
+async fn legacy_initialize_and_modern_discover_declare_resources_and_prompts() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake.clone(), McpLimits::default()).await;
+    conn.send(initialize_request(1, "2025-11-25")).await;
+    let init = conn.recv().await;
+    let legacy = &init["result"]["capabilities"];
+    assert_eq!(legacy["tools"]["listChanged"], true);
+    assert_eq!(legacy["resources"]["subscribe"], false);
+    assert_eq!(legacy["resources"]["listChanged"], false);
+    assert_eq!(legacy["prompts"]["listChanged"], false);
+    assert!(legacy["logging"].is_object());
+    conn.finish().await.expect("server finishes cleanly");
+
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": { "_meta": modern_meta() }
+    }))
+    .await;
+    let discover = conn.recv().await;
+    let modern = &discover["result"]["capabilities"];
+    assert_eq!(modern["tools"]["listChanged"], true);
+    assert_eq!(modern["resources"]["subscribe"], false);
+    assert_eq!(modern["resources"]["listChanged"], false);
+    assert_eq!(modern["prompts"]["listChanged"], false);
+    assert!(modern["logging"].is_object());
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn resource_and_prompt_lists_follow_the_protocol_era() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake.clone(), McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    for (id, method, field) in [
+        (10, "resources/list", "resources"),
+        (11, "resources/templates/list", "resourceTemplates"),
+        (12, "prompts/list", "prompts"),
+    ] {
+        conn.send(json!({ "jsonrpc": "2.0", "id": id, "method": method }))
+            .await;
+        let response = conn.recv().await;
+        assert_eq!(response["id"], id);
+        assert!(response["result"].get("resultType").is_none());
+        assert!(response["result"].get("ttlMs").is_none());
+        assert!(response["result"].get("cacheScope").is_none());
+        assert!(
+            response["result"][field]
+                .as_array()
+                .is_some_and(|items| !items.is_empty()),
+            "{method}"
+        );
+    }
+    conn.finish().await.expect("server finishes cleanly");
+
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": { "_meta": modern_meta() }
+    }))
+    .await;
+    let discover = conn.recv().await;
+    assert_eq!(discover["result"]["resultType"], "complete");
+    for (id, method, field) in [
+        (2, "resources/list", "resources"),
+        (3, "resources/templates/list", "resourceTemplates"),
+        (4, "prompts/list", "prompts"),
+    ] {
+        conn.send(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": { "_meta": modern_meta() }
+        }))
+        .await;
+        let response = conn.recv().await;
+        assert_eq!(response["id"], id);
+        assert_eq!(response["result"]["resultType"], "complete");
+        assert_eq!(response["result"]["ttlMs"], 0);
+        assert_eq!(response["result"]["cacheScope"], "private");
+        assert!(
+            response["result"][field]
+                .as_array()
+                .is_some_and(|items| !items.is_empty()),
+            "{method}"
+        );
+    }
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn modern_resources_read_and_prompts_get_include_result_type() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "resources/read",
+        "params": {
+            "uri": "tterm://hosts",
+            "_meta": modern_meta()
+        }
+    }))
+    .await;
+    let read = conn.recv().await;
+    assert_eq!(read["id"], 1);
+    assert_eq!(read["result"]["resultType"], "complete");
+    assert_eq!(read["result"]["contents"][0]["uri"], "tterm://hosts");
+    let text = read["result"]["contents"][0]["text"]
+        .as_str()
+        .expect("resource text");
+    assert!(text.contains("prod-web-1"), "{text}");
+
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "prompts/get",
+        "params": {
+            "name": "check_service_health",
+            "arguments": { "host": "prod-web-1", "service": "sshd" },
+            "_meta": modern_meta()
+        }
+    }))
+    .await;
+    let prompt = conn.recv().await;
+    assert_eq!(prompt["id"], 2);
+    assert_eq!(prompt["result"]["resultType"], "complete");
+    assert_eq!(prompt["result"]["messages"][0]["role"], "user");
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn resources_read_errors_are_reported_without_result_type() {
+    let fake = basic_fake();
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "resources/read",
+        "params": {
+            "uri": "tterm://missing",
+            "_meta": modern_meta()
+        }
+    }))
+    .await;
+    let unknown = conn.recv().await;
+    assert_eq!(unknown["error"]["code"], -32002);
+
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "resources/read",
+        "params": { "_meta": modern_meta() }
+    }))
+    .await;
+    let missing = conn.recv().await;
+    assert_eq!(missing["error"]["code"], -32602);
+    conn.finish().await.expect("server finishes cleanly");
+}

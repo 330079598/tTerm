@@ -11,6 +11,7 @@ use crate::protocol::jsonrpc::{
 };
 use crate::protocol::messages::{self, Era};
 use crate::tools::{self, ToolCallError, ToolCallResult};
+use crate::{prompts, resources};
 
 use super::connection::SharedConnection;
 
@@ -152,7 +153,16 @@ fn dispatch_for_era(
 ) {
     if era == Era::Legacy
         && !shared.legacy_initialized()
-        && matches!(request.method.as_str(), "tools/list" | "tools/call")
+        && matches!(
+            request.method.as_str(),
+            "tools/list"
+                | "tools/call"
+                | "resources/list"
+                | "resources/templates/list"
+                | "resources/read"
+                | "prompts/list"
+                | "prompts/get"
+        )
     {
         let error = RpcError::invalid_request(
             "This connection has not completed the legacy initialize handshake.",
@@ -178,6 +188,27 @@ fn dispatch_for_era(
             });
         }
         "tools/call" => start_tools_call(shared, request, tasks, era),
+        "resources/list" => {
+            let result = messages::resources_list_result(era, resources::static_resources());
+            shared.send(jsonrpc::success_response(&request.id, result));
+        }
+        "resources/templates/list" => {
+            let result =
+                messages::resource_templates_list_result(era, resources::resource_templates());
+            shared.send(jsonrpc::success_response(&request.id, result));
+        }
+        "resources/read" => start_resources_read(shared, request, tasks, era),
+        "prompts/list" => {
+            let result = messages::prompts_list_result(era, prompts::static_prompts());
+            shared.send(jsonrpc::success_response(&request.id, result));
+        }
+        "prompts/get" => match prompts::get_prompt(request.params.as_ref()) {
+            Ok(result) => {
+                let result = messages::add_result_type(era, result);
+                shared.send(jsonrpc::success_response(&request.id, result));
+            }
+            Err(error) => send_error(shared, Some(&request.id), &error),
+        },
         "subscriptions/listen" => {
             let error = RpcError::new(
                 -32601,
@@ -308,6 +339,83 @@ async fn run_tools_call(
     }
     match outcome {
         Ok(result) => shared.send(jsonrpc::success_response(&request.id, result)),
+        Err(error) => shared.send(jsonrpc::error_response(Some(&request.id), &error)),
+    }
+}
+
+fn start_resources_read(
+    shared: &Arc<SharedConnection>,
+    request: RpcRequest,
+    tasks: &mut JoinSet<()>,
+    era: Era,
+) {
+    if !shared.try_allow_call() {
+        send_error(
+            shared,
+            Some(&request.id),
+            &RpcError::new(-32000, "Too many calls; try again shortly."),
+        );
+        return;
+    }
+    shared.record_call();
+    let cancel = shared.register_call(request.id.clone());
+    let shared = Arc::clone(shared);
+    tasks.spawn(async move {
+        run_resources_read(shared, request, era, cancel).await;
+    });
+}
+
+async fn run_resources_read(
+    shared: Arc<SharedConnection>,
+    request: RpcRequest,
+    era: Era,
+    cancel: CancelToken,
+) {
+    let semaphore = Arc::clone(&shared.call_permits);
+    let permit = tokio::select! {
+        acquired = semaphore.acquire_owned() => acquired.ok(),
+        _ = cancel.cancelled() => None,
+    };
+    let Some(_permit) = permit else {
+        shared.complete_call(&request.id, &cancel);
+        return;
+    };
+    if cancel.is_cancelled() {
+        shared.complete_call(&request.id, &cancel);
+        return;
+    }
+    let connection = shared.connection_info();
+    let call_label = request.id.to_string();
+    let (call_activity, _call_id) = match shared.activity.as_ref() {
+        Some(activity) => {
+            let (guard, call_id) = ActiveCallGuard::new(
+                Arc::clone(activity),
+                &connection.connection_id,
+                connection.client_name.clone(),
+                "resources/read",
+                cancel.clone(),
+            );
+            (Some(guard), Some(call_id))
+        }
+        None => (None, None),
+    };
+    let result = resources::read_resource(
+        &shared.backend,
+        request.params.as_ref(),
+        &connection,
+        cancel.clone(),
+        &call_label,
+    )
+    .await;
+    drop(call_activity);
+    if !shared.complete_call(&request.id, &cancel) {
+        return;
+    }
+    match result {
+        Ok(result) => {
+            let result = messages::add_result_type(era, result);
+            shared.send(jsonrpc::success_response(&request.id, result));
+        }
         Err(error) => shared.send(jsonrpc::error_response(Some(&request.id), &error)),
     }
 }

@@ -353,3 +353,168 @@ fn invalid_group_flag_and_access_value_are_rejected() {
         .is_err()
     );
 }
+
+#[test]
+fn offline_bridge_serves_resources_and_prompts_and_reports_read_unavailable() {
+    let dir = test_dir("offline-resources");
+    let id = identifier("offline-resources");
+    let mut bridge = BridgeProcess::start(config(&id, &dir));
+
+    bridge.send(&initialize_request(1, "2025-11-25"));
+    let init = bridge.recv();
+    assert_eq!(init["id"], 1);
+    assert_eq!(
+        init["result"]["capabilities"]["resources"]["subscribe"],
+        false
+    );
+    assert_eq!(
+        init["result"]["capabilities"]["prompts"]["listChanged"],
+        false
+    );
+
+    for (id, method, field) in [
+        (2, "resources/list", "resources"),
+        (3, "resources/templates/list", "resourceTemplates"),
+        (4, "prompts/list", "prompts"),
+    ] {
+        bridge.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method }));
+        let response = bridge.recv();
+        assert_eq!(response["id"], id);
+        assert!(response["result"].get("ttlMs").is_none());
+        assert!(response["result"].get("cacheScope").is_none());
+        assert!(
+            response["result"][field]
+                .as_array()
+                .is_some_and(|items| !items.is_empty()),
+            "{method}"
+        );
+    }
+
+    bridge.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "prompts/get",
+        "params": {
+            "name": "analyze_terminal_error",
+            "arguments": {}
+        }
+    }));
+    let prompt = bridge.recv();
+    assert_eq!(prompt["id"], 5);
+    assert!(
+        prompt["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("read_session"))
+    );
+
+    bridge.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "resources/read",
+        "params": { "uri": "tterm://hosts" }
+    }));
+    let read = bridge.recv();
+    assert_eq!(read["id"], 6);
+    assert_eq!(read["result"]["isError"], true);
+    assert_eq!(read["result"]["content"][0]["text"], NOT_RUNNING_MESSAGE);
+    assert_eq!(bridge.wait_exit(), 0);
+    cleanup(&dir);
+}
+
+#[test]
+fn offline_bridge_modern_resource_and_prompt_lists_include_cache_hints() {
+    let dir = test_dir("offline-modern-resources");
+    let id = identifier("offline-modern-resources");
+    let mut bridge = BridgeProcess::start(config(&id, &dir));
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { "name": "opencode", "version": "2.7.0" }
+    });
+
+    bridge.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": { "_meta": meta }
+    }));
+    let discover = bridge.recv();
+    assert_eq!(
+        discover["result"]["capabilities"]["resources"]["subscribe"],
+        false
+    );
+    assert_eq!(
+        discover["result"]["capabilities"]["prompts"]["listChanged"],
+        false
+    );
+
+    for (id, method, field) in [
+        (2, "resources/list", "resources"),
+        (3, "resources/templates/list", "resourceTemplates"),
+        (4, "prompts/list", "prompts"),
+    ] {
+        bridge.send(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": { "_meta": meta }
+        }));
+        let response = bridge.recv();
+        assert_eq!(response["id"], id);
+        assert_eq!(response["result"]["resultType"], "complete");
+        assert_eq!(response["result"]["ttlMs"], 0);
+        assert_eq!(response["result"]["cacheScope"], "private");
+        assert!(
+            response["result"][field]
+                .as_array()
+                .is_some_and(|items| !items.is_empty()),
+            "{method}"
+        );
+    }
+
+    bridge.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "prompts/get",
+        "params": {
+            "name": "diagnose_disk_full",
+            "arguments": { "host": "host-1" },
+            "_meta": meta
+        }
+    }));
+    let prompt = bridge.recv();
+    assert_eq!(prompt["id"], 5);
+    assert_eq!(prompt["result"]["resultType"], "complete");
+    assert_eq!(bridge.wait_exit(), 0);
+    cleanup(&dir);
+}
+
+#[test]
+fn offline_bridge_rejects_resource_and_prompt_methods_before_the_handshake() {
+    let dir = test_dir("offline-uninitialized");
+    let id = identifier("offline-uninitialized");
+    let mut bridge = BridgeProcess::start(config(&id, &dir));
+    for (id, method, params) in [
+        (1, "resources/list", json!({})),
+        (2, "resources/templates/list", json!({})),
+        (3, "resources/read", json!({ "uri": "tterm://hosts" })),
+        (4, "prompts/list", json!({})),
+        (
+            5,
+            "prompts/get",
+            json!({ "name": "diagnose_disk_full", "arguments": { "host": "host-1" } }),
+        ),
+    ] {
+        bridge.send(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        }));
+        let response = bridge.recv();
+        assert_eq!(response["id"], id);
+        assert_eq!(response["error"]["code"], -32600, "{method}: {response}");
+    }
+    assert_eq!(bridge.wait_exit(), 0);
+    cleanup(&dir);
+}

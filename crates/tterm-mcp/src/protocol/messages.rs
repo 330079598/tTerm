@@ -218,6 +218,8 @@ pub fn legacy_initialize_result(protocol_version: &str) -> Value {
         "protocolVersion": protocol_version,
         "capabilities": {
             "tools": { "listChanged": true },
+            "resources": { "subscribe": false, "listChanged": false },
+            "prompts": { "listChanged": false },
             "logging": {},
         },
         "serverInfo": {
@@ -243,6 +245,9 @@ pub fn discover_result() -> Value {
         "supportedVersions": SUPPORTED_VERSIONS,
         "capabilities": {
             "tools": { "listChanged": true },
+            "resources": { "subscribe": false, "listChanged": false },
+            "prompts": { "listChanged": false },
+            "logging": {},
         },
         "instructions": SERVER_INSTRUCTIONS,
         "ttlMs": 0,
@@ -266,6 +271,41 @@ pub fn tools_list_result(era: Era, tools: Vec<Value>) -> Value {
         }),
         Era::Unknown | Era::Legacy => json!({ "tools": tools }),
     }
+}
+
+/// Builds the `resources/list` result for the selected era.
+///
+/// Resources expose only granted hosts and MCP-enabled snippets, so the list
+/// is private and immediately stale (`ttlMs: 0`).
+pub fn resources_list_result(era: Era, resources: Vec<Value>) -> Value {
+    list_result(era, "resources", resources)
+}
+
+/// Builds the `resources/templates/list` result for the selected era.
+pub fn resource_templates_list_result(era: Era, resource_templates: Vec<Value>) -> Value {
+    list_result(era, "resourceTemplates", resource_templates)
+}
+
+/// Builds the `prompts/list` result for the selected era.
+pub fn prompts_list_result(era: Era, prompts: Vec<Value>) -> Value {
+    list_result(era, "prompts", prompts)
+}
+
+fn list_result(era: Era, key: &str, items: Vec<Value>) -> Value {
+    let mut map = Map::new();
+    if era == Era::Modern {
+        map.insert(
+            "resultType".to_string(),
+            Value::String("complete".to_string()),
+        );
+        map.insert("ttlMs".to_string(), Value::from(0));
+        map.insert(
+            "cacheScope".to_string(),
+            Value::String("private".to_string()),
+        );
+    }
+    map.insert(key.to_string(), Value::Array(items));
+    Value::Object(map)
 }
 
 /// Builds the ping result for the selected era.

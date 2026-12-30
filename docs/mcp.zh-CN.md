@@ -255,6 +255,26 @@ AI 访问页面底部的 **审计日志** 列出本设备上记录的最近调�
 - 远程连接始终受更严格的硬限制约束：有效权限封顶在 **确认**（不提供临时免确认）、**受保护（生产主机）** 对远程完全隐藏且拒绝访问、禁用 `send_to_session` 与提权，且每次审批弹窗仍只出现在**本机**。
 - 关闭 MCP 主开关或点击 **全部断开** 会立即停止远程监听并将远程访问开关置为关闭。
 
-## 此版本不包含
+## 资源与提示词模板（`resources` / `prompts`）
 
-MCP `resources` 与 `prompts` 能力不在此版本中。
+tTerm 同时提供只读的 MCP **资源（Resources）**、**资源模板（Resource Templates）** 与 **提示词模板（Prompts）**，兼容 MCP `2026-07-28` 与旧版 `2025-11-25` 客户端：
+
+### 资源（`resources/list` 与 `resources/templates/list`）
+
+| URI / 模板 | MIME 类型 | 返回内容 |
+| --- | --- | --- |
+| `tterm://hosts` | `application/json` | 本机已授权给 MCP 的 SSH 主机列表，完全隐藏未授权主机。 |
+| `tterm://snippets` | `application/json` | 本机命令库中标记为 **允许 MCP 调用** 的片段列表。 |
+| `tterm://hosts/{id}/metrics` | `application/json` | 指定已授权主机的一次性 CPU、内存、磁盘、网络、负载与运行时间快照。 |
+| `tterm://sessions/{id}/screen` | `text/plain` | 指定可见终端标签页的纯文本当前屏幕快照。 |
+
+每次 `resources/read` 均严格复用对应工具（`list_hosts`、`list_snippets`、`host_metrics`、`read_session`）的授权策略、审批弹窗、隐藏主机隔离、脱敏与审计记录，不会绕过任何安全检查。实时资源订阅目前未开启（`subscribe: false`）。
+
+### 提示词模板（`prompts/list` 与 `prompts/get`）
+
+提供 4 个静态、只读的运维诊断提示词模板，引导 Agent 优先只读排查并在危险或提权步骤走确认或 `stage_command`：
+
+- `diagnose_disk_full`（参数 `host`，可选 `path`）：排查主机磁盘空间占满
+- `check_service_health`（参数 `host`、`service`）：检查远端服务状态与日志
+- `analyze_terminal_error`（可选参数 `session`，默认 `"current"`）：分析终端标签页报错
+- `run_approved_snippet`（参数 `host`，可选 `query`）：查找并运行已授权 MCP 命令片段

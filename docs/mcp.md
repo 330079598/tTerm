@@ -255,6 +255,26 @@ Remote access is **off by default** and supports two transport modes under **Rem
 - Remote connections always have stricter hard limits: effective access is capped at **Confirm** (no temporary approvals), **Protected (production)** hosts are hidden and denied, `send_to_session` and privilege elevation are disabled, and every approval dialog still appears on **this computer**.
 - Turning off the master switch or clicking **Disconnect all** immediately stops the remote listener and turns remote access off.
 
-## Not included in this version
+## Resources and prompts
 
-MCP `resources` and `prompts` are not part of this version.
+tTerm also exposes read-only MCP **resources**, **resource templates**, and **prompts** (compatible with both MCP `2026-07-28` and legacy `2025-11-25` clients):
+
+### Resources (`resources/list` & `resources/templates/list`)
+
+| URI / Template | MIME type | What it returns |
+| --- | --- | --- |
+| `tterm://hosts` | `application/json` | Granted SSH hosts on this computer; hidden hosts are omitted. |
+| `tterm://snippets` | `application/json` | Command library snippets marked **Available to MCP** on this computer. |
+| `tterm://hosts/{id}/metrics` | `application/json` | One-shot CPU, memory, disk, network, load and uptime snapshot for a granted host. |
+| `tterm://sessions/{id}/screen` | `text/plain` | Plain-text visible screen snapshot from a visible terminal tab. |
+
+Every `resources/read` call goes through the exact same authorization, approval dialog, hidden-host isolation, redaction and audit pipeline as the corresponding tool (`list_hosts`, `list_snippets`, `host_metrics` and `read_session`). Real-time resource subscriptions are not enabled (`subscribe: false`).
+
+### Prompts (`prompts/list` & `prompts/get`)
+
+Static, read-only diagnostic prompt templates that guide an agent using tTerm's tools while keeping destructive or elevated actions behind confirmation or `stage_command`:
+
+- `diagnose_disk_full` (`host`, optional `path`)
+- `check_service_health` (`host`, `service`)
+- `analyze_terminal_error` (optional `session`, defaults to `"current"`)
+- `run_approved_snippet` (`host`, optional `query`)

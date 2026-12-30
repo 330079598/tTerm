@@ -13,6 +13,7 @@ use crate::protocol::jsonrpc::{self, RpcError, RpcMessage, RpcRequest};
 use crate::protocol::messages::{self, Era};
 use crate::tools::ToolCallResult;
 use crate::tools::registry::static_tool_specs;
+use crate::{prompts, resources};
 
 /// Message used when the application process is not running.
 pub(crate) const NOT_RUNNING_MESSAGE: &str = "tTerm is not running. Ask the user to start tTerm and try again. The window may stay in the background, but the process must be running.";
@@ -151,7 +152,16 @@ fn handle_request(
         }
         Era::Legacy => {
             if !state.legacy_initialized
-                && matches!(request.method.as_str(), "tools/list" | "tools/call")
+                && matches!(
+                    request.method.as_str(),
+                    "tools/list"
+                        | "tools/call"
+                        | "resources/list"
+                        | "resources/templates/list"
+                        | "resources/read"
+                        | "prompts/list"
+                        | "prompts/get"
+                )
             {
                 let error = RpcError::invalid_request(
                     "This connection has not completed the legacy initialize handshake.",
@@ -198,6 +208,32 @@ fn dispatch(
                 failure: jsonrpc::success_response(&request.id, result),
             }
         }
+        "resources/list" => {
+            let result = messages::resources_list_result(era, resources::static_resources());
+            OfflineAction::Reply(jsonrpc::success_response(&request.id, result))
+        }
+        "resources/templates/list" => {
+            let result =
+                messages::resource_templates_list_result(era, resources::resource_templates());
+            OfflineAction::Reply(jsonrpc::success_response(&request.id, result))
+        }
+        "resources/read" => {
+            let result = messages::add_result_type(era, ToolCallResult::error(message).to_value());
+            OfflineAction::ToolCall {
+                failure: jsonrpc::success_response(&request.id, result),
+            }
+        }
+        "prompts/list" => {
+            let result = messages::prompts_list_result(era, prompts::static_prompts());
+            OfflineAction::Reply(jsonrpc::success_response(&request.id, result))
+        }
+        "prompts/get" => match prompts::get_prompt(request.params.as_ref()) {
+            Ok(result) => {
+                let result = messages::add_result_type(era, result);
+                OfflineAction::Reply(jsonrpc::success_response(&request.id, result))
+            }
+            Err(error) => reply_error(&request, &error),
+        },
         "initialize" => {
             let error =
                 RpcError::invalid_request("This connection already negotiated a protocol version.");
