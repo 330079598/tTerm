@@ -4,12 +4,13 @@
 //! window through the shared event sink and its answer returns through the
 //! prompt broker.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::mcp::{SessionWritePreview, SftpTransferPreview, ToolClass, WritePreview};
 
 /// How a `read_session` approval request will read the tab.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SessionReadMode {
     /// The visible screen area.
     Screen,
@@ -20,7 +21,7 @@ pub enum SessionReadMode {
 }
 
 /// The resolved tab and reading options shown in a `read_session` approval.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionReadPreview {
     /// The stable id of the tab that will be read.
     pub session_id: String,
@@ -33,7 +34,7 @@ pub struct SessionReadPreview {
 }
 
 /// One MCP tool call waiting for the user's decision in the dialog.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpApprovalRequest {
     /// The prompt broker request ID.
     pub request_id: String,
@@ -55,6 +56,9 @@ pub struct McpApprovalRequest {
     pub protected: bool,
     /// Whether the dialog may offer a temporary grant for this call.
     pub temporary_grant_eligible: bool,
+    /// Whether the command requests elevated sudo execution.
+    #[serde(default)]
+    pub sudo: bool,
     /// The validated or raw tool arguments.
     pub arguments: Value,
     /// The client name reported by the caller.

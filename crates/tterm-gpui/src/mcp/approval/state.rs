@@ -5,8 +5,6 @@ use std::collections::VecDeque;
 use gpui_kit::{Context, FocusHandle};
 use tterm_core::events::mcp::{McpApprovalRequest, McpEvent};
 
-use crate::app::window::Prototype;
-
 /// The dialogs and focus handles of the MCP approval prompt.
 pub(crate) struct McpApprovalModal {
     /// The dialog bounds the tab cycle.
@@ -32,7 +30,8 @@ pub(crate) struct McpApprovalModal {
 }
 
 impl McpApprovalModal {
-    fn new(cx: &mut Context<Prototype>) -> Self {
+    /// Creates the modal's focus handles for the given host entity.
+    pub(crate) fn new<T>(cx: &mut Context<T>) -> Self {
         Self {
             dialog: cx.focus_handle().tab_stop(false),
             deny: cx.focus_handle().tab_stop(true),
@@ -57,7 +56,7 @@ pub(crate) struct McpApprovalState {
 
 impl McpApprovalState {
     /// Creates an empty approval queue with focus handles.
-    pub(crate) fn new(cx: &mut Context<Prototype>) -> Self {
+    pub(crate) fn new(cx: &mut Context<crate::app::window::Prototype>) -> Self {
         Self {
             queue: VecDeque::new(),
             modal: McpApprovalModal::new(cx),

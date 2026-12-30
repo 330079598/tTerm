@@ -355,6 +355,7 @@ fn approval_request() -> McpApprovalRequest {
         host_address: Some("prod-web-1.example".to_string()),
         protected: false,
         temporary_grant_eligible: true,
+        sudo: false,
         arguments: serde_json::json!({ "command": "uptime" }),
         client_name: Some("Claude Code".to_string()),
         client_version: Some("1.0".to_string()),

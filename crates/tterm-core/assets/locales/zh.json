@@ -81,7 +81,9 @@
       "allowFifteenMinutes": "允许 15 分钟",
       "denyAll": "全部拒绝",
       "notificationTitle": "需要 MCP 审批",
-      "notificationBody": "{{action}}"
+      "notificationBody": "{{action}}",
+      "sudoBadge": "Sudo 提权",
+      "sudoWarning": "此命令将在该主机上以 sudo 提权身份执行（若远端已配置免密 sudo 同样生效）。提示注入或误操作可能直接影响 root。"
     },
     "indicator": {
       "title": "AI 活动",
@@ -178,6 +180,11 @@
       "capabilitySessions": "终端会话",
       "capabilityTunnels": "端口转发隧道",
       "capabilityUiHandoff": "界面交接",
+      "capabilitySudo": "提权执行（sudo）",
+      "capabilitySudoDescription": "允许 run_command 在已单独开启 MCP 提权的主机上以 sudo 执行。默认关闭，受保护主机与远程连接始终禁用。",
+      "hostSudo": "允许 MCP 提权",
+      "hostSudoProtectedNote": "受保护主机不可用",
+      "hostSudoGlobalOffNote": "全局 MCP 提权开关未开启",
       "localSessionsVisible": "向 Agent 显示本地会话",
       "localSessionsVisibleDescription": "允许 Agent 列出并读取本地终端标签页。默认关闭。",
       "exposeAddresses": "暴露主机地址和用户名",
@@ -262,6 +269,10 @@
       "remoteRiskTitle": "开启远程 MCP 访问？",
       "remoteRiskBody": "tTerm 将在 127.0.0.1 上监听并要求 Bearer 令牌，便于另一台电脑通过 SSH 端口转发访问。远程客户端权限封顶为“确认”，无法访问受保护主机或向实时标签页输入，且每次审批弹窗仍只出现在这台电脑上。关闭 MCP 或点击“全部断开”会立即停止远程监听。",
       "remoteRiskConfirm": "开启远程访问",
+      "sudoRiskTitle": "确定开启 MCP 提权（sudo）？",
+      "sudoRiskBody": "AI Agent 将可以在已允许的主机上以该用户的 sudo 权限请求执行命令，任何提示注入或误操作都可能直接触及 root。若远端主机已配置免密 sudo，开启该开关同样意味着允许提权。每条 sudo 命令仍必须在本机逐次确认，且受保护主机与远程连接始终禁止提权。",
+      "sudoRiskHostBody": "AI Agent 将可以在 {{host}} 上以 sudo 权限请求执行命令，任何提示注入或误操作都可能直接触及 root；若该主机已配置免密 sudo 同样生效。每条 sudo 命令仍必须在本机逐次确认。已保存的 sudo 密码仅在独立执行通道内代填，绝不返回给 Agent。",
+      "sudoRiskConfirm": "确认开启提权",
       "remoteClientBadge": "远程",
       "remoteMode": "远程传输模式",
       "remoteModeSshTunnel": "SSH 转发（127.0.0.1 HTTP）",
@@ -291,7 +302,12 @@
       "ceilingNote": "全局上限将生效级别限制为 {{level}}。",
       "loadFailed": "无法读取本机 MCP 授权：{{error}}。你仍可编辑主机，不会覆盖 MCP 授权文件。",
       "saveFailed": "主机已保存，但更新本机 MCP 授权失败：{{error}}",
-      "sudoAutofillNote": "仅作用于你自己的终端标签页，不会让 MCP Agent 获得 sudo 权限。"
+      "sudoAutofillNote": "仅作用于你自己的终端标签页，不会让 MCP Agent 获得 sudo 权限。",
+      "sudoLabel": "允许 MCP 提权（sudo）",
+      "sudoDescription": "与终端 sudo 自动填充完全独立。默认关闭，受保护主机与远程连接不可用。",
+      "sudoConfirmPrompt": "Agent 将可在此主机上请求 sudo 命令（含免密 sudo），提示注入或误操作可能直接影响 root。每条 sudo 命令仍需逐次确认。",
+      "sudoConfirmButton": "确认开启",
+      "sudoCancelButton": "取消"
     }
   },
   "app": {

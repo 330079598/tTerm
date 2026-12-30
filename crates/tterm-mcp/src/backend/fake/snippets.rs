@@ -105,6 +105,7 @@ impl FakeBackend {
                 timeout_secs: Some(request.timeout_secs),
                 max_output_bytes: Some(request.max_output_bytes),
                 stdin: None,
+                sudo: false,
             },
             cancel,
         )

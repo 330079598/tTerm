@@ -267,6 +267,9 @@ pub struct HostGrant {
     /// Whether the host is guarded as production and capped at `Confirm`.
     #[serde(default)]
     pub protected: bool,
+    /// Whether MCP privilege elevation (sudo) is enabled for this non-protected host.
+    #[serde(default)]
+    pub sudo_allowed: bool,
 }
 
 impl HostGrant {
@@ -275,6 +278,7 @@ impl HostGrant {
         Self {
             access,
             protected: false,
+            sudo_allowed: false,
         }
     }
 
@@ -283,6 +287,7 @@ impl HostGrant {
         Self {
             access,
             protected: true,
+            sudo_allowed: false,
         }
     }
 }
@@ -520,6 +525,8 @@ pub struct ConfirmSpec {
     pub protected: bool,
     /// Whether the user may offer a temporary grant for this call.
     pub temporary_grant_eligible: bool,
+    /// Whether this confirmation is for an elevated sudo command.
+    pub sudo: bool,
     /// A short explanation of why approval is needed.
     pub reason: String,
     /// An optional file-write preview for the dialog, never audited.
@@ -553,6 +560,8 @@ pub struct PolicyInput {
     pub client_narrowing: ClientNarrowing,
     /// Global capability-domain toggles.
     pub capabilities: CapabilityToggles,
+    /// Whether this call requests elevated sudo execution.
+    pub sudo_requested: bool,
     /// Temporary grants active for this connection.
     pub temporary_grants: Vec<TemporaryGrant>,
     /// The current time in unix seconds.
@@ -572,6 +581,7 @@ impl Default for PolicyInput {
             global_ceiling: McpAccessLevel::FullyTrusted,
             client_narrowing: ClientNarrowing::default(),
             capabilities: CapabilityToggles::default(),
+            sudo_requested: false,
             temporary_grants: Vec::new(),
             now_secs: 0,
         }

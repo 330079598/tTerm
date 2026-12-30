@@ -173,6 +173,7 @@ pub(super) async fn run_batch(
             write_preview: None,
             session_preview: None,
             transfer_preview: None,
+            sudo_requested: false,
             call_id: capture.call_id(),
         };
         match backend.authorize(&call, &cancel).await {
@@ -326,6 +327,7 @@ async fn execute_targets(
             timeout_secs: Some(args.timeout_secs),
             max_output_bytes: Some(args.max_output_bytes),
             stdin: args.stdin.clone(),
+            sudo: false,
         };
         async move {
             let Ok(_permit) = semaphore.acquire().await else {

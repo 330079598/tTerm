@@ -26,7 +26,7 @@ use super::view::{badge, level_key, option_chip};
 use super::{
     GRANTS_SECTION_ID, GROUP_CLEAR_PREFIX, GROUP_LEVEL_PREFIX, GROUP_PROTECTED_PREFIX,
     GROUP_ROW_PREFIX, GROUPS_LIST_ID, HOST_CLEAR_PREFIX, HOST_LEVEL_PREFIX, HOST_PROTECTED_PREFIX,
-    HOST_ROW_PREFIX, HOSTS_LIST_ID,
+    HOST_ROW_PREFIX, HOST_SUDO_PREFIX, HOSTS_LIST_ID,
 };
 
 enum GrantTarget {
@@ -80,6 +80,15 @@ struct GrantRowData {
     level_prefix: &'static str,
     clear_prefix: &'static str,
     protected_prefix: &'static str,
+    sudo: Option<SudoSwitchData>,
+}
+
+struct SudoSwitchData {
+    host_id: String,
+    host_name: String,
+    checked: bool,
+    protected: bool,
+    note: Option<String>,
 }
 
 pub(super) fn render(
@@ -224,6 +233,7 @@ fn groups_list(
             level_prefix: GROUP_LEVEL_PREFIX,
             clear_prefix: GROUP_CLEAR_PREFIX,
             protected_prefix: GROUP_PROTECTED_PREFIX,
+            sudo: None,
         };
         list = list.child(grant_row(page, data, index < last, cx));
     }
@@ -250,6 +260,11 @@ fn hosts_list(
         .debug_selector(|| HOSTS_LIST_ID.to_string())
         .flex()
         .flex_col();
+    let sudo_global_enabled = page
+        .state
+        .settings
+        .as_ref()
+        .is_some_and(|settings| settings.capabilities.sudo);
     let last = hosts.len().saturating_sub(1);
     for (index, host) in hosts.iter().enumerate() {
         let grant = resolve_host_grant(
@@ -259,12 +274,21 @@ fn hosts_list(
             grants,
             default_access,
         );
+        let protected = grant.protected;
+        let checked = !protected && grants.sudo_hosts.iter().any(|id| id == &host.summary.id);
+        let note = if protected {
+            Some(page.text(cx, keys::mcp::HOST_SUDO_PROTECTED_NOTE))
+        } else if checked && !sudo_global_enabled {
+            Some(page.text(cx, keys::mcp::HOST_SUDO_GLOBAL_OFF_NOTE))
+        } else {
+            None
+        };
         let data = GrantRowData {
             target: GrantTarget::Host(host.summary.id.clone()),
             title: host.summary.name.clone(),
             subtitle: host.summary.group_path.clone(),
             effective_level: displayed_effective_level(&grant, access_ceiling),
-            protected: grant.protected,
+            protected,
             override_level: grants.hosts.get(&host.summary.id).copied(),
             protected_own: grants
                 .protected_hosts
@@ -274,6 +298,13 @@ fn hosts_list(
             level_prefix: HOST_LEVEL_PREFIX,
             clear_prefix: HOST_CLEAR_PREFIX,
             protected_prefix: HOST_PROTECTED_PREFIX,
+            sudo: Some(SudoSwitchData {
+                host_id: host.summary.id.clone(),
+                host_name: host.summary.name.clone(),
+                checked,
+                protected,
+                note,
+            }),
         };
         list = list.child(grant_row(page, data, index < last, cx));
     }
@@ -386,7 +417,7 @@ fn grant_row(
                 .child(subtitle),
         );
     }
-    div()
+    let mut row = div()
         .id(row_id.clone())
         .debug_selector(move || row_id.clone())
         .flex()
@@ -397,16 +428,72 @@ fn grant_row(
             row.border_b(px(1.0)).border_color(hsla(colors.border, 0.6))
         })
         .child(top)
-        .child(chips)
-        .child(
+        .child(chips);
+    if let Some(sudo) = data.sudo.as_ref() {
+        row = row.child(sudo_toggle(page, sudo, cx));
+    }
+    row.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .child(protected_switch)
+            .child(clear_button),
+    )
+}
+
+fn sudo_toggle(page: &mut McpSetting, data: &SudoSwitchData, cx: &mut Context<McpSetting>) -> Div {
+    let theme = page.theme;
+    let colors = theme.colors;
+    let switch_id = format!("{HOST_SUDO_PREFIX}{}", data.host_id);
+    let label = page.text(cx, keys::mcp::HOST_SUDO_LABEL);
+    let disabled = page.state.saving || data.protected;
+    let entity = cx.entity().downgrade();
+    let host_id = data.host_id.clone();
+    let host_name = data.host_name.clone();
+    let selector = switch_id.clone();
+    let control = switch(
+        switch_id,
+        SwitchState {
+            checked: data.checked,
+            disabled,
+            ..SwitchState::default()
+        },
+        theme,
+        move |next, _, _, app| {
+            let _ = entity.update(app, |this, cx| {
+                this.request_host_sudo(host_id.clone(), host_name.clone(), next, cx);
+            });
+        },
+    )
+    .debug_selector(move || selector.clone())
+    .flex_shrink_0()
+    .accessibility_label(label.clone());
+    let mut column = div().flex().flex_col().gap(px(2.0)).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(control)
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(hsla(colors.foreground, 1.0))
+                    .child(label),
+            ),
+    );
+    if let Some(note) = data.note.clone() {
+        column = column.child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(protected_switch)
-                .child(clear_button),
-        )
+                .text_size(px(11.0))
+                .line_height(px(16.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(note),
+        );
+    }
+    column
 }
 
 fn protected_toggle(

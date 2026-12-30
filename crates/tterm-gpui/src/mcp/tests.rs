@@ -110,6 +110,7 @@ fn call(tool_name: &str, tool_class: ToolClass, host_id: Option<&str>) -> ToolCa
         write_preview: None,
         session_preview: None,
         transfer_preview: None,
+        sudo_requested: false,
         call_id: None,
     }
 }

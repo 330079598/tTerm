@@ -147,6 +147,8 @@ pub struct ToolCallContext {
     pub session_preview: Option<SessionWritePreview>,
     /// An approval-only SFTP transfer preview that is never part of audited arguments.
     pub transfer_preview: Option<SftpTransferPreview>,
+    /// Whether this call requests elevated sudo execution.
+    pub sudo_requested: bool,
     /// The runtime activity call id, when the call is tracked for the UI.
     pub call_id: Option<crate::endpoint::activity::CallId>,
 }

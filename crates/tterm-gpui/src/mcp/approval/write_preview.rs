@@ -12,9 +12,9 @@ use tterm_core::mcp::WritePreview;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::tokens::theme::Theme;
 
-use crate::app::window::Prototype;
 use crate::locale::Locale;
 
+use super::actions::ApprovalDialogActions;
 use super::dialog::{code_section, notice};
 use super::diff::diff_section;
 use super::escape::visible_text;
@@ -104,12 +104,12 @@ fn load_labels(locale: &Locale) -> WritePreviewLabels {
 }
 
 /// Builds the write-preview section appended to the dialog's arguments card.
-pub(crate) fn write_preview_section(
+pub(crate) fn write_preview_section<T: ApprovalDialogActions>(
     theme: Theme,
     locale: &Entity<Locale>,
     preview: &WritePreview,
     state: &McpApprovalModal,
-    cx: &mut Context<Prototype>,
+    cx: &mut Context<T>,
 ) -> AnyElement {
     let labels = load_labels(locale.read(cx));
     if preview.is_new {

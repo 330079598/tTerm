@@ -311,6 +311,7 @@ pub(crate) async fn call_sftp_write(
             write_preview: Some(&preview),
             session_preview: None,
             transfer_preview: None,
+            sudo_requested: false,
         },
         &cancel,
         capture,

@@ -10,6 +10,7 @@ pub mod job_stream;
 pub mod jobs;
 pub(crate) mod pool;
 mod run;
+pub(crate) mod sudo;
 #[cfg(test)]
 mod tests;
 mod truncate;
@@ -48,6 +49,8 @@ pub struct ExecRequest {
     pub max_output_bytes: Option<usize>,
     /// Optional standard input, at most 64 KiB.
     pub stdin: Option<String>,
+    /// Run the command via sudo on the isolated exec channel.
+    pub sudo: bool,
 }
 
 /// Result of one remote command.
@@ -98,14 +101,37 @@ impl RemoteExecService {
         request: ExecRequest,
         cancel: watch::Receiver<bool>,
     ) -> Result<ExecOutcome, String> {
+        if request.sudo && request.stdin.is_some() {
+            return Err("Elevated sudo commands cannot also accept stdin input.".to_string());
+        }
         let secrets = self.secrets.clone();
         let host_id = request.host_id.clone();
+        let sudo = request.sudo;
         // Profile and secret reads touch SQLite and keychain state; keep them
         // off the caller's async workers.
-        let plan =
-            crate::core::blocking::run_blocking(move || connect::resolve_plan(&host_id, &secrets))
-                .await?;
-        run::run_on_plan(&self.connection, &self.pool, &plan, request, cancel).await
+        let (plan, sudo_password) = crate::core::blocking::run_blocking(move || {
+            let plan = connect::resolve_plan(&host_id, &secrets)?;
+            let sudo_password = if sudo {
+                sudo::resolve_mcp_sudo_password(
+                    &secrets,
+                    plan.profile_id.as_deref().unwrap_or(""),
+                    &plan.profile_name,
+                )?
+            } else {
+                None
+            };
+            Ok((plan, sudo_password))
+        })
+        .await?;
+        run::run_on_plan(
+            &self.connection,
+            &self.pool,
+            &plan,
+            request,
+            sudo_password,
+            cancel,
+        )
+        .await
     }
 
     /// Starts one background command and returns its job id.

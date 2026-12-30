@@ -1,5 +1,6 @@
 //! The MCP approval dialog, its queue, display escaping and tests.
 
+mod actions;
 mod dialog;
 mod diff;
 pub(crate) mod escape;

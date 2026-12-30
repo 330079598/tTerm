@@ -21,6 +21,8 @@ pub mod snippets;
 pub mod tunnels;
 
 #[cfg(test)]
+mod exec_sudo_tests;
+#[cfg(test)]
 mod tests;
 
 use std::time::Instant;
@@ -518,6 +520,7 @@ pub(crate) struct AuthorizeRequest<'a> {
     pub write_preview: Option<&'a WritePreview>,
     pub session_preview: Option<&'a SessionWritePreview>,
     pub transfer_preview: Option<&'a SftpTransferPreview>,
+    pub sudo_requested: bool,
 }
 
 /// Asks the backend to authorize one tool call and converts its answer.
@@ -540,6 +543,7 @@ pub(crate) async fn authorize(
             write_preview: None,
             session_preview: None,
             transfer_preview: None,
+            sudo_requested: false,
         },
         cancel,
         capture,
@@ -572,6 +576,7 @@ pub(crate) async fn authorize_request(
         write_preview: request.write_preview.cloned(),
         session_preview: request.session_preview.cloned(),
         transfer_preview: request.transfer_preview.cloned(),
+        sudo_requested: request.sudo_requested,
         call_id: capture.call_id,
     };
     let decision = match backend.authorize(&call, cancel).await {

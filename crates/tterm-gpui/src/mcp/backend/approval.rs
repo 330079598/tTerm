@@ -37,6 +37,17 @@ impl GpuiMcpBackend {
     }
 }
 
+/// Whether the dialog may offer a temporary grant for this confirmation.
+///
+/// Sudo confirmations always require one-off approval, even if a caller builds
+/// a `ConfirmSpec` with the eligibility flag set.
+pub(super) fn temporary_grant_eligible(spec: &ConfirmSpec, call: &ToolCallContext) -> bool {
+    !spec.sudo
+        && spec.temporary_grant_eligible
+        && call.host_id.is_some()
+        && call.tool_class.temporary_grant_eligible()
+}
+
 /// Builds the approval prompt payload for one confirmed tool call.
 pub(super) fn approval_request(
     catalog: &Catalog,
@@ -54,9 +65,7 @@ pub(super) fn approval_request(
     let host_name = host_display_name(catalog, call);
     let host_group_path = record.and_then(|record| record.summary.group_path.clone());
     let host_address = record.and_then(|record| record.summary.host.clone());
-    let temporary_grant_eligible = spec.temporary_grant_eligible
-        && call.host_id.is_some()
-        && call.tool_class.temporary_grant_eligible();
+    let temporary_grant_eligible = temporary_grant_eligible(spec, call);
     McpApprovalRequest {
         request_id,
         connection_id: call.connection.connection_id.clone(),
@@ -68,6 +77,7 @@ pub(super) fn approval_request(
         host_address,
         protected: spec.protected,
         temporary_grant_eligible,
+        sudo: spec.sudo,
         arguments: call.arguments.clone(),
         client_name: call.connection.client_name.clone(),
         client_version: call.connection.client_version.clone(),

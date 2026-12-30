@@ -99,6 +99,7 @@ impl GpuiMcpBackend {
             timeout_secs: Some(request.timeout_secs),
             max_output_bytes: Some(request.max_output_bytes),
             stdin: None,
+            sudo: false,
         };
         let outcome = self.exec.run(exec_request, cancel.watch_receiver()).await?;
         let mut result = ExecToolResult::from_outcome(host, outcome);

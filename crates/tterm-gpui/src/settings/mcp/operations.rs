@@ -50,6 +50,10 @@ pub(crate) enum GrantChange {
         id: String,
         protected: bool,
     },
+    SudoHost {
+        id: String,
+        enabled: bool,
+    },
 }
 
 impl GrantChange {
@@ -61,7 +65,16 @@ impl GrantChange {
                 set_member(&mut grants.protected_groups, id, *protected)
             }
             Self::ProtectHost { id, protected } => {
-                set_member(&mut grants.protected_hosts, id, *protected)
+                set_member(&mut grants.protected_hosts, id, *protected);
+                if *protected {
+                    set_member(&mut grants.sudo_hosts, id, false);
+                }
+            }
+            Self::SudoHost { id, enabled } => {
+                if *enabled && grants.protected_hosts.iter().any(|member| member == id) {
+                    return;
+                }
+                set_member(&mut grants.sudo_hosts, id, *enabled);
             }
         }
     }

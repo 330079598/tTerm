@@ -148,7 +148,7 @@ An approval request waits **120 seconds** by default (configurable from 1 to 360
 | --- | --- |
 | `list_hosts` | Lists granted hosts, hiding all others, with optional search, group filter and paging. |
 | `get_host` | Returns one granted host's safe summary, including the last recorded connection time when available; monitoring is reported as available. |
-| `run_command` | Runs one command over its own SSH exec channel and returns the exit status, stdout and stderr; it never types into your open tabs. |
+| `run_command` | Runs one command over its own SSH exec channel and returns the exit status, stdout and stderr; it never types into your open tabs. Supports optional `sudo: true` only on non-protected local hosts where MCP privilege elevation is explicitly enabled. |
 | `run_command_many` | Runs one command concurrently across up to 20 granted hosts (by explicit `hosts` list or `group` path), authorizing and auditing each host individually with bounded concurrency (default 4, max 8). |
 | `start_job` | Starts a long-running command in the background and returns a job id; the default timeout is 600 seconds and the maximum is 3600. |
 | `get_job` | Reads new decoded, redacted stdout and stderr from a background job using an opaque cursor. |
@@ -210,7 +210,16 @@ An agent running on a remote SSH host still cannot reach this computer's MCP end
 - **Unknown or changed host key**: MCP never shows a host-key prompt and only accepts already-pinned keys. If the key is unknown or has changed, connect to the host once in tTerm and confirm the host key, then try again.
 - **Missing saved password or keyboard-interactive authentication**: MCP cannot type into a prompt, so authentication fails without a dialog. Save the host's password in tTerm or use key authentication, then try again.
 - **Locked vault**: if saved passwords are locked, MCP asks you to unlock tTerm first.
-- MCP connections do not use SSH agent forwarding, SFTP sudo mode, or the host's sudo autofill. Each command and SFTP operation runs on an isolated MCP connection, separate from your tabs and SFTP drawer, and an MCP-started tunnel does not share its SSH session with a tunnel started in the application.
+- MCP connections do not use SSH agent forwarding, SFTP sudo mode, or the host's terminal `sudo_autofill` switch. Each command and SFTP operation runs on an isolated MCP connection, separate from your tabs and SFTP drawer, and an MCP-started tunnel does not share its SSH session with a tunnel started in the application.
+
+## Privilege elevation (`sudo`)
+
+MCP privilege elevation is **off by default** and completely separate from the host editor's terminal **sudo autofill** switch:
+
+- Enabling it requires **both** the global **Privilege elevation (sudo)** capability switch in **Settings → AI access (MCP)** and the per-host **Allow MCP sudo** switch (on the AI access page or in the host editor's local MCP section). Turning either switch on shows a risk confirmation explaining that prompt injection or mistakes can reach `root` directly and that passwordless `sudo` on the remote host is also permitted.
+- **Protected (production)** hosts and **remote MCP connections** can never elevate; marking a host protected automatically revokes its per-host MCP sudo switch.
+- Even on a **Fully trusted** host, every `run_command` with `sudo: true` always requires per-call confirmation on this computer (temporary 10/15-minute approvals are hidden and never apply to sudo).
+- When confirmed, tTerm answers `sudo -S` over the isolated exec channel without ever exposing the password to the command's stdin (even on `NOPASSWD` hosts), never returns the password to the agent, redacts it from stdout/stderr, and marks the audit summary with `[sudo]`. `sudo: true` cannot be combined with custom `stdin`.
 
 ## Audit log
 
@@ -248,4 +257,4 @@ Remote access is **off by default** and supports two transport modes under **Rem
 
 ## Not included in this version
 
-MCP per-host `sudo` privilege elevation and MCP `resources` / `prompts` are not part of this version.
+MCP `resources` and `prompts` are not part of this version.

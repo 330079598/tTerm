@@ -10,8 +10,9 @@ use tterm_core::remote_exec::{
 
 use super::hosts::{host_ref, resolve_host};
 use super::{
-    AuditCapture, HostRef, ToolAnnotations, ToolCallError, ToolCallResult, ToolSpec, authorize,
-    bounded_integer, optional_string, required_string, structured_value,
+    AuditCapture, AuthorizeRequest, HostRef, ToolAnnotations, ToolCallError, ToolCallResult,
+    ToolSpec, authorize_request, boolean_arg, bounded_integer, optional_string, required_string,
+    structured_value,
 };
 use crate::backend::{CancelToken, ConnectionInfo, McpBackend, ProgressReporter};
 
@@ -79,7 +80,12 @@ pub fn run_command_spec() -> ToolSpec {
                     "maximum": MAX_MAX_OUTPUT_BYTES,
                     "default": DEFAULT_MAX_OUTPUT_BYTES
                 },
-                "stdin": { "type": "string", "description": "Optional standard input, up to 64 KiB" }
+                "stdin": { "type": "string", "description": "Optional standard input, up to 64 KiB" },
+                "sudo": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Run the command with elevated sudo privileges on hosts where MCP privilege elevation is explicitly enabled. Always asks for per-call confirmation on this computer and is disabled for protected hosts and remote connections."
+                }
             }
         }),
         output_schema: json!({
@@ -144,6 +150,12 @@ pub(crate) async fn call_run_command(
         MAX_MAX_OUTPUT_BYTES as u64,
     )? as usize;
     let stdin = optional_string(arguments, "stdin")?;
+    let sudo = boolean_arg(arguments, "sudo", false)?;
+    if sudo && stdin.is_some() {
+        return Err(ToolCallError::invalid_params(
+            "run_command cannot pass stdin when sudo is true.",
+        ));
+    }
     if let Some(stdin) = &stdin
         && stdin.len() > MAX_STDIN_BYTES
     {
@@ -153,12 +165,18 @@ pub(crate) async fn call_run_command(
     }
     let detail = resolve_host(backend, connection, arguments).await?;
     let host = host_ref(&detail);
-    authorize(
+    authorize_request(
         backend,
         connection,
-        TOOL_RUN_COMMAND,
-        Some(&host),
-        arguments,
+        AuthorizeRequest {
+            tool_name: TOOL_RUN_COMMAND,
+            host: Some(&host),
+            arguments,
+            write_preview: None,
+            session_preview: None,
+            transfer_preview: None,
+            sudo_requested: sudo,
+        },
         &cancel,
         capture,
     )
@@ -170,6 +188,7 @@ pub(crate) async fn call_run_command(
         timeout_secs: Some(timeout_secs),
         max_output_bytes: Some(max_output_bytes),
         stdin,
+        sudo,
     };
     let result = backend
         .run_command_with_progress(request, cancel, progress, connection)

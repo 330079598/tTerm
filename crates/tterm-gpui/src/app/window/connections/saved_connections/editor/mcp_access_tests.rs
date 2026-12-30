@@ -24,6 +24,7 @@ use super::super::state::EditorField;
 use super::super::view::EDITOR_BODY_ID;
 use super::{
     EDITOR_MCP_ACCESS_ID, EDITOR_MCP_LOAD_ERROR_ID, EDITOR_MCP_PROTECTED_ID, EDITOR_MCP_SECTION_ID,
+    EDITOR_MCP_SUDO_CANCEL_ID, EDITOR_MCP_SUDO_CONFIRM_ID, EDITOR_MCP_SUDO_SWITCH_ID,
     EDITOR_SUDO_AUTOFILL_NOTE_ID, EditorMcpGrantUpdate, load_editor_mcp_access_blocking,
     mcp_access_option_id, pending_mcp_grant_update, resolve_editor_mcp_level,
     write_host_mcp_access,
@@ -226,6 +227,38 @@ fn wait_for_grants(
     saved.expect("the grants write should have completed")
 }
 
+fn wait_for_sudo_host(config_dir: &Path, host_id: &str, enabled: bool) -> McpGrants {
+    let mut saved = None;
+    wait_until("the local MCP sudo host write", || {
+        let Ok(grants) = load_mcp_grants_in(config_dir) else {
+            return false;
+        };
+        if grants.sudo_hosts.iter().any(|id| id == host_id) == enabled {
+            saved = Some(grants);
+            return true;
+        }
+        false
+    });
+    saved.expect("the sudo host write should have completed")
+}
+
+fn wait_for_protected_host(config_dir: &Path, host_id: &str) -> McpGrants {
+    let mut saved = None;
+    wait_until("the protected host write", || {
+        let Ok(grants) = load_mcp_grants_in(config_dir) else {
+            return false;
+        };
+        if grants.protected_hosts.iter().any(|id| id == host_id)
+            && !grants.sudo_hosts.iter().any(|id| id == host_id)
+        {
+            saved = Some(grants);
+            return true;
+        }
+        false
+    });
+    saved.expect("the protected host write should have completed")
+}
+
 #[test]
 fn inheritance_resolves_default_group_ancestor_protection_and_ceiling() {
     let settings = McpSettings {
@@ -348,15 +381,22 @@ fn saving_an_override_and_protection_then_inheriting_updates_mcp_grants() {
         .insert("ops".to_string(), McpAccessLevel::ReadOnly);
     save_mcp_grants_in(config_dir, &seed).expect("seed the grants file");
 
-    write_host_mcp_access(config_dir, "host-1", Some(McpAccessLevel::Trusted), true)
-        .expect("save the host override");
+    write_host_mcp_access(
+        config_dir,
+        "host-1",
+        Some(McpAccessLevel::Trusted),
+        true,
+        false,
+    )
+    .expect("save the host override");
     let grants = load_mcp_grants_in(config_dir).expect("reload the grants file");
     assert_eq!(grants.hosts.get("host-1"), Some(&McpAccessLevel::Trusted));
     assert!(grants.protected_hosts.iter().any(|id| id == "host-1"));
     assert_eq!(grants.hosts.get("other"), Some(&McpAccessLevel::Confirm));
     assert_eq!(grants.groups.get("ops"), Some(&McpAccessLevel::ReadOnly));
 
-    write_host_mcp_access(config_dir, "host-1", None, false).expect("remove the host override");
+    write_host_mcp_access(config_dir, "host-1", None, false, false)
+        .expect("remove the host override");
     let grants = load_mcp_grants_in(config_dir).expect("reload the grants file");
     assert!(!grants.hosts.contains_key("host-1"));
     assert!(!grants.protected_hosts.iter().any(|id| id == "host-1"));
@@ -436,6 +476,7 @@ fn a_clean_failed_or_serial_editor_skips_the_grant_write() {
             host_id: "host".to_string(),
             override_level: Some(McpAccessLevel::Trusted),
             protected: true,
+            sudo: false,
         })
     );
 }
@@ -450,7 +491,14 @@ fn a_damaged_mcp_file_is_reported_and_never_overwritten() {
     std::fs::write(&grants_path, &damaged).expect("write a damaged grants file");
     assert!(load_editor_mcp_access_blocking(config_dir).is_err());
     assert!(
-        write_host_mcp_access(config_dir, "host", Some(McpAccessLevel::Trusted), true).is_err()
+        write_host_mcp_access(
+            config_dir,
+            "host",
+            Some(McpAccessLevel::Trusted),
+            true,
+            false
+        )
+        .is_err()
     );
     assert_eq!(
         std::fs::read_to_string(&grants_path).expect("read the damaged file"),
@@ -746,6 +794,316 @@ fn a_damaged_mcp_file_shows_inline_but_still_lets_the_host_save(cx: &mut TestApp
         damaged,
         "a failed MCP read must not overwrite the damaged file on save"
     );
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn editor_mcp_sudo_requires_inline_confirmation_and_writes_sudo_hosts(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    let config_dir = config_dir(&harness);
+    let settings = McpSettings {
+        default_access: McpAccessLevel::ReadOnly,
+        ..McpSettings::default()
+    };
+    prepare_config(&config_dir, &settings);
+    save_mcp_grants_in(&config_dir, &McpGrants::default()).expect("seed the grants file");
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(
+                Ok(vec![summary("editor-sudo-host", "Editor Sudo Host")]),
+                cx,
+            );
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("editor-sudo-host".to_string()),
+                name: "Editor Sudo Host".to_string(),
+                host: "example.com".to_string(),
+                port: "22".to_string(),
+                username: "deploy".to_string(),
+                auth: AuthKind::Agent,
+                sudo_autofill: false,
+                ..ProfileDraft::default()
+            }));
+            picker.set_editor_save_for_test(Ok("editor-sudo-host".to_string()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, FIRST_ROW);
+    click(harness.visual, EDIT_BUTTON_ID);
+    wait_for_mcp_loaded(&mut harness);
+    scroll_until_visible(&mut harness, EDITOR_MCP_SUDO_SWITCH_ID);
+    click(harness.visual, EDITOR_MCP_SUDO_SWITCH_ID);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        let editor = picker.editor.as_ref().expect("the editor is open");
+        assert!(editor.mcp_access.confirming_sudo);
+        assert!(!editor.mcp_access.sudo_override);
+        assert!(
+            !editor.mcp_access.dirty,
+            "opening the confirmation must not mark the form dirty"
+        );
+    });
+    scroll_until_visible(&mut harness, EDITOR_MCP_SUDO_CANCEL_ID);
+    click(harness.visual, EDITOR_MCP_SUDO_CANCEL_ID);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        let editor = picker.editor.as_ref().expect("the editor is open");
+        assert!(!editor.mcp_access.confirming_sudo);
+        assert!(!editor.mcp_access.sudo_override);
+        assert!(!editor.mcp_access.dirty);
+    });
+    assert!(
+        load_mcp_grants_in(&config_dir)
+            .expect("reload grants")
+            .sudo_hosts
+            .is_empty(),
+        "cancelling the confirmation must not write a grant"
+    );
+
+    click_scrolled(&mut harness, EDITOR_MCP_SUDO_SWITCH_ID);
+    scroll_until_visible(&mut harness, EDITOR_MCP_SUDO_CONFIRM_ID);
+    click(harness.visual, EDITOR_MCP_SUDO_CONFIRM_ID);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        let editor = picker.editor.as_ref().expect("the editor is open");
+        assert!(!editor.mcp_access.confirming_sudo);
+        assert!(editor.mcp_access.sudo_override);
+        assert!(editor.mcp_access.dirty);
+    });
+    assert!(
+        load_mcp_grants_in(&config_dir)
+            .expect("reload grants")
+            .sudo_hosts
+            .is_empty(),
+        "the grant is written only when the host is saved"
+    );
+    click(harness.visual, EDITOR_SAVE_ID);
+    wait_until("the saved host editor to close", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            !root.read(cx).ui.saved_connections.read(cx).editor_is_open()
+        })
+    });
+    let grants = wait_for_sudo_host(&config_dir, "editor-sudo-host", true);
+    assert!(grants.sudo_hosts.iter().any(|id| id == "editor-sudo-host"));
+    harness.visual.update(|_, cx| {
+        let picked = picker(&root, cx);
+        let draft = picked
+            .submitted_editor_draft_for_test()
+            .expect("the saved draft");
+        assert!(
+            !draft.sudo_autofill,
+            "MCP sudo is independent of SavedProfile sudo_autofill"
+        );
+    });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn protected_host_disables_editor_mcp_sudo_switch(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    let config_dir = config_dir(&harness);
+    prepare_config(&config_dir, &McpSettings::default());
+    let grants = McpGrants {
+        protected_hosts: vec!["editor-protected-sudo-host".to_string()],
+        ..McpGrants::default()
+    };
+    save_mcp_grants_in(&config_dir, &grants).expect("seed the protected host");
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(
+                Ok(vec![summary(
+                    "editor-protected-sudo-host",
+                    "Protected Sudo Host",
+                )]),
+                cx,
+            );
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("editor-protected-sudo-host".to_string()),
+                name: "Protected Sudo Host".to_string(),
+                host: "example.com".to_string(),
+                port: "22".to_string(),
+                username: "deploy".to_string(),
+                auth: AuthKind::Agent,
+                ..ProfileDraft::default()
+            }));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, FIRST_ROW);
+    click(harness.visual, EDIT_BUTTON_ID);
+    wait_for_mcp_loaded(&mut harness);
+    scroll_until_visible(&mut harness, EDITOR_MCP_SUDO_SWITCH_ID);
+    click(harness.visual, EDITOR_MCP_SUDO_SWITCH_ID);
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let picker = picker(&root, cx);
+        let editor = picker.editor.as_ref().expect("the editor is open");
+        assert!(!editor.mcp_access.sudo_override);
+        assert!(
+            !editor.mcp_access.confirming_sudo,
+            "a protected host cannot start the sudo confirmation"
+        );
+    });
+    assert!(
+        harness
+            .visual
+            .debug_bounds(EDITOR_MCP_SUDO_CONFIRM_ID)
+            .is_none()
+    );
+    assert!(
+        load_mcp_grants_in(&config_dir)
+            .expect("reload grants")
+            .sudo_hosts
+            .is_empty()
+    );
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn marking_host_protected_clears_editor_mcp_sudo_override(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    let config_dir = config_dir(&harness);
+    prepare_config(&config_dir, &McpSettings::default());
+    save_mcp_grants_in(&config_dir, &McpGrants::default()).expect("seed the grants file");
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(
+                Ok(vec![summary("editor-clear-sudo-host", "Clear Sudo Host")]),
+                cx,
+            );
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("editor-clear-sudo-host".to_string()),
+                name: "Clear Sudo Host".to_string(),
+                host: "example.com".to_string(),
+                port: "22".to_string(),
+                username: "deploy".to_string(),
+                auth: AuthKind::Agent,
+                ..ProfileDraft::default()
+            }));
+            picker.set_editor_save_for_test(Ok("editor-clear-sudo-host".to_string()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, FIRST_ROW);
+    click(harness.visual, EDIT_BUTTON_ID);
+    wait_for_mcp_loaded(&mut harness);
+    click_scrolled(&mut harness, EDITOR_MCP_SUDO_SWITCH_ID);
+    scroll_until_visible(&mut harness, EDITOR_MCP_SUDO_CONFIRM_ID);
+    click(harness.visual, EDITOR_MCP_SUDO_CONFIRM_ID);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        let editor = picker.editor.as_ref().expect("the editor is open");
+        assert!(editor.mcp_access.sudo_override);
+    });
+    click_scrolled(&mut harness, EDITOR_MCP_PROTECTED_ID);
+    harness.visual.update(|_, cx| {
+        let picker = picker(&root, cx);
+        let editor = picker.editor.as_ref().expect("the editor is open");
+        assert!(editor.mcp_access.protected_override);
+        assert!(
+            !editor.mcp_access.sudo_override,
+            "marking the host protected must clear MCP sudo"
+        );
+        assert!(!editor.mcp_access.confirming_sudo);
+        assert!(editor.mcp_access.dirty);
+    });
+    click(harness.visual, EDITOR_SAVE_ID);
+    wait_until("the saved host editor to close", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            !root.read(cx).ui.saved_connections.read(cx).editor_is_open()
+        })
+    });
+    let grants = wait_for_protected_host(&config_dir, "editor-clear-sudo-host");
+    assert!(
+        grants
+            .protected_hosts
+            .iter()
+            .any(|id| id == "editor-clear-sudo-host")
+    );
+    assert!(grants.sudo_hosts.is_empty());
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn editor_mcp_sudo_does_not_modify_saved_profile_sudo_autofill(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    let config_dir = config_dir(&harness);
+    prepare_config(&config_dir, &McpSettings::default());
+    save_mcp_grants_in(&config_dir, &McpGrants::default()).expect("seed the grants file");
+    let profile: SavedProfile = serde_json::from_value(json!({
+        "id": "editor-independent-sudo-host",
+        "name": "Independent Sudo Host",
+        "connection_type": "ssh",
+        "host": "example.com",
+        "port": 22,
+        "username": "deploy",
+        "auth_method": "agent",
+        "sudo_autofill": true,
+        "keepalive_interval_secs": 15,
+        "keepalive_count_max": 3
+    }))
+    .expect("seed the saved profile");
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_profiles_for_test(
+                Ok(vec![summary(
+                    "editor-independent-sudo-host",
+                    "Independent Sudo Host",
+                )]),
+                cx,
+            );
+            picker.set_editor_load_for_test(Ok(ProfileDraft {
+                id: Some("editor-independent-sudo-host".to_string()),
+                name: "Independent Sudo Host".to_string(),
+                host: "example.com".to_string(),
+                port: "22".to_string(),
+                username: "deploy".to_string(),
+                auth: AuthKind::Agent,
+                sudo_autofill: true,
+                ..ProfileDraft::default()
+            }));
+            picker.set_editor_save_for_test(Ok("editor-independent-sudo-host".to_string()));
+        });
+    });
+    open_picker(&mut harness);
+    click(harness.visual, FIRST_ROW);
+    click(harness.visual, EDIT_BUTTON_ID);
+    wait_for_mcp_loaded(&mut harness);
+    click_scrolled(&mut harness, EDITOR_MCP_SUDO_SWITCH_ID);
+    scroll_until_visible(&mut harness, EDITOR_MCP_SUDO_CONFIRM_ID);
+    click(harness.visual, EDITOR_MCP_SUDO_CONFIRM_ID);
+    click(harness.visual, EDITOR_SAVE_ID);
+    wait_until("the saved host editor to close", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            !root.read(cx).ui.saved_connections.read(cx).editor_is_open()
+        })
+    });
+    wait_for_sudo_host(&config_dir, "editor-independent-sudo-host", true);
+    harness.visual.update(|_, cx| {
+        let picked = picker(&root, cx);
+        let draft = picked
+            .submitted_editor_draft_for_test()
+            .expect("the saved draft");
+        assert!(
+            draft.sudo_autofill,
+            "enabling MCP sudo must not change SavedProfile sudo_autofill"
+        );
+    });
+    let serialized = serde_json::to_value(&profile).expect("serialize the saved profile");
+    assert!(
+        !json_keys_contain(&serialized, "mcp"),
+        "MCP sudo must stay out of SavedProfile"
+    );
+    assert!(profile.sudo_autofill);
     harness.visual.update(|window, _| window.remove_window());
 }
 

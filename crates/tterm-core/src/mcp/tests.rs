@@ -446,6 +446,162 @@ fn client_narrowing_can_only_tighten_access() {
     assert!(matches!(decide(&outside_group), PolicyDecision::Deny(_)));
 }
 
+fn sudo_input(level: McpAccessLevel) -> PolicyInput {
+    PolicyInput {
+        enabled: true,
+        host_id: Some("host-1".to_string()),
+        host_grant: HostGrant {
+            access: level,
+            protected: false,
+            sudo_allowed: true,
+        },
+        tool_class: ToolClass::Exec,
+        tool_name: Some(TOOL_RUN_COMMAND.to_string()),
+        capabilities: CapabilityToggles {
+            sudo: true,
+            ..CapabilityToggles::default()
+        },
+        sudo_requested: true,
+        ..PolicyInput::default()
+    }
+}
+
+#[test]
+fn sudo_requests_are_denied_for_remote_connections_first() {
+    let mut remote = sudo_input(McpAccessLevel::FullyTrusted);
+    remote.is_remote = true;
+    remote.host_grant.protected = true;
+    remote.capabilities.sudo = false;
+    remote.host_grant.sudo_allowed = false;
+    assert_eq!(
+        decide(&remote),
+        PolicyDecision::Deny("Remote MCP connections cannot use sudo elevation.".to_string())
+    );
+}
+
+#[test]
+fn sudo_requests_are_denied_for_protected_hosts_even_if_listed() {
+    let groups = vec![group("prod", None)];
+    let grants = McpGrants {
+        protected_hosts: vec!["host-prod".to_string()],
+        protected_groups: vec!["prod".to_string()],
+        sudo_hosts: vec![
+            "host-prod".to_string(),
+            "host-in-prod-group".to_string(),
+            "host-ok".to_string(),
+        ],
+        ..McpGrants::default()
+    };
+    let protected_host = resolve_host_grant(
+        "host-prod",
+        None,
+        &groups,
+        &grants,
+        McpAccessLevel::FullyTrusted,
+    );
+    assert!(protected_host.protected);
+    assert!(!protected_host.sudo_allowed);
+
+    let protected_group = resolve_host_grant(
+        "host-in-prod-group",
+        Some("prod"),
+        &groups,
+        &grants,
+        McpAccessLevel::FullyTrusted,
+    );
+    assert!(protected_group.protected);
+    assert!(!protected_group.sudo_allowed);
+
+    let allowed = resolve_host_grant(
+        "host-ok",
+        None,
+        &groups,
+        &grants,
+        McpAccessLevel::FullyTrusted,
+    );
+    assert!(allowed.sudo_allowed);
+    let unlisted = resolve_host_grant(
+        "host-other",
+        None,
+        &groups,
+        &grants,
+        McpAccessLevel::FullyTrusted,
+    );
+    assert!(!unlisted.sudo_allowed);
+
+    let mut protected = sudo_input(McpAccessLevel::FullyTrusted);
+    protected.host_grant.protected = true;
+    protected.host_grant.sudo_allowed = true;
+    assert_eq!(
+        decide(&protected),
+        PolicyDecision::Deny(
+            "Protected (production) hosts cannot use MCP sudo elevation.".to_string()
+        )
+    );
+}
+
+#[test]
+fn sudo_requests_require_the_global_and_host_switches() {
+    let mut global_off = sudo_input(McpAccessLevel::FullyTrusted);
+    global_off.capabilities.sudo = false;
+    assert_eq!(
+        decide(&global_off),
+        PolicyDecision::Deny(
+            "Global MCP sudo elevation is turned off in the AI access settings.".to_string()
+        )
+    );
+
+    let mut host_off = sudo_input(McpAccessLevel::FullyTrusted);
+    host_off.host_grant.sudo_allowed = false;
+    match decide(&host_off) {
+        PolicyDecision::Deny(reason) => {
+            assert!(reason.contains("not enabled for this host"), "{reason}");
+            assert!(reason.contains("stage_command"), "{reason}");
+        }
+        other => panic!("expected deny, got {other:?}"),
+    }
+}
+
+#[test]
+fn sudo_requests_still_need_exec_capability_and_a_writable_host_level() {
+    for level in [McpAccessLevel::Hidden, McpAccessLevel::ReadOnly] {
+        assert!(
+            matches!(decide(&sudo_input(level)), PolicyDecision::Deny(_)),
+            "{level:?} must deny sudo"
+        );
+    }
+    let mut exec_off = sudo_input(McpAccessLevel::FullyTrusted);
+    exec_off.capabilities.exec = false;
+    assert!(matches!(decide(&exec_off), PolicyDecision::Deny(_)));
+}
+
+#[test]
+fn sudo_requests_always_confirm_without_temporary_grants() {
+    let grant = TemporaryGrant::new("host-1", ToolClass::Exec, 0, 600)
+        .expect("exec temporary grant should be allowed");
+    for level in [
+        McpAccessLevel::Confirm,
+        McpAccessLevel::Trusted,
+        McpAccessLevel::FullyTrusted,
+    ] {
+        let mut input = sudo_input(level);
+        input.temporary_grants = vec![grant.clone()];
+        input.now_secs = 10;
+        match decide(&input) {
+            PolicyDecision::Confirm(spec) => {
+                assert!(spec.sudo, "{level:?} must mark the confirm as sudo");
+                assert!(!spec.temporary_grant_eligible, "{level:?}");
+                assert_eq!(spec.tool_class, ToolClass::Exec);
+                assert!(spec.reason.contains("sudo"), "{}", spec.reason);
+            }
+            other => panic!("expected confirm for {level:?}, got {other:?}"),
+        }
+    }
+    let mut normal = sudo_input(McpAccessLevel::Trusted);
+    normal.sudo_requested = false;
+    assert_eq!(decide(&normal), PolicyDecision::Allow);
+}
+
 fn sample_profile() -> SavedSshProfileSummary {
     SavedSshProfileSummary {
         id: "6f1c".to_string(),

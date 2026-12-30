@@ -1,5 +1,3 @@
-#[cfg(unix)]
-use super::ExecRequest;
 use super::connect::{VAULT_LOCKED_ERROR, enforce_host_key_policy};
 use super::job_stream::StreamWindow;
 use super::jobs::{
@@ -10,14 +8,16 @@ use super::pool::ConnectionKey;
 use super::pool::ConnectionPool;
 use super::run::{
     compose_command, effective_max_output_bytes, effective_timeout_secs, encode_stdin,
+    prepare_request,
 };
+use super::sudo::{redact_sudo_outcome, resolve_mcp_sudo_password, wrap_sudo_command};
 use super::truncate::{OutputBuffer, StreamDecoder};
 use super::{
-    DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_SECS, MAX_MAX_OUTPUT_BYTES, MAX_STDIN_BYTES,
-    MAX_TIMEOUT_SECS, MIN_MAX_OUTPUT_BYTES,
+    DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_SECS, ExecOutcome, ExecRequest, MAX_MAX_OUTPUT_BYTES,
+    MAX_STDIN_BYTES, MAX_TIMEOUT_SECS, MIN_MAX_OUTPUT_BYTES,
 };
 use crate::core::session::normalize_connection;
-use crate::core::session::types::{PtyConnectionOptions, SessionPlan};
+use crate::core::session::types::{PtyConnectionOptions, SessionPlan, sudo_secret_key};
 #[cfg(unix)]
 use crate::events::{AppEvent, EventSink};
 #[cfg(unix)]
@@ -26,10 +26,14 @@ use crate::prompts::PromptBroker;
 use crate::session_log::{LogContext, SessionLogState};
 #[cfg(unix)]
 use crate::ssh::context::ConnectionContext;
+use crate::ssh::secret_store::crypto::SecretKey;
+use crate::ssh::secret_store::store;
+use crate::ssh::secret_store::types::SecretStoreState;
 #[cfg(unix)]
 use crate::ssh::test_sshd::{TempDir, TestSshd, current_user};
 use crate::ssh::types::HostKeyVerificationMode;
 use crate::terminal::encoding::TerminalEncoding;
+use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
 use std::sync::{Arc, OnceLock};
 #[cfg(unix)]
@@ -327,7 +331,8 @@ async fn run_real(
     let pool = ConnectionPool::default();
     let plan = real_sshd_plan(sshd);
     let (_sender, cancel) = watch::channel(false);
-    super::run::run_on_plan_with_key_mode(&connection, &pool, &plan, request, cancel, mode).await
+    super::run::run_on_plan_with_key_mode(&connection, &pool, &plan, request, None, cancel, mode)
+        .await
 }
 
 #[cfg(unix)]
@@ -457,6 +462,7 @@ async fn real_sshd_cancellation_stops_the_command() {
         &pool,
         &plan,
         request,
+        None,
         cancel,
         HostKeyVerificationMode::TrustUnknownForSession,
     )
@@ -485,7 +491,7 @@ async fn real_sshd_unknown_host_key_is_rejected_without_waiting_for_a_prompt() {
 
     let result = tokio::time::timeout(
         Duration::from_secs(10),
-        super::run::run_on_plan(&connection, &pool, &plan, request("true"), cancel),
+        super::run::run_on_plan(&connection, &pool, &plan, request("true"), None, cancel),
     )
     .await
     .expect("host key rejection must not wait for a prompt");
@@ -558,4 +564,132 @@ fn stream_window_drops_oldest_bytes_and_reports_the_gap() {
     assert!(read.truncated);
     assert!(wide.start_offset() > 0);
     assert_eq!(read.text, "中");
+}
+
+static SUDO_SECRET_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn unique_sudo_profile(label: &str) -> (String, String) {
+    let suffix = SUDO_SECRET_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let id = format!("mcp-sudo-{label}-{}-{suffix}", std::process::id());
+    let name = format!("{id}-name");
+    (id, name)
+}
+
+fn unlocked_secret_state() -> (SecretStoreState, SecretKey) {
+    let _app = crate::services::test_support::app();
+    let key = SecretKey::generate();
+    let state = SecretStoreState::new();
+    {
+        let mut runtime = state.inner.lock().expect("secret state lock");
+        runtime.data_key = Some(key.clone());
+    }
+    (state, key)
+}
+
+fn save_sudo_test_secret(key: &SecretKey, name: &str, password: &str) {
+    crate::db::write(|transaction| store::put_secret(transaction, key, name, password))
+        .expect("save test secret");
+}
+
+fn save_sudo_test_profile(id: &str, name: &str, sudo_autofill: bool) {
+    let profile: crate::profiles::types::SavedProfile = serde_json::from_value(serde_json::json!({
+        "id": id,
+        "name": name,
+        "connection_type": "ssh",
+        "host": "example.com",
+        "port": 22,
+        "username": "root",
+        "auth_method": "password",
+        "sudo_autofill": sudo_autofill
+    }))
+    .expect("profile fixture");
+    crate::db::write(|transaction| crate::profiles::storage::upsert_profile(transaction, &profile))
+        .expect("save test profile");
+}
+
+#[test]
+fn sudo_password_prefers_the_dedicated_secret_and_ignores_sudo_autofill() {
+    let (state, key) = unlocked_secret_state();
+    let (id, name) = unique_sudo_profile("prefer");
+    save_sudo_test_profile(&id, &name, false);
+    save_sudo_test_secret(&key, &sudo_secret_key(&id), "dedicated-sudo-secret");
+    save_sudo_test_secret(&key, &id, "login-secret");
+
+    let password = resolve_mcp_sudo_password(&state, &id, &name)
+        .expect("resolve sudo password")
+        .expect("sudo password should exist");
+    assert_eq!(password.as_str(), "dedicated-sudo-secret");
+}
+
+#[test]
+fn sudo_password_falls_back_to_login_secret_and_allows_missing_passwords() {
+    let (state, key) = unlocked_secret_state();
+    let (id, name) = unique_sudo_profile("fallback");
+    save_sudo_test_profile(&id, &name, false);
+    save_sudo_test_secret(&key, &id, "login-only-secret");
+    let password = resolve_mcp_sudo_password(&state, &id, &name)
+        .expect("resolve login password")
+        .expect("login password should exist");
+    assert_eq!(password.as_str(), "login-only-secret");
+
+    let (name_id, fallback_name) = unique_sudo_profile("name-fallback");
+    save_sudo_test_secret(&key, &fallback_name, "profile-name-secret");
+    let name_password = resolve_mcp_sudo_password(&state, &name_id, &fallback_name)
+        .expect("resolve profile name password")
+        .expect("profile name password should exist");
+    assert_eq!(name_password.as_str(), "profile-name-secret");
+
+    let (missing_id, missing_name) = unique_sudo_profile("missing");
+    assert_eq!(
+        resolve_mcp_sudo_password(&state, &missing_id, &missing_name)
+            .expect("missing passwords are allowed"),
+        None
+    );
+}
+
+#[test]
+fn sudo_password_reports_a_locked_vault() {
+    let state = SecretStoreState::new();
+    let error = resolve_mcp_sudo_password(&state, "locked-host", "locked-host")
+        .expect_err("locked vault must fail");
+    assert_eq!(error, VAULT_LOCKED_ERROR);
+}
+
+#[test]
+fn elevated_commands_reject_stdin_input() {
+    let request = ExecRequest {
+        host_id: "host".to_string(),
+        command: "id".to_string(),
+        sudo: true,
+        stdin: Some("input".to_string()),
+        ..ExecRequest::default()
+    };
+    let error = prepare_request(&request, TerminalEncoding::default(), None)
+        .err()
+        .expect("stdin must be rejected");
+    assert_eq!(
+        error,
+        "Elevated sudo commands cannot also accept stdin input."
+    );
+}
+
+#[test]
+fn sudo_wrapper_and_redaction_are_wired_in_the_remote_exec_module() {
+    let wrapped = wrap_sudo_command("id", true);
+    assert!(wrapped.contains("sudo -S -p '' -v </dev/stdin"));
+    assert!(wrapped.contains("sudo -n -- sh -c 'id' </dev/null"));
+    let password = zeroize::Zeroizing::new("secret-password".to_string());
+    let mut outcome = ExecOutcome {
+        exit_status: Some(0),
+        signal: None,
+        timed_out: false,
+        stdout: "before secret-password after".to_string(),
+        stderr: "error secret-password".to_string(),
+        stdout_truncated: false,
+        stderr_truncated: false,
+        duration_ms: 1,
+    };
+    redact_sudo_outcome(&mut outcome, Some(&password));
+    assert_eq!(outcome.stdout, "before [redacted] after");
+    assert_eq!(outcome.stderr, "error [redacted]");
 }

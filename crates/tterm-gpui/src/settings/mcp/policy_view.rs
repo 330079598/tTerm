@@ -20,10 +20,11 @@ use super::{
     ACCESS_CEILING_PREFIX, ACCESS_CEILING_ROW_ID, APPROVAL_TIMEOUT_INPUT_ID,
     APPROVAL_TIMEOUT_ROW_ID, CAPABILITY_EXEC_ROW_ID, CAPABILITY_EXEC_SWITCH_ID,
     CAPABILITY_SESSIONS_ROW_ID, CAPABILITY_SESSIONS_SWITCH_ID, CAPABILITY_SFTP_ROW_ID,
-    CAPABILITY_SFTP_SWITCH_ID, CAPABILITY_TUNNELS_ROW_ID, CAPABILITY_TUNNELS_SWITCH_ID,
-    CAPABILITY_UI_HANDOFF_ROW_ID, CAPABILITY_UI_HANDOFF_SWITCH_ID, DEFAULT_ACCESS_PREFIX,
-    DEFAULT_ACCESS_ROW_ID, EXPOSE_ADDRESSES_ROW_ID, EXPOSE_ADDRESSES_SWITCH_ID,
-    LOCAL_SESSIONS_ROW_ID, LOCAL_SESSIONS_SWITCH_ID, POLICY_SECTION_ID,
+    CAPABILITY_SFTP_SWITCH_ID, CAPABILITY_SUDO_ROW_ID, CAPABILITY_SUDO_SWITCH_ID,
+    CAPABILITY_TUNNELS_ROW_ID, CAPABILITY_TUNNELS_SWITCH_ID, CAPABILITY_UI_HANDOFF_ROW_ID,
+    CAPABILITY_UI_HANDOFF_SWITCH_ID, DEFAULT_ACCESS_PREFIX, DEFAULT_ACCESS_ROW_ID,
+    EXPOSE_ADDRESSES_ROW_ID, EXPOSE_ADDRESSES_SWITCH_ID, LOCAL_SESSIONS_ROW_ID,
+    LOCAL_SESSIONS_SWITCH_ID, POLICY_SECTION_ID,
 };
 
 pub(super) fn render(
@@ -140,6 +141,21 @@ pub(super) fn render(
         );
         rows.push(row.into_any_element());
     }
+    let sudo_row = switch_row(
+        page.theme,
+        typography,
+        SwitchRowSpec {
+            row_id: CAPABILITY_SUDO_ROW_ID,
+            switch_id: CAPABILITY_SUDO_SWITCH_ID,
+            title: page.text(cx, keys::mcp::CAPABILITY_SUDO),
+            description: page.text(cx, keys::mcp::CAPABILITY_SUDO_DESC),
+            checked: settings.capabilities.sudo,
+            disabled: page.state.saving,
+        },
+        |this, next, cx| this.request_sudo_capability(next, cx),
+        cx,
+    );
+    rows.push(sudo_row.into_any_element());
     rows.push(timeout_row(page, typography, cx).into_any_element());
     let section = settings_section(
         SettingsSectionSpec {

@@ -48,7 +48,11 @@ pub fn resolve_group_grant(
             .iter()
             .any(|protected| protected == id)
     });
-    HostGrant { access, protected }
+    HostGrant {
+        access,
+        protected,
+        sudo_allowed: false,
+    }
 }
 
 /// Resolves the effective MCP grant for one host.
@@ -82,5 +86,10 @@ pub fn resolve_host_grant(
                 .iter()
                 .any(|protected| protected == id)
         });
-    HostGrant { access, protected }
+    let sudo_allowed = !protected && grants.sudo_hosts.iter().any(|id| id == host_id);
+    HostGrant {
+        access,
+        protected,
+        sudo_allowed,
+    }
 }

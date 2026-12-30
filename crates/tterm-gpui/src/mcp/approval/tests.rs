@@ -18,13 +18,24 @@ use tterm_core::profiles::types::ProfileGroup;
 use tterm_core::prompts::PromptBroker;
 use tterm_mcp::backend::{ConnectionInfo, ToolCallContext};
 
+use gpui_kit::prelude::*;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Context, Entity, Render, TestAppContext, Window, div};
+use tterm_core::mcp::ApprovalDecision;
+use tterm_ui::tokens::palette::DARK;
+
 use super::super::auth::{CallAuthorization, authorize_call};
 use super::super::catalog::Catalog;
+use super::actions::ApprovalDialogActions;
+use super::dialog::{
+    ALLOW_FIFTEEN_ID, ALLOW_TEN_ID, APPROVAL_SUDO_BADGE_ID, APPROVAL_SUDO_WARNING_ID, dialog,
+};
 use super::diff::{DiffKind, line_diff};
 use super::escape::visible_text;
 use super::model::action_summary;
 use super::queue::{MAX_PENDING_APPROVALS, PendingApprovalQueue};
 use super::session::argument_rows as read_argument_rows;
+use super::state::McpApprovalModal;
 use super::transfer_preview::{transfer_rows, transfer_status};
 use super::tunnel::argument_rows;
 use super::write_preview::{MAX_CONTENT_PREVIEW_BYTES, MAX_CONTENT_PREVIEW_LINES, bound_content};
@@ -99,6 +110,7 @@ fn call(tool_name: &str, tool_class: ToolClass, host_id: Option<&str>) -> ToolCa
         write_preview: None,
         session_preview: None,
         transfer_preview: None,
+        sudo_requested: false,
         call_id: None,
     }
 }
@@ -354,6 +366,7 @@ fn tunnel_approval_prompt(tool_name: &str) -> McpApprovalRequest {
         host_address: Some("10.0.1.21".to_string()),
         protected: false,
         temporary_grant_eligible: true,
+        sudo: false,
         arguments: serde_json::json!({
             "id": "tunnel-1",
             "name": "db",
@@ -464,6 +477,7 @@ fn session_write_always_confirms_even_when_fully_trusted_and_carries_the_tail_pr
         host_address: Some("10.0.1.21".to_string()),
         protected: false,
         temporary_grant_eligible: false,
+        sudo: false,
         arguments: serde_json::json!({ "session": "tab-1", "text": "echo hi\n" }),
         client_name: Some("claude".to_string()),
         client_version: None,
@@ -774,4 +788,67 @@ fn run_command_many_approval_uses_exec_action_and_keeps_command_and_protected_ba
     assert_eq!(prompt.arguments["stdin"], "input\n");
     assert_eq!(prompt.arguments["cwd"], "/srv");
     assert_eq!(prompt.arguments["timeout_secs"], 30);
+}
+
+struct SudoApprovalProbe {
+    prompt: McpApprovalRequest,
+    locale: Entity<Locale>,
+    modal: McpApprovalModal,
+}
+
+impl ApprovalDialogActions for SudoApprovalProbe {
+    fn answer_mcp_approval(
+        &mut self,
+        _decision: ApprovalDecision,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
+    fn toggle_mcp_approval_diff(&mut self, _cx: &mut Context<Self>) {}
+
+    fn deny_all_mcp_approvals(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+}
+
+impl Render for SudoApprovalProbe {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().relative().size_full().child(dialog(
+            DARK,
+            &self.locale,
+            &self.prompt,
+            1,
+            &self.modal,
+            window,
+            cx,
+        ))
+    }
+}
+
+#[gpui_kit::test]
+fn sudo_approval_shows_badge_and_warning_hides_temporary_grants_and_keeps_deny_focus(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let mut prompt = tunnel_approval_prompt("run_command");
+    prompt.tool_class = ToolClass::Exec;
+    prompt.temporary_grant_eligible = false;
+    prompt.sudo = true;
+    prompt.arguments = serde_json::json!({ "command": "systemctl restart app" });
+    let locale = cx.new(|_| Locale::new(Language::En));
+    let (probe, visual) = cx.add_window_view(move |_, cx| SudoApprovalProbe {
+        prompt,
+        locale,
+        modal: McpApprovalModal::new(cx),
+    });
+    visual.update(|window, cx| {
+        probe.update(cx, |probe, cx| probe.modal.deny.focus(window, cx));
+    });
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.update(|window, cx| {
+        assert!(window.find(APPROVAL_SUDO_BADGE_ID).visible());
+        assert!(window.find(APPROVAL_SUDO_WARNING_ID).visible());
+        assert!(window.try_find(ALLOW_TEN_ID).is_none());
+        assert!(window.try_find(ALLOW_FIFTEEN_ID).is_none());
+        assert!(probe.read(cx).modal.deny.is_focused(window));
+    });
 }

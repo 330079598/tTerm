@@ -6,7 +6,10 @@
 
 use gpui_kit::base::FocusTrapElement;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, MouseButton, Role, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, FocusHandle, MouseButton, Role, TestSupportExt as _, Window,
+    div, px,
+};
 use tterm_core::events::mcp::McpApprovalRequest;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
@@ -21,9 +24,9 @@ use tterm_ui::components::surface::{
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
-use crate::app::window::Prototype;
 use crate::locale::Locale;
 
+use super::actions::ApprovalDialogActions;
 use super::escape::visible_text;
 use super::model::{action_summary, translate};
 use super::state::McpApprovalModal;
@@ -42,6 +45,8 @@ pub(crate) const ALLOW_ONCE_ID: &str = "mcp-approval-allow-once";
 pub(crate) const ALLOW_TEN_ID: &str = "mcp-approval-allow-ten";
 pub(crate) const ALLOW_FIFTEEN_ID: &str = "mcp-approval-allow-fifteen";
 pub(crate) const DENY_ALL_ID: &str = "mcp-approval-deny-all";
+pub(crate) const APPROVAL_SUDO_BADGE_ID: &str = "mcp-approval-sudo-badge";
+pub(crate) const APPROVAL_SUDO_WARNING_ID: &str = "mcp-approval-sudo-warning";
 
 struct DialogText {
     title: String,
@@ -57,6 +62,8 @@ struct DialogText {
     group_path: String,
     address: String,
     protected_banner: String,
+    sudo_badge: String,
+    sudo_warning: String,
     snippet: String,
     command: String,
     stdin: String,
@@ -117,6 +124,14 @@ fn load_text(
             locale,
             TranslationRequest::new(keys::mcp::APPROVAL_PROTECTED_BANNER),
         ),
+        sudo_badge: translate(
+            locale,
+            TranslationRequest::new(keys::mcp::APPROVAL_SUDO_BADGE),
+        ),
+        sudo_warning: translate(
+            locale,
+            TranslationRequest::new(keys::mcp::APPROVAL_SUDO_WARNING),
+        ),
         snippet: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_SNIPPET)),
         command: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_COMMAND)),
         stdin: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_STDIN)),
@@ -175,25 +190,26 @@ fn load_text(
 }
 
 /// Renders the approval dialog above the workspace.
-pub(crate) fn dialog(
+pub(crate) fn dialog<T: ApprovalDialogActions>(
     theme: Theme,
     locale: &Entity<Locale>,
     prompt: &McpApprovalRequest,
     queue_len: usize,
     state: &McpApprovalModal,
     window: &Window,
-    cx: &mut Context<Prototype>,
+    cx: &mut Context<T>,
 ) -> AnyElement {
     let text = load_text(locale, prompt, queue_len, cx);
     let viewport = window.viewport_size();
     let colors = theme.colors;
-    let accent = if prompt.protected {
+    let elevated_danger = prompt.protected || prompt.sudo;
+    let accent = if elevated_danger {
         hsla(colors.destructive, 1.0)
     } else {
         hsla(colors.foreground, 1.0)
     };
     let icon_color = accent;
-    let header_icon = if prompt.protected {
+    let header_icon = if elevated_danger {
         div()
             .size(px(24.0))
             .flex()
@@ -230,7 +246,8 @@ pub(crate) fn dialog(
                         .min_w_0()
                         .whitespace_normal()
                         .child(text.title.clone()),
-                ),
+                )
+                .children(prompt.sudo.then(|| sudo_badge(theme, &text.sudo_badge))),
         )
         .child(
             div()
@@ -253,7 +270,18 @@ pub(crate) fn dialog(
         );
     let mut body = div().flex().flex_col().gap(px(12.0)).w_full().min_w_0();
     if prompt.protected {
-        body = body.child(protected_banner(theme, &text.protected_banner));
+        body = body.child(alert_banner(
+            theme,
+            "mcp-approval-protected-banner",
+            &text.protected_banner,
+        ));
+    }
+    if prompt.sudo {
+        body = body.child(alert_banner(
+            theme,
+            APPROVAL_SUDO_WARNING_ID,
+            &text.sudo_warning,
+        ));
     }
     body = body.child(caller_section(theme, prompt, &text));
     body = body.child(target_section(theme, prompt, &text));
@@ -275,7 +303,7 @@ pub(crate) fn dialog(
         .gap(px(16.0))
         .rounded(px(DIALOG_RADIUS))
         .border(px(1.0))
-        .border_color(modal_border(theme, prompt.protected))
+        .border_color(modal_border(theme, elevated_danger))
         .bg(modal_surface(theme))
         .text_color(modal_foreground(theme))
         .shadow(modal_shadow(theme))
@@ -303,10 +331,11 @@ pub(crate) fn dialog(
         .into_any_element()
 }
 
-fn protected_banner(theme: Theme, label: &str) -> AnyElement {
+fn alert_banner(theme: Theme, id: &'static str, label: &str) -> AnyElement {
     let colors = theme.colors;
     div()
-        .id("mcp-approval-protected-banner")
+        .id(id)
+        .debug_selector(move || id.to_string())
         .role(Role::Alert)
         .flex()
         .items_center()
@@ -328,6 +357,29 @@ fn protected_banner(theme: Theme, label: &str) -> AnyElement {
                 .whitespace_normal()
                 .child(label.to_string()),
         )
+        .test_support()
+        .into_any_element()
+}
+
+fn sudo_badge(theme: Theme, label: &str) -> AnyElement {
+    let colors = theme.colors;
+    div()
+        .id(APPROVAL_SUDO_BADGE_ID)
+        .debug_selector(|| APPROVAL_SUDO_BADGE_ID.to_string())
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .flex_none()
+        .px(px(8.0))
+        .py(px(2.0))
+        .rounded(px(4.0))
+        .bg(modal_destructive_badge_bg(theme))
+        .text_color(hsla(colors.destructive, 1.0))
+        .text_size(px(11.0))
+        .font_weight(gpui_kit::FontWeight(600.0))
+        .child(icon(TRIANGLE_ALERT, hsla(colors.destructive, 1.0), 12.0))
+        .child(label.to_string())
+        .test_support()
         .into_any_element()
 }
 
@@ -419,13 +471,13 @@ pub(super) fn info_card(
     card.into_any_element()
 }
 
-fn arguments_section(
+fn arguments_section<T: ApprovalDialogActions>(
     theme: Theme,
     locale: &Entity<Locale>,
     prompt: &McpApprovalRequest,
     text: &DialogText,
     state: &McpApprovalModal,
-    cx: &mut Context<Prototype>,
+    cx: &mut Context<T>,
 ) -> AnyElement {
     let mut section = div().flex().flex_col().gap(px(10.0)).w_full().min_w_0();
     if let Some(preview) = &prompt.session_preview {
@@ -588,13 +640,13 @@ fn warning(theme: Theme, label: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn buttons(
+fn buttons<T: ApprovalDialogActions>(
     theme: Theme,
     prompt: &McpApprovalRequest,
     text: &DialogText,
     state: &McpApprovalModal,
     window: &Window,
-    cx: &mut Context<Prototype>,
+    cx: &mut Context<T>,
 ) -> gpui_kit::Div {
     let deny = dialog_button(
         DENY_ID,
@@ -684,7 +736,7 @@ fn dialog_button(
     focus: &FocusHandle,
     window: &Window,
     theme: Theme,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
     button(
         id,
         label.to_string(),
@@ -701,4 +753,5 @@ fn dialog_button(
     .aria_label(label.to_string())
     .track_focus(focus)
     .tab_index(0)
+    .test_support()
 }

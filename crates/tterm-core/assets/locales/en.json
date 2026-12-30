@@ -81,7 +81,9 @@
       "allowFifteenMinutes": "Allow for 15 minutes",
       "denyAll": "Deny all",
       "notificationTitle": "MCP approval needed",
-      "notificationBody": "{{action}}"
+      "notificationBody": "{{action}}",
+      "sudoBadge": "Sudo",
+      "sudoWarning": "This command will run with elevated sudo privileges on this host (including passwordless sudo if configured). Prompt injection or mistakes can affect root."
     },
     "indicator": {
       "title": "AI activity",
@@ -178,6 +180,11 @@
       "capabilitySessions": "Terminal sessions",
       "capabilityTunnels": "Port forwarding tunnels",
       "capabilityUiHandoff": "UI handoff",
+      "capabilitySudo": "Privilege elevation (sudo)",
+      "capabilitySudoDescription": "Allow run_command to elevate with sudo on hosts where MCP sudo is explicitly enabled. Off by default; never available on protected hosts or remote connections.",
+      "hostSudo": "Allow MCP sudo",
+      "hostSudoProtectedNote": "Unavailable on protected hosts",
+      "hostSudoGlobalOffNote": "Global MCP sudo capability is off",
       "localSessionsVisible": "Show local sessions to agents",
       "localSessionsVisibleDescription": "Let agents list and read local terminal tabs. Off by default.",
       "exposeAddresses": "Expose host addresses and usernames",
@@ -262,6 +269,10 @@
       "remoteRiskTitle": "Enable remote MCP access?",
       "remoteRiskBody": "tTerm will listen on 127.0.0.1 with a Bearer token so another machine can reach it over an SSH port forward. Remote clients are capped at Confirm, cannot access protected hosts or write to live tabs, and every approval dialog still appears on this computer. Turning off MCP or clicking Disconnect all stops the remote listener immediately.",
       "remoteRiskConfirm": "Enable remote access",
+      "sudoRiskTitle": "Enable MCP privilege elevation (sudo)?",
+      "sudoRiskBody": "AI agents will be able to request commands with this user's sudo privileges on allowed hosts. Any prompt injection or mistake can reach root directly. If the remote host is configured for passwordless sudo, enabling this switch also permits passwordless elevation. Every sudo command still requires your confirmation on this computer, and protected hosts and remote connections can never elevate.",
+      "sudoRiskHostBody": "AI agents will be able to request commands with sudo privileges on {{host}}. Any prompt injection or mistake can reach root directly, and passwordless sudo on this host is also permitted. Every sudo command still requires your per-call confirmation on this computer. Your saved sudo password is answered over an isolated exec channel and never returned to the agent.",
+      "sudoRiskConfirm": "Enable MCP sudo",
       "remoteClientBadge": "Remote",
       "remoteMode": "Remote transport mode",
       "remoteModeSshTunnel": "SSH tunnel (127.0.0.1 HTTP)",
@@ -291,7 +302,12 @@
       "ceilingNote": "Global ceiling caps effective access at {{level}}.",
       "loadFailed": "Could not read local MCP grants: {{error}}. You can still edit the host; MCP access will not be overwritten.",
       "saveFailed": "Host saved, but updating local MCP access failed: {{error}}",
-      "sudoAutofillNote": "Applies only to your own terminal tabs. It does not grant sudo access to MCP agents."
+      "sudoAutofillNote": "Applies only to your own terminal tabs. It does not grant sudo access to MCP agents.",
+      "sudoLabel": "Allow MCP privilege elevation (sudo)",
+      "sudoDescription": "Separate from terminal sudo autofill. Off by default; disabled on protected hosts and remote connections.",
+      "sudoConfirmPrompt": "Agents will be able to request sudo commands on this host (including passwordless sudo). Prompt injection or mistakes can reach root. Every sudo command still requires confirmation.",
+      "sudoConfirmButton": "Confirm enable",
+      "sudoCancelButton": "Cancel"
     }
   },
   "app": {

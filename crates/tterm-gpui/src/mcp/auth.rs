@@ -69,6 +69,7 @@ pub(crate) fn authorize_call(
         global_ceiling: catalog.settings.access_ceiling,
         client_narrowing: narrowing,
         capabilities: map_capabilities(&catalog.settings.capabilities),
+        sudo_requested: call.sudo_requested,
         temporary_grants: temporary_grants.to_vec(),
         now_secs,
     };

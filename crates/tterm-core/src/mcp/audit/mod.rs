@@ -264,7 +264,11 @@ pub fn summarize_tool_arguments(tool: &str, arguments: &Value) -> String {
         return summarize_send_to_session_arguments(arguments);
     }
     if tool == super::TOOL_RUN_COMMAND || tool == super::TOOL_RUN_COMMAND_MANY {
-        return summarize_command_arguments(arguments);
+        let summary = summarize_command_arguments(arguments);
+        if tool == super::TOOL_RUN_COMMAND && sudo_requested(arguments) {
+            return truncate_chars(&format!("[sudo] {summary}"), ARGUMENT_SUMMARY_CHARS);
+        }
+        return summary;
     }
     summarize_arguments(arguments)
 }
@@ -347,10 +351,17 @@ fn command_text(tool: &str, arguments: &Value) -> Option<String> {
     {
         return None;
     }
-    arguments
-        .get("command")
-        .and_then(Value::as_str)
-        .map(|command| truncate_bytes(command, COMMAND_TEXT_MAX_BYTES))
+    let command = arguments.get("command").and_then(Value::as_str)?;
+    let text = if tool == super::TOOL_RUN_COMMAND && sudo_requested(arguments) {
+        format!("[sudo] {command}")
+    } else {
+        command.to_string()
+    };
+    Some(truncate_bytes(&text, COMMAND_TEXT_MAX_BYTES))
+}
+
+fn sudo_requested(arguments: &Value) -> bool {
+    arguments.get("sudo") == Some(&Value::Bool(true))
 }
 
 fn output_fields(

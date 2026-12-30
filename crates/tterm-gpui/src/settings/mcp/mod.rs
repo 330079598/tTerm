@@ -33,6 +33,7 @@ mod remote_view;
 mod risk_view;
 mod setup;
 mod state;
+mod sudo_risk;
 mod view;
 
 pub(crate) use ids::*;
@@ -167,6 +168,9 @@ impl McpSetting {
 
     /// The confirmation modal above the page, while one is waiting.
     pub(crate) fn dialog(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.state.confirming_sudo_risk.is_some() {
+            return Some(self.sudo_risk_dialog(window, cx));
+        }
         if self.state.confirm_risk {
             return Some(risk_view::render(self, window, cx));
         }
@@ -181,6 +185,10 @@ impl McpSetting {
 
     /// Dismisses the open confirmation for Escape. Returns whether one was open.
     pub(crate) fn dismiss_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.state.confirming_sudo_risk.is_some() {
+            self.cancel_sudo_risk(cx);
+            return true;
+        }
         if self.state.confirm_risk {
             self.cancel_risk(cx);
             return true;

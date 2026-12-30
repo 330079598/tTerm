@@ -656,7 +656,10 @@ impl SavedConnectionsUi {
         match result {
             Ok(id) => {
                 let connect_after_save = editor.connect_after_save;
-                let mcp_update = editor.mcp_access.pending_update(editor.kind, &id);
+                let group_path = editor.group_path.read(cx).value().to_string();
+                let mcp_update = editor
+                    .mcp_access
+                    .pending_update(editor.kind, &id, &group_path);
                 self.editor = None;
                 self.editor_generation = self.editor_generation.wrapping_add(1);
                 self.error = None;

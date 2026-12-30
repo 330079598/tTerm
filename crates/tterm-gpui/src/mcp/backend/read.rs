@@ -5,6 +5,7 @@
 
 use tterm_core::core::blocking::run_blocking;
 use tterm_core::db;
+use tterm_core::mcp::grants::resolve_host_grant;
 use tterm_core::mcp::redact::redact_text;
 use tterm_core::remote_exec::ExecRequest;
 use tterm_core::tunnel::manager::list_tunnels_service;
@@ -24,7 +25,9 @@ use tterm_mcp::tools::sftp::{
 use tterm_mcp::tools::tunnels::{CurrentContext, TunnelSummary};
 
 use super::GpuiMcpBackend;
-use crate::mcp::catalog::{get_host_result, list_hosts_result, visible_host_ids, visible_hosts};
+use crate::mcp::catalog::{
+    Catalog, get_host_result, list_hosts_result, visible_host_ids, visible_hosts,
+};
 use crate::mcp::mapping::{map_metrics, map_sftp_list, map_sftp_read, map_sftp_stat, map_tunnels};
 use crate::mcp::sessions::{filter_visible_sessions, session_summaries};
 
@@ -76,6 +79,9 @@ impl GpuiMcpBackend {
             .into_iter()
             .find(|host| host.id == request.host_id)
             .ok_or_else(|| unavailable_host_message(&request.host_id))?;
+        if request.sudo {
+            check_sudo_request(&catalog, connection, &request.host_id)?;
+        }
         let host_ref = HostRef {
             id: host.id,
             name: host.name,
@@ -196,4 +202,45 @@ impl GpuiMcpBackend {
             &catalog, &snapshots, connection,
         ))
     }
+}
+
+/// Re-checks sudo eligibility against the freshly loaded catalog before exec.
+///
+/// Policy already rejects these calls during authorization; this second check
+/// protects the execution path if a call bypasses or outlives that decision.
+fn check_sudo_request(
+    catalog: &Catalog,
+    connection: &ConnectionInfo,
+    host_id: &str,
+) -> Result<(), String> {
+    if connection.is_remote {
+        return Err("Remote MCP connections cannot use sudo elevation.".to_string());
+    }
+    if !catalog.settings.capabilities.sudo {
+        return Err(
+            "Global MCP sudo elevation is turned off in the AI access settings.".to_string(),
+        );
+    }
+    let record = catalog
+        .hosts
+        .iter()
+        .find(|record| record.summary.id == host_id);
+    let grant = resolve_host_grant(
+        host_id,
+        record.and_then(|record| record.group_id.as_deref()),
+        &catalog.groups,
+        &catalog.grants,
+        catalog.settings.default_access,
+    );
+    if grant.protected {
+        return Err("Protected (production) hosts cannot use MCP sudo elevation.".to_string());
+    }
+    if !grant.sudo_allowed {
+        return Err(
+            "Sudo elevation is not enabled for this host. Enable it in the settings or use \
+             stage_command so the user can run the command manually."
+                .to_string(),
+        );
+    }
+    Ok(())
 }

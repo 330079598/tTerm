@@ -32,6 +32,9 @@ use super::super::profile::ProfileKind;
 use super::state::Editor;
 use super::view::{field_hint, section_label, toggle_row};
 
+#[path = "mcp_access_sudo.rs"]
+mod mcp_access_sudo;
+
 /// The MCP access block in the SSH host editor.
 pub(super) const EDITOR_MCP_SECTION_ID: &str = "saved-connections-editor-mcp";
 /// The access-level chip row inside the MCP block.
@@ -50,6 +53,12 @@ pub(super) const EDITOR_MCP_CEILING_NOTE_ID: &str = "saved-connections-editor-mc
 pub(super) const EDITOR_MCP_PROTECTED_NOTE_ID: &str = "saved-connections-editor-mcp-protected-note";
 /// The sudo-autofill note beside that switch in the auth column.
 pub(super) const EDITOR_SUDO_AUTOFILL_NOTE_ID: &str = "saved-connections-editor-sudo-autofill-note";
+/// The per-host MCP sudo switch inside the MCP block.
+pub(crate) const EDITOR_MCP_SUDO_SWITCH_ID: &str = "saved-connections-editor-mcp-sudo";
+/// The inline confirmation button for enabling MCP sudo on this host.
+pub(crate) const EDITOR_MCP_SUDO_CONFIRM_ID: &str = "saved-connections-editor-mcp-sudo-confirm";
+/// The inline cancel button that leaves MCP sudo off.
+pub(crate) const EDITOR_MCP_SUDO_CANCEL_ID: &str = "saved-connections-editor-mcp-sudo-cancel";
 
 /// Every access level in permission order.
 const ACCESS_LEVELS: [McpAccessLevel; 5] = [
@@ -82,7 +91,12 @@ pub(crate) struct McpAccessEditorState {
     pub(super) override_level: Option<McpAccessLevel>,
     /// Whether this host itself carries the production guard.
     pub(super) protected_override: bool,
-    /// Whether the user changed either control since loading.
+    /// Whether MCP may request sudo on this host, independent of
+    /// `SavedProfile.sudo_autofill`.
+    pub(crate) sudo_override: bool,
+    /// Whether the inline sudo risk confirmation is waiting for the user.
+    pub(crate) confirming_sudo: bool,
+    /// Whether the user changed any control since loading.
     pub(super) dirty: bool,
     /// Whether the local read finished, successfully or not.
     pub(super) loaded: bool,
@@ -99,6 +113,7 @@ pub(super) struct EditorMcpGrantUpdate {
     pub(super) host_id: String,
     pub(super) override_level: Option<McpAccessLevel>,
     pub(super) protected: bool,
+    pub(super) sudo: bool,
 }
 
 /// The inherited and effective access levels the editor shows right now.
@@ -118,10 +133,16 @@ impl McpAccessEditorState {
         self.loaded = false;
         self.load_error = None;
         self.dirty = false;
+        self.confirming_sudo = false;
     }
 
     /// Applies one read and takes this host's saved grant, if any.
-    fn finish_load(&mut self, host_id: Option<&str>, result: Result<EditorMcpAccessData, String>) {
+    fn finish_load(
+        &mut self,
+        host_id: Option<&str>,
+        group_path: &str,
+        result: Result<EditorMcpAccessData, String>,
+    ) {
         self.loaded = true;
         match result {
             Ok(data) => {
@@ -136,6 +157,16 @@ impl McpAccessEditorState {
                         .iter()
                         .any(|protected| protected == id)
                 });
+                let inherited_protected = self.resolution(group_path).inherited_protected;
+                self.sudo_override = !self.protected_override
+                    && !inherited_protected
+                    && host_id.is_some_and(|id| {
+                        self.grants
+                            .sudo_hosts
+                            .iter()
+                            .any(|candidate| candidate == id)
+                    });
+                self.confirming_sudo = false;
                 self.dirty = false;
             }
             Err(error) => {
@@ -147,6 +178,8 @@ impl McpAccessEditorState {
                 self.groups.clear();
                 self.override_level = None;
                 self.protected_override = false;
+                self.sudo_override = false;
+                self.confirming_sudo = false;
                 self.dirty = false;
                 self.load_error = Some(error);
             }
@@ -170,8 +203,9 @@ impl McpAccessEditorState {
         &self,
         kind: ProfileKind,
         host_id: &str,
+        group_path: &str,
     ) -> Option<EditorMcpGrantUpdate> {
-        pending_mcp_grant_update(
+        let mut update = pending_mcp_grant_update(
             kind,
             self.loaded,
             self.load_error.as_deref(),
@@ -179,7 +213,11 @@ impl McpAccessEditorState {
             host_id,
             self.override_level,
             self.protected_override,
-        )
+        )?;
+        let resolution = self.resolution(group_path);
+        let effective_protected = self.protected_override || resolution.inherited_protected;
+        update.sudo = self.sudo_override && !effective_protected;
+        Some(update)
     }
 }
 
@@ -208,6 +246,7 @@ fn resolve_editor_mcp_level(
         None => HostGrant {
             access: settings.default_access,
             protected: false,
+            sudo_allowed: false,
         },
     };
     let selected_level = override_level.unwrap_or(inherited.access);
@@ -263,6 +302,7 @@ fn pending_mcp_grant_update(
         host_id: host_id.to_string(),
         override_level,
         protected,
+        sudo: false,
     })
 }
 
@@ -303,6 +343,7 @@ fn write_host_mcp_access(
     host_id: &str,
     override_level: Option<McpAccessLevel>,
     protected: bool,
+    sudo: bool,
 ) -> Result<(), String> {
     let mut grants = load_mcp_grants_in(config_dir)?;
     match override_level {
@@ -326,6 +367,18 @@ fn write_host_mcp_access(
             .protected_hosts
             .retain(|candidate| candidate != host_id);
     }
+    let sudo = sudo && !protected;
+    if sudo {
+        if !grants
+            .sudo_hosts
+            .iter()
+            .any(|candidate| candidate == host_id)
+        {
+            grants.sudo_hosts.push(host_id.to_string());
+        }
+    } else {
+        grants.sudo_hosts.retain(|candidate| candidate != host_id);
+    }
     save_mcp_grants_in(config_dir, &grants)
 }
 
@@ -344,6 +397,7 @@ async fn write_editor_mcp_access_async(
                     &update.host_id,
                     update.override_level,
                     update.protected,
+                    update.sudo,
                 )
             })
             .await
@@ -396,7 +450,10 @@ impl SavedConnectionsUi {
         if editor.kind != ProfileKind::Ssh {
             return;
         }
-        editor.mcp_access.finish_load(editor.id.as_deref(), result);
+        let group_path = editor.group_path.read(cx).value().to_string();
+        editor
+            .mcp_access
+            .finish_load(editor.id.as_deref(), &group_path, result);
         cx.notify();
     }
 
@@ -437,6 +494,10 @@ impl SavedConnectionsUi {
             return;
         }
         state.protected_override = protected;
+        if protected {
+            state.sudo_override = false;
+            state.confirming_sudo = false;
+        }
         state.dirty = true;
         editor.error = None;
         cx.notify();
@@ -509,9 +570,17 @@ impl SavedConnectionsUi {
             );
             column = column.child(field_hint(EDITOR_MCP_LOAD_ERROR_ID, message, theme));
         }
+        let effective_protected = state.protected_override || resolution.inherited_protected;
         column = column
             .child(self.mcp_access_choices(cx, editor, resolution, disabled))
-            .child(self.mcp_protected_row(cx, editor, disabled));
+            .child(self.mcp_protected_row(cx, editor, disabled))
+            .child(mcp_access_sudo::render(
+                self,
+                cx,
+                state,
+                effective_protected,
+                disabled,
+            ));
         if resolution.effective_level != resolution.selected_level {
             let effective_label = self.text(cx, mcp_level_key(resolution.effective_level));
             let effective_text = self.text_with(

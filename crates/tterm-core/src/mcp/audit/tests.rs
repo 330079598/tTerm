@@ -207,6 +207,40 @@ fn long_commands_are_truncated_to_four_kibibytes_but_summary_is_200_chars() {
 }
 
 #[test]
+fn sudo_run_command_audit_summary_is_marked_without_password() {
+    let password = "sudo-secret-password-value";
+    let record = build_record(
+        &input(
+            "run_command",
+            serde_json::json!({
+                "command": "systemctl restart nginx",
+                "sudo": true,
+                "sudo_password": password,
+                "password": password
+            }),
+        ),
+        0,
+    );
+    assert!(
+        record.argument_summary.starts_with("[sudo] "),
+        "{}",
+        record.argument_summary
+    );
+    assert_eq!(
+        record.command_text.as_deref(),
+        Some("[sudo] systemctl restart nginx")
+    );
+    assert!(!record.argument_summary.contains(password));
+    assert!(
+        !record
+            .command_text
+            .as_deref()
+            .unwrap_or_default()
+            .contains(password)
+    );
+}
+
+#[test]
 fn command_text_is_only_stored_for_run_command() {
     let record = build_record(
         &input("list_hosts", serde_json::json!({ "command": "uptime" })),

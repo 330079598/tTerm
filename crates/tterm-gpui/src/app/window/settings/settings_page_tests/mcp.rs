@@ -686,3 +686,6 @@ fn a_saved_enabled_switch_survives_ticks_when_the_host_was_never_started(cx: &mu
 }
 #[path = "mcp_lan_https_tests.rs"]
 mod mcp_lan_https_tests;
+
+#[path = "mcp_sudo_tests.rs"]
+mod mcp_sudo_tests;

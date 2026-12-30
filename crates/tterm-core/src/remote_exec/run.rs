@@ -4,6 +4,7 @@ use russh::client::{Handle, Msg};
 use russh::{Channel, ChannelMsg, Sig};
 use std::time::Duration;
 use tokio::sync::watch;
+use zeroize::Zeroizing;
 
 use crate::core::session::types::SessionPlan;
 use crate::sftp::internal::exec::{cancelled, shell_path};
@@ -13,6 +14,7 @@ use crate::terminal::encoding::TerminalEncoding;
 
 use super::connect::enforce_host_key_policy;
 use super::pool::{ConnectionKey, ConnectionPool};
+use super::sudo::{redact_sudo_outcome, wrap_sudo_command};
 use super::truncate::{OutputBuffer, StreamDecoder};
 use super::{
     DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_SECS, ExecOutcome, ExecRequest, MAX_MAX_OUTPUT_BYTES,
@@ -22,11 +24,11 @@ use super::{
 const CANCELLED: &str = "Command cancelled";
 const TIMEOUT_KILL_GRACE: Duration = Duration::from_secs(2);
 
-struct PreparedRequest {
+pub(super) struct PreparedRequest {
     command: String,
     timeout: Duration,
     max_output_bytes: usize,
-    stdin: Vec<u8>,
+    stdin: Zeroizing<Vec<u8>>,
 }
 
 pub(super) async fn run_on_plan(
@@ -34,10 +36,11 @@ pub(super) async fn run_on_plan(
     pool: &ConnectionPool,
     plan: &SessionPlan,
     request: ExecRequest,
+    sudo_password: Option<Zeroizing<String>>,
     cancel: watch::Receiver<bool>,
 ) -> Result<ExecOutcome, String> {
     let mode = enforce_host_key_policy(crate::ssh::host_key_policy::current());
-    run_on_plan_with_key_mode(connection, pool, plan, request, cancel, mode).await
+    run_on_plan_with_key_mode(connection, pool, plan, request, sudo_password, cancel, mode).await
 }
 
 pub(super) async fn run_on_plan_with_key_mode(
@@ -45,13 +48,15 @@ pub(super) async fn run_on_plan_with_key_mode(
     pool: &ConnectionPool,
     plan: &SessionPlan,
     request: ExecRequest,
+    sudo_password: Option<Zeroizing<String>>,
     cancel: watch::Receiver<bool>,
     host_key_mode: HostKeyVerificationMode,
 ) -> Result<ExecOutcome, String> {
     if *cancel.borrow() {
         return Err(CANCELLED.to_string());
     }
-    let prepared = prepare_request(&request, plan.encoding)?;
+    let sudo = request.sudo;
+    let prepared = prepare_request(&request, plan.encoding, sudo_password.as_ref())?;
     let key = ConnectionKey::for_plan(plan);
     let pooled = pool
         .acquire(key, || async {
@@ -61,20 +66,41 @@ pub(super) async fn run_on_plan_with_key_mode(
     if *cancel.borrow() {
         return Err(CANCELLED.to_string());
     }
-    execute_command(&pooled.handle, &prepared, plan.encoding, cancel).await
+    let mut outcome = execute_command(&pooled.handle, &prepared, plan.encoding, cancel).await?;
+    if sudo {
+        redact_sudo_outcome(&mut outcome, sudo_password.as_ref());
+    }
+    Ok(outcome)
 }
 
-fn prepare_request(
+pub(super) fn prepare_request(
     request: &ExecRequest,
     encoding: TerminalEncoding,
+    sudo_password: Option<&Zeroizing<String>>,
 ) -> Result<PreparedRequest, String> {
+    if request.sudo && request.stdin.is_some() {
+        return Err("Elevated sudo commands cannot also accept stdin input.".to_string());
+    }
     if request.command.trim().is_empty() {
         return Err("Command is required".to_string());
     }
     let timeout = Duration::from_secs(effective_timeout_secs(request.timeout_secs));
-    let stdin = encode_stdin(request.stdin.as_deref(), encoding)?;
+    let composed = compose_command(&request.command, request.cwd.as_deref());
+    let (command, stdin) = if request.sudo {
+        let command = wrap_sudo_command(&composed, sudo_password.is_some());
+        let stdin = match sudo_password {
+            Some(password) => Zeroizing::new(format!("{}\n", password.as_str()).into_bytes()),
+            None => Zeroizing::new(Vec::new()),
+        };
+        (command, stdin)
+    } else {
+        (
+            composed,
+            Zeroizing::new(encode_stdin(request.stdin.as_deref(), encoding)?),
+        )
+    };
     Ok(PreparedRequest {
-        command: compose_command(&request.command, request.cwd.as_deref()),
+        command,
         timeout,
         max_output_bytes: effective_max_output_bytes(request.max_output_bytes),
         stdin,
@@ -199,7 +225,7 @@ async fn start_channel(
     let feed_result = {
         let feed = async {
             if !prepared.stdin.is_empty() {
-                channel.data(&prepared.stdin[..]).await?;
+                channel.data(prepared.stdin.as_slice()).await?;
             }
             channel.eof().await
         };

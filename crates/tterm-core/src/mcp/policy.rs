@@ -85,6 +85,11 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
             "MCP is disabled. Ask the user to turn it on in the AI access settings.".to_string(),
         );
     }
+    if input.sudo_requested
+        && let Some(reason) = sudo_hard_denial(input)
+    {
+        return PolicyDecision::Deny(reason.to_string());
+    }
     if input.is_remote
         && let Some(reason) = remote_denial(input)
     {
@@ -99,6 +104,11 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
             "This MCP capability is turned off in the AI access settings.".to_string(),
         );
     }
+    if input.sudo_requested && input.tool_class == ToolClass::Exec && !input.capabilities.exec {
+        return PolicyDecision::Deny(
+            "Command execution is turned off in the AI access settings.".to_string(),
+        );
+    }
     if let Some(reason) = narrowing_group_denial(input) {
         return PolicyDecision::Deny(reason);
     }
@@ -111,7 +121,32 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
     if input.is_remote {
         level = level.capped_at(REMOTE_CAP);
     }
-    match table_outcome(level, input.tool_class) {
+    let outcome = table_outcome(level, input.tool_class);
+    if input.sudo_requested {
+        if input.tool_class != ToolClass::Exec {
+            return PolicyDecision::Deny(
+                "Elevated sudo execution is only available for command execution.".to_string(),
+            );
+        }
+        return match outcome {
+            AccessOutcome::Deny(reason) => PolicyDecision::Deny(reason.to_string()),
+            AccessOutcome::Allow | AccessOutcome::Confirm => {
+                PolicyDecision::Confirm(Box::new(ConfirmSpec {
+                    tool_class: input.tool_class,
+                    host_id: input.host_id.clone(),
+                    protected: input.host_grant.protected,
+                    temporary_grant_eligible: false,
+                    sudo: true,
+                    reason: "Running a command with sudo elevation always requires approval."
+                        .to_string(),
+                    write_preview: None,
+                    session_preview: None,
+                    transfer_preview: None,
+                }))
+            }
+        };
+    }
+    match outcome {
         AccessOutcome::Deny(reason) => PolicyDecision::Deny(reason.to_string()),
         AccessOutcome::Allow => PolicyDecision::Allow,
         AccessOutcome::Confirm => {
@@ -124,6 +159,7 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
                     protected: input.host_grant.protected,
                     temporary_grant_eligible: !input.is_remote
                         && input.tool_class.temporary_grant_eligible(),
+                    sudo: false,
                     reason: confirm_reason(input.tool_class),
                     write_preview: None,
                     session_preview: None,
@@ -132,6 +168,25 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
             }
         }
     }
+}
+
+fn sudo_hard_denial(input: &PolicyInput) -> Option<&'static str> {
+    if input.is_remote {
+        return Some("Remote MCP connections cannot use sudo elevation.");
+    }
+    if input.host_grant.protected {
+        return Some("Protected (production) hosts cannot use MCP sudo elevation.");
+    }
+    if !input.capabilities.sudo {
+        return Some("Global MCP sudo elevation is turned off in the AI access settings.");
+    }
+    if !input.host_grant.sudo_allowed {
+        return Some(
+            "Sudo elevation is not enabled for this host. Enable it in the settings or use \
+             stage_command so the user can run the command manually.",
+        );
+    }
+    None
 }
 
 fn remote_denial(input: &PolicyInput) -> Option<&'static str> {

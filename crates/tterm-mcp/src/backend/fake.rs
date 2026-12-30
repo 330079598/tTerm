@@ -6,6 +6,7 @@ mod session_logs;
 mod session_write;
 mod sftp;
 mod snippets;
+mod sudo;
 pub(crate) mod support;
 mod tunnels;
 
@@ -24,6 +25,7 @@ use self::session_logs::SessionLogFakeState;
 use self::session_write::SessionWriteState;
 use self::sftp::SftpFakeState;
 use self::snippets::SnippetState;
+use self::sudo::SudoPolicyState;
 use self::support::{check_cancelled, default_outcome, handle_run_command, lock, narrowing_allows};
 use super::{
     Authorization, CancelToken, ConnectionInfo, McpBackend, ProgressReporter, ToolCallContext,
@@ -96,6 +98,7 @@ struct FakeState {
     session_logs: SessionLogFakeState,
     jobs: FakeJobs,
     snippets: SnippetState,
+    sudo_policy: SudoPolicyState,
     authorize_calls: Vec<ToolCallContext>,
     run_command_requests: Vec<ExecRequest>,
     closed_connections: Vec<String>,
@@ -123,6 +126,7 @@ impl Default for FakeState {
             session_logs: SessionLogFakeState::default(),
             jobs: FakeJobs::default(),
             snippets: SnippetState::default(),
+            sudo_policy: SudoPolicyState::default(),
             authorize_calls: Vec::new(),
             run_command_requests: Vec::new(),
             closed_connections: Vec::new(),
@@ -300,6 +304,9 @@ impl McpBackend for FakeBackend {
         let mut state = lock(&self.inner.state);
         state.authorize_calls.push(call.clone());
         state.session_write.apply_pending_nonce_change();
+        if let Some(decision) = sudo::authorize_sudo_call(&mut state, call) {
+            return Ok(decision);
+        }
         if !state.capabilities.allows_tool(&call.tool_name) {
             return Ok(Authorization::Deny(
                 "This MCP capability is turned off in the AI access settings.".to_string(),

@@ -30,6 +30,7 @@ pub(crate) enum PolicyToggle {
     Sessions,
     Tunnels,
     UiHandoff,
+    Sudo,
     LocalSessions,
     ExposeAddresses,
 }
@@ -43,10 +44,18 @@ impl PolicyToggle {
             Self::Sessions => settings.capabilities.sessions = checked,
             Self::Tunnels => settings.capabilities.tunnels = checked,
             Self::UiHandoff => settings.capabilities.ui_handoff = checked,
+            Self::Sudo => settings.capabilities.sudo = checked,
             Self::LocalSessions => settings.local_sessions_visible = checked,
             Self::ExposeAddresses => settings.expose_addresses = checked,
         }
     }
+}
+
+/// Pending §9.11 risk confirmation before enabling MCP sudo globally or for one host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PendingSudoConfirmation {
+    Global,
+    Host { host_id: String, host_name: String },
 }
 
 /// The approval timeout field and the saved value it last showed.
@@ -95,6 +104,8 @@ pub(crate) struct McpSettingState {
     pub(crate) confirm_risk: bool,
     /// The audit-log clear confirmation is waiting for the user.
     pub(crate) confirm_clear_audit: bool,
+    /// The §9.11 sudo risk confirmation is waiting for the user.
+    pub(crate) confirming_sudo_risk: Option<PendingSudoConfirmation>,
     /// Whether this window installed the MCP endpoint controller.
     pub(crate) endpoint_available: bool,
     pub(crate) listening: bool,

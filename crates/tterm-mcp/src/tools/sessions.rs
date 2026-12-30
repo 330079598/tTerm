@@ -427,6 +427,7 @@ pub(crate) async fn call_send_to_session(
             write_preview: None,
             session_preview: Some(&preview),
             transfer_preview: None,
+            sudo_requested: false,
         },
         cancel,
         capture,

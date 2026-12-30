@@ -13,6 +13,9 @@ mod transfer;
 mod tunnels;
 mod write;
 
+#[cfg(test)]
+mod tests;
+
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -224,9 +227,7 @@ impl GpuiMcpBackend {
             ApprovalDecision::Deny => Authorization::Deny(DENIED_MESSAGE.to_string()),
             ApprovalDecision::AllowOnce => Authorization::Allow { approved: true },
             ApprovalDecision::AllowTemporary { duration_secs } => {
-                let eligible = spec.temporary_grant_eligible
-                    && call.host_id.is_some()
-                    && call.tool_class.temporary_grant_eligible();
+                let eligible = approval::temporary_grant_eligible(spec, call);
                 if !eligible {
                     return Authorization::Deny(
                         "Temporary approval is not available for this operation. Allow it once or deny it instead."
