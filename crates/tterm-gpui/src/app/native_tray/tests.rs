@@ -346,11 +346,12 @@ fn the_tray_artwork_is_the_crab_on_a_clear_background() {
     let pixels = icon::rgba(&still, false).expect("the crab rasterises");
     let (width, height, _) = icon::SIZE;
     // The menu bar template is 18 pt tall at 2x and as wide as the crab; the
-    // Windows and Linux crab is the square 32 px icon their trays scale down
-    // from.
+    // Windows and Linux trays scale down square bitmaps.
     #[cfg(target_os = "macos")]
     assert_eq!((width, height), (54, 36));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    assert_eq!((width, height), (64, 64));
+    #[cfg(target_os = "linux")]
     assert_eq!((width, height), (32, 32));
     assert_eq!(pixels.len(), (width * height * 4) as usize);
     let alpha = |x: u32, y: u32| pixels[((y * width + x) * 4 + 3) as usize];
@@ -391,6 +392,29 @@ fn the_tray_artwork_is_the_crab_on_a_clear_background() {
         "the crab's own colour is missing"
     );
     assert!(icon::icon(&still, true).is_ok() && icon::icon(&still, false).is_ok());
+}
+
+#[cfg(windows)]
+#[test]
+fn the_windows_tray_keeps_the_moving_crab_inside_the_bitmap() {
+    use tterm_ui::components::logo_crab::{LogoCrabMotion, logo_crab_still};
+
+    let (width, height, _) = icon::SIZE;
+    let ink = icon::ink();
+    for motion in [LogoCrabMotion::Type, LogoCrabMotion::Wave] {
+        for frame in 0..=60 {
+            let seconds = frame as f32 * animation::FRAME.as_secs_f32();
+            let still = logo_crab_still(motion, seconds, animation::PUPILS);
+            let pixels = raster::rasterize(&still, width, height, ink).expect("frame rasterises");
+            for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                let x = i as u32 % width;
+                let y = i as u32 / width;
+                if x == 0 || x == width - 1 || y == 0 || y == height - 1 {
+                    assert_eq!(pixel[3], 0, "{motion:?} frame {frame} touches ({x}, {y})");
+                }
+            }
+        }
+    }
 }
 
 #[test]

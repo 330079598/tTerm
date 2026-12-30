@@ -26,7 +26,11 @@ const LOGO_INK: [u8; 3] = [0x17, 0x18, 0x1c];
 /// scale and take the square icon their trays scale down from.
 #[cfg(target_os = "macos")]
 pub(super) const SIZE: (u32, u32, f64) = (54, 36, 2.0);
-#[cfg(not(target_os = "macos"))]
+// Supersample the unoutlined Windows crab so the narrow stalks and claws
+// retain solid interiors before the shell scales the icon down.
+#[cfg(windows)]
+pub(super) const SIZE: (u32, u32, f64) = (64, 64, 1.0);
+#[cfg(target_os = "linux")]
 pub(super) const SIZE: (u32, u32, f64) = (32, 32, 1.0);
 
 /// How the crab is coloured. The menu bar only reads a template's alpha, so
