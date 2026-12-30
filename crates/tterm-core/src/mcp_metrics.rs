@@ -67,7 +67,7 @@ impl McpMetricsService {
         let channel_started = tokio::time::Instant::now();
         let channel = race_cancel(&mut cancel, async {
             pooled
-                .handle
+                .handle()
                 .channel_open_session()
                 .await
                 .map_err(|error| format!("Failed to open SSH channel: {error}"))

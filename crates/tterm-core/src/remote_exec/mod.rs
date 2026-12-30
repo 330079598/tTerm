@@ -6,6 +6,7 @@
 //! truncated independently.
 
 pub(crate) mod connect;
+mod guard;
 pub mod job_stream;
 pub mod jobs;
 pub(crate) mod pool;
@@ -15,9 +16,11 @@ pub(crate) mod sudo;
 mod tests;
 mod truncate;
 
+use crate::config::mcp_file::DEFAULT_MAX_CONCURRENT_PER_HOST;
 use crate::ssh::context::ConnectionContext;
 use crate::ssh::secret_store::types::SecretStoreState;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::watch;
 
 /// Timeout used when the request does not name one.
@@ -51,6 +54,10 @@ pub struct ExecRequest {
     pub stdin: Option<String>,
     /// Run the command via sudo on the isolated exec channel.
     pub sudo: bool,
+    /// Optional policy ceiling from McpLimits.max_output_bytes.
+    pub policy_max_output_bytes: Option<u64>,
+    /// Optional per-host concurrency cap from McpLimits.max_concurrent_per_host.
+    pub max_concurrent_per_host: Option<u32>,
 }
 
 /// Result of one remote command.
@@ -74,6 +81,43 @@ pub struct ExecOutcome {
     pub duration_ms: u64,
 }
 
+const IDLE_REAP_INTERVAL: Duration = Duration::from_secs(60);
+
+struct IdleReaper {
+    cancel: watch::Sender<bool>,
+}
+
+impl IdleReaper {
+    fn spawn(pool: Arc<pool::ConnectionPool>) -> Option<Arc<Self>> {
+        let runtime = tokio::runtime::Handle::try_current().ok()?;
+        let (cancel, mut cancel_rx) = watch::channel(false);
+        runtime.spawn(async move {
+            let mut interval = tokio::time::interval(IDLE_REAP_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    biased;
+                    () = crate::sftp::internal::exec::cancelled(&mut cancel_rx) => break,
+                    _ = interval.tick() => {
+                        pool.reap_idle_async().await;
+                    }
+                }
+            }
+        });
+        Some(Arc::new(Self { cancel }))
+    }
+
+    fn stop(&self) {
+        let _ = self.cancel.send(true);
+    }
+}
+
+impl Drop for IdleReaper {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 /// Runs MCP commands over a dedicated, non-interactive SSH connection pool.
 #[derive(Clone)]
 pub struct RemoteExecService {
@@ -81,16 +125,24 @@ pub struct RemoteExecService {
     secrets: SecretStoreState,
     pool: Arc<pool::ConnectionPool>,
     jobs: Arc<jobs::JobRegistry>,
+    host_limiter: Arc<guard::HostConcurrencyLimiter>,
+    auth_cooldown: Arc<guard::AuthCooldownTracker>,
+    idle_reaper: Option<Arc<IdleReaper>>,
 }
 
 impl RemoteExecService {
     /// Builds a service around the app's SSH context and saved-password vault.
     pub fn new(connection: ConnectionContext, secrets: SecretStoreState) -> Self {
+        let pool = Arc::new(pool::ConnectionPool::default());
+        let idle_reaper = IdleReaper::spawn(Arc::clone(&pool));
         Self {
             connection,
             secrets,
-            pool: Arc::new(pool::ConnectionPool::default()),
+            pool,
             jobs: Arc::new(jobs::JobRegistry::new()),
+            host_limiter: Arc::new(guard::HostConcurrencyLimiter::default()),
+            auth_cooldown: Arc::new(guard::AuthCooldownTracker::default()),
+            idle_reaper,
         }
     }
 
@@ -104,6 +156,15 @@ impl RemoteExecService {
         if request.sudo && request.stdin.is_some() {
             return Err("Elevated sudo commands cannot also accept stdin input.".to_string());
         }
+        let max_concurrent = request
+            .max_concurrent_per_host
+            .unwrap_or(DEFAULT_MAX_CONCURRENT_PER_HOST);
+        let _permit = self
+            .host_limiter
+            .acquire(&request.host_id, max_concurrent, &cancel)
+            .await?;
+        self.auth_cooldown
+            .check(&request.host_id, std::time::Instant::now())?;
         let secrets = self.secrets.clone();
         let host_id = request.host_id.clone();
         let sudo = request.sudo;
@@ -126,6 +187,7 @@ impl RemoteExecService {
         run::run_on_plan(
             &self.connection,
             &self.pool,
+            &self.auth_cooldown,
             &plan,
             request,
             sudo_password,
@@ -147,6 +209,7 @@ impl RemoteExecService {
                 pool: &self.pool,
                 secrets: &self.secrets,
                 registry: &self.jobs,
+                auth_cooldown: &self.auth_cooldown,
             },
             connection_id,
             request,
@@ -190,6 +253,9 @@ impl RemoteExecService {
 
     /// Cancels every job and closes every pooled MCP connection immediately.
     pub async fn close_all(&self) {
+        if let Some(reaper) = &self.idle_reaper {
+            reaper.stop();
+        }
         let tasks = self.jobs.cancel_all_and_take_tasks();
         self.pool.close_all().await;
         for mut task in tasks {

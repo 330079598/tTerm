@@ -15,6 +15,8 @@ fn input(tool: &str, arguments: serde_json::Value) -> AuditRecordInput {
         client_name: Some("claude-code".to_string()),
         client_version: Some("1.0.0".to_string()),
         parent_name: Some("shell".to_string()),
+        is_remote: false,
+        remote_addr: None,
         tool: tool.to_string(),
         host_id: None,
         host_name: None,
@@ -39,12 +41,22 @@ fn insert_input(
     AuditRecord { id, ..record }
 }
 
-#[test]
-fn insert_and_list_are_newest_first_with_total_count() {
+fn audit_connection() -> Connection {
     let connection = Connection::open_in_memory().expect("open database");
     connection
         .execute_batch(include_str!("../../../migrations/0014_mcp_audit_logs.sql"))
         .expect("create audit table");
+    connection
+        .execute_batch(include_str!(
+            "../../../migrations/0015_mcp_audit_remote_and_paging.sql"
+        ))
+        .expect("add remote audit columns and paging index");
+    connection
+}
+
+#[test]
+fn insert_and_list_are_newest_first_with_total_count() {
+    let connection = audit_connection();
 
     let mut older = input("list_hosts", serde_json::json!({}));
     older.created_at_ms = 1_000;
@@ -64,10 +76,7 @@ fn insert_and_list_are_newest_first_with_total_count() {
 
 #[test]
 fn list_filters_by_host_client_and_result() {
-    let connection = Connection::open_in_memory().expect("open database");
-    connection
-        .execute_batch(include_str!("../../../migrations/0014_mcp_audit_logs.sql"))
-        .expect("create audit table");
+    let connection = audit_connection();
 
     let mut web = input("run_command", serde_json::json!({ "command": "uptime" }));
     web.host_id = Some("host-1".to_string());
@@ -133,6 +142,7 @@ fn list_filters_by_host_client_and_result() {
             host: Some("prod".to_string()),
             client: Some("claude".to_string()),
             result: Some(AuditResult::Success),
+            ..AuditFilter::default()
         },
     )
     .expect("filter by all fields");
@@ -142,10 +152,7 @@ fn list_filters_by_host_client_and_result() {
 
 #[test]
 fn retention_removes_old_rows_and_keeps_recent_ones() {
-    let connection = Connection::open_in_memory().expect("open database");
-    connection
-        .execute_batch(include_str!("../../../migrations/0014_mcp_audit_logs.sql"))
-        .expect("create audit table");
+    let connection = audit_connection();
 
     let now = 100 * DAY_MS;
     let mut old = input("list_hosts", serde_json::json!({}));
@@ -164,10 +171,7 @@ fn retention_removes_old_rows_and_keeps_recent_ones() {
 
 #[test]
 fn retention_zero_disables_cleanup() {
-    let connection = Connection::open_in_memory().expect("open database");
-    connection
-        .execute_batch(include_str!("../../../migrations/0014_mcp_audit_logs.sql"))
-        .expect("create audit table");
+    let connection = audit_connection();
 
     let now = 100 * DAY_MS;
     let mut old = input("list_hosts", serde_json::json!({}));
@@ -182,10 +186,7 @@ fn retention_zero_disables_cleanup() {
 
 #[test]
 fn delete_all_removes_every_row() {
-    let connection = Connection::open_in_memory().expect("open database");
-    connection
-        .execute_batch(include_str!("../../../migrations/0014_mcp_audit_logs.sql"))
-        .expect("create audit table");
+    let connection = audit_connection();
     let record = input("list_hosts", serde_json::json!({}));
     insert_input(&connection, &record, 0);
     assert_eq!(delete_all(&connection).expect("clear audit log"), 1);
@@ -340,7 +341,7 @@ fn failed_calls_do_not_store_output_digest_or_prefix() {
 }
 
 #[test]
-fn migration_creates_version_14_and_the_audit_table() {
+fn migration_creates_version_15_and_the_audit_table() {
     let database = Database::open_in_memory().expect("open database");
     let connection = database.lock().expect("lock database");
     let version: i64 = connection
@@ -348,7 +349,7 @@ fn migration_creates_version_14_and_the_audit_table() {
             row.get(0)
         })
         .expect("read schema version");
-    assert_eq!(version, 14);
+    assert_eq!(version, 15);
     let table_count: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'mcp_audit_logs'",
@@ -372,6 +373,8 @@ fn migration_creates_version_14_and_the_audit_table() {
         "client_name",
         "client_version",
         "parent_name",
+        "is_remote",
+        "remote_addr",
         "tool",
         "host_id",
         "host_name",
@@ -409,9 +412,127 @@ fn migration_creates_version_14_and_the_audit_table() {
         "idx_mcp_audit_logs_host_id",
         "idx_mcp_audit_logs_client_name",
         "idx_mcp_audit_logs_result",
+        "idx_mcp_audit_logs_created_id",
     ] {
         assert!(indexes.iter().any(|index| index == expected));
     }
+}
+
+#[test]
+fn remote_metadata_is_stored_and_blank_addresses_are_cleared() {
+    let connection = audit_connection();
+    let mut remote = input("list_hosts", serde_json::json!({}));
+    remote.is_remote = true;
+    remote.remote_addr = Some("  192.168.1.20:54321  ".to_string());
+    let stored = insert_input(&connection, &remote, 0);
+
+    let page = list(&connection, &AuditFilter::default()).expect("list remote record");
+    assert_eq!(page.total, 1);
+    let row = &page.rows[0];
+    assert_eq!(row.id, stored.id);
+    assert!(row.is_remote);
+    assert_eq!(row.remote_addr.as_deref(), Some("192.168.1.20:54321"));
+
+    let mut blank = input("list_hosts", serde_json::json!({}));
+    blank.is_remote = true;
+    blank.remote_addr = Some("   ".to_string());
+    let blank_record = build_record(&blank, 0);
+    assert!(blank_record.remote_addr.is_none());
+}
+
+#[test]
+fn remote_only_filter_excludes_local_calls() {
+    let connection = audit_connection();
+    let mut local = input("list_hosts", serde_json::json!({}));
+    local.created_at_ms = 1_000;
+    let mut remote = input("list_hosts", serde_json::json!({}));
+    remote.created_at_ms = 2_000;
+    remote.is_remote = true;
+    remote.remote_addr = Some("10.0.0.5:40000".to_string());
+    let local = insert_input(&connection, &local, 0);
+    let remote = insert_input(&connection, &remote, 0);
+
+    let filtered = list(
+        &connection,
+        &AuditFilter {
+            remote_only: true,
+            ..AuditFilter::default()
+        },
+    )
+    .expect("filter remote calls");
+    assert_eq!(filtered.total, 1);
+    assert_eq!(filtered.rows.len(), 1);
+    assert_eq!(filtered.rows[0].id, remote.id);
+    assert!(filtered.rows[0].is_remote);
+
+    let all = list(&connection, &AuditFilter::default()).expect("list all calls");
+    assert_eq!(all.total, 2);
+    assert_eq!(all.rows[0].id, remote.id);
+    assert_eq!(all.rows[1].id, local.id);
+}
+
+#[test]
+fn offset_skips_newest_rows_and_total_ignores_offset() {
+    let connection = audit_connection();
+    for (created_at_ms, is_remote) in [(1_000, true), (2_000, true), (3_000, true), (4_000, false)]
+    {
+        let mut record = input("list_hosts", serde_json::json!({}));
+        record.created_at_ms = created_at_ms;
+        record.is_remote = is_remote;
+        insert_input(&connection, &record, 0);
+    }
+
+    let first = list(&connection, &AuditFilter::default()).expect("first page");
+    assert_eq!(first.total, 4);
+    assert_eq!(first.rows.len(), 4);
+
+    let second = list(
+        &connection,
+        &AuditFilter {
+            offset: 1,
+            ..AuditFilter::default()
+        },
+    )
+    .expect("offset page");
+    assert_eq!(second.total, 4);
+    assert_eq!(
+        second
+            .rows
+            .iter()
+            .map(|row| row.created_at_ms)
+            .collect::<Vec<_>>(),
+        vec![3_000, 2_000, 1_000]
+    );
+
+    let remote_second = list(
+        &connection,
+        &AuditFilter {
+            remote_only: true,
+            offset: 1,
+            ..AuditFilter::default()
+        },
+    )
+    .expect("filtered offset page");
+    assert_eq!(remote_second.total, 3);
+    assert_eq!(
+        remote_second
+            .rows
+            .iter()
+            .map(|row| row.created_at_ms)
+            .collect::<Vec<_>>(),
+        vec![2_000, 1_000]
+    );
+
+    let beyond = list(
+        &connection,
+        &AuditFilter {
+            offset: 99,
+            ..AuditFilter::default()
+        },
+    )
+    .expect("offset past the end");
+    assert_eq!(beyond.total, 4);
+    assert!(beyond.rows.is_empty());
 }
 
 #[test]

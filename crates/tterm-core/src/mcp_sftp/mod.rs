@@ -236,7 +236,7 @@ impl McpSftpService {
         )
         .await?;
         let launcher = ChannelLauncher::default();
-        race_cancel(cancel, launcher.open_sftp_session(&pooled.handle)).await
+        race_cancel(cancel, launcher.open_sftp_session(pooled.handle().as_ref())).await
     }
 }
 

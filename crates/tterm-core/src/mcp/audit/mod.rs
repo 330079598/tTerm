@@ -118,6 +118,10 @@ pub struct AuditRecordInput {
     pub client_version: Option<String>,
     /// The self-reported parent process name.
     pub parent_name: Option<String>,
+    /// Whether the call came from a remote HTTP/HTTPS MCP client.
+    pub is_remote: bool,
+    /// Peer socket address for remote calls, when available.
+    pub remote_addr: Option<String>,
     /// The tool name.
     pub tool: String,
     /// The resolved host id, when the tool targeted one.
@@ -158,6 +162,12 @@ pub struct AuditRecord {
     pub client_version: Option<String>,
     /// The self-reported parent process name.
     pub parent_name: Option<String>,
+    /// Whether the call came from a remote HTTP/HTTPS MCP client.
+    #[serde(default)]
+    pub is_remote: bool,
+    /// Peer socket address for remote calls, when available.
+    #[serde(default)]
+    pub remote_addr: Option<String>,
     /// The tool name.
     pub tool: String,
     /// The resolved host id.
@@ -200,6 +210,10 @@ pub struct AuditFilter {
     pub client: Option<String>,
     /// Exact result match.
     pub result: Option<AuditResult>,
+    /// When true, return only calls made over a remote MCP connection.
+    pub remote_only: bool,
+    /// Number of newest matching rows to skip for pagination.
+    pub offset: u32,
 }
 
 /// One page of audit rows with the total matching count.
@@ -216,6 +230,12 @@ pub fn build_record(input: &AuditRecordInput, output_prefix_bytes: u64) -> Audit
     let argument_summary = summarize_tool_arguments(&input.tool, &input.arguments);
     let command_text = command_text(&input.tool, &input.arguments);
     let (output_bytes, output_sha256, output_prefix) = output_fields(input, output_prefix_bytes);
+    let remote_addr = input
+        .remote_addr
+        .as_deref()
+        .map(str::trim)
+        .filter(|address| !address.is_empty())
+        .map(str::to_string);
     AuditRecord {
         id: 0,
         created_at_ms: input.created_at_ms,
@@ -223,6 +243,8 @@ pub fn build_record(input: &AuditRecordInput, output_prefix_bytes: u64) -> Audit
         client_name: input.client_name.clone(),
         client_version: input.client_version.clone(),
         parent_name: input.parent_name.clone(),
+        is_remote: input.is_remote,
+        remote_addr,
         tool: input.tool.clone(),
         host_id: input.host_id.clone(),
         host_name: input.host_name.clone(),

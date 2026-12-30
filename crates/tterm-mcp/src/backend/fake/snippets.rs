@@ -106,6 +106,7 @@ impl FakeBackend {
                 max_output_bytes: Some(request.max_output_bytes),
                 stdin: None,
                 sudo: false,
+                ..ExecRequest::default()
             },
             cancel,
         )

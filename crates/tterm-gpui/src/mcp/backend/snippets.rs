@@ -49,7 +49,7 @@ impl GpuiMcpBackend {
         let config_dir = self.services.shared.paths.config_dir.clone();
         let connection = connection.clone();
         let check = request.clone();
-        let host = tterm_core::core::blocking::run_blocking(move || {
+        let (host, limits) = tterm_core::core::blocking::run_blocking(move || {
             let catalog = load_catalog_blocking(&config_dir)?;
             if !catalog.settings.enabled {
                 return Err(
@@ -86,10 +86,13 @@ impl GpuiMcpBackend {
             if record.id != check.snippet_id {
                 return Err(unavailable_snippet_message(&check.selector));
             }
-            Ok(tterm_mcp::tools::HostRef {
-                id: host.id,
-                name: host.name,
-            })
+            Ok((
+                tterm_mcp::tools::HostRef {
+                    id: host.id,
+                    name: host.name,
+                },
+                catalog.settings.limits,
+            ))
         })
         .await?;
         let exec_request = ExecRequest {
@@ -100,6 +103,8 @@ impl GpuiMcpBackend {
             max_output_bytes: Some(request.max_output_bytes),
             stdin: None,
             sudo: false,
+            policy_max_output_bytes: Some(limits.max_output_bytes),
+            max_concurrent_per_host: Some(limits.max_concurrent_per_host),
         };
         let outcome = self.exec.run(exec_request, cancel.watch_receiver()).await?;
         let mut result = ExecToolResult::from_outcome(host, outcome);

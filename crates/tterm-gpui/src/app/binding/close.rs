@@ -13,12 +13,7 @@ impl SessionManager {
         if let Some(binding) = binding {
             binding.close_session_without_backend_kill();
         }
-        {
-            let mut attention = self.attention.borrow_mut();
-            attention.clear_tab_attention(tab_id);
-            attention.set_tab_password_prompt(tab_id, false);
-            attention.set_tab_agent_status(tab_id, None);
-        }
+        self.attention.borrow_mut().remove_tab(tab_id);
         self.release_sftp_pool(tab_id, ssh);
         self.services.close_tab(tab_id)
     }
@@ -39,9 +34,7 @@ impl SessionManager {
         {
             let mut attention = self.attention.borrow_mut();
             for (tab_id, _) in &removed {
-                attention.clear_tab_attention(tab_id);
-                attention.set_tab_password_prompt(tab_id, false);
-                attention.set_tab_agent_status(tab_id, None);
+                attention.remove_tab(tab_id);
             }
         }
         for (tab_id, binding) in &removed {
@@ -57,12 +50,7 @@ impl SessionManager {
         for (tab_id, binding) in tabs {
             let ssh = binding.is_ssh();
             binding.close_session_without_backend_kill();
-            {
-                let mut attention = self.attention.borrow_mut();
-                attention.clear_tab_attention(&tab_id);
-                attention.set_tab_password_prompt(&tab_id, false);
-                attention.set_tab_agent_status(&tab_id, None);
-            }
+            self.attention.borrow_mut().remove_tab(&tab_id);
             self.release_sftp_pool(&tab_id, ssh);
             tab_ids.push(tab_id);
         }

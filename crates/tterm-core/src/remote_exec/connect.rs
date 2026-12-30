@@ -10,9 +10,27 @@ use crate::ssh::jump::connect::{ConnectContext, SshTarget, open_target_ssh_sessi
 use crate::ssh::secret_store::types::SecretStoreState;
 use crate::ssh::types::{ConnectionStatusOptions, HostKeyVerificationMode, SshConnectError};
 
+use super::guard::AuthCooldownTracker;
 use super::pool::PooledConnection;
 
 const MCP_TAB_ID: &str = "mcp";
+
+/// A mapped connection failure plus whether it was an authentication rejection.
+pub(crate) struct ConnectFailure {
+    /// The user-facing error message.
+    pub(crate) message: String,
+    /// Whether retries risk a remote authentication lockout.
+    pub(crate) auth_failure: bool,
+}
+
+impl ConnectFailure {
+    fn plain(message: String) -> Self {
+        Self {
+            message,
+            auth_failure: false,
+        }
+    }
+}
 pub(crate) const VAULT_LOCKED_ERROR: &str = "tTerm is locked; unlock it in the application first";
 
 /// Resolves a saved SSH host id to a connection plan with interactive or
@@ -59,19 +77,31 @@ pub(crate) async fn connect_plan(
     plan: &SessionPlan,
     host_key_mode: HostKeyVerificationMode,
 ) -> Result<PooledConnection, String> {
+    connect_plan_classified(connection, plan, host_key_mode)
+        .await
+        .map_err(|failure| failure.message)
+}
+
+/// Opens a session and keeps enough error detail to classify auth failures.
+pub(crate) async fn connect_plan_classified(
+    connection: &ConnectionContext,
+    plan: &SessionPlan,
+    host_key_mode: HostKeyVerificationMode,
+) -> Result<PooledConnection, ConnectFailure> {
     let host = plan
         .host
         .as_deref()
-        .ok_or_else(|| "SSH host is required".to_string())?;
+        .ok_or_else(|| ConnectFailure::plain("SSH host is required".to_string()))?;
     let username = plan
         .username
         .as_deref()
-        .ok_or_else(|| "SSH username is required".to_string())?;
+        .ok_or_else(|| ConnectFailure::plain("SSH username is required".to_string()))?;
 
     // A standalone owner avoids the terminal tab map while keeping auth prompts
     // scoped to this connection attempt.
-    let scope = crate::prompt_scope::PromptScope::new(connection.prompts.clone(), None)
-        .map_err(|error| format!("Failed to prepare the SSH connection: {error}"))?;
+    let scope = crate::prompt_scope::PromptScope::new(connection.prompts.clone(), None).map_err(
+        |error| ConnectFailure::plain(format!("Failed to prepare the SSH connection: {error}")),
+    )?;
     let auth_prompter = AuthPrompter::Unavailable;
     let (jump_chain, handle) = open_target_ssh_session(
         ConnectContext {
@@ -86,7 +116,13 @@ pub(crate) async fn connect_plan(
         SshTarget::from_plan(plan, host, username),
     )
     .await
-    .map_err(|error| map_connect_error(error, host))?;
+    .map_err(|error| {
+        let auth_failure = AuthCooldownTracker::is_auth_failure(&error);
+        ConnectFailure {
+            message: map_connect_error(error, host),
+            auth_failure,
+        }
+    })?;
 
     Ok(PooledConnection::new(handle, jump_chain))
 }

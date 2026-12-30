@@ -167,6 +167,9 @@ impl Default for McpCapabilities {
     }
 }
 
+/// Default per-host cap on concurrent MCP remote commands.
+pub const DEFAULT_MAX_CONCURRENT_PER_HOST: u32 = 4;
+
 /// Resource and concurrency bounds for MCP clients and calls.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -179,6 +182,13 @@ pub struct McpLimits {
     pub max_calls_per_minute: u32,
     /// Maximum output bytes returned or collected for one call.
     pub max_output_bytes: u64,
+    /// Maximum concurrent MCP remote commands on one host.
+    #[serde(default = "default_max_concurrent_per_host")]
+    pub max_concurrent_per_host: u32,
+}
+
+fn default_max_concurrent_per_host() -> u32 {
+    DEFAULT_MAX_CONCURRENT_PER_HOST
 }
 
 impl Default for McpLimits {
@@ -188,6 +198,7 @@ impl Default for McpLimits {
             max_concurrent_calls_per_client: 4,
             max_calls_per_minute: 120,
             max_output_bytes: 1_048_576,
+            max_concurrent_per_host: DEFAULT_MAX_CONCURRENT_PER_HOST,
         }
     }
 }

@@ -189,6 +189,7 @@ pub(crate) async fn call_run_command(
         max_output_bytes: Some(max_output_bytes),
         stdin,
         sudo,
+        ..ExecRequest::default()
     };
     let result = backend
         .run_command_with_progress(request, cancel, progress, connection)

@@ -4,8 +4,8 @@ use super::jobs::{
     JobStatus, MAX_RETAINED_JOB_OUTPUT_BYTES, decode_job_cursor, encode_job_cursor, no_job_message,
 };
 use super::pool::ConnectionKey;
-#[cfg(unix)]
 use super::pool::ConnectionPool;
+use super::pool::idle_connection_reapable;
 use super::run::{
     compose_command, effective_max_output_bytes, effective_timeout_secs, encode_stdin,
     prepare_request,
@@ -36,8 +36,9 @@ use crate::terminal::encoding::TerminalEncoding;
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 #[cfg(unix)]
 use tokio::sync::watch;
 #[cfg(unix)]
@@ -138,12 +139,63 @@ fn limits_use_defaults_and_clamp_to_the_supported_range() {
         effective_timeout_secs(Some(MAX_TIMEOUT_SECS + 100)),
         MAX_TIMEOUT_SECS
     );
-    assert_eq!(effective_max_output_bytes(None), DEFAULT_MAX_OUTPUT_BYTES);
-    assert_eq!(effective_max_output_bytes(Some(1)), MIN_MAX_OUTPUT_BYTES);
     assert_eq!(
-        effective_max_output_bytes(Some(MAX_MAX_OUTPUT_BYTES + 1)),
+        effective_max_output_bytes(None, None),
+        DEFAULT_MAX_OUTPUT_BYTES
+    );
+    assert_eq!(
+        effective_max_output_bytes(Some(1), None),
+        MIN_MAX_OUTPUT_BYTES
+    );
+    assert_eq!(
+        effective_max_output_bytes(Some(MAX_MAX_OUTPUT_BYTES + 1), None),
         MAX_MAX_OUTPUT_BYTES
     );
+    assert_eq!(effective_max_output_bytes(None, Some(2048)), 2048);
+    assert_eq!(
+        effective_max_output_bytes(Some(MAX_MAX_OUTPUT_BYTES), Some(2048)),
+        2048
+    );
+    assert_eq!(effective_max_output_bytes(Some(1024), Some(2048)), 1024);
+    assert_eq!(
+        effective_max_output_bytes(None, Some(1)),
+        MIN_MAX_OUTPUT_BYTES
+    );
+    assert_eq!(
+        effective_max_output_bytes(None, Some(u64::MAX)),
+        DEFAULT_MAX_OUTPUT_BYTES
+    );
+    assert_eq!(
+        effective_max_output_bytes(Some(usize::MAX), Some(u64::MAX)),
+        MAX_MAX_OUTPUT_BYTES
+    );
+}
+
+#[test]
+fn pooled_connections_are_reaped_only_when_idle_and_expired() {
+    let timeout = Duration::from_secs(300);
+    assert!(!idle_connection_reapable(
+        1,
+        true,
+        timeout + Duration::from_secs(60),
+        timeout
+    ));
+    assert!(!idle_connection_reapable(
+        0,
+        true,
+        Duration::from_secs(299),
+        timeout
+    ));
+    assert!(!idle_connection_reapable(0, false, timeout, timeout));
+    assert!(idle_connection_reapable(0, true, timeout, timeout));
+    assert!(idle_connection_reapable(
+        0,
+        true,
+        timeout + Duration::from_secs(1),
+        timeout
+    ));
+    let pool = ConnectionPool::default();
+    assert_eq!(pool.reap_idle(Duration::ZERO), 0);
 }
 
 #[test]
@@ -331,8 +383,14 @@ async fn run_real(
     let pool = ConnectionPool::default();
     let plan = real_sshd_plan(sshd);
     let (_sender, cancel) = watch::channel(false);
-    super::run::run_on_plan_with_key_mode(&connection, &pool, &plan, request, None, cancel, mode)
-        .await
+    let cooldown = super::guard::AuthCooldownTracker::default();
+    let deps = super::run::RunDeps {
+        connection: &connection,
+        pool: &pool,
+        auth_cooldown: &cooldown,
+        host_key_mode: mode,
+    };
+    super::run::run_on_plan_with_key_mode(deps, &plan, request, None, cancel).await
 }
 
 #[cfg(unix)]
@@ -457,16 +515,14 @@ async fn real_sshd_cancellation_stops_the_command() {
     request.timeout_secs = Some(30);
 
     let started = Instant::now();
-    let result = super::run::run_on_plan_with_key_mode(
-        &connection,
-        &pool,
-        &plan,
-        request,
-        None,
-        cancel,
-        HostKeyVerificationMode::TrustUnknownForSession,
-    )
-    .await;
+    let cooldown = super::guard::AuthCooldownTracker::default();
+    let deps = super::run::RunDeps {
+        connection: &connection,
+        pool: &pool,
+        auth_cooldown: &cooldown,
+        host_key_mode: HostKeyVerificationMode::TrustUnknownForSession,
+    };
+    let result = super::run::run_on_plan_with_key_mode(deps, &plan, request, None, cancel).await;
     assert!(result.is_err());
     assert!(
         result.unwrap_err().contains("cancelled"),
@@ -488,10 +544,19 @@ async fn real_sshd_unknown_host_key_is_rejected_without_waiting_for_a_prompt() {
     let pool = ConnectionPool::default();
     let plan = real_sshd_plan(&sshd);
     let (_sender, cancel) = watch::channel(false);
+    let cooldown = super::guard::AuthCooldownTracker::default();
 
     let result = tokio::time::timeout(
         Duration::from_secs(10),
-        super::run::run_on_plan(&connection, &pool, &plan, request("true"), None, cancel),
+        super::run::run_on_plan(
+            &connection,
+            &pool,
+            &cooldown,
+            &plan,
+            request("true"),
+            None,
+            cancel,
+        ),
     )
     .await
     .expect("host key rejection must not wait for a prompt");

@@ -17,6 +17,14 @@ pub enum TabAttentionLevel {
     Notification,
 }
 
+/// The current time in Unix seconds, or zero if the system clock is before
+/// the Unix epoch.
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
 fn attention_rank(level: TabAttentionLevel) -> u8 {
     match level {
         TabAttentionLevel::Activity => 1,
@@ -89,6 +97,7 @@ pub struct TabAttentionStore {
     running_commands: IndexMap<String, String>,
     pending_commands: IndexMap<String, PendingCommand>,
     password_prompts: IndexMap<String, ()>,
+    last_active_at: IndexMap<String, u64>,
     listeners: Vec<(u64, NotificationListener)>,
     next_listener_id: u64,
     activity_listeners: Vec<ActivityListener>,
@@ -111,9 +120,20 @@ impl TabAttentionStore {
         }
     }
 
+    /// Records the tab's last activity time in Unix seconds.
+    pub fn note_tab_activity(&mut self, tab_id: &str, unix_secs: u64) {
+        self.last_active_at.insert(tab_id.to_owned(), unix_secs);
+    }
+
+    /// The tab's last activity time in Unix seconds, when recorded.
+    pub fn tab_last_active_at(&self, tab_id: &str) -> Option<u64> {
+        self.last_active_at.get(tab_id).copied()
+    }
+
     /// Raises a tab's mark to at least `level`. Returns whether the mark
     /// changed.
     pub fn mark_tab_attention(&mut self, tab_id: &str, level: TabAttentionLevel) -> bool {
+        self.note_tab_activity(tab_id, now_unix_secs());
         let current = self.marks.get(tab_id).copied();
         let next = stronger_attention(current, level);
         if current == Some(next) {
@@ -127,6 +147,7 @@ impl TabAttentionStore {
     /// Answers a tab's mark and unseen notifications because the user looked
     /// at it. Returns whether anything was cleared.
     pub fn clear_tab_attention(&mut self, tab_id: &str) -> bool {
+        self.note_tab_activity(tab_id, now_unix_secs());
         if !self.marks.contains_key(tab_id) && !self.unseen_notifications.contains_key(tab_id) {
             return false;
         }
@@ -136,9 +157,27 @@ impl TabAttentionStore {
         true
     }
 
+    /// Drops every mark, notification, agent and activity entry kept for a
+    /// closed tab.
+    pub fn remove_tab(&mut self, tab_id: &str) {
+        let mut changed = self.marks.shift_remove(tab_id).is_some();
+        changed |= self.unseen_notifications.shift_remove(tab_id).is_some();
+        changed |= self.agent_statuses.shift_remove(tab_id).is_some();
+        changed |= self.running_agents.shift_remove(tab_id).is_some();
+        changed |= self.agent_hints.shift_remove(tab_id).is_some();
+        changed |= self.running_commands.shift_remove(tab_id).is_some();
+        changed |= self.pending_commands.shift_remove(tab_id).is_some();
+        changed |= self.password_prompts.shift_remove(tab_id).is_some();
+        self.last_active_at.shift_remove(tab_id);
+        if changed {
+            self.emit();
+        }
+    }
+
     /// Counts a system notification a tab raised while the user looked away.
     /// Returns whether the count changed, which is always true.
     pub fn count_tab_notification(&mut self, tab_id: &str) -> bool {
+        self.note_tab_activity(tab_id, now_unix_secs());
         *self
             .unseen_notifications
             .entry(tab_id.to_owned())
@@ -215,6 +254,7 @@ impl TabAttentionStore {
     pub fn set_tab_agent_status(&mut self, tab_id: &str, status: Option<AgentStatus>) -> bool {
         match status {
             Some(status) => {
+                self.note_tab_activity(tab_id, now_unix_secs());
                 self.agent_statuses.insert(tab_id.to_owned(), status);
             }
             None => {
@@ -231,6 +271,9 @@ impl TabAttentionStore {
     /// store emitted a change; the comparison uses the raw value, as the
     /// TypeScript setter does.
     pub fn set_tab_running_agent(&mut self, tab_id: &str, agent: Option<&str>) -> bool {
+        if agent.is_some_and(|agent| !agent.is_empty()) {
+            self.note_tab_activity(tab_id, now_unix_secs());
+        }
         let current = self.running_agents.get(tab_id).map(String::as_str);
         if current == agent {
             return false;
@@ -262,6 +305,7 @@ impl TabAttentionStore {
         let Some(agent) = next else {
             return self.clear_tab_running_agent_hint(tab_id);
         };
+        self.note_tab_activity(tab_id, now_unix_secs());
         let unchanged = self
             .agent_hints
             .get(tab_id)
@@ -290,6 +334,7 @@ impl TabAttentionStore {
         if agent.is_empty() {
             return false;
         }
+        self.note_tab_activity(tab_id, now_unix_secs());
         let unchanged = self
             .agent_hints
             .get(tab_id)
@@ -376,6 +421,9 @@ impl TabAttentionStore {
         command: Option<&str>,
         now_ms: u64,
     ) -> bool {
+        if command.is_some_and(|command| !command.is_empty()) {
+            self.note_tab_activity(tab_id, now_unix_secs());
+        }
         let pending_changed = self.pending_commands.shift_remove(tab_id).is_some();
         let scheduled = if let Some(command) = command.filter(|command| !command.is_empty()) {
             self.pending_commands.insert(
@@ -431,6 +479,7 @@ impl TabAttentionStore {
             return false;
         }
         if waiting {
+            self.note_tab_activity(tab_id, now_unix_secs());
             self.password_prompts.insert(tab_id.to_owned(), ());
         } else {
             self.password_prompts.shift_remove(tab_id);
@@ -552,6 +601,16 @@ mod tests {
             store.get_tab_attention("ringing"),
             Some(TabAttentionLevel::Bell)
         );
+    }
+
+    #[test]
+    fn tracks_a_tabs_last_active_time_until_the_tab_is_removed() {
+        let mut store = TabAttentionStore::new();
+        assert_eq!(store.tab_last_active_at("tab-1"), None);
+        store.note_tab_activity("tab-1", 1_700_000_000);
+        assert_eq!(store.tab_last_active_at("tab-1"), Some(1_700_000_000));
+        store.remove_tab("tab-1");
+        assert_eq!(store.tab_last_active_at("tab-1"), None);
     }
 
     #[test]

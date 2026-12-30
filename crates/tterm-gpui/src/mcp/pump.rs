@@ -26,6 +26,8 @@ pub(crate) struct TabSnapshot {
     pub host_id: Option<String>,
     /// Whether this tab is the currently focused tab.
     pub is_active: bool,
+    /// Whether an AI coding agent is currently running in this tab.
+    pub agent_running: bool,
     /// The window holding this tab.
     pub window_id: Option<String>,
     /// Unix time of the last activity, when known.

@@ -33,6 +33,8 @@ impl Prototype {
     pub(in crate::app) fn mcp_tab_snapshots(&self, cx: &App, window_id: &str) -> Vec<TabSnapshot> {
         let locale = self.ui.locale.read(cx);
         let active_id = self.tabs.active_id();
+        let attention_store = self.factory.sessions.attention();
+        let attention = attention_store.borrow();
         let mut snapshots = Vec::new();
         for (tab_id, tab) in self.tabs.ordered() {
             let Some(binding) = tab.binding.as_ref() else {
@@ -59,14 +61,26 @@ impl Prototype {
                     .as_ref()
                     .and_then(|connection| connection.cwd.clone())
             });
+            let id = binding.tab_id().to_string();
+            let is_active = tab_id == active_id;
+            let agent_running = attention
+                .tab_agent_status(std::slice::from_ref(&id))
+                .is_some()
+                || attention
+                    .tab_running_agent(std::slice::from_ref(&id))
+                    .is_some();
+            let last_active_at = attention
+                .tab_last_active_at(&id)
+                .or_else(|| is_active.then(now_unix_secs));
             snapshots.push(TabSnapshot {
-                id: binding.tab_id().to_string(),
+                id,
                 title: tab.display_title(locale),
                 kind: kind.to_string(),
                 host_id,
-                is_active: tab_id == active_id,
+                is_active,
+                agent_running,
                 window_id: (!window_id.is_empty()).then(|| window_id.to_string()),
-                last_active_at: None,
+                last_active_at,
                 working_directory,
                 session_nonce: Some(u64::from(session.session_nonce())),
                 model: session.model(),
@@ -74,6 +88,14 @@ impl Prototype {
         }
         snapshots
     }
+}
+
+/// The current time in Unix seconds, or zero if the system clock is before
+/// the Unix epoch.
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
 }
 
 /// Starts the UI snapshot pump and installs the MCP endpoint controller for

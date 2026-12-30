@@ -41,6 +41,10 @@ fn missing_files_load_the_safe_defaults() {
     assert_eq!(settings.limits.max_concurrent_calls_per_client, 4);
     assert_eq!(settings.limits.max_calls_per_minute, 120);
     assert_eq!(settings.limits.max_output_bytes, 1_048_576);
+    assert_eq!(
+        settings.limits.max_concurrent_per_host,
+        DEFAULT_MAX_CONCURRENT_PER_HOST
+    );
     assert_eq!(settings.audit.retention_days, 30);
     assert_eq!(settings.audit.store_output_prefix_bytes, 0);
     assert!(settings.mcp_enabled_snippets.is_empty());
@@ -103,6 +107,25 @@ fn old_remote_access_without_port_or_risk_acknowledged_loads_defaults() {
 }
 
 #[test]
+fn old_limits_without_max_concurrent_per_host_load_default() {
+    let dir = temp_dir();
+    let path = mcp_settings_path(dir.path());
+    fs::write(
+        &path,
+        r#"{"limits":{"maxOutputBytes":2048,"maxClients":3}}"#,
+    )
+    .expect("write old limits settings");
+
+    let loaded = load_mcp_settings_in(dir.path()).expect("legacy limits load");
+    assert_eq!(loaded.limits.max_output_bytes, 2048);
+    assert_eq!(loaded.limits.max_clients, 3);
+    assert_eq!(
+        loaded.limits.max_concurrent_per_host,
+        DEFAULT_MAX_CONCURRENT_PER_HOST
+    );
+}
+
+#[test]
 fn settings_round_trip_and_write_camel_case_fields() {
     let dir = temp_dir();
     let settings = McpSettings {
@@ -137,6 +160,7 @@ fn settings_round_trip_and_write_camel_case_fields() {
             max_concurrent_calls_per_client: 1,
             max_calls_per_minute: 10,
             max_output_bytes: 4096,
+            max_concurrent_per_host: 6,
         },
         audit: McpAuditSettings {
             retention_days: 7,
@@ -188,6 +212,7 @@ fn settings_round_trip_and_write_camel_case_fields() {
     );
     assert_eq!(raw["capabilities"]["uiHandoff"], json!(false));
     assert_eq!(raw["limits"]["maxOutputBytes"], 4096);
+    assert_eq!(raw["limits"]["maxConcurrentPerHost"], 6);
     assert_eq!(raw["audit"]["storeOutputPrefixBytes"], 512);
 }
 

@@ -8,7 +8,7 @@ use super::{AuditAuthorization, AuditFilter, AuditPage, AuditRecord, AuditResult
 const COLUMNS: &str = "id, created_at_ms, connection_id, client_name, client_version, \
      parent_name, tool, host_id, host_name, argument_summary, command_text, authorization, \
      deny_reason, approved, result, error_text, exit_status, output_bytes, output_sha256, \
-     output_prefix, duration_ms";
+     output_prefix, duration_ms, is_remote, remote_addr";
 
 /// Inserts one audit record and returns its new row id.
 pub fn insert(connection: &Connection, record: &AuditRecord) -> Result<i64, String> {
@@ -18,10 +18,10 @@ pub fn insert(connection: &Connection, record: &AuditRecord) -> Result<i64, Stri
                 created_at_ms, connection_id, client_name, client_version, parent_name, \
                 tool, host_id, host_name, argument_summary, command_text, authorization, \
                 deny_reason, approved, result, error_text, exit_status, output_bytes, \
-                output_sha256, output_prefix, duration_ms\
+                output_sha256, output_prefix, duration_ms, is_remote, remote_addr\
              ) VALUES (\
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-                ?17, ?18, ?19, ?20\
+                ?17, ?18, ?19, ?20, ?21, ?22\
              )",
             params![
                 record.created_at_ms,
@@ -44,6 +44,8 @@ pub fn insert(connection: &Connection, record: &AuditRecord) -> Result<i64, Stri
                 record.output_sha256,
                 record.output_prefix,
                 record.duration_ms,
+                i64::from(record.is_remote),
+                record.remote_addr,
             ],
         )
         .map_err(|error| format!("Failed to save the MCP audit record: {error}"))?;
@@ -62,14 +64,16 @@ pub fn list(connection: &Connection, filter: &AuditFilter) -> Result<AuditPage, 
         .map_err(|error| format!("Failed to count the MCP audit records: {error}"))?;
     let sql = format!(
         "SELECT {COLUMNS} FROM mcp_audit_logs{where_sql} \
-         ORDER BY created_at_ms DESC, id DESC LIMIT {}",
-        i64::from(PAGE_LIMIT)
+         ORDER BY created_at_ms DESC, id DESC LIMIT ? OFFSET ?"
     );
+    let mut row_params = params;
+    row_params.push(SqlValue::Integer(i64::from(PAGE_LIMIT)));
+    row_params.push(SqlValue::Integer(i64::from(filter.offset)));
     let mut statement = connection
         .prepare(&sql)
         .map_err(|error| format!("Failed to read the MCP audit records: {error}"))?;
     let rows = statement
-        .query_map(rusqlite::params_from_iter(params.iter()), map_row)
+        .query_map(rusqlite::params_from_iter(row_params.iter()), map_row)
         .map_err(|error| format!("Failed to read the MCP audit records: {error}"))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| format!("Failed to read the MCP audit records: {error}"))?;
@@ -110,6 +114,9 @@ fn build_filter(filter: &AuditFilter) -> (String, Vec<SqlValue>) {
     if let Some(result) = filter.result {
         clauses.push("result = ?".to_string());
         params.push(SqlValue::Text(result.as_str().to_string()));
+    }
+    if filter.remote_only {
+        clauses.push("is_remote = 1".to_string());
     }
     let where_sql = if clauses.is_empty() {
         String::new()
@@ -157,5 +164,7 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditRecord> {
         output_sha256: row.get(18)?,
         output_prefix: row.get(19)?,
         duration_ms: row.get(20)?,
+        is_remote: row.get::<_, i64>(21)? != 0,
+        remote_addr: row.get(22)?,
     })
 }

@@ -124,6 +124,8 @@ pub(crate) struct McpSettingState {
     pub(crate) audit_loaded: bool,
     pub(crate) audit_loading: bool,
     pub(crate) audit_result_filter: Option<AuditResult>,
+    /// Whether the audit list only shows calls made over remote connections.
+    pub(crate) audit_remote_only: bool,
     pub(crate) audit_load_error: Option<String>,
     pub(crate) audit_clear_error: Option<String>,
     pub(crate) audit_export_error: Option<String>,

@@ -446,6 +446,8 @@ fn audit_input(
         client_name: connection.client_name.clone(),
         client_version: connection.client_version.clone(),
         parent_name: connection.parent_name.clone(),
+        is_remote: connection.is_remote,
+        remote_addr: connection.remote_addr.clone(),
         tool: tool.to_string(),
         host_id,
         host_name: capture.host_name.clone(),

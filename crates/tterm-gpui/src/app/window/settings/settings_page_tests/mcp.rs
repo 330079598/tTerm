@@ -86,6 +86,8 @@ fn audit_record(marker: &str) -> tterm_core::mcp::audit::AuditRecord {
             client_name: Some("claude-code".to_string()),
             client_version: Some("1.0.0".to_string()),
             parent_name: Some("test".to_string()),
+            is_remote: false,
+            remote_addr: None,
             tool: "run_command".to_string(),
             host_id: Some("host-audit".to_string()),
             host_name: Some("prod-web-1".to_string()),
@@ -376,6 +378,8 @@ fn the_mcp_page_shows_the_audit_section_and_recent_rows(cx: &mut TestAppContext)
             client_name: Some("claude-code".to_string()),
             client_version: Some("1.0.0".to_string()),
             parent_name: Some("test".to_string()),
+            is_remote: false,
+            remote_addr: None,
             tool: "run_command".to_string(),
             host_id: Some("host-audit".to_string()),
             host_name: Some("prod-web-1".to_string()),
@@ -687,5 +691,7 @@ fn a_saved_enabled_switch_survives_ticks_when_the_host_was_never_started(cx: &mu
 #[path = "mcp_lan_https_tests.rs"]
 mod mcp_lan_https_tests;
 
+#[path = "mcp_audit_hardening_tests.rs"]
+mod mcp_audit_hardening_tests;
 #[path = "mcp_sudo_tests.rs"]
 mod mcp_sudo_tests;

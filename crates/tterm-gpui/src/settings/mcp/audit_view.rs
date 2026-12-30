@@ -1,15 +1,10 @@
-//! The MCP audit viewer: recent calls, filters, retention, clear and export.
+//! The MCP audit section shell: retention, filters, actions and errors.
 
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Role, Stateful, Window, div, px,
-};
+use gpui_kit::{AnyElement, Context, Div, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
-use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_core::mcp::audit::store::list;
-use tterm_core::mcp::audit::{AuditFilter, AuditRecord, AuditResult};
-use tterm_platform::native::run_blocking;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
+use tterm_core::mcp::audit::AuditResult;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::card::card;
 use tterm_ui::components::icons::LIST_CHECKS;
@@ -22,14 +17,13 @@ use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::McpSetting;
-use super::operations::save_audit_settings;
-use super::state::AuditInputs;
+use super::audit_table::{count_line, muted_text, table};
 use super::view::{alert, option_chip};
 use super::{
-    AUDIT_APPLY_ID, AUDIT_CLEAR_ERROR_ID, AUDIT_CLEAR_ID, AUDIT_CLIENT_FILTER_ID, AUDIT_EMPTY_ID,
-    AUDIT_EXPORT_ERROR_ID, AUDIT_EXPORT_ID, AUDIT_HOST_FILTER_ID, AUDIT_LOAD_ERROR_ID,
-    AUDIT_RESULT_FILTER_PREFIX, AUDIT_RETENTION_INPUT_ID, AUDIT_RETENTION_ROW_ID, AUDIT_ROW_PREFIX,
-    AUDIT_SECTION_ID, AUDIT_TOTAL_ID,
+    AUDIT_APPLY_ID, AUDIT_CLEAR_ERROR_ID, AUDIT_CLEAR_ID, AUDIT_CLIENT_FILTER_ID,
+    AUDIT_EXPORT_ERROR_ID, AUDIT_EXPORT_ID, AUDIT_FILTER_REMOTE_ID, AUDIT_HOST_FILTER_ID,
+    AUDIT_LOAD_ERROR_ID, AUDIT_RESULT_FILTER_PREFIX, AUDIT_RETENTION_INPUT_ID,
+    AUDIT_RETENTION_ROW_ID, AUDIT_SECTION_ID,
 };
 
 const RESULTS: [(AuditResult, TranslationKey); 4] = [
@@ -184,6 +178,16 @@ fn filters(page: &mut McpSetting, cx: &mut Context<McpSetting>) -> Div {
         .gap(px(4.0))
         .child(field_label(theme, result_label))
         .child(chips);
+    let remote_label = page.text(cx, keys::mcp::AUDIT_FILTER_REMOTE);
+    let remote_chip = option_chip(
+        theme,
+        AUDIT_FILTER_REMOTE_ID.to_string(),
+        remote_label,
+        page.state.audit_remote_only,
+        disabled,
+        cx,
+        move |this, _, cx| this.toggle_audit_remote_only(cx),
+    );
     div()
         .flex()
         .flex_wrap()
@@ -192,6 +196,7 @@ fn filters(page: &mut McpSetting, cx: &mut Context<McpSetting>) -> Div {
         .child(host_box)
         .child(client_box)
         .child(result_box)
+        .child(div().h(px(32.0)).flex().items_center().child(remote_chip))
 }
 
 fn labeled_field(theme: Theme, label: String, field: impl IntoElement) -> Div {
@@ -298,465 +303,4 @@ fn error_alerts(page: &McpSetting, theme: Theme, cx: &mut Context<McpSetting>) -
         alerts.push(alert(theme, AUDIT_EXPORT_ERROR_ID, &text).into_any_element());
     }
     alerts
-}
-
-fn count_line(page: &McpSetting, theme: Theme, cx: &App) -> Stateful<Div> {
-    let shown = page.state.audit_rows.len().to_string();
-    let total = page.state.audit_total.to_string();
-    let text = page.translated(
-        cx,
-        TranslationRequest::new(keys::mcp::AUDIT_COUNT).arguments(&[
-            ("shown", ArgumentValue::Text(shown.as_str())),
-            ("total", ArgumentValue::Text(total.as_str())),
-        ]),
-    );
-    div()
-        .id(AUDIT_TOTAL_ID)
-        .debug_selector(|| AUDIT_TOTAL_ID.to_string())
-        .child(muted_text(theme, text))
-}
-
-fn table(page: &mut McpSetting, theme: Theme, cx: &mut Context<McpSetting>) -> AnyElement {
-    if page.state.audit_rows.is_empty() {
-        if page.state.audit_load_error.is_some() {
-            return div().into_any_element();
-        }
-        if !page.state.audit_loaded || page.state.audit_loading {
-            let loading = page.text(cx, keys::mcp::AUDIT_LOADING);
-            return div().child(muted_text(theme, loading)).into_any_element();
-        }
-        let empty = page.text(cx, keys::mcp::AUDIT_EMPTY);
-        return div()
-            .id(AUDIT_EMPTY_ID)
-            .debug_selector(|| AUDIT_EMPTY_ID.to_string())
-            .child(muted_text(theme, empty))
-            .into_any_element();
-    }
-    let rows = page.state.audit_rows.clone();
-    let header = table_header(page, theme, cx);
-    let mut table = div().flex().flex_col().gap(px(4.0)).child(header);
-    for record in &rows {
-        table = table.child(audit_row(page, theme, record, cx));
-    }
-    table.into_any_element()
-}
-
-fn table_header(page: &mut McpSetting, theme: Theme, cx: &mut Context<McpSetting>) -> Div {
-    let time = page.text(cx, keys::mcp::AUDIT_COL_TIME);
-    let client = page.text(cx, keys::mcp::AUDIT_COL_CLIENT);
-    let tool = page.text(cx, keys::mcp::AUDIT_COL_TOOL);
-    let host = page.text(cx, keys::mcp::AUDIT_COL_HOST);
-    let argument = page.text(cx, keys::mcp::AUDIT_COL_ARGUMENT);
-    let result = page.text(cx, keys::mcp::AUDIT_COL_RESULT);
-    let duration = page.text(cx, keys::mcp::AUDIT_COL_DURATION);
-    let approved = page.text(cx, keys::mcp::AUDIT_COL_APPROVED);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .pb(px(4.0))
-        .text_size(px(11.0))
-        .line_height(px(16.0))
-        .font_weight(FontWeight(600.0))
-        .child(column_cell(theme, time, Some(130.0), false, true))
-        .child(column_cell(theme, client, Some(120.0), false, true))
-        .child(column_cell(theme, tool, Some(100.0), false, true))
-        .child(column_cell(theme, host, Some(120.0), false, true))
-        .child(column_cell(theme, argument, None, true, true))
-        .child(column_cell(theme, result, Some(80.0), false, true))
-        .child(column_cell(theme, duration, Some(80.0), false, true))
-        .child(column_cell(theme, approved, Some(64.0), false, true))
-}
-
-fn audit_row(
-    page: &mut McpSetting,
-    theme: Theme,
-    record: &AuditRecord,
-    cx: &mut Context<McpSetting>,
-) -> Stateful<Div> {
-    let unknown = page.text(cx, keys::mcp::UNKNOWN);
-    let time = format_timestamp(record.created_at_ms);
-    let client = client_text(record, &unknown);
-    let host = host_text(record, &unknown);
-    let result = page.text(cx, audit_result_key(record.result));
-    let ms = record.duration_ms.to_string();
-    let duration = page.text_argument(
-        cx,
-        keys::mcp::AUDIT_DURATION_MS,
-        "ms",
-        ArgumentValue::Text(ms.as_str()),
-    );
-    let approved = page.text(
-        cx,
-        if record.approved {
-            keys::mcp::AUDIT_APPROVED_YES
-        } else {
-            keys::mcp::AUDIT_APPROVED_NO
-        },
-    );
-    let row_id = format!("{AUDIT_ROW_PREFIX}{}", record.id);
-    let summary = if record.argument_summary.is_empty() {
-        "—".to_string()
-    } else {
-        record.argument_summary.clone()
-    };
-    div()
-        .id(row_id.clone())
-        .debug_selector(move || row_id.clone())
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .py(px(4.0))
-        .border_t(px(1.0))
-        .border_color(hsla(theme.colors.border, 0.5))
-        .child(column_cell(theme, time, Some(130.0), false, false))
-        .child(column_cell(theme, client, Some(120.0), false, false))
-        .child(column_cell(
-            theme,
-            record.tool.clone(),
-            Some(100.0),
-            false,
-            false,
-        ))
-        .child(column_cell(theme, host, Some(120.0), false, false))
-        .child(column_cell(theme, summary, None, true, false))
-        .child(column_cell(theme, result, Some(80.0), false, false))
-        .child(column_cell(theme, duration, Some(80.0), false, false))
-        .child(column_cell(theme, approved, Some(64.0), false, false))
-}
-
-fn column_cell(theme: Theme, text: String, width: Option<f32>, grow: bool, muted: bool) -> Div {
-    let color = if muted {
-        theme.colors.muted_foreground
-    } else {
-        theme.colors.foreground
-    };
-    let mut cell = div()
-        .min_w(px(0.0))
-        .truncate()
-        .text_size(px(11.0))
-        .line_height(px(16.0))
-        .text_color(hsla(color, 1.0))
-        .child(text);
-    if let Some(width) = width {
-        cell = cell.w(px(width)).flex_none();
-    }
-    if grow {
-        cell = cell.flex_1();
-    }
-    cell
-}
-
-fn muted_text(theme: Theme, text: String) -> Div {
-    div()
-        .text_size(px(12.0))
-        .line_height(px(18.0))
-        .text_color(hsla(theme.colors.muted_foreground, 1.0))
-        .child(text)
-}
-
-fn format_timestamp(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|time| {
-            time.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string()
-        })
-        .unwrap_or_else(|| "—".to_string())
-}
-
-fn client_text(record: &AuditRecord, unknown: &str) -> String {
-    let name = record
-        .client_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .unwrap_or(unknown);
-    let version = record
-        .client_version
-        .as_deref()
-        .map(str::trim)
-        .filter(|text| !text.is_empty());
-    match version {
-        Some(version) => format!("{name} {version}"),
-        None => name.to_string(),
-    }
-}
-
-fn host_text(record: &AuditRecord, unknown: &str) -> String {
-    record
-        .host_name
-        .as_deref()
-        .or(record.host_id.as_deref())
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .unwrap_or(unknown)
-        .to_string()
-}
-
-fn audit_result_key(result: AuditResult) -> TranslationKey {
-    match result {
-        AuditResult::Success => keys::mcp::AUDIT_RESULT_SUCCESS,
-        AuditResult::Failure => keys::mcp::AUDIT_RESULT_FAILURE,
-        AuditResult::Denied => keys::mcp::AUDIT_RESULT_DENIED,
-        AuditResult::TimedOut => keys::mcp::AUDIT_RESULT_TIMED_OUT,
-    }
-}
-
-fn non_empty(text: String) -> Option<String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
-}
-
-fn write_retention_text(
-    input: &Entity<InputState>,
-    value: u32,
-    window: &mut Window,
-    cx: &mut Context<McpSetting>,
-) {
-    input.update(cx, |state, cx| {
-        state.set_value(value.to_string(), window, cx);
-    });
-}
-
-impl McpSetting {
-    fn ensure_audit_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.audit_inputs.is_some() {
-            return;
-        }
-        let saved = self
-            .state
-            .settings
-            .as_ref()
-            .map_or(30, |settings| settings.audit.retention_days);
-        let host = cx.new(|cx| InputState::new(window, cx));
-        let client = cx.new(|cx| InputState::new(window, cx));
-        let retention = cx.new(|cx| InputState::new(window, cx));
-        write_retention_text(&retention, saved, window, cx);
-        let host_sub = cx.subscribe_in(&host, window, move |this, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                this.apply_audit_filters(cx);
-            }
-        });
-        let client_sub = cx.subscribe_in(
-            &client,
-            window,
-            move |this, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    this.apply_audit_filters(cx);
-                }
-            },
-        );
-        let retention_sub = cx.subscribe_in(
-            &retention,
-            window,
-            move |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    this.commit_retention(window, cx);
-                }
-            },
-        );
-        self.input_events.push(host_sub);
-        self.input_events.push(client_sub);
-        self.input_events.push(retention_sub);
-        self.audit_inputs = Some(AuditInputs {
-            host,
-            client,
-            retention,
-            retention_synced: saved,
-        });
-    }
-
-    fn sync_audit_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.saving {
-            return;
-        }
-        let Some(saved) = self
-            .state
-            .settings
-            .as_ref()
-            .map(|settings| settings.audit.retention_days)
-        else {
-            return;
-        };
-        let Some(inputs) = self.audit_inputs.as_mut() else {
-            return;
-        };
-        if inputs.retention_synced == saved {
-            return;
-        }
-        inputs.retention_synced = saved;
-        let input = inputs.retention.clone();
-        write_retention_text(&input, saved, window, cx);
-    }
-
-    pub(crate) fn load_audit(&mut self, cx: &mut Context<Self>) {
-        self.apply_audit_filters(cx);
-    }
-
-    pub(crate) fn apply_audit_filters(&mut self, cx: &mut Context<Self>) {
-        let (host, client) = match self.audit_inputs.as_ref() {
-            Some(inputs) => (
-                inputs.host.read(cx).value().to_string(),
-                inputs.client.read(cx).value().to_string(),
-            ),
-            None => (String::new(), String::new()),
-        };
-        let filter = AuditFilter {
-            host: non_empty(host),
-            client: non_empty(client),
-            result: self.state.audit_result_filter,
-        };
-        self.query_audit(filter, cx);
-    }
-
-    fn set_audit_result_filter(&mut self, result: Option<AuditResult>, cx: &mut Context<Self>) {
-        self.state.audit_result_filter = result;
-        self.apply_audit_filters(cx);
-    }
-
-    fn query_audit(&mut self, filter: AuditFilter, cx: &mut Context<Self>) {
-        if !self.open {
-            return;
-        }
-        let generation = self.generation;
-        self.state.audit_loading = true;
-        self.state.audit_load_error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result =
-                run_blocking(move || tterm_core::db::read(|connection| list(connection, &filter)))
-                    .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.generation != generation {
-                    return;
-                }
-                this.state.audit_loading = false;
-                this.state.audit_loaded = true;
-                match result {
-                    Ok(page) => {
-                        this.state.audit_rows = page.rows;
-                        this.state.audit_total = page.total;
-                        this.state.audit_load_error = None;
-                    }
-                    Err(error) => {
-                        this.state.audit_load_error = Some(error);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn commit_retention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.saving {
-            return;
-        }
-        let Some(current) = self.state.settings.clone() else {
-            return;
-        };
-        let Some(input) = self
-            .audit_inputs
-            .as_ref()
-            .map(|inputs| inputs.retention.clone())
-        else {
-            return;
-        };
-        let saved = current.audit.retention_days;
-        let draft = input.read(cx).value().trim().to_string();
-        let Ok(parsed) = draft.parse::<u32>() else {
-            write_retention_text(&input, saved, window, cx);
-            if let Some(inputs) = self.audit_inputs.as_mut() {
-                inputs.retention_synced = saved;
-            }
-            return;
-        };
-        write_retention_text(&input, parsed, window, cx);
-        if let Some(inputs) = self.audit_inputs.as_mut() {
-            inputs.retention_synced = parsed;
-        }
-        if parsed == saved {
-            return;
-        }
-        self.save_retention(parsed, cx);
-    }
-
-    fn save_retention(&mut self, retention_days: u32, cx: &mut Context<Self>) {
-        if self.state.saving {
-            return;
-        }
-        self.state.saving = true;
-        self.revision = self.revision.wrapping_add(1);
-        self.state.save_error = None;
-        cx.notify();
-        let generation = self.generation;
-        let config_dir = self.config_dir.clone();
-        cx.spawn(async move |this, cx| {
-            let result =
-                run_blocking(move || save_audit_settings(&config_dir, retention_days)).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.generation != generation {
-                    return;
-                }
-                this.state.saving = false;
-                match result {
-                    Ok(next) => {
-                        this.state.settings = Some(next);
-                        this.state.save_error = None;
-                    }
-                    Err(error) => this.state.save_error = Some(error),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn export_audit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.audit_export_error = None;
-        let rows = self.state.audit_rows.clone();
-        let json = match serde_json::to_string_pretty(&rows) {
-            Ok(json) => json,
-            Err(error) => {
-                self.state.audit_export_error = Some(error.to_string());
-                cx.notify();
-                return;
-            }
-        };
-        let suggested = self.text(cx, keys::mcp::AUDIT_EXPORT_FILENAME);
-        let receiver = cx.prompt_for_new_path(&self.download_dir, Some(&suggested));
-        let generation = self.generation;
-        let open = self.open;
-        cx.spawn_in(window, async move |this, cx| {
-            let selected = match receiver.await {
-                Ok(Ok(Some(path))) => Some(path),
-                _ => None,
-            };
-            let Some(path) = selected else {
-                return;
-            };
-            let written = run_blocking(move || {
-                std::fs::write(&path, json).map_err(|error| error.to_string())
-            })
-            .await;
-            let _ = cx.update(|_, app| {
-                let _ = this.update(app, |this, cx| {
-                    if !open || !this.open || this.generation != generation {
-                        return;
-                    }
-                    match written {
-                        Ok(()) => this.state.audit_export_error = None,
-                        Err(error) => this.state.audit_export_error = Some(error),
-                    }
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
-    }
 }

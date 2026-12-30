@@ -130,6 +130,7 @@ fn tab(id: &str, kind: &str, host_id: Option<&str>) -> TabSnapshot {
         kind: kind.to_string(),
         host_id: host_id.map(str::to_string),
         is_active: false,
+        agent_running: false,
         window_id: Some("window-1".to_string()),
         last_active_at: None,
         working_directory: Some("/work".to_string()),
@@ -393,6 +394,19 @@ fn session_summary_maps_alternate_screen_and_fields() {
             agent_running: false,
         }]
     );
+}
+
+#[test]
+fn session_summary_reports_agent_running_and_last_active_at() {
+    let snapshot = TabSnapshot {
+        agent_running: true,
+        last_active_at: Some(1_700_000_000),
+        ..tab("tab-1", "ssh", Some("host-1"))
+    };
+    let summaries = session_summaries(&[snapshot]);
+    assert_eq!(summaries.len(), 1);
+    assert!(summaries[0].agent_running);
+    assert_eq!(summaries[0].last_active_at, Some(1_700_000_000));
 }
 
 #[test]

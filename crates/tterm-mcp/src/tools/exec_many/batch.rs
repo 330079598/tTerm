@@ -328,6 +328,7 @@ async fn execute_targets(
             max_output_bytes: Some(args.max_output_bytes),
             stdin: args.stdin.clone(),
             sudo: false,
+            ..ExecRequest::default()
         };
         async move {
             let Ok(_permit) = semaphore.acquire().await else {
@@ -448,6 +449,8 @@ async fn record_host_audit(
         client_name: connection.client_name.clone(),
         client_version: connection.client_version.clone(),
         parent_name: connection.parent_name.clone(),
+        is_remote: connection.is_remote,
+        remote_addr: connection.remote_addr.clone(),
         tool: TOOL_RUN_COMMAND_MANY.to_string(),
         host_id: Some(audit.host.id),
         host_name: Some(audit.host.name),

@@ -70,11 +70,13 @@ impl GpuiMcpBackend {
     /// Runs one command on a visible host and redacts its output.
     pub(super) async fn run_command_call(
         &self,
-        request: ExecRequest,
+        mut request: ExecRequest,
         cancel: CancelToken,
         connection: &ConnectionInfo,
     ) -> Result<ExecToolResult, String> {
         let catalog = self.load_catalog().await?;
+        request.policy_max_output_bytes = Some(catalog.settings.limits.max_output_bytes);
+        request.max_concurrent_per_host = Some(catalog.settings.limits.max_concurrent_per_host);
         let host = visible_hosts(&catalog, connection)
             .into_iter()
             .find(|host| host.id == request.host_id)

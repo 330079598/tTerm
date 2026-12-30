@@ -12,7 +12,8 @@ use crate::ssh::context::ConnectionContext;
 use crate::ssh::types::{HostKeyVerificationMode, SshClientHandler};
 use crate::terminal::encoding::TerminalEncoding;
 
-use super::connect::enforce_host_key_policy;
+use super::connect::{connect_plan_classified, enforce_host_key_policy};
+use super::guard::AuthCooldownTracker;
 use super::pool::{ConnectionKey, ConnectionPool};
 use super::sudo::{redact_sudo_outcome, wrap_sudo_command};
 use super::truncate::{OutputBuffer, StreamDecoder};
@@ -31,42 +32,70 @@ pub(super) struct PreparedRequest {
     stdin: Zeroizing<Vec<u8>>,
 }
 
+/// Dependencies and connection policy for one remote command run.
+pub(super) struct RunDeps<'a> {
+    pub(super) connection: &'a ConnectionContext,
+    pub(super) pool: &'a ConnectionPool,
+    pub(super) auth_cooldown: &'a AuthCooldownTracker,
+    pub(super) host_key_mode: HostKeyVerificationMode,
+}
+
 pub(super) async fn run_on_plan(
     connection: &ConnectionContext,
     pool: &ConnectionPool,
+    auth_cooldown: &AuthCooldownTracker,
     plan: &SessionPlan,
     request: ExecRequest,
     sudo_password: Option<Zeroizing<String>>,
     cancel: watch::Receiver<bool>,
 ) -> Result<ExecOutcome, String> {
     let mode = enforce_host_key_policy(crate::ssh::host_key_policy::current());
-    run_on_plan_with_key_mode(connection, pool, plan, request, sudo_password, cancel, mode).await
+    let deps = RunDeps {
+        connection,
+        pool,
+        auth_cooldown,
+        host_key_mode: mode,
+    };
+    run_on_plan_with_key_mode(deps, plan, request, sudo_password, cancel).await
 }
 
 pub(super) async fn run_on_plan_with_key_mode(
-    connection: &ConnectionContext,
-    pool: &ConnectionPool,
+    deps: RunDeps<'_>,
     plan: &SessionPlan,
     request: ExecRequest,
     sudo_password: Option<Zeroizing<String>>,
     cancel: watch::Receiver<bool>,
-    host_key_mode: HostKeyVerificationMode,
 ) -> Result<ExecOutcome, String> {
     if *cancel.borrow() {
         return Err(CANCELLED.to_string());
     }
+    deps.auth_cooldown
+        .check(&request.host_id, std::time::Instant::now())?;
     let sudo = request.sudo;
     let prepared = prepare_request(&request, plan.encoding, sudo_password.as_ref())?;
     let key = ConnectionKey::for_plan(plan);
-    let pooled = pool
+    let auth_cooldown = deps.auth_cooldown;
+    let host_id = request.host_id.clone();
+    let pooled = deps
+        .pool
         .acquire(key, || async {
-            super::connect::connect_plan(connection, plan, host_key_mode).await
+            match connect_plan_classified(deps.connection, plan, deps.host_key_mode).await {
+                Ok(connection) => Ok(connection),
+                Err(error) => {
+                    if error.auth_failure {
+                        auth_cooldown.record_auth_failure(&host_id, std::time::Instant::now());
+                    }
+                    Err(error.message)
+                }
+            }
         })
         .await?;
+    auth_cooldown.record_success(&host_id);
     if *cancel.borrow() {
         return Err(CANCELLED.to_string());
     }
-    let mut outcome = execute_command(&pooled.handle, &prepared, plan.encoding, cancel).await?;
+    let mut outcome =
+        execute_command(pooled.handle().as_ref(), &prepared, plan.encoding, cancel).await?;
     if sudo {
         redact_sudo_outcome(&mut outcome, sudo_password.as_ref());
     }
@@ -102,7 +131,10 @@ pub(super) fn prepare_request(
     Ok(PreparedRequest {
         command,
         timeout,
-        max_output_bytes: effective_max_output_bytes(request.max_output_bytes),
+        max_output_bytes: effective_max_output_bytes(
+            request.max_output_bytes,
+            request.policy_max_output_bytes,
+        ),
         stdin,
     })
 }
@@ -113,10 +145,20 @@ pub(super) fn effective_timeout_secs(timeout_secs: Option<u64>) -> u64 {
         .clamp(1, MAX_TIMEOUT_SECS)
 }
 
-pub(super) fn effective_max_output_bytes(max_output_bytes: Option<usize>) -> usize {
-    max_output_bytes
+pub(super) fn effective_max_output_bytes(
+    requested: Option<usize>,
+    policy_limit: Option<u64>,
+) -> usize {
+    let cap = policy_limit
+        .map(|limit| {
+            usize::try_from(limit)
+                .unwrap_or(MAX_MAX_OUTPUT_BYTES)
+                .clamp(MIN_MAX_OUTPUT_BYTES, MAX_MAX_OUTPUT_BYTES)
+        })
+        .unwrap_or(MAX_MAX_OUTPUT_BYTES);
+    requested
         .unwrap_or(DEFAULT_MAX_OUTPUT_BYTES)
-        .clamp(MIN_MAX_OUTPUT_BYTES, MAX_MAX_OUTPUT_BYTES)
+        .clamp(MIN_MAX_OUTPUT_BYTES, cap)
 }
 
 pub(super) fn compose_command(command: &str, cwd: Option<&str>) -> String {

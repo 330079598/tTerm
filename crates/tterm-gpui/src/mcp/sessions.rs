@@ -71,7 +71,7 @@ fn session_summary(snapshot: &TabSnapshot) -> SessionSummary {
         last_active_at: snapshot.last_active_at,
         alternate_screen: snapshot.model.modes().contains(Modes::ALT_SCREEN),
         working_directory: snapshot.working_directory.clone(),
-        agent_running: false,
+        agent_running: snapshot.agent_running,
     }
 }
 

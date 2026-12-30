@@ -19,6 +19,8 @@ use crate::config_state::ConfigState;
 use crate::locale::Locale;
 
 mod audit_clear;
+mod audit_ops;
+mod audit_table;
 mod audit_view;
 pub(crate) mod grants_view;
 mod ids;

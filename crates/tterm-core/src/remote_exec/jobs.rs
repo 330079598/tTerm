@@ -23,6 +23,7 @@ use crate::ssh::context::ConnectionContext;
 use crate::ssh::secret_store::types::SecretStoreState;
 
 use super::connect;
+use super::guard::AuthCooldownTracker;
 use super::job_stream::{CollectorInput, StreamWindow, collect_job, poll_shared};
 use super::pool::{ConnectionKey, ConnectionPool};
 use super::run::{compose_command, encode_stdin};
@@ -561,6 +562,7 @@ pub(crate) struct JobContext<'a> {
     pub(crate) pool: &'a ConnectionPool,
     pub(crate) secrets: &'a SecretStoreState,
     pub(crate) registry: &'a JobRegistry,
+    pub(super) auth_cooldown: &'a AuthCooldownTracker,
 }
 
 /// Starts one command on a second SSH channel and returns its job id only
@@ -593,6 +595,9 @@ async fn start_reserved(
     if *cancel.borrow() || *job_cancel.borrow() {
         return Err(CANCELLED.to_string());
     }
+    context
+        .auth_cooldown
+        .check(&request.host_id, std::time::Instant::now())?;
     let host_id = request.host_id.clone();
     let secrets_state = context.secrets.clone();
     let (plan, secrets) = run_cancellable(&mut cancel, &mut job_cancel, async move {
@@ -609,17 +614,29 @@ async fn start_reserved(
     let timeout = Duration::from_secs(effective_job_timeout_secs(request.timeout_secs));
     let key = ConnectionKey::for_plan(&plan);
     let mode = connect::enforce_host_key_policy(crate::ssh::host_key_policy::current());
+    let auth_host_id = request.host_id.clone();
+    let auth_cooldown = context.auth_cooldown;
     let pooled = run_cancellable(&mut cancel, &mut job_cancel, async {
         context
             .pool
             .acquire(key, || async {
-                connect::connect_plan(context.connection, &plan, mode).await
+                match connect::connect_plan_classified(context.connection, &plan, mode).await {
+                    Ok(connection) => Ok(connection),
+                    Err(error) => {
+                        if error.auth_failure {
+                            auth_cooldown
+                                .record_auth_failure(&auth_host_id, std::time::Instant::now());
+                        }
+                        Err(error.message)
+                    }
+                }
             })
             .await
     })
     .await?;
+    context.auth_cooldown.record_success(&auth_host_id);
     let channel = start_channel(
-        &pooled.handle,
+        pooled.handle().as_ref(),
         &command,
         &stdin,
         &mut cancel,
