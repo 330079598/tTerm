@@ -228,6 +228,19 @@
       "auditExportFilename": "mcp-audit.json",
       "auditClearTitle": "清除审计日志？",
       "auditClearDescription": "这将永久删除此设备上保存的全部 MCP 审计记录，包括被当前筛选条件隐藏的记录，且无法恢复。"
+    },
+    "editor": {
+      "title": "AI 访问（MCP）",
+      "description": "仅保存在本机，不会随主机配置同步或备份。",
+      "accessLabel": "MCP 访问级别",
+      "inheritOption": "继承（{{level}}）",
+      "protectedLabel": "受保护（生产主机）",
+      "protectedDescription": "将此主机的 MCP 访问上限锁定为“确认”。",
+      "protectedInheritedNote": "已由上级分组标记为受保护，生效级别上限为“确认”。",
+      "ceilingNote": "全局上限将生效级别限制为 {{level}}。",
+      "loadFailed": "无法读取本机 MCP 授权：{{error}}。你仍可编辑主机，不会覆盖 MCP 授权文件。",
+      "saveFailed": "主机已保存，但更新本机 MCP 授权失败：{{error}}",
+      "sudoAutofillNote": "仅作用于你自己的终端标签页，不会让 MCP Agent 获得 sudo 权限。"
     }
   },
   "app": {

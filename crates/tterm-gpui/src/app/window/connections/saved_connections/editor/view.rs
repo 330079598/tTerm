@@ -227,6 +227,7 @@ impl SavedConnectionsUi {
             .child(self.editor_jump_hosts_section(cx, editor, window))
             .child(self.editor_proxy_section(cx, editor))
             .child(self.editor_session_section(cx, editor))
+            .child(self.editor_mcp_access_section(cx, editor))
     }
 
     /// The group path field and the existing groups that match what it holds.

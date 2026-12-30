@@ -228,6 +228,19 @@
       "auditExportFilename": "mcp-audit.json",
       "auditClearTitle": "Clear the audit log?",
       "auditClearDescription": "This permanently deletes every stored MCP audit record on this device, including records hidden by the current filters. It cannot be undone."
+    },
+    "editor": {
+      "title": "AI access (MCP)",
+      "description": "Stored only on this computer. It is never synced or backed up with the host.",
+      "accessLabel": "MCP access",
+      "inheritOption": "Inherit ({{level}})",
+      "protectedLabel": "Protected (production)",
+      "protectedDescription": "Caps MCP access for this host at Confirm.",
+      "protectedInheritedNote": "Protected by an ancestor group; effective access is capped at Confirm.",
+      "ceilingNote": "Global ceiling caps effective access at {{level}}.",
+      "loadFailed": "Could not read local MCP grants: {{error}}. You can still edit the host; MCP access will not be overwritten.",
+      "saveFailed": "Host saved, but updating local MCP access failed: {{error}}",
+      "sudoAutofillNote": "Applies only to your own terminal tabs. It does not grant sudo access to MCP agents."
     }
   },
   "app": {

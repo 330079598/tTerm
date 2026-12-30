@@ -130,6 +130,8 @@ pub(crate) struct Editor {
     pub(super) session: SessionEditorState,
     /// The running or last finished connection test.
     pub(super) connection_test: ConnectionTestState,
+    /// The per-host MCP access field, stored only in local MCP grants.
+    pub(super) mcp_access: super::mcp_access::McpAccessEditorState,
 }
 
 impl Editor {
@@ -244,6 +246,7 @@ impl Editor {
             error: None,
             session,
             connection_test: ConnectionTestState::default(),
+            mcp_access: super::mcp_access::McpAccessEditorState::default(),
         };
         // A new form's password login can reuse its password for sudo.
         editor.refresh_sudo_password_placeholder(window, cx);

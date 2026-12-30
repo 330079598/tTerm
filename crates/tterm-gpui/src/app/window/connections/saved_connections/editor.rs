@@ -9,8 +9,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, PathPromptOptions, Window};
-#[cfg(test)]
-use gpui_kit::{point, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 
@@ -23,6 +21,7 @@ mod duplicate;
 mod jump_hosts;
 #[cfg(test)]
 mod jump_proxy_tests;
+mod mcp_access;
 mod proxy;
 mod serial;
 #[cfg(test)]
@@ -212,6 +211,7 @@ impl SavedConnectionsUi {
         self.start_editor_proxies(generation, window, cx);
         self.start_editor_vault_keys(generation, window, cx);
         let Some(id) = id else {
+            self.start_editor_mcp_access(generation, window, cx);
             return true;
         };
         #[cfg(test)]
@@ -263,6 +263,8 @@ impl SavedConnectionsUi {
                 }
                 if serial {
                     self.load_editor_serial_ports(window, cx);
+                } else {
+                    self.start_editor_mcp_access(generation, window, cx);
                 }
             }
             Err(message) => {
@@ -654,9 +656,13 @@ impl SavedConnectionsUi {
         match result {
             Ok(id) => {
                 let connect_after_save = editor.connect_after_save;
+                let mcp_update = editor.mcp_access.pending_update(editor.kind, &id);
                 self.editor = None;
                 self.editor_generation = self.editor_generation.wrapping_add(1);
                 self.error = None;
+                if let Some(update) = mcp_update {
+                    self.persist_editor_mcp_access(update, window, cx);
+                }
                 if connect_after_save {
                     self.open_profile_in_tab(id, true, window, cx);
                 } else {
@@ -678,115 +684,5 @@ impl SavedConnectionsUi {
 
     pub(super) fn editor_saving(&self) -> bool {
         self.editor.as_ref().is_some_and(|editor| editor.saving)
-    }
-
-    #[cfg(test)]
-    pub(super) fn set_editor_load_for_test(&mut self, result: Result<ProfileDraft, String>) {
-        self.injected_editor_load = Some(result);
-    }
-
-    #[cfg(test)]
-    pub(super) fn set_editor_save_for_test(&mut self, result: Result<String, String>) {
-        self.injected_editor_save = Some(result);
-    }
-
-    /// Answers the next saved-profile open instead of loading and dialling it.
-    #[cfg(test)]
-    pub(super) fn set_profile_open_for_test(&mut self, result: Result<(), String>) {
-        self.injected_profile_open = Some(result);
-    }
-
-    /// The saved id the picker last asked the workspace to open.
-    #[cfg(test)]
-    pub(super) fn last_opened_profile_for_test(&self) -> Option<&str> {
-        self.last_opened_profile.as_deref()
-    }
-
-    #[cfg(test)]
-    pub(in crate::app::window) fn editor_is_open(&self) -> bool {
-        self.editor.is_some()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn editor_id_for_test(&self) -> Option<&str> {
-        self.editor.as_ref().and_then(|editor| editor.id.as_deref())
-    }
-
-    /// Whether the open form is a copy that can only create a profile.
-    #[cfg(test)]
-    pub(super) fn editor_duplicate_for_test(&self) -> bool {
-        self.editor.as_ref().is_some_and(|editor| editor.duplicate)
-    }
-
-    #[cfg(test)]
-    pub(in crate::app::window) fn editor_values_for_test(
-        &self,
-        cx: &App,
-    ) -> Option<draft::EditorValues> {
-        self.editor.as_ref().map(|editor| editor.values(cx))
-    }
-
-    /// The draft Save would write, so a test can check what an edit keeps.
-    #[cfg(test)]
-    pub(super) fn editor_draft_for_test(&self, cx: &App) -> Option<ProfileDraft> {
-        let editor = self.editor.as_ref()?;
-        Some(build_draft(editor.id.clone(), editor.values(cx)))
-    }
-
-    #[cfg(test)]
-    pub(super) fn focus_editor_field_for_test(
-        &mut self,
-        field: EditorField,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(editor) = self.editor.as_ref() {
-            editor.focus(field, window, cx);
-        }
-    }
-
-    #[cfg(test)]
-    pub(in crate::app::window) fn editor_name_focused_for_test(
-        &self,
-        window: &Window,
-        cx: &App,
-    ) -> bool {
-        self.editor.as_ref().is_some_and(|editor| {
-            editor
-                .name
-                .read(cx)
-                .presentation()
-                .focus_handle()
-                .is_focused(window)
-        })
-    }
-
-    #[cfg(test)]
-    pub(super) fn editor_error_for_test(&self) -> Option<&str> {
-        self.editor
-            .as_ref()
-            .and_then(|editor| editor.error.as_deref())
-    }
-
-    #[cfg(test)]
-    pub(super) fn editor_clear_sudo_password_for_test(&self) -> bool {
-        self.editor
-            .as_ref()
-            .is_some_and(|editor| editor.clear_sudo_password)
-    }
-
-    #[cfg(test)]
-    pub(in crate::app::window) fn submitted_editor_draft_for_test(&self) -> Option<&ProfileDraft> {
-        self.submitted_editor_draft.as_ref()
-    }
-
-    /// Scrolls the body, so a test can reach the fields below the first screen.
-    #[cfg(test)]
-    pub(super) fn scroll_editor_body_for_test(&mut self, offset: f32, cx: &mut Context<Self>) {
-        let Some(editor) = self.editor.as_ref() else {
-            return;
-        };
-        editor.body_scroll.set_offset(point(px(0.0), px(offset)));
-        cx.notify();
     }
 }

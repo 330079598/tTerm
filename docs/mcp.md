@@ -107,6 +107,8 @@ The five levels mean:
 
 `send_to_session` always asks for approval, even on a **Fully trusted** host, and the dialog shows the tab's last lines before any text is typed. Only visible SSH tabs on granted hosts can be written; local and serial tabs cannot be written, and control characters other than newline are refused. `read_session` still always asks, even on a **Fully trusted** host.
 
+You can also view a host's inherited MCP level, set a per-host override, or toggle **Protected (production)** directly inside the SSH host editor. Those settings are stored only in local `mcp-grants.json`, never in the saved host profile, so they do not sync or back up. The host editor's **Sudo autofill** switch applies only to your own terminal tabs and never grants sudo to MCP agents.
+
 Under **Default policy and capabilities** you can also:
 
 - Turn whole tool domains on or off: remote command execution, SFTP file access, terminal sessions, port forwarding tunnels and UI handoff. Disabled domains are removed from the agent's tool list.
@@ -144,7 +146,7 @@ An approval request waits **120 seconds** by default (configurable from 1 to 360
 | Tool | What it does |
 | --- | --- |
 | `list_hosts` | Lists granted hosts, hiding all others, with optional search, group filter and paging. |
-| `get_host` | Returns one granted host's safe summary. Monitoring is reported as available, and the last connection time is currently empty. |
+| `get_host` | Returns one granted host's safe summary, including the last recorded connection time when available; monitoring is reported as available. |
 | `run_command` | Runs one command over its own SSH exec channel and returns the exit status, stdout and stderr; it never types into your open tabs. |
 | `start_job` | Starts a long-running command in the background and returns a job id; the default timeout is 600 seconds and the maximum is 3600. |
 | `get_job` | Reads new decoded, redacted stdout and stderr from a background job using an opaque cursor. |
@@ -218,4 +220,4 @@ Output bodies are not stored by default; the log keeps the output's byte length 
 
 ## Not included in this version
 
-Remote access, a per-host MCP field in the host editor, and MCP sudo elevation are not part of this version.
+Remote access and MCP sudo elevation are not part of this version.

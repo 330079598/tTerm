@@ -16,6 +16,7 @@ use tterm_ui::tokens::gpui::hsla;
 
 use super::super::profile::AuthKind;
 use super::super::{EDITOR_AUTH_KEY_ID, EDITOR_AUTH_PASSWORD_ID, SavedConnectionsUi};
+use super::mcp_access::EDITOR_SUDO_AUTOFILL_NOTE_ID;
 use super::view::{field_hint, labeled_control, section_label, toggle_row};
 use super::{
     EDITOR_AGENT_FORWARD_ID, EDITOR_AGENT_HINT_ID, EDITOR_AUTH_AGENT_ID,
@@ -352,17 +353,26 @@ impl SavedConnectionsUi {
 
     /// The sudo autofill switch and the password it may send.
     fn sudo_box(&self, window: &Window, cx: &mut Context<Self>, editor: &Editor) -> Div {
-        let mut column = div().flex().flex_col().gap(px(8.0)).child(toggle_row(
-            EDITOR_SUDO_AUTOFILL_ID,
-            self.text(cx, keys::CONNECTION_SUDO_AUTOFILL_OFFER),
-            self.text(cx, keys::CONNECTION_SUDO_AUTOFILL_OFFER_DESC),
-            editor.sudo_autofill,
-            editor.saving,
-            self.theme,
-            on_switch(cx, |this, autofill, cx| {
-                this.set_editor_sudo_autofill(autofill, cx)
-            }),
-        ));
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(toggle_row(
+                EDITOR_SUDO_AUTOFILL_ID,
+                self.text(cx, keys::CONNECTION_SUDO_AUTOFILL_OFFER),
+                self.text(cx, keys::CONNECTION_SUDO_AUTOFILL_OFFER_DESC),
+                editor.sudo_autofill,
+                editor.saving,
+                self.theme,
+                on_switch(cx, |this, autofill, cx| {
+                    this.set_editor_sudo_autofill(autofill, cx)
+                }),
+            ))
+            .child(field_hint(
+                EDITOR_SUDO_AUTOFILL_NOTE_ID,
+                self.text(cx, keys::mcp::EDITOR_SUDO_AUTOFILL_NOTE),
+                self.theme,
+            ));
         if editor.sudo_autofill {
             column = column.child(self.sudo_password_fields(window, cx, editor));
         }
