@@ -500,6 +500,7 @@ mod transfer_ops {
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
+    #[cfg(unix)]
     fn assert_symlink_error(error: &str) {
         let lower = error.to_lowercase();
         assert!(
