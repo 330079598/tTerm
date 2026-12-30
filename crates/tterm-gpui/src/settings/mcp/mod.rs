@@ -26,6 +26,8 @@ pub(crate) mod live_status;
 mod local_paths_view;
 pub(crate) mod operations;
 mod policy_view;
+pub(crate) mod remote_ops;
+mod remote_view;
 mod risk_view;
 mod setup;
 mod state;
@@ -33,7 +35,7 @@ mod view;
 
 pub(crate) use ids::*;
 
-use self::state::{AuditInputs, McpSettingState, TimeoutInput};
+use self::state::{AuditInputs, McpSettingState, RemotePortInput, TimeoutInput};
 
 /// The saved MCP settings, grants, hosts and endpoint status.
 pub(crate) struct McpSetting {
@@ -46,6 +48,7 @@ pub(crate) struct McpSetting {
     state: McpSettingState,
     timeout: Option<TimeoutInput>,
     audit_inputs: Option<AuditInputs>,
+    remote_port: Option<RemotePortInput>,
     input_events: Vec<Subscription>,
     focus: FocusHandle,
     open: bool,
@@ -82,6 +85,7 @@ impl McpSetting {
             state: McpSettingState::default(),
             timeout: None,
             audit_inputs: None,
+            remote_port: None,
             input_events: Vec::new(),
             focus: cx.focus_handle(),
             open: false,
@@ -115,6 +119,7 @@ impl McpSetting {
         self.state = McpSettingState::default();
         self.timeout = None;
         self.audit_inputs = None;
+        self.remote_port = None;
         self.input_events.clear();
         self.refresh_status(cx);
         self.load(cx);
@@ -143,6 +148,7 @@ impl McpSetting {
         self.state = McpSettingState::default();
         self.timeout = None;
         self.audit_inputs = None;
+        self.remote_port = None;
         self.input_events.clear();
         self.open = false;
         cx.notify();
@@ -158,6 +164,9 @@ impl McpSetting {
         if self.state.confirm_risk {
             return Some(risk_view::render(self, window, cx));
         }
+        if self.state.confirming_remote_risk {
+            return Some(self.remote_risk_dialog(window, cx));
+        }
         if self.state.confirm_clear_audit {
             return Some(audit_clear::render(self, window, cx));
         }
@@ -168,6 +177,10 @@ impl McpSetting {
     pub(crate) fn dismiss_dialog(&mut self, cx: &mut Context<Self>) -> bool {
         if self.state.confirm_risk {
             self.cancel_risk(cx);
+            return true;
+        }
+        if self.state.confirming_remote_risk {
+            self.cancel_remote_risk(cx);
             return true;
         }
         if self.state.confirm_clear_audit {

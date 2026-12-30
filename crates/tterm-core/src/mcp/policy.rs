@@ -10,6 +10,9 @@ use super::{ClientNarrowing, ConfirmSpec, McpAccessLevel, PolicyDecision, Policy
 /// Protected production hosts can never be granted above this level.
 pub const PRODUCTION_CAP: McpAccessLevel = McpAccessLevel::Confirm;
 
+/// Remote connections can never be granted above this level.
+pub const REMOTE_CAP: McpAccessLevel = McpAccessLevel::Confirm;
+
 /// The result before a decision is turned into a public `PolicyDecision`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AccessOutcome {
@@ -82,6 +85,11 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
             "MCP is disabled. Ask the user to turn it on in the AI access settings.".to_string(),
         );
     }
+    if input.is_remote
+        && let Some(reason) = remote_denial(input)
+    {
+        return PolicyDecision::Deny(reason.to_string());
+    }
     let capability_allowed = match input.tool_name.as_deref() {
         Some(tool_name) => input.capabilities.allows_tool(tool_name),
         None => input.capabilities.allows_class(input.tool_class),
@@ -94,12 +102,15 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
     if let Some(reason) = narrowing_group_denial(input) {
         return PolicyDecision::Deny(reason);
     }
-    let level = effective_level(
+    let mut level = effective_level(
         input.host_grant.access,
         input.global_ceiling,
         &input.client_narrowing,
         input.host_grant.protected,
     );
+    if input.is_remote {
+        level = level.capped_at(REMOTE_CAP);
+    }
     match table_outcome(level, input.tool_class) {
         AccessOutcome::Deny(reason) => PolicyDecision::Deny(reason.to_string()),
         AccessOutcome::Allow => PolicyDecision::Allow,
@@ -111,7 +122,8 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
                     tool_class: input.tool_class,
                     host_id: input.host_id.clone(),
                     protected: input.host_grant.protected,
-                    temporary_grant_eligible: input.tool_class.temporary_grant_eligible(),
+                    temporary_grant_eligible: !input.is_remote
+                        && input.tool_class.temporary_grant_eligible(),
                     reason: confirm_reason(input.tool_class),
                     write_preview: None,
                     session_preview: None,
@@ -120,6 +132,28 @@ pub fn decide(input: &PolicyInput) -> PolicyDecision {
             }
         }
     }
+}
+
+fn remote_denial(input: &PolicyInput) -> Option<&'static str> {
+    if input.host_grant.protected && input.host_id.is_some() {
+        return Some("Protected (production) hosts cannot be accessed by remote MCP clients.");
+    }
+    if input.tool_class == ToolClass::SessionWrite {
+        return Some("Session write is disabled for remote MCP connections.");
+    }
+    if input
+        .tool_name
+        .as_deref()
+        .is_some_and(is_privilege_escalation_tool)
+    {
+        return Some("Privilege elevation is disabled for remote MCP connections.");
+    }
+    None
+}
+
+fn is_privilege_escalation_tool(tool_name: &str) -> bool {
+    let lower = tool_name.to_ascii_lowercase();
+    lower.contains("sudo") || lower.contains("elevat") || lower.contains("privilege")
 }
 
 fn narrowing_group_denial(input: &PolicyInput) -> Option<String> {
@@ -143,7 +177,7 @@ fn narrowing_group_denial(input: &PolicyInput) -> Option<String> {
 }
 
 fn has_active_temporary_grant(input: &PolicyInput) -> bool {
-    if !input.tool_class.temporary_grant_eligible() {
+    if input.is_remote || !input.tool_class.temporary_grant_eligible() {
         return false;
     }
     input

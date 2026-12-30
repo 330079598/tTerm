@@ -27,6 +27,8 @@ use crate::mcp::McpAccessLevel;
 pub const MCP_SETTINGS_FILE: &str = "mcp.json";
 /// The MCP grants file in the config directory.
 pub const MCP_GRANTS_FILE: &str = "mcp-grants.json";
+/// The default port for the optional remote-access listener.
+pub const DEFAULT_REMOTE_PORT: u16 = 3847;
 
 /// One top-level file field, kept as raw JSON so a value this version does
 /// not own is written back byte for byte.
@@ -103,6 +105,10 @@ impl Default for McpSettings {
 pub struct McpRemoteAccess {
     /// Remote access is off by default.
     pub enabled: bool,
+    /// Listener port; consumers validate it within `1024..=65535`.
+    pub port: u16,
+    /// Whether the user accepted the remote-access risk explanation.
+    pub risk_acknowledged: bool,
     /// Transport mode; `sshTunnel` is the default when it is enabled.
     pub mode: String,
     /// Address the LAN listener binds when it is enabled.
@@ -117,6 +123,8 @@ impl Default for McpRemoteAccess {
     fn default() -> Self {
         Self {
             enabled: false,
+            port: DEFAULT_REMOTE_PORT,
+            risk_acknowledged: false,
             mode: "sshTunnel".to_string(),
             bind_address: String::new(),
             allowed_cidrs: Vec::new(),

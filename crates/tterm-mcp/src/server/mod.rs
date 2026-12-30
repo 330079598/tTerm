@@ -4,7 +4,7 @@
 //! owns its era, cancellation map, concurrency semaphore and rate limiter.
 
 pub mod connection;
-mod dispatch;
+pub(crate) mod dispatch;
 
 #[cfg(test)]
 mod tests;

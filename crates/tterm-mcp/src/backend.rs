@@ -82,6 +82,10 @@ pub struct ConnectionInfo {
     pub parent_pid: Option<u32>,
     /// The parent process name observed by the bridge, for display only.
     pub parent_name: Option<String>,
+    /// Whether the connection arrived through the remote HTTP endpoint.
+    pub is_remote: bool,
+    /// The network peer address of a remote connection, for display only.
+    pub remote_addr: Option<String>,
 }
 
 static NEXT_CONNECTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

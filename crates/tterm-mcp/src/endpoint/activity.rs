@@ -31,6 +31,10 @@ pub struct ActivityClient {
     pub connected_at: u64,
     /// How many `tools/call` requests the endpoint accepted for this client.
     pub call_count: u64,
+    /// Whether the client reached the endpoint over the remote HTTP listener.
+    pub is_remote: bool,
+    /// The network peer address of a remote client, for display only.
+    pub remote_addr: Option<String>,
 }
 
 /// One tool call currently in progress.

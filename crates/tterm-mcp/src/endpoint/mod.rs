@@ -8,6 +8,7 @@
 pub mod activity;
 pub mod discovery;
 pub(crate) mod hello;
+pub mod http;
 pub mod registry;
 mod server;
 pub(crate) mod stream;
@@ -235,5 +236,7 @@ fn activity_client(client: ConnectedClient) -> ActivityClient {
         parent_name: client.parent_name,
         connected_at: client.connected_at,
         call_count: client.call_count,
+        is_remote: client.is_remote,
+        remote_addr: client.remote_addr,
     }
 }

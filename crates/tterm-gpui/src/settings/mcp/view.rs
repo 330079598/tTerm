@@ -21,8 +21,8 @@ use super::McpSetting;
 use super::{
     CLIENT_DISCONNECT_PREFIX, CLIENT_ROW_PREFIX, CLIENTS_TITLE_ID, COPY_BUTTON_ID, COPY_COPIED_ID,
     COPY_ERROR_ID, COPY_SECTION_ID, GRANTS_ERROR_ID, LOAD_ERROR_ID, LOADING_ID, MASTER_ROW_ID,
-    MASTER_SECTION_ID, MASTER_SWITCH_ID, NO_CLIENTS_ID, PAGE_ID, SAVE_ERROR_ID, STATUS_BADGE_ID,
-    STATUS_ERROR_ID, STATUS_SECTION_ID,
+    MASTER_SECTION_ID, MASTER_SWITCH_ID, NO_CLIENTS_ID, PAGE_ID, REMOTE_CLIENT_BADGE_PREFIX,
+    SAVE_ERROR_ID, STATUS_BADGE_ID, STATUS_ERROR_ID, STATUS_SECTION_ID,
 };
 
 pub(super) fn render(
@@ -117,6 +117,7 @@ pub(super) fn render(
         .child(super::policy_view::render(
             page, window, &settings, typography, cx,
         ))
+        .child(page.remote_section(window, cx))
         .child(super::grants_view::render(page, &settings, typography, cx))
         .child(super::audit_view::render(page, window, typography, cx));
     if page.state.copied {
@@ -332,6 +333,15 @@ fn client_row(
         (calls_label, calls),
     ];
     let mut details = div().flex().flex_col().gap(px(2.0));
+    if client.is_remote {
+        let label = page.text(cx, keys::mcp::REMOTE_CLIENT_BADGE);
+        let text = match client.remote_addr.as_deref().map(str::trim) {
+            Some(addr) if !addr.is_empty() => format!("{label} · {addr}"),
+            _ => label,
+        };
+        let badge_id = format!("{REMOTE_CLIENT_BADGE_PREFIX}{}", client.connection_id);
+        details = details.child(badge(theme, badge_id, text, true));
+    }
     for (label, value) in fields {
         details = details.child(
             div()

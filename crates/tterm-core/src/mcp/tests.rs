@@ -3,7 +3,7 @@ use super::host_view::{
     HostMetadata, HostViewOptions, allowed_tools, filter_hosts, group_path_matches, host_summary,
     normalize_group_path,
 };
-use super::policy::{PRODUCTION_CAP, decide, effective_level};
+use super::policy::{PRODUCTION_CAP, REMOTE_CAP, decide, effective_level};
 use super::redact::{StreamRedactor, redact_text};
 use super::{
     CapabilityToggles, ClientNarrowing, HostGrant, McpAccessLevel, PolicyDecision, PolicyInput,
@@ -151,6 +151,131 @@ fn production_hosts_are_capped_at_confirm() {
         ),
         PRODUCTION_CAP
     );
+}
+
+#[test]
+fn remote_connections_deny_protected_hosts() {
+    let protected = PolicyInput {
+        enabled: true,
+        host_id: Some("host-1".to_string()),
+        is_remote: true,
+        host_grant: HostGrant::protected(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::Read,
+        ..PolicyInput::default()
+    };
+    assert_eq!(
+        decide(&protected),
+        PolicyDecision::Deny(
+            "Protected (production) hosts cannot be accessed by remote MCP clients.".to_string()
+        )
+    );
+
+    let mut local = protected.clone();
+    local.is_remote = false;
+    assert_eq!(decide(&local), PolicyDecision::Allow);
+}
+
+#[test]
+fn remote_connections_deny_session_write() {
+    let session_write = PolicyInput {
+        enabled: true,
+        host_id: Some("host-1".to_string()),
+        is_remote: true,
+        host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::SessionWrite,
+        tool_name: Some(TOOL_SEND_TO_SESSION.to_string()),
+        ..PolicyInput::default()
+    };
+    assert_eq!(
+        decide(&session_write),
+        PolicyDecision::Deny("Session write is disabled for remote MCP connections.".to_string())
+    );
+
+    let mut local = session_write.clone();
+    local.is_remote = false;
+    assert!(matches!(decide(&local), PolicyDecision::Confirm(_)));
+}
+
+#[test]
+fn remote_connections_deny_privilege_escalation_tools() {
+    for tool_name in [
+        "sudo_command",
+        "run_sudo",
+        "elevated_exec",
+        "privilege_shell",
+    ] {
+        let remote = PolicyInput {
+            enabled: true,
+            host_id: Some("host-1".to_string()),
+            is_remote: true,
+            host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+            tool_class: ToolClass::Exec,
+            tool_name: Some(tool_name.to_string()),
+            capabilities: CapabilityToggles {
+                sudo: true,
+                ..CapabilityToggles::default()
+            },
+            ..PolicyInput::default()
+        };
+        assert_eq!(
+            decide(&remote),
+            PolicyDecision::Deny(
+                "Privilege elevation is disabled for remote MCP connections.".to_string()
+            ),
+            "remote tool {tool_name} must be denied"
+        );
+
+        let mut local = remote.clone();
+        local.is_remote = false;
+        assert_eq!(decide(&local), PolicyDecision::Allow);
+    }
+}
+
+#[test]
+fn remote_connections_are_capped_at_confirm_and_ignore_temporary_grants() {
+    assert_eq!(REMOTE_CAP, McpAccessLevel::Confirm);
+    for level in [
+        McpAccessLevel::Confirm,
+        McpAccessLevel::Trusted,
+        McpAccessLevel::FullyTrusted,
+    ] {
+        for class in [ToolClass::Exec, ToolClass::Write, ToolClass::SessionRead] {
+            let grant = TemporaryGrant::new("host-1", class, 100, 300)
+                .expect("temporary grant should be allowed");
+            let remote = PolicyInput {
+                enabled: true,
+                host_id: Some("host-1".to_string()),
+                is_remote: true,
+                host_grant: HostGrant::new(level),
+                tool_class: class,
+                global_ceiling: McpAccessLevel::FullyTrusted,
+                temporary_grants: vec![grant],
+                now_secs: 200,
+                ..PolicyInput::default()
+            };
+            match decide(&remote) {
+                PolicyDecision::Confirm(spec) => {
+                    assert!(!spec.temporary_grant_eligible);
+                    assert_eq!(spec.tool_class, class);
+                }
+                other => panic!("expected confirm for remote {level:?} {class:?}, got {other:?}"),
+            }
+        }
+    }
+
+    let read_only_exec = PolicyInput {
+        enabled: true,
+        is_remote: true,
+        host_grant: HostGrant::new(McpAccessLevel::ReadOnly),
+        tool_class: ToolClass::Exec,
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&read_only_exec), PolicyDecision::Deny(_)));
+    let read_only_read = PolicyInput {
+        tool_class: ToolClass::Read,
+        ..read_only_exec
+    };
+    assert_eq!(decide(&read_only_read), PolicyDecision::Allow);
 }
 
 #[test]
@@ -468,6 +593,84 @@ fn host_summary_hides_addresses_and_applies_toggles() {
             .allowed_tools
             .iter()
             .any(|tool| tool == TOOL_RUN_COMMAND)
+    );
+}
+
+#[test]
+fn remote_host_view_hides_protected_hosts_and_caps_access() {
+    let profile = sample_profile();
+    let metadata = HostMetadata::default();
+    let remote_options = HostViewOptions {
+        is_remote: true,
+        ..HostViewOptions::default()
+    };
+
+    let protected_remote = host_summary(
+        &profile,
+        &HostGrant::protected(McpAccessLevel::FullyTrusted),
+        &metadata,
+        &remote_options,
+    );
+    assert!(protected_remote.is_none());
+
+    let local_protected = host_summary(
+        &profile,
+        &HostGrant::protected(McpAccessLevel::FullyTrusted),
+        &metadata,
+        &HostViewOptions::default(),
+    )
+    .expect("local protected host should still be listed");
+    assert_eq!(local_protected.access, PRODUCTION_CAP);
+
+    let remote = host_summary(
+        &profile,
+        &HostGrant::new(McpAccessLevel::FullyTrusted),
+        &metadata,
+        &remote_options,
+    )
+    .expect("unprotected host should be listed to remote clients");
+    assert_eq!(remote.access, McpAccessLevel::Confirm);
+    assert!(
+        remote
+            .allowed_tools
+            .iter()
+            .any(|tool| tool == TOOL_RUN_COMMAND)
+    );
+    assert!(
+        !remote
+            .allowed_tools
+            .iter()
+            .any(|tool| tool == TOOL_SEND_TO_SESSION)
+    );
+
+    let local = host_summary(
+        &profile,
+        &HostGrant::new(McpAccessLevel::FullyTrusted),
+        &metadata,
+        &HostViewOptions::default(),
+    )
+    .expect("local host should be listed");
+    assert_eq!(local.access, McpAccessLevel::FullyTrusted);
+    assert!(
+        local
+            .allowed_tools
+            .iter()
+            .any(|tool| tool == TOOL_SEND_TO_SESSION)
+    );
+
+    let remote_read_only = host_summary(
+        &profile,
+        &HostGrant::new(McpAccessLevel::ReadOnly),
+        &metadata,
+        &remote_options,
+    )
+    .expect("read-only host should be listed to remote clients");
+    assert_eq!(remote_read_only.access, McpAccessLevel::ReadOnly);
+    assert!(
+        !remote_read_only
+            .allowed_tools
+            .iter()
+            .any(|tool| tool == TOOL_SEND_TO_SESSION)
     );
 }
 

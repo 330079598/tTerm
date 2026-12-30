@@ -12,7 +12,7 @@ use tterm_mcp::endpoint::activity::McpActivitySnapshot;
 use tterm_mcp::endpoint::registry::ConnectedClient;
 use tterm_platform::native::run_blocking;
 
-use crate::mcp::endpoint_host::McpEndpointHost;
+use crate::mcp::endpoint_host::{McpEndpointHost, RemoteEndpointStatus};
 
 use super::McpSetting;
 use super::state::McpSettingState;
@@ -28,6 +28,7 @@ pub(crate) struct LiveStatus {
     pub(crate) last_start_error: Option<String>,
     pub(crate) clients: Vec<ConnectedClient>,
     pub(crate) activity: Option<McpActivitySnapshot>,
+    pub(crate) remote_status: RemoteEndpointStatus,
 }
 
 impl LiveStatus {
@@ -40,6 +41,7 @@ impl LiveStatus {
                 last_start_error: host.last_start_error(),
                 clients: host.clients(),
                 activity: Some(host.activity_snapshot()),
+                remote_status: host.remote_status(),
             },
             None => Self {
                 endpoint_available: false,
@@ -47,6 +49,7 @@ impl LiveStatus {
                 last_start_error: None,
                 clients: Vec::new(),
                 activity: None,
+                remote_status: RemoteEndpointStatus::default(),
             },
         }
     }
@@ -62,13 +65,15 @@ impl LiveStatus {
             || state.listening != self.listening
             || state.last_start_error != self.last_start_error
             || state.clients != self.clients
-            || state.activity != self.activity;
+            || state.activity != self.activity
+            || state.remote_status != self.remote_status;
         if changed {
             state.endpoint_available = self.endpoint_available;
             state.listening = self.listening;
             state.last_start_error = self.last_start_error;
             state.clients = self.clients;
             state.activity = self.activity;
+            state.remote_status = self.remote_status;
         }
         changed
     }
@@ -203,12 +208,23 @@ impl McpSetting {
                     .state
                     .settings
                     .as_ref()
-                    .map(|settings| settings.enabled);
-                let Some(next) = apply_reloaded_enabled(current, loaded.enabled) else {
+                    .map(|settings| (settings.enabled, settings.remote_access.enabled));
+                let Some((saved_enabled, saved_remote)) = current else {
                     return;
                 };
+                let next_enabled = apply_reloaded_enabled(Some(saved_enabled), loaded.enabled);
+                let next_remote = (loaded.remote_access.enabled != saved_remote)
+                    .then_some(loaded.remote_access.enabled);
+                if next_enabled.is_none() && next_remote.is_none() {
+                    return;
+                }
                 if let Some(settings) = this.state.settings.as_mut() {
-                    settings.enabled = next;
+                    if let Some(next) = next_enabled {
+                        settings.enabled = next;
+                    }
+                    if let Some(next) = next_remote {
+                        settings.remote_access.enabled = next;
+                    }
                 }
                 cx.notify();
             });

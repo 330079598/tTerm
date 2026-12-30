@@ -69,6 +69,8 @@ pub struct HostViewOptions {
     pub client_narrowing: ClientNarrowing,
     /// Whether addresses and usernames may be returned.
     pub expose_addresses: bool,
+    /// Whether the connection is remote and subject to remote hard limits.
+    pub is_remote: bool,
 }
 
 impl Default for HostViewOptions {
@@ -78,6 +80,7 @@ impl Default for HostViewOptions {
             global_ceiling: McpAccessLevel::FullyTrusted,
             client_narrowing: ClientNarrowing::default(),
             expose_addresses: true,
+            is_remote: false,
         }
     }
 }
@@ -119,15 +122,21 @@ pub fn host_summary(
     metadata: &HostMetadata,
     options: &HostViewOptions,
 ) -> Option<HostSummary> {
+    if options.is_remote && grant.protected {
+        return None;
+    }
     if !narrowing_allows_host(profile.group_path.as_deref(), &options.client_narrowing) {
         return None;
     }
-    let access = policy::effective_level(
+    let mut access = policy::effective_level(
         grant.access,
         options.global_ceiling,
         &options.client_narrowing,
         grant.protected,
     );
+    if options.is_remote {
+        access = access.capped_at(policy::REMOTE_CAP);
+    }
     if access.is_hidden() {
         return None;
     }
@@ -144,6 +153,10 @@ pub fn host_summary(
     } else {
         (None, None)
     };
+    let mut tools = allowed_tools(access, &options.capabilities);
+    if options.is_remote {
+        tools.retain(|tool| tool != TOOL_SEND_TO_SESSION);
+    }
     Some(HostSummary {
         id: profile.id.clone(),
         name: profile.name.clone(),
@@ -159,7 +172,7 @@ pub fn host_summary(
         via_jump_hosts: jump_hosts,
         via_proxy: metadata.via_proxy,
         access,
-        allowed_tools: allowed_tools(access, &options.capabilities),
+        allowed_tools: tools,
     })
 }
 

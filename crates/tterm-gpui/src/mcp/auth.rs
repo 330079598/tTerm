@@ -62,6 +62,7 @@ pub(crate) fn authorize_call(
         enabled: catalog.settings.enabled,
         host_id: call.host_id.clone(),
         host_group_path,
+        is_remote: call.connection.is_remote,
         host_grant,
         tool_class: call.tool_class,
         tool_name: Some(call.tool_name.clone()),

@@ -6,15 +6,20 @@
 //! error, connected clients, activity snapshot, grant revocation, per-client
 //! disconnect and disconnect all.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use gpui_kit::{App, Global};
-use tterm_core::config::mcp_file::load_mcp_settings_in;
+use tterm_core::config::mcp_file::{McpLimits, load_mcp_settings_in, save_mcp_settings_in};
 use tterm_core::mcp::ToolClass;
+use tterm_core::mcp::remote_token::load_or_create_remote_token_in;
 use tterm_core::services::AppServices;
+use tterm_mcp::backend::McpBackend;
 use tterm_mcp::endpoint::EndpointServer;
-use tterm_mcp::endpoint::activity::{ActivityGrant, McpActivity, McpActivitySnapshot};
+use tterm_mcp::endpoint::activity::{
+    ActivityClient, ActivityGrant, McpActivity, McpActivitySnapshot,
+};
+use tterm_mcp::endpoint::http::HttpEndpointServer;
 use tterm_mcp::endpoint::registry::ConnectedClient;
 use tterm_platform::native::run_blocking;
 
@@ -23,9 +28,31 @@ use super::pump::PumpHandle;
 
 struct HostState {
     server: Option<EndpointServer>,
+    remote_server: Option<HttpEndpointServer>,
+    remote_url: Option<String>,
+    last_remote_error: Option<String>,
     backend: Option<Arc<GpuiMcpBackend>>,
     enabled: bool,
     last_start_error: Option<String>,
+}
+
+/// Snapshot of the optional loopback HTTP remote listener.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RemoteEndpointStatus {
+    /// Whether the loopback HTTP listener is currently accepting requests.
+    pub listening: bool,
+    /// The listening URL, such as `http://127.0.0.1:3847/mcp`, when listening.
+    pub url: Option<String>,
+    /// The last start error for the remote listener, when one occurred.
+    pub last_error: Option<String>,
+}
+
+struct StartedEndpoint {
+    server: EndpointServer,
+    backend: Arc<GpuiMcpBackend>,
+    remote_server: Option<HttpEndpointServer>,
+    remote_url: Option<String>,
+    last_remote_error: Option<String>,
 }
 
 /// Starts, stops and reports on the window's MCP endpoint.
@@ -60,6 +87,9 @@ impl McpEndpointHost {
             operation: tokio::sync::Mutex::new(()),
             state: Mutex::new(HostState {
                 server: None,
+                remote_server: None,
+                remote_url: None,
+                last_remote_error: None,
                 backend: None,
                 enabled: false,
                 last_start_error: None,
@@ -108,33 +138,123 @@ impl McpEndpointHost {
                 return Ok((None, false));
             }
             let cleanup_dir = config_dir.clone();
+            let local_activity = Arc::clone(&activity);
             let (server, backend) = crate::mcp::startup::start_endpoint(
                 identifier,
                 cache_dir,
                 services,
                 pump,
-                settings.limits,
-                activity,
+                settings.limits.clone(),
+                local_activity,
             )?;
             let _ = super::audit::cleanup_for_config(&cleanup_dir);
-            Ok((Some((server, backend)), settings.enabled))
+            let mut remote_server = None;
+            let mut remote_url = None;
+            let mut last_remote_error = None;
+            if settings.enabled && settings.remote_access.enabled {
+                let trait_backend: Arc<dyn McpBackend> = backend.clone();
+                match start_remote(
+                    &config_dir,
+                    settings.remote_access.port,
+                    trait_backend,
+                    settings.limits,
+                    activity,
+                ) {
+                    Ok(remote) => {
+                        remote_url = Some(remote.url());
+                        remote_server = Some(remote);
+                    }
+                    Err(error) => last_remote_error = Some(error),
+                }
+            }
+            Ok((
+                Some(StartedEndpoint {
+                    server,
+                    backend,
+                    remote_server,
+                    remote_url,
+                    last_remote_error,
+                }),
+                settings.enabled,
+            ))
         })
         .await;
         match started {
-            Ok((Some((server, backend)), enabled)) => {
+            Ok((Some(started), enabled)) => {
                 let mut state = lock(&self.state);
-                state.server = Some(server);
-                state.backend = Some(backend);
+                state.server = Some(started.server);
+                state.backend = Some(started.backend);
+                state.remote_server = started.remote_server;
+                state.remote_url = started.remote_url;
+                state.last_remote_error = started.last_remote_error;
                 state.enabled = enabled;
                 state.last_start_error = None;
                 Ok(())
             }
             Ok((None, enabled)) => {
-                lock(&self.state).enabled = enabled;
+                let mut state = lock(&self.state);
+                state.enabled = enabled;
+                state.remote_url = None;
+                state.last_remote_error = None;
                 Ok(())
             }
             Err(error) => {
                 lock(&self.state).last_start_error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    /// Reconciles the loopback HTTP remote listener with the saved settings.
+    pub(crate) async fn reconcile_remote(&self) -> Result<(), String> {
+        let _operation = self.operation.lock().await;
+        let old_remote = {
+            let mut state = lock(&self.state);
+            let old = state.remote_server.take();
+            state.remote_url = None;
+            state.last_remote_error = None;
+            old
+        };
+        let config_dir = self.config_dir.clone();
+        let settings = match run_blocking(move || {
+            if let Some(mut server) = old_remote {
+                server.stop();
+            }
+            load_mcp_settings_in(&config_dir)
+        })
+        .await
+        {
+            Ok(settings) => settings,
+            Err(error) => {
+                lock(&self.state).last_remote_error = Some(error.clone());
+                return Err(error);
+            }
+        };
+        if !settings.enabled || !settings.remote_access.enabled {
+            return Ok(());
+        }
+        let backend = lock(&self.state).backend.clone();
+        let Some(backend) = backend else {
+            return Ok(());
+        };
+        let config_dir = self.config_dir.clone();
+        let activity = Arc::clone(&self.activity);
+        let trait_backend: Arc<dyn McpBackend> = backend;
+        let port = settings.remote_access.port;
+        let limits = settings.limits;
+        let started =
+            run_blocking(move || start_remote(&config_dir, port, trait_backend, limits, activity))
+                .await;
+        match started {
+            Ok(server) => {
+                let mut state = lock(&self.state);
+                state.remote_url = Some(server.url());
+                state.remote_server = Some(server);
+                state.last_remote_error = None;
+                Ok(())
+            }
+            Err(error) => {
+                lock(&self.state).last_remote_error = Some(error.clone());
                 Err(error)
             }
         }
@@ -156,14 +276,17 @@ impl McpEndpointHost {
 
     async fn shutdown_inner(&self, persist_off: bool) -> Result<(), String> {
         let _operation = self.operation.lock().await;
-        let (server, backend) = {
+        let (server, remote_server, backend) = {
             let mut state = lock(&self.state);
             let server = state.server.take();
+            let remote_server = state.remote_server.take();
+            state.remote_url = None;
+            state.last_remote_error = None;
             let backend = state.backend.take();
-            if persist_off || server.is_some() {
+            if persist_off || server.is_some() || remote_server.is_some() {
                 state.enabled = false;
             }
-            (server, backend)
+            (server, remote_server, backend)
         };
         // Cancel every in-progress call first so a held command unwinds before
         // its connection is closed.
@@ -184,10 +307,14 @@ impl McpEndpointHost {
                 .await
                 .map_err(|error| format!("Failed to close the MCP pools: {error}"))?;
         }
-        if let Some(server) = server {
+        if server.is_some() || remote_server.is_some() {
             run_blocking(move || {
-                let mut server = server;
-                server.stop();
+                if let Some(mut remote) = remote_server {
+                    remote.stop();
+                }
+                if let Some(mut server) = server {
+                    server.stop();
+                }
                 Ok(())
             })
             .await?;
@@ -196,8 +323,10 @@ impl McpEndpointHost {
         if persist_off {
             let config_dir = self.config_dir.clone();
             run_blocking(move || {
-                crate::settings::mcp::operations::save_enabled(&config_dir, false, false)?;
-                Ok(())
+                let mut settings = load_mcp_settings_in(&config_dir)?;
+                settings.enabled = false;
+                settings.remote_access.enabled = false;
+                save_mcp_settings_in(&config_dir, &settings)
             })
             .await?;
         }
@@ -217,22 +346,35 @@ impl McpEndpointHost {
         lock(&self.state).last_start_error.clone()
     }
 
-    /// A snapshot of the clients currently connected to the endpoint.
-    pub(crate) fn clients(&self) -> Vec<ConnectedClient> {
-        match lock(&self.state).server.as_ref() {
-            Some(server) => server.clients(),
-            None => Vec::new(),
+    /// A snapshot of the optional remote listener state.
+    pub(crate) fn remote_status(&self) -> RemoteEndpointStatus {
+        let state = lock(&self.state);
+        RemoteEndpointStatus {
+            listening: state.remote_server.is_some(),
+            url: state.remote_url.clone(),
+            last_error: state.last_remote_error.clone(),
         }
+    }
+
+    /// A snapshot of the clients currently connected to either endpoint.
+    pub(crate) fn clients(&self) -> Vec<ConnectedClient> {
+        let state = lock(&self.state);
+        collect_clients(&state)
     }
 
     /// A UI-readable snapshot of enabled state, clients, active calls and
     /// active temporary grants.
     pub(crate) fn activity_snapshot(&self) -> McpActivitySnapshot {
         let state = lock(&self.state);
-        match state.server.as_ref() {
-            Some(server) => server.activity_snapshot(state.enabled),
-            None => self.activity.snapshot(state.enabled, false, Vec::new()),
-        }
+        let listening = state
+            .server
+            .as_ref()
+            .is_some_and(EndpointServer::is_listening);
+        let clients = collect_clients(&state)
+            .into_iter()
+            .map(activity_client)
+            .collect();
+        self.activity.snapshot(state.enabled, listening, clients)
     }
 
     /// Active temporary grants, with expired grants already pruned.
@@ -272,15 +414,61 @@ impl McpEndpointHost {
                 self.revoke_grant(connection_id, &grant.host_id, grant.tool_class);
             }
         }
-        match lock(&self.state).server.as_ref() {
+        let state = lock(&self.state);
+        let local = match state.server.as_ref() {
             Some(server) => server.disconnect_client(connection_id),
             None => false,
-        }
+        };
+        let remote = match state.remote_server.as_ref() {
+            Some(server) => server.disconnect_client(connection_id),
+            None => false,
+        };
+        local || remote
     }
 
     #[cfg(test)]
     pub(crate) fn test_activity(&self) -> Arc<McpActivity> {
         Arc::clone(&self.activity)
+    }
+}
+
+fn start_remote(
+    config_dir: &Path,
+    port: u16,
+    backend: Arc<dyn McpBackend>,
+    limits: McpLimits,
+    activity: Arc<McpActivity>,
+) -> Result<HttpEndpointServer, String> {
+    let token = load_or_create_remote_token_in(config_dir)?;
+    super::startup::start_remote_endpoint(port, token, backend, limits, activity)
+}
+
+fn collect_clients(state: &HostState) -> Vec<ConnectedClient> {
+    let mut clients = Vec::new();
+    if let Some(server) = state.server.as_ref() {
+        clients.extend(server.clients());
+    }
+    if let Some(remote) = state.remote_server.as_ref() {
+        clients.extend(remote.clients());
+    }
+    clients.sort_by(|left, right| {
+        left.connected_at
+            .cmp(&right.connected_at)
+            .then_with(|| left.connection_id.cmp(&right.connection_id))
+    });
+    clients
+}
+
+fn activity_client(client: ConnectedClient) -> ActivityClient {
+    ActivityClient {
+        connection_id: client.connection_id,
+        client_name: client.client_name,
+        client_version: client.client_version,
+        parent_name: client.parent_name,
+        connected_at: client.connected_at,
+        call_count: client.call_count,
+        is_remote: client.is_remote,
+        remote_addr: client.remote_addr,
     }
 }
 

@@ -104,3 +104,16 @@ pub(crate) const AUDIT_TOTAL_ID: &str = "settings-mcp-audit-total";
 pub(crate) const AUDIT_LOAD_ERROR_ID: &str = "settings-mcp-audit-load-error";
 pub(crate) const AUDIT_CLEAR_ERROR_ID: &str = "settings-mcp-audit-clear-error";
 pub(crate) const AUDIT_EXPORT_ERROR_ID: &str = "settings-mcp-audit-export-error";
+
+pub(crate) const REMOTE_SECTION_ID: &str = "settings-mcp-remote";
+pub(crate) const REMOTE_ENABLE_ID: &str = "settings-mcp-remote-enable";
+pub(crate) const REMOTE_STATUS_ID: &str = "settings-mcp-remote-status";
+pub(crate) const REMOTE_PORT_INPUT_ID: &str = "settings-mcp-remote-port";
+pub(crate) const REMOTE_PORT_APPLY_ID: &str = "settings-mcp-remote-port-apply";
+pub(crate) const REMOTE_TOKEN_COPY_ID: &str = "settings-mcp-remote-token-copy";
+pub(crate) const REMOTE_TOKEN_ROTATE_ID: &str = "settings-mcp-remote-token-rotate";
+pub(crate) const REMOTE_SSH_COPY_ID: &str = "settings-mcp-remote-ssh-copy";
+pub(crate) const REMOTE_RISK_DIALOG_ID: &str = "settings-mcp-remote-risk-dialog";
+pub(crate) const REMOTE_RISK_CONFIRM_ID: &str = "settings-mcp-remote-risk-confirm";
+pub(crate) const REMOTE_RISK_CANCEL_ID: &str = "settings-mcp-remote-risk-cancel";
+pub(crate) const REMOTE_CLIENT_BADGE_PREFIX: &str = "settings-mcp-remote-client-badge-";

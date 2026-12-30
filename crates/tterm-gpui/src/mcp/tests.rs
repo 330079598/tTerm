@@ -7,7 +7,9 @@ use tterm_core::config::mcp_file::{McpCapabilities, McpGrants, McpSettings};
 use tterm_core::connections::profile_recents::RecentProfile;
 use tterm_core::events::mcp::{SessionReadMode, SessionReadPreview};
 use tterm_core::events::tunnel::{TunnelState, TunnelStatus, TunnelTraffic};
-use tterm_core::mcp::{McpAccessLevel, TOOL_CANCEL_JOB, TOOL_GET_JOB, TOOL_START_JOB, ToolClass};
+use tterm_core::mcp::{
+    McpAccessLevel, TOOL_CANCEL_JOB, TOOL_GET_JOB, TOOL_START_JOB, TemporaryGrant, ToolClass,
+};
 use tterm_core::mcp_sftp::{
     McpSftpEntry, McpSftpEntryKind, SftpListOutcome, SftpReadOutcome, SftpStatOutcome,
 };
@@ -1345,4 +1347,124 @@ fn hidden_host_stays_unavailable_even_with_recent_connection() {
         get_host_result(&catalog, &connection, "secret").unwrap_err(),
         unavailable_host_message("secret")
     );
+}
+
+fn remote_call(tool_name: &str, tool_class: ToolClass, host_id: Option<&str>) -> ToolCallContext {
+    let mut context = call(tool_name, tool_class, host_id);
+    context.connection.is_remote = true;
+    context
+}
+
+#[test]
+fn remote_connections_hide_protected_hosts_and_cap_visible_access() {
+    let mut catalog = catalog(true);
+    catalog.settings.access_ceiling = McpAccessLevel::FullyTrusted;
+    catalog
+        .grants
+        .hosts
+        .insert("host-1".to_string(), McpAccessLevel::FullyTrusted);
+    catalog.grants.protected_hosts.push("host-1".to_string());
+    catalog
+        .grants
+        .hosts
+        .insert("host-2".to_string(), McpAccessLevel::Trusted);
+    let remote = ConnectionInfo {
+        is_remote: true,
+        ..ConnectionInfo::default()
+    };
+
+    let local_hosts = visible_hosts(&catalog, &ConnectionInfo::default());
+    assert!(local_hosts.iter().any(|host| host.id == "host-1"));
+    assert!(local_hosts.iter().any(|host| host.id == "host-2"));
+
+    let remote_hosts = visible_hosts(&catalog, &remote);
+    assert!(
+        remote_hosts.iter().all(|host| host.id != "host-1"),
+        "protected hosts must stay hidden from remote clients"
+    );
+    let host_2 = remote_hosts
+        .iter()
+        .find(|host| host.id == "host-2")
+        .expect("unprotected host stays visible");
+    assert_eq!(host_2.access, McpAccessLevel::Confirm);
+    assert!(
+        host_2
+            .allowed_tools
+            .iter()
+            .all(|tool| tool != "send_to_session"),
+        "session write must not be offered to remote clients"
+    );
+
+    for level in [McpAccessLevel::Trusted, McpAccessLevel::FullyTrusted] {
+        catalog.grants.hosts.insert("host-2".to_string(), level);
+        let remote_hosts = visible_hosts(&catalog, &remote);
+        let host_2 = remote_hosts
+            .iter()
+            .find(|host| host.id == "host-2")
+            .expect("unprotected host stays visible");
+        assert_eq!(
+            host_2.access,
+            McpAccessLevel::Confirm,
+            "{level:?} must be capped to Confirm for remote clients"
+        );
+    }
+}
+
+#[test]
+fn remote_calls_deny_protected_hosts_and_session_write_and_never_offer_temporary_grants() {
+    let mut catalog = catalog(true);
+    catalog.settings.access_ceiling = McpAccessLevel::FullyTrusted;
+    catalog
+        .grants
+        .hosts
+        .insert("host-1".to_string(), McpAccessLevel::FullyTrusted);
+    catalog.grants.protected_hosts.push("host-1".to_string());
+    catalog
+        .grants
+        .hosts
+        .insert("host-2".to_string(), McpAccessLevel::Trusted);
+
+    match authorize_call(
+        &catalog,
+        &remote_call("run_command", ToolClass::Exec, Some("host-1")),
+        &[],
+        1,
+    ) {
+        CallAuthorization::Deny(reason) => {
+            assert!(reason.contains("Protected"), "{reason}");
+        }
+        other => panic!("protected host must be denied for remote clients, got {other:?}"),
+    }
+
+    let grant = TemporaryGrant::new("host-2", ToolClass::Exec, 1, 600).expect("grant");
+    for level in [McpAccessLevel::Trusted, McpAccessLevel::FullyTrusted] {
+        catalog.grants.hosts.insert("host-2".to_string(), level);
+        match authorize_call(
+            &catalog,
+            &remote_call("run_command", ToolClass::Exec, Some("host-2")),
+            std::slice::from_ref(&grant),
+            2,
+        ) {
+            CallAuthorization::Confirm(spec) => {
+                assert_eq!(spec.tool_class, ToolClass::Exec);
+                assert!(
+                    !spec.temporary_grant_eligible,
+                    "{level:?} remote confirmation must not offer a temporary grant"
+                );
+            }
+            other => panic!("remote {level:?} must require confirmation, got {other:?}"),
+        }
+    }
+
+    match authorize_call(
+        &catalog,
+        &remote_call("send_to_session", ToolClass::SessionWrite, Some("host-2")),
+        &[],
+        1,
+    ) {
+        CallAuthorization::Deny(reason) => {
+            assert!(reason.contains("Session write"), "{reason}");
+        }
+        other => panic!("session write must be denied for remote clients, got {other:?}"),
+    }
 }

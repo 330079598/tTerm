@@ -11,19 +11,20 @@ use std::sync::Arc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, ClipboardItem, Context, Entity, PathPromptOptions, Window};
 use tterm_core::config::mcp_file::{
-    McpGrants, McpSettings, load_mcp_grants_in, load_mcp_settings_in, save_mcp_grants_in,
-    save_mcp_settings_in,
+    DEFAULT_REMOTE_PORT, McpGrants, McpSettings, load_mcp_grants_in, load_mcp_settings_in,
+    save_mcp_grants_in, save_mcp_settings_in,
 };
 use tterm_core::i18n::keys;
 use tterm_core::mcp::McpAccessLevel;
+use tterm_core::mcp::remote_token::{load_remote_token_in, mask_token_preview};
 use tterm_core::profiles::launch::load_mcp_host_records;
 use tterm_core::profiles::types::ProfileGroup;
 use tterm_platform::native::run_blocking;
 
-use crate::mcp::endpoint_host::McpEndpointHost;
+use crate::mcp::endpoint_host::{McpEndpointHost, RemoteEndpointStatus};
 
 use super::McpSetting;
-use super::state::{PolicyToggle, TimeoutInput};
+use super::state::{PolicyToggle, RemotePortInput, TimeoutInput};
 
 /// The accepted approval timeout range, in seconds.
 pub(crate) const APPROVAL_TIMEOUT_MIN: u32 = 1;
@@ -213,8 +214,14 @@ impl McpSetting {
                 let grants = load_mcp_grants_in(&config_dir)?;
                 let hosts = load_mcp_host_records()?;
                 let groups = tterm_core::db::read(tterm_core::profiles::groups::list_groups)?;
-                Ok::<(McpSettings, McpGrants, _, Vec<ProfileGroup>), String>((
-                    settings, grants, hosts, groups,
+                let token_preview =
+                    load_remote_token_in(&config_dir)?.map(|token| mask_token_preview(&token));
+                Ok::<(McpSettings, McpGrants, _, Vec<ProfileGroup>, Option<String>), String>((
+                    settings,
+                    grants,
+                    hosts,
+                    groups,
+                    token_preview,
                 ))
             })
             .await;
@@ -224,11 +231,12 @@ impl McpSetting {
                 }
                 this.state.loaded = true;
                 match result {
-                    Ok((settings, grants, hosts, groups)) => {
+                    Ok((settings, grants, hosts, groups, token_preview)) => {
                         this.state.settings = Some(settings);
                         this.state.grants = grants;
                         this.state.hosts = hosts;
                         this.state.groups = groups;
+                        this.state.remote_token_preview = token_preview;
                         this.state.load_error = None;
                     }
                     Err(error) => this.state.load_error = Some(error),
@@ -248,6 +256,7 @@ impl McpSetting {
                 self.state.last_start_error = host.last_start_error();
                 self.state.clients = host.clients();
                 self.state.activity = Some(host.activity_snapshot());
+                self.state.remote_status = host.remote_status();
             }
             None => {
                 self.state.endpoint_available = false;
@@ -255,6 +264,7 @@ impl McpSetting {
                 self.state.last_start_error = None;
                 self.state.clients.clear();
                 self.state.activity = None;
+                self.state.remote_status = RemoteEndpointStatus::default();
             }
         }
     }
@@ -638,6 +648,68 @@ impl McpSetting {
 fn write_timeout_text(
     input: &Entity<InputState>,
     value: u32,
+    window: &mut Window,
+    cx: &mut Context<McpSetting>,
+) {
+    input.update(cx, |state, cx| {
+        state.set_value(value.to_string(), window, cx);
+    });
+}
+
+impl McpSetting {
+    /// Creates the remote port field and subscribes to its commits.
+    pub(super) fn ensure_remote_port_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.remote_port.is_some() {
+            return;
+        }
+        let saved = self
+            .state
+            .settings
+            .as_ref()
+            .map_or(DEFAULT_REMOTE_PORT, |settings| settings.remote_access.port);
+        let input = cx.new(|cx| InputState::new(window, cx));
+        write_remote_port_text(&input, saved, window, cx);
+        let subscription =
+            cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.apply_remote_port(cx);
+                }
+            });
+        self.input_events.push(subscription);
+        self.remote_port = Some(RemotePortInput {
+            input,
+            synced: saved,
+        });
+    }
+
+    /// Keeps the remote port field showing the saved value.
+    pub(super) fn sync_remote_port_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.saving {
+            return;
+        }
+        let Some(saved) = self
+            .state
+            .settings
+            .as_ref()
+            .map(|settings| settings.remote_access.port)
+        else {
+            return;
+        };
+        let Some(remote) = self.remote_port.as_mut() else {
+            return;
+        };
+        if remote.synced == saved {
+            return;
+        }
+        remote.synced = saved;
+        let input = remote.input.clone();
+        write_remote_port_text(&input, saved, window, cx);
+    }
+}
+
+fn write_remote_port_text(
+    input: &Entity<InputState>,
+    value: u16,
     window: &mut Window,
     cx: &mut Context<McpSetting>,
 ) {

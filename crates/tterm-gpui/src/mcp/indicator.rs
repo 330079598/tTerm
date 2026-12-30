@@ -188,12 +188,31 @@ pub(crate) fn hover_text(locale: &Locale, snapshot: &McpActivitySnapshot) -> Opt
     ))
 }
 
-/// The display label of each connected client.
+/// The display label of each connected client, marking remote clients and
+/// their peer address when present.
 pub(crate) fn client_labels(locale: &Locale, snapshot: &McpActivitySnapshot) -> Vec<String> {
+    let remote_badge = translate(locale, keys::mcp::REMOTE_CLIENT_BADGE);
     snapshot
         .clients
         .iter()
-        .map(|client| client_name(locale, client.client_name.as_deref()))
+        .map(|client| {
+            let name = client_name(locale, client.client_name.as_deref());
+            if !client.is_remote {
+                return name;
+            }
+            match client
+                .remote_addr
+                .as_deref()
+                .map(str::trim)
+                .filter(|addr| !addr.is_empty())
+            {
+                Some(addr) => format!(
+                    "{name} · {remote_badge} ({})",
+                    safe_display(Some(addr), addr)
+                ),
+                None => format!("{name} · {remote_badge}"),
+            }
+        })
         .collect()
 }
 

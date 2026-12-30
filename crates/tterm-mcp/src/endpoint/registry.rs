@@ -29,6 +29,10 @@ pub struct ConnectedClient {
     pub connected_at: u64,
     /// How many `tools/call` requests the endpoint accepted for this client.
     pub call_count: u64,
+    /// Whether the client reached the endpoint over the remote HTTP listener.
+    pub is_remote: bool,
+    /// The network peer address of a remote client, for display only.
+    pub remote_addr: Option<String>,
 }
 
 struct ClientEntry {
@@ -59,6 +63,8 @@ impl ClientRegistry {
             parent_pid: info.parent_pid,
             connected_at: unix_now_secs(),
             call_count: 0,
+            is_remote: info.is_remote,
+            remote_addr: info.remote_addr.clone(),
         };
         lock(&self.inner).insert(info.connection_id.clone(), ClientEntry { client, close });
     }

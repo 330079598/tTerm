@@ -11,6 +11,7 @@ pub mod host_view;
 pub mod local_paths;
 pub mod policy;
 pub mod redact;
+pub mod remote_token;
 pub mod setup;
 #[cfg(test)]
 mod tests;
@@ -536,6 +537,8 @@ pub struct PolicyInput {
     pub host_id: Option<String>,
     /// The normalized or stored group path of the host, used by group narrowing.
     pub host_group_path: Option<String>,
+    /// Whether the call arrived over a remote (non-local) MCP connection.
+    pub is_remote: bool,
     /// The host's own grant and production guard.
     pub host_grant: HostGrant,
     /// The class of the tool being called.
@@ -560,6 +563,7 @@ impl Default for PolicyInput {
             enabled: false,
             host_id: None,
             host_group_path: None,
+            is_remote: false,
             host_grant: HostGrant::default(),
             tool_class: ToolClass::default(),
             tool_name: None,

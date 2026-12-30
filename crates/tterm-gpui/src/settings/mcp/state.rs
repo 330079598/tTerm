@@ -11,6 +11,8 @@ use tterm_core::profiles::types::ProfileGroup;
 use tterm_mcp::endpoint::activity::McpActivitySnapshot;
 use tterm_mcp::endpoint::registry::ConnectedClient;
 
+use crate::mcp::endpoint_host::RemoteEndpointStatus;
+
 /// Every access level in permission order.
 pub(crate) const ACCESS_LEVELS: [McpAccessLevel; 5] = [
     McpAccessLevel::Hidden,
@@ -61,6 +63,12 @@ pub(crate) struct AuditInputs {
     pub(crate) retention_synced: u32,
 }
 
+/// The remote-access port field and the saved port it last showed.
+pub(crate) struct RemotePortInput {
+    pub(crate) input: Entity<InputState>,
+    pub(crate) synced: u16,
+}
+
 /// Everything the MCP page shows, without client handles so tests can read it.
 #[derive(Default)]
 pub(crate) struct McpSettingState {
@@ -100,4 +108,13 @@ pub(crate) struct McpSettingState {
     pub(crate) audit_load_error: Option<String>,
     pub(crate) audit_clear_error: Option<String>,
     pub(crate) audit_export_error: Option<String>,
+    /// The remote-access listener's live state.
+    pub(crate) remote_status: RemoteEndpointStatus,
+    /// Masked preview of the remote bearer token, never the full value.
+    pub(crate) remote_token_preview: Option<String>,
+    pub(crate) remote_token_copied: bool,
+    pub(crate) remote_port_error: Option<String>,
+    pub(crate) remote_error: Option<String>,
+    /// The first-enable remote risk confirmation is waiting for the user.
+    pub(crate) confirming_remote_risk: bool,
 }

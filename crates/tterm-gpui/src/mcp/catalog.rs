@@ -97,6 +97,7 @@ fn view_options(catalog: &Catalog, connection: &ConnectionInfo) -> HostViewOptio
         global_ceiling: catalog.settings.access_ceiling,
         client_narrowing: connection.narrowing.clone().unwrap_or_default(),
         expose_addresses: catalog.settings.expose_addresses,
+        is_remote: connection.is_remote,
     }
 }
 

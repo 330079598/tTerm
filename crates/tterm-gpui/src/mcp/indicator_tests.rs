@@ -19,6 +19,8 @@ fn client(name: Option<&str>) -> ActivityClient {
         parent_name: None,
         connected_at: 100,
         call_count: 1,
+        is_remote: false,
+        remote_addr: None,
     }
 }
 

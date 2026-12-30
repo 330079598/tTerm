@@ -223,6 +223,16 @@ An agent running on a remote SSH host still cannot reach this computer's MCP end
 
 Output bodies are not stored by default; the log keeps the output's byte length and SHA-256 hash instead. For `start_job`, the audit log records the command text and never stores standard input or job output bodies by default. For `run_snippet`, the audit log records the rendered command text and only the names of the variables supplied, never a separate variable payload. For `send_to_session`, the audit log keeps the text's byte length and SHA-256 hash, not the text itself. Audit records stay on this computer and are not included in backup or sync. `mcp.json` and `mcp-grants.json` are local policy files too and are not included in backup or sync; this includes the snippet marks in `mcp.json`.
 
+## Remote access (SSH tunnel)
+
+Remote access is **off by default**. If you want an agent on another computer to reach this machine's tTerm over an SSH port forward, turn on **Enable loopback HTTP endpoint** under **Remote access (SSH tunnel)** in **Settings → AI access (MCP)** (first enable asks for risk confirmation):
+
+- tTerm binds **only `127.0.0.1:<port>`** (default `3847`, configurable `1024–65535`) and serves MCP Streamable HTTP at `http://127.0.0.1:<port>/mcp`. It never binds a LAN or public interface in this mode.
+- Every request must carry `Authorization: Bearer <token>` using the separate local token in `mcp-remote.token` (copyable and rotatable from the settings page, never synced or backed up). Non-loopback `Host` headers and cross-origin browser `Origin` headers are rejected.
+- Forward the port from the other machine with `ssh -L 3847:127.0.0.1:3847 user@this-host` and point that machine's MCP client at `http://127.0.0.1:3847/mcp` with the Bearer token.
+- Remote connections always have stricter hard limits: effective access is capped at **Confirm** (no temporary approvals), **Protected (production)** hosts are hidden and denied, `send_to_session` and privilege elevation are disabled, and every approval dialog still appears on **this computer**.
+- Turning off the master switch or clicking **Disconnect all** immediately stops the loopback HTTP listener and turns remote access off.
+
 ## Not included in this version
 
-Remote access and MCP sudo elevation are not part of this version.
+Direct LAN HTTPS remote access and MCP sudo elevation are not part of this version.

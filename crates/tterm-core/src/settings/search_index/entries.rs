@@ -603,6 +603,10 @@ pub(super) const MCP: &[SettingsSearchEntry] = &[
         title: "mcp.settings.auditTitle",
         description: Some("mcp.settings.auditDescription"),
     },
+    SettingsSearchEntry {
+        title: "mcp.settings.remoteTitle",
+        description: Some("mcp.settings.remoteDescription"),
+    },
 ];
 
 /// The searchable settings of the `general` page, in display order.
