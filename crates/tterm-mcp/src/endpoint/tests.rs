@@ -825,6 +825,73 @@ async fn stopping_the_endpoint_cancels_in_flight_calls_and_disconnects_clients()
     assert_eq!(fake.cancelled_run_commands(), 1);
     assert!(server.clients().is_empty());
     assert!(server.activity_snapshot(true).active_calls.is_empty());
+    // Stop broadcasts a final shutdown log notification before closing.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, client.recv_line()).await {
+            Ok(Ok(line)) => {
+                let message: Value = serde_json::from_str(&line).expect("valid notification JSON");
+                assert_eq!(message["method"], "notifications/message");
+            }
+            Ok(Err(_)) => break,
+            Err(_) => panic!("client connection did not close after endpoint stop"),
+        }
+    }
+    cleanup(&dir);
+}
+
+#[tokio::test]
+async fn notify_tools_changed_broadcasts_to_connected_clients() {
+    let dir = test_dir("notify-tools");
+    let identifier = identifier("notify-tools");
+    let fake = basic_fake();
+    let server = start_server(&identifier, &dir, &fake, McpLimits::default());
+    let mut client = TestClient::connect(&dir, &identifier).await;
+    client.send_value(&hello_for(&client.token)).await;
+    client
+        .send_value(&json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
+        .await;
+    assert_eq!(client.recv().await["id"], 1);
+    assert!(
+        wait_until(|| server.clients().len() == 1, Duration::from_secs(2)).await,
+        "the client did not register"
+    );
+    server.notify_tools_changed();
+    let notification = client.recv().await;
+    assert_eq!(notification["jsonrpc"], "2.0");
+    assert_eq!(notification["method"], "notifications/tools/list_changed");
+    assert_eq!(notification["params"], json!({}));
+    drop(server);
+    cleanup(&dir);
+}
+
+#[tokio::test]
+async fn stop_broadcasts_shutdown_log_before_closing_clients() {
+    let dir = test_dir("stop-log");
+    let identifier = identifier("stop-log");
+    let fake = basic_fake();
+    let mut server = start_server(&identifier, &dir, &fake, McpLimits::default());
+    let mut client = TestClient::connect(&dir, &identifier).await;
+    client.send_value(&hello_for(&client.token)).await;
+    client
+        .send_value(&json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
+        .await;
+    assert_eq!(client.recv().await["id"], 1);
+    assert!(
+        wait_until(|| server.clients().len() == 1, Duration::from_secs(2)).await,
+        "the client did not register"
+    );
+    server.stop();
+    let log = client.recv().await;
+    assert_eq!(log["method"], "notifications/message");
+    assert_eq!(log["params"]["level"], "warning");
+    assert!(
+        log["params"]["data"]
+            .as_str()
+            .is_some_and(|text| text.contains("shutting down")),
+        "unexpected shutdown log: {log}"
+    );
     assert!(client.expect_closed(Duration::from_secs(2)).await);
     cleanup(&dir);
 }

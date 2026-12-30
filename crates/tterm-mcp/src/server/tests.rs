@@ -1,13 +1,20 @@
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::mpsc;
 use tterm_core::config::mcp_file::McpLimits;
 use tterm_core::mcp::{ALL_TOOL_NAMES, CapabilityToggles, McpAccessLevel, UI_HANDOFF_TOOL_NAMES};
 
-use crate::backend::Authorization;
 use crate::backend::fake::FakeBackend;
 use crate::backend::fake::support::{test_host, wait_until};
+use crate::backend::{Authorization, ConnectionInfo, McpBackend};
 use crate::protocol::PROTOCOL_VERSION_MODERN;
+use crate::protocol::jsonrpc;
 use crate::test_support::{TestConnection, call_request, initialize_request, modern_meta};
+use crate::tools::sessions::{ReadSessionMode, SessionSummary, SessionText};
+
+use super::connection::{LogLevel, SharedConnection};
+use super::dispatch;
 
 fn basic_fake() -> FakeBackend {
     let fake = FakeBackend::new();
@@ -736,7 +743,7 @@ async fn legacy_initialize_and_modern_discover_declare_resources_and_prompts() {
     let init = conn.recv().await;
     let legacy = &init["result"]["capabilities"];
     assert_eq!(legacy["tools"]["listChanged"], true);
-    assert_eq!(legacy["resources"]["subscribe"], false);
+    assert_eq!(legacy["resources"]["subscribe"], true);
     assert_eq!(legacy["resources"]["listChanged"], false);
     assert_eq!(legacy["prompts"]["listChanged"], false);
     assert!(legacy["logging"].is_object());
@@ -753,7 +760,7 @@ async fn legacy_initialize_and_modern_discover_declare_resources_and_prompts() {
     let discover = conn.recv().await;
     let modern = &discover["result"]["capabilities"];
     assert_eq!(modern["tools"]["listChanged"], true);
-    assert_eq!(modern["resources"]["subscribe"], false);
+    assert_eq!(modern["resources"]["subscribe"], true);
     assert_eq!(modern["resources"]["listChanged"], false);
     assert_eq!(modern["prompts"]["listChanged"], false);
     assert!(modern["logging"].is_object());
@@ -890,5 +897,139 @@ async fn resources_read_errors_are_reported_without_result_type() {
     .await;
     let missing = conn.recv().await;
     assert_eq!(missing["error"]["code"], -32602);
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn logging_set_level_rejects_invalid_levels_and_filters_logs() {
+    let fake = basic_fake();
+    let backend: Arc<dyn McpBackend> = Arc::new(fake);
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let shared = Arc::new(SharedConnection::new_with_info(
+        backend,
+        McpLimits::default(),
+        sender,
+        ConnectionInfo::default(),
+        None,
+        None,
+    ));
+    shared.set_legacy_connection("2025-06-18", None, None);
+    let mut tasks = tokio::task::JoinSet::new();
+    let invalid = jsonrpc::parse_message_value(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "logging/setLevel",
+        "params": { "level": "verbose" }
+    }))
+    .expect("valid request");
+    dispatch::handle_message(&shared, invalid, &mut tasks);
+    let rejected = receiver.recv().await.expect("error response");
+    assert_eq!(rejected["id"], 1);
+    assert_eq!(rejected["error"]["code"], -32602);
+
+    let accepted = jsonrpc::parse_message_value(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "logging/setLevel",
+        "params": { "level": "warning" }
+    }))
+    .expect("valid request");
+    dispatch::handle_message(&shared, accepted, &mut tasks);
+    let response = receiver.recv().await.expect("success response");
+    assert_eq!(response["id"], 2);
+    assert_eq!(response["result"], json!({}));
+
+    shared.send_log(LogLevel::Info, "tterm", "filtered");
+    assert!(receiver.try_recv().is_err(), "info must be filtered");
+    shared.send_log(LogLevel::Warning, "tterm", "visible");
+    let notification = receiver.recv().await.expect("log notification");
+    assert_eq!(notification["method"], "notifications/message");
+    assert_eq!(notification["params"]["level"], "warning");
+    assert_eq!(notification["params"]["logger"], "tterm");
+    assert_eq!(notification["params"]["data"], "visible");
+}
+
+#[tokio::test]
+async fn resources_subscribe_checks_approval_and_notifies_until_unsubscribed() {
+    let fake = basic_fake();
+    fake.set_sessions(vec![SessionSummary {
+        id: "tab-1".to_string(),
+        title: "shell".to_string(),
+        kind: "ssh".to_string(),
+        host_id: Some("host-1".to_string()),
+        ..SessionSummary::default()
+    }]);
+    let screen = |text: &str| SessionText {
+        session_id: "tab-1".to_string(),
+        mode: ReadSessionMode::Screen,
+        fell_back_to_screen: false,
+        text: text.to_string(),
+    };
+    fake.set_session_text(screen("line-1"));
+    fake.set_authorization(Authorization::Deny(
+        "The user denied this session read.".to_string(),
+    ));
+    let mut conn = TestConnection::start(fake.clone(), McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    let uri = "tterm://sessions/tab-1/screen";
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "resources/subscribe",
+        "params": { "uri": uri }
+    }))
+    .await;
+    let denied = conn.recv().await;
+    assert_eq!(denied["id"], 2);
+    assert_eq!(denied["error"]["code"], -32000);
+    fake.set_session_text(screen("line-2"));
+    assert!(
+        conn.try_recv(Duration::from_millis(700)).await.is_none(),
+        "a denied subscribe must not poll"
+    );
+
+    fake.set_session_text(screen("line-1"));
+    fake.set_authorization(Authorization::Allow { approved: true });
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "resources/subscribe",
+        "params": { "uri": uri }
+    }))
+    .await;
+    let subscribed = conn.recv().await;
+    assert_eq!(subscribed["id"], 3);
+    assert_eq!(subscribed["result"], json!({}));
+    fake.set_session_text(screen("line-3"));
+    let updated = conn.recv().await;
+    assert_eq!(updated["method"], "notifications/resources/updated");
+    assert_eq!(updated["params"]["uri"], uri);
+
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "resources/unsubscribe",
+        "params": { "uri": uri }
+    }))
+    .await;
+    let unsubscribed = conn.recv().await;
+    assert_eq!(unsubscribed["id"], 4);
+    assert_eq!(unsubscribed["result"], json!({}));
+    fake.set_session_text(screen("line-4"));
+    assert!(
+        conn.try_recv(Duration::from_millis(700)).await.is_none(),
+        "unsubscribed sessions must not notify"
+    );
+
+    conn.send(json!({
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "resources/subscribe",
+        "params": { "uri": "tterm://hosts" }
+    }))
+    .await;
+    let unsupported = conn.recv().await;
+    assert_eq!(unsupported["id"], 5);
+    assert_eq!(unsupported["error"]["code"], -32602);
     conn.finish().await.expect("server finishes cleanly");
 }

@@ -13,9 +13,15 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::profiles::group_service::{list_profile_groups, move_profiles_to_group};
 use tterm_core::profiles::groups::group_paths;
 use tterm_core::profiles::types::ProfileGroup;
+use tterm_platform::native::run_blocking;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::scrollbar::ScrollContainer;
+use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
+
+use crate::settings::mcp::group_notice::{
+    format_inherited_group_notice, inherited_group_notice_in,
+};
 
 use super::SavedConnectionsUi;
 
@@ -297,7 +303,7 @@ impl SavedConnectionsUi {
         {
             self.move_selection.last_move_request = Some((ids.clone(), group_id.clone()));
             if let Some(result) = self.move_selection.injected_move.clone() {
-                self.finish_move(generation, result, window, cx);
+                self.finish_move(generation, result, group_id, window, cx);
                 return;
             }
         }
@@ -311,7 +317,7 @@ impl SavedConnectionsUi {
             };
             let _ = cx.update(|window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.finish_move(generation, result, window, cx);
+                    this.finish_move(generation, result, group_id, window, cx);
                 });
             });
         })
@@ -322,6 +328,7 @@ impl SavedConnectionsUi {
         &mut self,
         generation: u64,
         result: Result<(), String>,
+        group_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -341,6 +348,12 @@ impl SavedConnectionsUi {
         }
         match result {
             Ok(()) => {
+                let groups = self
+                    .move_selection
+                    .picker
+                    .as_ref()
+                    .map(|picker| picker.groups.clone())
+                    .unwrap_or_default();
                 self.move_selection.checked.clear();
                 self.move_selection.picker = None;
                 self.notice = Some(moved);
@@ -348,12 +361,48 @@ impl SavedConnectionsUi {
                 self.loading = true;
                 cx.notify();
                 self.load(window, cx);
+                if let Some(group_id) = group_id {
+                    self.announce_inherited_group_mcp(group_id, groups, cx);
+                }
             }
             Err(error) => {
                 eprintln!("tterm-gpui: failed to move saved SSH connections: {error}");
                 cx.notify();
             }
         }
+    }
+
+    /// Shows a light toast when a host moved into a group inherits MCP access.
+    pub(super) fn announce_inherited_group_mcp(
+        &mut self,
+        group_id: String,
+        groups: Vec<ProfileGroup>,
+        cx: &mut Context<Self>,
+    ) {
+        let config_dir = self.services.shared.paths.config_dir.clone();
+        cx.spawn(async move |this, cx| {
+            let notice = run_blocking(move || {
+                Ok::<_, String>(inherited_group_notice_in(&config_dir, &group_id, &groups))
+            })
+            .await
+            .ok()
+            .flatten();
+            let Some((group_name, level)) = notice else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let message = {
+                    let locale = this.locale.read(cx);
+                    format_inherited_group_notice(locale, &group_name, level)
+                };
+                if let Some(workspace) = this.workspace.upgrade() {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.push_toast(ToastVariant::Default, message, None, cx);
+                    });
+                }
+            });
+        })
+        .detach();
     }
 
     /// The target list shown under the search controls while one is open.

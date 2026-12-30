@@ -218,7 +218,7 @@ pub fn legacy_initialize_result(protocol_version: &str) -> Value {
         "protocolVersion": protocol_version,
         "capabilities": {
             "tools": { "listChanged": true },
-            "resources": { "subscribe": false, "listChanged": false },
+            "resources": { "subscribe": true, "listChanged": false },
             "prompts": { "listChanged": false },
             "logging": {},
         },
@@ -245,7 +245,7 @@ pub fn discover_result() -> Value {
         "supportedVersions": SUPPORTED_VERSIONS,
         "capabilities": {
             "tools": { "listChanged": true },
-            "resources": { "subscribe": false, "listChanged": false },
+            "resources": { "subscribe": true, "listChanged": false },
             "prompts": { "listChanged": false },
             "logging": {},
         },
@@ -271,6 +271,16 @@ pub fn tools_list_result(era: Era, tools: Vec<Value>) -> Value {
         }),
         Era::Unknown | Era::Legacy => json!({ "tools": tools }),
     }
+}
+
+/// Builds the params for a `notifications/message` log notification.
+pub fn log_notification_params(level: &str, logger: &str, message: &str) -> Value {
+    json!({ "level": level, "logger": logger, "data": message })
+}
+
+/// Builds the params for a `notifications/resources/updated` notification.
+pub fn resource_updated_params(uri: &str) -> Value {
+    json!({ "uri": uri })
 }
 
 /// Builds the `resources/list` result for the selected era.

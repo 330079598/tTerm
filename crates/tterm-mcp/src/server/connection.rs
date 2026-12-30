@@ -6,14 +6,66 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Semaphore, mpsc, watch};
 use tterm_core::config::mcp_file::McpLimits;
 
 use crate::backend::{CancelToken, ConnectionInfo, McpBackend, ProgressReporter};
 use crate::endpoint::activity::McpActivity;
 use crate::endpoint::registry::ClientRegistry;
 use crate::protocol::jsonrpc::{self, RequestId};
-use crate::protocol::messages::Era;
+use crate::protocol::messages::{self, Era};
+
+/// RFC 5424 severity levels accepted by `logging/setLevel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LogLevel {
+    /// Detailed debugging information.
+    Debug,
+    /// Normal informational messages.
+    Info,
+    /// Normal but significant conditions.
+    Notice,
+    /// Warning conditions.
+    Warning,
+    /// Error conditions.
+    Error,
+    /// Critical conditions.
+    Critical,
+    /// Action must be taken immediately.
+    Alert,
+    /// System is unusable.
+    Emergency,
+}
+
+impl LogLevel {
+    /// Parses a lowercase RFC 5424 level name.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "debug" => Some(Self::Debug),
+            "info" => Some(Self::Info),
+            "notice" => Some(Self::Notice),
+            "warning" => Some(Self::Warning),
+            "error" => Some(Self::Error),
+            "critical" => Some(Self::Critical),
+            "alert" => Some(Self::Alert),
+            "emergency" => Some(Self::Emergency),
+            _ => None,
+        }
+    }
+
+    /// Returns the lowercase RFC 5424 name of this level.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Notice => "notice",
+            Self::Warning => "warning",
+            Self::Error => "error",
+            Self::Critical => "critical",
+            Self::Alert => "alert",
+            Self::Emergency => "emergency",
+        }
+    }
+}
 
 /// One line read from the input stream.
 pub(crate) enum ReadLineOutcome {
@@ -35,6 +87,9 @@ pub(crate) struct SharedConnection {
     pub(crate) activity: Option<Arc<McpActivity>>,
     legacy_initialized: AtomicBool,
     cancels: Mutex<HashMap<RequestId, CancelToken>>,
+    subscriptions: Mutex<HashMap<String, watch::Sender<bool>>>,
+    min_log_level: Mutex<LogLevel>,
+    closed: AtomicBool,
     tool_list: Mutex<Option<Vec<String>>>,
     rate: Mutex<RateLimiter>,
     pub(crate) call_permits: Arc<Semaphore>,
@@ -60,6 +115,9 @@ impl SharedConnection {
             activity,
             legacy_initialized: AtomicBool::new(false),
             cancels: Mutex::new(HashMap::new()),
+            subscriptions: Mutex::new(HashMap::new()),
+            min_log_level: Mutex::new(LogLevel::Info),
+            closed: AtomicBool::new(false),
             tool_list: Mutex::new(None),
             rate: Mutex::new(RateLimiter::default()),
             call_permits: Arc::new(Semaphore::new(max_concurrent)),
@@ -69,6 +127,68 @@ impl SharedConnection {
     /// Queues one outbound JSON-RPC message for the writer task.
     pub(crate) fn send(&self, message: Value) {
         let _ = self.outbound.send(message);
+    }
+
+    /// Records the minimum severity accepted by `logging/setLevel`.
+    pub(crate) fn set_log_level(&self, level: LogLevel) {
+        *lock(&self.min_log_level) = level;
+    }
+
+    /// Sends a `notifications/message` when the level passes the threshold.
+    pub(crate) fn send_log(&self, level: LogLevel, logger: &str, message: &str) {
+        if level < *lock(&self.min_log_level) {
+            return;
+        }
+        self.send(jsonrpc::notification_message(
+            "notifications/message",
+            messages::log_notification_params(level.as_str(), logger, message),
+        ));
+    }
+
+    /// Stores a session subscription and stops any previous one for the URI.
+    pub(crate) fn register_subscription(&self, uri: String, stop: watch::Sender<bool>) {
+        if self.closed.load(Ordering::SeqCst) {
+            stop.send_replace(true);
+            return;
+        }
+        let previous = lock(&self.subscriptions).insert(uri, stop);
+        if let Some(previous) = previous {
+            previous.send_replace(true);
+        }
+    }
+
+    /// Removes one subscription and stops its polling task.
+    pub(crate) fn unsubscribe(&self, uri: &str) -> bool {
+        let removed = lock(&self.subscriptions).remove(uri);
+        match removed {
+            Some(stop) => {
+                stop.send_replace(true);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Removes a subscription only when it is still the task's own entry.
+    pub(crate) fn unsubscribe_current(&self, uri: &str, stop: &watch::Sender<bool>) -> bool {
+        let removed = {
+            let mut subscriptions = lock(&self.subscriptions);
+            let current = subscriptions
+                .get(uri)
+                .is_some_and(|entry| entry.same_channel(stop));
+            if current {
+                subscriptions.remove(uri)
+            } else {
+                None
+            }
+        };
+        match removed {
+            Some(removed) => {
+                removed.send_replace(true);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Returns a snapshot of the connection metadata.
@@ -172,11 +292,19 @@ impl SharedConnection {
         }
     }
 
-    /// Cancels every in-flight call when the connection closes.
+    /// Cancels every in-flight call and subscription when the connection closes.
     pub(crate) fn cancel_all(&self) {
+        self.closed.store(true, Ordering::SeqCst);
         let tokens: Vec<CancelToken> = lock(&self.cancels).values().cloned().collect();
         for token in tokens {
             token.cancel();
+        }
+        let subscriptions: Vec<watch::Sender<bool>> = lock(&self.subscriptions)
+            .drain()
+            .map(|(_, stop)| stop)
+            .collect();
+        for stop in subscriptions {
+            stop.send_replace(true);
         }
     }
 

@@ -85,6 +85,23 @@ pub async fn read_resource(
     }
 }
 
+/// Parses params for a subscribable live session screen resource.
+///
+/// Only `tterm://sessions/{id}/screen` can be subscribed to; other
+/// known resource URIs are rejected as invalid params and unknown URIs keep
+/// the `-32002` not-found code.
+pub fn parse_subscribable_session_uri(
+    params: Option<&Value>,
+) -> Result<(String, String), RpcError> {
+    let uri = parse_uri_param(params)?;
+    match ResourceTarget::parse(&uri)? {
+        ResourceTarget::SessionScreen(session_id) => Ok((uri, session_id)),
+        _ => Err(RpcError::invalid_params(
+            "Resource subscriptions are only supported for tterm://sessions/{id}/screen.",
+        )),
+    }
+}
+
 enum ResourceTarget {
     Hosts,
     Snippets,

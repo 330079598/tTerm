@@ -268,7 +268,9 @@ tTerm also exposes read-only MCP **resources**, **resource templates**, and **pr
 | `tterm://hosts/{id}/metrics` | `application/json` | One-shot CPU, memory, disk, network, load and uptime snapshot for a granted host. |
 | `tterm://sessions/{id}/screen` | `text/plain` | Plain-text visible screen snapshot from a visible terminal tab. |
 
-Every `resources/read` call goes through the exact same authorization, approval dialog, hidden-host isolation, redaction and audit pipeline as the corresponding tool (`list_hosts`, `list_snippets`, `host_metrics` and `read_session`). Real-time resource subscriptions are not enabled (`subscribe: false`).
+Every `resources/read` call goes through the exact same authorization, approval dialog, hidden-host isolation, redaction and audit pipeline as the corresponding tool (`list_hosts`, `list_snippets`, `host_metrics` and `read_session`). Clients can also subscribe to `tterm://sessions/{id}/screen` via `resources/subscribe` (and `resources/unsubscribe`): subscribing still requires `read_session` approval first, then emits `notifications/resources/updated` whenever that tab's visible screen changes.
+
+Connected clients also receive `notifications/tools/list_changed` immediately when MCP settings or grants change, `notifications/progress` heartbeats during long-running `run_command` calls when a progress token is supplied, and `notifications/message` shutdown notices respecting `logging/setLevel`. Optional **Allow MCP bridge to launch tTerm** (`allowLaunchFromBridge`, off by default) lets `tterm --mcp` launch the desktop app automatically if it is not yet running.
 
 ### Prompts (`prompts/list` & `prompts/get`)
 

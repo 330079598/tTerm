@@ -268,7 +268,9 @@ tTerm 同时提供只读的 MCP **资源（Resources）**、**资源模板（Res
 | `tterm://hosts/{id}/metrics` | `application/json` | 指定已授权主机的一次性 CPU、内存、磁盘、网络、负载与运行时间快照。 |
 | `tterm://sessions/{id}/screen` | `text/plain` | 指定可见终端标签页的纯文本当前屏幕快照。 |
 
-每次 `resources/read` 均严格复用对应工具（`list_hosts`、`list_snippets`、`host_metrics`、`read_session`）的授权策略、审批弹窗、隐藏主机隔离、脱敏与审计记录，不会绕过任何安全检查。实时资源订阅目前未开启（`subscribe: false`）。
+每次 `resources/read` 均严格复用对应工具（`list_hosts`、`list_snippets`、`host_metrics`、`read_session`）的授权策略、审批弹窗、隐藏主机隔离、脱敏与审计记录，不会绕过任何安全检查。客户端还可通过 `resources/subscribe` / `resources/unsubscribe` 订阅 `tterm://sessions/{id}/screen`：订阅前同样必须通过 `read_session` 审批，之后在屏幕内容变化时自动推送 `notifications/resources/updated`。
+
+当本机 MCP 设置或授权变更时，已连接客户端会即时收到 `notifications/tools/list_changed`；长耗时 `run_command` 在客户端提供 `progressToken` 时会周期推送 `notifications/progress`；端点关闭前会按 `logging/setLevel` 发送 `notifications/message` 停机通知。可选开关 **允许 MCP 桥自动启动 tTerm**（`allowLaunchFromBridge`，默认关闭）支持在桌面端未运行时由 `tterm --mcp` 自动拉起应用。
 
 ### 提示词模板（`prompts/list` 与 `prompts/get`）
 

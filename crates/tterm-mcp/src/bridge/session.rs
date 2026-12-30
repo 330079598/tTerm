@@ -4,6 +4,7 @@ use serde_json::json;
 use std::io::{Read, Write};
 use std::time::Duration;
 use tokio::sync::mpsc::{self, UnboundedSender};
+use tterm_core::config::mcp_file::load_mcp_settings;
 
 use crate::endpoint::discovery;
 use crate::protocol::jsonrpc;
@@ -11,6 +12,7 @@ use crate::protocol::jsonrpc;
 use super::BridgeConfig;
 use super::connect::{self, Online};
 use super::io::{self, OutputWriter};
+use super::launch;
 use super::offline::{self, OfflineAction, OfflineState};
 
 /// How often the offline bridge checks for a newly published endpoint.
@@ -30,6 +32,7 @@ struct Session {
     offline: OfflineState,
     offline_message: &'static str,
     online: Option<Online>,
+    launch_attempted: bool,
 }
 
 /// Runs the bridge over blocking stdio streams.
@@ -48,6 +51,7 @@ where
         offline: OfflineState::new(),
         offline_message: offline::NOT_RUNNING_MESSAGE,
         online: None,
+        launch_attempted: false,
     };
     session.start().await;
     let result = session.run_loop(&mut events_rx).await;
@@ -58,20 +62,43 @@ where
 impl Session {
     async fn start(&mut self) {
         let legacy = self.offline.legacy_initialize();
-        match connect::connect(&self.config, legacy, self.events_tx.clone()).await {
-            Ok(online) => {
-                self.online = Some(online);
+        if let Ok(online) = connect::connect(&self.config, legacy, self.events_tx.clone()).await {
+            self.online = Some(online);
+            return;
+        }
+        self.try_launch_desktop().await;
+        if self.online.is_none() {
+            let discovery_present =
+                discovery::path(&self.config.ipc_dir, &self.config.identifier).exists();
+            self.offline_message = offline::choose_message(
+                &self.config.ipc_dir,
+                &self.config.identifier,
+                discovery_present,
+            );
+            eprintln!("{}", self.offline_message);
+        }
+    }
+
+    async fn try_launch_desktop(&mut self) {
+        let Ok(settings) = load_mcp_settings() else {
+            return;
+        };
+        if !launch::should_launch_from_settings(&settings, self.launch_attempted) {
+            return;
+        }
+        self.launch_attempted = true;
+        if let Err(error) = launch::spawn_desktop_app() {
+            eprintln!("Failed to launch tTerm from the MCP bridge: {error}");
+        }
+        let deadline = tokio::time::Instant::now() + launch::LAUNCH_WAIT_TIMEOUT;
+        loop {
+            if self.try_connect().await {
+                return;
             }
-            Err(_) => {
-                let discovery_present =
-                    discovery::path(&self.config.ipc_dir, &self.config.identifier).exists();
-                self.offline_message = offline::choose_message(
-                    &self.config.ipc_dir,
-                    &self.config.identifier,
-                    discovery_present,
-                );
-                eprintln!("{}", self.offline_message);
+            if tokio::time::Instant::now() >= deadline {
+                return;
             }
+            tokio::time::sleep(launch::LAUNCH_POLL_INTERVAL).await;
         }
     }
 

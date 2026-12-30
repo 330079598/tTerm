@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::io::BufReader;
 use tokio::runtime::Runtime;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tterm_core::config::mcp_file::McpLimits;
 use tterm_platform::native::local_endpoint::{AcceptedStream, Listener};
@@ -155,11 +155,14 @@ async fn serve(
     };
     info.connection_id = crate::backend::next_connection_id();
     let (close, close_receiver) = watch::channel(false);
-    clients.register(&info, close);
+    let (outbound, outbound_receiver) = mpsc::unbounded_channel();
+    clients.register_with_outbound(&info, close, outbound.clone());
     let tracking = ConnectionTracking {
         registry: clients,
         close: close_receiver,
         activity,
+        outbound,
+        outbound_receiver,
     };
     if let Err(error) =
         serve_connection_tracked(reader, write_half, backend, limits, info, tracking).await

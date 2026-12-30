@@ -5,12 +5,14 @@
 //! handshake and requests arrive, and the settings page reads snapshots and
 //! disconnects one client through this registry.
 
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 use crate::backend::ConnectionInfo;
+use crate::protocol::{jsonrpc, messages};
 
 /// A snapshot of one connected MCP client.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +40,7 @@ pub struct ConnectedClient {
 struct ClientEntry {
     client: ConnectedClient,
     close: watch::Sender<bool>,
+    outbound: Option<mpsc::UnboundedSender<Value>>,
 }
 
 /// The endpoint's live client records and their per-connection close signals.
@@ -55,18 +58,58 @@ impl ClientRegistry {
 
     /// Records a client after its hello frame was accepted.
     pub(crate) fn register(&self, info: &ConnectionInfo, close: watch::Sender<bool>) {
-        let client = ConnectedClient {
-            connection_id: info.connection_id.clone(),
-            client_name: info.client_name.clone(),
-            client_version: info.client_version.clone(),
-            parent_name: info.parent_name.clone(),
-            parent_pid: info.parent_pid,
-            connected_at: unix_now_secs(),
-            call_count: 0,
-            is_remote: info.is_remote,
-            remote_addr: info.remote_addr.clone(),
-        };
-        lock(&self.inner).insert(info.connection_id.clone(), ClientEntry { client, close });
+        let client = connected_client(info);
+        lock(&self.inner).insert(
+            info.connection_id.clone(),
+            ClientEntry {
+                client,
+                close,
+                outbound: None,
+            },
+        );
+    }
+
+    /// Records a client together with its outbound notification sender.
+    pub(crate) fn register_with_outbound(
+        &self,
+        info: &ConnectionInfo,
+        close: watch::Sender<bool>,
+        outbound: mpsc::UnboundedSender<Value>,
+    ) {
+        let client = connected_client(info);
+        lock(&self.inner).insert(
+            info.connection_id.clone(),
+            ClientEntry {
+                client,
+                close,
+                outbound: Some(outbound),
+            },
+        );
+    }
+
+    /// Broadcasts `notifications/tools/list_changed` to every connected client.
+    pub(crate) fn broadcast_tools_changed(&self) {
+        let message = jsonrpc::notification_message("notifications/tools/list_changed", json!({}));
+        self.broadcast(message);
+    }
+
+    /// Broadcasts one log message notification to every connected client.
+    pub(crate) fn broadcast_log(&self, level: &str, logger: &str, message: &str) {
+        let notification = jsonrpc::notification_message(
+            "notifications/message",
+            messages::log_notification_params(level, logger, message),
+        );
+        self.broadcast(notification);
+    }
+
+    fn broadcast(&self, message: Value) {
+        let senders: Vec<mpsc::UnboundedSender<Value>> = lock(&self.inner)
+            .values()
+            .filter_map(|entry| entry.outbound.clone())
+            .collect();
+        for sender in senders {
+            let _ = sender.send(message.clone());
+        }
     }
 
     /// Removes a client after its connection ended.
@@ -135,6 +178,20 @@ impl ClientRegistry {
     /// Drops every client record when the endpoint stops.
     pub(crate) fn clear(&self) {
         lock(&self.inner).clear();
+    }
+}
+
+fn connected_client(info: &ConnectionInfo) -> ConnectedClient {
+    ConnectedClient {
+        connection_id: info.connection_id.clone(),
+        client_name: info.client_name.clone(),
+        client_version: info.client_version.clone(),
+        parent_name: info.parent_name.clone(),
+        parent_pid: info.parent_pid,
+        connected_at: unix_now_secs(),
+        call_count: 0,
+        is_remote: info.is_remote,
+        remote_addr: info.remote_addr.clone(),
     }
 }
 

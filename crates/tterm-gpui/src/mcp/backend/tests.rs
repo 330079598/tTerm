@@ -1,11 +1,14 @@
 //! Unit tests for approval request construction in the GPUI backend.
 
+use std::time::Duration;
+
 use tterm_core::config::mcp_file::{McpGrants, McpSettings};
 use tterm_core::mcp::{ConfirmSpec, McpAccessLevel, ToolClass};
 use tterm_core::profiles::launch::{McpHostRecord, SavedSshProfileSummary};
-use tterm_mcp::backend::{ConnectionInfo, ToolCallContext};
+use tterm_mcp::backend::{ConnectionInfo, ProgressReporter, ToolCallContext};
 
 use super::approval::{approval_request, temporary_grant_eligible};
+use super::read::spawn_progress_heartbeat;
 use crate::mcp::catalog::Catalog;
 
 fn catalog() -> Catalog {
@@ -86,4 +89,36 @@ fn non_sudo_confirm_keeps_temporary_grant_eligibility() {
     assert!(!prompt.sudo);
     assert!(prompt.temporary_grant_eligible);
     assert!(temporary_grant_eligible(&spec, &call));
+}
+
+#[tokio::test]
+async fn progress_heartbeat_reports_increasing_updates_and_stops_on_drop() {
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let progress = ProgressReporter::new(serde_json::json!(7), move |params| {
+        let _ = sender.send(params);
+    });
+    let heartbeat = spawn_progress_heartbeat(progress, Duration::from_millis(15))
+        .expect("enabled progress should spawn a heartbeat");
+    let first = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+        .await
+        .expect("first progress update timed out")
+        .expect("progress channel closed");
+    let second = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+        .await
+        .expect("second progress update timed out")
+        .expect("progress channel closed");
+    let first_value = first["progress"].as_f64().expect("numeric progress");
+    let second_value = second["progress"].as_f64().expect("numeric progress");
+    assert!(second_value > first_value);
+    assert_eq!(first["progressToken"], serde_json::json!(7));
+    assert!(
+        first["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("1s"))
+    );
+    drop(heartbeat);
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    while receiver.try_recv().is_ok() {}
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(receiver.try_recv().is_err());
 }

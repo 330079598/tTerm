@@ -33,6 +33,7 @@ pub(crate) enum PolicyToggle {
     Sudo,
     LocalSessions,
     ExposeAddresses,
+    AllowLaunchFromBridge,
 }
 
 impl PolicyToggle {
@@ -47,6 +48,7 @@ impl PolicyToggle {
             Self::Sudo => settings.capabilities.sudo = checked,
             Self::LocalSessions => settings.local_sessions_visible = checked,
             Self::ExposeAddresses => settings.expose_addresses = checked,
+            Self::AllowLaunchFromBridge => settings.allow_launch_from_bridge = checked,
         }
     }
 }

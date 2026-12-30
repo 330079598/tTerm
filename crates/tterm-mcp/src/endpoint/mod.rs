@@ -24,6 +24,7 @@ use tterm_core::config::mcp_file::McpLimits;
 use tterm_platform::native::local_endpoint::{self, EndpointFileNames, LocalEndpoint};
 
 use crate::backend::McpBackend;
+use crate::protocol::messages::SERVER_NAME;
 use activity::{ActivityClient, McpActivity, McpActivitySnapshot};
 use registry::{ClientRegistry, ConnectedClient};
 
@@ -116,10 +117,21 @@ impl EndpointServer {
         self.registry.disconnect(connection_id)
     }
 
+    /// Immediately notifies every connected client that the tool list changed.
+    pub fn notify_tools_changed(&self) {
+        self.registry.broadcast_tools_changed();
+    }
+
+    /// Sends a server log notification to every connected client.
+    pub fn broadcast_log(&self, level: &str, message: &str) {
+        self.registry.broadcast_log(level, SERVER_NAME, message);
+    }
+
     /// Stops listening, cancels calls, drops every connection and removes the
     /// endpoint files.
     pub fn stop(&mut self) {
         self.activity.cancel_all_calls();
+        self.broadcast_log("warning", "tTerm MCP endpoint is shutting down.");
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(true);
         }

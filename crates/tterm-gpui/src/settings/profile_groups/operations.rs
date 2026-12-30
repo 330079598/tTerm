@@ -13,6 +13,11 @@ use tterm_core::connections::profile_groups::group_and_descendant_ids;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::profiles::types::ProfileGroup;
+use tterm_platform::native::run_blocking;
+
+use crate::settings::mcp::group_notice::{
+    format_inherited_group_notice, inherited_group_notice_in,
+};
 
 use super::state::{
     NameProblem, SearchToggles, group_id_from_key, is_move_unchanged, move_profiles_in_list,
@@ -454,24 +459,52 @@ impl ProfileGroupsSetting {
         let count = profile_ids.len();
         let group_id = target_group_id.clone();
         let target_id = target_profile_id.clone();
+        let config_dir = self.config_dir.clone();
+        let groups = self.state.groups.clone();
         cx.spawn(async move |this, cx| {
             let result = backend
                 .move_profiles(ids, group_id.clone(), target_id.clone())
                 .await;
-            let Err(error) = result else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.generation != generation {
-                    return;
+            match result {
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.generation != generation {
+                            return;
+                        }
+                        this.load(cx);
+                        let title = this.translated(
+                            cx,
+                            TranslationRequest::new(keys::profile_groups::MOVE_FAILED)
+                                .count(count as f64),
+                        );
+                        this.set_status(format!("{title}: {error}"), true, cx);
+                    });
                 }
-                this.load(cx);
-                let title = this.translated(
-                    cx,
-                    TranslationRequest::new(keys::profile_groups::MOVE_FAILED).count(count as f64),
-                );
-                this.set_status(format!("{title}: {error}"), true, cx);
-            });
+                Ok(()) => {
+                    let (Some(config_dir), Some(group_id)) = (config_dir, group_id) else {
+                        return;
+                    };
+                    let notice = run_blocking(move || {
+                        Ok::<_, String>(inherited_group_notice_in(&config_dir, &group_id, &groups))
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    let Some((group_name, level)) = notice else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        if this.generation != generation || !this.open {
+                            return;
+                        }
+                        let message = {
+                            let locale = this.locale.read(cx);
+                            format_inherited_group_notice(locale, &group_name, level)
+                        };
+                        this.set_status(message, false, cx);
+                    });
+                }
+            }
         })
         .detach();
     }

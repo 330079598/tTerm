@@ -693,5 +693,7 @@ mod mcp_lan_https_tests;
 
 #[path = "mcp_audit_hardening_tests.rs"]
 mod mcp_audit_hardening_tests;
+#[path = "mcp_bridge_launch_tests.rs"]
+mod mcp_bridge_launch_tests;
 #[path = "mcp_sudo_tests.rs"]
 mod mcp_sudo_tests;

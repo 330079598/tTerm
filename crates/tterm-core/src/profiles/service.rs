@@ -244,7 +244,11 @@ pub async fn delete_profile(
         normalize_profile(&mut profile);
         delete_profile_secrets(secret_state, &profile)?;
     }
-    crate::db::write(|transaction| crate::profiles::storage::delete_profiles(transaction, &[id]))?;
+    let deleted_ids = vec![id];
+    crate::db::write(|transaction| {
+        crate::profiles::storage::delete_profiles(transaction, &deleted_ids)
+    })?;
+    prune_deleted_host_grants(&deleted_ids);
     Ok(())
 }
 
@@ -267,7 +271,17 @@ pub async fn delete_profiles(
     }
     let ids = ids.into_iter().collect::<Vec<_>>();
     crate::db::write(|transaction| crate::profiles::storage::delete_profiles(transaction, &ids))?;
+    prune_deleted_host_grants(&ids);
     Ok(())
+}
+
+/// Removes MCP grants for deleted hosts without failing their deletion.
+fn prune_deleted_host_grants(ids: &[String]) {
+    let result = crate::config::paths::get_config_path()
+        .and_then(|config_dir| crate::mcp::grants::prune_grants_for_hosts_in(&config_dir, ids));
+    if let Err(error) = result {
+        eprintln!("Failed to prune MCP grants for deleted hosts: {error}");
+    }
 }
 
 pub async fn set_profile_server_monitor_visible(id: String, visible: bool) -> Result<(), String> {

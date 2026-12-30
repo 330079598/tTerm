@@ -5,6 +5,7 @@
 
 pub mod connection;
 pub(crate) mod dispatch;
+pub(crate) mod subscriptions;
 
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,8 @@ use tterm_core::config::mcp_file::McpLimits;
 use crate::backend::{ConnectionInfo, McpBackend, next_connection_id};
 use crate::endpoint::activity::McpActivity;
 use crate::endpoint::registry::ClientRegistry;
+use serde_json::Value;
+
 use crate::protocol::MAX_LINE_BYTES;
 use crate::protocol::jsonrpc;
 
@@ -95,6 +98,10 @@ pub(crate) struct ConnectionTracking {
     pub(crate) close: watch::Receiver<bool>,
     /// The shared activity state that receives calls from this connection.
     pub(crate) activity: Arc<McpActivity>,
+    /// The outbound sender already registered for endpoint broadcast notifications.
+    pub(crate) outbound: mpsc::UnboundedSender<Value>,
+    /// The matching receiver drained by this connection's writer task.
+    pub(crate) outbound_receiver: mpsc::UnboundedReceiver<Value>,
 }
 
 /// Serves one connection with metadata from the bridge hello.
@@ -144,15 +151,19 @@ where
         info.connection_id = next_connection_id();
     }
     let connection_id = info.connection_id.clone();
-    let (registry, mut close, activity) = match tracking {
+    let (registry, mut close, activity, tracked_channel) = match tracking {
         Some(tracking) => (
             Some(tracking.registry),
             Some(tracking.close),
             Some(tracking.activity),
+            Some((tracking.outbound, tracking.outbound_receiver)),
         ),
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
-    let (outbound, outbound_receiver) = mpsc::unbounded_channel();
+    let (outbound, outbound_receiver) = match tracked_channel {
+        Some((outbound, receiver)) => (outbound, receiver),
+        None => mpsc::unbounded_channel(),
+    };
     let writer_task = tokio::spawn(connection::writer_loop(writer, outbound_receiver));
     let shared = Arc::new(SharedConnection::new_with_info(
         Arc::clone(&backend),

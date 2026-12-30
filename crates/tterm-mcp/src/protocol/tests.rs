@@ -103,7 +103,7 @@ fn legacy_initialize_result_declares_tools_and_logging() {
     let result = legacy_initialize_result("2025-06-18");
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], true);
-    assert_eq!(result["capabilities"]["resources"]["subscribe"], false);
+    assert_eq!(result["capabilities"]["resources"]["subscribe"], true);
     assert_eq!(result["capabilities"]["resources"]["listChanged"], false);
     assert_eq!(result["capabilities"]["prompts"]["listChanged"], false);
     assert!(result["capabilities"]["logging"].is_object());
@@ -140,7 +140,7 @@ fn modern_discover_lists_versions_capabilities_and_server_info() {
         .expect("supportedVersions should be an array");
     assert_eq!(versions.len(), super::SUPPORTED_VERSIONS.len());
     assert_eq!(result["capabilities"]["tools"]["listChanged"], true);
-    assert_eq!(result["capabilities"]["resources"]["subscribe"], false);
+    assert_eq!(result["capabilities"]["resources"]["subscribe"], true);
     assert_eq!(result["capabilities"]["resources"]["listChanged"], false);
     assert_eq!(result["capabilities"]["prompts"]["listChanged"], false);
     assert!(result["capabilities"]["logging"].is_object());

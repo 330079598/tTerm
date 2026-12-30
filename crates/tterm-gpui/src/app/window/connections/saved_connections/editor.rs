@@ -41,7 +41,7 @@ mod vault_keys;
 mod vault_keys_tests;
 mod view;
 
-use self::draft::{build_draft, invalid_field, normalize_encoding};
+use self::draft::{build_draft, group_path_changed, invalid_field, normalize_encoding};
 use self::state::{Editor, EditorField};
 
 pub(super) const EDITOR_GROUP_ID: &str = "saved-connections-editor-group";
@@ -660,11 +660,19 @@ impl SavedConnectionsUi {
                 let mcp_update = editor
                     .mcp_access
                     .pending_update(editor.kind, &id, &group_path);
+                let group_notice = if group_path_changed(&group_path, &editor.loaded_group_path) {
+                    editor.mcp_access.group_notice_target(&group_path)
+                } else {
+                    None
+                };
                 self.editor = None;
                 self.editor_generation = self.editor_generation.wrapping_add(1);
                 self.error = None;
                 if let Some(update) = mcp_update {
                     self.persist_editor_mcp_access(update, window, cx);
+                }
+                if let Some((group_id, groups)) = group_notice {
+                    self.announce_inherited_group_mcp(group_id, groups, cx);
                 }
                 if connect_after_save {
                     self.open_profile_in_tab(id, true, window, cx);

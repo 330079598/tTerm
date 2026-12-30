@@ -8,6 +8,7 @@
 mod config;
 mod connect;
 mod io;
+mod launch;
 mod offline;
 mod parent;
 mod session;

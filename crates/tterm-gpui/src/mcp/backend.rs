@@ -38,7 +38,8 @@ use tterm_core::services::AppServices;
 use tterm_core::tunnel::manager::TunnelManager;
 
 use tterm_mcp::backend::{
-    Authorization, CancelToken, ConnectionInfo, McpBackend, ToolCallContext, ToolsContext,
+    Authorization, CancelToken, ConnectionInfo, McpBackend, ProgressReporter, ToolCallContext,
+    ToolsContext,
 };
 use tterm_mcp::endpoint::activity::McpActivity;
 use tterm_mcp::tools::HostRef;
@@ -412,6 +413,18 @@ impl McpBackend for GpuiMcpBackend {
         cancel: CancelToken,
         connection: &ConnectionInfo,
     ) -> Result<ExecToolResult, String> {
+        self.run_command_call(request, cancel, connection).await
+    }
+
+    async fn run_command_with_progress(
+        &self,
+        request: tterm_core::remote_exec::ExecRequest,
+        cancel: CancelToken,
+        progress: ProgressReporter,
+        connection: &ConnectionInfo,
+    ) -> Result<ExecToolResult, String> {
+        let _heartbeat =
+            read::spawn_progress_heartbeat(progress, read::PROGRESS_HEARTBEAT_INTERVAL);
         self.run_command_call(request, cancel, connection).await
     }
 

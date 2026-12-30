@@ -198,6 +198,15 @@ impl McpAccessEditorState {
         )
     }
 
+    /// The target group id and tree for the post-save move notice.
+    pub(super) fn group_notice_target(
+        &self,
+        group_path: &str,
+    ) -> Option<(String, Vec<ProfileGroup>)> {
+        let group_id = group_id_for_path(&self.groups, group_path)?;
+        Some((group_id, self.groups.clone()))
+    }
+
     /// The grant write this save needs, when it needs one.
     pub(super) fn pending_update(
         &self,
@@ -515,8 +524,15 @@ impl SavedConnectionsUi {
         cx.spawn_in(window, async move |this, cx| {
             let result = write_editor_mcp_access_async(services.as_ref(), config_dir, update).await;
             let _ = cx.update(|_, app| {
-                let _ = this.update(app, |this, cx| {
-                    if let Err(error) = result {
+                let _ = this.update(app, |this, cx| match result {
+                    Ok(()) => {
+                        if let Some(host) =
+                            crate::mcp::endpoint_host::McpEndpointHost::from_app(cx)
+                        {
+                            host.notify_tools_changed();
+                        }
+                    }
+                    Err(error) => {
                         eprintln!(
                             "tterm-gpui: failed to update local MCP access after saving a host: {error}"
                         );

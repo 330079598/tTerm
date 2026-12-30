@@ -416,6 +416,13 @@ impl McpEndpointHost {
         }
     }
 
+    /// Pushes `notifications/tools/list_changed` to every connected local MCP client.
+    pub(crate) fn notify_tools_changed(&self) {
+        if let Some(server) = lock(&self.state).server.as_ref() {
+            server.notify_tools_changed();
+        }
+    }
+
     /// Closes one client connection and leaves the listener running.
     pub(crate) fn disconnect_client(&self, connection_id: &str) -> bool {
         for grant in self.active_grants() {

@@ -159,6 +159,8 @@ fn handle_request(
                         | "resources/list"
                         | "resources/templates/list"
                         | "resources/read"
+                        | "resources/subscribe"
+                        | "resources/unsubscribe"
                         | "prompts/list"
                         | "prompts/get"
                 )
@@ -217,7 +219,7 @@ fn dispatch(
                 messages::resource_templates_list_result(era, resources::resource_templates());
             OfflineAction::Reply(jsonrpc::success_response(&request.id, result))
         }
-        "resources/read" => {
+        "resources/read" | "resources/subscribe" | "resources/unsubscribe" => {
             let result = messages::add_result_type(era, ToolCallResult::error(message).to_value());
             OfflineAction::ToolCall {
                 failure: jsonrpc::success_response(&request.id, result),

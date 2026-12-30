@@ -420,6 +420,9 @@ impl McpSetting {
                     Ok(next) => {
                         this.state.settings = Some(next);
                         this.state.save_error = None;
+                        if let Some(host) = McpEndpointHost::from_app(cx) {
+                            host.notify_tools_changed();
+                        }
                     }
                     Err(error) => this.state.save_error = Some(error),
                 }
@@ -528,6 +531,9 @@ impl McpSetting {
                     Ok(next) => {
                         this.state.grants = next;
                         this.state.grants_error = None;
+                        if let Some(host) = McpEndpointHost::from_app(cx) {
+                            host.notify_tools_changed();
+                        }
                     }
                     Err(error) => this.state.grants_error = Some(error),
                 }

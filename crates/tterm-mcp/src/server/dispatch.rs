@@ -13,7 +13,8 @@ use crate::protocol::messages::{self, Era};
 use crate::tools::{self, ToolCallError, ToolCallResult};
 use crate::{prompts, resources};
 
-use super::connection::SharedConnection;
+use super::connection::{LogLevel, SharedConnection};
+use super::subscriptions;
 
 /// Dispatches one parsed message from the connection reader loop.
 pub(crate) fn handle_message(
@@ -160,6 +161,8 @@ fn dispatch_for_era(
                 | "resources/list"
                 | "resources/templates/list"
                 | "resources/read"
+                | "resources/subscribe"
+                | "resources/unsubscribe"
                 | "prompts/list"
                 | "prompts/get"
         )
@@ -173,10 +176,7 @@ fn dispatch_for_era(
     match request.method.as_str() {
         "server/discover" => handle_discover(shared, request, era),
         "ping" => handle_ping(shared, request, era),
-        "logging/setLevel" => {
-            let result = messages::add_result_type(era, json!({}));
-            shared.send(jsonrpc::success_response(&request.id, result));
-        }
+        "logging/setLevel" => handle_logging_set_level(shared, request, era),
         "tools/list" => {
             if let Err(error) = validate_cursor(request.params.as_ref()) {
                 send_error(shared, Some(&request.id), &error);
@@ -198,6 +198,8 @@ fn dispatch_for_era(
             shared.send(jsonrpc::success_response(&request.id, result));
         }
         "resources/read" => start_resources_read(shared, request, tasks, era),
+        "resources/subscribe" => start_resources_subscribe(shared, request, tasks, era),
+        "resources/unsubscribe" => handle_resources_unsubscribe(shared, request, era),
         "prompts/list" => {
             let result = messages::prompts_list_result(era, prompts::static_prompts());
             shared.send(jsonrpc::success_response(&request.id, result));
@@ -236,6 +238,81 @@ fn handle_discover(shared: &Arc<SharedConnection>, request: RpcRequest, era: Era
     }
     let result = messages::discover_result();
     shared.send(jsonrpc::success_response(&request.id, result));
+}
+
+fn handle_logging_set_level(shared: &Arc<SharedConnection>, request: RpcRequest, era: Era) {
+    let level = match parse_log_level(request.params.as_ref()) {
+        Ok(level) => level,
+        Err(error) => {
+            send_error(shared, Some(&request.id), &error);
+            return;
+        }
+    };
+    shared.set_log_level(level);
+    let result = messages::add_result_type(era, json!({}));
+    shared.send(jsonrpc::success_response(&request.id, result));
+}
+
+fn parse_log_level(params: Option<&Value>) -> Result<LogLevel, RpcError> {
+    let Some(params) = params else {
+        return Err(RpcError::invalid_params(
+            "logging/setLevel requires params with a level.",
+        ));
+    };
+    let Some(params) = params.as_object() else {
+        return Err(RpcError::invalid_params(
+            "logging/setLevel params must be a JSON object.",
+        ));
+    };
+    let Some(value) = params.get("level") else {
+        return Err(RpcError::invalid_params(
+            "logging/setLevel requires a level.",
+        ));
+    };
+    let Some(name) = value.as_str() else {
+        return Err(RpcError::invalid_params("The log level must be a string."));
+    };
+    LogLevel::parse(name).ok_or_else(|| {
+        RpcError::invalid_params(format!(
+            "Unsupported log level \"{name}\". Use debug, info, notice, warning, error, critical, alert or emergency."
+        ))
+    })
+}
+
+fn handle_resources_unsubscribe(shared: &Arc<SharedConnection>, request: RpcRequest, era: Era) {
+    match parse_unsubscribe_uri(request.params.as_ref()) {
+        Ok(uri) => {
+            shared.unsubscribe(&uri);
+            let result = messages::add_result_type(era, json!({}));
+            shared.send(jsonrpc::success_response(&request.id, result));
+        }
+        Err(error) => send_error(shared, Some(&request.id), &error),
+    }
+}
+
+fn parse_unsubscribe_uri(params: Option<&Value>) -> Result<String, RpcError> {
+    let Some(params) = params else {
+        return Err(RpcError::invalid_params(
+            "resources/unsubscribe requires params with a uri.",
+        ));
+    };
+    let Some(params) = params.as_object() else {
+        return Err(RpcError::invalid_params(
+            "resources/unsubscribe params must be a JSON object.",
+        ));
+    };
+    match params.get("uri") {
+        Some(Value::String(uri)) if !uri.is_empty() => Ok(uri.clone()),
+        Some(Value::String(_)) => Err(RpcError::invalid_params(
+            "The resource URI must not be empty.",
+        )),
+        Some(_) => Err(RpcError::invalid_params(
+            "The resource URI must be a string.",
+        )),
+        None => Err(RpcError::invalid_params(
+            "resources/unsubscribe requires a uri.",
+        )),
+    }
 }
 
 fn validate_cursor(params: Option<&Value>) -> Result<(), RpcError> {
@@ -418,6 +495,109 @@ async fn run_resources_read(
         }
         Err(error) => shared.send(jsonrpc::error_response(Some(&request.id), &error)),
     }
+}
+
+fn start_resources_subscribe(
+    shared: &Arc<SharedConnection>,
+    request: RpcRequest,
+    tasks: &mut JoinSet<()>,
+    era: Era,
+) {
+    if !shared.try_allow_call() {
+        send_error(
+            shared,
+            Some(&request.id),
+            &RpcError::new(-32000, "Too many calls; try again shortly."),
+        );
+        return;
+    }
+    shared.record_call();
+    let cancel = shared.register_call(request.id.clone());
+    let shared = Arc::clone(shared);
+    tasks.spawn(async move {
+        run_resources_subscribe(shared, request, era, cancel).await;
+    });
+}
+
+async fn run_resources_subscribe(
+    shared: Arc<SharedConnection>,
+    request: RpcRequest,
+    era: Era,
+    cancel: CancelToken,
+) {
+    let semaphore = Arc::clone(&shared.call_permits);
+    let permit = tokio::select! {
+        acquired = semaphore.acquire_owned() => acquired.ok(),
+        _ = cancel.cancelled() => None,
+    };
+    let Some(_permit) = permit else {
+        shared.complete_call(&request.id, &cancel);
+        return;
+    };
+    if cancel.is_cancelled() {
+        shared.complete_call(&request.id, &cancel);
+        return;
+    }
+    let connection = shared.connection_info();
+    let call_label = request.id.to_string();
+    let (call_activity, _call_id) = match shared.activity.as_ref() {
+        Some(activity) => {
+            let (guard, call_id) = ActiveCallGuard::new(
+                Arc::clone(activity),
+                &connection.connection_id,
+                connection.client_name.clone(),
+                "resources/subscribe",
+                cancel.clone(),
+            );
+            (Some(guard), Some(call_id))
+        }
+        None => (None, None),
+    };
+    let result = match resources::parse_subscribable_session_uri(request.params.as_ref()) {
+        Ok((uri, session_id)) => resources::read_resource(
+            &shared.backend,
+            request.params.as_ref(),
+            &connection,
+            cancel.clone(),
+            &call_label,
+        )
+        .await
+        .map(|value| (uri, session_id, value)),
+        Err(error) => Err(error),
+    };
+    drop(call_activity);
+    if !shared.complete_call(&request.id, &cancel) {
+        return;
+    }
+    match result {
+        Ok((uri, session_id, value)) => {
+            let initial_text = match session_text_from_resource(&value) {
+                Ok(text) => text,
+                Err(error) => {
+                    shared.send(jsonrpc::error_response(Some(&request.id), &error));
+                    return;
+                }
+            };
+            subscriptions::start_session_subscription(
+                Arc::clone(&shared),
+                uri,
+                session_id,
+                initial_text,
+                subscriptions::SESSION_POLL_INTERVAL,
+            );
+            let result = messages::add_result_type(era, json!({}));
+            shared.send(jsonrpc::success_response(&request.id, result));
+        }
+        Err(error) => shared.send(jsonrpc::error_response(Some(&request.id), &error)),
+    }
+}
+
+fn session_text_from_resource(value: &Value) -> Result<String, RpcError> {
+    value
+        .pointer("/contents/0/text")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| RpcError::internal("The session screen resource is missing text."))
 }
 
 fn finish_with_error(

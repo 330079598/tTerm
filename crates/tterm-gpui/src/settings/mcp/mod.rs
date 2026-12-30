@@ -23,6 +23,7 @@ mod audit_ops;
 mod audit_table;
 mod audit_view;
 pub(crate) mod grants_view;
+pub(crate) mod group_notice;
 mod ids;
 pub(crate) mod live_status;
 mod local_paths_view;

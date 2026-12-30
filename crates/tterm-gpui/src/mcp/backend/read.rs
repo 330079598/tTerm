@@ -3,6 +3,8 @@
 //! These implementations forward to the isolated exec, SFTP and metrics
 //! services after loading the catalog on a blocking worker.
 
+use std::time::Duration;
+
 use tterm_core::core::blocking::run_blocking;
 use tterm_core::db;
 use tterm_core::mcp::grants::resolve_host_grant;
@@ -10,7 +12,7 @@ use tterm_core::mcp::redact::redact_text;
 use tterm_core::remote_exec::ExecRequest;
 use tterm_core::tunnel::manager::list_tunnels_service;
 use tterm_core::tunnel::storage::list_tunnel_traffic;
-use tterm_mcp::backend::{CancelToken, ConnectionInfo};
+use tterm_mcp::backend::{CancelToken, ConnectionInfo, ProgressReporter};
 use tterm_mcp::tools::HostRef;
 use tterm_mcp::tools::exec::ExecToolResult;
 use tterm_mcp::tools::hosts::{
@@ -30,6 +32,48 @@ use crate::mcp::catalog::{
 };
 use crate::mcp::mapping::{map_metrics, map_sftp_list, map_sftp_read, map_sftp_stat, map_tunnels};
 use crate::mcp::sessions::{filter_visible_sessions, session_summaries};
+
+/// The default interval between progress heartbeats for a running command.
+pub(super) const PROGRESS_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Keeps a progress heartbeat task alive until dropped, then aborts it.
+pub(super) struct ProgressHeartbeat {
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for ProgressHeartbeat {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
+}
+
+/// Spawns a task that reports elapsed time while a command is in flight.
+///
+/// Returns `None` when the reporter is disabled so no task is created.
+pub(super) fn spawn_progress_heartbeat(
+    progress: ProgressReporter,
+    interval: Duration,
+) -> Option<ProgressHeartbeat> {
+    if !progress.is_enabled() {
+        return None;
+    }
+    let handle = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        // Consume the immediate tick so the first report follows one interval.
+        ticker.tick().await;
+        let mut elapsed: u64 = 0;
+        loop {
+            ticker.tick().await;
+            elapsed += 1;
+            progress.report(
+                elapsed as f64,
+                None,
+                Some(format!("Running command ({elapsed}s)")),
+            );
+        }
+    });
+    Some(ProgressHeartbeat { handle })
+}
 
 impl GpuiMcpBackend {
     /// Builds the dynamic tool context for one connection.

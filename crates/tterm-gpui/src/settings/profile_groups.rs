@@ -9,6 +9,7 @@
 //! which the settings page asks for through
 //! [`ProfileGroupsSetting::dismiss_dialog`].
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -135,6 +136,8 @@ pub(crate) struct ProfileGroupsSetting {
     pub(crate) locale: Entity<Locale>,
     pub(crate) theme: Theme,
     pub(crate) state: ProfileGroupsState,
+    /// Where MCP policy files live, set by the live page for move notices.
+    config_dir: Option<PathBuf>,
     pub(crate) focus: FocusHandle,
     search_input: Option<Entity<InputState>>,
     new_group_input: Option<Entity<InputState>>,
@@ -162,6 +165,7 @@ impl ProfileGroupsSetting {
             locale,
             theme,
             state: ProfileGroupsState::default(),
+            config_dir: None,
             focus: cx.focus_handle(),
             search_input: None,
             new_group_input: None,
@@ -181,12 +185,15 @@ impl ProfileGroupsSetting {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new(
+        let config_dir = services.shared.paths.config_dir.clone();
+        let mut setting = Self::new(
             Arc::new(LiveProfileGroupsBackend::new(services)),
             locale,
             theme,
             cx,
-        )
+        );
+        setting.config_dir = Some(config_dir);
+        setting
     }
 
     pub(crate) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {

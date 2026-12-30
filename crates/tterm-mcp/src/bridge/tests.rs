@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-use tterm_core::config::mcp_file::McpLimits;
+use tterm_core::config::mcp_file::{McpLimits, McpSettings};
 use tterm_core::mcp::{ClientNarrowing, McpAccessLevel};
 use tterm_platform::native::single_instance;
 
@@ -365,7 +365,7 @@ fn offline_bridge_serves_resources_and_prompts_and_reports_read_unavailable() {
     assert_eq!(init["id"], 1);
     assert_eq!(
         init["result"]["capabilities"]["resources"]["subscribe"],
-        false
+        true
     );
     assert_eq!(
         init["result"]["capabilities"]["prompts"]["listChanged"],
@@ -417,6 +417,21 @@ fn offline_bridge_serves_resources_and_prompts_and_reports_read_unavailable() {
     assert_eq!(read["id"], 6);
     assert_eq!(read["result"]["isError"], true);
     assert_eq!(read["result"]["content"][0]["text"], NOT_RUNNING_MESSAGE);
+    for (id, method) in [(7, "resources/subscribe"), (8, "resources/unsubscribe")] {
+        bridge.send(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": { "uri": "tterm://sessions/tab-1/screen" }
+        }));
+        let response = bridge.recv();
+        assert_eq!(response["id"], id);
+        assert_eq!(response["result"]["isError"], true, "{method}: {response}");
+        assert_eq!(
+            response["result"]["content"][0]["text"],
+            NOT_RUNNING_MESSAGE
+        );
+    }
     assert_eq!(bridge.wait_exit(), 0);
     cleanup(&dir);
 }
@@ -441,7 +456,7 @@ fn offline_bridge_modern_resource_and_prompt_lists_include_cache_hints() {
     let discover = bridge.recv();
     assert_eq!(
         discover["result"]["capabilities"]["resources"]["subscribe"],
-        false
+        true
     );
     assert_eq!(
         discover["result"]["capabilities"]["prompts"]["listChanged"],
@@ -504,6 +519,16 @@ fn offline_bridge_rejects_resource_and_prompt_methods_before_the_handshake() {
             "prompts/get",
             json!({ "name": "diagnose_disk_full", "arguments": { "host": "host-1" } }),
         ),
+        (
+            6,
+            "resources/subscribe",
+            json!({ "uri": "tterm://sessions/tab-1/screen" }),
+        ),
+        (
+            7,
+            "resources/unsubscribe",
+            json!({ "uri": "tterm://sessions/tab-1/screen" }),
+        ),
     ] {
         bridge.send(&json!({
             "jsonrpc": "2.0",
@@ -517,4 +542,15 @@ fn offline_bridge_rejects_resource_and_prompt_methods_before_the_handshake() {
     }
     assert_eq!(bridge.wait_exit(), 0);
     cleanup(&dir);
+}
+
+#[test]
+fn launch_from_settings_is_opt_in_and_only_once() {
+    let mut settings = McpSettings::default();
+    assert!(!super::launch::should_launch_from_settings(
+        &settings, false
+    ));
+    settings.allow_launch_from_bridge = true;
+    assert!(super::launch::should_launch_from_settings(&settings, false));
+    assert!(!super::launch::should_launch_from_settings(&settings, true));
 }

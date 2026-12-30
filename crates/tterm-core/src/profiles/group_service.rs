@@ -53,13 +53,21 @@ pub async fn move_profile_group(
 
 /// Deletes a group; its profiles and groups move up to its parent.
 pub async fn delete_profile_group(id: String) -> Result<Vec<ProfileGroup>, String> {
-    run_blocking(move || {
+    let group_id = id.clone();
+    let groups = run_blocking(move || {
         crate::db::write(|transaction| {
             delete_group(transaction, &id)?;
             list_groups(transaction)
         })
     })
-    .await
+    .await?;
+    let result = crate::config::paths::get_config_path().and_then(|config_dir| {
+        crate::mcp::grants::prune_grants_for_groups_in(&config_dir, &[group_id])
+    });
+    if let Err(error) = result {
+        eprintln!("Failed to prune MCP grants for deleted group: {error}");
+    }
+    Ok(groups)
 }
 
 /// Files profiles in `group_id` (ungrouped for none), before `target_id` or

@@ -346,7 +346,7 @@ impl ServerState {
         }
     }
 
-    fn create_connection(&self, remote_addr: &str) -> NewConnection {
+    fn create_connection(&self, remote_addr: &str, with_outbound: bool) -> NewConnection {
         let connection_id = next_connection_id();
         let info = ConnectionInfo {
             connection_id: connection_id.clone(),
@@ -358,13 +358,18 @@ impl ServerState {
         let shared = Arc::new(SharedConnection::new_with_info(
             Arc::clone(&self.backend),
             self.limits.clone(),
-            sender,
+            sender.clone(),
             info.clone(),
             Some(Arc::clone(&self.registry)),
             Some(Arc::clone(&self.activity)),
         ));
         let (close_tx, mut close_rx) = watch::channel(false);
-        self.registry.register(&info, close_tx);
+        if with_outbound {
+            self.registry
+                .register_with_outbound(&info, close_tx, sender);
+        } else {
+            self.registry.register(&info, close_tx);
+        }
         let watcher_shared = Arc::clone(&shared);
         tokio::spawn(async move {
             if close_rx.wait_for(|closed| *closed).await.is_ok() {
@@ -436,8 +441,9 @@ async fn handle_stateless(
     remote_addr: &str,
     message: RpcMessage,
 ) -> HttpResponse {
-    let mut connection = state.create_connection(remote_addr);
+    let mut connection = state.create_connection(remote_addr, false);
     let outcome = exchange(&connection.shared, message, &mut connection.receiver).await;
+    connection.shared.cancel_all();
     state.registry.unregister(&connection.connection_id);
     state.backend.connection_closed(&connection.connection_id);
     state
@@ -457,7 +463,7 @@ async fn handle_initialize_session(
         let error = RpcError::new(-32000, "Too many connected MCP clients.");
         return json_error_response(503, None, &error);
     }
-    let connection = state.create_connection(remote_addr);
+    let connection = state.create_connection(remote_addr, true);
     let session = Arc::new(LegacySession {
         connection_id: connection.connection_id,
         shared: Arc::clone(&connection.shared),

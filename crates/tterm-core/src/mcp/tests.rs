@@ -1,4 +1,7 @@
-use super::grants::{resolve_group_grant, resolve_host_grant};
+use super::grants::{
+    inherited_group_mcp_level_in, prune_grants_for_groups_in, prune_grants_for_hosts_in,
+    resolve_group_grant, resolve_host_grant,
+};
 use super::host_view::{
     HostMetadata, HostViewOptions, allowed_tools, filter_hosts, group_path_matches, host_summary,
     normalize_group_path,
@@ -12,7 +15,10 @@ use super::{
     TOOL_SFTP_UPLOAD, TOOL_START_TUNNEL, TUNNEL_WRITE_TOOL_NAMES, TemporaryGrant, ToolClass,
     UI_HANDOFF_TOOL_NAMES,
 };
-use crate::config::mcp_file::McpGrants;
+use crate::config::mcp_file::{
+    McpGrants, McpSettings, load_mcp_grants_in, mcp_grants_path, save_mcp_grants_in,
+    save_mcp_settings_in,
+};
 use crate::profiles::launch::SavedSshProfileSummary;
 use crate::profiles::types::ProfileGroup;
 use std::collections::BTreeMap;
@@ -1415,5 +1421,158 @@ fn phase3_tools_are_classified_in_the_host_view() {
         !without_sessions
             .iter()
             .any(|tool| tool == TOOL_SEARCH_SESSION_LOGS)
+    );
+}
+
+#[test]
+fn pruning_hosts_never_creates_a_missing_grants_file() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let ids = vec!["host-1".to_string()];
+    assert_eq!(prune_grants_for_hosts_in(dir.path(), &ids), Ok(false));
+    assert!(!mcp_grants_path(dir.path()).exists());
+}
+
+#[test]
+fn pruning_hosts_removes_every_host_reference_and_keeps_other_hosts() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let grants = McpGrants {
+        hosts: BTreeMap::from([
+            ("host-1".to_string(), McpAccessLevel::Confirm),
+            ("host-2".to_string(), McpAccessLevel::ReadOnly),
+        ]),
+        protected_hosts: vec!["host-1".to_string(), "host-3".to_string()],
+        sudo_hosts: vec!["host-1".to_string(), "host-2".to_string()],
+        groups: BTreeMap::from([("group-1".to_string(), McpAccessLevel::Trusted)]),
+        protected_groups: vec!["group-2".to_string()],
+    };
+    save_mcp_grants_in(dir.path(), &grants).expect("save grants");
+
+    let ids = vec!["host-1".to_string()];
+    assert_eq!(prune_grants_for_hosts_in(dir.path(), &ids), Ok(true));
+    let pruned = load_mcp_grants_in(dir.path()).expect("load pruned grants");
+    assert_eq!(
+        pruned.hosts,
+        BTreeMap::from([("host-2".to_string(), McpAccessLevel::ReadOnly)])
+    );
+    assert_eq!(pruned.protected_hosts, vec!["host-3".to_string()]);
+    assert_eq!(pruned.sudo_hosts, vec!["host-2".to_string()]);
+    assert_eq!(pruned.groups, grants.groups);
+    assert_eq!(pruned.protected_groups, grants.protected_groups);
+
+    assert_eq!(prune_grants_for_hosts_in(dir.path(), &ids), Ok(false));
+}
+
+#[test]
+fn pruning_groups_removes_group_and_protected_group_entries() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let ids = vec!["group-1".to_string()];
+    assert_eq!(prune_grants_for_groups_in(dir.path(), &ids), Ok(false));
+    assert!(!mcp_grants_path(dir.path()).exists());
+
+    let grants = McpGrants {
+        groups: BTreeMap::from([
+            ("group-1".to_string(), McpAccessLevel::Confirm),
+            ("group-2".to_string(), McpAccessLevel::Trusted),
+        ]),
+        protected_groups: vec!["group-1".to_string(), "group-3".to_string()],
+        hosts: BTreeMap::from([("host-1".to_string(), McpAccessLevel::ReadOnly)]),
+        protected_hosts: vec!["host-2".to_string()],
+        sudo_hosts: vec!["host-3".to_string()],
+    };
+    save_mcp_grants_in(dir.path(), &grants).expect("save grants");
+
+    assert_eq!(prune_grants_for_groups_in(dir.path(), &ids), Ok(true));
+    let pruned = load_mcp_grants_in(dir.path()).expect("load pruned grants");
+    assert_eq!(
+        pruned.groups,
+        BTreeMap::from([("group-2".to_string(), McpAccessLevel::Trusted)])
+    );
+    assert_eq!(pruned.protected_groups, vec!["group-3".to_string()]);
+    assert_eq!(pruned.hosts, grants.hosts);
+    assert_eq!(pruned.protected_hosts, grants.protected_hosts);
+    assert_eq!(pruned.sudo_hosts, grants.sudo_hosts);
+
+    assert_eq!(prune_grants_for_groups_in(dir.path(), &ids), Ok(false));
+}
+
+#[test]
+fn inherited_group_level_respects_enabled_ceiling_and_protection() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let groups = vec![
+        group("prod", None),
+        group("web", Some("prod")),
+        group("dev", None),
+    ];
+
+    assert_eq!(
+        inherited_group_mcp_level_in(dir.path(), "web", &groups),
+        Ok(None)
+    );
+
+    let mut settings = McpSettings::default();
+    save_mcp_settings_in(dir.path(), &settings).expect("save disabled settings");
+    assert_eq!(
+        inherited_group_mcp_level_in(dir.path(), "web", &groups),
+        Ok(None)
+    );
+
+    settings.enabled = true;
+    settings.access_ceiling = McpAccessLevel::Trusted;
+    save_mcp_settings_in(dir.path(), &settings).expect("save enabled settings");
+    let mut grants = McpGrants::default();
+    save_mcp_grants_in(dir.path(), &grants).expect("save empty grants");
+    assert_eq!(
+        inherited_group_mcp_level_in(dir.path(), "web", &groups),
+        Ok(None)
+    );
+
+    grants
+        .groups
+        .insert("prod".to_string(), McpAccessLevel::ReadOnly);
+    save_mcp_grants_in(dir.path(), &grants).expect("save read-only group grant");
+    assert_eq!(
+        inherited_group_mcp_level_in(dir.path(), "web", &groups),
+        Ok(Some(McpAccessLevel::ReadOnly))
+    );
+
+    grants
+        .groups
+        .insert("web".to_string(), McpAccessLevel::FullyTrusted);
+    save_mcp_grants_in(dir.path(), &grants).expect("save fully trusted inline grant");
+    assert_eq!(
+        inherited_group_mcp_level_in(dir.path(), "web", &groups),
+        Ok(Some(McpAccessLevel::Trusted))
+    );
+
+    settings.access_ceiling = McpAccessLevel::Confirm;
+    save_mcp_settings_in(dir.path(), &settings).expect("save confirm ceiling");
+    assert_eq!(
+        inherited_group_mcp_level_in(dir.path(), "web", &groups),
+        Ok(Some(McpAccessLevel::Confirm))
+    );
+
+    settings.access_ceiling = McpAccessLevel::FullyTrusted;
+    save_mcp_settings_in(dir.path(), &settings).expect("save fully trusted ceiling");
+    grants.protected_groups.push("prod".to_string());
+    save_mcp_grants_in(dir.path(), &grants).expect("save protected ancestor");
+    assert_eq!(
+        inherited_group_mcp_level_in(dir.path(), "web", &groups),
+        Ok(Some(PRODUCTION_CAP))
+    );
+
+    grants
+        .groups
+        .insert("web".to_string(), McpAccessLevel::Hidden);
+    save_mcp_grants_in(dir.path(), &grants).expect("save hidden grant");
+    assert_eq!(
+        inherited_group_mcp_level_in(dir.path(), "web", &groups),
+        Ok(None)
+    );
+
+    settings.enabled = false;
+    save_mcp_settings_in(dir.path(), &settings).expect("save disabled settings");
+    assert_eq!(
+        inherited_group_mcp_level_in(dir.path(), "web", &groups),
+        Ok(None)
     );
 }
