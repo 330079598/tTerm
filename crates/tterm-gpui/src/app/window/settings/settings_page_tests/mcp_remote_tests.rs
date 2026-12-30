@@ -10,11 +10,11 @@ use crate::settings::mcp::remote_ops::{
     save_remote_enabled_in, save_remote_port_in, ssh_tunnel_example, validate_remote_port,
 };
 use crate::settings::mcp::{
-    REMOTE_ENABLE_ID, REMOTE_RISK_CANCEL_ID, REMOTE_RISK_CONFIRM_ID, REMOTE_RISK_DIALOG_ID,
-    REMOTE_SECTION_ID, REMOTE_TOKEN_ROTATE_ID,
+    MCP_TAB_POLICY_ID, REMOTE_ENABLE_ID, REMOTE_RISK_CANCEL_ID, REMOTE_RISK_CONFIRM_ID,
+    REMOTE_RISK_DIALOG_ID, REMOTE_SECTION_ID, REMOTE_TOKEN_ROTATE_ID,
 };
 
-use super::{click, harness, open_mcp_page, temp_dir, wait_until};
+use super::{click, harness, open_mcp_tab, temp_dir, wait_until};
 
 fn tall_page(visual: &mut gpui_kit::VisualTestContext) {
     visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(4000.0)));
@@ -108,7 +108,7 @@ fn the_remote_section_starts_disabled_and_stopped(cx: &mut TestAppContext) {
     crate::app::window::connections::saved_connections_tests::ensure_storage();
     let mut harness = harness(cx, AppConfig::default());
     tall_page(harness.visual);
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_POLICY_ID);
     harness.visual.update(|window, cx| window.render_frame(cx));
     assert!(
         harness.visual.debug_bounds(REMOTE_SECTION_ID).is_some(),
@@ -130,7 +130,7 @@ fn first_remote_enable_asks_for_risk_once_and_persists_after_confirm(cx: &mut Te
     let mut harness = harness(cx, AppConfig::default());
     tall_page(harness.visual);
     let config_dir = harness._runtime.services.shared.paths.config_dir.clone();
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_POLICY_ID);
 
     click(harness.visual, REMOTE_ENABLE_ID);
     harness.visual.update(|window, cx| window.render_frame(cx));
@@ -228,7 +228,7 @@ fn rotating_the_remote_token_replaces_the_file_and_the_preview(cx: &mut TestAppC
     let mut harness = harness(cx, AppConfig::default());
     tall_page(harness.visual);
     let config_dir = harness._runtime.services.shared.paths.config_dir.clone();
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_POLICY_ID);
 
     click(harness.visual, REMOTE_ENABLE_ID);
     harness.visual.update(|window, cx| window.render_frame(cx));

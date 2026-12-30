@@ -57,7 +57,7 @@ pub(crate) enum GrantChange {
 }
 
 impl GrantChange {
-    fn apply(&self, grants: &mut McpGrants) {
+    pub(super) fn apply(&self, grants: &mut McpGrants) {
         match self {
             Self::SetGroup { id, level } => set_level(&mut grants.groups, id, *level),
             Self::SetHost { id, level } => set_level(&mut grants.hosts, id, *level),
@@ -254,6 +254,10 @@ impl McpSetting {
                         this.state.grants = grants;
                         this.state.hosts = hosts;
                         this.state.groups = groups;
+                        this.state
+                            .grants_ui
+                            .init_collapsed_for_load(&this.state.groups, &this.state.hosts);
+                        this.state.grants_ui.prune_selection(&this.state.hosts);
                         this.state.remote_token_preview = token_preview;
                         this.state.remote_tls_fingerprint =
                             tls.as_ref().map(|m| m.fingerprint_sha256.clone());

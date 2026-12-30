@@ -12,9 +12,10 @@ use tterm_core::mcp::audit::{
 
 use crate::settings::mcp::{
     AUDIT_CLIENT_FILTER_ID, AUDIT_FILTER_REMOTE_ID, AUDIT_LOAD_MORE_ID, AUDIT_REMOTE_BADGE_PREFIX,
+    MCP_TAB_AUDIT_ID,
 };
 
-use super::{click, harness, open_mcp_page, press, type_search, wait_until};
+use super::{click, harness, open_mcp_tab, press, type_search, wait_until};
 
 /// Serializes UI tests that share the global `mcp_audit_logs` SQLite table.
 pub(super) fn lock_audit_db() -> MutexGuard<'static, ()> {
@@ -76,7 +77,7 @@ fn the_audit_view_marks_remote_calls_and_filters_to_remote_only(cx: &mut TestApp
     harness
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(32000.0)));
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_AUDIT_ID);
     wait_until("the initial audit load to finish", || {
         harness.visual.run_until_parked();
         harness.visual.update(|window, cx| {
@@ -157,7 +158,7 @@ fn the_audit_view_loads_more_pages_until_all_rows_are_shown(cx: &mut TestAppCont
     harness
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(32000.0)));
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_AUDIT_ID);
     wait_until("the initial audit load to finish", || {
         harness.visual.run_until_parked();
         harness.visual.update(|window, cx| {

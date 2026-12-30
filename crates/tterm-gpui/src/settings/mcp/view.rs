@@ -2,6 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, Role, Stateful, Window, div, px};
+use tterm_core::config::mcp_file::McpSettings;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
 use tterm_core::mcp::McpAccessLevel;
@@ -13,15 +14,18 @@ use tterm_ui::components::settings_layout::{
     SettingsRowSpec, SettingsSectionSpec, settings_row, settings_section,
 };
 use tterm_ui::components::switch::{SwitchState, switch};
+use tterm_ui::components::tabs::{self, TriggerState};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::McpSetting;
+use super::state::McpSubTab;
 use super::{
     CLIENT_DISCONNECT_PREFIX, CLIENT_ROW_PREFIX, CLIENTS_TITLE_ID, COPY_BUTTON_ID, COPY_COPIED_ID,
     COPY_ERROR_ID, COPY_SECTION_ID, GRANTS_ERROR_ID, LOAD_ERROR_ID, LOADING_ID, MASTER_ROW_ID,
-    MASTER_SECTION_ID, MASTER_SWITCH_ID, NO_CLIENTS_ID, PAGE_ID, REMOTE_CLIENT_BADGE_PREFIX,
+    MASTER_SECTION_ID, MASTER_SWITCH_ID, MCP_TAB_AUDIT_ID, MCP_TAB_BAR_ID, MCP_TAB_GRANTS_ID,
+    MCP_TAB_OVERVIEW_ID, MCP_TAB_POLICY_ID, NO_CLIENTS_ID, PAGE_ID, REMOTE_CLIENT_BADGE_PREFIX,
     SAVE_ERROR_ID, STATUS_BADGE_ID, STATUS_ERROR_ID, STATUS_SECTION_ID,
 };
 
@@ -33,8 +37,6 @@ pub(super) fn render(
     let theme = page.theme;
     let colors = theme.colors;
     let typography = page.typography(cx);
-    let title = page.text(cx, keys::mcp::TITLE);
-    let description = page.text(cx, keys::mcp::DESCRIPTION);
     let mut root = div()
         .id(PAGE_ID)
         .debug_selector(|| PAGE_ID.to_string())
@@ -42,29 +44,7 @@ pub(super) fn render(
         .flex_col()
         .gap(px(24.0))
         .text_color(hsla(colors.foreground, 1.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .text_size(px(14.0))
-                        .line_height(px(18.0))
-                        .font_weight(FontWeight(600.0))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(18.0))
-                        .text_color(hsla(colors.muted_foreground, 1.0))
-                        .child(description),
-                ),
-        );
+        .child(page_header(page, cx));
     if let Some(error) = page.state.load_error.clone() {
         let text = page.text_argument(
             cx,
@@ -111,24 +91,89 @@ pub(super) fn render(
     page.sync_timeout(window, cx);
     root = root
         .child(master_section(page, settings.enabled, typography, cx))
+        .child(tab_bar(page, cx))
+        .child(active_content(page, window, &settings, typography, cx));
+    root.into_any_element()
+}
+
+fn page_header(page: &mut McpSetting, cx: &mut Context<McpSetting>) -> Div {
+    let colors = page.theme.colors;
+    let title = page.text(cx, keys::mcp::TITLE);
+    let description = page.text(cx, keys::mcp::DESCRIPTION);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_size(px(14.0))
+                .line_height(px(18.0))
+                .font_weight(FontWeight(600.0))
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
+                .child(description),
+        )
+}
+
+fn active_content(
+    page: &mut McpSetting,
+    window: &mut Window,
+    settings: &McpSettings,
+    typography: UiTypography,
+    cx: &mut Context<McpSetting>,
+) -> AnyElement {
+    match page.state.active_tab {
+        McpSubTab::Overview => overview_content(page, typography, cx),
+        McpSubTab::Policy => {
+            let content = div()
+                .flex()
+                .flex_col()
+                .gap(px(24.0))
+                .child(super::policy_view::render(
+                    page, window, settings, typography, cx,
+                ));
+            content
+                .child(page.remote_section(window, cx))
+                .into_any_element()
+        }
+        McpSubTab::Grants => {
+            super::grants_view::render(page, window, settings, typography, cx).into_any_element()
+        }
+        McpSubTab::Audit => {
+            super::audit_view::render(page, window, typography, cx).into_any_element()
+        }
+    }
+}
+
+fn overview_content(
+    page: &mut McpSetting,
+    typography: UiTypography,
+    cx: &mut Context<McpSetting>,
+) -> AnyElement {
+    let mut content = div()
+        .flex()
+        .flex_col()
+        .gap(px(24.0))
         .child(status_section(page, typography, cx))
         .child(super::setup::render(page, typography, cx))
-        .child(copy_section(page, typography, cx))
-        .child(super::policy_view::render(
-            page, window, &settings, typography, cx,
-        ))
-        .child(page.remote_section(window, cx))
-        .child(super::grants_view::render(page, &settings, typography, cx))
-        .child(super::audit_view::render(page, window, typography, cx));
+        .child(copy_section(page, typography, cx));
     if page.state.copied {
         let copied = page.text(cx, keys::mcp::COPIED);
-        root = root.child(
+        content = content.child(
             div()
                 .id(COPY_COPIED_ID)
                 .debug_selector(|| COPY_COPIED_ID.to_string())
                 .text_size(px(12.0))
                 .line_height(px(18.0))
-                .text_color(hsla(theme.colors.success, 1.0))
+                .text_color(hsla(page.theme.colors.success, 1.0))
                 .child(copied),
         );
     }
@@ -139,9 +184,55 @@ pub(super) fn render(
             "error",
             ArgumentValue::Text(error.as_str()),
         );
-        root = root.child(alert(theme, COPY_ERROR_ID, &text));
+        content = content.child(alert(page.theme, COPY_ERROR_ID, &text));
     }
-    root.into_any_element()
+    content.into_any_element()
+}
+
+fn tab_bar(page: &mut McpSetting, cx: &mut Context<McpSetting>) -> Stateful<Div> {
+    let theme = page.theme;
+    let geometry = tabs::style(true);
+    let active_tab = page.state.active_tab;
+    let mut row = div().flex().items_center();
+    let tab_specs = [
+        (
+            McpSubTab::Overview,
+            MCP_TAB_OVERVIEW_ID,
+            keys::mcp::TAB_OVERVIEW,
+        ),
+        (McpSubTab::Policy, MCP_TAB_POLICY_ID, keys::mcp::TAB_POLICY),
+        (McpSubTab::Grants, MCP_TAB_GRANTS_ID, keys::mcp::TAB_GRANTS),
+        (McpSubTab::Audit, MCP_TAB_AUDIT_ID, keys::mcp::TAB_AUDIT),
+    ];
+    for (tab, id, label_key) in tab_specs {
+        let label = page.text(cx, label_key);
+        let owner = cx.weak_entity();
+        let trigger = tabs::trigger(
+            id,
+            label,
+            TriggerState {
+                active: active_tab == tab,
+                ..TriggerState::default()
+            },
+            theme,
+            move |_, _, app| {
+                let _ = owner.update(app, |this, cx| this.select_tab(tab, cx));
+            },
+        )
+        .geometry(geometry);
+        row = row.child(
+            div()
+                .flex_none()
+                .debug_selector(move || id.to_string())
+                .child(trigger),
+        );
+    }
+    let list = tabs::list(theme, geometry, row);
+    div()
+        .id(MCP_TAB_BAR_ID)
+        .debug_selector(|| MCP_TAB_BAR_ID.to_string())
+        .flex_none()
+        .child(list)
 }
 
 fn master_section(
@@ -150,10 +241,11 @@ fn master_section(
     typography: UiTypography,
     cx: &mut Context<McpSetting>,
 ) -> Stateful<Div> {
+    let theme = page.theme;
     let title = page.text(cx, keys::mcp::MASTER_TITLE);
     let description = page.text(cx, keys::mcp::MASTER_DESCRIPTION);
     let row = switch_row(
-        page.theme,
+        theme,
         typography,
         SwitchRowSpec {
             row_id: MASTER_ROW_ID,
@@ -166,28 +258,6 @@ fn master_section(
         |this, next, cx| this.set_master_switch(next, cx),
         cx,
     );
-    settings_section(
-        SettingsSectionSpec {
-            id: MASTER_SECTION_ID,
-            icon: Some(PLUG),
-            title: page.text(cx, keys::mcp::MASTER_TITLE),
-            description: None,
-            theme: page.theme,
-            typography,
-        },
-        vec![row.into_any_element()],
-    )
-}
-
-fn status_section(
-    page: &mut McpSetting,
-    typography: UiTypography,
-    cx: &mut Context<McpSetting>,
-) -> Stateful<Div> {
-    let theme = page.theme;
-    let colors = theme.colors;
-    let mut rows = Vec::new();
-    let available = page.state.endpoint_available;
     let listening = page.state.listening;
     let status_text = page.text(
         cx,
@@ -197,32 +267,46 @@ fn status_section(
             keys::mcp::NOT_LISTENING
         },
     );
-    let mut status_card = card(theme)
-        .p(px(14.0))
+    let status_row = div()
         .flex()
-        .flex_col()
-        .gap(px(10.0))
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .font_weight(FontWeight(500.0))
-                        .text_color(hsla(colors.foreground, 1.0))
-                        .child(page.text(cx, keys::mcp::STATUS_TITLE)),
-                )
-                .child(badge(
-                    theme,
-                    STATUS_BADGE_ID.to_string(),
-                    status_text,
-                    listening,
-                )),
-        );
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(hsla(theme.colors.muted_foreground, 1.0))
+                .child(page.text(cx, keys::mcp::STATUS_TITLE)),
+        )
+        .child(badge(
+            theme,
+            STATUS_BADGE_ID.to_string(),
+            status_text,
+            listening,
+        ));
+    settings_section(
+        SettingsSectionSpec {
+            id: MASTER_SECTION_ID,
+            icon: Some(PLUG),
+            title: page.text(cx, keys::mcp::MASTER_TITLE),
+            description: None,
+            theme,
+            typography,
+        },
+        vec![row.into_any_element(), status_row.into_any_element()],
+    )
+}
+
+fn status_section(
+    page: &mut McpSetting,
+    typography: UiTypography,
+    cx: &mut Context<McpSetting>,
+) -> Stateful<Div> {
+    let theme = page.theme;
+    let mut rows = Vec::new();
+    let available = page.state.endpoint_available;
+    let mut status_card = card(theme).p(px(14.0)).flex().flex_col().gap(px(10.0));
     if !available {
         let text = page.text(cx, keys::mcp::ENDPOINT_UNAVAILABLE);
         status_card = status_card.child(muted_line(theme, &text));
@@ -584,5 +668,35 @@ pub(super) fn level_key(level: McpAccessLevel) -> TranslationKey {
         McpAccessLevel::Confirm => keys::mcp::LEVEL_CONFIRM,
         McpAccessLevel::Trusted => keys::mcp::LEVEL_TRUSTED,
         McpAccessLevel::FullyTrusted => keys::mcp::LEVEL_FULLY_TRUSTED,
+    }
+}
+
+impl McpSetting {
+    /// Switches to the MCP sub-tab that owns a localized search result title.
+    pub(crate) fn select_tab_for_search_title(&mut self, title: &str, cx: &mut Context<Self>) {
+        let policy_keys = [
+            keys::mcp::POLICY_TITLE,
+            keys::mcp::DEFAULT_ACCESS,
+            keys::mcp::ACCESS_CEILING,
+            keys::mcp::CAPABILITIES_TITLE,
+            keys::mcp::LOCAL_PATHS_TITLE,
+            keys::mcp::LOCAL_SESSIONS_VISIBLE,
+            keys::mcp::EXPOSE_ADDRESSES,
+            keys::mcp::POLICY_APPROVAL_TIMEOUT,
+            keys::mcp::REMOTE_TITLE,
+        ];
+        let tab = if self.text(cx, keys::mcp::GRANTS_TITLE).as_str() == title {
+            McpSubTab::Grants
+        } else if self.text(cx, keys::mcp::AUDIT_TITLE).as_str() == title {
+            McpSubTab::Audit
+        } else if policy_keys
+            .iter()
+            .any(|key| self.text(cx, *key).as_str() == title)
+        {
+            McpSubTab::Policy
+        } else {
+            McpSubTab::Overview
+        };
+        self.select_tab(tab, cx);
     }
 }

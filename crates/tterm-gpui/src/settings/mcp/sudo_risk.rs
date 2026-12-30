@@ -2,7 +2,7 @@
 
 use gpui_kit::{AnyElement, Context, Window};
 use tterm_core::i18n::keys;
-use tterm_core::i18n::translate::ArgumentValue;
+use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::mcp::grants::resolve_host_grant;
 use tterm_ui::components::button::Variant;
 
@@ -73,6 +73,13 @@ impl McpSetting {
                     cx,
                 );
             }
+            PendingSudoConfirmation::Batch { host_ids, .. } => {
+                let changes = host_ids
+                    .into_iter()
+                    .map(|id| GrantChange::SudoHost { id, enabled: true })
+                    .collect();
+                self.apply_grant_batch(changes, cx);
+            }
         }
     }
 
@@ -83,7 +90,7 @@ impl McpSetting {
     }
 
     /// Whether the host is protected directly or through its profile groups.
-    fn host_is_protected(&self, host_id: &str) -> bool {
+    pub(super) fn host_is_protected(&self, host_id: &str) -> bool {
         if self
             .state
             .grants
@@ -127,6 +134,31 @@ impl McpSetting {
                 "host",
                 ArgumentValue::Text(host_name.as_str()),
             ),
+            Some(PendingSudoConfirmation::Batch {
+                host_ids,
+                skipped_protected,
+            }) => {
+                let count = host_ids.len().to_string();
+                if skipped_protected > 0 {
+                    let skipped = skipped_protected.to_string();
+                    let arguments = [
+                        ("count", ArgumentValue::Text(count.as_str())),
+                        ("skipped", ArgumentValue::Text(skipped.as_str())),
+                    ];
+                    self.translated(
+                        cx,
+                        TranslationRequest::new(keys::mcp::SUDO_RISK_BATCH_BODY_SKIPPED)
+                            .arguments(&arguments),
+                    )
+                } else {
+                    self.text_argument(
+                        cx,
+                        keys::mcp::SUDO_RISK_BATCH_BODY,
+                        "count",
+                        ArgumentValue::Text(count.as_str()),
+                    )
+                }
+            }
             Some(PendingSudoConfirmation::Global) | None => {
                 self.text(cx, keys::mcp::SUDO_RISK_BODY)
             }

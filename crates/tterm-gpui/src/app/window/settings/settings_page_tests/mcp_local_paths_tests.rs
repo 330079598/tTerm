@@ -7,11 +7,11 @@ use tterm_core::config::mcp_file::load_mcp_settings_in;
 
 use crate::settings::mcp::operations::{add_allowed_local_path_in, remove_allowed_local_path_in};
 use crate::settings::mcp::{
-    LOCAL_PATHS_ADD_ID, LOCAL_PATHS_EMPTY_ID, LOCAL_PATHS_SECTION_ID, local_path_remove_id,
-    local_path_row_id,
+    LOCAL_PATHS_ADD_ID, LOCAL_PATHS_EMPTY_ID, LOCAL_PATHS_SECTION_ID, MCP_TAB_POLICY_ID,
+    local_path_remove_id, local_path_row_id,
 };
 
-use super::{click, click_id, harness, open_mcp_page, temp_dir, wait_until};
+use super::{click, click_id, harness, open_mcp_tab, temp_dir, wait_until};
 
 #[test]
 fn allowed_local_paths_round_trip_through_mcp_json() {
@@ -68,7 +68,7 @@ fn the_mcp_page_adds_and_removes_allowed_local_paths(cx: &mut TestAppContext) {
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(3200.0)));
     let config_dir = harness._runtime.services.shared.paths.config_dir.clone();
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_POLICY_ID);
     harness.visual.update(|window, cx| window.render_frame(cx));
     assert!(
         harness

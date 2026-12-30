@@ -31,11 +31,19 @@ impl SettingsPage {
         }
     }
 
-    /// Returns focus to the MCP page itself, which owns no single field a
-    /// search result could name.
-    pub(super) fn focus_mcp(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Switches the MCP page to the sub-tab that owns a search result title and
+    /// returns focus to the page itself.
+    pub(super) fn focus_mcp_search_result(
+        &mut self,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(setting) = &self.mcp {
-            setting.update(cx, |setting, cx| setting.focus_page(window, cx));
+            setting.update(cx, |setting, cx| {
+                setting.select_tab_for_search_title(title, cx);
+                setting.focus_page(window, cx);
+            });
         }
     }
 

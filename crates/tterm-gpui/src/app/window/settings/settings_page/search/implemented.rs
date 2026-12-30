@@ -603,6 +603,11 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
     ),
     (
         MCP_PAGE_VALUE,
+        keys::mcp::LOCAL_PATHS_TITLE,
+        Some(keys::mcp::LOCAL_PATHS_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
         keys::mcp::LOCAL_SESSIONS_VISIBLE,
         Some(keys::mcp::LOCAL_SESSIONS_VISIBLE_DESCRIPTION),
     ),
@@ -625,6 +630,11 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
         MCP_PAGE_VALUE,
         keys::mcp::AUDIT_TITLE,
         Some(keys::mcp::AUDIT_DESCRIPTION),
+    ),
+    (
+        MCP_PAGE_VALUE,
+        keys::mcp::REMOTE_TITLE,
+        Some(keys::mcp::REMOTE_DESCRIPTION),
     ),
     (
         GENERAL_PAGE_VALUE,

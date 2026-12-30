@@ -13,12 +13,12 @@ use crate::settings::mcp::remote_lan_ops::{
     save_remote_lan_config_in, save_remote_mode_in,
 };
 use crate::settings::mcp::{
-    REMOTE_BIND_INPUT_ID, REMOTE_CERT_EXPORT_CA_ID, REMOTE_CERT_FINGERPRINT_ID,
+    MCP_TAB_POLICY_ID, REMOTE_BIND_INPUT_ID, REMOTE_CERT_EXPORT_CA_ID, REMOTE_CERT_FINGERPRINT_ID,
     REMOTE_CERT_GENERATE_ID, REMOTE_CERT_IMPORT_ID, REMOTE_CIDRS_INPUT_ID, REMOTE_LAN_APPLY_ID,
     REMOTE_MODE_LAN_ID, REMOTE_MODE_SSH_ID, REMOTE_SSH_COPY_ID,
 };
 
-use super::{click, harness, open_mcp_page, temp_dir, wait_until};
+use super::{click, harness, open_mcp_tab, temp_dir, wait_until};
 
 #[test]
 fn parse_cidrs_input_accepts_separators_and_rejects_wildcards() {
@@ -225,7 +225,7 @@ fn the_mcp_page_switches_to_lan_https_and_shows_certificate_controls(cx: &mut Te
         .visual
         .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(6000.0)));
     let config_dir = harness._runtime.services.shared.paths.config_dir.clone();
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_POLICY_ID);
     harness.visual.update(|window, cx| window.render_frame(cx));
 
     assert!(harness.visual.debug_bounds(REMOTE_MODE_SSH_ID).is_some());

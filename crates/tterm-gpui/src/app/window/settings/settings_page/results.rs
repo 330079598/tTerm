@@ -182,7 +182,7 @@ impl SettingsPage {
                     self.focus_security(window, cx);
                 }
                 SettingsTab::Mcp => {
-                    self.focus_mcp(window, cx);
+                    self.focus_mcp_search_result(&result.title, window, cx);
                     self.content_scroll.set_offset(Default::default());
                 }
                 SettingsTab::General | SettingsTab::Updates => {

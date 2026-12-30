@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gpui_kit::component::input::InputState;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Subscription, Task, Window};
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::services::AppServices;
@@ -22,6 +23,8 @@ mod audit_clear;
 mod audit_ops;
 mod audit_table;
 mod audit_view;
+pub(crate) mod grants_ops;
+pub(crate) mod grants_state;
 pub(crate) mod grants_view;
 pub(crate) mod group_notice;
 mod ids;
@@ -56,6 +59,7 @@ pub(crate) struct McpSetting {
     audit_inputs: Option<AuditInputs>,
     remote_port: Option<RemotePortInput>,
     remote_lan: Option<RemoteLanInputs>,
+    grants_search: Option<Entity<InputState>>,
     input_events: Vec<Subscription>,
     focus: FocusHandle,
     open: bool,
@@ -95,6 +99,7 @@ impl McpSetting {
             audit_inputs: None,
             remote_port: None,
             remote_lan: None,
+            grants_search: None,
             input_events: Vec::new(),
             focus: cx.focus_handle(),
             open: false,
@@ -131,6 +136,7 @@ impl McpSetting {
         self.audit_inputs = None;
         self.remote_port = None;
         self.remote_lan = None;
+        self.grants_search = None;
         self.input_events.clear();
         self.refresh_status(cx);
         self.load(cx);
@@ -161,6 +167,7 @@ impl McpSetting {
         self.audit_inputs = None;
         self.remote_port = None;
         self.remote_lan = None;
+        self.grants_search = None;
         self.input_events.clear();
         self.open = false;
         cx.notify();
@@ -204,6 +211,10 @@ impl McpSetting {
         }
         if self.state.confirm_clear_audit {
             self.cancel_clear_audit(cx);
+            return true;
+        }
+        if self.state.grants_ui.close_level_menu() {
+            cx.notify();
             return true;
         }
         false

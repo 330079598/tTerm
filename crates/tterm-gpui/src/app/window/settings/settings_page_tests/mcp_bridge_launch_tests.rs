@@ -11,12 +11,12 @@ use tterm_core::mcp::McpAccessLevel;
 use tterm_core::profiles::types::ProfileGroup;
 
 use crate::locale::Locale;
-use crate::settings::mcp::ALLOW_LAUNCH_SWITCH_ID;
 use crate::settings::mcp::group_notice::{
     format_inherited_group_notice, inherited_group_notice_in,
 };
+use crate::settings::mcp::{ALLOW_LAUNCH_SWITCH_ID, MCP_TAB_POLICY_ID};
 
-use super::{click, harness, open_mcp_page, temp_dir, wait_until};
+use super::{click, harness, open_mcp_tab, temp_dir, wait_until};
 
 fn tall_page(visual: &mut gpui_kit::VisualTestContext) {
     visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(12000.0)));
@@ -28,7 +28,7 @@ fn allow_launch_from_bridge_switch_writes_mcp_json(cx: &mut TestAppContext) {
     let mut harness = harness(cx, AppConfig::default());
     tall_page(harness.visual);
     let config_dir = harness._runtime.services.shared.paths.config_dir.clone();
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_POLICY_ID);
     harness.visual.update(|window, cx| {
         window.render_frame(cx);
         let state = page.read(cx).state();

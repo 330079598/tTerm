@@ -12,11 +12,11 @@ use tterm_core::profiles::types::SavedProfile;
 
 use crate::settings::mcp::operations::{GrantChange, apply_grant_change};
 use crate::settings::mcp::{
-    CAPABILITY_SUDO_SWITCH_ID, HOST_SUDO_PREFIX, SUDO_RISK_CANCEL_ID, SUDO_RISK_CONFIRM_ID,
-    SUDO_RISK_DIALOG_ID,
+    CAPABILITY_SUDO_SWITCH_ID, HOST_SUDO_PREFIX, MCP_TAB_GRANTS_ID, MCP_TAB_POLICY_ID,
+    SUDO_RISK_CANCEL_ID, SUDO_RISK_CONFIRM_ID, SUDO_RISK_DIALOG_ID,
 };
 
-use super::{click, harness, open_mcp_page, temp_dir, wait_until};
+use super::{click, harness, open_mcp_tab, temp_dir, wait_until};
 
 fn tall_page(visual: &mut gpui_kit::VisualTestContext) {
     visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(12000.0)));
@@ -93,7 +93,7 @@ fn global_sudo_switch_confirms_before_writing_mcp_json(cx: &mut TestAppContext) 
     let mut harness = harness(cx, AppConfig::default());
     tall_page(harness.visual);
     let config_dir = harness._runtime.services.shared.paths.config_dir.clone();
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_POLICY_ID);
 
     click(harness.visual, CAPABILITY_SUDO_SWITCH_ID);
     harness.visual.update(|window, cx| window.render_frame(cx));
@@ -165,7 +165,13 @@ fn host_sudo_switch_confirms_writes_and_protected_hosts_cannot_enable(cx: &mut T
         },
     )
     .expect("seed MCP grants");
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_GRANTS_ID);
+    harness.visual.update(|window, cx| {
+        page.update(cx, |this, cx| {
+            this.set_grants_query("Sudo".to_string(), cx);
+        });
+        window.render_frame(cx);
+    });
     let open_switch: &'static str =
         Box::leak(format!("{HOST_SUDO_PREFIX}{open_id}").into_boxed_str());
     let protected_switch: &'static str =

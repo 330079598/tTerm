@@ -16,7 +16,8 @@ use crate::settings::mcp::operations::{
 };
 use crate::settings::mcp::{
     AUDIT_CLEAR_CANCEL_ID, AUDIT_CLEAR_DIALOG_ID, AUDIT_ROW_PREFIX, AUDIT_SECTION_ID,
-    MASTER_SWITCH_ID, McpSetting, PAGE_ID, RISK_CANCEL_ID, RISK_CONFIRM_ID, RISK_DIALOG_ID,
+    MASTER_SWITCH_ID, MCP_TAB_AUDIT_ID, McpSetting, PAGE_ID, RISK_CANCEL_ID, RISK_CONFIRM_ID,
+    RISK_DIALOG_ID,
 };
 use tterm_core::config::mcp_file::{
     McpGrants, McpSettings, load_mcp_grants_in, load_mcp_settings_in, save_mcp_settings_in,
@@ -75,6 +76,14 @@ fn open_mcp_page(harness: &mut Harness<'_>) -> Entity<McpSetting> {
     click(harness.visual, settings_page::SETTINGS_TAB_MCP_ID);
     let page = mcp_of(harness);
     wait_for_mcp_loaded(harness, &page);
+    page
+}
+
+/// Opens the MCP settings page and switches to the sub-tab with `tab_id`.
+fn open_mcp_tab(harness: &mut Harness<'_>, tab_id: &str) -> Entity<McpSetting> {
+    let page = open_mcp_page(harness);
+    click_id(harness.visual, tab_id);
+    harness.visual.update(|window, cx| window.render_frame(cx));
     page
 }
 
@@ -399,10 +408,7 @@ fn the_mcp_page_shows_the_audit_section_and_recent_rows(cx: &mut TestAppContext)
         .expect("insert the audit row");
 
     let mut harness = harness(cx, AppConfig::default());
-    click(harness.visual, SETTINGS_OPEN_BUTTON_ID);
-    click(harness.visual, settings_page::SETTINGS_TAB_MCP_ID);
-    let page = mcp_of(&mut harness);
-    wait_for_mcp_loaded(&mut harness, &page);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_AUDIT_ID);
     wait_until("the MCP audit rows to load", || {
         harness.visual.run_until_parked();
         harness.visual.update(|window, cx| {
@@ -517,7 +523,7 @@ fn clearing_the_audit_log_asks_first_and_cancel_or_escape_keeps_records(cx: &mut
     let record_id = tterm_core::db::write(|transaction| insert(transaction, &record))
         .expect("insert the audit row");
     let mut harness = harness(cx, AppConfig::default());
-    let page = open_mcp_page(&mut harness);
+    let page = open_mcp_tab(&mut harness, MCP_TAB_AUDIT_ID);
     wait_until("the audit rows to load", || {
         harness.visual.run_until_parked();
         harness.visual.update(|window, cx| {
@@ -699,3 +705,6 @@ mod mcp_audit_hardening_tests;
 mod mcp_bridge_launch_tests;
 #[path = "mcp_sudo_tests.rs"]
 mod mcp_sudo_tests;
+
+#[path = "mcp_grants_tests.rs"]
+mod mcp_grants_tests;

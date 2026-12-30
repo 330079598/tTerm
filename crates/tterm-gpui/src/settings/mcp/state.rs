@@ -53,11 +53,29 @@ impl PolicyToggle {
     }
 }
 
-/// Pending §9.11 risk confirmation before enabling MCP sudo globally or for one host.
+/// The active tab of the MCP settings page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum McpSubTab {
+    #[default]
+    Overview,
+    Policy,
+    Grants,
+    Audit,
+}
+
+/// Pending §9.11 risk confirmation before enabling MCP sudo globally, for one
+/// host, or for a batch of selected hosts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PendingSudoConfirmation {
     Global,
-    Host { host_id: String, host_name: String },
+    Host {
+        host_id: String,
+        host_name: String,
+    },
+    Batch {
+        host_ids: Vec<String>,
+        skipped_protected: usize,
+    },
 }
 
 /// The approval timeout field and the saved value it last showed.
@@ -108,6 +126,10 @@ pub(crate) struct McpSettingState {
     pub(crate) confirm_clear_audit: bool,
     /// The §9.11 sudo risk confirmation is waiting for the user.
     pub(crate) confirming_sudo_risk: Option<PendingSudoConfirmation>,
+    /// The active page tab.
+    pub(crate) active_tab: McpSubTab,
+    /// The grants tree's query, filter, collapse and selection state.
+    pub(crate) grants_ui: super::grants_state::GrantsUiState,
     /// Whether this window installed the MCP endpoint controller.
     pub(crate) endpoint_available: bool,
     pub(crate) listening: bool,
