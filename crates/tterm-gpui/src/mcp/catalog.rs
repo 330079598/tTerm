@@ -4,12 +4,13 @@
 //! without restarting the endpoint. Everything below the loader is pure so
 //! host visibility and policy input can be tested without a window or vault.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use tterm_core::config::mcp_file::{
     McpCapabilities, McpGrants, McpSettings, load_mcp_grants_in, load_mcp_settings_in,
 };
+use tterm_core::connections::profile_recents::{RecentProfile, read_recent_profiles};
 use tterm_core::db;
 use tterm_core::mcp::CapabilityToggles;
 use tterm_core::mcp::grants::resolve_host_grant;
@@ -35,19 +36,46 @@ pub(crate) struct Catalog {
     pub hosts: Vec<McpHostRecord>,
     /// The profile group tree used for grant inheritance.
     pub groups: Vec<ProfileGroup>,
+    /// The last connection time in Unix seconds for each profile id.
+    pub recent_connected_at: HashMap<String, u64>,
 }
 
-/// Loads settings, grants, hosts and groups on a blocking worker thread.
+/// Converts stored recent-profile entries into Unix-second connection times.
+pub(crate) fn recent_connected_at_by_profile(recents: &[RecentProfile]) -> HashMap<String, u64> {
+    let mut times = HashMap::new();
+    for recent in recents {
+        if recent.last_used_at <= 0 {
+            continue;
+        }
+        let Ok(seconds) = u64::try_from(recent.last_used_at / 1000) else {
+            continue;
+        };
+        times
+            .entry(recent.profile_id.clone())
+            .and_modify(|current: &mut u64| *current = (*current).max(seconds))
+            .or_insert(seconds);
+    }
+    times
+}
+
+/// Loads settings, grants, hosts, groups and recent connection times on a
+/// blocking worker thread.
 pub(crate) fn load_catalog_blocking(config_dir: &Path) -> Result<Catalog, String> {
     let settings = load_mcp_settings_in(config_dir)?;
     let grants = load_mcp_grants_in(config_dir)?;
     let hosts = load_mcp_host_records()?;
     let groups = db::read(list_groups)?;
+    // Recent history is best-effort; failing to read it must not hide every
+    // host from MCP.
+    let recent_connected_at = read_recent_profiles()
+        .map(|recents| recent_connected_at_by_profile(&recents))
+        .unwrap_or_default();
     Ok(Catalog {
         settings,
         grants,
         hosts,
         groups,
+        recent_connected_at,
     })
 }
 
@@ -101,10 +129,10 @@ pub(crate) fn visible_host_ids(catalog: &Catalog, connection: &ConnectionInfo) -
 }
 
 /// Builds the safe detail view for one visible host summary.
-fn host_detail(summary: HostSummary) -> HostDetail {
+fn host_detail(catalog: &Catalog, summary: HostSummary) -> HostDetail {
     HostDetail {
+        last_connected_at: catalog.recent_connected_at.get(&summary.id).copied(),
         summary,
-        last_connected_at: None,
         monitoring_available: true,
     }
 }
@@ -143,13 +171,12 @@ pub(crate) fn get_host_result(
 ) -> Result<HostDetail, String> {
     let hosts = visible_hosts(catalog, connection);
     if let Some(summary) = hosts.iter().find(|host| host.id == selector) {
-        return Ok(host_detail(summary.clone()));
+        return Ok(host_detail(catalog, summary.clone()));
     }
     let matches: Vec<HostDetail> = hosts
         .iter()
         .filter(|host| host.name == selector)
-        .cloned()
-        .map(host_detail)
+        .map(|host| host_detail(catalog, host.clone()))
         .collect();
     match matches.len() {
         0 => Err(unavailable_host_message(selector)),

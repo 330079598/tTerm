@@ -182,6 +182,7 @@ fn confirm_catalog() -> Catalog {
             group_id: None,
         }],
         groups: Vec::new(),
+        recent_connected_at: Default::default(),
     }
 }
 

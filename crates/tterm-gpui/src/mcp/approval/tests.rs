@@ -68,6 +68,7 @@ fn catalog(enabled: bool) -> Catalog {
             name: "web".to_string(),
             parent_id: None,
         }],
+        recent_connected_at: Default::default(),
     }
 }
 

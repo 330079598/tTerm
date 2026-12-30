@@ -1,9 +1,10 @@
 //! Unit tests for the GPUI MCP backend's pure mappings and authorization.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use tterm_core::config::mcp_file::{McpCapabilities, McpGrants, McpSettings};
+use tterm_core::connections::profile_recents::RecentProfile;
 use tterm_core::events::mcp::{SessionReadMode, SessionReadPreview};
 use tterm_core::events::tunnel::{TunnelState, TunnelStatus, TunnelTraffic};
 use tterm_core::mcp::{McpAccessLevel, TOOL_CANCEL_JOB, TOOL_GET_JOB, TOOL_START_JOB, ToolClass};
@@ -30,7 +31,10 @@ use tterm_mcp::tools::sessions::{
 use tterm_mcp::tools::tunnels::CurrentContext;
 
 use super::auth::{CallAuthorization, authorize_call};
-use super::catalog::{Catalog, list_hosts_result, tools_context, visible_hosts};
+use super::catalog::{
+    Catalog, get_host_result, list_hosts_result, recent_connected_at_by_profile, tools_context,
+    visible_hosts,
+};
 use super::context::{current_context, resolve_current_host};
 use super::mapping::{map_metrics, map_sftp_list, map_sftp_stat, map_tunnels};
 use super::pump::PumpHandle;
@@ -40,7 +44,7 @@ use super::sessions::{
     resolve_session, resolve_session_write_target, resolve_visible_session, session_summaries,
 };
 use tterm_mcp::backend::ToolCallContext;
-use tterm_mcp::tools::hosts::ListHostsRequest;
+use tterm_mcp::tools::hosts::{ListHostsRequest, unavailable_host_message};
 
 fn summary(id: &str, name: &str, group_path: Option<&str>) -> SavedSshProfileSummary {
     SavedSshProfileSummary {
@@ -86,6 +90,7 @@ fn catalog(enabled: bool) -> Catalog {
             name: "web".to_string(),
             parent_id: None,
         }],
+        recent_connected_at: HashMap::new(),
     }
 }
 
@@ -1047,4 +1052,82 @@ fn session_read_preview_refuses_hidden_unknown_and_invalid_requests() {
                 .expect_err("invalid arguments");
         assert_eq!(error, expected);
     }
+}
+
+#[test]
+fn get_host_returns_recent_connection_time_by_id_and_name() {
+    let mut catalog = catalog(true);
+    catalog
+        .grants
+        .hosts
+        .insert("host-1".to_string(), McpAccessLevel::Confirm);
+    catalog
+        .recent_connected_at
+        .insert("host-1".to_string(), 1_700_000_000);
+    let connection = ConnectionInfo::default();
+
+    let by_id = get_host_result(&catalog, &connection, "host-1").unwrap();
+    assert_eq!(by_id.summary.id, "host-1");
+    assert_eq!(by_id.last_connected_at, Some(1_700_000_000));
+    assert!(by_id.monitoring_available);
+
+    let by_name = get_host_result(&catalog, &connection, "prod-web").unwrap();
+    assert_eq!(by_name.summary.id, "host-1");
+    assert_eq!(by_name.last_connected_at, Some(1_700_000_000));
+    assert!(by_name.monitoring_available);
+}
+
+#[test]
+fn get_host_returns_no_connection_time_when_not_recent() {
+    let mut catalog = catalog(true);
+    catalog
+        .grants
+        .hosts
+        .insert("host-1".to_string(), McpAccessLevel::ReadOnly);
+    let detail = get_host_result(&catalog, &ConnectionInfo::default(), "host-1").unwrap();
+    assert_eq!(detail.last_connected_at, None);
+}
+
+#[test]
+fn recent_connection_time_ignores_non_positive_and_uses_seconds() {
+    let recents = vec![
+        RecentProfile {
+            profile_id: "zero".to_string(),
+            last_used_at: 0,
+        },
+        RecentProfile {
+            profile_id: "negative".to_string(),
+            last_used_at: -5_000,
+        },
+        RecentProfile {
+            profile_id: "alpha".to_string(),
+            last_used_at: 1_600_000_000_000,
+        },
+        RecentProfile {
+            profile_id: "alpha".to_string(),
+            last_used_at: 1_700_000_000_999,
+        },
+    ];
+    let mapped = recent_connected_at_by_profile(&recents);
+    assert_eq!(mapped.get("zero"), None);
+    assert_eq!(mapped.get("negative"), None);
+    assert_eq!(mapped.get("alpha"), Some(&1_700_000_000));
+    assert_eq!(mapped.len(), 1);
+}
+
+#[test]
+fn hidden_host_stays_unavailable_even_with_recent_connection() {
+    let mut catalog = catalog(true);
+    catalog
+        .recent_connected_at
+        .insert("host-hidden".to_string(), 1_700_000_000);
+    let connection = ConnectionInfo::default();
+    assert_eq!(
+        get_host_result(&catalog, &connection, "host-hidden").unwrap_err(),
+        unavailable_host_message("host-hidden")
+    );
+    assert_eq!(
+        get_host_result(&catalog, &connection, "secret").unwrap_err(),
+        unavailable_host_message("secret")
+    );
 }
