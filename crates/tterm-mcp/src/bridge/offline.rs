@@ -219,7 +219,7 @@ fn static_tools_result(era: Era) -> Result<Value, RpcError> {
         })?;
         tools.push(value);
     }
-    Ok(messages::add_result_type(era, json!({ "tools": tools })))
+    Ok(messages::tools_list_result(era, tools))
 }
 
 fn modern_meta_required_error() -> RpcError {

@@ -200,6 +200,49 @@ fn offline_bridge_answers_with_static_tools_and_actionable_errors() {
 }
 
 #[test]
+fn offline_bridge_answers_modern_discover_and_tools_list_with_cache_hints() {
+    let dir = test_dir("offline-modern");
+    let id = identifier("offline-modern");
+    let mut bridge = BridgeProcess::start(config(&id, &dir));
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { "name": "opencode", "version": "2.7.0" }
+    });
+
+    bridge.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": { "_meta": meta }
+    }));
+    let discover = bridge.recv();
+    assert_eq!(discover["id"], 1);
+    assert_eq!(discover["result"]["resultType"], "complete");
+    assert_eq!(discover["result"]["ttlMs"], 0);
+    assert_eq!(discover["result"]["cacheScope"], "private");
+
+    bridge.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list",
+        "params": { "_meta": meta }
+    }));
+    let list = bridge.recv();
+    assert_eq!(list["id"], 2);
+    assert_eq!(list["result"]["resultType"], "complete");
+    assert_eq!(list["result"]["ttlMs"], 0);
+    assert_eq!(list["result"]["cacheScope"], "private");
+    assert!(
+        list["result"]["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty())
+    );
+    assert_eq!(bridge.wait_exit(), 0);
+    cleanup(&dir);
+}
+
+#[test]
 fn offline_bridge_reports_disabled_when_the_application_is_running() {
     let dir = test_dir("disabled");
     let id = identifier("disabled");

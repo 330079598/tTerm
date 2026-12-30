@@ -245,8 +245,27 @@ pub fn discover_result() -> Value {
             "tools": { "listChanged": true },
         },
         "instructions": SERVER_INSTRUCTIONS,
+        "ttlMs": 0,
+        "cacheScope": "private",
         "_meta": Value::Object(meta),
     })
+}
+
+/// Builds the `tools/list` result for the selected era.
+///
+/// Modern `2026-07-28` list results require `ttlMs` and `cacheScope`; tTerm's
+/// visible tools depend on per-connection narrowing and live host grants, so
+/// responses are private and immediately stale (`ttlMs: 0`).
+pub fn tools_list_result(era: Era, tools: Vec<Value>) -> Value {
+    match era {
+        Era::Modern => json!({
+            "resultType": "complete",
+            "ttlMs": 0,
+            "cacheScope": "private",
+            "tools": tools,
+        }),
+        Era::Unknown | Era::Legacy => json!({ "tools": tools }),
+    }
 }
 
 /// Builds the ping result for the selected era.

@@ -5,6 +5,7 @@ use super::jsonrpc::{RequestId, RpcMessage, RpcRequest, RpcResponse, parse_messa
 use super::messages::{
     self, Era, META_SERVER_INFO, discover_result, legacy_initialize_result,
     negotiate_legacy_version, parse_initialize_params, parse_modern_meta, ping_result,
+    tools_list_result,
 };
 
 #[test]
@@ -136,10 +137,27 @@ fn modern_discover_lists_versions_capabilities_and_server_info() {
         .expect("supportedVersions should be an array");
     assert_eq!(versions.len(), super::SUPPORTED_VERSIONS.len());
     assert_eq!(result["capabilities"]["tools"]["listChanged"], true);
+    assert_eq!(result["ttlMs"], 0);
+    assert_eq!(result["cacheScope"], "private");
     let server_info = &result["_meta"][META_SERVER_INFO];
     assert_eq!(server_info["name"], messages::SERVER_NAME);
     assert_eq!(server_info["version"], messages::SERVER_VERSION);
     assert!(server_info.get("name").is_some());
+}
+
+#[test]
+fn tools_list_result_adds_cache_hints_only_for_modern_era() {
+    let modern = tools_list_result(Era::Modern, vec![json!({ "name": "list_hosts" })]);
+    assert_eq!(modern["resultType"], "complete");
+    assert_eq!(modern["ttlMs"], 0);
+    assert_eq!(modern["cacheScope"], "private");
+    assert_eq!(modern["tools"][0]["name"], "list_hosts");
+
+    let legacy = tools_list_result(Era::Legacy, vec![json!({ "name": "list_hosts" })]);
+    assert!(legacy.get("resultType").is_none());
+    assert!(legacy.get("ttlMs").is_none());
+    assert!(legacy.get("cacheScope").is_none());
+    assert_eq!(legacy["tools"][0]["name"], "list_hosts");
 }
 
 #[test]

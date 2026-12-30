@@ -95,6 +95,8 @@ async fn modern_discover_list_and_call_include_result_type() {
         discover["result"]["capabilities"]["tools"]["listChanged"],
         true
     );
+    assert_eq!(discover["result"]["ttlMs"], 0);
+    assert_eq!(discover["result"]["cacheScope"], "private");
     conn.send(json!({
         "jsonrpc": "2.0",
         "id": 2,
@@ -105,6 +107,8 @@ async fn modern_discover_list_and_call_include_result_type() {
     let list = conn.recv().await;
     assert_eq!(list["id"], 2);
     assert_eq!(list["result"]["resultType"], "complete");
+    assert_eq!(list["result"]["ttlMs"], 0);
+    assert_eq!(list["result"]["cacheScope"], "private");
     assert!(
         list["result"]["tools"]
             .as_array()

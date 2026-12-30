@@ -372,7 +372,7 @@ async fn run_tools_list(shared: Arc<SharedConnection>, request: RpcRequest, era:
             }
         }
     }
-    let result = messages::add_result_type(era, json!({ "tools": tools }));
+    let result = messages::tools_list_result(era, tools);
     shared.send(jsonrpc::success_response(&request.id, result));
 }
 
