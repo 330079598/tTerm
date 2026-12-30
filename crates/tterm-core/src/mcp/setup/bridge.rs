@@ -6,6 +6,34 @@ use std::path::{Path, PathBuf};
 
 use super::SetupEnvironment;
 
+/// The file next to the stable bridge that records the desktop executable path.
+pub const DESKTOP_PATH_FILE: &str = "tterm-desktop.path";
+
+/// Returns a sibling standalone `tterm-mcp` console bridge next to `app_executable`,
+/// when present as a separate file.
+pub fn companion_bridge_executable(app_executable: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "tterm-mcp.exe"
+    } else {
+        "tterm-mcp"
+    };
+    let parent = app_executable.parent()?;
+    let candidate = parent.join(name);
+    if !fs::metadata(&candidate).is_ok_and(|metadata| metadata.is_file()) {
+        return None;
+    }
+    if candidate == app_executable {
+        return None;
+    }
+    if let (Ok(candidate_path), Ok(app_path)) =
+        (candidate.canonicalize(), app_executable.canonicalize())
+        && candidate_path == app_path
+    {
+        return None;
+    }
+    Some(candidate)
+}
+
 /// The stable path client configurations point at.
 pub(super) fn stable_bridge_path(env: &SetupEnvironment) -> Result<PathBuf, String> {
     #[cfg(windows)]
@@ -65,11 +93,27 @@ pub(super) fn refresh_shim(env: &SetupEnvironment, executable: &Path) -> Result<
         .ok_or_else(|| format!("The MCP bridge path '{}' has no parent.", path.display()))?;
     fs::create_dir_all(parent)
         .map_err(|error| format!("Failed to create '{}': {error}", parent.display()))?;
+    let bridge_source =
+        companion_bridge_executable(executable).unwrap_or_else(|| executable.to_path_buf());
     #[cfg(unix)]
-    install_unix_shim(&path, executable)?;
+    install_unix_shim(&path, &bridge_source)?;
     #[cfg(windows)]
-    install_windows_copy(&path, executable)?;
+    install_windows_copy(&path, &bridge_source)?;
+    write_desktop_path(parent, executable)?;
     Ok(path)
+}
+
+/// Records the desktop executable next to the stable bridge for launch requests.
+fn write_desktop_path(parent: &Path, executable: &Path) -> Result<(), String> {
+    let is_bridge = executable
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| stem.contains("mcp"));
+    if is_bridge {
+        return Ok(());
+    }
+    let path = parent.join(DESKTOP_PATH_FILE);
+    crate::config::atomic::atomic_write(&path, executable.to_string_lossy().as_bytes())
 }
 
 /// The exact shell script the Unix shim holds.

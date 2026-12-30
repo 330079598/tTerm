@@ -82,6 +82,81 @@ fn json_file(path: &Path) -> serde_json::Value {
     serde_json::from_str(&fs::read_to_string(path).expect("read JSON")).expect("parse JSON")
 }
 
+fn companion_name() -> &'static str {
+    if cfg!(windows) {
+        "tterm-mcp.exe"
+    } else {
+        "tterm-mcp"
+    }
+}
+
+fn desktop_path_file(shim: &Path) -> PathBuf {
+    shim.parent()
+        .expect("shim parent")
+        .join(bridge::DESKTOP_PATH_FILE)
+}
+
+#[test]
+fn companion_bridge_executable_finds_a_sibling_file_but_not_itself() {
+    let fixture = Fixture::new();
+    let parent = fixture.exe.parent().expect("executable parent");
+    let companion = parent.join(companion_name());
+    assert_eq!(bridge::companion_bridge_executable(&fixture.exe), None);
+
+    fs::write(&companion, "#!/bin/sh\nexit 0\n").expect("companion bridge");
+    set_executable(&companion);
+    assert_eq!(
+        bridge::companion_bridge_executable(&fixture.exe),
+        Some(companion.clone())
+    );
+    assert_eq!(bridge::companion_bridge_executable(&companion), None);
+}
+
+#[test]
+fn refresh_shim_prefers_the_companion_bridge_and_records_the_desktop_path() {
+    let fixture = Fixture::new();
+    let parent = fixture.exe.parent().expect("executable parent");
+    let companion = parent.join(companion_name());
+    fs::write(&companion, "companion-bridge-contents\n").expect("companion bridge");
+    set_executable(&companion);
+
+    let shim = refresh_bridge_shim_in(&fixture.env, &fixture.exe).expect("refresh shim");
+    #[cfg(unix)]
+    assert_eq!(
+        fs::read_to_string(&shim).expect("shim text"),
+        bridge::shim_content(&companion).expect("expected shim content")
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        fs::read(&shim).expect("shim contents"),
+        fs::read(&companion).expect("companion contents")
+    );
+    assert_eq!(
+        fs::read_to_string(desktop_path_file(&shim)).expect("desktop path"),
+        fixture.exe.to_string_lossy()
+    );
+}
+
+#[test]
+fn refresh_shim_falls_back_to_the_executable_and_records_the_desktop_path() {
+    let fixture = Fixture::new();
+    let shim = refresh_bridge_shim_in(&fixture.env, &fixture.exe).expect("refresh shim");
+    #[cfg(unix)]
+    assert_eq!(
+        fs::read_to_string(&shim).expect("shim text"),
+        bridge::shim_content(&fixture.exe).expect("expected shim content")
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        fs::read(&shim).expect("shim contents"),
+        fs::read(&fixture.exe).expect("executable contents")
+    );
+    assert_eq!(
+        fs::read_to_string(desktop_path_file(&shim)).expect("desktop path"),
+        fixture.exe.to_string_lossy()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn unix_shim_uses_exec_forwards_arguments_and_keeps_stdio() {

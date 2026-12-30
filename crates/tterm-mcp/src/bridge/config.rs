@@ -18,7 +18,17 @@ impl BridgeConfig {
         ipc_dir: impl Into<PathBuf>,
     ) -> Result<Self, String> {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        Self::from_args_with_env(identifier.into(), ipc_dir.into(), &args, |key| {
+        Self::for_current_process_with_args(identifier, ipc_dir, &args)
+    }
+
+    /// Builds the bridge configuration from explicit arguments and the
+    /// current process environment.
+    pub fn for_current_process_with_args(
+        identifier: impl Into<String>,
+        ipc_dir: impl Into<PathBuf>,
+        args: &[String],
+    ) -> Result<Self, String> {
+        Self::from_args_with_env(identifier.into(), ipc_dir.into(), args, |key| {
             std::env::var(key).ok()
         })
     }

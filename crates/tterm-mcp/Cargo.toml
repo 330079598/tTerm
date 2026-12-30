@@ -6,6 +6,10 @@ description = "In-house MCP protocol server and tool registry"
 license = "MIT"
 publish = false
 
+[[bin]]
+name = "tterm-mcp"
+path = "src/main.rs"
+
 [lints]
 workspace = true
 
