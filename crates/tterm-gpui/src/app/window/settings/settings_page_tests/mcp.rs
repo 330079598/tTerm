@@ -369,6 +369,7 @@ fn the_configuration_snippet_uses_the_stable_bridge_path_and_mcp_argument() {
 
 #[gpui_kit::test]
 fn the_mcp_page_shows_the_audit_section_and_recent_rows(cx: &mut TestAppContext) {
+    let _guard = mcp_audit_hardening_tests::lock_audit_db();
     crate::app::window::connections::saved_connections_tests::ensure_storage();
     let marker = format!("audit-marker-{}", tterm_core::ssh::store::now_unix_ms());
     let record = build_record(
@@ -506,6 +507,7 @@ fn live_enabled_sync_requires_a_difference_and_never_runs_while_busy() {
 
 #[gpui_kit::test]
 fn clearing_the_audit_log_asks_first_and_cancel_or_escape_keeps_records(cx: &mut TestAppContext) {
+    let _guard = mcp_audit_hardening_tests::lock_audit_db();
     crate::app::window::connections::saved_connections_tests::ensure_storage();
     let marker = format!(
         "audit-clear-marker-{}",

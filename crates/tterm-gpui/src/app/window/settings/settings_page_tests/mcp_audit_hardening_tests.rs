@@ -1,5 +1,7 @@
 //! Tests for remote audit markers, remote-only filtering and audit pagination.
 
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use tterm_core::config::AppConfig;
@@ -13,6 +15,14 @@ use crate::settings::mcp::{
 };
 
 use super::{click, harness, open_mcp_page, press, type_search, wait_until};
+
+/// Serializes UI tests that share the global `mcp_audit_logs` SQLite table.
+pub(super) fn lock_audit_db() -> MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn hardening_record(
     marker: &str,
@@ -47,6 +57,7 @@ fn hardening_record(
 
 #[gpui_kit::test]
 fn the_audit_view_marks_remote_calls_and_filters_to_remote_only(cx: &mut TestAppContext) {
+    let _guard = lock_audit_db();
     crate::app::window::connections::saved_connections_tests::ensure_storage();
     let suffix = tterm_core::ssh::store::now_unix_ms();
     let client = format!("audit-remote-filter-{suffix}");
@@ -64,7 +75,7 @@ fn the_audit_view_marks_remote_calls_and_filters_to_remote_only(cx: &mut TestApp
     let mut harness = harness(cx, AppConfig::default());
     harness
         .visual
-        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(8000.0)));
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(32000.0)));
     let page = open_mcp_page(&mut harness);
     wait_until("the initial audit load to finish", || {
         harness.visual.run_until_parked();
@@ -127,10 +138,11 @@ fn the_audit_view_marks_remote_calls_and_filters_to_remote_only(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn the_audit_view_loads_more_pages_until_all_rows_are_shown(cx: &mut TestAppContext) {
+    let _guard = lock_audit_db();
     crate::app::window::connections::saved_connections_tests::ensure_storage();
     let suffix = tterm_core::ssh::store::now_unix_ms();
     let client = format!("audit-pagination-{suffix}");
-    let base = tterm_core::ssh::store::now_unix_ms();
+    let base = 1_000_000_i64;
     tterm_core::db::write(|transaction| {
         for index in 0..205 {
             let mut record = hardening_record(&format!("page-row-{index}"), &client, false, None);
@@ -144,7 +156,7 @@ fn the_audit_view_loads_more_pages_until_all_rows_are_shown(cx: &mut TestAppCont
     let mut harness = harness(cx, AppConfig::default());
     harness
         .visual
-        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(14000.0)));
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(32000.0)));
     let page = open_mcp_page(&mut harness);
     wait_until("the initial audit load to finish", || {
         harness.visual.run_until_parked();
@@ -194,5 +206,14 @@ fn the_audit_view_loads_more_pages_until_all_rows_are_shown(cx: &mut TestAppCont
         harness.visual.debug_bounds(AUDIT_LOAD_MORE_ID).is_none(),
         "the load-more button should disappear once every row is shown"
     );
+    let _ = tterm_core::db::write(|transaction| {
+        transaction
+            .execute(
+                "DELETE FROM mcp_audit_logs WHERE client_name = ?1",
+                [&client],
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    });
     harness.visual.update(|window, _| window.remove_window());
 }

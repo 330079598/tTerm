@@ -147,6 +147,8 @@ impl McpSetting {
             ..filter
         };
         let generation = self.generation;
+        self.audit_query = self.audit_query.wrapping_add(1);
+        let query_id = self.audit_query;
         self.state.audit_loading = true;
         self.state.audit_load_error = None;
         cx.notify();
@@ -155,7 +157,7 @@ impl McpSetting {
                 run_blocking(move || tterm_core::db::read(|connection| list(connection, &filter)))
                     .await;
             let _ = this.update(cx, |this, cx| {
-                if this.generation != generation {
+                if this.generation != generation || this.audit_query != query_id {
                     return;
                 }
                 this.state.audit_loading = false;
@@ -185,6 +187,8 @@ impl McpSetting {
         let offset = u32::try_from(self.state.audit_rows.len()).unwrap_or(u32::MAX);
         let filter = self.current_audit_filter(cx, offset);
         let generation = self.generation;
+        self.audit_query = self.audit_query.wrapping_add(1);
+        let query_id = self.audit_query;
         self.state.audit_loading = true;
         self.state.audit_load_error = None;
         cx.notify();
@@ -193,7 +197,7 @@ impl McpSetting {
                 run_blocking(move || tterm_core::db::read(|connection| list(connection, &filter)))
                     .await;
             let _ = this.update(cx, |this, cx| {
-                if this.generation != generation {
+                if this.generation != generation || this.audit_query != query_id {
                     return;
                 }
                 this.state.audit_loading = false;
